@@ -88,6 +88,48 @@ export function startOfToday(now = Date.now()): string {
   return d.toISOString();
 }
 
+/** One page of a project's tasks done since a time (`GET /projects/:id/tasks`, filtered by the master). */
+export type DonePage = (
+  projectId: string,
+  since: string,
+  cursor: string | undefined,
+) => Promise<{ items: { id: string }[]; next_cursor: string | null }>;
+
+const doneTasksPage: DonePage = async (projectId, since, cursor) =>
+  (await api.ops.listTasks({
+    params: { id: projectId },
+    query: {
+      limit: 500,
+      filter: { status: 'done', done_at: { gte: since } },
+      ...(cursor ? { cursor } : {}),
+    } as never,
+  })) as { items: { id: string }[]; next_cursor: string | null };
+
+/**
+ * Tasks done since `since` across projects (VM-2069): tasks whose status is done and whose `done_at` is since then,
+ * whoever moved them (owner, controller, test run). The master writes no `task.done` event (a status change is
+ * `task.updated`), so the activity log cannot count them.
+ */
+export async function countDoneSince(
+  projectIds: readonly string[],
+  since: string,
+  page: DonePage = doneTasksPage,
+): Promise<number> {
+  const counts = await Promise.all(
+    projectIds.map(async (id) => {
+      let n = 0;
+      let cursor: string | undefined;
+      do {
+        const p = await page(id, since, cursor);
+        n += p.items.length;
+        cursor = p.next_cursor ?? undefined;
+      } while (cursor);
+      return n;
+    }),
+  );
+  return counts.reduce((a, b) => a + b, 0);
+}
+
 /**
  * The Live runs empty text (VM-409): the first real reason nothing runs — no node, no provider account, the scheduler
  * off or locked, no project with work to start — so it never promises the scheduler under a "Scheduler is off" banner.
@@ -157,8 +199,14 @@ function useDashboard() {
   });
   const doneToday = useQuery({
     queryKey: DASH_KEYS.doneToday,
-    queryFn: async () =>
-      (await api.ops.listActivity({ query: { type: 'task.done', since: startOfToday(), limit: 200 } })).items.length,
+    queryFn: async () => {
+      const projects = (await api.ops.listProjects({ query: { limit: 200 } })).items as { id: string }[];
+      return countDoneSince(
+        projects.map((p) => p.id),
+        startOfToday(),
+      );
+    },
+    refetchInterval: 60_000,
   });
   const config = useGlobalEffectiveConfig();
   return { runs, inbox, nodes, accounts, usage, doneToday, config };

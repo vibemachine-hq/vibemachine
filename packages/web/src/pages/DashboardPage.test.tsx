@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import {
   sessionsNote,
+  countDoneSince,
   DASH_KEYS,
   DashboardPage,
   idleText,
@@ -334,5 +335,26 @@ describe('Runs KPI copy (task 432)', () => {
     expect(sessionsNote(1)).toBe(' · 1 session');
     expect(sessionsNote(3)).toBe(' · 3 sessions');
     expect(`running / slots${sessionsNote(1)}`.length).toBeLessThanOrEqual(28);
+  });
+});
+
+describe('Tasks done today (VM-2069)', () => {
+  it('counts the done tasks of every project since midnight, all pages, from the tasks list', async () => {
+    const calls: [string, string, string | undefined][] = [];
+    const pages: Record<string, { items: { id: string }[]; next_cursor: string | null }[]> = {
+      P1: [
+        { items: [{ id: 'a' }, { id: 'b' }], next_cursor: 'c1' },
+        { items: [{ id: 'c' }], next_cursor: null },
+      ],
+      P2: [{ items: [], next_cursor: null }],
+      P3: [{ items: [{ id: 'd' }], next_cursor: null }],
+    };
+    const n = await countDoneSince(['P1', 'P2', 'P3'], '2026-12-15T00:00:00.000Z', async (id, since, cursor) => {
+      calls.push([id, since, cursor]);
+      return pages[id]![cursor ? 1 : 0]!;
+    });
+    expect(n).toBe(4);
+    expect(calls).toContainEqual(['P1', '2026-12-15T00:00:00.000Z', 'c1']);
+    expect(await countDoneSince([], 'x')).toBe(0);
   });
 });
