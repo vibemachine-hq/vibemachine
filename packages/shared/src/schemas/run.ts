@@ -131,6 +131,8 @@ export const GUARD_KIND_NAMES = [
 export const RunStamps = named(
   'RunStamps',
   z.object({
+    /** Historical task links that no longer give this run a claim (VM-2021). */
+    withdrawn_task_ids: z.array(Ulid).optional(),
     /** VibeMachine version of the master that created the run. */
     vibem_version: z.string().nullable(),
     /** `vibem_version` of the node that ran it. */

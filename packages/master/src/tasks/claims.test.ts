@@ -1,3 +1,4 @@
+import { reconcileOrphanTasks, releaseRunTasks } from './release.js';
 // Exclusive task claims (task VM-1772): a task one run holds is not offered to, started, reviewed, handed off,
 // verified or rejected by another run (409 `taken_by_run` naming the holder); review and verify repeated by the
 // holder answer the task as it is; a race loser hears who took the task and `vibem next` gives it another one.
@@ -199,8 +200,72 @@ describe('exclusive task claims (VM-1772)', () => {
 
     // A running run that still lists a rejected (ready) task was steered off it: another run may take it.
     const rejected = task('rejected');
-    run('dev', 'running', [rejected.id]);
+    const previous = run('dev', 'running', [rejected.id]);
     const c = run('dev');
     expect(svc.act(fresh(rejected), 'start', as(c)).status).toBe('in_progress');
+    expect(svc.next(projectId, 'dev', { runId: previous.id }).task?.id).not.toBe(rejected.id);
+    expect(refusal(() => svc.act(fresh(rejected), 'start', as(previous)))?.details).toMatchObject({ run_id: c.id });
   });
+});
+
+describe('historical task links (VM-2021)', () => {
+  it('only the reworker may start, hand off, release or review, even when it is the oldest run', () => {
+    const t = task('rework');
+    const next = run('dev');
+    const old = run('dev');
+    svc.act(t, 'start', as(old));
+    svc.act(fresh(t), 'review', as(old));
+    const x = run('test');
+    svc.act(fresh(t), 'reject', as(x), 'missing acceptance');
+    svc.act(fresh(t), 'start', as(next));
+    expect(db.repos.runs.get(old.id)?.task_ids).toContain(t.id);
+    expect(svc.next(projectId, 'dev', { runId: old.id }).task).toBeNull();
+    for (const call of [
+      () => svc.act(fresh(t), 'start', as(old)),
+      () => svc.act(fresh(t), 'review', as(old)),
+      () => svc.handoff(fresh(t), 'old branch', as(old)),
+    ])
+      expect(refusal(call)).toMatchObject({ statusCode: 409, code: 'taken_by_run', details: { run_id: next.id } });
+    for (const r of [x, old]) expect(refusal(() => svc.act(fresh(t), 'release', as(r), 'stale'))?.statusCode).toBe(403);
+    expect(fresh(t).status).toBe('in_progress');
+    expect(fresh(t).handoff).not.toContain('old branch');
+    expect(svc.act(fresh(t), 'review', as(next)).status).toBe('review');
+  });
+
+  it('owner release keeps the history without handing the task straight back', () => {
+    const t = task('release');
+    const old = run('dev');
+    svc.act(t, 'start', as(old));
+    svc.act(fresh(t), 'release', { kind: 'owner', actor: 'owner' }, 'reassign');
+    expect(db.repos.runs.get(old.id)?.task_ids).toContain(t.id);
+    expect(svc.next(projectId, 'dev', { runId: old.id }).task).toBeNull();
+    expect(svc.next(projectId, 'dev', { runId: run('dev').id }).task?.id).toBe(t.id);
+  });
+
+  it('an old test session neither receives nor reserves rework outside its checkout', () => {
+    db.repos.projects.update(projectId, { config_overrides: { workflow: { mode: 'parallel' } } } as never);
+    const t = task('test again', 'review');
+    const x = run('test');
+    expect(svc.next(projectId, 'test', { runId: x.id }).task?.id).toBe(t.id);
+    svc.act(fresh(t), 'reject', as(x), 'missing acceptance');
+    const dev = run('dev');
+    svc.act(fresh(t), 'start', as(dev));
+    svc.act(fresh(t), 'review', as(dev));
+    db.repos.runs.update(dev.id, { status: 'succeeded', ended_at: new Date(db.clock!()).toISOString() });
+    for (const action of ['verify', 'reject'] as const) {
+      expect(refusal(() => svc.act(fresh(t), action, as(x), 'stale'))?.details).toMatchObject({
+        reason: 'not_in_checkout',
+      });
+      expect(svc.next(projectId, 'test', { runId: x.id }).task).toBeNull();
+    }
+    expect(svc.next(projectId, 'test', { runId: run('test').id }).task?.id).toBe(t.id);
+  });
+});
+
+it('a historical test listing does not hold up lost dev work (VM-2021)', () => {
+  const t = task('rework', 'in_progress');
+  run('test', 'running', [t.id]);
+  const lost = run('dev', 'lost', [t.id]);
+  expect(releaseRunTasks({ repos: db.repos }, lost, 'lost').map((r) => r.id)).toEqual([t.id]);
+  expect(reconcileOrphanTasks({ repos: db.repos })).toEqual([]);
 });

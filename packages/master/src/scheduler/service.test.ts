@@ -496,8 +496,14 @@ describe('device tasks (VM-2)', () => {
     const first = await runs.start(p, { task: hw.key }, 'owner');
     expect(first.node_id).toBe(x86.id);
     expect(tasks.next(p.id, 'dev', { runId: first.id }).task?.id).toBe(hw.id);
+    // Placement is tested with a distinct task. The first is already claimed (VM-2021).
+    const second = mdb.repos.tasks.create({
+      project_id: p.id,
+      title: 'second flash',
+      requirements: hw.requirements,
+    } as never);
     devices.acquire(first.id, x86.id, ['esp32'], p.id);
-    await expect(runs.start(p, { task: hw.key }, 'owner')).rejects.toMatchObject({
+    await expect(runs.start(p, { task: second.key }, 'owner')).rejects.toMatchObject({
       details: {
         nodes: [`pi: device "esp32": no device has that label`, `x86: device "esp32": it is in use by run ${first.id}`],
       },
@@ -1239,8 +1245,14 @@ describe('GPU requests in placement (VM-271)', () => {
     expect(first.node_id).toBe(x86.id);
     expect(first.resources?.gpu).toEqual({ count: 1, vendor: 'nvidia', min_vram_mb: 8000 });
     // Dispatch locks the exclusive GPU: the next run has nowhere to go.
+    // A second GPU job can share the device, but cannot take the first run's task (VM-2021).
+    const second = mdb.repos.tasks.create({
+      project_id: p.id,
+      title: 'second training job',
+      requirements: task.requirements,
+    } as never);
     devices.acquireGpus(first.id, x86.id, first.resources!.gpu, p.id);
-    await expect(runs.start(p, { task: task.key }, 'owner')).rejects.toMatchObject({
+    await expect(runs.start(p, { task: second.key }, 'owner')).rejects.toMatchObject({
       details: {
         nodes: [
           expect.any(String),
@@ -1255,7 +1267,7 @@ describe('GPU requests in placement (VM-271)', () => {
       lock_run_id: null,
       shared_run_ids: [first.id],
     });
-    expect((await runs.start(p, { task: task.key }, 'owner')).node_id).toBe(x86.id);
+    expect((await runs.start(p, { task: second.key }, 'owner')).node_id).toBe(x86.id);
     // A run without a GPU request goes anywhere and records none.
     const plain = await runs.start(p, { node: 'pi' }, 'owner');
     expect(plain.resources?.gpu).toBeUndefined();

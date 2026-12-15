@@ -1,3 +1,4 @@
+import { activeHolders, claimIds } from '../tasks/claims.js';
 import { boundedSet } from '../bounded-map.js';
 import {
   editedMessage,
@@ -741,6 +742,20 @@ export class RunService {
         : (this.opts.selectMode?.(project, config) ?? { mode: 'dev', reason: 'default' });
     // No work in any mode: a manual start still runs dev (the agent picks with `vibem next` or files work).
     const mode: ScheduledMode = choice.mode ?? 'dev';
+    if (task && !interactive) {
+      const holder = activeHolders(this.opts.repos, task).find(
+        (r) => r.mode !== 'chat' && ((r.mode === 'test') === (mode === 'test') || task.status === 'in_progress'),
+      );
+      if (holder)
+        throw new HttpError(409, 'taken_by_run', `${task.key} is taken by ${holder.mode} run ${holder.id}`, {
+          reason: 'taken_by_run',
+          key: task.key,
+          run_id: holder.id,
+          mode: holder.mode,
+          action: 'start',
+          status: task.status,
+        });
+    }
     // The settings of the mode: research and design have none of their own (VM-1840), they read dev's.
     const cfgMode = configModeOf(mode);
     // Parallel lanes (SPEC §17.35, task 475): dev runs only; an explicit lane must be open, a task's lane is implied.
@@ -1410,7 +1425,7 @@ export class RunService {
 
   /** The task a run works on now: its last claimed task still in progress (VM-1713), else null. */
   private currentTaskOf(run: Run): Task | null {
-    for (const id of [...run.task_ids].reverse()) {
+    for (const id of [...claimIds(run)].reverse()) {
       const task = this.opts.repos.tasks.get(id) as Task | undefined;
       if (task?.status === 'in_progress') return task;
     }
@@ -3674,7 +3689,7 @@ export class RunService {
   private async startOomRetry(run: Run, plan: Extract<OomRetryPlan, { retry: true }>): Promise<Run | null> {
     try {
       const project = this.projectOf(run);
-      const open = run.task_ids
+      const open = claimIds(run)
         .map((id) => this.opts.repos.tasks.get(id))
         .find((t) => t && t.status !== 'done' && t.status !== 'cancelled');
       const retry = await this.start(

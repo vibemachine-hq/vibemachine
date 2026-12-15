@@ -1010,6 +1010,12 @@ describe('NodeRunDispatcher', () => {
     // The agent's own `task start` of it is a no-op for the run that holds it.
     const devWho = { kind: 'run', actor: `run:${devRun.id}`, runId: devRun.id, mode: 'dev' } as const;
     expect(tasks.act(mdb.repos.tasks.get(devTask.id)!, 'start', devWho).status).toBe('in_progress');
+    // An explicit assignment must be started before the session boots as well (VM-2021).
+    const assigned = tasks.create(project.id, { title: 'assigned' } as never, { kind: 'controller', actor: 'system' });
+    const dedicated = mkRun({ task_ids: [assigned.id] });
+    await d.start(dedicated);
+    expect(mdb.repos.tasks.get(assigned.id)?.status).toBe('in_progress');
+    expect(tasks.next(project.id, 'dev', { runId: mkRun().id }).task).toBeNull();
     // The direct-mode dev phase closes after `cycle.max_hours` while review work waits (VM-1785/VM-1786; `cycle.size`
     // is retired): a later dev run's first task then stays ready.
     tasks.act(mdb.repos.tasks.get(devTask.id)!, 'review', devWho);

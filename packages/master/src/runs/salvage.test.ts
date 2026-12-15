@@ -334,3 +334,33 @@ describe('RunSalvage (VM-155)', () => {
     expect(item.context).toContain('instead of resolving the conflicts again');
   });
 });
+
+it('a later run’s merged review stays independent of lost work and its salvage (VM-2021)', () => {
+  const { node, project, task, mk } = setup();
+  const lost = mk('lost');
+  const current = mk('succeeded');
+  const at = new Date(T0).toISOString();
+  mdb.repos.tasks.update(task.id, {
+    status: 'review',
+    handoff: 'reworked',
+    merged: { workspace: { sha: 'a'.repeat(40), at, run_id: current.id, base: 'main', paths: [] } },
+  });
+  expect(reopenUnmergedReview({ repos: mdb.repos, events }, lost, 'restart')).toEqual([]);
+  const recovery = new RunSalvage({
+    repos: mdb.repos,
+    events,
+    now: () => clock,
+    tasks: new TaskService({ db: mdb, events }),
+  });
+  recovery.onSalvaged(node.id, {
+    type: 'run.salvaged',
+    run_id: lost.id,
+    at,
+    pushed: [
+      { repo: 'workspace', branch: `vibem/run-${lost.id}`, commits: [{ sha: 'e'.repeat(40), message: 'leftover' }] },
+    ],
+    errors: [],
+  });
+  expect(mdb.repos.tasks.list(project.id).filter((t) => t.type === 'merge')).toHaveLength(1);
+  expect(mdb.repos.tasks.get(task.id)).toMatchObject({ status: 'review', handoff: 'reworked', depends_on: [] });
+});

@@ -4130,8 +4130,8 @@ rules, as dev runs of research and design tasks have). Each VM-803 task
 below that changes a right changes the catalog default, its row(s) in that test and the cell here in the same commit
 (`a → b` becomes `b`).
 
-Notation: **✓** allowed, **✗** refused; **own** = the run's own objects (its run, its branch, the tasks it holds =
-`run.task_ids`, node objects labelled with its run); **related** = tasks it holds or filed, plus their parent,
+Notation: **✓** allowed, **✗** refused; **own** = the run's own objects (its run, its branch, the tasks it currently holds
+(excluding withdrawn claims in `run.stamps.withdrawn_task_ids` from the history in `run.task_ids`, VM-2021), node objects labelled with its run); **related** = tasks it holds or filed, plus their parent,
 subtasks and asking task (`for_task_id`); **proj** = its own project; **all** = every project; **a → b** = today a,
 target b (the task that changes it in the reason). Columns: D dev · T test (a parallel test session, role
 `parallel_test`, has the same rights; it differs only in the claim rules) · M merge · R research · Ds design · Ch chat
@@ -6720,7 +6720,7 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   a review task an active test session holds is not offered to another one, not listed in another session's run
   context, and a test run's action on it is refused (409 `taken_by_run`, `claimed_by_test_session` before VM-1772).
   A review task that reached review after a session started (and was not merged before) is not in its checkout: the
-  session's `vibem next` does not offer it, and its `verify` answers 409 `conflict` (`details.reason:
+  session's `vibem next` does not offer it, and its `verify` or `reject` answers 409 `conflict` (`details.reason:
   not_in_checkout`, VM-1962); a later session verifies it. Since
   VM-1772 every test run's `vibem next` claims (also with one session), and claims cover dev work too: a run's start,
   review or handoff of a task another active work run holds is refused the same way; the holder's repeated review or

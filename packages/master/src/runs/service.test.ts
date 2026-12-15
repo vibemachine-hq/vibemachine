@@ -54,6 +54,25 @@ describe('RunService.start', () => {
     expect(mdb.repos.runs.list()).toHaveLength(0);
   });
 
+  it('refuses to queue a second run for a held task (VM-2021)', async () => {
+    const task = mdb.repos.tasks.create({ project_id: project.id, title: 'held', status: 'in_progress' } as never);
+    const holder = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+      task_ids: [task.id],
+    } as never);
+    await expect(svc.start(project, { task: task.key }, 'owner')).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'taken_by_run',
+      details: { run_id: holder.id },
+    });
+    expect(mdb.repos.runs.list({ project_id: project.id })).toHaveLength(1);
+  });
+
   it('creates a queued run with the mode profile, task, node and the first usable account', async () => {
     const pi = node('pi');
     connected.add(pi.id);

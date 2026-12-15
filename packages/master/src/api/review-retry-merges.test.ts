@@ -95,7 +95,7 @@ describe('review before the first push (VM-1603/1715)', () => {
 });
 
 describe('review with integrate of a task another run holds (VM-1893)', () => {
-  it('answers 409 taken_by_run naming the holder and merges nothing of the other run branch', async () => {
+  it.each([false, true])('refuses another branch before merging (stale listing %s, VM-2021)', async (stale) => {
     const t = mdb.repos.tasks.create({ project_id: project.id, title: 'Held' } as never);
     const task = mdb.repos.tasks.update(t.id, { status: 'in_progress' })!;
     const devRun = (taskIds: string[]) => {
@@ -109,8 +109,8 @@ describe('review with integrate of a task another run holds (VM-1893)', () => {
       } as never);
       return mdb.repos.runs.update(r.id, { status: 'running' } as never) as Run;
     };
+    const other = devRun(stale ? [task.id] : []);
     const holder = devRun([task.id]);
-    const other = devRun([]);
     // The other run pushed its branch: without the claim check its review would merge it.
     const audit: ProxyPushAudit = {
       run_id: other.id,

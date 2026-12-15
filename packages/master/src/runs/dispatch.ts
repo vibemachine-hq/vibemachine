@@ -1802,7 +1802,9 @@ export class NodeRunDispatcher implements RunDispatcher {
     const startNow =
       task?.status === 'ready' &&
       (run.mode === 'merge' ||
-        (run.mode === 'dev' && !step && run.task_ids.length === 0 && closedDevPhase(repos, project) === null));
+        (run.mode === 'dev' &&
+          !step &&
+          (run.task_ids.includes(task.id) || (run.task_ids.length === 0 && closedDevPhase(repos, project) === null))));
     if (task && startNow && this.opts.startTask) {
       try {
         task = this.opts.startTask(task, run);
@@ -1812,6 +1814,8 @@ export class NodeRunDispatcher implements RunDispatcher {
           task: task.key,
           error: err instanceof Error ? err.message : String(err),
         });
+        task = null;
+        answers = [];
       }
     }
     // A dev run's research or design task (VM-1839): that kind's rules follow the dev harness.

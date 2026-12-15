@@ -8,6 +8,7 @@
  * run's open tasks' handoffs (the branch to continue from) and raises one inbox item listing the saved work — all by
  * code, no LLM.
  */
+import { activeHolders, claimIds, superseded } from '../tasks/claims.js';
 import type { JsonObject, NodeRunSalvagedMessage, NodeRunStartMessage, Run } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
@@ -151,15 +152,15 @@ export class RunSalvage {
     // Tasks the run had moved to review, put back to ready when it was lost (VM-632): with a merge task for the salvaged
     // branch they can wait in review again (decided before the salvage note goes on top of their handoff).
     const reopened = new Set(
-      run.task_ids.filter((id) => {
+      claimIds(run).filter((id) => {
         const t = this.opts.repos.tasks.get(id);
         return t?.status === 'ready' && (t.handoff ?? '').startsWith(reopenedNote(run.id));
       }),
     );
     const tasks: { key: string; title: string; status: string }[] = [];
-    for (const id of run.task_ids) {
+    for (const id of claimIds(run)) {
       const task = this.opts.repos.tasks.get(id);
-      if (!task) continue;
+      if (!task || superseded(run, task) || this.heldByActiveRun(task.project_id, task.id)) continue;
       tasks.push({ key: task.key, title: task.title, status: task.status });
       if (!OPEN.has(task.status)) continue;
       const handoff = [note, task.handoff ?? ''].filter(Boolean).join('\n\n').slice(0, HANDOFF_MAX);
@@ -216,9 +217,7 @@ export class RunSalvage {
   }
 
   private heldByActiveRun(projectId: string, taskId: string): boolean {
-    return (['queued', 'starting', 'running', 'idle'] as const).some((status) =>
-      this.opts.repos.runs.list({ project_id: projectId, status }).some((r) => r.task_ids.includes(taskId)),
-    );
+    return activeHolders(this.opts.repos, { project_id: projectId, id: taskId }).some((r) => r.mode !== 'test');
   }
 
   /** The salvaged commits of `pushed` the run's reviews did not merge per task, and the tasks that merged (VM-1605). */
@@ -255,7 +254,7 @@ export class RunSalvage {
     const out: { key: string; id: string }[] = [];
     // A lost merge run (VM-632): its own open merge tasks take the salvaged branch, which already holds the
     // resolution — the next merge run merges that branch instead of redoing the conflicts; no second merge task.
-    const ownMerges = run.task_ids
+    const ownMerges = claimIds(run)
       .map((id) => repos.tasks.get(id))
       .filter((t): t is NonNullable<typeof t> => !!t && t.type === 'merge' && OPEN.has(t.status));
     if (ownMerges.length > 0) {
@@ -325,12 +324,19 @@ export class RunSalvage {
         // The run's tasks in review wait for the merge (VM-528); those put back to ready when the run was lost
         // (VM-632) return to review behind it — their work is on the salvaged branch, a test run verifies it after
         // the merge. Not when a run picked one up meanwhile.
-        for (const id of run.task_ids) {
+        for (const id of claimIds(run)) {
           const t = repos.tasks.get(id);
-          if (!t || t.depends_on.includes(task.id) || mergedIds.has(t.id)) continue;
+          if (
+            !t ||
+            superseded(run, t) ||
+            this.heldByActiveRun(t.project_id, t.id) ||
+            t.depends_on.includes(task.id) ||
+            mergedIds.has(t.id)
+          )
+            continue;
           if (t.status === 'review') {
             repos.tasks.update(t.id, { depends_on: [...t.depends_on, task.id] });
-          } else if (reopened.has(t.id) && t.status === 'ready' && !this.heldByActiveRun(t.project_id, t.id)) {
+          } else if (reopened.has(t.id) && t.status === 'ready') {
             const back =
               `Back in review: the salvaged branch \`${p.branch}\` holds this task's work; merge task ${task.key} ` +
               'merges it, then a test run verifies this task.';

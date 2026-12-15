@@ -1,3 +1,4 @@
+import { activeHolders, claimIds, holds, superseded, withdraw } from './claims.js';
 import {
   DUPLICATES_WINDOW_MINUTES,
   DEFAULT_MAX_ATTEMPTS,
@@ -118,7 +119,7 @@ function dispatchedFor(repos: Pick<Repositories, 'runs'>, projectId: string, sel
   for (const status of ['queued', 'starting'] as const) {
     for (const r of repos.runs.list({ project_id: projectId, status })) {
       if (r.id === self || r.mode === 'test' || r.mode === 'chat' || r.mode === 'controller') continue;
-      for (const id of r.task_ids) out.add(id);
+      for (const id of claimIds(r)) out.add(id);
     }
   }
   return out;
@@ -641,13 +642,17 @@ export class TaskService {
     // A task the run was given is its own whatever its kind (VM-1773): a research run holding a chore takes it. Only
     // merge work stays apart: merge tasks go to merge runs, never dev work to them.
     const ownRouted = (t: Task) => mode === 'test' || (mode === 'merge') === (t.type === 'merge');
-    for (const id of run?.task_ids ?? []) {
+    // Even its own tasks must be in a parallel test session's checkout (VM-2021).
+    const testScope = mode === 'test' ? testRunScope(repos, run) : null;
+    for (const id of run ? claimIds(run) : []) {
       const t = repos.tasks.get(id);
       if (
         t &&
         t.project_id === projectId &&
         ownStatuses.includes(t.status) &&
         ownRouted(t) &&
+        holds(repos, run, t) &&
+        (!testScope || testScope(t)) &&
         !unmerged?.has(t.id) &&
         !designReview?.has(t.id) &&
         depsDone(t) &&
@@ -670,8 +675,7 @@ export class TaskService {
     const focus = pauseFocus(repos, projectId, mode);
     const inScope = (id: string) =>
       (!focus || focus.has(id)) && (!scope || (scope.only ? scope.only.has(id) : !scope.except?.has(id)));
-    // A test session beside dev (VM-183) verifies only what was merged when it started.
-    const testScope = mode === 'test' ? testRunScope(repos, run) : null;
+
     // Design variants (VM-504): a variant subtask goes only to the run started for it (its own task, above); a design
     // that still has to be split into variants waits for the scheduler to split it.
     // Dev runs take design tasks too (VM-1839); the config is resolved only once a design task is looked at.
@@ -754,6 +758,7 @@ export class TaskService {
     const pacedOut = (t: Task) => mode === 'dev' && t.size === 'L' && pacing() !== null;
     // A parent with open subtasks is a container (task VM-108): its subtasks are the work, it completes with them.
     const actionable = (t: Task) =>
+      !run?.stamps.withdrawn_task_ids?.includes(t.id) &&
       !pacedOut(t) &&
       profileOk(t) &&
       (!testScope || testScope(t)) &&
@@ -771,6 +776,7 @@ export class TaskService {
       (!parallel || parallel(t) === null);
     // Why a candidate is not actionable (VM-505): its first blocker.
     const blockedBy = (t: Task): string | null => {
+      if (run?.stamps.withdrawn_task_ids?.includes(t.id)) return `${t.key} was handed back by this run`;
       if (pacedOut(t)) return `${t.key} (size L) waits for the window's reset: ${pacing()}`;
       if (!profileOk(t)) {
         const key = profileOf(t);
@@ -965,7 +971,7 @@ export class TaskService {
     }
     if (pending.length) return pending;
     const held = new Set(
-      ACTIVE_RUN.flatMap((status) => repos.runs.list({ project_id: projectId, status })).flatMap((r) => r.task_ids),
+      ACTIVE_RUN.flatMap((status) => repos.runs.list({ project_id: projectId, status })).flatMap(claimIds),
     );
     const focus = pauseFocus(repos, projectId, 'design');
     return repos.tasks
@@ -1023,7 +1029,7 @@ export class TaskService {
     const held = new Set<string>();
     for (const r of repos.runs.list({ project_id: projectId })) {
       if (r.id === runId || r.ended_at || !(ACTIVE_RUN as readonly string[]).includes(r.status)) continue;
-      for (const id of r.task_ids) held.add(id);
+      for (const id of claimIds(r)) held.add(id);
     }
     const others = [...held]
       .map((id) => repos.tasks.get(id))
@@ -1374,9 +1380,10 @@ export class TaskService {
     for (const runId of runsNamedByMerge(merge)) {
       const run = this.repos.runs.get(runId);
       if (!run || run.project_id !== merge.project_id) continue;
-      for (const id of run.task_ids) {
+      for (const id of claimIds(run)) {
         const t = this.repos.tasks.get(id);
-        if (!t || t.id === merge.id || t.status !== 'review' || t.depends_on.includes(merge.id)) continue;
+        if (!t || superseded(run, t) || t.id === merge.id || t.status !== 'review' || t.depends_on.includes(merge.id))
+          continue;
         // Its work in that repo was merged on review by this run (VM-1603): nothing to wait for.
         if (repo && t.merged?.[repo]?.run_id === run.id) continue;
         const updated = this.repos.tasks.update(t.id, { depends_on: [...t.depends_on, merge.id] }) ?? t;
@@ -1401,7 +1408,7 @@ export class TaskService {
     }
     if (who.kind !== 'run') return null;
     const run = this.repos.runs.get(who.runId);
-    const held = (run?.task_ids ?? [])
+    const held = (run ? claimIds(run) : [])
       .map((id) => this.repos.tasks.get(id))
       .filter((t): t is Task => !!t && t.project_id === projectId);
     const current = held.filter((t) => t.status === 'in_progress').at(-1) ?? held[0];
@@ -2053,17 +2060,17 @@ export class TaskService {
    * next` like any run.
    */
   private steerHolders(task: Task, from: TaskStatus, to: TaskStatus, reason: string, by: string): void {
-    const holders = ACTIVE_RUN.flatMap((status) =>
-      this.repos.runs.list({ project_id: task.project_id, status }),
-    ).filter((r) => r.mode !== 'controller' && r.mode !== 'chat' && r.task_ids.includes(task.id));
+    const holders = this.activeHolders(task).filter((r) => r.mode !== 'chat');
     const keep = to === 'in_progress' || (to === 'review' && from === 'in_progress');
     const next = keep
       ? 'Check whether it still needs your work before you go on.'
       : 'Stop working on it: commit what you have, write its handoff and take your next task with `vibem next`.';
     const text = `[VibeMachine] The ${by} set ${task.key} from ${from} to ${to}: ${reason}\n${next}`;
     for (const run of holders) {
-      if (run.status === 'running') this.opts.steerRun?.(run.id, text);
-      else if (to !== 'in_progress') {
+      if (run.status === 'running') {
+        if (!keep && !(to === 'review' && run.mode === 'test')) withdraw(this.repos, run, task.id);
+        this.opts.steerRun?.(run.id, text);
+      } else if (to !== 'in_progress') {
         this.repos.runs.update(run.id, { task_ids: run.task_ids.filter((id) => id !== task.id) });
       }
     }
@@ -2128,7 +2135,7 @@ export class TaskService {
     // VM-1606) gets it as it is: `start` is idempotent for the run that holds it.
     if (action === 'start' && who.kind === 'run' && who.runId && task.status === 'in_progress') {
       const fresh = this.repos.tasks.get(task.id);
-      if (fresh?.status === 'in_progress' && this.repos.runs.get(who.runId)?.task_ids.includes(task.id)) return fresh;
+      if (fresh?.status === 'in_progress' && holds(this.repos, this.repos.runs.get(who.runId), fresh)) return fresh;
     }
     const repeated = this.repeatedAction(task, action, who);
     if (repeated) return repeated;
@@ -2144,13 +2151,13 @@ export class TaskService {
     if (who.kind !== 'run' || (action !== 'review' && action !== 'verify')) return null;
     const fresh = this.repos.tasks.get(task.id);
     if (!fresh || !REPEATED[action].includes(fresh.status)) return null;
-    return this.repos.runs.get(who.runId)?.task_ids.includes(task.id) ? fresh : null;
+    return holds(this.repos, this.repos.runs.get(who.runId), fresh) ? fresh : null;
   }
 
   /**
    * Exclusive claims (tasks VM-333, VM-1772): a run may not work on a task another active run holds — start, review,
    * release or a handoff of a ready/in-progress task held by another work run (dev, merge, research, design), verify or
-   * reject of a task in review another test run holds. The run's own tasks (in its `task_ids`) are exempt. A task the
+   * reject of a task in review another test run holds. The current holder is exempt. A task the
    * run filed itself is not (VM-1940): while nobody else holds it the run may start, hand off and review it (VM-881),
    * but once another live run holds it the filer gets the same 409 as any other run. A run that lost a race (the task already moved on in another run's hands) hears who took it
    * instead of a bare transition error. 409 `taken_by_run` with the holder.
@@ -2159,8 +2166,8 @@ export class TaskService {
     if (who.kind !== 'run' || who.mode === 'chat' || who.mode === 'controller') return;
     const run = this.repos.runs.get(who.runId);
     if (!run) return;
-    if (action === 'verify' && run.mode === 'test') this.checkTestScope(task, run);
-    if (run.task_ids.includes(task.id)) return;
+    if ((action === 'verify' || action === 'reject') && run.mode === 'test') this.checkTestScope(task, run);
+    if (holds(this.repos, run, task)) return;
     const testAction = action === 'verify' || action === 'reject';
     const workAction = action === 'start' || action === 'review' || action === 'release' || action === 'handoff';
     if (!testAction && !workAction) return;
@@ -2178,7 +2185,11 @@ export class TaskService {
       // A start or review of a task that already moved on (review, done …): the run that holds it took it.
       holder = others.find((r) => r.mode !== 'test') ?? others[0];
     }
-    if (!holder) return;
+    if (!holder) {
+      if (action !== 'handoff' && run.stamps.withdrawn_task_ids?.includes(task.id))
+        throw HttpError.conflict(`${task.key} was handed back by this run; take another task with \`vibem next\``);
+      return;
+    }
     const verb = action === 'handoff' ? 'write the handoff of' : action;
     throw new HttpError(
       409,
@@ -2274,9 +2285,7 @@ export class TaskService {
 
   /** Active runs (any mode but controller) that hold the task in their `task_ids`. */
   private activeHolders(task: Pick<Task, 'id' | 'project_id'>): Run[] {
-    return ACTIVE_RUN.flatMap((status) => this.repos.runs.list({ project_id: task.project_id, status })).filter(
-      (r) => r.mode !== 'controller' && r.task_ids.includes(task.id),
-    );
+    return activeHolders(this.repos, task);
   }
 
   /**
@@ -2289,7 +2298,7 @@ export class TaskService {
     const mode = who.mode;
     if (mode !== 'merge' && mode !== 'dev' && !isSideMode(mode)) return;
     const run = this.repos.runs.get(who.runId);
-    if (run?.task_ids.includes(task.id)) return;
+    if (holds(this.repos, run, task)) return;
     const routes = this.sideModesOf(task.project_id);
     const taskKind = kindOfType(routes, task.type) ?? 'dev';
     // A dev run's kind (VM-1839): any while it holds no task.
@@ -2353,7 +2362,7 @@ export class TaskService {
 
   /** A run releases only a task it holds (task VM-885, SPEC §12.1 `tasks.release`). */
   private checkRunRelease(task: Task, who: Extract<TaskActor, { kind: 'run' }>): void {
-    if (this.repos.runs.get(who.runId)?.task_ids.includes(task.id)) return;
+    if (holds(this.repos, this.repos.runs.get(who.runId), task)) return;
     const holder = this.activeHolders(task)[0];
     throw new HttpError(
       403,
@@ -2549,6 +2558,12 @@ export class TaskService {
         // `vibem next` of that run follow `run.task_ids`. A released task leaves them (task VM-885).
         if (who.kind === 'run' && action === 'release') this.unclaimForRun(who.runId, task.id);
         else if (who.kind === 'run') this.claimForRun(who.runId, task.id);
+        if (action === 'reject' || action === 'reopen' || (action === 'start' && who.kind === 'run')) {
+          for (const holder of this.activeHolders(task)) {
+            if (action === 'start' && who.kind === 'run' && holder.id === who.runId) continue;
+            withdraw(this.repos, holder, task.id);
+          }
+        }
         if (duplicate && next && who.kind === 'run')
           created.push(this.duplicateNotice(next, duplicate, from, note!, who));
         resolved.push(...this.resolveStaleItems(task, next?.status ?? task.status, created, action === 'block'));

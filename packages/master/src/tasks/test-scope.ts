@@ -16,6 +16,7 @@
  * With `workflow.mode` direct and one session nothing else of the project runs beside a test session and every
  * review task is in scope.
  */
+import { claimIds } from './claims.js';
 import { workCycle, type Run, type Task } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { projectConfigOf } from '../runs/side-modes.js';
@@ -53,7 +54,7 @@ export function testRunScope(repos: ScopeRepos, run: Run | undefined): ((task: T
   for (const r of repos.runs.list({ project_id: run.project_id, since: lookback })) {
     if (r.id === run.id || r.mode === 'test') continue;
     const open = r.ended_at ? r.ended_at > start : ACTIVE.has(r.status);
-    if (open) for (const id of r.task_ids) unmerged.add(id);
+    if (open) for (const id of claimIds(r)) unmerged.add(id);
   }
   return (task) => {
     if (task.status !== 'review') return true;
@@ -160,7 +161,7 @@ export function unmergedReview(
     .list({ project_id: projectId, since })
     .filter((r) => r.id !== selfRunId && r.mode !== 'test')
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
-  for (const r of runs) for (const id of r.task_ids) if (wanted.has(id)) last.set(id, r);
+  for (const r of runs) for (const id of claimIds(r)) if (wanted.has(id)) last.set(id, r);
   let merges: Task[] | null = null;
   for (const task of review) {
     const r = last.get(task.id);
@@ -243,7 +244,7 @@ export function claimedByOtherTests(
   for (const status of ACTIVE) {
     for (const r of repos.runs.list({ project_id: projectId, mode: 'test', status: status as Run['status'] })) {
       if (r.id === runId) continue;
-      for (const id of r.task_ids) out.add(id);
+      for (const id of claimIds(r)) out.add(id);
     }
   }
   return out;
@@ -258,7 +259,7 @@ export function unclaimedReview(repos: Pick<Repositories, 'runs' | 'tasks'>, pro
   const held = new Set<string>();
   for (const status of ACTIVE) {
     for (const r of repos.runs.list({ project_id: projectId, status: status as Run['status'] })) {
-      for (const id of r.task_ids) held.add(id);
+      for (const id of claimIds(r)) held.add(id);
     }
   }
   return repos.tasks.list(projectId, { status: 'review' }).filter((t) => !held.has(t.id)).length;

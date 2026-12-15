@@ -5705,3 +5705,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   and workflow names as the project. Webhooks and polls now apply the full VM-1538 rule before publishing a
   completion. Only events bearing the positive verdict can start work, including on replay. A branch filter or
   pinned run narrows the eligible runs without granting trust. Old events stay in the log for audit.
+
+### 2026-12-15 — Current task claims and run history (VM-2021)
+
+Rejection and reassignment withdraw claims without removing historical task links used by summaries and cost
+attribution. A voluntary release still removes its link (VM-885). A run cannot reclaim withdrawn work through
+`next`, a retry or a review with integration. An explicit run start respects existing claims. Test sessions
+check their checkout for rejection as well as verification. Run cleanup and salvage leave later attempts alone.

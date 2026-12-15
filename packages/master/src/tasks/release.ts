@@ -6,6 +6,7 @@
  * stopped or one a node refused at start — `placement refused on this node: …`, VM-226 — is not the task's fault). {@link reconcileOrphanTasks} does the same for `in_progress` tasks no active run
  * holds (master restarts, runs that vanished), at startup and periodically.
  */
+import { claimIds, superseded } from './claims.js';
 import { PLACEMENT_REFUSED_PREFIX, type JsonObject, type Run, type RunStatus, type Task } from '@vibem/shared';
 import { TERMINAL_RUN_STATUSES } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
@@ -75,7 +76,7 @@ export function releaseRunTasks(
 ): Task[] {
   if (!TERMINAL_RUN_STATUSES.has(run.status)) return [];
   const out: Task[] = [];
-  for (const id of run.task_ids) {
+  for (const id of claimIds(run)) {
     const task = deps.repos.tasks.get(id);
     if (!task || task.status !== 'in_progress') continue;
     if (heldElsewhere(deps, task, run.id)) continue;
@@ -112,9 +113,9 @@ export function reopenUnmergedReview(deps: ReleaseDeps, run: Run, reason: string
     : ' The node may still salvage its work to a branch (a later note names it); otherwise redo what the handoff ' +
       'below describes.';
   const out: Task[] = [];
-  for (const id of run.task_ids) {
+  for (const id of claimIds(run)) {
     const task = deps.repos.tasks.get(id);
-    if (!task || task.status !== 'review') continue;
+    if (!task || task.status !== 'review' || superseded(run, task)) continue;
     if (heldElsewhere(deps, task, run.id)) continue;
     // Merged on review by this run (VM-1603/1605): its work is in the merge branch already, so it stays test work
     // (SPEC §6.5 "After per-task merges"; VM-1789). Salvage skips the same tasks.
@@ -152,7 +153,9 @@ function heldElsewhere(deps: ReleaseDeps, task: Task, exceptRun: string | null):
   return HOLDING.some((status) =>
     deps.repos.runs
       .list({ project_id: task.project_id, status })
-      .some((r) => r.id !== exceptRun && r.task_ids.includes(task.id)),
+      .some(
+        (r) => r.id !== exceptRun && (task.status === 'review' || r.mode !== 'test') && claimIds(r).includes(task.id),
+      ),
   );
 }
 

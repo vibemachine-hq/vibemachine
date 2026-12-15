@@ -242,12 +242,12 @@ describe('task status machine (task 19)', () => {
 
   it('reject → ready with attempts+1 and the note as handoff; max_attempts → blocked + inbox item', async () => {
     const t = await add({ title: 'Flaky', max_attempts: 2 });
-    const dev = runToken('dev');
-    const test = runToken('test');
     const cycle = async (note: string) => {
+      // Rejection ends both claims. Each attempt gets a new worker and a checkout with that review.
+      const dev = runToken('dev');
       await act(t.key, 'start', dev);
       await act(t.key, 'review', dev);
-      return act(t.key, 'reject', test, note);
+      return act(t.key, 'reject', runToken('test'), note);
     };
     const r1 = await cycle('button misaligned');
     expect(r1.body).toMatchObject({ status: 'ready', attempts: 1, handoff: 'Rejected (attempt 1): button misaligned' });
