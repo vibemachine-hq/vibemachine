@@ -1,7 +1,7 @@
 # Web UI bug hunt, 15 December 2026 · VM-1994
 
 <!-- BEGIN summary -->
-**51 bug tasks filed** in M33 (labels `ui`, `bug-hunt`) for 52 confirmed findings: 0 P1, 9 P2, 42 P3. 1 confirmed findings wait unfiled (the run's task guard): PF1. 27 unconfirmed suspicions are listed apart and not filed.
+**53 bug tasks filed** in M33 (labels `ui`, `bug-hunt`) for 54 confirmed findings: 1 P1, 10 P2, 42 P3. 33 unconfirmed suspicions are listed apart and not filed.
 <!-- END summary -->
 
 This hunt ran in two parts. Part 1 (run `01M9WB1X`, `e3ba16e0`) built the tooling and found the live-update bugs and
@@ -115,7 +115,8 @@ findings hold for both.
 | D3 | VM-2096 | P3 | /nodes/pi5-master (Rename pi5-master), /projects/shop/settings?sectio… | 1280, 390 | light, dark | Forms show only 'Invalid request body.' when the master refuses a field: its per-field reason (validation_failed details) is dropped | `01M9WGWSRDMHYGGHC8DE1TNJCE`, `01M9WGWT1WBNR7APWS41BKR4XP`, `01M9WGWTY0S6N8ZM67WKZWWPAS` |
 | D1 | VM-2097 | P3 | /projects/sync-music/board?view=lanes (lane ⋮ menu); /projects/shop/b… | 390, 1280 | light, dark | Board popovers hidden: at 390 a short lane's ⋮ menu is clipped by its lane card (Close lane… cut off); Filters opens under the task drawer | `01M9WGWW5P46P4X52ZRC3M1JAE`, `01M9WGWWBA7A9M09RBHGQ79419` |
 | D2 | VM-2098 | P3 | /projects/shop/memory (Export now; at 390 inside More memory actions)… | 1280, 390 | light, dark | Expected refusals answer HTTP 409 and log console errors: Memory › Export now without a workspace repo, MCP › Check now with no node | `01M9WGWX0V8DW3JA3Q8W24BWF8`, `01M9WGWX5NBJME9J08PXGN6VAY` |
-| PF1 | not filed | P2 | /projects/<slug>/settings?section=danger, /projects?status=archived (… | 1280, 390 | light, dark | An archived project cannot be restored from the UI: no Resume/Unarchive in the header, the phone sheet, the Projects row menu or the Danger zone | pf1-sheet.png (not uploaded) |
+| PF1 | VM-2099 | P2 | /projects/<slug>/settings?section=danger, /projects?status=archived (… | 1280, 390 | light, dark | An archived project cannot be restored from the UI: no Resume/Unarchive in the header, phone sheet, Projects row menu or Danger zone | `01M9WHJHS390PPYF6C46NA4DE2` |
+| PF2 | VM-2100 | P1 | /pipelines/<name> (Delete dialog), /pipelines/<name>/runs, /pipelines… | 1280, 390 | light, dark | Deleting a pipeline wipes all its runs and step logs although the dialog promises 'Its history stays'; run pages show 'Run not found' | `01M9WHV42D0TZY8MXVX7M48X6G`, `01M9WHV4697VR2RX073G8AQHFW` |
 
 ### Unconfirmed suspicions (not filed)
 
@@ -146,6 +147,12 @@ findings hold for both.
 - **states** · Settings › Tokens › Create token: a name of spaces only disables Create without saying why (1280 light) — 
 - **states** · Project › Automations › Add rule: an unknown event ('no.such.event') disables Add rule with no visible reason (1280 light) — 
 - **states** · Search/command palette: 'SHO-1' also ranks 'Shop' and other '1' matches (relevance; the class of bulk B1) — 
+- **pflows** · Controller/chat composer: with the node offline the composer invites typing and the hint 'messages reach the session once it is back' (ControllerChat.tsx:130-135) is shown only as a tooltip, an sr-only live region or the narrow-card note (… — The red refusal under the composer is clear and the text is kept, so nothing is lost; the hint only matters when a session is already running. Wording/visibility issue, not worth its own task.
+- **pflows** · Memory: after deleting the selected entry the detail pane shows 'Entry not found' (also after a reload, the URL keeps ?entry=) instead of going back to 'Select an entry' — Cosmetic (P3); reproduced twice (mem2-* shots). Could be grouped into a Memory cosmetics task if one is filed.
+- **pflows** · Project description can be set only when the project is created: Settings › General shows it read-only (ProjectSettings.tsx:325, only when set) and no UI or CLI field edits it, although PATCH /projects/:id accepts description (shared/src/s… — Low impact: the description is used only as the default of 'Save as template' (templates/Templates.tsx:405) and on repo creation. A gap rather than a bug; possibly intended.
+- **pflows** · Inconsistent save models in Project Settings: MCP switches and skill mode checkboxes save at once, Tools/Permissions/Registry use the bottom unsaved bar with Save, Prompts and Rules use a per-card 'Save new version'; the skill mode checkbo… — Each model works and persists; dropped unsaved changes on navigation are VM-2073 (FL5). Design consistency only.
+- **pflows** · Skills › Delete uses a native window.confirm (SkillsPanel.tsx:367) — the only delete in the app besides DangerSwitches without the in-app confirm dialog (unthemed in dark, browser chrome on phones) — Works; cosmetic/consistency (P3).
+- **pflows** · Expected refusals still log console errors: Run runbook / Start chat / controller send without a node answer 409 and the browser logs 'Failed to load resource … 409' — Same class as VM-1256 / VM-616 (409/502 console noise on refusals); not re-reported.
 
 ### Coverage per area
 
@@ -164,6 +171,7 @@ findings hold for both.
 - Part 2 (c52a8d54): observe.mjs at 1280 light; focused re-shoots of L1 (card and task Cost live vs reload), L2 (header sampled every 2 s against GET /runs), L3 (controller session from the chat page), L4 (two open stall cards at 1280 light and 390 dark); 6 dev runs started at once with Runs, Dashboard and a run page open (1280 dark): rows, statuses and run page followed live (header lag only, L2)
 - Reconnect after missed events: events.tsx:131 invalidates every query on a reconnect (attempt > 0), so events missed while offline are refetched — code read, no finding
 - Part 2, 390 dark: Projects, node page, Board, Workbench, Jobs, Milestones, Controller, More and the run page compared live vs reload around a run: only the Board card cost differs (L1); the Milestones 'moved to Board › Milestones' notice is a one-time redirect note
+- Part 2 flows on the replay node: Run now › Dev from the phone header (opens the new run), Stop › Finish and stop (banner with Cancel, ends 'succeeded · finished on request'), a half-typed New task dialog through a run start and end (text kept), the sidebar theme toggle on 8 pages vs a fresh load (same) — fine
 - not covered: Workbench Terminal/Browser with a live node (the replay node has no Docker)
 - not covered: Research and design runs live
 
@@ -276,6 +284,26 @@ findings hold for both.
 
 - Repos & Git: add a built-in repo (dialog, persisted after reload, header '1 repo'), edit merge target (saved as merge_to), remove (confirm dialog, gone after reload) at 1280 light and 390 dark — fine
 - Danger zone: archive (Projects counts, Archived filter, sidebar 'All projects (4)'), delete → Trash → Restore (back as archived) — fine apart from PF1
+- Project rename inline to 'Sync Music — 同步音乐 🎵' (CJK + emoji): title, sidebar, Projects, Dashboard, Inbox and Usage agree after reload — fine
+- Pin/unpin from the project header and the Projects row menu, Alt+ArrowUp reorder in the sidebar, order kept after reload; a pinned project that is archived leaves the pinned list; Trash › Restore of an active pinned project brings it back active and still pinned — fine
+- Danger zone (2nd pass): Delete project… (type the slug) → Projects › Trash (purge date shown) → Restore → active again, built-in workspace repo kept — fine
+- Skills: New skill (inline SKILL.md editor with preview) → Create → 'Custom 1' after reload; enable for dev (saved at once, kept after reload); Delete (native confirm) → 'Custom 0' at 390 dark — fine
+- Rules: per-mode rules saved twice (v1, v2), Versions with diffs, Revert v1 (confirm dialog) → v3 with v1's text after reload, at 1280 light and 390 dark — fine
+- Prompts: 'What the run verifies before review' to Full → 'Save new version' → PROJECT pill and value kept after reload — fine
+- Permissions: Dev runs tasks.create → deny, '1 unsaved permission change' bar → Save → kept after reload (nav badge 'Permissions 1', 'Dev runs (1 changed)' at 390 dark) — fine
+- Tools: add ripgrep needs Save in the unsaved bar; after Save 'Added here 1' after reload — fine. MCP: per-mode switch saves at once and is kept after reload — fine
+- Registry: Container registry → none (unsaved bar) → Save → kept after reload → back to the default — fine
+- Memory: create a Fact with Cyrillic/CJK title, markdown body and tags; search in CJK, Cyrillic and English; Edit at 390 dark (kept after reload); Mark stale; Supersede dialog; Delete with confirm; kind chips write ?kinds= and survive a reload — fine (memory entries have no pin/unpin: only the project state is pinned, by design)
+- Pipelines (project): create with validation ('Name: expected a lower-case name such as deploy-web'), http step run succeeded, edit to a 404 URL → v2 run failed with 'HTTP 404, expected 200', listed on the global page, delete at 390 dark — fine apart from PF2
+- Pipelines (global): New pipeline form → Create, Test (dry-run plan 'ready to run', step and env list), Run dialog → run page live → succeeded, Runs view after reload, Delete — PF2
+- Runbooks (/projects/tcl-tv-cleanup/runbooks): add with a non-Latin name (input validation 'The steps use {{host}} — add it as an input.' is clear), edit via the row menu at 390 dark (v2 after reload), run without a node → clear 'No node can take the run' in the dialog — fine
+- Chats: chats live in the Controller tab now ('Chats moved to the Controller tab'); New chat dialog (provider, model, effort, node, first message) → Start chat without a live node → 'No node can take the run: pi5-master: unreachable.' in the dialog, text kept; controller message without a node → same refusal under the composer at 1280 and 390 — fine. Chats have no rename/archive/delete by design (…
+- Workbench: Files of a project without repos ('No repositories … Repos') and with an external repo and no ready node ('No node is ready: files come from a node's copy … Open node'); Containers with the only node unreachable ('containers are unknown') — fine
+- Skills: 'Override in this project' on built-in merge-resolution → override v1 (Built-in 13, Overrides 1), edit → Save v2 → after reload v2 with 'Diff vs built-in', 'Reset to built-in' and the inherited merge mode — fine
+- not covered: End chat / chat merge of a live chat: no node could start one on this master (seed node unreachable, no live node on 3109)
+- not covered: Runbook run on a real node and its run page; pipeline node/ssh/docker targets (need a node or a test machine)
+- not covered: Project description: no editor exists after creation (see suspicions), so no edit flow to test
+- not covered: Dark-theme passes at 1280 and light at 390 for every screen (each flow ran at 1280 light and/or 390 dark only)
 
 <!-- END report.py -->
 

@@ -90,7 +90,8 @@ if '--write' in sys.argv:
     susp = sum(len(json.load(open(os.path.join(FINDINGS, f'{a}.json'))).get('suspicions', [])) for a in areas)
     summary = (f"**{len(keys)} bug tasks filed** in M33 (labels `ui`, `bug-hunt`) for {sum(1 for _, f in allf if filed.get(f['id']))} "
                f"confirmed findings: {by['P1']} P1, {by['P2']} P2, {by['P3']} P3. ")
-    summary += (f"{len(waiting)} confirmed findings wait unfiled (the run's task guard): {', '.join(waiting)}. " if waiting else '')
+    summary += (f"{len(waiting)} confirmed finding{'s' if len(waiting) != 1 else ''} wait{'s' if len(waiting) == 1 else ''} "
+                f"unfiled (the run's task guard): {', '.join(waiting)}. " if waiting else '')
     summary += f"{susp} unconfirmed suspicions are listed apart and not filed."
     if '<!-- BEGIN summary -->' in doc:
         h, rest = doc.split('<!-- BEGIN summary -->', 1)
