@@ -138,6 +138,49 @@ describe('reviewInRun (VM-1604)', () => {
     expect(h.out[0]).toContain('nothing to merge');
   });
 
+  it('names the same pushed tip on another review after it landed, even when main advanced (VM-1997)', async () => {
+    const sha = await commit(ws, 'fix.txt', 'both tasks');
+    const h = harness();
+    expect(await h.go()).toBe(0);
+    await run(origin, 'update-ref', 'refs/heads/main', sha);
+    await landOnMain('more.txt', 'other work');
+    expect(await h.go()).toBe(0);
+    expect(h.calls).toEqual([[{ repo: 'workspace', sha }], [{ repo: 'workspace', sha }]]);
+    expect(await run(ws, 'rev-parse', 'HEAD')).toBe(sha);
+    expect(await remoteHead(BRANCH)).toBe(sha);
+
+    // A cached tracking ref still matches, but the remote branch has advanced or disappeared.
+    await run(origin, 'update-ref', `refs/heads/${BRANCH}`, await remoteHead('main'));
+    expect(await h.go()).toBe(0);
+    expect(h.calls.at(-1)).toBeNull();
+    await run(origin, 'update-ref', '-d', `refs/heads/${BRANCH}`);
+    expect(await h.go()).toBe(0);
+    expect(h.calls.at(-1)).toBeNull();
+  });
+
+  it('does not credit a previously landed repo when reviewing new work elsewhere', async () => {
+    const sha = await commit(ws, 'a.txt', 'first task');
+    const h = harness();
+    await h.go();
+    await run(origin, 'update-ref', 'refs/heads/main', sha);
+    await run(other, 'pull', '-q', 'origin', 'main');
+    const second = await commit(other, 'b.txt', 'second task');
+    const integrate: ReviewCall = async (items) => {
+      expect(items).toEqual([{ repo: 'lib', sha: second }]);
+      return { conflict: null };
+    };
+    await reviewInRun({
+      git,
+      repos: [repo(), { ...repo(), name: 'lib', dir: other }],
+      branch: BRANCH,
+      key: 'VM-2',
+      review: integrate,
+      attempts: h.attempts,
+      out: () => undefined,
+      err: () => undefined,
+    });
+  });
+
   it('merge_to moved on other files: merges it in cleanly, pushes and integrates the merge commit', async () => {
     await commit(ws, 'c.txt', 'mine\n');
     await landOnMain('d.txt', 'theirs\n');
@@ -217,6 +260,62 @@ describe('reviewInRun (VM-1604)', () => {
     expect(h.calls).toEqual([null]);
     expect((await git(origin, ['rev-parse', '--verify', '--quiet', `refs/heads/${BRANCH}`])).code).not.toBe(0);
     expect(h.out[0]).toContain('unmerged (--no-merge)');
+  });
+});
+
+describe('reviewInRun on a remote without merge_to (VM-2005)', () => {
+  /** A new project's first run: an empty bare remote and a session repo with an unborn run branch. */
+  async function emptyRemote(): Promise<{ bare: string; dir: string }> {
+    const bare = join(root, 'empty.git');
+    const dir = join(root, 'fresh');
+    await mkdir(bare);
+    await run(bare, 'init', '-q', '--bare', '-b', 'main');
+    await mkdir(dir);
+    await run(dir, 'init', '-q', '-b', BRANCH);
+    await run(dir, 'remote', 'add', 'origin', bare);
+    return { bare, dir };
+  }
+  const go = (repos: PlanRepo[], h = harness()) =>
+    reviewInRun({
+      git,
+      repos,
+      branch: BRANCH,
+      key: 'NEW-1',
+      review: (integrate) => {
+        h.calls.push(integrate);
+        return Promise.resolve({ conflict: null });
+      },
+      attempts: h.attempts,
+      out: (l) => h.out.push(l),
+      err: (l) => h.err.push(l),
+    });
+
+  it('pushes the run branch and reviews unmerged: the run-end merge creates the branch', async () => {
+    const { bare, dir } = await emptyRemote();
+    const sha = await commit(dir, 'README.md', '# New project\n', 'first files');
+    const h = harness();
+    expect(await go([{ name: 'workspace', role: 'workspace', dir, track: 'main' }], h)).toBe(0);
+    expect(h.calls).toEqual([null]);
+    expect(await run(bare, 'rev-parse', `refs/heads/${BRANCH}`)).toBe(sha);
+    expect(h.out[0]).toMatch(/NEW-1: in review unmerged; the remote has no merge branch yet in workspace \(main\)/);
+  });
+
+  it('an empty repo the task never touched (unborn branch) does not block a review of another repo', async () => {
+    const { dir } = await emptyRemote();
+    const sha = await commit(ws, 'c.txt', 'mine\n');
+    const h = harness();
+    expect(await go([repo(), { name: 'docs', role: 'code', dir, track: 'main' }], h)).toBe(0);
+    expect(h.calls).toEqual([[{ repo: 'workspace', sha }]]);
+    // Nothing anywhere: no throw on the unborn branch either.
+    const h2 = harness();
+    expect(await go([{ name: 'docs', role: 'code', dir, track: 'main' }], h2)).toBe(0);
+    expect(h2.calls).toEqual([null]);
+  });
+
+  it('a remote that cannot be read still fails the review', async () => {
+    await run(ws, 'remote', 'set-url', 'origin', join(root, 'gone.git'));
+    await commit(ws, 'c.txt', 'mine\n');
+    await expect(harness().go()).rejects.toThrow(/git fetch origin main failed/);
   });
 });
 

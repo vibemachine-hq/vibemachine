@@ -364,6 +364,8 @@ one project.
   that comes back reports its live sessions in `hello`; any the master already ended is stopped there (kill), so two
   runs never work one task.
 - Node protocol 46 adds streamed test-machine file transfers (`test_machine.copy.*`): 45 KiB chunks use per-chunk acknowledgements for backpressure, while tar data stays out of JSON payloads larger than the channel limit. The run-scoped API checks that the machine belongs to the active run before opening a Docker archive stream (VM-1534).
+- Node protocol 48 adds `git.merge.sha` (VM-1995). The master sends a pinned merge only to a node that supports
+  it. A protocol 47 node can still merge a branch at run end.
 - The master accepts node protocol N and N-1 (`welcome.proto` = the node's version); anything else → node is
   cordoned (`cordon_reason: protocol_mismatch`), UI offers "update node"; its next compatible hello uncordons it
   (event "node <name> is back: protocol N", task VM-450).
@@ -555,7 +557,9 @@ Renaming changes `name` only (CLI session stores are keyed by path, so the slug/
   (active|paused|done → archived), `done` (active|paused → done); repeating the current status is a no-op, other
   moves → 409 `invalid_transition`. Create, update and status changes are activity entries (`project.*`).
   Paused stops only the automatic run starts (owner decision 2026-12-06, task VM-939): the scheduler (main stream,
-  lanes, side runs), OOM retries, schedules and automations get 409 `project_paused`. Everything else works: active
+  lanes, side runs), OOM retries, schedules and automations get 409 `project_paused`, and so do the chats of scheduled
+  and device-triggered runbooks (VM-2019; the owner's or a controller's Run now on a runbook question starts it by
+  hand). Everything else works: active
   runs keep working (`tasks/next`, start, handoff, review, inbox, memory, push and merge at the end), the owner and
   controllers start any mode by hand (UI Run now / Start run, `vibem run start`, merge runs), controller and chat
   sessions start and resume (task VM-160), and no task, inbox, memory or config call is refused for the pause. The
@@ -644,6 +648,10 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   path is `/git-proxy/<repo>.git` (the run's project; `<repo>` = the repo name or the last segment of its remote) or
   `/git-proxy/<slug>/<repo>.git`. Upstream the master uses the repo's own vault credential (a generic remote), else the
   project's provider credential where the project has provider access, else none; no credential reaches the run.
+  **Master restart (VM-2013).** The master stores hashes of run and node proxy tokens with their original grants
+  and expiry. Agent grants are valid only for starting or running runs. Node grants retain their separate salvage
+  lifetime. The master seals the provider Git environment with the vault key and run ID for node re-adoption,
+  restores it for active runs on startup, and deletes it at run end. Re-adoption keeps the running agent's tokens.
   **SSH remotes (task VM-960)** — `ssh://…` and scp-like `user@host:path`, named like the others — are served too,
   for fetch and for the agent's push of its own run branch (task VM-962): the run still talks smart HTTP to the proxy,
   and for each request the master opens one SSH channel to the remote with the project's deploy key and only the
@@ -652,7 +660,9 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   https one (VM-806: held in memory, inflated, own branch only, no force/delete/tags, blob size and secret checks, a
   refusal in report-status, audited as `run.agent_push`); only a push that passed goes down a receive-pack channel, whose
   advertisement is skipped, and the remote's own report-status goes back to git. The push is audited `ok` when
-  receive-pack exited 0, else `upstream_error` with ssh's first message line. `info/refs` answers with the remote's advertisement; each POST (v2 `ls-refs` /
+  receive-pack exited 0 and its report-status took every ref, `refused` with git's reason when it reports a `ng` ref or
+  a failed unpack (VM-1996, as for https: a declining hook, push protection, a ruleset), else `upstream_error` with
+  ssh's first message line. `info/refs` answers with the remote's advertisement; each POST (v2 `ls-refs` /
   `fetch`, a v0 negotiation round) is a fresh channel whose advertisement is skipped. The client's `Git-Protocol`
   (allow-listed) goes along with `SendEnv`; a server that drops it answers v0. Nothing is cached; the key is written
   for the channel only (0600 under `<data>/ssh-bridge`, removed when it ends) and never leaves the master. A failure
@@ -692,7 +702,9 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   request in memory (at most `git.push_max_mb`, default 200 MiB) and checks it in plain JS before it goes upstream with
   the master's credential: only the own branch (other branches, `main` included, and tags are refused: "main changes
   only through the platform merge"), no deletion, no force (the new commit must reach the old one through the pushed
-  commits), no blob over `git.push_max_blob_mb` (default 50 MiB) and none matching a distinctive secret shape
+  commits; when the path runs through commits the upstream already has, e.g. a fast-forward to `merge_to` after a
+  per-task merge, the master fetches the pack's boundary commits from the upstream into a commits-only cache,
+  `<data>/git-proxy-ancestry`, and accepts the push when the old commit is their ancestor, VM-1999), no blob over `git.push_max_blob_mb` (default 50 MiB) and none matching a distinctive secret shape
   (Anthropic/OpenAI/GitHub/VibeMachine tokens, private keys, JWTs, AWS access keys), each blob scanned whole: the
   proxy adds `no-thin` to the receive-pack advertisement so git sends full objects, and refuses a pack that still holds
   thin deltas (VM-1271); a refusal names the file and the rule in git's own report (`remote: vibem: …`, `! [remote rejected]`). Both limits are owner-only config keys. Every
@@ -780,7 +792,9 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   target (timestamps, `waiting_on`, `blocked`/`approval` inbox items, request waiters, parent settling); the change is
   recorded in the task history and Activity as "controller set status X → Y: <reason>". A run holding the task is
   never orphaned: a running one is steered off it (or told to check it, when set to `in_progress`), one that has not
-  started yet loses it from its `task_ids`. Runs keep the action rules above. Deleting a task stays unconfirmed
+  started yet loses it from its `task_ids`. Their actions that move a task off `in_progress` or `ready` (cancel, block,
+  reopen, unready, release) steer its holders the same way (VM-2023); moves off `review` do not (its listers may be
+  stale). Runs keep the action rules above. Deleting a task stays unconfirmed
   (decision 2026-11-27); cancelling needs no approval.
 - Links: task ↔ runs, task ↔ commits (per repo), task ↔ inbox items, task ↔ memory entries.
 - **Run edits are scoped** (task VM-886, §12.1): a run changes title, description, acceptance, type, labels and
@@ -809,15 +823,23 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   capability `followup.create`, every role) files a task in `backlog` (label `followup`, its description names the
   trigger; any type, also from research/design runs, because it is always backlog) and a `followups` row (`waiting`).
   Triggers: `merged` — the task is `done` (done only after a test run verified its merged work, VM-529);
-  `deployed` — merged and a pipeline run (§17.45) of `<pipeline>` (none named: of any pipeline of the project) that
-  started after the task was done succeeded (VM-991: pipelines replaced environments); `@master` (when the project
-  has no pipeline of that name) is the platform itself: the
-  running master was built after the task was done; `answered` — the inbox item has an answer, which is added to the
+  `deployed:<KEY>` (VM-1954) — merged and the running master contains it: the build's commit (`build-info.json`) is
+  looked up in each repo of the project in the master-side merge-scan cache (the merge branch fetched, the commit
+  itself when the merge branch lacks it, e.g. a build of `main`), and the task's merge commit (`merged[repo].sha`,
+  VM-1603) must be in its history; a task merged at run end (no merge commit recorded) needs a build of that repo
+  made after the task was done. A project the master is not built from (no repo has the build's commit) keeps the
+  pipeline meaning below with any pipeline; without a build stamp (sources) it never fires. A pipeline that promoted or
+  published the change (nightly-promote, a pre-release) is not a deploy of the master. `deployed:<KEY>@<pipeline>` —
+  merged and a run of `<pipeline>` (§17.45) that started after the task was done succeeded (VM-991: pipelines replaced
+  environments); `@master` (when the project has no pipeline of that name) is the same as no `@`; `answered` — the inbox item has an answer, which is added to the
   follow-up as a task note. When it holds — checked at creation, on every event of the project and by a sweep every
   5 minutes (a master restart with a new build) — the row is `fired`, event `followup.fired`, and a `dev` follow-up
   goes `backlog` → `ready` (note "Follow-up fired: …"), while a `controller` one stays in the backlog with that note
   and the project controller gets a message (held for its usage limit like any) to do it and close the task (only
-  while the task is still in the backlog). A follow-up that can no longer be acted on is `cancelled` (VM-1792/1793,
+  while the task is still in the backlog). Nobody sends that message again, so when the controller cannot take it
+  now — its session is queued or starting, or a fresh one is refused (no node) — it is held the same way and goes in
+  once a controller session runs (`run.started`) or at the queue's next retry (VM-2018; also a chat follow-up's
+  instruction, VM-1002). A follow-up that can no longer be acted on is `cancelled` (VM-1792/1793,
   event `followup.cancelled {followup, task, note}`): its own task was cancelled, done or deleted, or its trigger can
   never hold — the trigger task was cancelled or deleted, the inbox item is gone or closed without an answer (then its
   task stays in the backlog with a note "Follow-up cancelled: …"). Unknown
@@ -1359,7 +1381,7 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   end step warns (task VM-313).
   **Automatic retry after an OOM kill** (task VM-322, owner 2026-12-01; config `resources.oom_retry` `on` (default) |
   `off`, project override): a dev/test/merge/research run that ends `failed` with reason `oom…` starts again once —
-  same mode, its first open task, handoff kept — with `ceil(limit × 1.5)` MB, capped at the per-run max of the node it
+  same mode, its first open task (not one it merged on review: that stays test work, VM-2022), handoff kept — with `ceil(limit × 1.5)` MB, capped at the per-run max of the node it
   goes to: the same node when its per-run max is above the old limit and its free allocatable memory (allocatable −
   requests of its queued/starting/running runs) covers the new limit, else the first other ready node that fits (by
   name). The retry stamps `resources.limit_source: oom_retry` and `oom_retry_of`; the project setting is not changed.
@@ -1682,6 +1704,10 @@ models:   # the model table (VM-1675, §17.23): per session mode and provider th
   merge:      { claude: { model: claude-sonnet-5-5, effort: low },    codex: { model: gpt-6-luna, effort: medium } }
   controller: { claude: { model: claude-opus-5-5,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
   chat:       { claude: { model: claude-opus-5-5,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
+  research:   { claude: { model: claude-opus-5-5,   effort: high },   codex: { model: gpt-6-luna, effort: medium } }
+  design:     { claude: { model: claude-opus-5-5,   effort: high },   codex: { model: gpt-6-luna, effort: medium } }
+# research/design: rows of the dev task types (VM-1957): a dev run of such a task starts from that row, not dev (they
+#   replaced the built-in "research/design task: stronger model" rules; a stored copy of those is dropped with a notice)
 # the run's provider picks the column: the provider of the account the run gets, the first serviceable account by
 #   priority (VM-1906, VM-1728; a chat may name its own); a layer
 #   may set one cell or one field of it; modes.<m>.model|effort, controller.model|effort, model_policy.providers and
@@ -1717,7 +1743,7 @@ limits:
   # accounts.<mode> and reserved_accounts migrate away with a notice
 budget: { daily_usd: null, per_run_usd: null, task_cost_outlier: 3 }   # task_cost_outlier: × the size's median, null = off (VM-1748)
 model_policy:                   # §17.23 (task 175): first matching rule adjusts the model table's cell for one run
-  rules:                        # default: dev attempts ≥ 2 → effort high; research/design → opus/high; label
+  rules:                        # default: dev attempts ≥ 2 → effort high; label
     - { when: { modes: [dev], sizes: [S], providers: [claude] },   # architecture → effort high; size S → sonnet;
         set: { model: claude-sonnet-5-5 }, reason: "size S: cheaper model" }  # size L → effort high (VM-1674: no chore/budget rule)
 placement:
@@ -1778,7 +1804,8 @@ guards: {                                     # §17.19 runaway guards (per run)
 Merge rules: objects merge key by key; arrays and label maps (`placement.*.require|prefer`) are replaced whole;
 `null` replaces (e.g. removes a budget). Keys are strict: unknown keys are validation errors with their dotted path.
 Per-mode maps (`modes`, `placement`) have exactly the work modes `dev`, `test`, `merge`; the model table `models` has
-the session modes `dev`, `test`, `merge`, `controller`, `chat`, each with exactly the providers `claude` and `codex`.
+the session modes `dev`, `test`, `merge`, `controller`, `chat` and the dev task types `research`, `design` (VM-1957),
+each with exactly the providers `claude` and `codex`.
 
 **References to entities (tasks VM-120, VM-124).** Settings that name entities are listed in one registry,
 `CONFIG_REFS` (`packages/shared/src/config/refs.ts`; a test fails when an account/secret/node/project control or a
@@ -2134,7 +2161,8 @@ not after 20 settled); run stats count the tasks per test run (`test_tasks`). On
 time, so no second test run is queued beside one. The run list (UI, `vibem run ls`) shows how many tasks each run
 worked on (`run.task_ids`). **Cycle gate (tasks VM-88, VM-1606; since VM-1786 the end of the direct-mode dev phase):** in `workflow.mode`
 direct, once the dev phase is `cycle.max_hours` old and a following phase has work (dev tasks in review, a ready merge
-task), a dev run asking for a task that is not its own — `tasks/next` (unless it returns the run's own unfinished task)
+task; not review tasks waiting for dev work — a ready, blocked or backlog dependency or subtask —, which no test run
+can take, VM-2037), a dev run asking for a task that is not its own — `tasks/next` (unless it returns the run's own unfinished task)
 and `tasks/:id/start` — gets 409 `cycle_full {hours, max_hours}` ("the dev phase is over") and its prompt tells it to
 finish the current task, hand it over and end the run, so the merge and test phases follow. Parallel mode has no gate
 (before VM-1786 a full cycle of `cycle.size` tasks gated both). While the gate is closed the scheduler starts no dev
@@ -2158,7 +2186,8 @@ tests the oldest full cycle, or closes the filling cycle early when it has tasks
 oldest review task waited that long, else `no_dev_work`); the pass ends with its last test session (`run.ended`): the
 cycle is done and its tasks still in review or in progress move on to the filling cycle. A testing cycle that no
 active test session holds when one starts is left over from a missed pass end (master restart, lost run; VM-1874): it
-is done first and the session starts a pass of its own. The record names the batches for the view, pause after this cycle and the measures. `GET
+is done first and the session starts a pass of its own. Only test sessions that started before it hold the pass
+(VM-1974): sessions queued with it, or started after it, join the new pass. The record names the batches for the view, pause after this cycle and the measures. `GET
 /projects/:id/cycle` (`vibem cycle show`) answers `{filling, testing}` with each cycle's task counts; `next-mode`
 carries it as `cycles`, `GET /scheduler` as the project's `cycle` line (`cycle 4 filling 3 tasks · cycle 3 testing 6/10`; `n/size` only for cycles with a size),
 and the project header shows a pill (`cycle 4 · 3`, `· testing 3`). **Context guard:** an internal safety net, not a
@@ -2192,7 +2221,7 @@ project drains), active runs keep their own tasks and finish, their branches are
 test runs verify the cycle's tasks as usual. Fix-ups a test run sends back stay in ready (`fixups: leave`, default) or
 are the cycle's work (`include`: dev runs take only them). When no run of the project is active (chats and controllers
 aside), no merge of an ended run is in flight and none of the cycle's tasks waits for its merge or test (or, with
-`include`, a dev run), the point fires: the normal pause plus the question "Paused after the cycle — check and resume"
+`include`, a dev run; a review task waiting for dev work the drain does not move is left over, VM-2037), the point fires: the normal pause plus the question "Paused after the cycle — check and resume"
 with the cycle's tasks done, merged, tested and left over. The header shows a `draining` pill and a line with what
 still runs and Cancel; resuming a draining project (`vibem project resume`, Cancel) removes the point. `pause.draining
 {id, since, fixups, waiting[]}` in `next-mode` / `GET /scheduler`, whose reason appends "draining (pause after cycle)".
@@ -2207,7 +2236,9 @@ is the dev run's. A different model for such tasks is a `model_policy` rule `whe
 **Migration (VM-1840):** `migrateConfigLayer` rewrites a stored layer that still has the old mode keys, each change
 with a notice: `modes.<kind>.write_paths|max_tasks` (design also `approval|concurrency|variants`) move to
 `task_types.<kind>`, `guards.run.<kind>` to `task_types.<kind>.guards`, a `modes.<kind>` provider/model/effort becomes a
-model rule for dev runs of that type (first in the layer's rules), a model rule's `when.modes` research/design becomes
+model rule for dev runs of that type (first in the layer's rules; a layer without rules of its own gets the model
+table's `models.<kind>` row instead, so it keeps inheriting the rules, and a layer an earlier sweep gave the rule plus a
+copy of the built-in rules is repaired the same way, VM-2027), a model rule's `when.modes` research/design becomes
 dev with that type, and every other research/design copy (`enabled`, `task_types`, `max_run_minutes`, `run_as`,
 `runtime`, `network`, `placement`, `limits.fallback`, `context_limits`, `mcp`, `skills`,
 `vibem_mcp.tools`, `prompt_builder`) is dropped: dev runs use the dev value. A value already set under `task_types` in
@@ -2557,7 +2588,9 @@ dev|test|merge] [--global]`.
   `blocked` inbox item (non-blocking; options `resume` / `wait`; diagnosis = each run's outcome and summary, no model
   call). The scheduler skips the project until `until` (now + `stall.cooldown_minutes`) or until the owner answers
   (anything but `wait`) or dismisses the item. Runs that failed in setup (ended `failed` without `started_at`) count as
-  runs without progress (task VM-49).
+  runs without progress (task VM-49). A project has one open stall item (VM-2051): a new stall (owner-started runs
+  during the cooldown still count) resolves the earlier stalls' items still open ("replaced by a newer stall pause",
+  event `inbox.resolved`), so the open card is the pause the scheduler applies and its Resume ends it.
 - Setup failure hold (task VM-49, `packages/master/src/runs/setup-hold.ts`): a setup failure = a dev/test/merge run
   that ended `failed` before its agent started (dispatch, workspace checkout, image, account, tool install). The second
   consecutive one with the same error (ids, numbers and temp paths ignored) holds the project's loop: event
@@ -2595,7 +2628,8 @@ dev|test|merge] [--global]`.
   limit (…) — the session is kept and resumes after the reset or on another <provider> account`. Every minute
   (`LimitedSessions`) the master resumes such runs whose node is connected: on their own account once it is usable
   again (the reset passed), else on the next usable account of the same provider on that node (the account
-  choice by priority, then headroom) **of the same login kind** — the run's `account_id` changes and the session moves without two accounts ever
+  choice by priority, then headroom) **of the same login kind**, and only one the run profiles of its tasks allow (a
+  strict pin without `allow_fallback` waits for its account, VM-2029) — the run's `account_id` changes and the session moves without two accounts ever
   writing one session dir (§17.30): for node logins `run.start.resume_from_account {id, name}` makes the node copy the
   session's files (Claude `projects/<cwd>/<id>.jsonl` and `<id>/`, `todos/`, `file-history/`; Codex
   `sessions/…/rollout-…-<id>.jsonl`) from the old account's provider dir into the new one before the CLI resumes —
@@ -2603,8 +2637,13 @@ dev|test|merge] [--global]`.
   (`<cli>-config`, like a chat), so any vault account resumes it. The resume is `run.start` with `resume_session` and a
   short prompt ("the usage limit reset / this session moved to account …; continue where you stopped, do not start
   over"), event `run.limit_resumed {account_id, moved, from_account_id?}`; the transcript continues. A failed resume
-  is retried after 5 min; a run no account could resume within 36 h ends `limited` as before (its tasks back to the
-  queue, what it pushed merged, the node drops the worktree); one whose node stays unreachable past the lost grace
+  is retried after 5 min; while the project is held for its daily budget the session waits (a resume is refused 409,
+  VM-2029). A kept run counts as the project's active run for its own rules (one dev run or one per lane in direct
+  mode, `max_dev_runs`, the pause-after-cycle drain) but holds no cluster or node slot while it waits; it resumes only
+  when `cluster.max_parallel_runs` and its node's `capacity.max_runs` leave room (VM-2035); a run no account could resume within 36 h ends `limited` as before (its tasks back to the
+  queue, what it pushed merged, the node drops the worktree), also one whose resumes keep failing (the first failed
+  retry past 36 h ends it). The 36 h count from the keep stored on the run (`stamps.limit_kept_at`, VM-2030), so a
+  master restart does not start them again; one whose node stays unreachable past the lost grace
   ends `lost` with the node's other runs. Stopping it ends it like any idle run; a run soft-stopped before it was kept
   (budget, guard, controller, pipeline: `stamps.soft_stop`) is never resumed and ends `stopped` when its 2-minute
   window is over (VM-1803). Quick ends (under
@@ -2649,10 +2688,15 @@ dev|test|merge] [--global]`.
   0–1, resets_at, status}`; the adapter emits a `rate_windows` event, the master stores the newest value per window
   with `updated_at`). The Accounts page and the Dashboard draw the limit bars from them (share, provider reset time,
   "from provider · <age>"), VibeMachine's tokens as secondary text; an account without a report shows **unknown —
-  updates after the first use**, never 0 %; a reset time in the past means the window restarted since the report.
-  Codex (task 540): `codex exec --json` prints no limits, so after each Codex process the node reads the thread's
-  rollout under the session's `CODEX_HOME/sessions/` (`token_count.rate_limits.primary|secondary`) and sends a
-  `rate_windows` event (windows `primary` = 5 h, `secondary` = weekly). **Refresh now** (task 541): `POST
+  updates after the first use**, never 0 %; a reset time in the past means the window restarted since the report: its
+  share reads **unknown** ("reset since report") until the next report — never the old figure (VM-1984; Accounts page,
+  Dashboard, Usage page, the `account_limits` chat dataset and `vibem account show` `limit 5 h` / `limit week`).
+  Codex (task 540): `codex exec --json` prints no limits, so the node follows the thread's rollout under the session's
+  `CODEX_HOME/sessions/` (`token_count.rate_limits.primary|secondary`) **while the process runs** (VM-1984: every 30 s,
+  and once more when it ends) and sends a `rate_windows` event (windows `primary` = 5 h, `secondary` = weekly) when
+  they changed or every 5 minutes. The same lines carry each model call's tokens (`last_token_usage`): sent as
+  `usage_live` until the turn's `turn.completed` usage replaces them, so a turn that ends on the usage limit
+  (`turn.failed`, no usage) still counts what it used. **Refresh now** (task 541): `POST
   /accounts/:id/refresh-limits` (UI button on the Accounts page, `vibem account refresh`) sends `account.probe`
   (protocol 22) to one node — the one named, else a connected ready node of protocol ≥ 22 that can use the account (a
   node login only where it lives, a vault account anywhere). The node makes **one** call: the conformance prompt
@@ -2761,14 +2805,18 @@ dev|test|merge] [--global]`.
   the Nightly's logs on develop merges normally. The CI-failure intake applies the same rule (§17.13).
 - **Per-task merge on review (task VM-1603, workflow v2, owner decision 1 of 2026-12-11, proposal VM-1592 §4.1):** a
   dev run's `POST /tasks/:id/review` may name `integrate: [{repo, sha}]` (from `vibem task review`, which first brings
-  the run branch up to date with `merge_to` and pushes it). The master queues the merge with the project's other
+  the run branch up to date with `merge_to` and pushes it, except for research and design work which skips both
+  steps and omits `integrate`, VM-2002). The master queues the merge with the project's other
   merges (`MergeService.integrateTask`), runs the secret scan above and merges that commit into `merge_to`
   (fast-forward, else a clean merge commit) **without deleting the run branch**. The branch is the one the node
   reported (`run.branches`, set at the run end) or, while the run goes on, the pushed tip `run.pushed` that a plain
   `git push` through the master's git proxy or `vibem run push` recorded (VM-1715); with neither the repo answers
   `error` naming `vibem run push`. The named commit must be a commit of that branch — its tip or an ancestor (VM-1788:
   the secret scan and the untrusted hold look at the run's own branch, so a commit of another branch would land
-  unchecked); the providers' `mergeBranch` refuses any other `sha` and the repo answers `error`. A merged repo is recorded on the task
+  unchecked); the providers' `mergeBranch` refuses any other `sha` and the repo answers `error`. SSH merges on the master and
+  credentialed merges on the node check ancestry in the fetched repository before updating the target (VM-1995).
+  Providers without `mergeCommit` (Gitea and Forgejo) return `skipped` for per-task merges because a branch may
+  change between checking it and merging it. Their branches merge at run end. A merged repo is recorded on the task
   as `merged {<repo>: {sha, at, run_id, base, paths[]}}` (`paths` from the merge base, kept for overlap checks) and
   published as `task.merged`; then the task goes to `review`. A conflict (another task merged in between) changes
   nothing, files no merge task and answers 409 `merge_conflict {repo, files}`: the task stays `in_progress` and the run
@@ -2789,9 +2837,14 @@ dev|test|merge] [--global]`.
   `HEAD`, `git merge --no-edit origin/<merge_to>`. A conflict, or a clean merge where a file changed on both sides,
   stops with exit 3 `behind_merge_to` naming the files (resolve, re-run the touched tests, commit, review again).
   Otherwise it pushes `HEAD` to the run branch (through the git proxy) and reviews with `integrate: [{repo, sha}]`.
-  A 409 `merge_conflict` (another task merged in between) syncs again. Each stop or conflict counts as an attempt of
+  If no repo has new commits, the CLI still names each already-contained `HEAD` matching the remote run branch's
+  tip (VM-1997). This records a second task fixed by the same commit without another push. A missing or different
+  run tip is skipped. A 409 `merge_conflict` (another task merged in between) syncs again. Each stop or conflict counts as an attempt of
   that task (`.git/vibem-review-attempts.json` in the workspace); after 3 failed attempts, or with `--no-merge`, the
-  task goes to review unmerged and its work merges when the run ends. Outside runs, in other run modes and without a
+  task goes to review unmerged and its work merges when the run ends. A remote without the `merge_to` branch yet (an
+  empty remote, VM-69 `remote_empty`, or `branch_missing`) is no failure (VM-2005): the run branch is pushed and the
+  task goes to review unmerged, so the run-end merge creates the branch; a repo whose session branch has no commit yet
+  has nothing to review. Outside runs, in other run modes and without a
   clone plan the command is the plain review as before. The dev harness's hand-over step teaches the loop. The MCP
   `review_task` tool exposes `integrate` but runs no git: agents on MCP only use the CLI for this step.
 - **After per-task merges (task VM-1605, proposal VM-1592 §4.1 "What stays"):** the run-end merge of a dev run still
@@ -2828,8 +2881,10 @@ dev|test|merge] [--global]`.
   (queued, secret scan, no second gate); `failed` merges nothing, cancels the hold task and sends every review task
   of the held run back to `ready` with the failures (the ones naming the task first) and the unmerged branch to
   continue from; both publish `run.pre_gate`. Every review task goes back, not only those a failure names, because
-  none of the run's work is on the merge branch and a review task without its work would be verified against code
-  that is not there; the failures say whose test broke, so no extra fix task is filed. **Test work (VM-1706):** a
+  none of its held work is on the merge branch and a review task without its work would be verified against code
+  that is not there; a task merged on review (its `merged` record names this run) stays in review, does not wait for
+  the hold, and is not sent back by a failed gate or the owner's Decline either: its work is on the merge branch
+  (VM-2000); the failures say whose test broke, so no extra fix task is filed. **Test work (VM-1706):** a
   pending gate hold makes a test due right after merges (mode choice below, `inputs.pre_gates`); `tasks/next` of a
   test run carries `pre_gates [{hold, run_id, reasons, repos [{repo, branch, base}], commands}]` and `vibem next`
   prints them first with the steps (a scratch branch from `origin/<base>`, merge each held branch, the commands in
@@ -3108,7 +3163,8 @@ event's `data.placement`.
 - Account pool per provider with order. Selection: first `ok` account allowed for the project and logged in on the
   chosen node (vault-backed accounts count as logged in everywhere; a `limited` account whose `limited_until` has
   passed is usable again). Usage per account tracked from run usage; limits from provider responses: a `limit` event
-  → `limited` until the reported reset (default +1 h when unknown) — it goes back to `ok` (event `account.state`
+  → `limited` until the reported reset (default +1 h when unknown; a wall-clock reset in a limit text that passed at
+  most 10 min ago means "about now" and becomes now + 2 min, never the same time tomorrow, VM-2033) — it goes back to `ok` (event `account.state`
   `limited → ok`) once `limited_until` has passed (checked on every account read and selection) or when a run of the
   account ends with a successful `result` (task VM-452) — only the run that hit the limit or one started after it
   (VM-1796: a sibling run's turn may have ended just before the limit; after a master restart only the reset or the
@@ -3121,7 +3177,9 @@ event's `data.placement`.
   State column use the later of both, and a successful `result` does not clear the limit while such a window is
   full (VM-738); a provider report (limits refresh or a run's rate windows) that carries every 5 h / weekly window
   the account has, each below 100 % and not `rejected`, turns a `limited` account `ok` before `limited_until`
-  (`account.state` `limited → ok (the provider reports free limit windows)`, VM-1459) —, spend/credits → `exhausted`, a login failure
+  (`account.state` `limited → ok (the provider reports free limit windows)`, VM-1459); a report re-sent from an older
+  snapshot (a Codex rollout line's time, `rate_windows.observedAt`) from before the limit (after a master restart:
+  before the start) neither clears it nor overwrites the windows unless it shows a used-up window (VM-2031) —, spend/credits → `exhausted`, a login failure
   (adapter error `reason: auth`, e.g. "refresh token was already used") → `invalid` + an urgent inbox item; the owner
   sets the account back to `ok` (`vibem account set <a> --state ok`) after a re-login.
 - Limit-aware placement (VM-1655, proposal VM-1597 §3.1 phase 1): a blocking window (5 h / weekly) reported at
@@ -3550,7 +3608,8 @@ event's `data.placement`.
   case-insensitive, on that branch when given — that completed after it was registered, also one that was queued or
   running then; `:<run id>` waits for that one run only, also when it completed before; the note carries the conclusion, the run's URL and the failed jobs' names). It needs a repo
   of the project on a provider that reports workflow runs (GitHub), else 400 `invalid_spec` with the reason; the global
-  controller must name the project. Completed runs become `git.workflow_run` events `{repo_id, repo, workflow, workflow_file?,
+  controller must name the project. Only runs trusted under §6.5 qualify, including for pinned follow-ups (VM-2016).
+  They become `git.workflow_run` events `{trusted: true, repo_id, repo, workflow, workflow_file?,
   branch, sha, conclusion, url, completed_at, failed_jobs, host_run_id, source webhook|poll}`, once per host run: from the
   `workflow_run` webhook (GitHub hooks subscribe to it) and, while a `ci:` follow-up waits, from polling the Actions API
   every 2.5 min (no webhook needed; the token needs Actions read). What it refers to must
@@ -4108,8 +4167,8 @@ rules, as dev runs of research and design tasks have). Each VM-803 task
 below that changes a right changes the catalog default, its row(s) in that test and the cell here in the same commit
 (`a → b` becomes `b`).
 
-Notation: **✓** allowed, **✗** refused; **own** = the run's own objects (its run, its branch, the tasks it holds =
-`run.task_ids`, node objects labelled with its run); **related** = tasks it holds or filed, plus their parent,
+Notation: **✓** allowed, **✗** refused; **own** = the run's own objects (its run, its branch, the tasks it currently holds
+(excluding withdrawn claims in `run.stamps.withdrawn_task_ids` from the history in `run.task_ids`, VM-2021), node objects labelled with its run); **related** = tasks it holds or filed, plus their parent,
 subtasks and asking task (`for_task_id`); **proj** = its own project; **all** = every project; **a → b** = today a,
 target b (the task that changes it in the reason). Columns: D dev · T test (a parallel test session, role
 `parallel_test`, has the same rights; it differs only in the claim rules) · M merge · R research · Ds design · Ch chat
@@ -4137,7 +4196,7 @@ start says so (CLI `rights:` line, the New chat dialog); for global reads ask th
 | `tasks.cancel_duplicate` | backlog/ready not held by another run | same | same | same | same | same | ✓ | ✓ | VM-885 (done, owner question Q1): extends VM-243 to tasks anyone filed; `duplicate_of` open or done; started tasks and tasks another active run holds 403. The owner gets a notice (below). |
 | `tasks.cancel` (any task), `tasks.set_status` (reopen, unready, status patch), `tasks.allow_tasks`, `source` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | Planning; `allow_tasks` lets side runs file `ready` follow-ups (VM-225, VM-880). |
 | `tasks.create` | ✓ | ✓ | ✓ | own types as asked, any other type as `backlog` (`ready` follow-ups with `allow_tasks`) | same as R | ✓ | ✓ | ✓ | VM-880 (done): `backlog` is the real protection (VM-225); requiring `allow_tasks` first added a round-trip and no safety. |
-| `tasks.create_bulk` (runs: create ops only, counted by `tasks_created`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | VM-880 (done): each create op is checked like a single create; a run's update, delete and action ops fail with `forbidden`. |
+| `tasks.create_bulk` (runs: create ops only, counted by `tasks_created`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | VM-880 (done): each create op is checked like a single create; a run's update, delete and action ops fail with `forbidden`. An explicit deny of `tasks.create`, `tasks.edit` or `tasks.delete` fails the matching op with `forbidden` too (VM-2010). |
 | `tasks.history_revert` (others' writes) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | — |
 
 **Duplicate notice** (VM-885). A run's duplicate cancel raises a low-urgency `proposal` item for the owner — not
@@ -4820,14 +4879,17 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    PATCH/PUT/state actions accept `If-Match` (CLI `--if-version`, MCP field `expected_version`) and return
    `409 version_conflict` with the current entity when stale. Without `If-Match` the write applies (last-writer-wins)
    but agents/controllers are instructed to send it for read-modify-write.
-2. **Idempotency.** All POST creates and actions accept `Idempotency-Key` (CLI/MCP send one automatically per
-   invocation); the master stores key → response for 24 h per token; a replay returns the stored response, a key
+2. **Idempotency.** All writes (POST creates and actions; PATCH, PUT and DELETE since VM-2004) accept `Idempotency-Key`
+   (CLI/MCP send one automatically per invocation, so a retry after a lost answer never applies a write twice); the master stores key → response for 24 h per token; a replay returns the stored response, a key
    reused with a different body → `422 idempotency_mismatch`. A response carrying a secret (a token, a join or
    bootstrap line) is never stored: only the used key, and its replay → `409 idempotent_secret` (task VM-325).
 3. **Durable outbox.** Every state change writes its event row in the **same SQLite transaction** (`events` table =
    outbox, monotonically increasing `seq`). WebSocket fan-out, notifications, webhooks, automations (§17.11) and audit
    consume the outbox with persisted cursors, so nothing is lost on restart; replay from any `seq`.
-   Live WebSocket clients get events only after commit and resume with `since_seq`; durable consumers keep their
+   Live WebSocket clients get events only after commit and resume with `since_seq`. A revoked or expired token or
+   browser session, including a token of an ended run, stops delivery before the next event and closes the socket
+   with `4401` by the next ping (VM-2011); a browser session signed out by the owner (one revoked, the others signed
+   out, a password change, a logout) closes at once (VM-2089). Durable consumers keep their
    cursor in `outbox_cursors` and are delivered at least once (handlers must be idempotent).
 4. **Extension interfaces.** `ProviderAdapter`, `Runtime`, `GitProvider`, `NotificationChannel`, `TriggerSource`,
    `ArtifactStore`, `ContextProvider`, `IntegrationStrategy` are TypeScript interfaces in `packages/shared` with a
@@ -5200,7 +5262,7 @@ unchanged.
 Branch pushes (Gitea/GitHub `push`, GitLab `object_kind` `push`; tags ignored; an all-zero sha or GitHub's
 `created`/`deleted` = no commit on that side) publish `repo.pushed {repo_id, repo, branch, before, after}` like the
 generic-remote poller (§17.33): run branches are answered `accepted: false` at once; the rest is checked about 5 s
-later (so the `run.merged` of a merge that caused the push is recorded first) and skipped when `after` is one of
+later (so the `task.merged` or `run.merged` of a merge that caused the push is recorded first) and skipped when `after` is one of
 VibeMachine's own recent commits — a merge of that repo, or a file commit of `config.synced`/`memory.exported`.
 Gitea delivers commit-status webhooks from 1.23 on; with 1.22 the hook carries the event but never fires it.
 
@@ -5217,7 +5279,8 @@ Implemented (task VM-777): `GET /templates` lists the built-ins (code, read-only
 overlaid by the template's, uses its repos when the request lists none, and then creates its skills, prompts, config,
 milestones and automations as the owner's (a template is the owner's own); a part that fails (e.g. an MCP
 server or skill selected in the config that this master lacks) is skipped and noted in `project.template_applied`.
-Saving copies the project's entities except owner-only machine settings (danger switches, `full_access`,
+Saving copies the project's entities except owner-only machine settings (danger switches: the preset markers and the
+permission keys they wrote, VM-2026, also dropped when an older template is applied; `full_access`,
 `test_machines`, `host_root_setup`) and `config_sync`, takes workspace files from the caller (the CLI reads a local
 checkout with `--from`) or reads the standard ones from the workspace repo, and redacts registered secret values. The
 global controller proposes a template with the project and creates it with `vibem project new … --template <name>`.
@@ -5243,7 +5306,12 @@ automations, runbooks, schedules, pause points, task notes, project pipelines, w
 issue links, entity history (an archive with environments is refused since VM-991); `--artifacts` adds the artifact manifest
 (metadata only; not imported), `--transcripts` the finished runs with their transcript entries. Column names are the API
 field names, so rows serialise like entities in responses and outbox payloads. Secret values never: `secrets` lists the
-names the project uses, and the vault's redactor runs over every string. Import creates a new project with new ids
+names the project uses, and the vault's redactor runs over every string. Danger switches never travel (VM-2026): export
+and import drop the preset markers (`permissions_presets`), the old `controllers.*` switches and the permission keys
+they wrote (import notes the switches that were on); they go on only with the owner password. An older archive's
+config is read as its current form before the merge and the dry run (VM-2028): pre-VM-1735 run instructions
+(`prompt_builder[.<mode>].extra`) become the project's rules prompts, retired keys their successors
+(`migrateConfigLayer`), each with a note. Import creates a new project with new ids
 (the same archive may come back to its own master); task keys keep their numbers under the new key prefix (the archived
 one when free); one id map rewrites every reference. Repos the source's provider hosted are provisioned anew on the
 target's provider (empty, the workspace seeded from the template — the history moves by `git push` or `--remote
@@ -5306,7 +5374,9 @@ with what happens to each, missing secrets/MCP servers/skills, notes) and then i
 #### 17.16.1 Master settings export / import
 Task VM-1543: `GET /settings/export` / `POST /settings/import` (owner only; CLI `vibem settings export [-o file]`,
 `vibem settings import <file> [--dry-run]`) carry what a new install needs besides its projects and its vault: the
-global config layer (danger switches and their `*_until` never: they go on only with the password), the integrations
+global config layer (danger switches, their `*_until`, the preset markers and the permission keys the presets wrote
+never, VM-2026: they go on only with the password; an older archive's config is read as its current form first and
+its pre-VM-1735 run instructions become the global rules prompts, VM-2028), the integrations
 (owner-made and migrated ones; built-in and env ones exist on every master) as `IntegrationCreate` bodies with their
 secret **names**, project restrictions by slug and an AI account's pool fields (priority, colour, plan), global prompts
 (current body), global skills, MCP servers (non-built-in), automations, schedules and pipelines, and the nodes'
@@ -5355,6 +5425,9 @@ A revert of a config layer or of a project's `config_overrides` follows the rule
 keys stay the owner's (403 for a controller, its standing rights and the danger switches it holds apply as for a patch),
 and a revert never turns a danger switch on — not even the owner's (403: switches go on only with the password through
 `POST /config/danger`, with their auto-revert); turning switches off by a revert is fine.
+Revert and applied undo migrate legacy switches before checking the restored layer (VM-2025). Explicit permission
+denials apply. Restoring dangerous grants requires owner confirmation (`confirm_danger: true`). Restores emit the
+usual permission and full access audits and include `layer`, `paths` and `reverted: true` in config change events.
 Settings › Recent changes (VM-1751): the global and project Settings pages list the layer's per-key changes between
 consecutive versions (key, before → after, who, when, optional reason; newest first) with a Revert on each key's newest change, and
 a "Changed <when> by <who> · Revert" line under each changed field. That Revert sets one key back with an ordinary
@@ -5383,7 +5456,11 @@ steers "stop now: commit, write the handoff and the run summary, end" into the r
 `context` = past the critical context threshold, VM-1679; `finish` = a "Finish and stop" past its limit, below); 2 minutes
 later (`SOFT_STOP_MS`, checked every 30 s, so a master restart keeps the deadline) the master stops it through its
 node like any stop: the node interrupts it, pushes what was committed and reports the exit, and the run merges as
-usual with the stop's reason. A run that ends by itself in the window is not stopped again. Guards keep refusing during
+usual with the stop's reason. A stop (any, the owner's too) that finds the node disconnected — its agent restarting
+for an update, or not reconnected yet after a master restart — keeps the run running with the stop pending
+(`stamps.stop_pending {reason, actor, kill, at}`, VM-2014) and goes out when the node reports the session again or on
+the next 30 s tick, as a kill when a soft stop's window is over; a node that stays away past the unreachable grace
+loses its runs as before. A run that ends by itself in the window is not stopped again. Guards keep refusing during
 the window: creating calls stay refused, and after an `api_calls` trip only 30 plain calls pass (`WIND_DOWN_CALLS`,
 enough for handoffs, reviews and the summary). A run that is not running on a node, or whose session takes no live
 input (Codex, scripted sessions), is stopped at once — still through its node, so its commits are pushed. The owner's
@@ -5422,7 +5499,9 @@ offers Raise (twice the limit) and End; on the API the owner may raise up to ten
 15 minutes (`GUARD_HOLD_MS`, checked on the master's 30 s tick) the run ends cleanly (decision `timeout`), never by a
 hard kill. Each outcome is appended to `stamps.guard_decisions` (event `run.guard_decided`) and written on the card
 (title and context; the card is resolved). A run that ends while paused closes its card ("the run ended before a
-decision"). A guard decided once is not held again: a second hit follows the rules above.
+decision"). A run stopped by another guard, or soft-stopped otherwise, while a hold is pending ends that hold at once
+(VM-1969: decision `end` by `system`, card resolved, no message to the session); a late decision answers 409 and never
+tells the session to go on. A guard decided once is not held again: a second hit follows the rules above.
 **Own raise (VM-445, owner decision 2026-12-02):** a run whose mode has `guards.run.<mode>.self_raise_max` (research:
 50; the other modes: null = off) may raise its own `tasks_created` limit once, to more than its current limit and at
 most that value, with a reason (`POST /runs/:id/guards/raise`, `vibem guard raise tasks_created <n> -m "<why>"`, MCP
@@ -5496,7 +5575,10 @@ Implemented (task 175): `packages/master/src/runs/model-policy.ts`, config `mode
 providers?, types?, labels?, min_attempts?, min_budget_pct?}, set {provider?, model?, effort?}, reason}]}`
 (rules replace per layer; first match wins), then `model_override.<mode>`, then the fallback.
 **Model table (VM-1675, owner 2026-12-13).** The start is the cell `models.<row>.<provider>`: row = the session mode
-(`dev`, `test`, `merge`; a controller session `controller`, a chat `chat`), provider = the provider of the account the
+(`dev`, `test`, `merge`; a controller session `controller`, a chat `chat`; a dev run of a research or design task
+`research`/`design`, VM-1957 — on those rows only a rule whose `when.types` names the type changes the provider or model,
+any other matching rule only its effort, so "size S → sonnet" does not downgrade a research task; a design variant on
+the other provider takes the `design` row's cell), provider = the provider of the account the
 run gets (VM-1906, §9 "the provider follows the account": the first serviceable account by priority, VM-1728; a chat
 may name its provider, model and effort, the rest from its cell).
 A rule's `provider` without `model` takes that provider's cell of the row. The fallback: a provider that cannot be
@@ -5551,7 +5633,11 @@ invalid, deleted, not on any usable node), the run does not start and the limit 
 does not apply: the start is refused with 409 `run_profile_wait` and the task records why in `Task.run_wait`
 `{reason, since}` (the task page's *Run waits*), cleared when a run starts for it or its profile changes. Only with
 `allow_fallback` does it fall back: first to another account of the same provider, then to the other provider's cell.
-A lane run (no task) refused this way waits like any refused stream (scheduler status).
+A lane run (no task) refused this way waits like any refused stream (scheduler status). A profile's effort that the
+chosen provider's CLI does not take (VM-1965: an effort-only `ultra` profile, which only Codex takes, while the account
+order picks Claude) moves an unpinned run to the provider that takes it (its cell's model, the profile's effort) when
+that provider can take the run; otherwise, and always for a pinned provider, the start is refused with
+`run_profile_wait` naming the effort and the provider, never queued for an adapter that refuses it.
 
 **Runs never mix run profiles (VM-1912).** A dev run records the profile it was started for: `Run.stamps.run_profile`
 = `runProfileKey` of the effective profile of its task (else its lane), `account=<a> model=<m> effort=<e>`; absent = a
@@ -5865,8 +5951,10 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   GC of inactive projects' caches covers it.
   and `/vibem/account` (rw, the account dir) with `CLAUDE_CONFIG_DIR=/vibem/account/claude` or
   `CODEX_HOME=/vibem/account/codex` — env variables instead of `~` paths, so the session's uid/HOME does not matter.
-  Locks: `locks/<account>.lock` (exclusive: device logins, conformance checks; O_EXCL, holder + node pid; a lock of a
-  dead node process is stale and taken over) and session leases `locks/<account>.shared/<session>.json` (task 486);
+  Locks: `locks/<account>.lock` (exclusive: device logins, conformance checks; O_EXCL, holder + node pid + the node
+  process's incarnation; a lock of a dead node process is stale and taken over — also one with the same pid from an
+  earlier process, as in a restarted container where the agent always gets the same pid, VM-2034; a session lease of a
+  run kept for re-adoption, VM-1661, stays until the new process re-adopts it) and session leases `locks/<account>.shared/<session>.json` (task 486);
   `acquire` waits FIFO up to a timeout. A mount source that is, contains or lies inside the node user's `~/.claude`,
   `~/.codex` or `~/.claude.json` is refused.
 - **vibem CLI in sessions** (task 302): the node copies its own self-contained CLI bundle (`$VIBEM_CLI_BUNDLE`, set to
@@ -6315,7 +6403,7 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
 - **Events without webhooks**: `generic` remotes are polled (configurable interval) for external pushes.
   Implemented (task 334): the master runs `git ls-remote --heads` with the repo credential every `git.poll_minutes`
   and publishes `repo.pushed` per branch moved/created/deleted outside VibeMachine (run branches and commits of recent
-  `run.merged`, `config.synced` and `memory.exported` events are skipped). Provider repos get the same event from their
+  `task.merged`, `run.merged`, `config.synced` and `memory.exported` events are skipped). Provider repos get the same event from their
   push webhooks (§17.13, task VM-784). The first poll after a master start only records the heads. SSH remotes are polled
   too (VM-964): `git ls-remote` over SSH with the repo's key (its own vault key, else the project's deploy key) and the
   pinned host keys only, from the master like the merges below. Mirror pushes (task 335) fetch an SSH source the same
@@ -6628,7 +6716,10 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   worked on the merge task lands in its merge branch — every repo merged, no conflict or error — (`lane.resumed`
   "<KEY> merged into main", VM-480; the merge task keeps its review and test verification), or, as a fallback (branch
   merged by hand, task cancelled), until the merge task is done or cancelled. A merge run whose own merge conflicts
-  again leaves the lanes paused (the new conflict re-points the lanes it involves to the new merge task). A paused
+  again leaves the lanes paused (the new conflict re-points the lanes it involves to the new merge task). Another
+  conflict involving an already paused lane adds its merge task instead (`paused.task_ids`, VM-2042): the lane resumes
+  only when every merge task it waits for landed or finished (only a merge run's own re-conflict replaces the merge
+  tasks it worked on). A paused
   lane whose merge task no active run holds while it is in `review`, `blocked`, `waiting` or `backlog` is **stuck**
   (VM-632: no merge run picks such a task up): the lane view's `stuck` says why ("its run was lost (VM-628 in
   review)", "its run failed …"), shown by `vibem lane ls/show` and on the Board (red dot, "paused (stuck)", the reason
@@ -6636,7 +6727,9 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   are paused gets them in the reason, to report in its summary instead of "no merge requests". When dev is the chosen mode but its work only waits in streams that cannot start
   (paused lanes) and nothing of the project runs, a test session starts instead if there is something to verify
   (tasks in review, dev runs since the last test); otherwise the pass reports why nothing starts (task 478). Parallel
-  runs of one project on one node share no repo (VM-955); a session's own staging repo serializes push on demand and post-run git (task 477). The node reports the paths each pushed repo changed (`run.exit.changed_paths`); paths
+  runs of one project on one node share no repo (VM-955); a session's own staging repo serializes push on demand and post-run git (task 477). The node reports the paths each pushed repo changed (`run.exit.changed_paths`).
+  To exclude upstream changes brought into the run branch, the node compares against its merge base with the
+  fetched `merge_to` when that advances the session base (VM-2002). Paths
   outside the lane's globs become a `run.lane_warning` event and a warning line in the run's summary.
 - Parallel mode (`workflow.mode` parallel; tasks VM-183, VM-1608, VM-1786; `direct` = the phases of §6.2): dev, merge
   and test runs run at once, each as soon as its work is ready and up to its limit, within `cluster.max_parallel_runs`,
@@ -6683,7 +6776,10 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   like a single session. The cycle's review tasks are split by **claims**: with `test_sessions` > 1 a test run's
   `vibem next` chooses and claims its task in one database transaction (the task joins the run's `task_ids`), and
   a review task an active test session holds is not offered to another one, not listed in another session's run
-  context, and a test run's action on it is refused (409 `taken_by_run`, `claimed_by_test_session` before VM-1772). Since
+  context, and a test run's action on it is refused (409 `taken_by_run`, `claimed_by_test_session` before VM-1772).
+  A review task that reached review after a session started (and was not merged before) is not in its checkout: the
+  session's `vibem next` does not offer it, and its `verify` or `reject` answers 409 `conflict` (`details.reason:
+  not_in_checkout`, VM-1962); a later session verifies it. Since
   VM-1772 every test run's `vibem next` claims (also with one session), and claims cover dev work too: a run's start,
   review or handoff of a task another active work run holds is refused the same way; the holder's repeated review or
   verify answers the task as it is. A task the run filed itself is no exception once another live run holds it
@@ -7032,7 +7128,8 @@ update dependencies", "every Monday at 9 ask me for the weekly review".
 - **Expression**: five fields `minute hour day month weekday` (`*`, lists, ranges, steps, `jan`/`mon` names, Sunday
   0 or 7; day-of-month and weekday both restricted = either matches) or `@hourly`/`@daily`/`@weekly`/`@monthly`/
   `@yearly`, evaluated in the owner's timezone (`schedule.timezone`, null = the master host's). A DST gap skips the
-  missing minutes; a repeated hour fires once. A timezone change recomputes every next fire.
+  missing minutes; a repeated hour fires once (only a wall-clock time later than the last fire counts, so `*/N`
+  schedules skip its second pass too, VM-2039). A timezone change recomputes every next fire.
 - **Action** (one): `create_task {title, description?, priority?}`, `inbox {title, context?}`, `start_run {mode?}`,
   `runbook {runbook_id, inputs?}` (ask-first by default,
   §17.34) or `event` (nothing but the event). Project actions need a
@@ -8323,9 +8420,10 @@ log like automations (§17.11; the consumer starts at the newest event, never re
 - `task {to: verified|done, labels?, type?, milestone?}` — a task reaches the status (`task.updated` with `data.to`,
   `task.done`).
 - `milestone_done {milestone?}` — `milestone.done`.
-- `merge {repo?, branch?}` — a repo's merge branch moved: `run.merged` (post-run merges and merge runs: VibeMachine's
-  own merges, which `repo.pushed` leaves out) or `repo.pushed` on `merge_to` (the owner's or another client's pushes);
-  `branch` overrides `merge_to`; `VIBEM_TRIGGER_SHA` is the new head.
+- `merge {repo?, branch?}` — once per pipeline at `run.integrated` for real moves during review or run end
+  (VM-1998). In trigger order, the first matching moved repo satisfying the conditions supplies the new head
+  (`VIBEM_TRIGGER_SHA`). Standalone terminal merges use `run.merged`. External pushes use `repo.pushed` on
+  `merge_to` unless `branch` overrides it. Pushes from VibeMachine's own merges are excluded.
 - `tag {repo?, pattern (glob)}` — a tag was pushed (`repo.tagged`, new with VM-989: the built-in server's hook and the
   provider webhooks report tag refs).
 - `schedule {cron}` — the §17.38 cron syntax and timezone, evaluated by the schedules tick (missed fires collapse into
@@ -8335,7 +8433,9 @@ log like automations (§17.11; the consumer starts at the newest event, never re
   64 KiB); a bad signature answers 401 and starts nothing.
 - `ci {workflow, branch?, conclusion?}` (VM-1845) — a CI workflow run of the project's repos completed
   (`git.workflow_run`, VM-1421: the host's `workflow_run` webhook, or the Actions API polled every 2.5 min for projects
-  whose enabled pipelines have a `ci` trigger, runs since the pipeline's last change and at most 6 h back). `workflow`
+  whose enabled pipelines have a `ci` trigger, runs since the pipeline's last change and at most 6 h back). Only runs
+  trusted under §6.5 qualify, even with an explicit branch filter. Both pipelines and chat follow-ups ignore older
+  events without a trust verdict (VM-2016). `workflow`
   is its name (`Nightly`) or file (`nightly.yml`); `branch` and `conclusion` (`success`, `failure`, `cancelled`,
   `timed_out`, …) default to any. `VIBEM_TRIGGER_REF`/`_SHA` are the run's branch and commit; its conclusion and URL
   are in the trigger data. Project pipelines only (a global one has no repos to watch).
@@ -8368,7 +8468,7 @@ matcher; waiting runs are moved on by the same 30 s tick. The approval card is a
   outside them waits for the next window (`window_policy: wait`, default) or is skipped (`skip`).
 - **Approval** (`approval`, default false): when on, a run first opens one approval inbox card with the planned steps
   (targets, commands or requests, the resolved commits and trigger); only the owner answers; approved → it runs,
-  anything else → `rejected`. Turning approval off on a pipeline that has it on is owner-only.
+  anything else → `rejected`, also a card closed without an answer (Resolve, Dismiss, bulk; VM-2017). Turning approval off on a pipeline that has it on is owner-only.
 - **Loop guard** `max_per_hour` (default 10): more triggers in a rolling hour are skipped and reported once.
 
 #### 17.45.5 Runs
@@ -8390,6 +8490,9 @@ behind other master jobs; at most `pipelines.max_parallel` (2) run at once on th
   name) and placeholders and shows the plan; nothing runs, nothing is sent.
 - **Results**: events `pipeline.started|succeeded|failed|cancelled` (notifications route them); a failed run keeps one
   open, non-blocking inbox item per pipeline (updated by later failures, resolved by the next success).
+- **Deleting a pipeline** (VM-2100): its triggers stop and its waiting or running runs are cancelled; its runs and
+  their step logs stay (the deploy record) and are read by id (`GET /pipeline-runs/:id`). They show the pipeline as
+  deleted and cannot be rerun. A new pipeline of the same name lists only its own runs. Runs go with their project.
 
 - **Resume after a restart** (VM-1025): a run that a master shutdown or crash interrupts in a step marked
   `resume_after_restart` (a wait or a check, safe to repeat), with every earlier main step succeeded or skipped and no
@@ -8481,7 +8584,8 @@ patch of package.json's version (an rc phase: the rc's core) and the date, tagge
 `sha-<short>`, stamped `X.Y.Z-nightly.YYYYMMDD+<sha>`, then the commit gets the git tag of the version and a GitHub
 pre-release (VM-1476: never latest, the release files, the notes since the previous pre-release; nightly tags are
 immutable, VM-1588: a later main push of the same day is the next `X.Y.Z-nightly.YYYYMMDD.N`, N = 1, 2, …, with its
-own image tags, git tag and pre-release, VM-1949; semver orders it after the day's first and before the next day's;
+own image tags, git tag and pre-release, VM-1949, its git tag claimed before the build so overlapping main pushes
+never share one, VM-1964; semver orders it after the day's first and before the next day's;
 nightlies older than the newest 14 are deleted with their tags,
 `scripts/prune-nightlies.sh`; the moving git tag `nightly` is removed). The find is kept in
 `<data dir>/update-check.json` (a failed check keeps it and records the error); "available" is recomputed against the

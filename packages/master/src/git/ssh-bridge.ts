@@ -26,7 +26,7 @@ import { createGunzip } from 'node:zlib';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { openSshPrivateKey } from '@vibem/node';
 import type { GitProxySlot } from './proxy-limiter.js';
-import { withNoThin } from './receive-pack.js';
+import { answerCapture, withNoThin } from './receive-pack.js';
 import { HOST_KEY_FAILURE, sshRemote } from './ssh.js';
 
 /** An SSH repo as the proxy's upstream resolves it. */
@@ -172,8 +172,12 @@ export interface SshServeOptions {
    * stream, gunzipped when needed.
    */
   body?: Buffer;
-  /** How the exchange ended: `ok` = the remote service exited 0 after the answer reached the client. */
-  done?: (ok: boolean, reason?: string) => void;
+  /**
+   * How the exchange ended: `ok` = the remote service exited 0 after the answer reached the client; `answer` = its
+   * bytes with `capture` (a push's report-status, VM-1996; null when over the capture limit).
+   */
+  done?: (ok: boolean, reason?: string, answer?: Buffer | null) => void;
+  capture?: boolean;
 }
 
 /** Serves one smart-HTTP request (fetch, or a checked push: VM-962) of an SSH repo over a fresh SSH channel. */
@@ -274,6 +278,11 @@ export class SshBridge {
       }
       const out = child.stdout!;
       if (slot) out.on('data', (chunk: Buffer) => slot.bytes('down', chunk.length));
+      const captured = options.capture ? answerCapture() : undefined;
+      if (captured) {
+        captured.add(first.rest);
+        out.on('data', captured.add);
+      }
       out.resume();
       out.pipe(res);
       const body = request.body as NodeJS.ReadableStream | undefined;
@@ -289,7 +298,7 @@ export class SshBridge {
       } else child.stdin?.end();
       const code = await exited;
       // receive-pack exits 0 once it sent its report (refs the remote refused are `ng` lines in it).
-      if (code === 0) options.done?.(true);
+      if (code === 0) options.done?.(true, undefined, captured?.answer() ?? undefined);
       else
         options.done?.(
           false,

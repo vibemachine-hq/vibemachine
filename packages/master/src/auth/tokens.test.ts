@@ -83,6 +83,29 @@ describe('TokenService', () => {
     expect(tokens.resolve(undefined)).toBeUndefined();
   });
 
+  it('a controller session token dies with its session, ended or idle, even unrevoked (VM-2008)', () => {
+    const p = project();
+    const r = mdb.repos.runs.create({
+      project_id: p.id,
+      mode: 'controller',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    });
+    const { secret } = tokens.create({ scope: `controller:${p.id}`, name: `run ${r.id}` });
+    // An owner's controller token that only looks like one (no such run) is not affected.
+    const other = tokens.create({ scope: `controller:${p.id}`, name: 'run nightly-script' }).secret;
+    expect(tokens.resolve(secret)?.grant).toEqual({ kind: 'controller', project: p.id });
+    mdb.repos.runs.update(r.id, { status: 'idle' });
+    expect(tokens.resolve(secret)).toBeUndefined();
+    mdb.repos.runs.update(r.id, { status: 'running' });
+    expect(tokens.resolve(secret)?.grant).toEqual({ kind: 'controller', project: p.id });
+    mdb.repos.runs.update(r.id, { status: 'stopped' });
+    expect(tokens.resolve(secret)).toBeUndefined();
+    expect(tokens.resolve(other)?.grant).toEqual({ kind: 'controller', project: p.id });
+  });
+
   it('touches last_used_at at most once per interval', () => {
     const { token, secret } = tokens.create({ scope: 'owner' });
     expect(token.last_used_at).toBeNull();

@@ -36,7 +36,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
-import { ME_KEY } from '../auth/AuthGate.js';
+import { ME_KEY, noteSignOut } from '../auth/AuthGate.js';
 import { api, errorMessage } from '../lib/api.js';
 import { listInboxAll } from '../lib/inbox.js';
 import { useNeedsMeCount } from '../pages/needs-me/query.js';
@@ -47,7 +47,7 @@ import { applyTheme, saveTheme, storedTheme } from '../lib/theme.js';
 import { clearDrafts } from '../ui/drafts.js';
 import { SchedulerBanner, useSchedulerStatus, useSetScheduler } from '../ui/scheduler.js';
 import { StatusRegistry, StatusStrip, useStatusRegistry, type PageStatus } from '../ui/StatusStrip.js';
-import { globalStatusItems } from '../ui/status.js';
+import { OFFLINE_TEXT, browserOffline, globalStatusItems } from '../ui/status.js';
 import { useProjectByRef } from '../ui/projects.js';
 import { COLUMN, COLUMN_GUTTER } from '../ui/column.js';
 import { CommandPalette } from './CommandPalette.js';
@@ -79,7 +79,8 @@ export function projectSlugOf(pathname: string): string | null {
   }
 }
 
-export function useOpenInboxCount(enabled = true): number | undefined {
+/** `undefined` while loading, `null` when the read failed without an earlier answer (VM-2086: not "nothing open"). */
+export function useOpenInboxCount(enabled = true): number | null | undefined {
   const q = useQuery({
     queryKey: ['inbox', 'open-count'],
     // Every open item, not the newest page (task VM-690).
@@ -87,14 +88,14 @@ export function useOpenInboxCount(enabled = true): number | undefined {
     enabled,
     staleTime: 30_000,
   });
-  return q.data;
+  return q.data ?? (q.isError ? null : undefined);
 }
 
 /**
  * Open system health items (task VM-145): the red health badge of the shell, counted on its own so it shows whatever
  * the inbox filters are.
  */
-export function useOpenHealthCount(enabled = true): number | undefined {
+export function useOpenHealthCount(enabled = true): number | null | undefined {
   const q = useQuery({
     queryKey: ['inbox', 'open-health-count'],
     queryFn: async () => {
@@ -106,8 +107,12 @@ export function useOpenHealthCount(enabled = true): number | undefined {
     enabled,
     staleTime: 30_000,
   });
-  return q.data;
+  // A failed read without an earlier answer is `null`: the badge says "unknown" instead of vanishing (VM-2086).
+  return q.data ?? (q.isError ? null : undefined);
 }
+
+/** Said by the health badge when its read failed (VM-2086). */
+export const HEALTH_UNKNOWN = 'System health unknown: the inbox did not load';
 
 /** Accessible name of the health badge (it shows `3 health` on desktops, the number alone on phones). */
 export function healthBadgeLabel(n: number): string {
@@ -398,14 +403,14 @@ function NavEntry({
     >
       {active && <span className="absolute top-1.5 bottom-1.5 left-0 w-0.5 rounded bg-ac" aria-hidden="true" />}
       <Icon size={NAV_ICON} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
-      {!rail && <span className={`flex-1 truncate ${count ? 'pr-8' : ''}`}>{item.label}</span>}
+      {!rail && <span className={`flex-1 truncate ${count || count === null ? 'pr-8' : ''}`}>{item.label}</span>}
       {rail ? (
-        count ? (
+        count || count === null ? (
           <span className="absolute -top-0.5 -right-0.5">
             <Badge n={count} small />
           </span>
         ) : null
-      ) : count ? (
+      ) : count || count === null ? (
         // Absolute, so a badge arriving with the data never moves the label (task 369).
         <span className="absolute top-1/2 right-2 -translate-y-1/2">
           <Badge n={count} />
@@ -532,6 +537,7 @@ export function SignOutButton({ rail = false, row = false }: { rail?: boolean; r
   const logout = useMutation({
     mutationFn: () => api.ops.authLogout(),
     onSettled: () => {
+      noteSignOut();
       clearDrafts(); // drafts stay on this machine only while signed in (task VM-83)
       void client.invalidateQueries({ queryKey: ME_KEY });
     },
@@ -650,6 +656,19 @@ function TopBar({
 /** Red badge while system health items are open (task VM-145); opens the inbox filtered to them. */
 function HealthBadge() {
   const n = useOpenHealthCount();
+  if (n === null) {
+    return (
+      <Link
+        to="/inbox?type=health"
+        aria-label={HEALTH_UNKNOWN}
+        title={HEALTH_UNKNOWN}
+        className="inline-flex h-[24px] shrink-0 items-center gap-1 rounded-full border border-bd px-2 font-mono text-[11px] font-bold text-tx3 max-md:h-11 max-md:px-2.5"
+      >
+        <HeartPulse size={14} strokeWidth={2} aria-hidden="true" />?
+        <span className="font-sans font-semibold max-md:hidden">health</span>
+      </Link>
+    );
+  }
   if (!n) return null;
   const label = healthBadgeLabel(n);
   return (
@@ -718,8 +737,8 @@ function PhoneStatus({
 /** The phone bar's health button (VM-1625): the heart with a red dot while system health items are open. */
 function HealthDot() {
   const n = useOpenHealthCount();
-  if (!n) return null;
-  const label = healthBadgeLabel(n);
+  if (!n && n !== null) return null;
+  const label = n === null ? HEALTH_UNKNOWN : healthBadgeLabel(n);
   return (
     <Link
       to="/inbox?type=health"
@@ -728,7 +747,13 @@ function HealthDot() {
       className="relative flex size-11 shrink-0 items-center justify-center rounded-md text-tx2"
     >
       <HeartPulse size={18} strokeWidth={1.8} aria-hidden="true" />
-      <span className="absolute top-2.5 right-2.5 size-[7px] rounded-full bg-red" aria-hidden="true" />
+      {n === null ? (
+        <span className="absolute top-1.5 right-1.5 font-mono text-[10px] font-bold text-tx3" aria-hidden="true">
+          ?
+        </span>
+      ) : (
+        <span className="absolute top-2.5 right-2.5 size-[7px] rounded-full bg-red" aria-hidden="true" />
+      )}
     </Link>
   );
 }
@@ -850,10 +875,18 @@ export function ReconnectBanner() {
       style={{ background: 'color-mix(in srgb, var(--ac) 12%, transparent)' }}
     >
       <RefreshCw size={14} className="animate-spin text-ac" aria-hidden="true" />
-      <span className="min-w-0">
-        <strong className="font-semibold">Reconnecting to the master…</strong>{' '}
-        <span className="text-tx2">Live updates pause meanwhile; nothing is lost.</span>
-      </span>
+      {browserOffline() ? (
+        // The browser has no network (VM-2090): actions fail at once instead of waiting, so say it.
+        <span className="min-w-0">
+          <strong className="font-semibold">Offline.</strong>{' '}
+          <span className="text-tx2">{OFFLINE_TEXT.replace('You are offline. ', '')}</span>
+        </span>
+      ) : (
+        <span className="min-w-0">
+          <strong className="font-semibold">Reconnecting to the master…</strong>{' '}
+          <span className="text-tx2">Live updates pause meanwhile; nothing is lost.</span>
+        </span>
+      )}
     </div>
   );
 }

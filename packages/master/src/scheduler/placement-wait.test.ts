@@ -92,6 +92,12 @@ beforeEach(() => {
 });
 afterEach(() => mdb.close());
 
+const answer = (item: InboxItem, option: string, by = 'owner') =>
+  mdb.repos.inbox.update(item.id, {
+    status: 'answered',
+    answer: { option, text: null, by, at: new Date().toISOString() },
+  })!;
+
 describe('stuck placement items (VM-948)', () => {
   it('a ready design task (dev work, VM-1839) no node takes for 15 min raises one item with per-node reasons; a start resolves it', async () => {
     // The 2026-12-06 case: master has no room (here: cordoned), steamdeck does not allow dev runs. Not every node
@@ -235,12 +241,6 @@ describe('stuck placement items (VM-948)', () => {
 });
 
 describe('stuck placement fixes (VM-948)', () => {
-  const answer = (item: InboxItem, option: string, by = 'owner') =>
-    mdb.repos.inbox.update(item.id, {
-      status: 'answered',
-      answer: { option, text: null, by, at: new Date().toISOString() },
-    })!;
-
   it('reserved resources offer "start now" on the forceable node; the owner\'s click starts it forced and resolves', async () => {
     const master = node('master');
     const a = project('a');
@@ -293,7 +293,7 @@ describe('stuck placement fixes (VM-948)', () => {
         key,
         title: 't',
         context: 'c',
-        options: [{ key: `allow:${deck.id}`, label: 'Allow design runs on steamdeck' }],
+        options: [{ key: `allow:${deck.id}`, label: 'Allow dev runs on steamdeck' }],
       }).item;
     const notes: string[] = [];
     const allowed: string[] = [];
@@ -317,10 +317,93 @@ describe('stuck placement fixes (VM-948)', () => {
     expect(notes.at(-1)).toBe('The fix was not applied: node is gone offline');
     fail = false;
     expect(await fixes.onAnswered(answer(item, `allow:${deck.id}`))).toBe('applied');
-    expect(allowed).toEqual(['steamdeck:design']);
+    expect(allowed).toEqual(['steamdeck:dev']);
     expect(mdb.repos.inbox.get(item.id)!.status).toBe('resolved');
     // Other items and "Got it" are not touched.
     expect(await fixes.onAnswered(answer(raise(), 'acknowledged'))).toBe('ignored');
+  });
+});
+
+describe('design variant items (VM-2041): the side stream waits for dev runs of its variant', () => {
+  it('the start-up sweep keeps the item of a variant that still waits for a node', async () => {
+    const p = project('p');
+    const variant = mdb.repos.tasks.create({ project_id: p.id, title: 'variant A', status: 'ready' } as never);
+    const key = placementWaitKey(p.id, { mode: 'design' });
+    // Raised before the restart; the variant waits for a node then and now.
+    const before = health().raise({ key, title: 't', context: 'c', project_id: p.id }).item;
+    const s = scheduler({
+      runs: {
+        start: () =>
+          Promise.reject(new Error('no node can take the run: pi: not enough allocatable resources (memory 4096 MB)')),
+      } as never,
+      // No work-slot work: the only waiting work is the design variant of the side slot.
+      selectMode: () => ({ mode: null, reason: 'no work in any mode' }),
+      designVariants: () => [{ task: variant.key, variant: null }],
+      variantRuns: () => 0,
+    });
+    const pass = await s.tick();
+    expect(pass.refused.some((r) => /design variant run/.test(r.reason))).toBe(true);
+    expect(mdb.repos.inbox.get(before.id)!.status).toBe('open');
+    // An item of a stream that no longer waits is still swept.
+    const gone = health().raise({ key: placementWaitKey(p.id, { mode: 'merge' }), title: 'm', context: 'c' }).item;
+    expect(mdb.repos.inbox.get(gone.id)!.status).toBe('open');
+    const fresh = scheduler({
+      runs: { start: () => Promise.reject(new Error('unused')) } as never,
+      selectMode: () => ({ mode: null, reason: 'no work in any mode' }),
+      designVariants: () => [{ task: variant.key, variant: null }],
+      variantRuns: () => 0,
+    });
+    await fresh.tick();
+    expect(mdb.repos.inbox.get(gone.id)!.status).toBe('resolved');
+  });
+
+  it('its fixes allow dev runs and start a dev run for the variant that waits, with its profile', async () => {
+    const p = project('p');
+    const variant = mdb.repos.tasks.create({ project_id: p.id, title: 'Page — variant A', status: 'ready' } as never);
+    const pi = node('pi');
+    const built = placementWaitItem({
+      project: p,
+      stream: { mode: 'design' },
+      reason:
+        'no node can take the run: pi: dev runs not allowed (node setting runtime.allowed_modes); ' +
+        'deck: not enough allocatable resources (memory 4096 MB)',
+      since: now - 20 * MIN,
+      nodeIds: new Map([['pi', pi.id]]),
+      forceNode: 'pi',
+      waiting: [variant.key],
+    });
+    expect(built.title).toBe('Design variant runs wait for a node in p');
+    expect(built.options.map((o) => o.label)).toEqual(['Allow dev runs on pi', 'Start a design variant run now on pi']);
+    expect(built.context).toContain('allow dev runs on a node');
+    const item = health().raise({ ...built, project_id: p.id, urgency: 'urgent' }).item;
+    const allowed: string[] = [];
+    const started: unknown[] = [];
+    const profile = { name: 'A', provider: 'claude' as const, effort: 'max' as const, accounts: [] };
+    let waiting: { task: string; variant: typeof profile } | null = { task: variant.key, variant: profile };
+    const fixes = new PlacementWaitFixes({
+      repos: mdb.repos,
+      allowMode: (_n, mode) => void allowed.push(mode),
+      start: (_p, body, v) => {
+        started.push({ body, variant: v ?? null });
+        return Promise.resolve({ id: 'r1', status: 'queued' } as never);
+      },
+      sideWork: (_p, mode) => (mode === 'design' ? waiting : null),
+      note: () => undefined,
+    });
+    expect(await fixes.onAnswered(answer(item, `allow:${pi.id}`))).toBe('applied');
+    expect(allowed).toEqual(['dev']);
+    mdb.repos.inbox.update(item.id, { status: 'open', answer: null });
+    expect(await fixes.onAnswered(answer(item, `start:${pi.id}`))).toBe('applied');
+    expect(started).toEqual([{ body: { mode: 'dev', node: pi.id, force: true, task: variant.key }, variant: profile }]);
+    expect(mdb.repos.inbox.get(item.id)!.context).toMatch(
+      new RegExp(`Started dev run r1 for ${variant.key} on pi\\.$`),
+    );
+    // No variant waits any more: the start fails (the item reopens) instead of starting a plain dev run.
+    waiting = null;
+    mdb.repos.inbox.update(item.id, { status: 'open', answer: null });
+    expect(await fixes.onAnswered(answer(item, `start:${pi.id}`))).toBe('failed');
+    expect(started).toHaveLength(1);
+    expect(mdb.repos.inbox.get(item.id)!.status).toBe('open');
   });
 });
 

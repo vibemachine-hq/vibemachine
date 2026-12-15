@@ -73,7 +73,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, relative } from 'node:path';
 import { failedNote, saveAttachments } from './attachments.js';
-import { codexRateWindows } from './codex-limits.js';
+import { CodexRolloutTail, codexRateWindows } from './codex-limits.js';
 import { runContainerName, runNetworkName, STEP_LABEL, type DockerRuntime } from './docker/runtime.js';
 import { captureCloneSnapshot, hostSnapshotSource } from './clone-snapshot.js';
 import { RunDockerProxy } from './docker/socket-proxy.js';
@@ -225,13 +225,14 @@ export interface RunExecutorOptions {
       branch: string,
       base: string,
     ): Promise<{ sha: string; message: string }[]>;
-    /** Paths the run branch changes since `base` (task 475); optional. */
+    /** Paths changed by the run, excluding merged upstream changes (VM-2002). */
     changedPaths?(
       slug: string,
       sessionId: string,
       repo: WorkspaceRepo,
       branch: string,
       base: string,
+      pushed?: boolean,
     ): Promise<string[]>;
     push?(
       slug: string,
@@ -347,6 +348,8 @@ export interface RunExecutorOptions {
   salvageRetryMs?: readonly number[];
   /** How long a run waits for its node-login account (default 60 s). */
   accountWaitMs?: number;
+  /** How often a running Codex session's rollout is read for usage and account windows (VM-1984; default 30 s). */
+  codexRolloutPollMs?: number;
   /** Grace between SIGINT and kill on stop/timeout (default 10 s). */
   stopGraceMs?: number;
   /** Idle time after which an unreleased shared script workspace is removed (VM-1152; tests). */
@@ -3106,6 +3109,8 @@ export class RunExecutor {
     let lease: AccountLease | undefined;
     /** Host path of the session's CODEX_HOME (task 540), when the node knows it. */
     let codexHome: string | undefined;
+    /** The Codex rollout poll (VM-1984): stopped when the session ends, also when the run fails on the way. */
+    let rolloutTimer: NodeJS.Timeout | undefined;
     const tally: Tally = {};
     let ws: PreparedWorkspace | undefined;
     let credentials: GitCredentials | undefined;
@@ -3810,7 +3815,24 @@ export class RunExecutor {
       }
       this.arm(entry, adoption?.state.maxRunMinutes !== undefined ? adoption.state.maxRunMinutes : run.max_run_minutes);
       // A resumed session keeps its id even before the CLI reports it again (VM-1677: kept again on a limit).
-      let threadId: string | undefined = run.resume_session ?? undefined;
+      // A re-adopted session (VM-1661) keeps the id it reported before the node restarted (VM-1984: its rollout).
+      let threadId: string | undefined = run.resume_session ?? adoption?.state.threadId ?? undefined;
+      // Codex: the thread's rollout followed while it runs (VM-1984): live usage and account windows.
+      let rollout: { tail: CodexRolloutTail; timer: NodeJS.Timeout } | undefined;
+      const followRollout = () => {
+        if (rollout || !codexHome || !threadId || cli !== 'codex') return;
+        const tail = new CodexRolloutTail(codexHome, threadId, {
+          now: this.now,
+          // A resumed or re-adopted thread: its earlier calls were counted already.
+          fromEnd: !!(run.resume_session || adoption),
+          emit: (events) => channel.runEvent(run.id, JSON.stringify({ type: 'vibem.codex_rollout' }), events),
+        });
+        const timer = setInterval(() => void tail.poll(), this.opts.codexRolloutPollMs ?? 30_000);
+        timer.unref?.();
+        rolloutTimer = timer;
+        rollout = { tail, timer };
+      };
+      followRollout();
       let ended: RuntimeExit;
       let continuations = 0;
       let interruptResumes = 0;
@@ -3823,8 +3845,12 @@ export class RunExecutor {
             continue;
           }
           const events = adapter.parse(line);
+          // The turn's exact usage replaces its live figures (VM-1984): the rollout up to here counts no more.
+          if (rollout && events.some((e) => e.kind === 'usage')) await rollout.tail.settle();
           await channel.runEvent(run.id, line, events);
           for (const ev of events) if (ev.kind === 'session') threadId = ev.sessionId;
+          if (rollout && /^\s*\{"type":"turn\.started"/.test(line)) rollout.tail.turnStarted();
+          followRollout();
           for (const ev of events) tallyEvent(tally, ev);
           this.noteLine(entry, threadId);
           if (entry.input?.open) {
@@ -3997,7 +4023,10 @@ export class RunExecutor {
         }
       }
       // Codex account limits from the thread's rollout (task 540): a synthetic line carries the rate_windows event.
-      if (codexHome && threadId) {
+      if (rollout) {
+        clearInterval(rollout.timer);
+        await rollout.tail.finish();
+      } else if (codexHome && threadId) {
         const windows = await codexRateWindows(codexHome, threadId);
         if (windows) await channel.runEvent(run.id, JSON.stringify({ type: 'vibem.codex_rate_limits' }), [windows]);
       }
@@ -4064,6 +4093,7 @@ export class RunExecutor {
         : { ...before, outcome: 'failed', reason: message.slice(0, 2000) };
       this.opts.log?.(`run ${run.id}: ${message}`);
     } finally {
+      clearInterval(rolloutTimer);
       // A step left open ended the run: a failure (with its error) or a stop (task VM-54).
       if (open) done(exit.outcome === 'failed' ? 'failed' : 'warn', { output: exit.reason });
       if (entry.timer) clearTimeout(entry.timer);
@@ -4428,6 +4458,7 @@ export class RunExecutor {
     for (const prepared of ws.repos) {
       const repo = run.repos.find((r) => r.name === prepared.name);
       if (!repo || prepared.readonly || repo.role === 'reference' || !prepared.branch) continue;
+      let hasChanges = false;
       try {
         const found = await list.call(
           this.opts.workspace,
@@ -4438,36 +4469,40 @@ export class RunExecutor {
           prepared.base,
         );
         for (const c of found) commits.push({ repo: repo.name, sha: c.sha, message: c.message.slice(0, 1000) });
-        if (found.length > 0 && changedPaths) {
-          try {
-            const paths = await changedPaths.call(
-              this.opts.workspace,
-              run.project_slug,
-              run.id,
-              repo,
-              prepared.branch,
-              prepared.base,
-            );
-            changed[repo.name] = paths.map((p) => p.slice(0, 1000));
-          } catch (err) {
-            this.opts.log?.(`run ${run.id}: listing changed paths of ${repo.name} failed: ${(err as Error).message}`);
-          }
+        if (found.length === 0) continue;
+        hasChanges = true;
+        if (push) {
+          await push.call(
+            this.opts.workspace,
+            run.project_slug,
+            run.id,
+            repo,
+            prepared.branch,
+            remoteCreds[repo.name] ?? credentials,
+            ssh,
+          );
+          branches[repo.name] = prepared.branch;
         }
-        if (found.length === 0 || !push) continue;
-        await push.call(
-          this.opts.workspace,
-          run.project_slug,
-          run.id,
-          repo,
-          prepared.branch,
-          remoteCreds[repo.name] ?? credentials,
-          ssh,
-        );
-        branches[repo.name] = prepared.branch;
       } catch (err) {
         const text = `${repo.name}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 2000);
         errors.push(text);
         this.opts.log?.(`run ${run.id}: post-run git: ${text}`);
+      }
+      if (hasChanges && changedPaths) {
+        try {
+          const paths = await changedPaths.call(
+            this.opts.workspace,
+            run.project_slug,
+            run.id,
+            repo,
+            prepared.branch,
+            prepared.base,
+            branches[repo.name] === prepared.branch,
+          );
+          changed[repo.name] = paths.map((p) => p.slice(0, 1000));
+        } catch (err) {
+          this.opts.log?.(`run ${run.id}: listing changed paths of ${repo.name} failed: ${(err as Error).message}`);
+        }
       }
     }
     return {

@@ -16,7 +16,8 @@ import { cycleFullReason } from '../tasks/review-gate.js';
 import { unclaimedReview } from '../tasks/test-scope.js';
 import { isVariant } from '../tasks/design-variants.js';
 import { BudgetMonitor } from '../usage/budget.js';
-import { DeviceService, requiredDevices } from '../nodes/devices.js';
+import { deviceTaskFor } from './device-task.js';
+import { DeviceService } from '../nodes/devices.js';
 import { UsageService } from '../usage/service.js';
 import { ownerFixable, Scheduler, streakMs, type SchedulerOptions } from './service.js';
 import { HealthItems } from '../inbox/health.js';
@@ -381,12 +382,7 @@ describe('device tasks (VM-2)', () => {
   };
   const deviceScheduler = () =>
     scheduler({
-      deviceTask: (p, lane, mode) => {
-        if (mode === 'test')
-          return new TaskService({ db: mdb }).next(p.id, 'test', { hardware: true }).task?.key ?? null;
-        const next = new TaskService({ db: mdb }).next(p.id, 'dev', lane === undefined ? {} : { lane });
-        return next.task && requiredDevices(next.task).length > 0 ? next.task.key : null;
-      },
+      deviceTask: (p, lane, mode) => deviceTaskFor(new TaskService({ db: mdb }), p.id, lane, mode),
     });
 
   it('a task waiting for a missing device starts once it is plugged in, on the node that has it', async () => {
@@ -496,8 +492,14 @@ describe('device tasks (VM-2)', () => {
     const first = await runs.start(p, { task: hw.key }, 'owner');
     expect(first.node_id).toBe(x86.id);
     expect(tasks.next(p.id, 'dev', { runId: first.id }).task?.id).toBe(hw.id);
+    // Placement is tested with a distinct task. The first is already claimed (VM-2021).
+    const second = mdb.repos.tasks.create({
+      project_id: p.id,
+      title: 'second flash',
+      requirements: hw.requirements,
+    } as never);
     devices.acquire(first.id, x86.id, ['esp32'], p.id);
-    await expect(runs.start(p, { task: hw.key }, 'owner')).rejects.toMatchObject({
+    await expect(runs.start(p, { task: second.key }, 'owner')).rejects.toMatchObject({
       details: {
         nodes: [`pi: device "esp32": no device has that label`, `x86: device "esp32": it is in use by run ${first.id}`],
       },
@@ -1239,8 +1241,14 @@ describe('GPU requests in placement (VM-271)', () => {
     expect(first.node_id).toBe(x86.id);
     expect(first.resources?.gpu).toEqual({ count: 1, vendor: 'nvidia', min_vram_mb: 8000 });
     // Dispatch locks the exclusive GPU: the next run has nowhere to go.
+    // A second GPU job can share the device, but cannot take the first run's task (VM-2021).
+    const second = mdb.repos.tasks.create({
+      project_id: p.id,
+      title: 'second training job',
+      requirements: task.requirements,
+    } as never);
     devices.acquireGpus(first.id, x86.id, first.resources!.gpu, p.id);
-    await expect(runs.start(p, { task: task.key }, 'owner')).rejects.toMatchObject({
+    await expect(runs.start(p, { task: second.key }, 'owner')).rejects.toMatchObject({
       details: {
         nodes: [
           expect.any(String),
@@ -1255,7 +1263,7 @@ describe('GPU requests in placement (VM-271)', () => {
       lock_run_id: null,
       shared_run_ids: [first.id],
     });
-    expect((await runs.start(p, { task: task.key }, 'owner')).node_id).toBe(x86.id);
+    expect((await runs.start(p, { task: second.key }, 'owner')).node_id).toBe(x86.id);
     // A run without a GPU request goes anywhere and records none.
     const plain = await runs.start(p, { node: 'pi' }, 'owner');
     expect(plain.resources?.gpu).toBeUndefined();
@@ -1279,12 +1287,7 @@ describe('GPU requests in placement (VM-271)', () => {
     } as never);
     const tasks = new TaskService({ db: mdb });
     const s = scheduler({
-      deviceTask: (pr, lane) => {
-        const next = new TaskService({ db: mdb }).next(pr.id, 'dev', lane === undefined ? {} : { lane });
-        return next.task && (requiredDevices(next.task).length > 0 || next.task.requirements?.gpu)
-          ? next.task.key
-          : null;
-      },
+      deviceTask: (pr, lane, mode) => deviceTaskFor(new TaskService({ db: mdb }), pr.id, lane, mode),
     });
 
     // Not exposed yet: no node can give it, so there is no work and nothing starts.
@@ -2326,6 +2329,70 @@ describe('Scheduler with run profiles (VM-1912): runs never mix profiles, a dedi
     const plain = active().find((r) => r.task_ids.length === 0)!;
     mdb.repos.tasks.update(mdb.repos.tasks.resolve(keys.plain!)!.id, { status: 'done' });
     expect(tasks().next(p.id, 'dev', { runId: plain.id }).task).toBeNull();
+  });
+
+  it('a waiting pin leaves its slot to another profile in the same pass (VM-1961)', async () => {
+    // One dev run, no plain work: the slot was planned for the first profiled task, whose account is limited.
+    mdb.repos.projects.update(p.id, { config_overrides: { workflow: { mode: 'direct', max_dev_runs: 1 } } } as never);
+    mdb.repos.tasks.update(mdb.repos.tasks.resolve(keys.plain!)!.id, { status: 'done' });
+    const c2 = accounts.list().find((a) => a.name === 'c2')!;
+    accounts.recordProviderLimits(c2.id, [
+      { name: 'five_hour', utilization: 1, resetsAt: new Date(now + HOUR).toISOString() },
+    ]);
+    const pass = await profiled().tick();
+    expect(pass.refused.some((x) => /waits: account c2/.test(x.reason))).toBe(true);
+    expect(pass.started).toHaveLength(1);
+    expect(active().map(taskOf)).toEqual([keys['max-a']]);
+    // The slot is taken now: the next pass starts nothing, the pinned task keeps waiting.
+    now += 60_000;
+    expect((await profiled().tick()).started).toHaveLength(0);
+    expect(active().some((r) => taskOf(r) === keys.pinned)).toBe(false);
+  });
+});
+
+describe('direct mode: the "verify instead" fallback runs alone (VM-2038)', () => {
+  // Only a profiled dev task is ready and a task waits in review: dev is chosen, no plain stream can start, so
+  // directStarts plans a test session — it must neither get a profile dev run beside it nor start while merges of
+  // ended runs are in flight (VM-1141).
+  const tasks = () => new TaskService({ db: mdb });
+  let merging = false;
+  const direct = () =>
+    scheduler({
+      merging: () => merging,
+      lanes: { open: () => [], hasDevWork: (id, lane) => tasks().next(id, 'dev', { lane }).task !== null },
+      profileTask: (pr, lane, except) => {
+        const t = tasks().next(pr.id, 'dev', { lane, profile: { except } }).task;
+        const key = t ? runProfileKey(t.run_profile) : null;
+        return t && key ? { task: t.key, profile: key } : null;
+      },
+    });
+
+  beforeEach(async () => {
+    merging = false;
+    node('pi', 8);
+    setGlobal({ cluster: { max_parallel_runs: 8 } });
+    const p = project('direct-prof', { work: false });
+    mdb.repos.projects.update(p.id, { config_overrides: { workflow: { mode: 'direct', max_dev_runs: 3 } } } as never);
+    // The dev phase's run handed a task in and ended; the next ready task wants effort max (a run profile).
+    const dev = await runs.start(mdb.repos.projects.get(p.id)!, { mode: 'dev' }, 'owner');
+    mdb.repos.runs.update(dev.id, { status: 'running', started_at: new Date(now - 30 * 60_000).toISOString() });
+    runs.end(mdb.repos.runs.get(dev.id)!, 'succeeded', 'done', 'test');
+    mdb.repos.tasks.create({ project_id: p.id, title: 'handed in', status: 'review' } as never);
+    mdb.repos.tasks.create({
+      project_id: p.id,
+      title: 'hard one',
+      status: 'ready',
+      run_profile: { effort: 'max', allow_fallback: false },
+    } as never);
+  });
+
+  it('starts the test session alone, no profile dev run beside it', async () => {
+    expect((await direct().tick()).started.map((x) => x.mode)).toEqual(['test']);
+  });
+
+  it('starts no test session while merges of ended runs are in flight', async () => {
+    merging = true;
+    expect((await direct().tick()).started.map((x) => x.mode)).not.toContain('test');
   });
 });
 

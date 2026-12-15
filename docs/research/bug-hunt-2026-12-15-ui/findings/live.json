@@ -1,0 +1,145 @@
+{
+ "area": "live",
+ "status": "confirmed by the lead: reproduced in part 1 (2-3 times) and again on c52a8d54 in part 2 (run 01M9WDXV), screenshots re-shot",
+ "covered": [
+  "Replay node (live-node.sh) on a seeded master: 8 dev runs started through the API while Dashboard, project Runs, Board, Nodes, node page, Activity, Needs me, Usage, task page and the run page were open (1280 light, 390 dark, 1280 dark); each page's text after the run ended compared with its text after a reload",
+  "Run page live: starting → running → succeeded without a reload (status pill, Live tab, composer, transcript, cost) — fine",
+  "Node metrics on Nodes, node page and the Dashboard Nodes card update live — fine",
+  "Board columns follow a run's start (ready → in progress) and end — fine",
+  "Inbox item raised and answered through the API while Dashboard, Inbox, Needs me and Board were open: badges, counts and lists follow without a reload — fine",
+  "Node of a live run killed (SIGKILL) and restarted: unreachable after ~60 s on every open page, the run page warns 'node offline' (VM-1233 fix holds), back to ready and the run to lost — fine",
+  "Master restarted with Board and Dashboard open: pill offline/Reconnecting…, back to live after the back-off, a task created afterwards appears on the open board — fine",
+  "Project controller chat on the replay node: message shown at once, composer cleared, session starts, transcript streams, session ends, folds into 'Show earlier session' after a reload — fine",
+  "Two devices edit one task: the second save answers 409 and the dialog says 'The task changed while you were editing. Reload it (your changes are dropped)'; no lost update — fine",
+  "Typed but unsent text survives live updates of the same domain (inbox answer note, task note, controller composer, board search, memory search) — fine",
+  "Part 2 (c52a8d54): observe.mjs at 1280 light; focused re-shoots of L1 (card and task Cost live vs reload), L2 (header sampled every 2 s against GET /runs), L3 (controller session from the chat page), L4 (two open stall cards at 1280 light and 390 dark); 6 dev runs started at once with Runs, Dashboard and a run page open (1280 dark): rows, statuses and run page followed live (header lag only, L2)",
+  "Reconnect after missed events: events.tsx:131 invalidates every query on a reconnect (attempt > 0), so events missed while offline are refetched — code read, no finding",
+  "Part 2, 390 dark: Projects, node page, Board, Workbench, Jobs, Milestones, Controller, More and the run page compared live vs reload around a run: only the Board card cost differs (L1); the Milestones 'moved to Board › Milestones' notice is a one-time redirect note",
+  "Part 2 flows on the replay node: Run now › Dev from the phone header (opens the new run), Stop › Finish and stop (banner with Cancel, ends 'succeeded · finished on request'), a half-typed New task dialog through a run start and end (text kept), the sidebar theme toggle on 8 pages vs a fresh load (same) — fine"
+ ],
+ "not_covered": [
+  "Workbench Terminal/Browser with a live node (the replay node has no Docker)",
+  "Research and design runs live"
+ ],
+ "findings": [
+  {
+   "id": "L1",
+   "severity": "P3",
+   "title": "A run's end does not refresh cost and usage numbers: the board card and task page Cost, the Runs model scorecard and the dashboard first-run checklist keep their old values until a reload",
+   "screen": "Project Board (/projects/shop/board), task page (/projects/shop/tasks/SHO-2), Usage (/usage)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Seeded master + live-node.sh. 2. Open /projects/shop/board (SHO-2 shows its cost) and /usage. 3. Start a dev run of Shop (it takes SHO-2); wait until it ends. 4. Wait 10 s more without a reload. 5. Reload.",
+   "expected": "When a run of a task ends, the task's cost on its card and task page and the Usage totals follow (SPEC §17.27: events invalidate the queries of their domain).",
+   "actual": "Board card $0.0017 live vs $0.0034 after the reload (1280 light); $0.0034 vs $0.0051 (390 dark); $0.0051 vs $0.0068 (1280 dark). Usage: 'Shop 12 runs 551k' live vs '13 588k' after the reload; 'SHO-2 · 3 runs $0.0051' vs '4 runs $0.0068'. The run page itself shows the new cost. Part 2 (c52a8d54, 1280 light): SHO-2 card '$0.0017' live vs '$0.0034' after the reload; task page 'Cost $0.0017 · 1 work run' vs '$0.0034 · 2 work runs'; Runs 'Models · last 30 days: no ended work runs' vs '2 profiles · comparisons need 30 verdicts each'; the Dashboard still showed 'Get to the first run 4 of 5 done' after the first run ended (gone after the reload); Usage 'succeeded — 7' vs 8 in the status table. 390 dark: SHO-2 card '$0.0068' live vs '$0.0085' after the reload.",
+   "cause": "packages/web/src/lib/events.tsx:39-53 (domainsOf: run.* → runs, tasks, activity only); packages/web/src/pages/board/TaskCost.tsx:13-23 (key ['usage','task-costs',id], staleTime 60 s, no refetch); packages/web/src/pages/UsagePage.tsx:224 (['usage','page',…])",
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/live/l1d-sheet-card.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/live/l1d-sheet-task.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/live/p-board-sheet.png"
+   ],
+   "paths": [
+    "packages/web/src/lib/events.tsx"
+   ],
+   "dup": "checked (task similar --all): VM-393, VM-623, VM-433 (done, run page/usage cosmetics: different); none about live invalidation of usage"
+  },
+  {
+   "id": "L2",
+   "severity": "P3",
+   "title": "Project header lags run starts and ends by 15-30 s and contradicts itself meanwhile ('Running: 2 dev runs' beside 'Test phase: 1 test run active')",
+   "screen": "Project header on Board, Runs, task and run pages; phone status strip",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Seeded master + live-node.sh (the seed's 'Test after a dev session' automation starts a test run when a dev run ends). 2. Open /projects/shop/board. 3. Start a dev run of Shop; read the 'Running:' line and the phase line every 5 s until 75 s after the end (observe.mjs prints it). 4. Reload.",
+   "expected": "The Running line, phase line, cycle chip and the 'Runs N live' tab follow a run's start and end within a second or two and never contradict each other.",
+   "actual": "While the dev run ran: 'Running: 2 dev runs … Test phase: 1 test run active' for 20+ s. At the end: 'Running: 2 dev runs … Dev phase · 1 min of 4 h: waiting for 2 dev runs, then merge and test' for ~15 s although the dev run had ended and a test run had started; the phase line followed after up to 30 s. 'cycle 1 · 1' live vs 'cycle 1 · 0' after a reload; 'Runs 2 live' vs '1 live'; the phone strip 'dev phase' vs 'test phase'. Part 2 (c52a8d54, 1280 light, header sampled every 2 s against GET /runs): run started at +0 → the Running line said 'dev run' until +15 s; my dev run ended and the test run started at +46 s → 'Running: 2 dev runs … waiting for 2 dev runs' until +60 s; the test run ended at +91 s → 'Running: test run, dev run' until +105 s and 'Test phase: 1 test run active' until +120 s, so from +105 s to +118 s the header read 'Running: dev run' beside 'Test phase: 1 test run active'. Cycle chip 'cycle 1 · 1' vs 0. 1280 dark, 6 dev runs started at once: 20 s after all had ended, the Runs tab header read 'Running: 6 test sessions, dev run' and 'Test phase: 6 test runs active' above a table listing those test runs as succeeded 1 min ago, while the tab itself said 'Runs 1 live'.",
+   "cause": "packages/web/src/ui/scheduler.tsx:27-35 (Running line from GET /scheduler, key ['config','scheduler'], refetchInterval 15 s); packages/web/src/ui/phase.tsx:12-20 (phase line, ['next-mode', id], refetchInterval 30 s); neither key root is invalidated by run.* events (events.tsx domainsOf)",
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/live/l2d-sheet.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/live/l2-dark-header-vs-table-1280.png"
+   ],
+   "paths": [
+    "packages/web/src/lib/events.tsx",
+    "packages/web/src/ui/scheduler.tsx",
+    "packages/web/src/ui/phase.tsx"
+   ],
+   "dup": "checked: VM-423 (done, project header cosmetics), VM-393, VM-623 (done, run page): different"
+  },
+  {
+   "id": "L3",
+   "severity": "P3",
+   "title": "Sidebar project rows cut a live controller session's mode to 'contr…': the mode column is a fixed 44 px",
+   "screen": "Sidebar › Pinned/Recent projects (every page)",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. A project with a live controller session (send a message in /projects/shop/controller with live-node.sh running). 2. Look at the project's row in the sidebar while the session runs.",
+   "expected": "The row names the mode in full or in a short form that fits, like dev and test.",
+   "actual": "'Shop 5 contr…' while the controller session runs; dev, test and idle fit. ('research' and 'design' are refused as run modes by POST /runs, so only controller sessions hit it today; any mode longer than 6 characters would.) Part 2 (c52a8d54): a controller message from /projects/shop/controller → the Shop row reads 'contr…' (mode span clientWidth 44 px, scrollWidth 70 px).",
+   "cause": "packages/web/src/shell/SidebarProjects.tsx:112 (meta = run.mode) and :451 (w-11 truncate, 11 px mono); also :526 (drag preview)",
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/live/l3d-row-x3.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/live/l4-inbox-desktop-light.png"
+   ],
+   "paths": [
+    "packages/web/src/shell/SidebarProjects.tsx"
+   ],
+   "dup": "checked: VM-431, VM-430, VM-425 (done cosmetics rounds): different"
+  },
+  {
+   "id": "L4",
+   "severity": "P2",
+   "title": "Stall pause: each further no-progress streak raises another '<project>: 3 runs without progress' card while older ones stay open, and 'Resume now' on an older card leaves the pause",
+   "screen": "Inbox (/inbox?project=shop), Needs me, Dashboard Needs-you card",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Seeded master + live-node.sh. 2. Start dev runs of Shop that make no progress until a stall pause is raised (3 runs, counting the automation's test runs). 3. During the cooldown start 3 more no-progress runs (owner starts are allowed), twice. 4. Open /inbox?project=shop.",
+   "expected": "One open stall card per project (a newer pause updates or replaces the open card), and 'Resume now' on any open stall card ends the pause it names.",
+   "actual": "Three open blocked cards 'Shop: 3 runs without progress' (raised 08:04, 08:08, 08:11) naming different cooldown ends (until 09:04 / 09:08 / 09:11), dedup_key null. cooldownUntil() reads only the newest stall event's item, so 'Resume now' on an older card answers it but leaves the pause (visible with the scheduler on; this master's scheduler was off, so the effect itself was not seen on screen). Part 2 (c52a8d54): after 3 owner-started dev runs (each followed by the automation's test run) Shop had two open cards 'Shop: 3 runs without progress' (08:51 and 08:53), dedup_key null; both shown at 1280 light and 390 dark. stall.ts:96-104 unchanged: cooldownUntil() reads only the newest stall's item.",
+   "cause": "packages/master/src/runs/stall.ts:107-171 (check() creates a new item every time, earlier items stay open) and :96-104 (cooldownUntil reads only the newest stall's item)",
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/live/l4-sheet.png"
+   ],
+   "paths": [
+    "packages/master/src/runs/stall.ts"
+   ],
+   "dup": "checked: VM-1806 (done: setup-failure hold vs stall pause for the same runs; related, different bug), VM-447 (done): different"
+  }
+ ],
+ "suspicions": [
+  {
+   "title": "Dashboard Live runs polls GET /runs/:id/monitor for runs whose node is unreachable (409) or cannot inspect (502) and logs console errors",
+   "why_unconfirmed": "Seen only with the replay node (no inspect) and after killing the node; a Docker node answers the monitor. Same class as VM-1256."
+  },
+  {
+   "title": "After a master restart the UI stays 'offline · Reconnecting…' up to 30 s although the master is back (back-off 1→30 s, no retry on focus or online)",
+   "why_unconfirmed": "Design choice of events.tsx backoffMs; the page recovered and refetched by itself."
+  },
+  {
+   "title": "6 owner-started dev runs pinned to node hunt-live all ran at once although its capacity.max_runs is 4 (the Dashboard then reads 'Runs 2/2 · 7 away')",
+   "why_unconfirmed": "Backend placement, not UI; a run started with an explicit node may deliberately bypass the node's run limit (not found in SPEC/API). Seen on the replay node only."
+  }
+ ]
+}

@@ -7,6 +7,7 @@
 import { useQuery } from '@tanstack/react-query';
 import type { InboxItem, MessageAttachment } from '@vibem/shared';
 import { useEffect, useId, useRef, useState } from 'react';
+import { useModal } from '../../ui/useModal.js';
 import { X } from 'lucide-react';
 import { api } from '../../lib/api.js';
 import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
@@ -40,6 +41,9 @@ export function ReasonDialog({
   const [text, setText] = useState(initialText);
   const [tried, setTried] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
+  const modalRoot = useRef<HTMLDivElement>(null);
+  // Focus in, Tab kept inside, the page behind inert, focus back on close (VM-2052).
+  useModal(modalRoot);
   const att = useComposerAttachments(null, null);
   // Whether the run that asked still waits (it then gets the reason as a steer note).
   const run = useQuery({
@@ -85,6 +89,7 @@ export function ReasonDialog({
 
   return (
     <div
+      ref={modalRoot}
       data-no-swipe=""
       className="fixed inset-0 z-50 flex items-center justify-center p-4 max-md:items-end max-md:p-0"
       style={{ background: 'var(--scrim)' }}

@@ -5646,3 +5646,309 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   scripted session that ignores the pause kept calling until it ended by itself). Refused creating calls during the hold
   now count like any refused creating call; the one that completes the loop settles the hold (`end` by `system`) and
   stops the run. `api_calls` holds are unchanged (an `api_calls` hit trips only once the guard was decided).
+- **2026-12-14 — `deployed:<KEY>` follow-ups wait for the running master, not for any pipeline (task VM-1954).**
+  `deployed:<KEY>` without `@` fired on any succeeded pipeline run of the project, so nightly-promote (main and a
+  pre-release) fired four follow-ups (VM-1901, 1868, 1847, 1935) whose features the prod master did not run yet.
+  Follow-ups need master and CLI features, so no `@` now means the master: the build's commit (`build-info.json`) must
+  have the task's merge commit (`merged[repo].sha`) in its history, checked with git in the master-side merge-scan
+  cache (fetching the build commit when the merge branch lacks it). A time check (built after the task was done) is
+  only the fallback for tasks merged at run end, which record no merge commit, and for builds without a commit in the
+  stamp. Projects the master is not built from (no repo has the build commit) keep the old meaning (any pipeline),
+  so ordinary projects' deploy follow-ups still fire; `@<pipeline>` is unchanged and `@master` now means the same as
+  no `@`.
+- **2026-12-14 — Research and design tasks get rows of the model table (task VM-1957, owner request 2026-12-14).**
+  The owner could not find where the research worker's model is set: since VM-1840 it came from two built-in
+  `model_policy.rules` entries, which the Settings model table does not show. `models` now has the rows `research` and
+  `design` (defaults: Claude opus-5-5 high as the rules had, Codex the dev cell), shown under Dev runs as dev task types
+  with the layer each cell comes from (built-in, global, project); `vibem config get --explain` shows them like any
+  cell. A dev run of such a task starts from its row; the two built-in rules are gone and a layer's stored copy of them
+  is dropped with a notice (`RETIRED_MODEL_RULES`). On those rows a rule that does not name the type in `when.types`
+  changes only the effort, so the built-in "size S → sonnet" rule keeps not downgrading research and design (it was
+  shadowed by the research rule before); a rule naming the type still wins over the row. Design variants on the other
+  provider take the `design` row's cell. Old `modes.research|design` model settings still migrate to a type-naming rule
+  (VM-1840), which keeps applying over the row.
+- **2026-12-14 — Codex rollouts are followed while the session runs; a past reset reads unknown (task VM-1984, owner
+  report 2026-12-14).** A two-hour Codex dev run ended on the 5-hour limit while the Accounts page still showed the
+  previous day's 20 %: `codex exec --json` reports usage only at `turn.completed` (none on `turn.failed`) and the node
+  read the rollout's `rate_limits` only after the process ended. The node now reads the thread's rollout every 30 s
+  while it runs: each model call's `token_count` becomes `usage_live` (the turn's exact usage replaces it; between a
+  turn's result and the next `turn.started` nothing is counted, so a late line is never added twice) and the windows a
+  `rate_windows` event when they change or every 5 minutes. A provider window past its reported `resets_at` is shown as
+  unknown ("reset since report") instead of 0 % or its old share; placement and the forecasts keep treating it as a
+  fresh window (`windowUtilization` 0, VM-1008).
+- **2026-12-14 — A main push claims its nightly git tag before the images are built (task VM-1964).** The images
+  workflow serialises runs per commit, so two main pushes of one day ran their *Release metadata* jobs at the same
+  time, both computed the same free `X.Y.Z-nightly.YYYYMMDD.N` and both published images under it before either
+  pushed the git tag. The meta job now runs `scripts/image-release.mjs --claim` on main pushes of the canonical repo:
+  it pushes the computed tag to origin at once (never forced, so the push fails when the tag exists) and, when
+  another commit won it, looks the day's tags up again and takes the next free `.N` (at most 5 tries). A re-run finds
+  its commit's tag and pushes nothing. The job therefore has `contents: write`. A build that fails after the claim
+  leaves a nightly tag without a pre-release; a re-run of that commit publishes it, and the prune step removes such
+  tags like any old nightly tag.
+- 2026-12-15 (VM-2002). **Exclude merged upstream changes from run-end path checks.** Research and design reviews
+  skip the CLI's per-task sync because their merge waits for the path guard (VM-1839). An agent can also merge
+  the target manually. For both the guard and lane warnings, the node therefore advances the session comparison
+  point to the common ancestor of the pushed branch and the target fetched from the recorded remote, when it
+  descends from the session base. The agent can change its clone's tracking refs, so those cannot establish which
+  changes came from upstream. An unavailable target leaves the original session comparison in place.
+- 2026-12-15 (VM-2011). **Event sockets lose access with their credential.** The master checks the original token
+  or session by ID before replay, before each matching live delivery and on the 30-second ping. A ping alone would
+  leave a window for post-revocation events. Read-only checks preserve session expiry and avoid storing a second
+  copy of the bearer or cookie secret. A dead credential closes the stream with code 4401.
+- 2026-12-15 (VM-2013). **Keep active runs' Git access across master restarts.** A running container cannot pick up
+  a replacement proxy token. The master persists SHA-256 hashes of run and node tokens with the original scope,
+  branch and node expiry. The run grant ends with the run and the node grant still covers salvage. A node that
+  re-adopts the run needs provider credentials for post-run Git. To avoid rotating tokens still in use, the master
+  seals the provider environment under the vault key, bound to the run ID, separately from user-managed secrets.
+  Startup restores redaction and drops inactive records. This requires the same database and master key.
+- 2026-12-15 (VM-2016). **Require trusted CI for pipelines and chat follow-ups.** A fork can use the same branch
+  and workflow names as the project. Webhooks and polls now apply the full VM-1538 rule before publishing a
+  completion. Only events bearing the positive verdict can start work, including on replay. A branch filter or
+  pinned run narrows the eligible runs without granting trust. Old events stay in the log for audit.
+
+### 2026-12-15 — Current task claims and run history (VM-2021)
+
+Rejection and reassignment withdraw claims without removing historical task links used by summaries and cost
+attribution. A voluntary release still removes its link (VM-885). A run cannot reclaim withdrawn work through
+`next`, a retry or a review with integration. An explicit run start respects existing claims. Test sessions
+check their checkout for rejection as well as verification. Run cleanup and salvage leave later attempts alone.
+
+### 2026-12-15 — Config history restores use the config service (VM-2025)
+
+A revert or applied undo replaces the whole layer through the same checks and audits as PATCH. Legacy switches
+are migrated before validation so the next restart cannot enable a preset. The owner can confirm a dangerous
+permission grant with `--yes`. Turning on a danger switch still requires the separate password flow.
+
+### 2026-12-15 — Pin per-task merges to the reviewed commit (VM-1995)
+
+SSH and node-side merges verify the named commit against the fetched run branch. The master requires protocol
+48 for a pinned node merge because older nodes would ignore the SHA. A provider that can merge only a branch
+head skips per-task integration and keeps its usual run-end merge. Checking the head in a separate request
+would leave a race with the next push.
+
+### 2026-12-15 — Multiple reviews of one pushed commit (VM-1997)
+
+When no writable repository has new commits, review still requests integration for each HEAD already in
+`merge_to` that matches the remote run branch tip. This lets the master record the contained commit on each
+task. When reviewing new work, the CLI continues to omit unchanged repositories (VM-1604).
+
+## 2026-12-15 — Merge pipelines include review merges (VM-1998)
+
+Use the run integration summary to fire each matching merge pipeline once, including when all changes landed
+at review. Keep the reviewed commit for task tracking and record the actual resulting tip separately so webhook
+and polling deliveries of our own merges do not start extra pipelines.
+
+### 2026-12-15 — The proxy's force check asks the upstream for fast-forwards outside the pack (VM-1999)
+
+Since per-task merges (VM-1603), a run that fast-forwards to `merge_to` pushes a pack whose path to the old tip runs
+through `merge_to` commits the upstream has, so the VM-806 rule "the new commit reaches the old one through the
+pushed commits" refused normal pushes, and for SSH remotes the node's post-run push too. When the pack alone does not
+show it, the master now fetches the pack's boundary commits (parents it lacks, or the pushed commit itself) from the
+same upstream with its credential into a commits-only cache per remote (`<data>/git-proxy-ancestry`, `--filter=tree:0`
+where supported) and accepts the push when the old tip is their ancestor; every other check still applies. This
+narrows VM-806's "a push that only moves the branch to a commit the upstream already has is refused": it now passes
+when it is a fast-forward. A real rewrite is still refused. A commit the upstream lacks fails the fetch, which
+counts as no. The master image has git (the VM-806 note that it lacks one is stale). Asking `merge_to` alone would
+not cover fast-forwards to other branches.
+
+### 2026-12-15 — A held run-end merge leaves the tasks merged on review alone (VM-2000)
+
+VM-1704 sends every review task of a held run back because none of the run's work was on the merge branch. Per-task
+merges (VM-1603) made that untrue: a task merged on review has its work on `merge_to`, and the hold covers only the
+commits after it. Such a task (a `merged` record naming the run) no longer depends on the hold. A failed pre-merge
+gate or the owner's Decline does not send it back either; the other review tasks still go back as before. This is
+the same rule VM-1789 applied to runs that end before their branch merges.
+
+### 2026-12-15 — `vibem task review` on a remote without merge_to reviews unmerged (VM-2005)
+
+A new project's first run often pushes to an empty remote. The in-run review fetched `merge_to` first and failed
+there, so the first task could not reach review. A missing remote branch (`git ls-remote --exit-code` answers 2) now
+pushes the run branch and reviews the task unmerged; the run-end merge creates the branch, as VM-69 describes. The
+CLI does not integrate on review here, because only the built-in git creates a missing base on merge and external
+providers may not. Any other fetch failure still fails the review.
+
+### 2026-12-15 — A run's tokens die on every end, and a controller session token is checked against its run (VM-2008)
+
+Only the dispatcher's paths revoked a run's tokens. A controller session the owner stopped while its node was out
+of reach ended in RunService and kept its `controller:<project>` token for good. Now every terminal transition
+(RunService's end record) deletes the run's tokens. The token check also refuses a controller token named
+`run <id>` whose run has ended or is idle. That covers any path that misses the revoke. A controller token with
+such a name but no such run (an owner's own token) is unaffected.
+
+### 2026-12-15 — Parking a task and a test run's done follow the claim checks (VM-2009)
+
+`block` and `wait-owner` take a task out of its holder's hands, so a run that does not hold the task gets 409
+`taken_by_run` when another active run holds it. A refused call does not make the caller a second holder. A
+blocking inbox item a run files has the same holder check. This is only the holder check, not the run's role
+table, so a test session still blocks its own review task. A test run's `done` of a review task now passes
+every check its `verify` passes: another session's claim, the as-of-start checkout (VM-1962), browser evidence
+(VM-161) and the reported verification checks (VM-1746). `done` stays in the test role because owners may have
+granted it. The first VM-1772 implementation had covered done and block, and a merge lost that.
+
+### 2026-12-15 — Bulk task ops check the single routes' capabilities per op (VM-2010)
+
+`tasks.create`, `tasks.edit` and `tasks.delete` lived only in the route guard, so a role the owner denied one of
+them could still use `POST /tasks/bulk` with `tasks.create_bulk`. Each create, update and delete op now asks for
+its own capability, with the target task's project. An explicit deny fails the op with `forbidden`, and without an
+override the default is unchanged. The check is not in `TaskService.delete`, because the bulk rollback of a run's
+failed creates and history reverts call it without `tasks.delete`. Action ops already resolve their capabilities
+in `act`.
+
+### 2026-12-15 — Run merges survive a master restart (VM-2012)
+
+The run merge queue lived only in memory. A master restart between a run's end and its merge lost the merge for
+good, and test runs then took the run's tasks as merged. Before a run merge is queued (at the run's end, on an
+approved held merge, on a passed pre-merge gate, or an "Allow this once"), the master now writes
+`stamps.merge_pending` on the run. The hold task is completed only after that write. The mark is removed when the
+merge has run. When the app is ready, it queues marked runs again. It also queues runs that ended with work in the
+last 48 hours and have no merge outcome event; that covers runs from before the mark existed. A repeated merge
+answers `up_to_date`.
+
+### 2026-12-15 — A pipeline approval card closed without an answer rejects the run (VM-2017)
+
+Only an answered pipeline approval card reached `PipelineRunService.decide`. A Resolve, Dismiss or bulk resolve closed
+the card and left the run `waiting_approval` for ever; with `concurrency: skip` every later run was skipped. The
+master now treats an `inbox.resolved` pipeline approval card without an answer as "not approved": the run ends
+`rejected` (SPEC §17.45.4, the same rule VM-1270 set for confirmations). Cards the executor closes itself (cancel,
+replace) belong to runs that already left `waiting_approval`, so nothing changes for them.
+
+### 2026-12-15 — Danger presets travel through no archive or template (VM-2026)
+
+Since VM-1929 a danger switch is a preset marker (`permissions_presets.<switch>`) plus `allow` keys in `permissions`
+/ `permissions_until`. Project export/import copied the config layer as is, so an imported project got an active
+preset without the password (and a pre-VM-1929 `controllers.allow_all` became a 7-day preset at the next start).
+Save-as-template stripped only `controllers`, so a template saved during a preset failed its whole config on apply,
+and the settings archive kept the preset's keys, so its config import failed. One helper, `withoutDangerKeys`
+(`auth/presets.ts`), now drops the markers, the old switches with their `_until`, danger mode and the keys whose
+expiry is one of those times; project export and import, template save and apply and the settings archive use it.
+The owner's own permission keys stay. Imports and template applies note the switches that were on.
+
+### 2026-12-15 — Master messages the controller cannot take now are held, not lost (VM-2018)
+
+A fired controller follow-up and a chat follow-up's instruction are sent once: the follow-up is `fired` / the chat
+request `answered` before delivery, so a failed delivery was only logged. Such messages now use the controller queue
+of VM-645 (`controller_pending`) when the controller cannot take them now: its session is queued or starting (409
+`controller_starting`) or a fresh session is refused (a 409/503 such as no node). The row's `reason` says why and
+`limited_until` is null. A controller `run.started` delivers them at once, otherwise the queue's 15-minute retry
+does. The owner's own messages keep the 409, because API.md tells clients to send again. Holding instead of keeping
+the follow-up waiting keeps delivery at most once, without a second delivered mark. The held-messages header now
+reads "at your usage limit or not running yet".
+
+### 2026-12-15 — Provider windows from before a limit do not clear it (VM-2031)
+
+Two Codex sessions share an account. The node re-sends a session's newest rollout windows every 5 minutes, and a
+sibling that made no model call since the limit re-sent its pre-limit snapshot (say 96 %). The master took that as a
+fresh free-windows report and set the account back to `ok` (VM-1459). Codex `rate_windows` events now carry the
+rollout line's time (`observedAt`). While an account is `limited`, a report older than the limit (the in-memory limit
+time, or the master's start after a restart) is ignored unless it shows a used-up window. A persisted limit time was
+not needed: the master start is a safe lower bound for limits learnt before it.
+
+### 2026-12-15 — A stop waits for a disconnected node instead of ending the run (VM-2014)
+
+A stop that could not reach the run's node ended the run `stopped (node unreachable)` at once. A node that was only
+disconnected came back with the session, the master killed it, and the node's exit with the pushed branch was dropped
+because the run had already ended. The branch was never merged and the tasks were redone. Now, when the node's
+channel is down (`NodeService.connected`), the run keeps running with `stamps.stop_pending`. `onNodeSessions` sends the
+stop when the node reports the session again, and the 30 s soft-stop tick retries it. It goes out as a kill when a
+soft stop's window is over (the session already had its wrap-up turn), and otherwise as it was asked. Runs on a node
+past the unreachable grace are lost as before. A stop that fails on a connected node (it has no such session) still
+ends the run at once. This replaces the documented "ends at once while the node is unreachable" in API.md.
+
+### 2026-12-15 — Review tasks waiting for dev work hold no cycle gate or drain (VM-2037)
+
+In `workflow.mode` direct, the cycle gate counted every dev task in review. That included a task waiting for a
+dependency or subtask that is still ready, blocked or in the backlog. No test run can take such a task (VM-1540), so
+past `cycle.max_hours` nothing started, not even the dependency it waited for. A pause after cycle likewise waited
+for ever for its test. Such tasks (`waitsForDevWork`, `tasks/review-gate.ts`) now hold no dev phase closed, and a
+drain leaves them over unless their blockers are the cycle's own `include` fix-ups. Tasks that are only briefly
+untestable (an active run, a merge in flight, an offline device) still count, so dev phases do not run past
+`max_hours` because of them.
+
+### 2026-12-15 — Node account locks carry the process incarnation, not only the pid (VM-2034)
+
+In the node and master+node containers the agent gets the same pid on every restart (tini → entrypoint →
+`exec node`). A lock left by a crashed agent therefore looked like the new process's own live lock, and it blocked
+sessions or device logins until someone deleted the file. Each lock now also records a random incarnation of the
+writing process. A lock with this process's pid and another incarnation is stale. A lock with another pid is still
+judged by `kill(pid, 0)`. A session lease whose holder is a run kept for re-adoption (its run state has
+`adopt.leaseKey`) stays live until the re-adopting process takes it as its own. Locks of older node versions carry no
+incarnation and are stale when they have this process's pid. A boot id plus process start time was not used: it has
+no advantage for this process's own pid, and in tests several instances stand for one process.
+
+### 2026-12-15 — The git proxy reads the upstream's report-status before it audits a push ok (VM-1996)
+
+The proxy audited a push `ok` whenever the upstream answered HTTP 200 (https) or receive-pack exited 0 (SSH). It did
+so even when receive-pack's report-status refused the ref (`ng`: a declining pre-receive hook, push protection, a
+ruleset, a stale old value). `recordProxyPush` then moved the run's pushed tip to a sha the remote lacks, and
+`run.agent_push` said "agent push ok", which fired `run_pushed` follow-ups. The proxy now captures the answer (up to
+4 MiB, inflated, side-band demuxed) and parses report-status. A `ng` ref, a failed unpack or a band-3 fatal error is
+audited `refused` with git's reason. An answer it cannot read (no report, over the cap) keeps the old HTTP or exit
+code verdict. The answer still streams to git unchanged.
+
+### 2026-12-15 — Idempotency-Key on every write, not only POST (VM-2004)
+
+The CLI retries a call after a network failure or a 502–504, but only POSTs carried an `Idempotency-Key` and only
+POSTs were deduplicated. If the master had applied a PATCH whose answer was then lost, the retry applied it again:
+`--append-description` appended twice, and an `--if-version` write reported a version conflict against its own
+write. Clients now send the key on PATCH, PUT and DELETE too, and the master stores and replays their first
+successful answer the same way (24 h per credential). We kept the retries instead of dropping them for non-POST
+calls: the command then succeeds instead of failing after a write that was applied.
+
+### 2026-12-15 — An old research/design model in a layer without rules goes to the model table row (VM-2027)
+
+VM-1840 moved a layer's `modes.research|design` model and effort into a model rule. In a layer without rules of its
+own it wrote that rule followed by the built-in rules. Arrays replace in the merge, so a project layer stopped
+inheriting the owner's global `model_policy.rules`. Such a layer now gets the VM-1957 model table row
+(`models.<kind>.<provider>`; the provider picks the column and is dropped, as VM-1906 decided for every mode) and
+keeps inheriting the rules. A layer that already has rules still gets the rule first in its own list. A layer an
+earlier sweep rewrote, whose list is exactly the moved rules followed by the built-in rules, is repaired the same way.
+A list the owner changed since then is left alone. This applies to the global layer too: there the result is the same
+as before (no list means the built-in rules), except that a provider-only research/design setting is dropped with a
+note, as `modes.dev.provider` already was.
+
+### 2026-12-15 — Imports read older archives as their current form (VM-2028)
+
+Project and settings imports merged and diffed an archive's raw config. A pre-VM-1735 settings archive lost its run
+instructions without a trace: `patchGlobal` dropped `prompt_builder.extra` and the import reported it as applied.
+Importing a pre-VM-1784 project archive into a project kept the project's `workflow.*` over the archive's
+`parallel.*`, although the dry run listed the archived keys. Both imports now first move the instructions into rules
+prompts (`splitRuleExtras`, as template apply does) and then run `migrateConfigLayer`. This happens before the merge
+and the dry-run diff, and the import notes name each conversion. The archive's own rules prompts win over converted
+instructions of the same name.
+
+### 2026-12-15 — A resumed kept session keeps its dev phase start and its test pass (VM-2040)
+
+A session kept on a usage limit and resumed (VM-1677) gets a new `started_at` per segment and another `run.started`.
+The direct-mode dev phase restarted its `cycle.max_hours` clock at the resume, and a resumed test session ended its
+own pass and opened another. The node's first start is now recorded as `stamps.first_started_at`, and
+`devPhaseStart` measures the phase from it. `cycleRunEvent` ignores the `run.started` of a resume, which it detects
+as `first_started_at` ≠ `started_at`. `started_at` itself stays the start of the current segment: the deadline and the
+node timer count from it (VM-1805).
+
+### 2026-12-15 — A lane paused by several conflicts waits for all of them (VM-2042)
+
+SPEC §17.35 paused a lane until the merge task of its conflict landed, but said nothing about a second, unrelated
+conflict involving the same lane, and the code moved the pause to the newest merge task. When that one landed first,
+the lane resumed while its own conflict was still open. `lane.paused.task_ids` now lists every merge task the lane
+waits for, with `task_id` as the first one. A landed or finished merge task leaves the list, and the lane resumes when
+the list is empty. Only a merge run's own re-conflict replaces the tasks it worked on, as before.
+
+### 2026-12-15 — Pipeline runs outlive their pipeline (VM-2100)
+
+`pipeline_runs.pipeline_id` referenced `pipelines.id` with `ON DELETE CASCADE`, so deleting a pipeline deleted every
+run and its step logs, although the delete dialog and API.md promised that the history stays. The runs are the deploy
+record (who deployed what, logs, rollback points), so they now stay: migration 0148 rebuilds `pipeline_runs` without
+that foreign key (the project's still removes them with the project). Deleting a pipeline first cancels its waiting
+and running runs, so nothing runs for a pipeline that no longer exists. The run page shows such a run as read-only
+with the pipeline marked deleted. The VM-1582 data migration that removes the system self-update pipeline now
+removes its runs explicitly.
+
+### 2026-12-15 — A signed-out browser session notices at once (VM-2089)
+
+VM-2011 closed a revoked session's event socket only at its next matching event or ping (up to 30 s), and the web
+client took that close for a network drop: it reconnected with back-off forever while every card read
+"Authentication required.". Now a session sign-out (one revoked, the others signed out, a password change, a logout)
+makes the master recheck its open event sockets at once, so the signed-out ones close with 4401 right away. The web
+client asks `/auth/me` again on every socket close and every 401 answer; a session that ended while the app is open
+gets a "You were signed out" sign-in over the still mounted page (drafts and the route kept), and the sign-in
+refetches everything and reconnects. Sign out on the device itself still shows the plain sign-in card.

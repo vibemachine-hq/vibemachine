@@ -84,7 +84,7 @@ import { entryRunInstalls } from '../tools/preinstall.js';
 import type { SkillService } from '../skills/service.js';
 import type { ProjectGit } from '../git/providers.js';
 import { parseCredential, REMOTE_CREDS_ENV, type RemoteCredential } from '../git/remote-creds.js';
-import type { SecretVault } from '../secrets/vault.js';
+import { RunGitCipher, type SecretVault } from '../secrets/vault.js';
 import { dangerRepoPlan, type DangerRepoPlan } from './danger-repos.js';
 import { hostAdminBlock } from './host-admin.js';
 import type { RunLogService } from './run-log.js';
@@ -110,7 +110,10 @@ const mapValues = (record: Readonly<Record<string, string>>, fn: (v: string) => 
 export interface NodeRunDispatcherOptions {
   repos: Pick<Repositories, 'runs' | 'projects' | 'repos' | 'config' | 'tasks' | 'accounts'> &
     Partial<
-      Pick<Repositories, 'inbox' | 'nodes' | 'mcpCatalog' | 'prompts' | 'memory' | 'lanes' | 'events' | 'integrations'>
+      Pick<
+        Repositories,
+        'inbox' | 'nodes' | 'mcpCatalog' | 'prompts' | 'memory' | 'lanes' | 'events' | 'integrations' | 'gitGrants'
+      >
     >;
   /**
    * The task a run works on, like `vibem next` with the run's id (its own task first; TaskService.next), with the
@@ -130,10 +133,11 @@ export interface NodeRunDispatcherOptions {
   /** Post-run merge into `merge_to` (task 52); without it run branches stay unmerged. */
   merges?: Pick<MergeService, 'afterRun'> & Partial<Pick<MergeService, 'afterTerminal'>>;
   nodes: Pick<NodeService, 'startRun' | 'stopRun'> &
-    Partial<Pick<NodeService, 'runControl' | 'runSteer' | 'runInput' | 'runPush' | 'runGitStatus'>>;
+    Partial<Pick<NodeService, 'runControl' | 'runSteer' | 'runInput' | 'runPush' | 'runGitStatus' | 'connected'>>;
   /** The highest transcript seq stored for a run (a resumed session continues after it; task 360). */
   transcriptSeq?: (runId: string) => number;
-  runs: Pick<RunService, 'end'> & Partial<Pick<RunService, 'idle' | 'stopRequested' | 'retrySetup'>>;
+  runs: Pick<RunService, 'end'> &
+    Partial<Pick<RunService, 'idle' | 'stopRequested' | 'retrySetup' | 'deliverPendingStop'>>;
   /** Seconds a work run works before a usage limit keeps its session (VM-1677; default {@link LIMIT_KEEP_AFTER_S}). */
   limitKeepAfterS?: number;
   tokens: Pick<TokenService, 'create' | 'revokeRunTokens'>;
@@ -169,7 +173,7 @@ export interface NodeRunDispatcherOptions {
   /** The master's own run image (`VIBEM_RUN_IMAGE`, task VM-298): `run.start.master_image` of Docker runs. */
   masterRunImage?: string;
   /** Vault for the danger session's repo credentials (task VM-548); without it they are cloned anonymously. */
-  vault?: Pick<SecretVault, 'reveal'>;
+  vault?: Pick<SecretVault, 'reveal'> & Partial<Pick<SecretVault, 'runGit'>>;
   now?: () => number;
 }
 
@@ -233,6 +237,8 @@ export const runGitTokenNames = (runId: string) => {
 /** How long a revoked run's tokens stay registered with the redactor (VM-688): late lines are still redacted. */
 export const SECRET_RETIRE_MS = 60 * 60_000;
 
+const standaloneCipher = new RunGitCipher();
+
 export class NodeRunDispatcher implements RunDispatcher {
   /** The changed paths of the last `run.exit` per run (task VM-170), taken by {@link takeChangedPaths}. */
   private readonly exitPaths = new Map<string, Record<string, string[]>>();
@@ -245,7 +251,9 @@ export class NodeRunDispatcher implements RunDispatcher {
   }
 
   private readonly now: () => number;
-  /** Git credentials per active run, handed out with the session env (memory only; dropped at the run's end). */
+  /** Only the provider env is sealed for restart. Proxy grants are stored separately as hashes. */
+  private readonly gitCipher: RunGitCipher;
+  /** Git credentials per active run, dropped at the run's end. */
   private readonly gitEnv = new Map<string, Record<string, string>>();
   /** Machine-account principal (project slug) per run that got git tokens, for revocation at the run's end. */
   private readonly gitPrincipal = new Map<string, string>();
@@ -262,6 +270,27 @@ export class NodeRunDispatcher implements RunDispatcher {
 
   constructor(private readonly opts: NodeRunDispatcherOptions) {
     this.now = opts.now ?? Date.now;
+    // The master supplies its stable vault key. Standalone dispatchers without a vault share a process-only key.
+    this.gitCipher = opts.vault?.runGit ?? standaloneCipher;
+    for (const row of opts.repos.gitGrants?.recover() ?? []) {
+      const value = this.gitCipher.open(row.run_id, row.value_enc);
+      if (value === undefined) {
+        opts.log?.('could not decrypt run git credentials', { run_id: row.run_id });
+        continue;
+      }
+      const { env, extra } = JSON.parse(value) as {
+        env: Record<string, string>;
+        extra?: { projectId: string; slug: string }[];
+      };
+      this.gitEnv.set(row.run_id, env);
+      if (extra) this.dangerPrincipals.set(row.run_id, extra);
+      for (const secret of [env.VIBEM_GIT_TOKEN, env.VIBEM_GIT_PUSH_TOKEN]) {
+        if (secret) this.addOwnSecret(runGitTokenNames(row.run_id).read, secret);
+      }
+      for (const cred of JSON.parse(env[REMOTE_CREDS_ENV] ?? '[]') as RemoteCredential[]) {
+        this.addOwnSecret(row.run_id, cred.password);
+      }
+    }
   }
   /** The git provider of a project (task 411). */
   private git(projectId: string): NodeRunDispatcherOptions['git'] {
@@ -432,6 +461,11 @@ export class NodeRunDispatcher implements RunDispatcher {
     if (devices.length || gpus.length) payload.devices = [...devices, ...gpus];
   }
 
+  /** Whether the node's channel is up now (VM-2014); unknown (no NodeService) counts as not connected. */
+  nodeConnected(nodeId: string): boolean {
+    return this.opts.nodes.connected?.(nodeId) ?? false;
+  }
+
   async stop(run: Run, reason: string, kill = false): Promise<boolean> {
     if (!run.node_id) return false;
     return this.opts.nodes.stopRun(run.node_id, run.id, reason, kill).catch(() => false);
@@ -580,6 +614,8 @@ export class NodeRunDispatcher implements RunDispatcher {
   onStatus(nodeId: string, msg: NodeRunStatusMessage): void {
     const run = this.opts.repos.runs.get(msg.run_id) as Run | undefined;
     if (!run || run.node_id !== nodeId || ENDED_RUN_STATUSES.has(run.status) || run.status === 'running') return;
+    // A session kept on a usage limit starts again (VM-1677): the same run continued, not a new start (VM-2040).
+    const resumed = !!run.started_at;
     const apply = () => {
       const updated = this.opts.repos.runs.update(run.id, {
         status: 'running',
@@ -587,6 +623,7 @@ export class NodeRunDispatcher implements RunDispatcher {
         // What the node ran (task 156); older nodes send only the image.
         ...(msg.image_digest ? { image_digest: msg.image_digest } : {}),
         stamps: {
+          ...(resumed ? {} : { first_started_at: msg.at }),
           image: msg.image,
           ...(msg.cli_version !== undefined ? { cli_version: msg.cli_version } : {}),
           ...(msg.cli_source !== undefined ? { cli_source: msg.cli_source } : {}),
@@ -621,7 +658,7 @@ export class NodeRunDispatcher implements RunDispatcher {
         run_id: run.id,
         node_id: nodeId,
         summary: `${run.mode} run started (${run.provider} ${run.model})`,
-        data: { run: updated, image: msg.image } as unknown as JsonObject,
+        data: { run: updated, image: msg.image, ...(resumed ? { resumed: true } : {}) } as unknown as JsonObject,
       });
     };
     if (this.opts.events) this.opts.events.atomic(apply);
@@ -758,7 +795,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     // A work run whose node kept its session on a usage limit (VM-1677): it waits idle, LimitedSessions resumes it
     // after the reset or on another account of the provider (no new run re-reading the task, no merge yet).
     if (msg.outcome === 'limited' && msg.session_kept && run.session_ref && this.opts.runs.idle) {
-      this.opts.runs.idle(run, limitKeptReason(run, why), `node:${nodeId}`);
+      this.opts.runs.idle(run, limitKeptReason(run, why), `node:${nodeId}`, { limitKept: true });
       return;
     }
     // Side runs (VM-112) may only change their mode's write_paths: anything else is refused — no merge, run failed.
@@ -910,7 +947,11 @@ export class NodeRunDispatcher implements RunDispatcher {
     }
     for (const status of ['starting', 'running'] as const) {
       for (const run of this.opts.repos.runs.list({ node_id: nodeId, status }) as Run[]) {
-        if (live.has(run.id)) continue;
+        if (live.has(run.id)) {
+          // A stop that came due while the node was away (VM-2014) goes out now; the exit merges as usual.
+          if (run.stamps?.stop_pending) void this.opts.runs.deliverPendingStop?.(run);
+          continue;
+        }
         this.opts.tokens.revokeRunTokens(run.id);
         this.endGit(run.id);
         this.opts.devices?.release(run.id);
@@ -979,7 +1020,23 @@ export class NodeRunDispatcher implements RunDispatcher {
     this.opts.tokens.revokeRunTokens(run.id);
     // A project controller acts with the controller scope of its project (SPEC §10, task 76), the global controller
     // (the internal project's controller, task 77) with `controller:global`; other runs are run-scoped.
-    const mode = this.opts.repos.runs.get(run.id)?.mode;
+    const current = this.opts.repos.runs.get(run.id);
+    // A restart between dispatch and the first secrets request needs a new agent token. Adoption above
+    // must keep the original grant because a live container still uses it.
+    if (
+      current &&
+      (current.status === 'starting' || current.status === 'running') &&
+      !this.gitEnv.get(run.id)?.VIBEM_GIT_READ_TOKEN &&
+      this.opts.readProxy
+    ) {
+      const workspace = this.opts.repos.repos.list(run.project_id).find((r) => r.role === 'workspace');
+      const issued = this.gitEnv.get(run.id) ?? {};
+      this.gitEnv.set(run.id, {
+        ...issued,
+        ...this.readProxyEnv(current as Run, issued, runBranch(current, workspace)),
+      });
+    }
+    const mode = current?.mode;
     const project = this.opts.repos.projects.get(run.project_id);
     const global = mode === 'controller' && project?.internal === true;
     const scope = global
@@ -1031,11 +1088,16 @@ export class NodeRunDispatcher implements RunDispatcher {
         error: err instanceof Error ? err.message : String(err),
       });
     }
+    await this.dangerCredentials(run);
+    const env = this.gitEnv.get(run.id);
+    if (env) {
+      const value = JSON.stringify({ env, extra: this.dangerPrincipals.get(run.id) });
+      this.opts.repos.gitGrants?.saveEnv(run.id, this.gitCipher.seal(run.id, value));
+    }
     // Every run type reads through the proxy (VM-804), whatever the provider issued (or failed to issue).
     const proxy = this.readProxyEnv(run, this.gitEnv.get(run.id) ?? {}, payload.branch);
     if (Object.keys(proxy).length) this.gitEnv.set(run.id, { ...this.gitEnv.get(run.id), ...proxy });
     this.dropGiteaMcp(run, payload);
-    await this.dangerCredentials(run);
   }
 
   /**
@@ -1324,6 +1386,7 @@ export class NodeRunDispatcher implements RunDispatcher {
   /** The run ended: forget its git credentials and revoke its tokens at the provider (best effort, task 238). */
   private endGit(runId: string): void {
     this.gitEnv.delete(runId);
+    this.opts.repos.gitGrants?.forgetEnv(runId);
     this.retireSecrets(runId);
     this.retireSecrets(runGitTokenNames(runId).read);
     this.opts.readProxy?.revoke(runId);
@@ -1752,7 +1815,9 @@ export class NodeRunDispatcher implements RunDispatcher {
     const startNow =
       task?.status === 'ready' &&
       (run.mode === 'merge' ||
-        (run.mode === 'dev' && !step && run.task_ids.length === 0 && closedDevPhase(repos, project) === null));
+        (run.mode === 'dev' &&
+          !step &&
+          (run.task_ids.includes(task.id) || (run.task_ids.length === 0 && closedDevPhase(repos, project) === null))));
     if (task && startNow && this.opts.startTask) {
       try {
         task = this.opts.startTask(task, run);
@@ -1762,6 +1827,8 @@ export class NodeRunDispatcher implements RunDispatcher {
           task: task.key,
           error: err instanceof Error ? err.message : String(err),
         });
+        task = null;
+        answers = [];
       }
     }
     // A dev run's research or design task (VM-1839): that kind's rules follow the dev harness.

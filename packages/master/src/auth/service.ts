@@ -78,6 +78,28 @@ export class AuthService {
   readonly setupCodeGenerated: boolean;
   /** Logins are serialised per process so parallel guesses cannot outrun the failure counter. */
   private queue: Promise<unknown> = Promise.resolve();
+  private readonly endedListeners = new Set<() => void>();
+
+  /**
+   * Called after sessions were signed out (one revoked, the others revoked, a password change, a logout): live event
+   * streams recheck their login at once instead of at their next event or ping (VM-2089). Returns the unsubscribe.
+   */
+  onSessionsEnded(fn: () => void): () => void {
+    this.endedListeners.add(fn);
+    return () => {
+      this.endedListeners.delete(fn);
+    };
+  }
+
+  private sessionsEnded(): void {
+    for (const fn of [...this.endedListeners]) {
+      try {
+        fn();
+      } catch {
+        // a listener's failure must not fail the sign-out
+      }
+    }
+  }
 
   constructor(opts: AuthServiceOptions) {
     this.repos = opts.repos;
@@ -223,7 +245,7 @@ export class AuthService {
       ]);
     }
     const hash = await this.hasher.hash(next);
-    return this.transaction(() => {
+    const signedOut = this.transaction(() => {
       this.repos.owner.setPassword(hash);
       const n = this.repos.sessions.deleteAllExcept(keepSessionId);
       this.repos.events?.append({
@@ -234,6 +256,8 @@ export class AuthService {
       });
       return n;
     });
+    if (signedOut > 0) this.sessionsEnded();
+    return signedOut;
   }
 
   /** Live sessions, most recently active first (expired ones are dropped first). */
@@ -253,11 +277,12 @@ export class AuthService {
         data: { session_id: id },
       });
     });
+    this.sessionsEnded();
   }
 
   /** Signs out every session but `keepId`; audited as `auth.sessions_revoked`. */
   revokeOtherSessions(keepId: string | null, actor = 'owner'): number {
-    return this.transaction(() => {
+    const n = this.transaction(() => {
       const n = this.repos.sessions.deleteAllExcept(keepId);
       if (n > 0) {
         this.repos.events?.append({
@@ -269,6 +294,14 @@ export class AuthService {
       }
       return n;
     });
+    if (n > 0) this.sessionsEnded();
+    return n;
+  }
+
+  /** Passive streams must not count as activity or extend a browser login. */
+  sessionActive(id: string): boolean {
+    const expiry = this.repos.sessions.expiresAt(id);
+    return expiry !== undefined && Date.parse(expiry) > this.now();
   }
 
   /** Resolves a cookie secret to a live session (refreshing it), or undefined. */
@@ -300,7 +333,7 @@ export class AuthService {
 
   logout(secret: string | undefined): void {
     const session = secret ? this.repos.sessions.findByHash(hashSecret(secret)) : undefined;
-    if (session) this.repos.sessions.delete(session.id);
+    if (session && this.repos.sessions.delete(session.id)) this.sessionsEnded();
   }
 
   /** Next expiry: `sessionTtlMs` after the activity, never past `sessionMaxAgeMs` after the login. */

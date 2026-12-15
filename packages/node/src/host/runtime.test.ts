@@ -1,6 +1,6 @@
 // Host runtime (task 466) with a fake systemd: the wrapped command runs locally under /bin/sh with the unit's -E env;
 // `systemctl` answers come from a table. The real systemd behaviour is covered by scripts/host-it.sh on the Pi.
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -177,6 +177,26 @@ function fakeSystemd(
   return { commands, calls, spawned };
 }
 
+/** {@link fakeSystemd} that keeps the spawned run children and waits for a condition (VM-1972, no fixed sleeps). */
+function watchedSystemd() {
+  const fake = fakeSystemd();
+  const children: ChildProcess[] = [];
+  const spawnRun = fake.commands.spawn.bind(fake.commands);
+  fake.commands.spawn = (argv) => {
+    const child = spawnRun(argv);
+    if (argv[0] === 'systemd-run') children.push(child);
+    return child;
+  };
+  const until = async (ok: () => boolean, ms = 10_000) => {
+    const end = Date.now() + ms;
+    while (!ok()) {
+      if (Date.now() > end) throw new Error('condition not met in time');
+      await new Promise((r) => setImmediate(r));
+    }
+  };
+  return { fake, children, until };
+}
+
 async function collect(h: { output(): AsyncIterable<string> }): Promise<string[]> {
   const out: string[] = [];
   for await (const l of h.output()) out.push(l);
@@ -347,6 +367,56 @@ describe('HostRuntime', () => {
       `${slow.id}.service`,
     ]);
     expect(exit).toMatchObject({ killed: true, signal: 'SIGKILL' });
+  });
+
+  it('a stalled reader holds the command: output stays bounded, nothing is lost (VM-1972)', async () => {
+    const { fake, children, until } = watchedSystemd();
+    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands });
+    const big = 8 << 20;
+    const h = await rt.start({
+      ...base,
+      stdinOpen: true,
+      argv: ['sh', '-c', `echo ready; read x; head -c ${big} /dev/zero | tr "\\000" x; echo; echo end`],
+    });
+    const child = children[0]!;
+    let seen = 0;
+    child.stdout!.on('data', (d: Buffer) => (seen += d.length));
+    const it = h.output()[Symbol.asyncIterator]();
+    expect((await it.next()).value).toBe('ready');
+    h.write!('go\n');
+    h.endInput!();
+    // The reader stalls after its first line: the pipes pause with about two buffers taken, the command waits.
+    await until(() => child.stdout!.isPaused() && child.stderr!.isPaused());
+    expect(seen).toBeLessThan(4 << 20);
+    let exited = false;
+    void h.wait().then(() => (exited = true));
+    expect(exited).toBe(false);
+    // Pulling again resumes it: every byte arrives, then the command ends cleanly.
+    const line = (await it.next()).value as string;
+    expect(line.length).toBe(big);
+    expect(/^x+$/.test(line)).toBe(true);
+    expect((await it.next()).value).toBe('end');
+    expect((await it.next()).done).toBe(true);
+    expect((await h.wait()).exitCode).toBe(0);
+    expect(seen).toBe(big + 'ready\n'.length + '\nend\n'.length);
+  });
+
+  it('a reader that leaves resumes both pipes: the command ends and is cleaned up (VM-1972)', async () => {
+    const { fake, children, until } = watchedSystemd();
+    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands });
+    const h = await rt.start({
+      ...base,
+      argv: ['sh', '-c', 'echo ready; head -c 8388608 /dev/zero | tr "\\000" y >&2; echo done'],
+    });
+    const child = children[0]!;
+    const it = h.output()[Symbol.asyncIterator]();
+    expect((await it.next()).value).toBe('ready');
+    await until(() => child.stderr!.isPaused());
+    expect(child.stdout!.isPaused()).toBe(true); // one buffer: both pipes wait for it
+    await it.return!(undefined);
+    expect(child.stdout!.isPaused() || child.stderr!.isPaused()).toBe(false);
+    expect((await h.wait()).exitCode).toBe(0);
+    expect(await readdir(join(dir, 'units')).catch(() => [])).toEqual([]);
   });
 
   it('exec enters the unit as its user with the run env', async () => {

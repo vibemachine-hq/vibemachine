@@ -310,6 +310,16 @@ export class GuardService {
       );
     }
     const held = run.stamps?.guard_hold;
+    // Paused at a guard and soft-stopped meanwhile (a budget or owner stop, VM-1970): the run winds down like a tripped
+    // one, its plain calls for the handoff and summary pass within the allowance; creating calls still wait.
+    if (held && run.stamps?.soft_stop && c.windDown < WIND_DOWN_CALLS) {
+      const creating = GUARD_KINDS.some((k) => k !== 'api_calls' && (add[k] ?? 0) > 0);
+      if (!creating) {
+        c.windDown += 1;
+        c.counts.api_calls += 1;
+        return;
+      }
+    }
     if (held && (held.guard === 'api_calls' || (add[held.guard] ?? 0) > 0)) {
       // Paused at a guard (VM-1763): calls of that kind wait for the decision.
       if (held.guard !== 'api_calls') {
@@ -688,6 +698,11 @@ export class GuardService {
     if (who === 'controller' && hold.who === 'owner') {
       throw new HttpError(403, 'forbidden', `only the owner decides this hold (${hold.guard}, owner-only)`);
     }
+    if (run.stamps?.soft_stop || this.runs.get(run.id)?.tripped) {
+      // The run is winding down already (another guard, the owner, VM-1969): the hold ends with it, nothing to raise.
+      this.endHold(run, hold, 'the run was stopped before a decision');
+      throw new HttpError(409, 'conflict', 'the run is stopping: its guard hold ended');
+    }
     let to: number | null = null;
     if (body.decision === 'raise') {
       if (body.to === undefined) throw HttpError.badRequest('raise needs `to`: the new limit');
@@ -758,6 +773,16 @@ export class GuardService {
     if (this.stopper) void this.stopper(latest, why).catch(() => undefined);
   }
 
+  /**
+   * Ends a pending hold of a run that is being stopped anyway (VM-1969): recorded and its card resolved like a clean
+   * end, but nothing stops the run again and the session gets no message (the stop tells it to wind down).
+   */
+  private endHold(run: Run, hold: GuardHold, reason: string): void {
+    const fresh = this.opts.repos.runs.get(run.id);
+    if (!fresh?.stamps?.guard_hold) return;
+    this.settle(fresh, hold, 'end', null, 'system', reason, { stop: false });
+  }
+
   /** The hold's health card shows its outcome (VM-1763) and is resolved, unless the owner answered it already. */
   private holdOutcome(run: Run, hold: GuardHold, outcome: string): void {
     const item = this.opts.repos.inbox.byDedupKey(guardHoldKey(run.id));
@@ -816,7 +841,14 @@ export class GuardService {
     let n = 0;
     for (const run of this.opts.repos.runs.list({ status: 'running' })) {
       const hold = run.stamps?.guard_hold;
-      if (!hold || Date.parse(hold.until) > now) continue;
+      if (!hold) continue;
+      if (run.stamps?.soft_stop || this.runs.get(run.id)?.tripped) {
+        // Stopping anyway (VM-1969): the hold ends now, without a second stop.
+        this.endHold(run, hold, 'the run was stopped before a decision');
+        n++;
+        continue;
+      }
+      if (Date.parse(hold.until) > now) continue;
       const decider = hold.who === 'owner' ? 'the owner' : 'its Controller';
       this.settle(
         run,
@@ -915,6 +947,10 @@ export class GuardService {
       streak === undefined
         ? `${guard} guard exceeded (limit ${limit})`
         : `${streak} refused calls in a row past the ${guard} guard (limit ${limit}, guards.stop_after_refusals)`;
+    // A hold of another guard still pending (VM-1969) ends with the run: its card closes and a late raise is refused.
+    const pending = this.opts.repos.runs.get(runId);
+    const held = pending?.stamps?.guard_hold;
+    if (pending && held) this.endHold(pending, held, `the run was stopped: ${why}`);
     const stopper = this.stopper;
     if (stopper) {
       // A soft stop (VM-1656): the run gets its window to commit and hand off, then the node stops it and pushes

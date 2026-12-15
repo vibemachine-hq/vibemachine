@@ -662,3 +662,16 @@ export function yamlErrorParts(message: string): { where: string | null; message
   const frame = m[4]!.replace(/^\n+|\s+$/g, '');
   return { where: `line ${m[2]}, column ${m[3]}`, message: m[1]!.trim(), frame: frame || null };
 }
+
+/**
+ * A run's pipeline is gone (VM-2100): runs outlive their pipeline, so its name answers 404, or names a newer pipeline
+ * of the same name (another id). Undecided while the pipeline is still loading.
+ */
+export function pipelineRemoved(
+  run: Pick<PipelineRun, 'pipeline_id'>,
+  pipeline: Pick<Pipeline, 'id'> | undefined,
+  notFound: boolean,
+): boolean {
+  if (notFound) return true;
+  return pipeline !== undefined && pipeline.id !== run.pipeline_id;
+}

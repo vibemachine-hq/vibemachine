@@ -103,6 +103,26 @@ export const CONFIG_SHAPE: ConfigShape = {
         "model": true,
         "effort": true
       }
+    },
+    "research": {
+      "claude": {
+        "model": true,
+        "effort": true
+      },
+      "codex": {
+        "model": true,
+        "effort": true
+      }
+    },
+    "design": {
+      "claude": {
+        "model": true,
+        "effort": true
+      },
+      "codex": {
+        "model": true,
+        "effort": true
+      }
     }
   },
   "task_types": {

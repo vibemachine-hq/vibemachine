@@ -517,22 +517,26 @@ function WindowBar({
   const fill = accountColor(color);
   const level = pct >= 90 ? 'font-semibold text-red' : pct >= 70 ? 'font-semibold text-yellow' : 'text-tx';
   const reset = p ? (p.resetAt ? `resets ${resetLabel(p.resetAt, now)}` : p.stale ? 'reset since report' : '') : '';
+  // Past its reported reset the new window's share is unknown until the next report (VM-1984): no bar, no old figure.
+  const known = p !== null && !p.stale;
   return (
     <div className="min-w-0">
       {/* The reset time wraps under the share instead of being cut off in a narrow column (task 410). */}
       <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-[12px]">
-        <span className={`font-mono ${p ? level : 'text-tx3'}`}>{p ? `${pct}%` : 'unknown'}</span>
+        <span className={`font-mono ${known ? level : 'text-tx3'}`}>{known ? `${pct}%` : 'unknown'}</span>
         <span className="whitespace-nowrap text-tx3">{reset}</span>
       </div>
       <span
         className="mt-1 block h-1.5 overflow-hidden rounded-full bg-s3"
         role="meter"
-        aria-label={p ? `${label}: ${pct}% used` : `${label}: unknown`}
-        aria-valuenow={p ? pct : undefined}
+        aria-label={
+          known ? `${label}: ${pct}% used` : `${label}: unknown${p?.stale ? ' (reset since the report)' : ''}`
+        }
+        aria-valuenow={known ? pct : undefined}
         aria-valuemin={0}
         aria-valuemax={100}
       >
-        {p ? <span className="block h-full rounded-full" style={{ width: `${pct}%`, background: fill }} /> : null}
+        {known ? <span className="block h-full rounded-full" style={{ width: `${pct}%`, background: fill }} /> : null}
       </span>
       {/* Two lines, no separator left dangling at a wrap; only the number in mono (VM-433). */}
       <div className="mt-0.5 text-[11px] break-words text-tx3">

@@ -343,7 +343,7 @@ export interface RepoFile {
 }
 
 /** A completed CI workflow run (VM-1421). */
-export interface WorkflowRunInfo {
+export interface WorkflowRunInfo extends Pick<CiRunInfo, 'event' | 'head_repo' | 'fork'> {
   /** The host's id of the run. */
   id: string;
   /** The workflow's name. */

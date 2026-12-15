@@ -122,6 +122,30 @@ ${STEP}`);
     expect(runsOf(done)).toHaveLength(1);
   });
 
+  it('deploys once for a mixed run and uses the matching moved repo for filters and variables (VM-1998)', () => {
+    const all = add(`name: all-merges
+triggers: [{type: merge}]
+${STEP}`);
+    const web = add(`name: web-merge
+triggers: [{type: merge, branch: main}]
+rules: {if: {data.repo: web}}
+${STEP}`);
+    const id = { run_id: '01JZZZZZZZZZZZZZZZZZZZZZZZ' };
+    const result = { status: 'merged', sha: 'web-head' };
+    expect(
+      triggers.onEvent(event('run.merged', { repo: 'web', base: 'main', branch: 'work', result }, id)),
+    ).toHaveLength(0);
+    const repos = [
+      { repo: 'web', base: 'main', status: 'up_to_date' },
+      { repo: 'api', base: 'main', status: 'fast_forward', sha: 'api-head' },
+      { repo: 'web', base: 'main', branch: 'work', ...result },
+    ];
+    expect(triggers.onEvent(event('run.integrated', { mode: 'dev', repos }, id))).toHaveLength(2);
+    expect(runsOf(all)[0]?.trigger.sha).toBe('api-head');
+    expect(runsOf(web)[0]?.trigger).toMatchObject({ ref: 'main', sha: 'web-head', data: { repo: 'web', result } });
+    expect(triggers.onEvent(event('run.integrated', { mode: 'pull_request', repos }, id))).toHaveLength(0);
+  });
+
   it('milestone_done, merge (run.merged and repo.pushed on the merge branch), tag', () => {
     const ms = add(`
 name: on-milestone

@@ -20,6 +20,11 @@
 // X.Y.Z-nightly.YYYYMMDD and X.Y.Z-nightly.YYYYMMDD.N up too. The first main push of a day gets the plain one; a later
 // main push that day gets the next free `.N` (N = 1, 2, …; VM-1949) with its own image tags, git tag and pre-release,
 // and a `notice` names the taken tag. A commit that has one of the day's tags already (a re-run) publishes that one.
+// `--claim` (with `--release-tags-from`, VM-1964) claims the pre-release's git tag on that remote before anything is
+// built: a plain `git push <sha>:refs/tags/<nightly>` creates it only when it does not exist, so of two main pushes
+// that looked the day's tags up at the same time exactly one gets a `.N`; the other one finds it taken on its next
+// look-up and takes the next free one (at most CLAIM_ATTEMPTS times). A tag already on this commit (a re-run) is
+// kept, nothing is pushed. Without `--claim` (forks, local checks) nothing is pushed.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -31,6 +36,9 @@ import { NIGHTLY_TAG, NIGHTLY_VERSION, nightlyVersion, sameDayNightly } from './
 const lsRemoteRefs = (tag) => [`refs/tags/${tag}`, `refs/tags/${tag}^{}`];
 /** The ls-remote patterns of a day's nightly tags: `day` and `day.N` (VM-1949). */
 const dayRefs = (day) => [`refs/tags/${day}`, `refs/tags/${day}.*`];
+
+/** How often a main push looks the day's tags up again after another commit claimed its tag first (VM-1964). */
+export const CLAIM_ATTEMPTS = 5;
 
 /** The branch whose pushes are the pre-release (VM-1386). */
 export const PRERELEASE_BRANCH = 'main';
@@ -178,6 +186,38 @@ export function imageRelease({
   };
 }
 
+/**
+ * The release metadata of a main push whose pre-release tag is claimed before the images are built (VM-1964):
+ * look the day's tags up, compute {@link imageRelease}, and create the nightly tag on `sha` unless it is there
+ * already (a re-run). When the create fails the tags are looked up again: the tag now on another commit = a
+ * concurrent main push won it, so the next free `.N` is tried (at most `attempts` times); on `sha` = done; still
+ * missing = the push itself failed (rights, network), which is rethrown.
+ * @param {Parameters<typeof imageRelease>[0]} input without `dayTags`
+ * @param {{lookUpDayTags: () => Record<string, string>, createTag: (tag: string, sha: string) => void,
+ *   attempts?: number}} io `createTag` throws when the tag could not be created
+ */
+export function claimRelease(input, { lookUpDayTags, createTag, attempts = CLAIM_ATTEMPTS }) {
+  let dayTags = lookUpDayTags();
+  for (let attempt = 1; ; attempt++) {
+    const out = imageRelease({ ...input, dayTags });
+    if (!out.nightly || !out.push || dayTags[out.nightly] === input.sha) return out;
+    try {
+      createTag(out.nightly, input.sha);
+      return out;
+    } catch (err) {
+      dayTags = lookUpDayTags();
+      const holder = dayTags[out.nightly];
+      if (holder === input.sha) return out;
+      if (!holder) throw err;
+      if (attempt >= attempts) {
+        throw new Error(`could not claim a nightly tag after ${attempts} attempts: ${out.nightly} is on ${holder}`, {
+          cause: err,
+        });
+      }
+    }
+  }
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
   let out;
@@ -185,10 +225,16 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const at = process.argv.indexOf('--release-tags-from');
     const now = new Date();
     let releaseTagCommit = '';
-    /** @type {Record<string, string>} */
-    let dayTags = {};
+    const input = {
+      ref: process.env.GITHUB_REF ?? '',
+      sha: process.env.GITHUB_SHA ?? '',
+      version,
+      event: process.env.GITHUB_EVENT_NAME ?? 'push',
+      now,
+      releaseTagCommit,
+    };
+    const remote = at > 0 ? process.argv[at + 1] : '';
     if (at > 0) {
-      const remote = process.argv[at + 1];
       if (!remote) throw new Error('--release-tags-from needs a remote');
       const lookUp = (tag) =>
         tagCommit(
@@ -196,18 +242,24 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
           tag,
         );
       releaseTagCommit = lookUp(`v${version}`);
-      const day = mainNightly(version, now, releaseTagCommit, process.env.GITHUB_SHA ?? '');
-      dayTags = tagCommits(execFileSync('git', ['ls-remote', '--tags', remote, ...dayRefs(day)], { encoding: 'utf8' }));
+      input.releaseTagCommit = releaseTagCommit;
     }
-    out = imageRelease({
-      ref: process.env.GITHUB_REF ?? '',
-      sha: process.env.GITHUB_SHA ?? '',
-      version,
-      event: process.env.GITHUB_EVENT_NAME ?? 'push',
-      now,
-      releaseTagCommit,
-      dayTags,
-    });
+    const day = mainNightly(version, now, releaseTagCommit, input.sha);
+    const lookUpDayTags = () =>
+      tagCommits(execFileSync('git', ['ls-remote', '--tags', remote, ...dayRefs(day)], { encoding: 'utf8' }));
+    if (process.argv.includes('--claim')) {
+      if (!remote) throw new Error('--claim needs --release-tags-from <remote>');
+      out = claimRelease(input, {
+        lookUpDayTags,
+        createTag: (tag, sha) => {
+          // Never forced: the push fails when the tag exists on the remote already.
+          execFileSync('git', ['push', '-q', remote, `${sha}:refs/tags/${tag}`], { stdio: ['ignore', 'pipe', 'pipe'] });
+          console.error(`claimed ${tag} on ${sha.slice(0, 8)} in ${remote}`);
+        },
+      });
+    } else {
+      out = imageRelease({ ...input, dayTags: remote ? lookUpDayTags() : {} });
+    }
   } catch (err) {
     console.error(`::error::${err.message}`);
     process.exit(1);

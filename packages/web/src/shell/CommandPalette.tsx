@@ -23,6 +23,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useModal } from '../ui/useModal.js';
 import { useLocation, useNavigate } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { Highlighted, fetchSearch, hitHref, searchHref, searchTypeTone, useDebounced } from '../pages/SearchPage.js';
@@ -354,6 +355,9 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
   const debounced = useDebounced(text.trim(), PALETTE_DEBOUNCE_MS);
 
   useEffect(() => input.current?.focus(), []);
+  const modalRoot = useRef<HTMLDivElement>(null);
+  // Focus in, Tab kept inside, the page behind inert, focus back on close (VM-2052).
+  useModal(modalRoot);
 
   const projects = useProjects();
   const slugOf = (id: string) => projects.data?.find((p) => p.id === id)?.slug;
@@ -480,6 +484,7 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
 
   return (
     <div
+      ref={modalRoot}
       className="fixed inset-0 z-50 flex items-start justify-center px-3 pt-[12vh] max-md:px-2 max-md:pt-2"
       style={{ background: 'var(--scrim)' }}
       onMouseDown={(e) => {

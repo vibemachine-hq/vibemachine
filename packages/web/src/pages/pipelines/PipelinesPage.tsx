@@ -658,7 +658,8 @@ function DeleteDialog({ pipeline, base, onClose }: { pipeline: Pipeline; base: s
         </>
       }
     >
-      Its triggers stop at once. Its history stays.
+      Its triggers stop at once and runs still waiting or running are cancelled. Its past runs and their step logs stay
+      readable.
       {remove.error ? <p className="mt-2 break-words text-red">{errorMessage(remove.error)}</p> : null}
     </Dialog>
   );

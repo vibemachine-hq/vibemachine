@@ -11,6 +11,7 @@ import { CI_TRIGGER_LOOKBACK_MS, CiWorkflowRuns, WORKFLOW_RUN_EVENT } from '../g
 import { JobService } from '../jobs/index.js';
 import { PipelineRunService } from './executor.js';
 import { PipelineService, triggerMatches, type PipelineCaller } from './service.js';
+import { stepCheckout } from './targets/node.js';
 import { PipelineTriggers } from './triggers.js';
 import { contextOf } from '../automations/service.js';
 import { memoryDb } from '../../test/db.js';
@@ -53,6 +54,7 @@ const finished = (over: Record<string, unknown> = {}): ActivityEvent =>
     actor: 'system',
     summary: 'workspace: Nightly on develop finished: success',
     data: {
+      trusted: true,
       repo_id: 'r',
       repo: 'workspace',
       workflow: 'Nightly',
@@ -82,6 +84,56 @@ steps: [{name: s, target: {node: {}}, run: 'true'}]`,
   );
 
 describe('the ci trigger', () => {
+  it.each([
+    ['pull_request', 'fork/vm', 'develop'],
+    ['pull_request_target', 'octo/vm', 'develop'],
+    ['workflow_run', 'octo/vm', 'develop'],
+    ['push', 'fork/vm', 'develop'],
+    ['push', 'octo/vm', 'feature'],
+    ['', 'octo/vm', 'develop'],
+  ] as const)('rejects %s from %s on %s before checkout (VM-2016)', async (event, head, branch) => {
+    promote('{type: ci, workflow: Nightly, conclusion: success}');
+    const repo = db.repos.repos.getByName(projectId, 'workspace')!;
+    const ci = new CiWorkflowRuns({
+      repos: db.repos,
+      events: new EventBus({ repos: db.repos, now: () => NOW }),
+      gitFor: { forProject: () => ({ name: 'github' }) as GitProvider },
+    });
+    const payload = {
+      action: 'completed',
+      repository: { full_name: 'octo/vm' },
+      workflow_run: {
+        id: 77,
+        name: 'Nightly',
+        event,
+        head_branch: branch,
+        head_sha: SHA,
+        head_repository: { full_name: head },
+        conclusion: 'success',
+        updated_at: new Date(NOW).toISOString(),
+      },
+    };
+    await ci.fromWebhook(repo, payload);
+    const started = db.repos.events
+      .list({ type: WORKFLOW_RUN_EVENT, project_id: projectId })
+      .flatMap((e) => triggers.onEvent(e));
+    const checkouts = started.map((r) => stepCheckout({} as never, r.trigger, undefined));
+    expect({ started: started.length, checkouts }).toEqual({ started: 0, checkouts: [] });
+    expect(triggers.onEvent(finished({ trusted: undefined }))).toHaveLength(0);
+    // A trusted completion still works and is not suppressed by an earlier rejected delivery.
+    const dispatch = {
+      ...payload,
+      workflow_run: {
+        ...payload.workflow_run,
+        event: 'workflow_dispatch',
+        head_repository: { full_name: 'Octo/VM' },
+        head_branch: 'develop',
+      },
+    };
+    expect(await ci.fromWebhook(repo, dispatch)).toBe(true);
+    const [trusted] = db.repos.events.list({ type: WORKFLOW_RUN_EVENT, project_id: projectId });
+    expect(triggers.onEvent(trusted!)).toHaveLength(1);
+  });
   it('is a workflow with an optional branch and conclusion; a conclusion must be one the host reports', () => {
     expect(PipelineTrigger.parse({ type: 'ci', workflow: 'nightly.yml' })).toEqual({
       type: 'ci',
@@ -177,6 +229,7 @@ describe('polling for ci triggers', () => {
     const hostRuns: WorkflowRunInfo[] = [
       {
         id: '42',
+        event: 'schedule',
         name: 'Nightly',
         file: 'nightly.yml',
         branch: 'develop',
@@ -187,6 +240,10 @@ describe('polling for ci triggers', () => {
         failed_jobs: [],
       },
     ];
+    hostRuns.push(
+      { ...hostRuns[0]!, id: '43', event: 'pull_request' },
+      { ...hostRuns[0]!, id: '44', event: 'push', fork: true },
+    );
     const github = {
       name: 'github',
       async workflowRuns(_name: string, opts: { branch?: string; since?: string } = {}) {

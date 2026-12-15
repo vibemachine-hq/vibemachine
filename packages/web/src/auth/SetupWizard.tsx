@@ -239,11 +239,12 @@ export function SetupWizard({
     retry: 1,
     enabled: !resume,
   });
-  const templates = useTemplates();
   // A reload before the setup request keeps what was entered (VM-1858); after it, where the guided steps were.
   const [draft] = useState(() => (resume ? null : loadDraft()));
   const [guided] = useState(() => (resume ? loadGuided() : null));
   const [step, setStep] = useState(guided?.step ?? SETUP_STEP);
+  // Templates need a signed-in owner: none before the setup request is done (VM-1981).
+  const templates = useTemplates({ enabled: step > SETUP_STEP });
   const [skipped, setSkipped] = useState<ReadonlySet<number>>(() => new Set(guided?.skipped ?? []));
   const markSkipped = (i: number, on: boolean) =>
     setSkipped((prev) => {

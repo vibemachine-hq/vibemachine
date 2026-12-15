@@ -16,6 +16,7 @@ import { Markdown } from '../transcript/markdown.js';
 import { ago, plural } from '../ui/format.js';
 import { Chip, EmptyState, Pill, type Tone } from '../ui/kit.js';
 import { Button, INPUT } from './controls.js';
+import { sendInChunks } from './inbox/bulk-pending.js';
 import { CardAnswers } from './inbox/CardAnswers.js';
 import {
   acceptPlan,
@@ -66,12 +67,8 @@ export function NeedsMePage() {
     void qc.invalidateQueries({ queryKey: ['tasks'] });
   };
   const acceptAll = useMutation({
-    mutationFn: (ids: string[]) =>
-      api.ops.bulkInboxItems({ body: { action: 'accept_recommended', ids } }) as Promise<{
-        applied: number;
-        skipped: number;
-        failed: number;
-      }>,
+    // In pieces of at most INBOX_BULK_MAX ids (VM-2068).
+    mutationFn: (ids: string[]) => sendInChunks({ action: 'accept_recommended', ids }),
     onSuccess: (r) => {
       setConfirm(false);
       setNotice(

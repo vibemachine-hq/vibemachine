@@ -153,12 +153,33 @@ export function EventsProvider({ children, enabled }: { children: ReactNode; ena
         socket = null;
         if (stopped) return;
         if (ev.code === RESYNC_REQUIRED) lastSeq = null;
+        // The master closes the socket of a revoked session (4401), and refuses the upgrade of a signed-out one (seen
+        // here as a plain drop): ask `/auth/me` again, so the app shows the sign-in instead of reconnecting forever
+        // (VM-2089). The key is AuthGate's ME_KEY (not imported: the gate imports the app's pages).
+        if (ev.code !== 1000) void client.invalidateQueries({ queryKey: ['auth', 'me'] });
         setState('reconnecting');
         timer = setTimeout(connect, backoffMs(attempt++));
       };
     };
     connect();
+    // The browser's own offline state (VM-2090): the socket may outlive a dropped network for a while, so the pill says
+    // offline at once; back online, a socket waiting for its next attempt reconnects now instead of after the back-off.
+    const offline = () => setState('reconnecting');
+    const online = () => {
+      if (stopped) return;
+      if (socket?.readyState === WebSocket.OPEN) {
+        setState('live');
+        return;
+      }
+      if (socket) return; // connecting: its open or close decides
+      clearTimeout(timer);
+      connect();
+    };
+    globalThis.addEventListener?.('offline', offline);
+    globalThis.addEventListener?.('online', online);
     return () => {
+      globalThis.removeEventListener?.('offline', offline);
+      globalThis.removeEventListener?.('online', online);
       stopped = true;
       clearTimeout(timer);
       clearTimeout(flush);

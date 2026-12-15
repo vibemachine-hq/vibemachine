@@ -538,7 +538,8 @@ async function reviewWithMerge(ctx: Context, key: string, note: string | undefin
   const runId = env.VIBEM_RUN_ID;
   if (!branch || !runId) return null;
   const run = await ctx.call('getRun', { params: { id: runId } });
-  if (run.mode !== 'dev') return null;
+  // Guarded work merges only after the run-end path check. Older masters omit work_kind.
+  if (run.mode !== 'dev' || run.work_kind === 'research' || run.work_kind === 'design') return null;
   const plan = await readPlan(env, process.cwd());
   if (!plan) return null;
   const workspace = plan.repos.find((r) => r.role === 'workspace');
@@ -1501,12 +1502,17 @@ export const taskCommands: Command[] = [
     summary: 'restore an entity to an earlier version (as a new version; task status only via legal actions)',
     args: [...historyArgs, { name: 'version', required: true }],
     write: true,
-    options: { project: historyProjectOpt },
+    options: {
+      project: historyProjectOpt,
+      yes: { type: 'boolean', description: 'confirm dangerous permission grants in restored config (owner only)' },
+    },
     async run(ctx) {
       const entity = entityArg(ctx);
       const id = await historyId(ctx, entity);
       const version = versionArg(ctx, 'version');
-      const h = await ctx.call('revertHistory', { body: { entity, id, version } });
+      const h = await ctx.call('revertHistory', {
+        body: { entity, id, version, ...(ctx.flag('yes') ? { confirm_danger: true } : {}) },
+      });
       ctx.print(h, () => [`reverted ${entity} ${clean(ctx.arg('id'))} to v${version} → now v${h.version}`]);
     },
   },
@@ -1517,6 +1523,7 @@ export const taskCommands: Command[] = [
       actor: { type: 'string', value: '<actor>', description: 'owner, controller:<id>, run:<id>, … (required)' },
       since: { type: 'string', value: '<iso|10m|2h|1d>', description: 'start of the range (required)' },
       until: { type: 'string', value: '<iso|10m|2h|1d>', description: 'end of the range (default now)' },
+      yes: { type: 'boolean', description: 'confirm dangerous permission grants in restored config (owner only)' },
       apply: { type: 'boolean', description: 'apply the plan (default: preview only)' },
     },
     async run(ctx) {
@@ -1526,7 +1533,13 @@ export const taskCommands: Command[] = [
       if (!since) throw new UsageError('missing --since', ctx.command);
       const until = timeArg(ctx, 'until');
       const res = await ctx.call('undoHistory', {
-        body: { actor, since, ...(until ? { until } : {}), dry_run: !ctx.flag('apply') },
+        body: {
+          actor,
+          since,
+          ...(until ? { until } : {}),
+          dry_run: !ctx.flag('apply'),
+          ...(ctx.flag('yes') ? { confirm_danger: true } : {}),
+        },
       });
       ctx.print(res, () => {
         const lines = res.items.map((i) =>

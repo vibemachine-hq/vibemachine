@@ -126,11 +126,14 @@ export function useGlobalConfigExplain() {
  */
 export function useGlobalSettingsEditing() {
   const doc = useGlobalConfigExplain();
-  const editing = useConfigEditing(doc.data, (body, version, force) =>
-    api.ops.patchConfig(
-      { body: body as never, ...(force ? { query: { force: true } as never } : {}) },
-      { ifVersion: version },
-    ),
+  const editing = useConfigEditing(
+    doc.data,
+    (body, version, force) =>
+      api.ops.patchConfig(
+        { body: body as never, ...(force ? { query: { force: true } as never } : {}) },
+        { ifVersion: version },
+      ),
+    'global',
   );
   return { doc, rows: rowsOf(doc.data), editing };
 }

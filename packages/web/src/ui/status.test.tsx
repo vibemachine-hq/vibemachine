@@ -1,7 +1,7 @@
 // Phone status strip (VM-1626): every listed state maps to a strip item with its words and its sheet action.
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SchedulerStatus } from '@vibem/shared';
 import { StatusStrip } from './StatusStrip.js';
 import { globalStatusItems, projectStatusItems, sortStatus, stripText, type StatusItem } from './status.js';
@@ -167,5 +167,18 @@ describe('work cycle phase in the strip (VM-1787)', () => {
     });
     expect(keys(project({ phase: { phase: 'idle', head: 'Idle', reason: 'no work in any mode' } }))).toEqual([]);
     expect(keys(project({ phase: null }))).toEqual([]);
+  });
+});
+
+describe('the browser offline (VM-2090)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const item = () =>
+    globalStatusItems({ live: 'reconnecting', update: 'current', scheduler: undefined, showScheduler: false })[0]!;
+  it('says offline and that changes are not sent, instead of "reconnecting, nothing is lost"', () => {
+    vi.stubGlobal('navigator', { onLine: false });
+    expect(item()).toMatchObject({ short: 'Offline', tone: 'red' });
+    expect(item().text).toContain('changes are not sent');
+    vi.stubGlobal('navigator', { onLine: true });
+    expect(item()).toMatchObject({ short: 'Reconnecting…', tone: 'blue' });
   });
 });

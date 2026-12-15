@@ -35,7 +35,8 @@ export interface SecretWrite {
 export class SecretVault {
   readonly redactor: Redactor;
   private readonly repos: SecretVaultOptions['repos'];
-  private readonly key: Buffer;
+  private readonly cipher: ValueCipher;
+  readonly runGit: RunGitCipher;
   /** Plain values currently registered with the redactor, by secret name. */
   private readonly registered = new Map<string, string>();
   /** Resolver of external refs `<integration>:<mount>/<path>#<key>` (task VM-852), attached once integrations exist. */
@@ -44,7 +45,9 @@ export class SecretVault {
   constructor(opts: SecretVaultOptions) {
     if (opts.key.length !== MASTER_KEY_BYTES) throw new Error(`master key must be ${MASTER_KEY_BYTES} bytes`);
     this.repos = opts.repos;
-    this.key = Buffer.from(opts.key);
+    const key = Buffer.from(opts.key);
+    this.cipher = new ValueCipher(key);
+    this.runGit = new RunGitCipher(key);
     this.redactor = opts.redactor ?? new Redactor();
   }
 
@@ -188,6 +191,31 @@ export class SecretVault {
   }
 
   private encrypt(name: string, value: string): string {
+    return this.cipher.encrypt(name, value);
+  }
+
+  private tryDecrypt(name: string): string | undefined {
+    return this.cipher.decrypt(name, this.repos.secrets.getValue(name));
+  }
+}
+
+/** Encrypted runtime records use the vault key with a separate authenticated context. */
+export class RunGitCipher {
+  private readonly cipher: ValueCipher;
+  constructor(key: Buffer = randomBytes(MASTER_KEY_BYTES)) {
+    this.cipher = new ValueCipher(key);
+  }
+  seal(runId: string, value: string): string {
+    return this.cipher.encrypt(`run-git:\0${runId}`, value);
+  }
+  open(runId: string, stored: string): string | undefined {
+    return this.cipher.decrypt(`run-git:\0${runId}`, stored);
+  }
+}
+
+class ValueCipher {
+  constructor(private readonly key: Buffer) {}
+  encrypt(name: string, value: string): string {
     const iv = randomBytes(IV_BYTES);
     const cipher = createCipheriv('aes-256-gcm', this.key, iv);
     cipher.setAAD(Buffer.from(name, 'utf8'));
@@ -195,8 +223,7 @@ export class SecretVault {
     return `${FORMAT}.${Buffer.concat([iv, cipher.getAuthTag(), enc]).toString('base64url')}`;
   }
 
-  private tryDecrypt(name: string): string | undefined {
-    const stored = this.repos.secrets.getValue(name);
+  decrypt(name: string, stored: string | undefined): string | undefined {
     if (stored === undefined || !stored.startsWith(`${FORMAT}.`)) return undefined;
     const raw = Buffer.from(stored.slice(FORMAT.length + 1), 'base64url');
     if (raw.length < IV_BYTES + TAG_BYTES) return undefined;

@@ -17,6 +17,7 @@ import {
   defaultRerunStep,
   durationText,
   isActiveRun,
+  pipelineRemoved,
   rerunnableSteps,
   runStatusTone,
   runTriggerText,
@@ -132,9 +133,15 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
       done(r);
     },
   });
+  // Runs outlive their pipeline (VM-2100): a deleted one (or a newer pipeline of the same name) leaves the run as a
+  // record, read-only, with the way back to the pipelines list.
+  const removed = q.data !== undefined && pipelineRemoved(q.data, pipeline.data, isNotFound(pipeline.error));
   const back = (
-    <Link to={`${base}/${name}/runs`} className="inline-flex items-center gap-1 text-[12px] text-tx3 hover:text-tx">
-      <ArrowLeft size={13} aria-hidden="true" /> {name}
+    <Link
+      to={removed ? base : `${base}/${name}/runs`}
+      className="inline-flex items-center gap-1 text-[12px] text-tx3 hover:text-tx"
+    >
+      <ArrowLeft size={13} aria-hidden="true" /> {removed ? 'Pipelines' : name}
     </Link>
   );
   if (q.error) {
@@ -147,8 +154,8 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
   const run = q.data;
   if (!run) return <Note>Loading…</Note>;
   const active = isActiveRun(run);
-  const allowed = rerunnableSteps(run);
-  const firstFailed = defaultRerunStep(run);
+  const allowed = removed ? new Set<string>() : rerunnableSteps(run);
+  const firstFailed = removed ? null : defaultRerunStep(run);
   const main = run.steps.filter((s) => s.phase === 'main');
   const rollback = run.steps.filter((s) => s.phase === 'rollback');
   const error = cancel.error ?? rerun.error;
@@ -171,6 +178,15 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
         </span>
       </div>
       <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-0.5 rounded-lg border border-bd bg-s1 px-4 py-3 text-[12px] max-md:px-3">
+        {removed ? (
+          <>
+            <dt className="text-tx3">Pipeline</dt>
+            <dd className="min-w-0 break-words text-tx2">
+              <span className="font-mono">{run.pipeline_name}</span> was deleted — this run stays as a record and cannot
+              be rerun
+            </dd>
+          </>
+        ) : null}
         <dt className="text-tx3">Trigger</dt>
         <dd className="min-w-0 break-words text-tx2">{runTriggerText(run)}</dd>
         {ownStartApproved(run, pipeline.data) ? (

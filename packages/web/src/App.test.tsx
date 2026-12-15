@@ -1,11 +1,11 @@
 // Web shell (task 60): navigation, rail on dense screens, auth screens, live-event helpers, theme resolution.
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MutationObserver, QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
-import { AppRoutes, makeQueryClient } from './App.js';
-import { ApiError } from './lib/api.js';
-import { LoginPage, SetupPage, loginError } from './auth/AuthGate.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AppRoutes, makeQueryClient, onUnauthorized } from './App.js';
+import { ApiError, errorMessage } from './lib/api.js';
+import { LoginPage, ME_KEY, SetupPage, gateView, loginError } from './auth/AuthGate.js';
 import { backoffMs, domainTypeOf, domainsOf, eventsUrl } from './lib/events.js';
 import { resolveTheme, storedTheme } from './lib/theme.js';
 import { badgeText, isActive, titleOf } from './shell/nav.js';
@@ -19,6 +19,68 @@ const render = (path: string, client = new QueryClient()) =>
       </StaticRouter>
     </QueryClientProvider>,
   );
+
+describe('a session signed out while the app is open (VM-2089)', () => {
+  const stale = (c: QueryClient) => c.getQueryState(ME_KEY)?.isInvalidated;
+  it('a 401 on any query asks /auth/me again; 403, other errors and /auth/me itself do not', async () => {
+    const c = makeQueryClient();
+    c.setQueryData(ME_KEY, { authenticated: true });
+    const fail = (key: string[], err: unknown) =>
+      c.fetchQuery({ queryKey: key, queryFn: () => Promise.reject(err), retry: false }).catch(() => undefined);
+    await fail(['inbox'], new ApiError(403, 'forbidden', 'Permission denied.'));
+    await fail(['nodes'], new Error('network'));
+    expect(stale(c)).toBe(false);
+    await fail(['tasks'], new ApiError(401, 'unauthorized', 'Authentication required.'));
+    expect(stale(c)).toBe(true);
+  });
+  it('a 401 on a write too; the /auth/me query itself is left alone', () => {
+    const c = makeQueryClient();
+    c.setQueryData(ME_KEY, { authenticated: true });
+    onUnauthorized(c, new ApiError(401, 'unauthorized', 'x'), ME_KEY);
+    expect(stale(c)).toBe(false);
+    onUnauthorized(c, new ApiError(401, 'unauthorized', 'x'));
+    expect(stale(c)).toBe(true);
+  });
+  it('the gate: app when signed in; overlay when the session ended under the open app; the card otherwise', () => {
+    expect(gateView({ authenticated: true }, false, false)).toBe('app');
+    expect(gateView({ authenticated: false }, true, false)).toBe('overlay');
+    expect(gateView({ authenticated: false }, false, false)).toBe('login');
+    // Sign out on this device: the plain card, the app goes.
+    expect(gateView({ authenticated: false }, true, true)).toBe('login');
+  });
+});
+
+describe('offline actions (VM-2090)', () => {
+  afterEach(() => {
+    onlineManager.setOnline(true);
+    vi.unstubAllGlobals();
+  });
+  it('a write while the browser is offline fails at once instead of waiting to be sent later', async () => {
+    onlineManager.setOnline(false);
+    const c = makeQueryClient();
+    let sent = 0;
+    const m = new MutationObserver(c, {
+      mutationFn: () => {
+        sent++;
+        return Promise.reject(new ApiError(0, 'network_error', 'Failed to fetch'));
+      },
+    });
+    await expect(m.mutate()).rejects.toThrow('Failed to fetch');
+    expect(sent).toBe(1);
+    expect(m.getCurrentResult().isPaused).toBe(false);
+    // Nothing is left to resume when the connection is back.
+    onlineManager.setOnline(true);
+    await c.resumePausedMutations();
+    expect(sent).toBe(1);
+  });
+  it('a network error says "offline" when the browser knows it is', () => {
+    const err = new ApiError(0, 'network_error', 'Failed to fetch');
+    vi.stubGlobal('navigator', { onLine: false });
+    expect(errorMessage(err)).toBe('You are offline: nothing was sent. Try again when the connection is back.');
+    vi.stubGlobal('navigator', { onLine: true });
+    expect(errorMessage(err)).toBe('The master is not reachable.');
+  });
+});
 
 describe('health badge (VM-145)', () => {
   it('shows open system health items in the top bar on every page, linking to the filtered inbox', () => {
@@ -204,9 +266,13 @@ describe('shell (task 60)', () => {
     expect(defaultRail(1280)).toBe(false);
     expect(defaultRail(1024)).toBe(true);
     expect([badgeText(0), badgeText(undefined), badgeText(7), badgeText(250)]).toEqual([null, null, '7', '99+']);
+    // A failed read is a '?', not nothing (VM-2086).
+    expect(badgeText(null)).toBe('?');
     expect(titleOf('/projects/sync-music/board')).toBe('Projects');
     expect(titleOf('/controller')).toBe('Controller');
     expect(titleOf('/zzz')).toBe('Not found');
+    expect(titleOf('/glossary')).toBe('Glossary');
+    expect(titleOf('/glossaryx')).toBe('Not found');
   });
 });
 

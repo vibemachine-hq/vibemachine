@@ -4,6 +4,7 @@
  */
 import { ChevronLeft, ChevronRight, Download, X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
+import { useModal } from './useModal.js';
 import { createPortal } from 'react-dom';
 
 export interface LightboxImage {
@@ -29,6 +30,9 @@ export function Lightbox({
   onClose: () => void;
 }) {
   const close = useRef<HTMLButtonElement>(null);
+  const modalRoot = useRef<HTMLDivElement>(null);
+  // Focus in, Tab kept inside, the page behind inert, focus back on close (VM-2052).
+  useModal(modalRoot);
   const count = images.length;
   const current = images[Math.min(index, count - 1)];
   useEffect(() => {
@@ -52,6 +56,7 @@ export function Lightbox({
     'absolute top-1/2 flex size-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 text-white hover:bg-black/70';
   return createPortal(
     <div
+      ref={modalRoot}
       role="dialog"
       aria-modal="true"
       aria-label={`Image ${current.name}`}

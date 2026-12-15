@@ -13,7 +13,13 @@ export { ApiError };
  * fragments ("project not found"); shown on their own they start with a capital and end with a full stop.
  */
 export function errorMessage(err: unknown): string {
-  if (err instanceof ApiError) return err.status === 0 ? 'The master is not reachable.' : sentence(err.message);
+  if (err instanceof ApiError && err.status === 0) {
+    // The browser knows it has no network (VM-2090): say so, and that nothing was sent.
+    return globalThis.navigator?.onLine === false
+      ? 'You are offline: nothing was sent. Try again when the connection is back.'
+      : 'The master is not reachable.';
+  }
+  if (err instanceof ApiError) return sentence(err.message);
   return sentence(err instanceof Error ? err.message : String(err));
 }
 

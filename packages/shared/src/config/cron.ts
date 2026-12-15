@@ -4,7 +4,7 @@
  * (`jan`, `mon`; Sunday is 0 or 7) and the shortcuts `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`. Like
  * classic cron, when both day-of-month and day-of-week are restricted a day matches either. Times are evaluated in an
  * IANA timezone (the owner's, `schedule.timezone`); `nextCronTime` steps through local wall-clock time, so DST gaps
- * skip the missing minutes and repeated ones fire once.
+ * skip the missing minutes and a repeated hour fires once (VM-2039).
  */
 
 export interface CronFields {
@@ -145,32 +145,52 @@ function dayMatches(c: CronFields, l: Local): boolean {
   return byDay && byWeekday;
 }
 
+/** A local wall-clock minute as one comparable number (YYYYMMDDHHmm). */
+const wallKey = (l: Local) => (((l.year * 100 + l.month) * 100 + l.day) * 100 + l.hour) * 100 + l.minute;
+
 /**
  * The first time strictly after `after` (ms) at which `expr` fires in `timeZone`, or null when it never does within
- * five years (e.g. `0 0 30 2 *`). Throws on an invalid expression.
+ * five years (e.g. `0 0 30 2 *`). Throws on an invalid expression. Only a wall-clock time later than `after`'s counts
+ * (VM-2039): the repeated hour of a fall-back day fires once (its second pass is skipped, `*\/N` schedules too), and a
+ * DST gap skips the missing minutes.
  */
 export function nextCronTime(expr: string | CronFields, after: number, timeZone = 'UTC'): number | null {
   const c = typeof expr === 'string' ? parseCron(expr) : expr;
+  const since = wallKey(local(after, timeZone));
   let t = Math.floor(after / MINUTE) * MINUTE + MINUTE;
   const end = after + 5 * 366 * 24 * 60 * MINUTE;
   while (t <= end) {
     const l = local(t, timeZone);
     if (!dayMatches(c, l)) {
-      // Next local midnight (a DST day is off by an hour at most: the loop re-checks).
-      t += ((23 - l.hour) * 60 + (60 - l.minute)) * MINUTE;
+      t = nextLocalMidnight(t, l, timeZone);
       continue;
     }
     if (!c.hours.has(l.hour)) {
       t += (60 - l.minute) * MINUTE;
       continue;
     }
-    if (!c.minutes.has(l.minute)) {
+    if (!c.minutes.has(l.minute) || wallKey(l) <= since) {
       t += MINUTE;
       continue;
     }
     return t;
   }
   return null;
+}
+
+/**
+ * The next local midnight after `t` (local `l`). The jump assumes a 24 h day: on a 23 h day (spring forward) it lands
+ * an hour into the next day and is moved back to its midnight (VM-2039); on a 25 h day it lands at 23:00 and the loop
+ * jumps again.
+ */
+function nextLocalMidnight(t: number, l: Local, timeZone: string): number {
+  const next = t + ((23 - l.hour) * 60 + (60 - l.minute)) * MINUTE;
+  const n = local(next, timeZone);
+  if (n.day === l.day || (n.hour === 0 && n.minute === 0)) return next;
+  const back = next - (n.hour * 60 + n.minute) * MINUTE;
+  const b = local(back, timeZone);
+  // Midnight itself may be missing (a zone that springs forward at 00:00): keep the first minute of the day then.
+  return b.day === n.day && back > t ? back : next;
 }
 
 /** The next `count` fire times after `after` (for previews). */

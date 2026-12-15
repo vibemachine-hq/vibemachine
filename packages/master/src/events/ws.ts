@@ -5,12 +5,14 @@ import { projectRestriction } from '../auth/authorize.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { PermissionService } from '../auth/permissions.js';
-import type { Grant } from '../auth/tokens.js';
+import type { AuthService } from '../auth/service.js';
+import type { Grant, TokenService } from '../auth/tokens.js';
 import { readsOtherRuns } from '../runs/read-scope.js';
 import { matches, REPLAY_LIMIT, type EventBus, type EventFilter } from './bus.js';
 
 /** Close codes (4000–4999 are application-defined). */
 export const WS_CLOSE = {
+  unauthorized: 4401,
   /** The client is too far behind (`since_seq` older than the replay window or the oldest kept event): reload state, reconnect without it. */
   resyncRequired: 4410,
   /** Send buffer overflow: reconnect with `since_seq` of the last event received. */
@@ -26,6 +28,8 @@ const KNOWN_TOPICS = new Set<string>([...EVENT_TYPES, ...EVENT_TYPES.map((t) => 
 
 export interface EventsWsOptions {
   bus: EventBus;
+  auth: Pick<AuthService, 'sessionActive'> & Partial<Pick<AuthService, 'onSessionsEnded'>>;
+  tokens: Pick<TokenService, 'active'>;
   repos: Pick<Repositories, 'projects' | 'runs'>;
   /** `runs.read` overrides (VM-898); without it run tokens read every run of their project, like the REST reads. */
   permissions?: PermissionService | undefined;
@@ -125,6 +129,12 @@ export function registerEventsWs(api: FastifyInstance, opts: EventsWsOptions): v
   const { bus, repos, permissions } = opts;
   const pingMs = opts.pingIntervalMs ?? PING_INTERVAL_MS;
   const subs = new WeakMap<FastifyRequest, Subscription>();
+  // Each open socket's login check: a sign-out closes the signed-out sockets at once (VM-2089), not at their next event.
+  const rechecks = new Set<() => boolean>();
+  const unlisten = opts.auth.onSessionsEnded?.(() => {
+    for (const check of [...rechecks]) check();
+  });
+  if (unlisten) api.addHook('onClose', async () => unlisten());
 
   api.get(
     '/events',
@@ -137,6 +147,21 @@ export function registerEventsWs(api: FastifyInstance, opts: EventsWsOptions): v
     },
     (socket: WebSocket, request) => {
       const sub = subs.get(request) as Subscription;
+      const principal = request.principal;
+      // Recheck the original credential only. A revoked login cannot fall back to trusted-network access.
+      const authenticated = (): boolean => {
+        if (socket.readyState !== socket.OPEN) return false;
+        try {
+          if (principal?.via === 'trusted') return true;
+          if (principal?.via === 'session' && opts.auth.sessionActive(principal.session.id)) return true;
+          if (principal?.via === 'token' && opts.tokens.active(principal.token.id)) return true;
+        } catch {
+          socket.close(1011, 'authentication check failed');
+          return false;
+        }
+        socket.close(WS_CLOSE.unauthorized, 'authentication expired or revoked');
+        return false;
+      };
       const send = (event: EventEnvelope): void => {
         if (socket.readyState !== socket.OPEN) return;
         if (socket.bufferedAmount > MAX_BUFFERED_BYTES) {
@@ -147,6 +172,8 @@ export function registerEventsWs(api: FastifyInstance, opts: EventsWsOptions): v
       };
 
       // Replay and subscribe in one synchronous step: publishing is synchronous too, so nothing falls in between.
+      if (!authenticated()) return;
+      rechecks.add(authenticated);
       if (sub.sinceSeq !== undefined) {
         const backlog = bus.replay(sub.sinceSeq, sub.filter, REPLAY_LIMIT + 1);
         // Too far behind, or behind the oldest kept event (pruned by retention, VM-1505): the client reloads state.
@@ -157,7 +184,7 @@ export function registerEventsWs(api: FastifyInstance, opts: EventsWsOptions): v
         for (const event of backlog) if (allowed(event, sub)) send(event);
       }
       const unsubscribe = bus.subscribe((event) => {
-        if (allowed(event, sub)) send(event);
+        if (allowed(event, sub) && authenticated()) send(event);
       });
 
       let alive = true;
@@ -169,12 +196,14 @@ export function registerEventsWs(api: FastifyInstance, opts: EventsWsOptions): v
           socket.terminate();
           return;
         }
+        if (!authenticated()) return;
         alive = false;
         socket.ping();
       }, pingMs);
       ping.unref();
 
       socket.on('close', () => {
+        rechecks.delete(authenticated);
         clearInterval(ping);
         unsubscribe();
       });

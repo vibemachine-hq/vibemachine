@@ -1,0 +1,122 @@
+{
+ "area": "pflows",
+ "status": "second-wave helper pass (project management flows), run 01M9WDXV, own seeded master on 3109 (seed node unreachable, no live node); every finding reproduced at least twice with the cause read in code; findings ranked (rank 1 = most important); nothing filed, committed or uploaded by the helper",
+ "covered": [
+  "Repos & Git: add a built-in repo (dialog, persisted after reload, header '1 repo'), edit merge target (saved as merge_to), remove (confirm dialog, gone after reload) at 1280 light and 390 dark — fine",
+  "Danger zone: archive (Projects counts, Archived filter, sidebar 'All projects (4)'), delete → Trash → Restore (back as archived) — fine apart from PF1",
+  "Project rename inline to 'Sync Music — 同步音乐 🎵' (CJK + emoji): title, sidebar, Projects, Dashboard, Inbox and Usage agree after reload — fine",
+  "Pin/unpin from the project header and the Projects row menu, Alt+ArrowUp reorder in the sidebar, order kept after reload; a pinned project that is archived leaves the pinned list; Trash › Restore of an active pinned project brings it back active and still pinned — fine",
+  "Danger zone (2nd pass): Delete project… (type the slug) → Projects › Trash (purge date shown) → Restore → active again, built-in workspace repo kept — fine",
+  "Skills: New skill (inline SKILL.md editor with preview) → Create → 'Custom 1' after reload; enable for dev (saved at once, kept after reload); Delete (native confirm) → 'Custom 0' at 390 dark — fine",
+  "Rules: per-mode rules saved twice (v1, v2), Versions with diffs, Revert v1 (confirm dialog) → v3 with v1's text after reload, at 1280 light and 390 dark — fine",
+  "Prompts: 'What the run verifies before review' to Full → 'Save new version' → PROJECT pill and value kept after reload — fine",
+  "Permissions: Dev runs tasks.create → deny, '1 unsaved permission change' bar → Save → kept after reload (nav badge 'Permissions 1', 'Dev runs (1 changed)' at 390 dark) — fine",
+  "Tools: add ripgrep needs Save in the unsaved bar; after Save 'Added here 1' after reload — fine. MCP: per-mode switch saves at once and is kept after reload — fine",
+  "Registry: Container registry → none (unsaved bar) → Save → kept after reload → back to the default — fine",
+  "Memory: create a Fact with Cyrillic/CJK title, markdown body and tags; search in CJK, Cyrillic and English; Edit at 390 dark (kept after reload); Mark stale; Supersede dialog; Delete with confirm; kind chips write ?kinds= and survive a reload — fine (memory entries have no pin/unpin: only the project state is pinned, by design)",
+  "Pipelines (project): create with validation ('Name: expected a lower-case name such as deploy-web'), http step run succeeded, edit to a 404 URL → v2 run failed with 'HTTP 404, expected 200', listed on the global page, delete at 390 dark — fine apart from PF2",
+  "Pipelines (global): New pipeline form → Create, Test (dry-run plan 'ready to run', step and env list), Run dialog → run page live → succeeded, Runs view after reload, Delete — PF2",
+  "Runbooks (/projects/tcl-tv-cleanup/runbooks): add with a non-Latin name (input validation 'The steps use {{host}} — add it as an input.' is clear), edit via the row menu at 390 dark (v2 after reload), run without a node → clear 'No node can take the run' in the dialog — fine",
+  "Chats: chats live in the Controller tab now ('Chats moved to the Controller tab'); New chat dialog (provider, model, effort, node, first message) → Start chat without a live node → 'No node can take the run: pi5-master: unreachable.' in the dialog, text kept; controller message without a node → same refusal under the composer at 1280 and 390 — fine. Chats have no rename/archive/delete by design (title = first message; End chat)",
+  "Workbench: Files of a project without repos ('No repositories … Repos') and with an external repo and no ready node ('No node is ready: files come from a node's copy … Open node'); Containers with the only node unreachable ('containers are unknown') — fine",
+  "Skills: 'Override in this project' on built-in merge-resolution → override v1 (Built-in 13, Overrides 1), edit → Save v2 → after reload v2 with 'Diff vs built-in', 'Reset to built-in' and the inherited merge mode — fine"
+ ],
+ "not_covered": [
+  "End chat / chat merge of a live chat: no node could start one on this master (seed node unreachable, no live node on 3109)",
+  "Runbook run on a real node and its run page; pipeline node/ssh/docker targets (need a node or a test machine)",
+  "Project description: no editor exists after creation (see suspicions), so no edit flow to test",
+  "Dark-theme passes at 1280 and light at 390 for every screen (each flow ran at 1280 light and/or 390 dark only)"
+ ],
+ "findings": [
+  {
+   "id": "PF1",
+   "rank": 1,
+   "verified": true,
+   "severity": "P2",
+   "title": "An archived project cannot be restored from the UI: no Resume/Unarchive in the header, phone sheet, Projects row menu or Danger zone",
+   "screen": "/projects/<slug>/settings?section=danger, /projects?status=archived (row ⋯ menu), project header and phone project sheet",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Create a project (or use any), Settings › Danger zone › Archive… › Archive. 2. Look for a way back: the Danger zone button now reads 'Archived' (disabled); Projects › Archived › the row's ⋯ menu offers only 'Open board' and 'Settings'; the project header shows only a disabled Run now (no Pause/Resume); the phone project sheet has Run now (disabled), Search, Rename…, Copy link, Project settings. 3. Delete project… › Restore from Trash brings it back as archived again.",
+   "expected": "Archive is offered as the non-destructive option ('Archive keeps everything instead'), so it can be undone where it was done: a Resume/Unarchive action on the archived project (header, phone sheet, Projects row menu and Danger zone). The API already supports it: POST /projects/:id/resume turns archived (and done) projects active (SPEC §556).",
+   "actual": "No control in the UI turns an archived (or done) project active again. The only ways back are the CLI (vibem project resume) or Activity › History › Project settings › 'Revert to v4' of the status change. Reproduced twice on c52a8d54 (1280 light, 390 dark).",
+   "cause": "packages/web/src/pages/ProjectPage.tsx:735 (Resume only when status === 'paused'); packages/web/src/pages/settings/ProjectSettings.tsx:429-430 (the Archive button becomes a disabled 'Archived'); packages/web/src/pages/ProjectsPage.tsx:390-411 (row menu: Pin/Unpin, Open board, Settings); packages/web/src/pages/ProjectTopBar.tsx:328-335 (phone sheet Pause/Resume only for active/paused)",
+   "paths": [
+    "packages/web/src/pages/ProjectPage.tsx",
+    "packages/web/src/pages/ProjectTopBar.tsx",
+    "packages/web/src/pages/ProjectsPage.tsx",
+    "packages/web/src/pages/settings/ProjectSettings.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/pflows/pf1-sheet.png"
+   ],
+   "dup": "checked: vibem task similar --all (VM-425, VM-430, VM-427, VM-731: cosmetics rounds, different) and vibem search 'unarchive' (no hits), 'restore archived project' (VM-677, VM-1423: different); none about restoring an archived project"
+  },
+  {
+   "id": "PF2",
+   "rank": 2,
+   "verified": true,
+   "severity": "P1",
+   "title": "Deleting a pipeline wipes all its runs and step logs although the dialog promises 'Its history stays'; run pages show 'Run not found'",
+   "screen": "/pipelines/<name> (Delete dialog), /pipelines/<name>/runs, /pipelines/<name>/runs/<run>; same for project pipelines",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Pipelines › New pipeline: an http step GET http://127.0.0.1:<port>/api/v1/health, Create (or POST /api/v1/pipelines). 2. Run it: the run succeeds and is listed under Runs. 3. Delete (trash icon): the dialog says 'Its triggers stop at once. Its history stays.' › Delete. 4. Open the run's URL, or GET /api/v1/pipeline-runs/<run>.",
+   "expected": "The runs (deploy record: who deployed what, step logs, rollback points) stay readable after the pipeline is deleted, as the dialog promises; or the dialog says plainly that the runs and their logs are deleted too.",
+   "actual": "Every run and its step logs are gone at once: the run page shows 'Run not found — This pipeline run does not exist.' (its back link points at the deleted pipeline) and the API answers 404 'pipeline run … not found'. Only the definition's version history (Activity › History, op delete) survives; restoring the pipeline from there cannot bring the runs back. Reproduced three times (global pipeline via UI at 390 dark and 1280 light, and via the API).",
+   "cause": "packages/master/src/db/schema.ts:1543-1545 (pipeline_runs.pipeline_id references pipelines.id with onDelete 'cascade'; the step logs cascade from pipeline_runs at :1593) and packages/master/src/db/repositories/pipelines.ts:93-98 (a hard delete), while packages/web/src/pages/pipelines/PipelinesPage.tsx:661 says 'Its history stays.' (docs/API.md:1121: 'the history stays'). pipeline_runs even keeps a denormalized pipeline_name (schema.ts:1546), as if runs were meant to outlive their pipeline.",
+   "paths": [
+    "packages/master/src/db/schema.ts",
+    "packages/master/src/db/repositories/pipelines.ts",
+    "packages/master/src/pipelines/service.ts",
+    "packages/web/src/pages/pipelines/PipelinesPage.tsx",
+    "docs/API.md",
+    "packages/master/drizzle/**"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/pflows/pf2-sheet.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/pflows/gp6-02-orphan-run.png"
+   ],
+   "dup": "vibem task similar --all for 'Deleting a pipeline deletes its whole run history although the delete dialog says Its history stays' and 'Pipeline run history is lost when the pipeline is deleted': VM-427, VM-1433, VM-430, VM-987, VM-2036, VM-1286 — none about it; not in findings/*.json Severity raised to P1 by the lead: irreversible loss of run history and step logs that the dialog and API.md promise to keep.",
+   "not_duplicate": true
+  }
+ ],
+ "suspicions": [
+  {
+   "title": "Controller/chat composer: with the node offline the composer invites typing and the hint 'messages reach the session once it is back' (ControllerChat.tsx:130-135) is shown only as a tooltip, an sr-only live region or the narrow-card note (:619, :649-654, :750-762), while the send is refused with 409 'No node can take the run'",
+   "why_unconfirmed": "The red refusal under the composer is clear and the text is kept, so nothing is lost; the hint only matters when a session is already running. Wording/visibility issue, not worth its own task."
+  },
+  {
+   "title": "Memory: after deleting the selected entry the detail pane shows 'Entry not found' (also after a reload, the URL keeps ?entry=) instead of going back to 'Select an entry'",
+   "why_unconfirmed": "Cosmetic (P3); reproduced twice (mem2-* shots). Could be grouped into a Memory cosmetics task if one is filed."
+  },
+  {
+   "title": "Project description can be set only when the project is created: Settings › General shows it read-only (ProjectSettings.tsx:325, only when set) and no UI or CLI field edits it, although PATCH /projects/:id accepts description (shared/src/schemas/project.ts:152)",
+   "why_unconfirmed": "Low impact: the description is used only as the default of 'Save as template' (templates/Templates.tsx:405) and on repo creation. A gap rather than a bug; possibly intended."
+  },
+  {
+   "title": "Inconsistent save models in Project Settings: MCP switches and skill mode checkboxes save at once, Tools/Permissions/Registry use the bottom unsaved bar with Save, Prompts and Rules use a per-card 'Save new version'; the skill mode checkbox flips only after the server answers (no optimistic state)",
+   "why_unconfirmed": "Each model works and persists; dropped unsaved changes on navigation are VM-2073 (FL5). Design consistency only."
+  },
+  {
+   "title": "Skills › Delete uses a native window.confirm (SkillsPanel.tsx:367) — the only delete in the app besides DangerSwitches without the in-app confirm dialog (unthemed in dark, browser chrome on phones)",
+   "why_unconfirmed": "Works; cosmetic/consistency (P3)."
+  },
+  {
+   "title": "Expected refusals still log console errors: Run runbook / Start chat / controller send without a node answer 409 and the browser logs 'Failed to load resource … 409'",
+   "why_unconfirmed": "Same class as VM-1256 / VM-616 (409/502 console noise on refusals); not re-reported."
+  }
+ ]
+}

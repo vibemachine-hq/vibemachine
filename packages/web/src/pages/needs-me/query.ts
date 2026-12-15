@@ -15,6 +15,8 @@ export function useNeedsMe(enabled = true) {
 }
 
 /** The nav badge: how many owner actions wait. */
-export function useNeedsMeCount(enabled = true): number | undefined {
-  return useNeedsMe(enabled).data?.count;
+/** The queue's count: `undefined` while loading, `null` when the read failed without an earlier answer (VM-2086). */
+export function useNeedsMeCount(enabled = true): number | null | undefined {
+  const q = useNeedsMe(enabled);
+  return q.data ? q.data.count : q.isError ? null : undefined;
 }

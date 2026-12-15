@@ -79,6 +79,38 @@ function runGit(cwd: string, env: Record<string, string>, ...args: string[]) {
 }
 
 describe('WorkspaceManager (tasks 35, 154)', () => {
+  it.each([false, true])('reports only run edits after review sync (merge_to moved: %s, VM-2002)', async (moved) => {
+    const origin = remote('ws', { 'src/app.ts': 'seed' });
+    const r = repo({ name: 'workspace', role: 'workspace', path: '.', remote: origin });
+    const branch = 'vibem/run-A';
+    const ws = await wm.prepare({ projectSlug: 'p', sessionId: 'A', branch, repos: [r] });
+    const base = ws.repos[0]!.base;
+    const commit = (dir: string, ...args: string[]) => git(dir, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args);
+    await mkdir(join(ws.dir, 'docs/research'), { recursive: true });
+    const proposal = 'docs/research/cache.md';
+    await writeFile(join(ws.dir, proposal), 'Proposal');
+    git(ws.dir, 'add', proposal);
+    commit(ws.dir, 'commit', '-qm', 'Research');
+    if (moved) {
+      const other = join(remotes, 'ws-seed');
+      await writeFile(join(other, 'src/app.ts'), 'upstream');
+      commit(other, 'commit', '-qam', 'Product change');
+      git(other, 'push', '-q', origin, 'main');
+      git(ws.dir, 'fetch', '-q', 'origin', 'main');
+      commit(ws.dir, 'merge', '--no-edit', 'origin/main');
+    }
+    const paths = (pushed: boolean) => wm.changedPaths('p', 'A', r, branch, base, pushed);
+    expect(await paths(false)).toEqual([proposal]);
+    await wm.push('p', 'A', r, branch);
+    expect(await paths(true)).toEqual([proposal]);
+    // A run's own edit to that same file must still trip the guard, even if its local tracking ref lies.
+    await writeFile(join(ws.dir, 'src/app.ts'), 'run edit');
+    commit(ws.dir, 'commit', '-qam', 'Outside write_paths');
+    git(ws.dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    await wm.push('p', 'A', r, branch);
+    expect(await paths(true)).toEqual([proposal, 'src/app.ts']);
+  });
+
   it('prepares a session: workspace + code worktrees on the run branch, reference detached, nested repos excluded', async () => {
     const ws = remote('ws', { 'CLAUDE.md': 'rules\n' });
     const code = remote('code', { 'src/a.ts': 'export {}\n' });
@@ -976,6 +1008,22 @@ describe('node-side merges (task 333)', () => {
     const next = await wm.prepare({ projectSlug: 'p', sessionId: 'RF', branch: 'vibem/run-RF', repos });
     expect(next.repos.find((r) => r.name === 'code')!.base).toBe(found[0]!.sha);
     expect(await readFile(join(next.dir, 'repo', 'README.md'), 'utf8')).toBe('hello\n');
+  });
+
+  it('merges only the reviewed ancestor and refuses other branches before creating a base (VM-1995)', async () => {
+    const bare = remote('review', { 'a.txt': 'a' });
+    const r = repo({ name: 'code', remote: bare });
+    const input = { head: 'vibem/run-1', base: 'new-base', title: 'Review' };
+    const sha = commitOn(bare, input.head, { 'a.txt': 'reviewed' }, 'main');
+    const later = commitOn(bare, input.head, { 'b.txt': 'partial' });
+    const other = commitOn(bare, 'other', { 'c.txt': 'other' }, 'main');
+    for (const invalid of [other, 'HEAD', 'f'.repeat(40)]) {
+      expect(await wm.mergeBranch('p', r, { ...input, sha: invalid })).toMatchObject({ status: 'missing' });
+      expect(branches(bare)).not.toContain(input.base);
+    }
+    expect(await wm.mergeBranch('p', r, { ...input, sha: sha.slice(0, 12) })).toEqual({ status: 'fast_forward', sha });
+    expect(head(bare, input.base)).toBe(sha);
+    expect(head(bare, input.head)).toBe(later);
   });
 
   it('fast-forwards, merges with a merge commit, reports conflicts, up to date and missing branches', async () => {

@@ -5,7 +5,7 @@
  * item lists each node's reason, offers fixes as options (allow the mode on a node, start now on a node) and resolves
  * itself when a run of its mode/lane starts.
  */
-import type { Project } from '@vibem/shared';
+import { configModeOf, isSideMode, type Project } from '@vibem/shared';
 import { utcStamp } from './side-stuck.js';
 
 export const PLACEMENT_WAIT_PREFIX = 'placement-wait:';
@@ -100,11 +100,15 @@ export interface PlacementWaitItem {
   options: { key: string; label: string; description?: string }[];
 }
 
-const what = (s: WaitStream) => (s.lane ? `${s.mode} runs of lane ${s.lane.key}` : `${s.mode} runs`);
+const what = (s: WaitStream) =>
+  s.lane ? `${s.mode} runs of lane ${s.lane.key}` : isSideMode(s.mode) ? `${s.mode} variant runs` : `${s.mode} runs`;
 
 /** The item: title, per-node reasons, the fixes as options. */
 export function placementWaitItem(i: PlacementWaitInput): PlacementWaitItem {
   const refusals = nodeRefusals(i.reason);
+  // A side stream's runs (design variants) are dev runs (VM-1839): the mode a node allows is `dev` (VM-2041).
+  const runMode = configModeOf(i.stream.mode);
+  const startWhat = isSideMode(i.stream.mode) ? `${i.stream.mode} variant run` : `${i.stream.mode} run`;
   const options: PlacementWaitItem['options'] = [];
   const seen = new Set<string>();
   const add = (key: string, label: string, description: string) => {
@@ -118,14 +122,14 @@ export function placementWaitItem(i: PlacementWaitInput): PlacementWaitItem {
     if (r.block === 'mode_not_allowed') {
       add(
         `${ALLOW_OPTION}${id}`,
-        `Allow ${i.stream.mode} runs on ${r.node}`,
-        `Adds ${i.stream.mode} to runtime.allowed_modes of ${r.node}; the scheduler starts the run on its next pass if the node has room.`,
+        `Allow ${runMode} runs on ${r.node}`,
+        `Adds ${runMode} to runtime.allowed_modes of ${r.node}; the scheduler starts the run on its next pass if the node has room.`,
       );
     }
   }
   const startOn = (node: string, why: string) => {
     const id = i.nodeIds.get(node);
-    if (id) add(`${START_OPTION}${id}`, `Start a ${i.stream.mode} run now on ${node}`, why);
+    if (id) add(`${START_OPTION}${id}`, `Start a ${startWhat} now on ${node}`, why);
   };
   if (i.forceNode) {
     startOn(i.forceNode, `Starts it on ${i.forceNode} although its allocatable resources are reserved (force).`);
@@ -145,7 +149,7 @@ export function placementWaitItem(i: PlacementWaitInput): PlacementWaitItem {
   const hints: string[] = [];
   const blocks = new Set(refusals.map((r) => r.block));
   if (blocks.has('mode_not_allowed')) {
-    hints.push(`allow ${i.stream.mode} runs on a node (node page → Placement → Allowed modes)`);
+    hints.push(`allow ${runMode} runs on a node (node page → Placement → Allowed modes)`);
   }
   if (blocks.has('resources')) {
     hints.push('free a node (stop an idle chat or controller), lower the run limits, or start it anyway (force)');

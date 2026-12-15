@@ -12,9 +12,10 @@
  */
 import { eq, getTableColumns } from 'drizzle-orm';
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
-import { FOLLOWUP_WHEN_PATTERN } from '@vibem/shared';
+import { FOLLOWUP_WHEN_PATTERN, migrateConfigLayer } from '@vibem/shared';
 import type {
   GitProvider,
+  JsonObject,
   Project,
   ProjectArchive,
   ProjectArchiveBundle,
@@ -23,10 +24,12 @@ import type {
   RepoMirror,
   TranscriptEntry,
 } from '@vibem/shared';
+import { dangerDroppedNote, withoutDangerKeys } from '../auth/presets.js';
 import { formatTaskKey, type MasterDatabase } from '../db/index.js';
 import * as t from '../db/schema.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
+import { putRules, splitRuleExtras } from '../prompts/rules-migration.js';
 import type { TranscriptStore } from '../transcripts/store.js';
 import { searchRows } from '../transcripts/service.js';
 import { BUILTIN_KIND, provisionedOnImport, type RepoHistory } from './history.js';
@@ -141,7 +144,35 @@ interface PlannedRepo {
 export class ProjectImporter {
   constructor(private readonly opts: ProjectImporterOptions) {}
 
-  async import(input: ProjectImportInput, actor: string): Promise<ProjectImportResult> {
+  async import(given: ProjectImportInput, actor: string): Promise<ProjectImportResult> {
+    const archived = given.archive.project.config_overrides;
+    const layer =
+      archived && typeof archived === 'object' && !Array.isArray(archived) ? (archived as JsonObject) : null;
+    // Danger switches never travel (VM-2026, SPEC §10/§17.16.1): an archive taken while a preset was on, or a
+    // pre-VM-1929 one with `controllers.allow_all`, must not turn it on here without the owner password.
+    const stripped = layer ? withoutDangerKeys(layer) : undefined;
+    // An older archive is read as its current form before anything compares or stores it (VM-2028): pre-VM-1735 run
+    // instructions become the project's rules, retired keys their successors (the dry run lists what is stored).
+    const split = stripped ? splitRuleExtras(stripped.doc) : undefined;
+    const migrated = stripped ? migrateConfigLayer(split?.layer ?? stripped.doc) : undefined;
+    const config = migrated?.doc as JsonObject | undefined;
+    const input =
+      config !== undefined && config !== archived
+        ? { ...given, archive: { ...given.archive, project: { ...given.archive.project, config_overrides: config } } }
+        : given;
+    const result = await this.importArchive(input, actor);
+    const archivedPrompts = new Set(given.archive.entities.prompts.map((p) => String(p.name)));
+    const rules = (split?.rules ?? []).filter((r) => !archivedPrompts.has(r.name));
+    if (rules.length && !result.dry_run && result.project) putRules(this.opts.db, result.project.id, rules, actor);
+    const notes = [
+      dangerDroppedNote(stripped?.dropped ?? [], 'imported'),
+      ...rules.map((r) => `\`${r.key}\` of the archive → the project's rules prompt \`${r.name}\` (VM-1735)`),
+      ...(migrated?.changes ?? []).map((c) => `config: ${c.note}`),
+    ].filter((n): n is string => !!n);
+    return notes.length ? { ...result, notes: [...notes, ...result.notes] } : result;
+  }
+
+  private async importArchive(input: ProjectImportInput, actor: string): Promise<ProjectImportResult> {
     if (input.archive.source.internal) return this.importInternal(input, actor);
     if (input.into !== undefined) return this.importInto(input, actor);
     const { archive } = input;

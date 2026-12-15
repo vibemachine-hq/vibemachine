@@ -88,6 +88,48 @@ export function startOfToday(now = Date.now()): string {
   return d.toISOString();
 }
 
+/** One page of a project's tasks done since a time (`GET /projects/:id/tasks`, filtered by the master). */
+export type DonePage = (
+  projectId: string,
+  since: string,
+  cursor: string | undefined,
+) => Promise<{ items: { id: string }[]; next_cursor: string | null }>;
+
+const doneTasksPage: DonePage = async (projectId, since, cursor) =>
+  (await api.ops.listTasks({
+    params: { id: projectId },
+    query: {
+      limit: 500,
+      filter: { status: 'done', done_at: { gte: since } },
+      ...(cursor ? { cursor } : {}),
+    } as never,
+  })) as { items: { id: string }[]; next_cursor: string | null };
+
+/**
+ * Tasks done since `since` across projects (VM-2069): tasks whose status is done and whose `done_at` is since then,
+ * whoever moved them (owner, controller, test run). The master writes no `task.done` event (a status change is
+ * `task.updated`), so the activity log cannot count them.
+ */
+export async function countDoneSince(
+  projectIds: readonly string[],
+  since: string,
+  page: DonePage = doneTasksPage,
+): Promise<number> {
+  const counts = await Promise.all(
+    projectIds.map(async (id) => {
+      let n = 0;
+      let cursor: string | undefined;
+      do {
+        const p = await page(id, since, cursor);
+        n += p.items.length;
+        cursor = p.next_cursor ?? undefined;
+      } while (cursor);
+      return n;
+    }),
+  );
+  return counts.reduce((a, b) => a + b, 0);
+}
+
 /**
  * The Live runs empty text (VM-409): the first real reason nothing runs — no node, no provider account, the scheduler
  * off or locked, no project with work to start — so it never promises the scheduler under a "Scheduler is off" banner.
@@ -157,8 +199,14 @@ function useDashboard() {
   });
   const doneToday = useQuery({
     queryKey: DASH_KEYS.doneToday,
-    queryFn: async () =>
-      (await api.ops.listActivity({ query: { type: 'task.done', since: startOfToday(), limit: 200 } })).items.length,
+    queryFn: async () => {
+      const projects = (await api.ops.listProjects({ query: { limit: 200 } })).items as { id: string }[];
+      return countDoneSince(
+        projects.map((p) => p.id),
+        startOfToday(),
+      );
+    },
+    refetchInterval: 60_000,
   });
   const config = useGlobalEffectiveConfig();
   return { runs, inbox, nodes, accounts, usage, doneToday, config };
@@ -185,8 +233,11 @@ export function DashboardPage() {
   const awayRuns = running - used + kpi.unreachable + kpi.cordoned;
   const awayShort = awayRuns ? ` · ${awayRuns} away` : '';
   const openItems = d.inbox.data ?? [];
-  // Every open inbox item counts — the same number as the Needs you card's "N open" (task 398).
-  const questions = openItems.length;
+  // Every open inbox item counts — the same number as the Needs you card's "N open" (task 398). Unknown until the
+  // inbox loaded: a failed or slow read is '–', never "0 need you" (VM-2086).
+  const inboxKnown = d.inbox.data !== undefined;
+  const runsKnown = d.runs.data !== undefined;
+  const questions = inboxKnown ? openItems.length : '–';
   const urgent = openItems.filter((i) => i.urgency === 'urgent').length;
   const t = d.usage.data?.totals;
   const tokTotal = t ? t.input + t.output + t.cache_read + t.cache_write : undefined;
@@ -203,7 +254,12 @@ export function DashboardPage() {
         aria-label="Today at a glance"
       >
         <span>
-          {noSlots ? (
+          {!runsKnown ? (
+            <>
+              <b className="font-mono text-[14px] text-tx">–</b> running
+              <Unloaded error={d.runs.error} />
+            </>
+          ) : noSlots ? (
             <>
               <b className="font-mono text-[14px] text-tx">{running}</b> running · no node ready
               {awayShort}
@@ -220,6 +276,7 @@ export function DashboardPage() {
         <span>
           <b className="font-mono text-[14px] text-tx">{questions}</b> need you
           {urgent ? <span className="text-red">{` · ${urgent} urgent`}</span> : null}
+          {inboxKnown ? null : <Unloaded error={d.inbox.error} />}
         </span>
         <span>
           <b className="font-mono text-[14px] text-tx">{d.doneToday.data ?? '–'}</b> done
@@ -233,40 +290,56 @@ export function DashboardPage() {
           label="Runs"
           wrap
           value={
-            <>
-              {noSlots ? running : used}
-              {noSlots ? null : <span className="text-[16px] text-tx3">/{slots ?? '–'}</span>}
-            </>
+            !runsKnown ? (
+              '–'
+            ) : (
+              <>
+                {noSlots ? running : used}
+                {noSlots ? null : <span className="text-[16px] text-tx3">/{slots ?? '–'}</span>}
+              </>
+            )
           }
           sub={
-            <span
-              title={
-                [
-                  away ? `Work runs outside the counted slots: ${away.slice(3).replaceAll(' · ', ', ')}` : '',
-                  sessions
-                    ? `${sessions} chat/controller session${sessions === 1 ? '' : 's'} running (they take no run slot)`
-                    : '',
-                ]
-                  .filter(Boolean)
-                  .join('. ') || undefined
-              }
-            >
-              {/* Runs outside the slots replace "running / slots" and are named short, so the line fits at 1280 px
+            !runsKnown ? (
+              <UnloadedSub error={d.runs.error} />
+            ) : (
+              <span
+                title={
+                  [
+                    away ? `Work runs outside the counted slots: ${away.slice(3).replaceAll(' · ', ', ')}` : '',
+                    sessions
+                      ? `${sessions} chat/controller session${sessions === 1 ? '' : 's'} running (they take no run slot)`
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join('. ') || undefined
+                }
+              >
+                {/* Runs outside the slots replace "running / slots" and are named short, so the line fits at 1280 px
                   (VM-609, VM-1817); a longer one wraps to a second line instead of being cut. */}
-              {(noSlots
-                ? `running · no node ready${awayShort}`
-                : waiting
-                  ? `${waiting} starting or queued${awayShort}`
-                  : awayRuns
-                    ? `${awayRuns} away`
-                    : 'running / slots') + sessionsNote(sessions)}
-            </span>
+                {(noSlots
+                  ? `running · no node ready${awayShort}`
+                  : waiting
+                    ? `${waiting} starting or queued${awayShort}`
+                    : awayRuns
+                      ? `${awayRuns} away`
+                      : 'running / slots') + sessionsNote(sessions)}
+              </span>
+            )
           }
         />
         <Kpi
           label="Needs you"
           value={questions}
-          sub={urgent ? <span className="text-red">{urgent} urgent</span> : 'open inbox items'}
+          sub={
+            !inboxKnown ? (
+              <UnloadedSub error={d.inbox.error} />
+            ) : urgent ? (
+              <span className="text-red">{urgent} urgent</span>
+            ) : (
+              'open inbox items'
+            )
+          }
         />
         <Kpi label="Tasks done today" value={d.doneToday.data ?? '–'} sub="since midnight" />
         <Kpi
@@ -275,8 +348,13 @@ export function DashboardPage() {
           sub={t ? `${usd(t.cost_usd)}${t.unpriced ? ` · ${t.unpriced} unpriced` : ''}` : ' '}
         />
       </div>
-      {/* One line per open health cause (VM-1760); nothing while all is well. */}
-      <HealthStrip items={openItems} projectName={(id) => projects.get(id)?.name} />
+      {/* One line per open health cause (VM-1760); nothing while all is well. A failed inbox read says the status is
+          unknown instead of looking like "all is well" (VM-2086). */}
+      {inboxKnown ? (
+        <HealthStrip items={openItems} projectName={(id) => projects.get(id)?.name} />
+      ) : d.inbox.error ? (
+        <HealthUnknown error={d.inbox.error} />
+      ) : null}
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="flex min-w-0 flex-col gap-4">
           {/* Until the install's first run succeeded (VM-1657). */}
@@ -318,6 +396,42 @@ export function DashboardPage() {
 }
 
 type ProjectMap = ReturnType<typeof useProjectMap>;
+
+/** The phone line's mark beside a '–' whose read failed (VM-2086); nothing while it still loads. */
+function Unloaded({ error }: { error: unknown }) {
+  if (!error) return null;
+  return (
+    <span className="text-red" title={errorMessage(error)}>
+      {' · not loaded'}
+    </span>
+  );
+}
+
+/** A KPI tile's sub line while its read loads or after it failed (VM-2086): '–' above it, never a made-up 0. */
+function UnloadedSub({ error }: { error: unknown }) {
+  if (!error) return <>loading…</>;
+  return (
+    <span className="text-red" title={errorMessage(error)}>
+      {`not loaded: ${errorMessage(error)}`}
+    </span>
+  );
+}
+
+/** In place of the health strip when the inbox did not load (VM-2086): the status is unknown, not "all well". */
+function HealthUnknown({ error }: { error: unknown }) {
+  return (
+    <section
+      aria-label="Open causes"
+      className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 rounded-lg border border-bd bg-s1 px-4 py-2 text-[13px]"
+    >
+      <h2 className="flex shrink-0 items-center gap-1.5 self-center font-[650] whitespace-nowrap">
+        <HeartPulse size={14} aria-hidden="true" className="text-tx3" />
+        Status unknown
+      </h2>
+      <span className="min-w-0 break-words text-red">{`· the inbox did not load: ${errorMessage(error)}`}</span>
+    </section>
+  );
+}
 
 function Loading({ loading, error, children }: { loading: boolean; error: unknown; children: ReactNode }) {
   if (error) return <Note tone="red">{errorMessage(error)}</Note>;
@@ -712,22 +826,23 @@ function AccountsCard({
           <ul className="flex flex-col gap-2.5 px-4 py-3">
             {[...accounts]
               .sort((a, b) => a.priority - b.priority)
-              .map((a) => ({ a, state: shownState(a, now) }))
-              .map(({ a, state }) => (
+              .map((a) => ({ a, state: shownState(a, now), five: providerWindow(a, 'five', now) }))
+              .map(({ a, state, five }) => (
                 <li key={a.id} className="min-w-0">
                   <div className="mb-1 flex min-w-0 items-center gap-2 text-[13px]">
                     <AccountLabel name={a.name} color={a.color} />
                     <span className="shrink-0 font-mono text-[11px] text-tx3">{a.provider}</span>
                     {state !== 'ok' && <StatusPill status={state} />}
                     <span className="ml-auto shrink-0 font-mono text-[12px] text-tx2">
-                      {providerWindow(a, 'five') ? `${providerWindow(a, 'five')!.pct}%` : 'unknown'}
+                      {/* Past its reported reset the share is unknown until the next report (VM-1984). */}
+                      {five && !five.stale ? `${five.pct}%` : 'unknown'}
                     </span>
                   </div>
                   {/* Task 528: the provider-reported, account-wide share; VibeMachine's tokens and cost as the value. */}
                   <ResourceMeter
                     label="5 h"
                     color={accountColor(a.color)}
-                    pct={providerWindow(a, 'five')?.pct ?? 0}
+                    pct={five?.pct ?? 0}
                     value={
                       // VM-383: VibeMachine's tokens in the value, so the label column keeps a one-line "5 h".
                       `${tokens(used(a))} tok · ${

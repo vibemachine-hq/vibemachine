@@ -8,7 +8,8 @@ import type { ChatRequestFollowUpSpec, Repo, WorkflowRunInfo } from '@vibem/shar
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/bus.js';
 import type { ProjectGit } from './providers.js';
-import { workflowFileOf } from './github.js';
+import { ciRunTrust, protectedRefs } from './ci-trust.js';
+import { workflowFileOf, workflowOrigin } from './github.js';
 import { remoteName } from './provider-sync.js';
 
 export const WORKFLOW_RUN_EVENT = 'git.workflow_run';
@@ -30,6 +31,8 @@ export interface CiWorkflowRunsDeps {
 
 /** The stored data of a `git.workflow_run` event. */
 export interface WorkflowRunEventData {
+  /** Absent on legacy events, which did not check the run's source. */
+  trusted?: true;
   repo_id: string;
   repo: string;
   workflow: string;
@@ -82,6 +85,12 @@ export function workflowRunOf(payload: Record<string, unknown>): Omit<WorkflowRu
   const file = workflowFileOf(str(run.path));
   return {
     id,
+    event: str(run.event),
+    ...workflowOrigin(
+      (run.head_repository as { full_name?: unknown } | null)?.full_name,
+      (payload.repository as { full_name?: unknown } | null)?.full_name ??
+        (run.repository as { full_name?: unknown } | null)?.full_name,
+    ),
     name: str(run.name) || str(run.display_title) || 'workflow',
     ...(file ? { file } : {}),
     branch: str(run.head_branch),
@@ -112,13 +121,16 @@ export class CiWorkflowRuns {
    * recorded without its workflow file (by a master before VM-1710) is recorded again once the host reports the file
    * (VM-1791): events are not edited, and `ci:<file>` follow-ups match only a stored file.
    */
-  record(repo: Pick<Repo, 'id' | 'name' | 'project_id'>, run: WorkflowRunInfo, source: 'webhook' | 'poll'): boolean {
+  record(repo: Repo, run: WorkflowRunInfo, source: 'webhook' | 'poll'): boolean {
+    // Both pipelines and chat follow-ups consume this event, including on replay (VM-2016).
+    if (!ciRunTrust(run, protectedRefs(repo)).trusted) return false;
     const stored = this.deps.repos.events
       .list({ type: WORKFLOW_RUN_EVENT, project_id: repo.project_id, limit: 500 })
       .map((e) => e.data as Partial<WorkflowRunEventData> | null)
       .filter((d) => d?.host_run_id === run.id && d.repo_id === repo.id);
     if (stored.length && (!run.file || stored.some((d) => d?.workflow_file))) return false;
     const data: WorkflowRunEventData = {
+      trusted: true,
       repo_id: repo.id,
       repo: repo.name,
       workflow: run.name,
@@ -145,7 +157,7 @@ export class CiWorkflowRuns {
   /** A `workflow_run` webhook delivery (completed): recorded with the failed jobs asked of the host. */
   async fromWebhook(repo: Repo, payload: Record<string, unknown>): Promise<boolean> {
     const run = workflowRunOf(payload);
-    if (!run) return false;
+    if (!run || !ciRunTrust(run, protectedRefs(repo)).trusted) return false;
     let failed: string[] = [];
     if (run.conclusion === 'failure') {
       const git = this.deps.gitFor.forProject(repo.project_id) as {

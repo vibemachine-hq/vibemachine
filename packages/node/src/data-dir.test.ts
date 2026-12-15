@@ -374,6 +374,63 @@ describe('AccountLocks: sessions of one node share a login (task 486)', () => {
   });
 });
 
+// VM-2034 (bug hunt 2026-12-15, finding L6): a lock was judged live by its pid alone. In a node container the agent
+// gets the same pid after every restart (tini → entrypoint → `exec node`), so a crashed predecessor's lock looked like
+// this process's own live one: a leaked device-login lock refused every session of the account, leaked session leases
+// refused every device login, until someone deleted the files. Each instance with an injected pid is its own process.
+describe('AccountLocks: a restarted node process with the same pid (VM-2034)', () => {
+  const PID = 7;
+  const alive = (pid: number) => pid === PID;
+  const ACC = '01ACCOUNT0000000000000000';
+  const RUN = '01RUN000000000000000000000';
+
+  it('a device-login lock left by a crashed agent does not block sessions after a restart', async () => {
+    const before = new AccountLocks(data.path('locks'), { pid: PID, isAlive: alive, pollMs: 5 });
+    await before.acquire(ACC, 'login-01DEVICE', { mode: 'exclusive' });
+    const after = new AccountLocks(data.path('locks'), { pid: PID, isAlive: alive, pollMs: 5 });
+    const lease = await after.acquire(ACC, RUN, { mode: 'session', timeoutMs: 50 });
+    expect(await lease.held()).toBe(true);
+    expect((await after.holder(ACC))?.holder).toBe(RUN);
+  });
+
+  it('session leases left by a crashed agent do not block a device login after a restart', async () => {
+    const before = new AccountLocks(data.path('locks'), { pid: PID, isAlive: alive, pollMs: 5 });
+    await before.acquire(ACC, '01RUNA00000000000000000000', { mode: 'session' });
+    const after = new AccountLocks(data.path('locks'), { pid: PID, isAlive: alive, pollMs: 5 });
+    const login = await after.acquire(ACC, 'login-01DEVICE', { mode: 'exclusive', timeoutMs: 50 });
+    expect(await login.held()).toBe(true);
+  });
+
+  it("a run kept for re-adoption keeps its lease until the new process takes it; the same process's locks stay live", async () => {
+    const before = new AccountLocks(data.path('locks'), { pid: PID, isAlive: alive, pollMs: 5 });
+    await before.acquire(ACC, RUN, { mode: 'session' });
+    const after = new AccountLocks(data.path('locks'), {
+      pid: PID,
+      isAlive: alive,
+      pollMs: 5,
+      incarnation: 'next',
+      adoptable: (holder) => holder === RUN,
+    });
+    await expect(after.acquire(ACC, 'login-01DEVICE', { timeoutMs: 30 })).rejects.toBeInstanceOf(AccountBusyError);
+    // Re-adoption takes the lease again as this process's own.
+    const readopted = await after.acquire(ACC, RUN, { mode: 'session', timeoutMs: 30 });
+    expect(await after.holds(ACC, RUN)).toBe(true);
+    // Another instance of the same process (same pid and incarnation) sees it as live.
+    const sibling = new AccountLocks(data.path('locks'), { pid: PID, isAlive: alive, incarnation: 'next' });
+    expect((await sibling.holder(ACC))?.holder).toBe(RUN);
+    await readopted.release();
+    expect(await sibling.holder(ACC)).toBeUndefined();
+  });
+
+  it('two default instances of one process share their locks (no injected pid)', async () => {
+    const a = new AccountLocks(data.path('locks'));
+    const b = new AccountLocks(data.path('locks'));
+    expect(await a.tryAcquire('ACC9', 'login-x')).toBe(true);
+    expect(await b.tryAcquire('ACC9', 'login-y')).toBe(false);
+    expect(await b.holds('ACC9', 'login-x')).toBe(true);
+  });
+});
+
 describe('vibem CLI bundle for sessions (task 302)', () => {
   /** A minimal bundle like packages/cli/build.mjs writes: a bin importing ./main.mjs. */
   const bundle = async (dir: string, out: string) => {

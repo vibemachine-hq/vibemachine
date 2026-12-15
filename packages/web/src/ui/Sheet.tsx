@@ -5,6 +5,7 @@
  */
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { isTopModal, useModal } from './useModal.js';
 
 /** One 48 px row of a sheet (DESIGN §2 touch size): icon, label, a count or hint at the end. */
 export const SHEET_ROW =
@@ -34,23 +35,19 @@ export function Sheet({
   children: ReactNode;
 }) {
   const id = useId();
-  const panel = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  // Focus moves into the sheet, Tab stays inside, the page behind is inert, focus comes back on close (VM-2052).
+  useModal(root);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close.current();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && isTopModal(root.current) && close.current();
     window.addEventListener('keydown', onKey);
-    // Focus moves into the sheet and comes back to the opener when it closes.
-    const opener = document.activeElement as HTMLElement | null;
-    panel.current?.focus({ preventScroll: true });
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      if (opener?.isConnected) opener.focus({ preventScroll: true });
-    };
+    return () => window.removeEventListener('keydown', onKey);
   }, []);
   if (typeof document === 'undefined') return null;
   return createPortal(
-    <div className="fixed inset-0 z-50" data-testid="sheet">
+    <div ref={root} className="fixed inset-0 z-50" data-testid="sheet">
       <button
         type="button"
         aria-label="Close"
@@ -60,7 +57,6 @@ export function Sheet({
         onClick={onClose}
       />
       <div
-        ref={panel}
         role="dialog"
         aria-modal="true"
         aria-label={label}

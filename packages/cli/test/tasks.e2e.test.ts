@@ -1,6 +1,7 @@
 // CLI e2e (task 195): task, next, handoff/assume, milestone, request and history commands against a real test master.
 import type { HistoryUndoResult, Project, Task, TaskBulkResult } from '@vibem/shared';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import * as reviewSync from '../src/review-sync.js';
 import { main } from '../src/index.js';
 import { fakeIO } from './io.js';
 import { startTestMaster, type TestMaster } from './master.js';
@@ -451,6 +452,36 @@ describe('vibem task revert and scoped run edits (VM-886)', () => {
   });
 });
 
+describe('dev review sync (VM-2002)', () => {
+  it.each(['research', 'design', 'feature'])('checks the clone plan only for ordinary dev work (%s)', async (type) => {
+    const p = await project(`Review ${type}`);
+    const task = m.db.repos.tasks.create({ project_id: p.id, title: 'Review task', type } as never);
+    const run = m.db.repos.runs.create({
+      project_id: p.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    });
+    const env = {
+      VIBEM_TOKEN: m.tokens.create({ scope: `run:${run.id}` }).secret,
+      VIBEM_RUN_ID: run.id,
+      VIBEM_GIT_PUSH_BRANCH: 'vibem/run-A',
+    };
+    const started = await vibem(['task', 'start', task.key], { env });
+    expect(started.code, started.err.join('\n')).toBe(0);
+    const plan = vi.spyOn(reviewSync, 'readPlan').mockResolvedValue(null);
+    try {
+      const result = await vibem(['task', 'review', task.key], { env });
+      expect(result.code, result.err.join('\n')).toBe(0);
+      expect(plan).toHaveBeenCalledTimes(type === 'feature' ? 1 : 0);
+    } finally {
+      plan.mockRestore();
+    }
+  });
+});
+
 describe('design review (VM-218)', () => {
   it('a design run sends its design to review; changes reopen it with the feedback, approve unblocks the page', async () => {
     const p = await project('Design Review Proj');
@@ -585,6 +616,19 @@ describe('vibem request', () => {
 });
 
 describe('vibem history', () => {
+  it('history revert confirms a dangerous grant only with --yes (VM-2025)', async () => {
+    const p = await project('Config History');
+    const config_overrides = { permissions: { dev: { nodes: { host_exec: 'allow' } } } };
+    const v = m.db.repos.projects.update(p.id, { config_overrides })!.version;
+    m.db.repos.projects.update(p.id, { config_overrides: {} });
+    const args = ['history', 'revert', 'project', p.slug, String(v)];
+    expect((await vibem(args)).code).toBe(1);
+    expect(m.db.repos.projects.get(p.id)?.config_overrides).toEqual({});
+    const result = await vibem([...args, '--yes']);
+    expect(result.code, result.err.join('\n')).toBe(0);
+    expect(m.db.repos.projects.get(p.id)?.config_overrides).toEqual(config_overrides);
+  });
+
   it('lists versions, diffs, reverts (with If-Match) and undoes an actor', async () => {
     const p = await project('Hist Proj');
     const env = { VIBEM_PROJECT: 'hist-proj' };

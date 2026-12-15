@@ -184,4 +184,44 @@ describe('StallMonitor (task 49)', () => {
     expect(monitor.cooldownUntil(project)).toBe(now + 60 * 60_000);
     expect(stallItems()[0]!.context).toContain('remote transport file');
   });
+
+  it('a newer stall resolves the open card of the earlier one; Resume on the open card ends the pause (VM-2051)', () => {
+    endRun();
+    endRun();
+    endRun();
+    const first = stallItems()[0] as InboxItem;
+    // Owner-started runs during the cooldown make no progress again: a second stall.
+    now += 5 * 60_000;
+    endRun();
+    endRun();
+    endRun();
+    now += 5 * 60_000;
+    endRun();
+    endRun();
+    endRun();
+    const open = stallItems().filter((i) => i.status === 'open');
+    expect(open).toHaveLength(1);
+    expect(open[0]!.id).not.toBe(first.id);
+    const old = mdb.repos.inbox.get(first.id)!;
+    expect(old.status).toBe('resolved');
+    expect(old.context).toContain('replaced by a newer stall pause');
+    expect(mdb.repos.events.list({ type: 'inbox.resolved' }).length).toBeGreaterThanOrEqual(2);
+    expect(monitor.cooldownUntil(project)).toBe(now + 60 * 60_000);
+    inbox.answer(open[0]!, { option: 'resume' }, { kind: 'owner', actor: 'owner' });
+    expect(monitor.cooldownUntil(project)).toBeNull();
+  });
+
+  it('an earlier card answered "wait" is kept as it is', () => {
+    endRun();
+    endRun();
+    endRun();
+    const first = stallItems()[0] as InboxItem;
+    inbox.answer(first, { option: 'wait' }, { kind: 'owner', actor: 'owner' });
+    const answered = mdb.repos.inbox.get(first.id)!;
+    now += 5 * 60_000;
+    endRun();
+    endRun();
+    endRun();
+    expect(mdb.repos.inbox.get(first.id)).toMatchObject({ status: answered.status, context: answered.context });
+  });
 });

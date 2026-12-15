@@ -431,6 +431,40 @@ describe('tables and charts: the service (VM-1003)', () => {
     ]);
     expect(data).toMatchObject({ x: 'window', series: ['used_pct'], type: 'bar' });
   });
+
+  it('account limits: a window past its reported reset is unknown, not its old share (VM-1984)', () => {
+    const codex = mdb.repos.accounts.create({ provider: 'codex', name: 'codex-a', kind: 'subscription' });
+    mdb.repos.accounts.update(codex.id, {
+      provider_limits: {
+        updated_at: new Date(NOW - 20 * 3_600_000).toISOString(),
+        windows: [
+          {
+            name: 'primary',
+            utilization: 0.2,
+            resets_at: new Date(NOW - 60_000).toISOString(),
+            status: null,
+            window_minutes: 300,
+          },
+        ],
+      },
+    });
+    const global = session('controller', internal.id);
+    const req = svc.create(
+      global.id,
+      { kind: 'table', spec: { title: 'Limits', dataset: { name: 'account_limits' } } },
+      undefined,
+      'x',
+    );
+    const rows = svc.tableData(req.id, { kind: 'run', run: global.id, project: internal.id }).rows;
+    expect(rows.find((r) => r.account === 'codex-a')).toEqual({
+      account: 'codex-a',
+      provider: 'codex',
+      window: 'primary',
+      used_pct: null,
+      resets_at: null,
+      status: 'reset since report',
+    });
+  });
 });
 
 describe('tables and charts: routes (VM-1003)', () => {

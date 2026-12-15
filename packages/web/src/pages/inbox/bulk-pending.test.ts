@@ -2,7 +2,17 @@
 // card can leave the batch, page hide sends a keepalive request, unmount a plain one, a failed send offers Retry.
 import type { InboxBulkResult, InboxItem } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BULK_UNDO_MS, BulkHolder, bulkItemLabel, type BulkRequest, type HeldBulk } from './bulk-pending.js';
+import { INBOX_BULK_MAX } from '@vibem/shared';
+import {
+  BULK_UNDO_MS,
+  BulkHolder,
+  bulkChunks,
+  bulkItemLabel,
+  BulkPartialError,
+  sendInChunks,
+  type BulkRequest,
+  type HeldBulk,
+} from './bulk-pending.js';
 
 const result = (b: BulkRequest): InboxBulkResult => ({
   action: b.action,
@@ -152,5 +162,67 @@ describe('bulkItemLabel (VM-1055)', () => {
       verb: 'Acknowledged',
       label: '',
     });
+  });
+});
+
+describe('bulk actions above INBOX_BULK_MAX items (VM-2068)', () => {
+  const ids = (n: number) => Array.from({ length: n }, (_, i) => `I${String(i).padStart(3, '0')}`);
+
+  it('splits the ids into calls of at most INBOX_BULK_MAX and merges the results', async () => {
+    expect(bulkChunks(ids(450)).map((c) => c.length)).toEqual([INBOX_BULK_MAX, INBOX_BULK_MAX, 50]);
+    expect(bulkChunks([])).toEqual([]);
+    const calls: BulkRequest[] = [];
+    const r = await sendInChunks({ action: 'resolve', ids: ids(224), reason: 'duplicates of VM-1' }, async (b) => {
+      calls.push(b);
+      return { ...result(b), skipped: 1, applied: b.ids.length - 1, run_ids: ['R1'] };
+    });
+    expect(calls.map((c) => [c.ids.length, c.reason])).toEqual([
+      [200, 'duplicates of VM-1'],
+      [24, 'duplicates of VM-1'],
+    ]);
+    expect(r).toMatchObject({ action: 'resolve', applied: 222, skipped: 2, failed: 0, run_ids: ['R1'] });
+    expect(r.results).toHaveLength(224);
+  });
+
+  it('a failure after a piece went through names what was sent; the first piece failing throws as is', async () => {
+    let n = 0;
+    const second = sendInChunks({ action: 'acknowledge', ids: ids(250) }, async (b) => {
+      if (n++ === 1) throw new Error('master unreachable');
+      return result(b);
+    });
+    await expect(second).rejects.toBeInstanceOf(BulkPartialError);
+    await expect(second).rejects.toMatchObject({ done: ids(200) });
+    const first = sendInChunks({ action: 'acknowledge', ids: ids(250) }, async () => {
+      throw new Error('master unreachable');
+    });
+    await expect(first).rejects.not.toBeInstanceOf(BulkPartialError);
+  });
+
+  it('a held batch failing half-way keeps only the unsent items for Retry', async () => {
+    const all = ids(224);
+    const calls: string[][] = [];
+    let failSecond = true;
+    const h = new BulkHolder({
+      send: (b) =>
+        sendInChunks(b, async (piece) => {
+          calls.push([...piece.ids]);
+          if (calls.length === 2 && failSecond) throw new Error('master unreachable');
+          return result(piece);
+        }),
+      onChange: (b) => states.push(b?.state ?? null),
+      onResult: (r) => results.push(r),
+    });
+    const labels = Object.fromEntries(all.map((id) => [id, { verb: 'Resolved', label: '' }]));
+    h.hold({ action: 'resolve', ids: all, reason: 'not needed any more', labels });
+    await vi.advanceTimersByTimeAsync(BULK_UNDO_MS);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.held).toMatchObject({ state: 'failed', ids: all.slice(200) });
+    expect(Object.keys(h.held!.labels)).toEqual(all.slice(200));
+    failSecond = false;
+    h.retry();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls.map((c) => c.length)).toEqual([200, 24, 24]);
+    expect(h.held).toBeNull();
+    expect(results.at(-1)).toMatchObject({ applied: 24 });
   });
 });

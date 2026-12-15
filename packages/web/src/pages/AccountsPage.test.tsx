@@ -461,6 +461,10 @@ describe('provider-reported windows (task 528)', () => {
     expect(html).toContain('35%');
     expect(html).toContain('from provider · 3 min ago');
     expect(html).toContain('reset since report');
+    // VM-1984: past its reset the weekly window is unknown until the next report — no old 24 %, no 0 % bar.
+    expect(html).not.toContain('24%');
+    expect(html).toContain('weekly window: unknown (reset since the report)');
+    expect(html).not.toMatch(/aria-label="[^"]*weekly window[^"]*"[^>]*aria-valuenow/);
   });
 });
 

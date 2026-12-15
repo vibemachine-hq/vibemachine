@@ -147,3 +147,40 @@ it('a rebuild of a referenced table keeps its children; orphans the database alr
     sqlite.close();
   }
 });
+
+it('0148 keeps pipeline runs and their logs, and later a deleted pipeline leaves them (VM-2100)', () => {
+  const migrations = join(dir, 'drizzle');
+  cpSync(MIGRATIONS_DIR, migrations, { recursive: true });
+  const full = JSON.parse(readFileSync(join(migrations, 'meta', '_journal.json'), 'utf8')) as {
+    entries: { tag: string }[];
+  };
+  const { sqlite } = openDatabase({ path: join(dir, 'master.db'), migrate: false });
+  try {
+    journalUpTo(migrations, '0147_git_grants', full);
+    runMigrations(sqlite, migrations);
+    sqlite
+      .prepare(
+        "INSERT INTO pipelines (id, name, triggers, rules, vars, secrets, steps, rollback_steps, created_by, created_at, updated_at) VALUES ('p1', 'deploy', '[]', '{}', '{}', '[]', '[]', '[]', 'owner', 't', 't')",
+      )
+      .run();
+    sqlite
+      .prepare(
+        "INSERT INTO pipeline_runs (id, pipeline_id, pipeline_name, pipeline_version, trigger, vars, status, steps, created_by, created_at) VALUES ('r1', 'p1', 'deploy', 1, '{}', '{}', 'succeeded', '[]', 'owner', 't')",
+      )
+      .run();
+    sqlite.prepare("INSERT INTO pipeline_run_logs (run_id, step, text) VALUES ('r1', 's', 'ok')").run();
+
+    journalUpTo(migrations, '0148_pipeline_runs_outlive', full);
+    expect(runMigrations(sqlite, migrations).applied).toEqual(['0148_pipeline_runs_outlive']);
+    expect(sqlite.prepare("SELECT pipeline_id FROM pipeline_runs WHERE id = 'r1'").get()).toEqual({
+      pipeline_id: 'p1',
+    });
+    expect(sqlite.prepare('SELECT text FROM pipeline_run_logs').all()).toEqual([{ text: 'ok' }]);
+
+    sqlite.prepare("DELETE FROM pipelines WHERE id = 'p1'").run();
+    expect(sqlite.prepare('SELECT count(*) AS n FROM pipeline_runs').get()).toEqual({ n: 1 });
+    expect(sqlite.prepare('SELECT count(*) AS n FROM pipeline_run_logs').get()).toEqual({ n: 1 });
+  } finally {
+    sqlite.close();
+  }
+});

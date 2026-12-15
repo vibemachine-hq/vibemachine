@@ -17,6 +17,7 @@ import {
 } from '@vibem/shared';
 import { X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { isTopModal, useModal } from '../../ui/useModal.js';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { RunProfileFields, useProfileAccounts } from '../../ui/RunProfile.js';
 import { taskHref } from '../../ui/TaskRef.js';
@@ -156,9 +157,12 @@ export function TaskFormDialog({
   const simple = useSimple();
   const [more, setMore] = useState(false);
   const full = !simple || more || (!!invalid && invalid.field !== 'title');
+  const root = useRef<HTMLDivElement>(null);
   useEffect(() => title.current?.focus(), []);
+  // Tab stays inside, the board behind is inert, focus returns to '+ Task' (or the card) on close (VM-2052).
+  useModal(root);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && isTopModal(root.current) && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
@@ -213,6 +217,7 @@ export function TaskFormDialog({
 
   return (
     <div
+      ref={root}
       className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 pt-[6vh] max-md:p-0"
       style={{ background: 'var(--scrim)' }}
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}

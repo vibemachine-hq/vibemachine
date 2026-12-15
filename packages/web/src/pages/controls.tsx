@@ -3,7 +3,8 @@
  * buttons, a confirm `Dialog` and a list editor for `key=value` strings (labels, taints, work windows).
  */
 import { X } from 'lucide-react';
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { isTopModal, useModal } from '../ui/useModal.js';
 
 /** Mono 11 px on s3 — labels; taints in orange text. Optional remove button. */
 export function Tag({
@@ -235,25 +236,38 @@ export function Dialog({
   anchor?: 'center' | 'top';
 }) {
   const id = useId();
+  const root = useRef<HTMLDivElement>(null);
+  // Focus in, Tab kept inside, the page behind inert, focus back to the opener on close (VM-2052).
+  useModal(root);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    // Only the modal on top closes (a confirmation over a dialog, VM-2052).
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && isTopModal(root.current) && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   return (
     <div
+      ref={root}
       className={`fixed inset-0 z-50 flex justify-center p-4 ${anchor === 'top' ? 'items-start md:pt-[8vh]' : 'items-center'}`}
       style={{ background: 'var(--scrim)' }}
     >
-      <button type="button" aria-label="Close" className="absolute inset-0 cursor-default" onClick={onClose} />
+      {/* The scrim: a mouse target only (the header's Close is the keyboard's), out of the Tab order (VM-2052). */}
+      <button
+        type="button"
+        aria-hidden="true"
+        tabIndex={-1}
+        className="absolute inset-0 cursor-default"
+        onClick={onClose}
+      />
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby={id}
+        tabIndex={-1}
         // Its own text colour: a dialog opened from a muted banner must not inherit it (task 499).
         // Never taller than the screen: the body scrolls between the fixed header and actions (VM-201: a long Add
         // node dialog pushed its buttons off a phone screen).
-        className={`relative flex max-h-full w-full flex-col ${wide ? 'max-w-[860px]' : 'max-w-[420px]'} rounded-lg border border-bd bg-s1 text-tx shadow-lg`}
+        className={`relative flex max-h-full w-full flex-col ${wide ? 'max-w-[860px]' : 'max-w-[420px]'} rounded-lg border border-bd bg-s1 text-tx shadow-lg outline-none`}
       >
         <header className="flex shrink-0 items-center justify-between border-b border-bd px-4 py-2.5">
           <h2 id={id} className="text-[14px] font-[650] text-tx">

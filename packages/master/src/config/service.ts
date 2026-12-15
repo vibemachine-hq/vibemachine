@@ -3,6 +3,7 @@
  * validated on write (unknown keys and bad values → 400 with paths), effective config with provenance, `If-Match`,
  * entity history (by the repositories) and `config.changed` audit events with the changed paths.
  */
+import { migrateDangerSwitches } from './danger-migration.js';
 import {
   applyMergePatch,
   pruneEmptyObjects,
@@ -69,7 +70,9 @@ function setAtPath(doc: JsonObject, path: string, value: string): JsonObject {
 }
 
 export interface ConfigServiceOptions {
-  db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'config' | 'projects'> };
+  db: Pick<MasterDatabase, 'transaction'> & {
+    repos: Pick<Repositories, 'config' | 'projects'> & Partial<Pick<Repositories, 'history'>>;
+  };
   events?: EventBus;
   /** Clock for danger-switch auto-revert (ms). */
   now?: () => number;
@@ -114,6 +117,11 @@ export interface ConfigPatchOptions {
   reason?: string;
   /** The owner confirmed dangerous permission grants (task VM-900, `?confirm_danger=1`). */
   confirmDanger?: boolean;
+  /** A history snapshot replaces the layer, including explicit nulls. Restore project metadata in the same version. */
+  restore?: {
+    summary: string;
+    projectFields?: Partial<Pick<Project, 'name' | 'description' | 'priority' | 'status' | 'definition_of_done'>>;
+  };
 }
 
 /** The warning of a patch that grants dangerous permissions (VM-900). */
@@ -253,6 +261,8 @@ interface DangerChange {
 
 /** Who writes a config patch; internal callers (setup, deploy) act as the owner. */
 export interface ConfigWriter {
+  /** A history write must also respect an explicit decision on the PATCH route's capability. */
+  layer?: boolean | PermissionEntry;
   owner: boolean;
   /**
    * The global controller writing the global layer (task VM-346, owner 2026-12-02): it passes the security keys
@@ -360,6 +370,8 @@ function checkOwnerOnly(
   layers: () => [Layers, Layers],
 ): DangerSwitch | null {
   if (writer.owner) return null;
+  if (paths.length && decided(writer.layer) === false)
+    throw new HttpError(403, 'forbidden', 'config writes are denied for this role');
   const [before, after] = layers();
   const strict = paths.filter((p) => underAny(p, STRICT_OWNER_PATHS));
   const workflow = paths.filter((p) => underAny(p, WORKFLOW_PATHS));
@@ -469,24 +481,6 @@ function checkDangerPatch(before: JsonObject, next: JsonObject, what = 'a config
       { paths: raised },
     );
   }
-}
-
-/**
- * The rules of a config write applied to a whole new layer that does not go through a patch — a history revert (task
- * VM-603): owner-only keys stay the owner's (and the switches' rules for controllers apply as for a patch), and a danger
- * switch is never turned on (nor its auto-revert or host set) this way, not even by the owner: that needs the password
- * (`POST /config/danger`).
- */
-export function checkConfigLayerWrite(
-  before: JsonObject,
-  next: JsonObject,
-  writer: ConfigWriter,
-  layers: () => [Layers, Layers],
-  /** Kept for callers; danger mode opens keys through its preset's permissions now (VM-1929). */
-  _nowMs?: number,
-): void {
-  checkOwnerOnly(changedConfigPaths(before, next), writer, layers);
-  checkDangerPatch(before, next, 'a revert');
 }
 
 export class ConfigService {
@@ -616,6 +610,30 @@ export class ConfigService {
     });
   }
 
+  /** History stores complete layers. Keep missing keys absent and explicit nulls intact while applying the
+   * same validation, permission checks, audit and notifications as PATCH (VM-2025). */
+  restoreLayer(
+    snapshot: JsonObject,
+    actor: string,
+    writer: ConfigWriter,
+    confirmDanger: boolean,
+    why: string,
+    project?: Project,
+    projectFields?: NonNullable<ConfigPatchOptions['restore']>['projectFields'],
+  ): void {
+    const layer = project ? 'project' : 'global';
+    const doc = migrateDangerSwitches(snapshot, layer, this.now()).doc as JsonObject;
+    const opts: ConfigPatchOptions = {
+      confirmDanger: writer.owner && confirmDanger,
+      restore: {
+        summary: project ? `config of ${project.name} ${why}` : `global config ${why}`,
+        ...(projectFields ? { projectFields } : {}),
+      },
+    };
+    if (project) this.patchProject(project, doc, actor, undefined, {}, writer, undefined, opts);
+    else this.patchGlobal(doc, actor, undefined, {}, writer, undefined, opts);
+  }
+
   /** Applies a merge patch to the global layer; `ifMatch` against the config row version (0 = not yet stored). */
   patchGlobal(
     patch: JsonObject,
@@ -635,7 +653,12 @@ export class ConfigService {
       patch = migrated.patch;
       patch = this.resolveSecrets(patch, before, 'global', actor, writer);
       if (this.opts.rolePatch) patch = this.opts.rolePatch(patch, effectiveOf({ global: before as ConfigOverrides }));
-      const merged = withPresets(before, applyMergePatch(before, patch) as JsonObject, 'global', this.now());
+      const merged = withPresets(
+        before,
+        opts.restore ? patch : (applyMergePatch(before, patch) as JsonObject),
+        'global',
+        this.now(),
+      );
       const next = this.validated('global', pruneEmptyObjects(merged), (doc) => ({
         global: doc,
       }));
@@ -644,7 +667,7 @@ export class ConfigService {
         { global: before as ConfigOverrides },
         { global: next as ConfigOverrides },
       ]);
-      if (!danger) checkDangerPatch(before, next);
+      if (!danger) checkDangerPatch(before, next, opts.restore ? 'a revert' : undefined);
       const permissionAudit = this.permissionsCheck(
         paths,
         [{ global: before as ConfigOverrides }, { global: next as ConfigOverrides }],
@@ -658,21 +681,24 @@ export class ConfigService {
         ...this.limitsCheck(paths, { global: next as ConfigOverrides }, opts),
         ...retiredModelNotices(next),
       ];
-      if (paths.length > 0) {
+      if (paths.length > 0 || opts.restore) {
         this.repos.config.put(next, opts.reason);
-        this.opts.events?.publish({
+        const event = this.opts.events?.publish({
           type: 'config.changed',
           actor,
           summary:
+            opts.restore?.summary ??
             danger?.summary ??
             `global config changed: ${paths.slice(0, 10).join(', ')}${paths.length > 10 ? ', …' : ''}${underSwitch(under)}`,
           data: {
             layer: 'global',
             paths,
+            ...(opts.restore ? { reverted: true } : {}),
             ...(danger ? { danger: danger.data } : {}),
             ...(under ? { under_switch: under } : {}),
           },
         });
+        if (opts.restore && event) this.repos.history?.linkEvent('config', 'global', event.seq);
         this.auditFullAccess(
           [{ global: before as ConfigOverrides }, { global: next as ConfigOverrides }],
           actor,
@@ -868,7 +894,12 @@ export class ConfigService {
           effectiveOf({ global: global as ConfigOverrides, project: before as ConfigOverrides }),
         );
       }
-      const merged = withPresets(before, applyMergePatch(before, patch) as JsonObject, 'project', this.now());
+      const merged = withPresets(
+        before,
+        opts.restore ? patch : (applyMergePatch(before, patch) as JsonObject),
+        'project',
+        this.now(),
+      );
       const next = this.validated('project', pruneEmptyObjects(merged), (doc) => ({
         global,
         project: doc,
@@ -878,7 +909,7 @@ export class ConfigService {
         { global: global as ConfigOverrides, project: before as ConfigOverrides },
         { global: global as ConfigOverrides, project: next as ConfigOverrides },
       ]);
-      if (!danger) checkDangerPatch(before, next);
+      if (!danger) checkDangerPatch(before, next, opts.restore ? 'a revert' : undefined);
       const permissionAudit = this.permissionsCheck(
         paths,
         [
@@ -897,18 +928,27 @@ export class ConfigService {
         ...retiredModelNotices(next),
       ];
       let updated = current;
+      if (paths.length > 0 || opts.restore) {
+        updated =
+          this.repos.projects.update(
+            project.id,
+            { ...opts.restore?.projectFields, config_overrides: next },
+            opts.reason,
+          ) ?? current;
+      }
       if (paths.length > 0) {
-        updated = this.repos.projects.update(project.id, { config_overrides: next }, opts.reason) ?? current;
         this.opts.events?.publish({
           type: 'config.changed',
           project_id: project.id,
           actor,
           summary:
+            opts.restore?.summary ??
             danger?.summary ??
             `config of ${project.name} changed: ${paths.slice(0, 10).join(', ')}${paths.length > 10 ? ', …' : ''}${underSwitch(under)}`,
           data: {
             layer: 'project',
             paths,
+            ...(opts.restore ? { reverted: true } : {}),
             ...(danger ? { danger: danger.data } : {}),
             ...(under ? { under_switch: under } : {}),
           },

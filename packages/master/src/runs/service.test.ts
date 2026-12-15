@@ -11,6 +11,7 @@ import { HttpError } from '../errors.js';
 import { PROVISION_AGENT_REQUESTS } from '../nodes/provision-agent.js';
 import { RunLogService } from './run-log.js';
 import { automaticStart, RunService, type RunDispatcher } from './service.js';
+import { checkRunProfile } from '../tasks/run-profile.js';
 
 let mdb: MasterDatabase;
 let events: EventBus;
@@ -51,6 +52,25 @@ describe('RunService.start', () => {
     connected.add(pi.id);
     await expect(svc.start(project, {}, 'owner')).rejects.toThrow(/pi: no usable claude account/);
     expect(mdb.repos.runs.list()).toHaveLength(0);
+  });
+
+  it('refuses to queue a second run for a held task (VM-2021)', async () => {
+    const task = mdb.repos.tasks.create({ project_id: project.id, title: 'held', status: 'in_progress' } as never);
+    const holder = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+      task_ids: [task.id],
+    } as never);
+    await expect(svc.start(project, { task: task.key }, 'owner')).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'taken_by_run',
+      details: { run_id: holder.id },
+    });
+    expect(mdb.repos.runs.list({ project_id: project.id })).toHaveLength(1);
   });
 
   it('creates a queued run with the mode profile, task, node and the first usable account', async () => {
@@ -180,6 +200,27 @@ describe('RunService.start', () => {
     expect(a.id).not.toBe(b.id);
   });
 
+  it('an effort-only ultra profile runs on Codex, and waits with the reason while only Claude can run (VM-1965)', async () => {
+    const pi = node('pi');
+    connected.add(pi.id);
+    accounts.create({ provider: 'claude', name: 'a', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' }, 'owner');
+    const run_profile = checkRunProfile({ effort: 'ultra' }, mdb.repos.accounts);
+    const t = mdb.repos.tasks.create({ project_id: project.id, title: 'Deep', status: 'ready', run_profile } as never);
+    const refused = await svc.start(project, { task: t.key }, 'owner').catch((e: unknown) => e);
+    expect((refused as HttpError).details).toMatchObject({ reason: 'run_profile_wait', task: t.key });
+    expect((refused as HttpError).message).toMatch(
+      new RegExp(
+        `^task ${t.key} waits: task ${t.key} run profile asks for effort ultra: Claude does not accept effort ultra`,
+      ),
+    );
+    expect(mdb.repos.runs.list()).toHaveLength(0);
+    accounts.create({ provider: 'codex', name: 'c', kind: 'subscription' }, 'owner');
+    mdb.repos.accounts.update(accounts.load('c').id, { nodes: [pi.id] });
+    const run = await svc.start(project, { task: t.key }, 'owner');
+    expect(run).toMatchObject({ provider: 'codex', effort: 'ultra' });
+    expect(run.model).toMatch(/^gpt-/);
+  });
+
   it('allow_fallback lets a limited pinned account fall back to another account of its provider (VM-1911)', async () => {
     const pi = node('pi');
     connected.add(pi.id);
@@ -213,6 +254,47 @@ describe('RunService.start', () => {
     await expect(svc.start(project, { task: gone.key }, 'owner')).rejects.toThrow(
       /waits: account claude-old .*no claude account claude-old/,
     );
+  });
+
+  it('a run that fell back never takes a strictly pinned task of the same profile; one on the pin shares (VM-1960)', async () => {
+    const { TaskService } = await import('../tasks/service.js');
+    const tasks = new TaskService({ db: mdb });
+    connected.add(node('pi').id);
+    const add = (name: string) =>
+      accounts.create({ provider: 'claude', name, kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' }, 'owner');
+    const a = add('claude-a');
+    const b = add('claude-b');
+    accounts.recordProviderLimits(b.id, [
+      { name: 'five_hour', utilization: 1, resetsAt: new Date(Date.now() + 3_600_000).toISOString() },
+    ]);
+    const make = (title: string, allow_fallback: boolean) =>
+      mdb.repos.tasks.create({
+        project_id: project.id,
+        title,
+        status: 'ready',
+        run_profile: { account: 'claude-b', allow_fallback },
+      } as never);
+    const first = make('Flexible', true);
+    const strict = make('Strict', false);
+    const run = await svc.start(project, { task: first.key }, 'owner');
+    expect(run.account_id).toBe(a.id);
+    mdb.repos.tasks.update(first.id, { status: 'done' } as never);
+    const as = { kind: 'run', actor: `run:${run.id}`, runId: run.id, mode: 'dev' } as const;
+    // Selection skips it with the reason; an explicit start is refused.
+    const next = tasks.next(project.id, 'dev', { runId: run.id, explain: true });
+    expect(next.task).toBeNull();
+    expect(next.reason).toContain(`${strict.key} runs only on its pinned account (no allow_fallback)`);
+    expect(() => tasks.act(mdb.repos.tasks.get(strict.id)!, 'start', as)).toThrow(/allows no fallback/);
+    expect(mdb.repos.tasks.get(strict.id)?.status).toBe('ready');
+    // Another flexible task of the profile still rides along on the fallback run.
+    const flexible = make('Flexible too', true);
+    expect(tasks.next(project.id, 'dev', { runId: run.id }).task?.key).toBe(flexible.key);
+    mdb.repos.tasks.update(flexible.id, { status: 'done' } as never);
+    // A run that got the pinned account satisfies both kinds.
+    const onPin = mdb.repos.runs.update(run.id, { account_id: b.id } as never)!;
+    expect(onPin.account_id).toBe(b.id);
+    expect(tasks.next(project.id, 'dev', { runId: run.id }).task?.key).toBe(strict.key);
+    expect(tasks.act(mdb.repos.tasks.get(strict.id)!, 'start', as).status).toBe('in_progress');
   });
 
   it('a switched-off account does not stop its active run; force cannot place another run until it is re-enabled (VM-739)', async () => {
@@ -616,25 +698,39 @@ describe('RunService.stop and list', () => {
 
     const stops: string[] = [];
     let reachable = true;
+    let connected = false;
     svc.setDispatcher({
       start: () => Promise.resolve(),
       stop: (run, reason) => {
         stops.push(`${run.id}:${reason}`);
         return Promise.resolve(reachable);
       },
+      nodeConnected: () => connected,
     });
     const running = mk('running');
     expect(await svc.stop(running, 'owner')).toMatchObject({ status: 'running', reason: 'stopped by owner' });
     expect(stops).toEqual([`${running.id}:stopped by owner`]);
     reachable = false;
+    // The node is disconnected (VM-2014): the stop waits for it, the run keeps running.
+    const away = mk('running');
+    const pending = await svc.stop(away, 'owner');
+    expect(pending).toMatchObject({ status: 'running', reason: 'stopped by owner' });
+    expect(pending.stamps.stop_pending).toMatchObject({ reason: 'stopped by owner', actor: 'owner', kill: false });
+    // Connected, but the node has no such session: it ends at once.
+    connected = true;
     const lost = mk('running');
     expect(await svc.stop(lost, 'owner')).toMatchObject({
       status: 'stopped',
       reason: 'stopped by owner (node unreachable)',
     });
 
-    expect(svc.list({ status: 'running' }, null).map((r) => r.id)).toEqual([running.id]);
-    expect(svc.list({ node: 'pi' }, null)).toHaveLength(3);
+    expect(
+      svc
+        .list({ status: 'running' }, null)
+        .map((r) => r.id)
+        .sort(),
+    ).toEqual([running.id, away.id].sort());
+    expect(svc.list({ node: 'pi' }, null)).toHaveLength(4);
     const beta = mdb.repos.projects.create({ slug: 'beta', name: 'Beta' });
     expect(svc.list({}, beta.id)).toEqual([]);
     expect(() => svc.list({ project: 'alpha' }, beta.id)).toThrow(/confined/);

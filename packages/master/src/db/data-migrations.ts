@@ -242,7 +242,10 @@ export function removeSystemSelfUpdatePipeline(db: Pick<MasterDatabase, 'repos'>
   const p = db.repos.pipelines.getByName(null, 'self-update');
   if (!p || p.created_by !== 'system') return false;
   const usesSelf = [...p.steps, ...p.rollback_steps].some((s) => 'self' in (s.target as object));
-  return usesSelf ? db.repos.pipelines.delete(p.id) : false;
+  if (!usesSelf) return false;
+  // Runs outlive a deleted pipeline (VM-2100); this system pipeline goes with its runs.
+  db.repos.pipelineRuns.deleteByPipeline(p.id);
+  return db.repos.pipelines.delete(p.id);
 }
 
 export function dataMigrationRecords(sqlite: Database.Database): DataMigrationRecord[] {

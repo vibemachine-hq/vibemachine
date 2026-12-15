@@ -1668,6 +1668,21 @@ export function derivedHint(path: string, value: unknown): string | null {
   return `Derived: ${last} · ${warn}`;
 }
 
+/**
+ * Enter or Space on the setting's label opens where the value comes from — only when the label itself has the focus:
+ * a glossary term inside it is a button of its own, and its keys open its hint (VM-1992).
+ */
+export function labelKey(
+  e: Pick<KeyboardEvent, 'key' | 'target' | 'currentTarget' | 'preventDefault'>,
+  onSelect: () => void,
+) {
+  if (e.target !== e.currentTarget) return;
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    onSelect();
+  }
+}
+
 export function SettingField({
   row,
   layer,
@@ -1739,12 +1754,7 @@ export function SettingField({
         role="button"
         tabIndex={0}
         onClick={onSelect}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onSelect();
-          }
-        }}
+        onKeyDown={(e) => labelKey(e, onSelect)}
         aria-expanded={selected}
         aria-label={meta.label}
         className="cursor-pointer text-[13px] break-words text-tx hover:underline"

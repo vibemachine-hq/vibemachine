@@ -10,7 +10,8 @@
  * setup (never started, task VM-49) count too: they made no progress either.
  * Then the master publishes `project.stalled {until, item_id, runs}` and opens one `blocked` inbox item with a cheap
  * diagnosis (the runs' summaries, no model call). The scheduler skips the project until `until`, or until the owner
- * answers or resolves the item (any answer except `wait`).
+ * answers or resolves the item (any answer except `wait`). A project has one open stall item (VM-2051): a new stall
+ * resolves the items of earlier ones still open, so the open card is always the pause the scheduler applies.
  */
 import {
   resolveConfig,
@@ -125,6 +126,8 @@ export class StallMonitor {
       .filter(
         (r) =>
           WORK_MODES.has(r.mode) &&
+          // A pipeline agent step's run (VM-1190) does only its instruction, never the task loop (VM-2036).
+          !r.pipeline_step &&
           COUNTED.has(r.status) &&
           (r.started_at !== null || r.status === 'failed') &&
           (!since || at(r) > since),
@@ -134,6 +137,7 @@ export class StallMonitor {
     if (counted.length < limit || counted.some((r) => r.progress)) return { stalled: false };
 
     const until = new Date(this.now + config.stall.cooldown_minutes * 60_000).toISOString();
+    this.closeEarlierItems(project.id);
     const diagnosis = counted.map((r) => `- ${this.diagnose(r)}`).join('\n');
     let item: InboxItem | null;
     try {
@@ -165,6 +169,35 @@ export class StallMonitor {
       data: { until, item_id: item?.id ?? null, runs: counted.map((r) => r.id) } as unknown as JsonObject,
     });
     return { stalled: true, until };
+  }
+
+  /**
+   * Resolves the open items of the project's earlier stalls (VM-2051): only the newest stall's item ends the pause
+   * (`cooldownUntil`), so an older card left open would offer a Resume that does nothing.
+   */
+  private closeEarlierItems(projectId: string): void {
+    const { repos } = this.opts;
+    const ids = new Set(
+      repos.events
+        .list({ project_id: projectId, type: STALL_EVENT, limit: 100 })
+        .map((e) => (e.data as { item_id?: string | null }).item_id)
+        .filter((id): id is string => typeof id === 'string'),
+    );
+    for (const id of ids) {
+      const item = repos.inbox.get(id);
+      if (!item || item.status !== 'open') continue;
+      const closed = repos.inbox.update(id, {
+        status: 'resolved',
+        context: `${item.context}\n\nNo longer needed: replaced by a newer stall pause.`.slice(0, 65_536),
+      });
+      this.opts.events?.publish({
+        type: 'inbox.resolved',
+        actor: 'system',
+        project_id: projectId,
+        summary: `${item.title} (replaced by a newer stall pause)`,
+        data: (closed ?? item) as unknown as JsonObject,
+      });
+    }
   }
 
   /** One line per run: mode, outcome, tasks and the start of its summary (the agent's or the generated one). */

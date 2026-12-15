@@ -1,18 +1,21 @@
 /**
- * Server-side checks of an agent's push through the read proxy (task VM-806), in plain JS: the master image has no git
- * binary. A smart-HTTP `git-receive-pack` request is the ref update commands (pkt-lines: `<old> <new> <ref>`, the first
+ * Server-side checks of an agent's push through the read proxy (task VM-806), in plain JS (no repository on the
+ * master to run git in). A smart-HTTP `git-receive-pack` request is the ref update commands (pkt-lines: `<old> <new> <ref>`, the first
  * with the capabilities after a NUL), a flush, and a pack. The checks:
  * - only the run's own branch (`refs/heads/<session branch>`) may change: no other branch, `main` included, no tags;
  * - no deletion and no force: the new commit must reach the old one through the commits in the pack (a pack that does
  *   not show it, e.g. a rebased branch, is refused as non-fast-forward; the old value itself is checked by the
- *   upstream's receive-pack, which refuses stale ones);
+ *   upstream's receive-pack, which refuses stale ones). A fast-forward whose path runs through commits the upstream
+ *   already has (the run fast-forwarded to `merge_to` after a per-task merge, VM-1999) leaves them out of the pack: the
+ *   proxy then asks the upstream whether the old commit is an ancestor of the pack's {@link boundaryCommits} and passes
+ *   the confirmed refs in {@link PushRules.fastForward};
  * - no blob over the size limit and no well-known secret shape (the token patterns of {@link SECRET_RULES}), named by
  *   the file's path in the pushed trees.
  * Rejections answer in git's own `report-status` format (side-band when the client asked for it), so `git push` prints
  * the reason per ref.
  */
 import { createHash } from 'node:crypto';
-import { inflateSync } from 'node:zlib';
+import { gunzipSync, inflateSync } from 'node:zlib';
 
 export const ZERO_SHA = '0000000000000000000000000000000000000000';
 
@@ -230,6 +233,26 @@ export function reaches(objects: ReadonlyMap<string, PackObject>, from: string, 
   return false;
 }
 
+/**
+ * The commits the pushed history of `from` stands on outside the pack: parents of the pack's commits reachable from
+ * `from` that the pack lacks (the client left them out because the upstream has them), or `from` itself when the pack
+ * does not hold it (a push of a commit the upstream already has). Sorted, at most `max`.
+ */
+export function boundaryCommits(objects: ReadonlyMap<string, PackObject>, from: string, max = 32): string[] {
+  const out = new Set<string>();
+  const seen = new Set<string>();
+  const stack = [from];
+  while (stack.length && out.size < max) {
+    const sha = stack.pop()!;
+    if (seen.has(sha)) continue;
+    seen.add(sha);
+    const obj = objects.get(sha);
+    if (obj?.type === 'commit') stack.push(...parents(obj.data));
+    else if (!obj) out.add(sha);
+  }
+  return [...out].sort();
+}
+
 /** Blob sha → path, from the trees in the pack (subtrees the pack lacks are unchanged and skipped). */
 function blobPaths(objects: ReadonlyMap<string, PackObject>): Map<string, string> {
   const out = new Map<string, string>();
@@ -295,7 +318,16 @@ export interface PushRules {
   /** The only branch the push may update (`vibem/run-<id>`, chats `vibem/chat-<id>`). */
   branch: string;
   maxBlobBytes: number;
+  /**
+   * Refs whose update the upstream confirmed as a fast-forward (VM-1999: the old commit is an ancestor of the pack's
+   * boundary commits): the in-pack reach check is skipped for them, every other check still applies.
+   */
+  fastForward?: ReadonlySet<string>;
 }
+
+/** The refusal of a push that does not show the old commit under the new one. */
+export const NON_FAST_FORWARD =
+  'non-fast-forward: force pushes are not allowed; merge the remote branch instead of rewriting it';
 
 /** Why each command is refused (empty = the push may go upstream). */
 export function checkPush(req: ReceivePackRequest, rules: PushRules): Map<string, string> {
@@ -319,11 +351,13 @@ export function checkPush(req: ReceivePackRequest, rules: PushRules): Map<string
   for (const c of req.commands) {
     if (c.new === ZERO_SHA) {
       refused.set(c.ref, 'deleting your run branch is not allowed (the platform deletes it after the merge)');
-    } else if (c.old !== ZERO_SHA && c.old !== c.new && !reaches(pack().objects, c.new, c.old)) {
-      refused.set(
-        c.ref,
-        'non-fast-forward: force pushes are not allowed; merge the remote branch instead of rewriting it',
-      );
+    } else if (
+      c.old !== ZERO_SHA &&
+      c.old !== c.new &&
+      !rules.fastForward?.has(c.ref) &&
+      !reaches(pack().objects, c.new, c.old)
+    ) {
+      refused.set(c.ref, NON_FAST_FORWARD);
     }
   }
   if (refused.size || !req.pack) return refused;
@@ -425,4 +459,100 @@ export function refusalResponse(req: ReceivePackRequest, refused: ReadonlyMap<st
   }
   out.push(Buffer.from('0000'));
   return Buffer.concat(out);
+}
+
+/** What the upstream's receive-pack reported (VM-1996): `unpack` (`ok` or git's error) and each ref's result. */
+export interface ReportStatus {
+  unpack: string;
+  refs: { ref: string; ok: boolean; reason?: string }[];
+  /** A fatal error on side-band 3. */
+  error?: string;
+}
+
+/** The pkt-line payloads of `buf` (flush/delim packets skipped); null when it is not a pkt-line stream. */
+function pktPayloads(buf: Buffer): Buffer[] | null {
+  const out: Buffer[] = [];
+  let i = 0;
+  while (i < buf.length) {
+    if (i + 4 > buf.length) return null;
+    const head = buf.subarray(i, i + 4).toString('latin1');
+    if (!/^[0-9a-f]{4}$/i.test(head)) return null;
+    const len = Number.parseInt(head, 16);
+    if (len < 4) {
+      i += 4;
+      continue;
+    }
+    if (i + len > buf.length) return null;
+    out.push(buf.subarray(i + 4, i + len));
+    i += len;
+  }
+  return out;
+}
+
+/**
+ * Parses a receive-pack answer's report-status (VM-1996): side-band demuxed when the push asked for it (band 1 = the
+ * report, band 3 = a fatal error). Null when the answer holds no report (it cannot tell).
+ */
+export function parseReportStatus(answer: Buffer, sideband: boolean): ReportStatus | null {
+  let report = answer;
+  let error: string | undefined;
+  if (sideband) {
+    const packets = pktPayloads(answer);
+    if (!packets) return null;
+    const data: Buffer[] = [];
+    for (const p of packets) {
+      if (p[0] === 1) data.push(p.subarray(1));
+      else if (p[0] === 3) error = `${error ?? ''}${p.subarray(1).toString('utf8')}`;
+    }
+    report = Buffer.concat(data);
+  }
+  const lines = pktPayloads(report);
+  if (!lines) return error ? { unpack: 'unknown', refs: [], error: error.trim() } : null;
+  let unpack: string | undefined;
+  const refs: ReportStatus['refs'] = [];
+  for (const raw of lines) {
+    const line = raw.toString('utf8').replace(/\n$/, '');
+    if (line.startsWith('unpack ')) unpack = line.slice(7);
+    else if (line.startsWith('ok ')) refs.push({ ref: line.slice(3), ok: true });
+    else if (line.startsWith('ng ')) {
+      const rest = line.slice(3);
+      const sp = rest.indexOf(' ');
+      refs.push(sp < 0 ? { ref: rest, ok: false } : { ref: rest.slice(0, sp), ok: false, reason: rest.slice(sp + 1) });
+    }
+  }
+  if (unpack === undefined) return error ? { unpack: 'unknown', refs, error: error.trim() } : null;
+  return { unpack, refs, ...(error ? { error: error.trim() } : {}) };
+}
+
+/** Why a reported push did not land (VM-1996), or null when the upstream took every ref. */
+export function reportRefusal(report: ReportStatus): string | null {
+  const why: string[] = [];
+  if (report.error) why.push(report.error);
+  if (report.unpack !== 'ok') why.push(`unpack ${report.unpack}`);
+  for (const r of report.refs) if (!r.ok) why.push(`${r.ref}: ${r.reason ?? 'refused'}`);
+  return why.length ? `the upstream refused the push (${why.join('; ')})` : null;
+}
+
+/** The most of a push's answer kept to read its report-status (VM-1996): the report is small, progress may not be. */
+const ANSWER_CAPTURE_MAX = 4 << 20;
+
+/** Collects an answer's bytes up to {@link ANSWER_CAPTURE_MAX}; `answer` inflates a gzip one; null when over. */
+export function answerCapture(): { add: (chunk: Buffer) => void; answer: (encoding?: string) => Buffer | null } {
+  const parts: Buffer[] = [];
+  let size = 0;
+  return {
+    add: (chunk) => {
+      size += chunk.length;
+      if (size <= ANSWER_CAPTURE_MAX) parts.push(chunk);
+    },
+    answer: (encoding) => {
+      if (size > ANSWER_CAPTURE_MAX) return null;
+      const raw = Buffer.concat(parts);
+      try {
+        return encoding === 'gzip' ? gunzipSync(raw, { maxOutputLength: ANSWER_CAPTURE_MAX }) : raw;
+      } catch {
+        return null;
+      }
+    },
+  };
 }

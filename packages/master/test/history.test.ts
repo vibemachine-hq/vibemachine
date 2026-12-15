@@ -151,10 +151,10 @@ describe('other entities', () => {
     mdb.repos.milestones.update(m.id, { status: 'done' });
     const mh = (await call<{ items: HistoryEntry[] }>('GET', `/history?entity=milestone&id=${m.id}`)).body.items;
     expect(mh.map((h) => h.version)).toEqual([2, 1]);
-    mdb.repos.config.put({ a: 1 });
-    mdb.repos.config.put({ a: 2 });
+    mdb.repos.config.put({ budget: { daily_usd: 1 } });
+    mdb.repos.config.put({ budget: { daily_usd: 2 } });
     await call('POST', '/history/revert', { entity: 'config', id: 'global', version: 1 });
-    expect(mdb.repos.config.get()).toMatchObject({ data: { a: 1 }, version: 3 });
+    expect(mdb.repos.config.get()).toMatchObject({ data: { budget: { daily_usd: 1 } }, version: 3 });
   });
 });
 

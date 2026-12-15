@@ -430,7 +430,14 @@ export class ScheduleService {
     const option = item.answer?.option;
     try {
       if (option === 'run') {
-        const run = await this.deps.runbooks!.run(s.action.runbook_id, s.action.inputs ?? {}, `schedule:${s.id}`);
+        // The owner's or a controller's Run now starts it by hand (a paused project too, VM-2019); a default answer
+        // is the schedule's own start.
+        const manual = by === 'owner' || by.startsWith('controller:');
+        const run = await this.deps.runbooks!.run(
+          s.action.runbook_id,
+          s.action.inputs ?? {},
+          manual ? by : `schedule:${s.id}`,
+        );
         this.repos.schedules.update(s.id, { last_run_at: at, last_status: 'succeeded', last_error: null });
         this.publish('schedule.fired', s, `schedule:${s.id}`, `schedule ${s.name}: runbook started (asked ${by})`, {
           by,

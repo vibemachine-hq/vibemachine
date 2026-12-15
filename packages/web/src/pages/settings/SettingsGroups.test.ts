@@ -126,8 +126,9 @@ describe('How agents work: the Task types block (VM-1841)', () => {
       'task_types.design.variants',
     ]);
     expect(parts.find((p) => p.id === 'task_types')!.note).toMatch(/^Research and design tasks are dev work/);
-    // Research and design have no mode rows of their own.
-    expect(of('models').filter((p) => /\.(research|design)\./.test(p))).toEqual([]);
+    // Research and design have no mode rows of their own; the model table has their task type rows (VM-1957).
+    expect(of('models').filter((p) => /\.(research|design)\./.test(p) && !p.startsWith('models.'))).toEqual([]);
+    expect(of('models')).toContain('models.research.claude.model');
     // The model table (VM-1675): every row and column in the Models block.
     expect(of('models')).toContain('models.dev.claude.model');
     expect(of('models')).toContain('models.controller.codex.effort');

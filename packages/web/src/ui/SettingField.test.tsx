@@ -22,6 +22,7 @@ import {
   describeCron,
   featureOff,
   firstValue,
+  labelKey,
   resolveSetting,
   SettingField,
   SettingInput,
@@ -433,5 +434,36 @@ describe('context thresholds (VM-1730)', () => {
     );
     expect(share).toContain('value="40"');
     expect(share).toMatch(/<option value="share" selected="">% of the window<\/option>/);
+  });
+});
+
+describe('the setting label keys (VM-1992)', () => {
+  const press = (key: string, onLabel: boolean) => {
+    const label = {} as EventTarget;
+    let prevented = false;
+    let selected = 0;
+    labelKey(
+      {
+        key,
+        target: onLabel ? label : ({} as EventTarget),
+        currentTarget: label,
+        preventDefault: () => {
+          prevented = true;
+        },
+      },
+      () => selected++,
+    );
+    return { prevented, selected };
+  };
+
+  it('Enter or Space on the label opens where the value comes from', () => {
+    expect(press('Enter', true)).toEqual({ prevented: true, selected: 1 });
+    expect(press(' ', true)).toEqual({ prevented: true, selected: 1 });
+    expect(press('a', true)).toEqual({ prevented: false, selected: 0 });
+  });
+
+  it('a glossary term inside the label keeps its own Enter and Space: no provenance, its click not prevented', () => {
+    expect(press('Enter', false)).toEqual({ prevented: false, selected: 0 });
+    expect(press(' ', false)).toEqual({ prevented: false, selected: 0 });
   });
 });

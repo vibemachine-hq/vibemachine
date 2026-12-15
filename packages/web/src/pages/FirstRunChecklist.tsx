@@ -11,7 +11,7 @@ import { Check } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useMe } from '../auth/AuthGate.js';
-import { api } from '../lib/api.js';
+import { api, errorMessage } from '../lib/api.js';
 import { Card, CardHeader } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
 import { AddAccountDialog, CredentialDialog } from './AccountAdd.js';
@@ -27,61 +27,79 @@ export interface ChecklistStep {
   key: ChecklistKey;
   label: string;
   done: boolean;
+  /** Its read failed (VM-2086): neither done nor to do, and no action is offered for it. */
+  unknown?: boolean;
   /** What is going on when not done yet (`running…`), else a hint. */
   note: string;
 }
 
+/** `null` (`undefined` for the project) = the read failed: the step is unknown, never "not done" (VM-2086). */
 export interface ChecklistInput {
   /** Accounts with a confirmed login (VM-1855: {@link loginConfirmed}). */
-  accounts: number;
+  accounts: number | null;
   /** An account whose login is not finished yet (the step offers Log in for it), if any. */
   pending?: string | null;
   /** The newest product project (the one the checklist works on), if any. */
-  project: Pick<Project, 'name'> | null;
-  tasks: number;
+  project: Pick<Project, 'name'> | null | undefined;
+  tasks: number | null;
   /** An active run in that project. */
   running: boolean;
   /** The first run reached review: a succeeded work run, or a task of the project in review or done. */
-  firstRun: boolean;
+  firstRun: boolean | null;
+  /** Why a read failed, shown on its unknown step. */
+  failed?: string;
+}
+
+function unknownStep(key: ChecklistKey, label: string, failed: string | undefined): ChecklistStep {
+  return { key, label, done: false, unknown: true, note: `Could not check: ${failed ?? 'the read failed'}` };
 }
 
 /** The checklist's steps, in the wizard's order (VM-1750). */
 export function checklistSteps(i: ChecklistInput): ChecklistStep[] {
   return [
     { key: 'setup', label: 'Code and password', done: true, note: 'Signed in as the owner.' },
-    {
-      key: 'account',
-      label: 'AI account',
-      done: i.accounts > 0,
-      note:
-        i.accounts === 0 && i.pending
-          ? `Login not finished: ${i.pending}`
-          : 'A Claude or Codex sign-in, or an API key.',
-    },
-    {
-      key: 'project',
-      label: 'First project',
-      done: i.project !== null,
-      note: i.project ? i.project.name : 'From a description, new, or an existing repository.',
-    },
-    {
-      key: 'task',
-      label: 'First task',
-      done: i.tasks > 0,
-      note: i.tasks ? `${i.tasks} in ${i.project?.name ?? 'the project'}` : 'One line is enough.',
-    },
-    {
-      key: 'run',
-      label: 'Ready check and first run',
-      done: i.firstRun,
-      note: i.running ? 'running…' : 'An agent works on the task and hands it over for review.',
-    },
+    i.accounts === null
+      ? unknownStep('account', 'AI account', i.failed)
+      : {
+          key: 'account',
+          label: 'AI account',
+          done: i.accounts > 0,
+          note:
+            i.accounts === 0 && i.pending
+              ? `Login not finished: ${i.pending}`
+              : 'A Claude or Codex sign-in, or an API key.',
+        },
+    i.project === undefined
+      ? unknownStep('project', 'First project', i.failed)
+      : {
+          key: 'project',
+          label: 'First project',
+          done: i.project !== null,
+          note: i.project ? i.project.name : 'From a description, new, or an existing repository.',
+        },
+    i.tasks === null || i.project === undefined
+      ? unknownStep('task', 'First task', i.failed)
+      : {
+          key: 'task',
+          label: 'First task',
+          done: i.tasks > 0,
+          note: i.tasks ? `${i.tasks} in ${i.project?.name ?? 'the project'}` : 'One line is enough.',
+        },
+    i.firstRun === null || i.project === undefined
+      ? unknownStep('run', 'Ready check and first run', i.failed)
+      : {
+          key: 'run',
+          label: 'Ready check and first run',
+          done: i.firstRun,
+          note: i.running ? 'running…' : 'An agent works on the task and hands it over for review.',
+        },
   ];
 }
 
-/** `2 of 5 done`. */
+/** `2 of 5 done` (`· 1 unknown` when a read failed, VM-2086). */
 export function progressText(steps: readonly ChecklistStep[]): string {
-  return `${steps.filter((s) => s.done).length} of ${steps.length} done`;
+  const unknown = steps.filter((s) => s.unknown).length;
+  return `${steps.filter((s) => s.done).length} of ${steps.length} done${unknown ? ` · ${unknown} unknown` : ''}`;
 }
 
 export function FirstRunChecklist() {
@@ -125,16 +143,24 @@ function Checklist() {
   });
   const active = (runs.data ?? []).find((r) => ['queued', 'starting', 'running'].includes(r.status));
   const taskList = tasks.data ?? [];
+  // Nothing until every read answered (VM-2086: a slow network showed "1 of 5 done" and "Add account" on an install
+  // that has all of them); a failed read makes its steps unknown, never undone.
+  const reads = project === null ? [accounts, projects] : [accounts, projects, tasks, runs];
+  if (reads.some((q) => q.data === undefined && !q.isError)) return null;
+  const failed = reads.find((q) => q.data === undefined && q.isError)?.error;
+  const firstRunSeen =
+    (runs.data ?? []).some((r) => r.status === 'succeeded' && r.mode !== 'controller' && r.mode !== 'chat') ||
+    taskList.some((t) => t.status === 'review' || t.status === 'done');
   const steps = checklistSteps({
-    accounts: confirmed.length,
+    accounts: accounts.data ? confirmed.length : null,
     pending: pending?.name ?? null,
-    project,
-    tasks: taskList.length,
+    project: projects.data ? project : undefined,
+    tasks: project === null || tasks.data ? taskList.length : null,
     running: active !== undefined,
-    // `/auth/me` is cached for a minute: a succeeded run or a task in review already counts.
-    firstRun:
-      (runs.data ?? []).some((r) => r.status === 'succeeded' && r.mode !== 'controller' && r.mode !== 'chat') ||
-      taskList.some((t) => t.status === 'review' || t.status === 'done'),
+    // `/auth/me` is cached for a minute: a succeeded run or a task in review already counts. Either read alone can
+    // say yes; "no" needs both.
+    firstRun: firstRunSeen ? true : project === null || (tasks.data && runs.data) ? false : null,
+    ...(failed ? { failed: errorMessage(failed) } : {}),
   });
   const readyTask = taskList.find((t) => t.status === 'ready') ?? null;
   const next = steps.find((s) => !s.done);
@@ -154,21 +180,26 @@ function Checklist() {
               className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full font-mono text-[12px] ${
                 s.done
                   ? 'bg-[color-mix(in_srgb,var(--green)_18%,transparent)] text-green'
-                  : s === next
-                    ? 'bg-ac text-ac-tx'
-                    : 'border border-bd text-tx3'
+                  : s.unknown
+                    ? 'border border-dashed border-bd text-tx3'
+                    : s === next
+                      ? 'bg-ac text-ac-tx'
+                      : 'border border-bd text-tx3'
               }`}
             >
-              {s.done ? <Check size={13} /> : i + 1}
+              {s.done ? <Check size={13} /> : s.unknown ? '?' : i + 1}
             </span>
             <span className="flex min-w-0 flex-1 flex-col">
               <span className={s.done ? 'text-tx2' : 'font-semibold'}>
                 {s.label}
                 {s.done ? <span className="sr-only"> (done)</span> : null}
+                {s.unknown ? <span className="sr-only"> (unknown)</span> : null}
               </span>
-              <span className="truncate text-[12px] text-tx3">{s.note}</span>
+              <span className={`truncate text-[12px] ${s.unknown ? 'text-red' : 'text-tx3'}`} title={s.note}>
+                {s.note}
+              </span>
             </span>
-            {s === next && s.key === 'account' && pending ? (
+            {s.unknown ? null : s === next && s.key === 'account' && pending ? (
               <Button onClick={() => setDialog('login')}>Log in</Button>
             ) : s === next && s.key === 'account' ? (
               <Button onClick={() => setDialog('account')}>Add account</Button>

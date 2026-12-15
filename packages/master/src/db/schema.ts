@@ -305,7 +305,7 @@ export const lanes = sqliteTable(
     run_profile: json<RunProfile>('run_profile'),
     justification: text('justification').notNull(),
     decision_id: text('decision_id'),
-    paused: json<{ reason: string; task_id: string | null; at: string }>('paused'),
+    paused: json<{ reason: string; task_id: string | null; task_ids?: string[]; at: string }>('paused'),
     created_by: text('created_by').notNull(),
     created_at: text('created_at').notNull(),
     closed_at: text('closed_at'),
@@ -1534,15 +1534,17 @@ export const pipelines = sqliteTable(
   (t) => [uniqueIndex('pipelines_project_name_uq').on(t.project_id, t.name)],
 );
 
-/** Runs of a pipeline (SPEC §17.45.5, task VM-988): trigger, status and steps; the work is a `pipeline_run` job. */
+/**
+ * Runs of a pipeline (SPEC §17.45.5, task VM-988): trigger, status and steps; the work is a `pipeline_run` job.
+ * `pipeline_id` has no foreign key (VM-2100): the runs and their logs outlive a deleted pipeline (the deploy record);
+ * they go with their project.
+ */
 export const pipelineRuns = sqliteTable(
   'pipeline_runs',
   {
     id: text('id').primaryKey(),
     version: ver(),
-    pipeline_id: text('pipeline_id')
-      .notNull()
-      .references(() => pipelines.id, { onDelete: 'cascade' }),
+    pipeline_id: text('pipeline_id').notNull(),
     pipeline_name: text('pipeline_name').notNull(),
     pipeline_version: integer('pipeline_version').notNull(),
     project_id: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
@@ -1993,3 +1995,25 @@ export const masterUpdates = sqliteTable(
   },
   (t) => [index('master_updates_at_ix').on(t.at)],
 );
+
+// VM-2013. Node grants also cover non-run sessions and survive the run for salvage.
+export const gitProxyGrants = sqliteTable(
+  'git_proxy_grants',
+  {
+    hash: text('hash').primaryKey(),
+    session_id: text('session_id').notNull(),
+    node: bool('node').notNull(),
+    scope: text('scope', { enum: ['project', 'all'] }).notNull(),
+    project_id: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    branch: text('branch'),
+    expires_at: integer('expires_at'),
+  },
+  (t) => [uniqueIndex('git_proxy_grants_session').on(t.session_id, t.node)],
+);
+
+export const runGitEnv = sqliteTable('run_git_env', {
+  run_id: text('run_id')
+    .primaryKey()
+    .references(() => runs.id, { onDelete: 'cascade' }),
+  value_enc: text('value_enc').notNull(),
+});

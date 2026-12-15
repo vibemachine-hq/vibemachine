@@ -1,0 +1,314 @@
+{
+ "area": "errors",
+ "status": "done by the errors helper pass (own master on 3102, Playwright route/offline/routeWebSocket); every finding reproduced at least twice, causes read in code, duplicates checked with vibem task similar --all; screenshots in .hunt/shots/errors (not committed): upload before filing",
+ "covered": [
+  "Failed reads (403 and 500 after the 3 retries) on 24 main screens, first all GETs at once, then each page's main query alone (Dashboard per KPI request, Board kanban/list, task page, drawer, Inbox, Needs me, Runs, run page, Memory, Milestones, Nodes, node page, Usage, Activity, Search, Settings, project Settings, project and global Controller, History, Projects, Chats), 1280 light; key cases at 390 dark/light",
+  "17 global Settings sections and 12 project Settings sections with their reads failing; run page transcript, task notes, task runs and git links failing",
+  "Failed writes with the master's real error bodies: New project (500), New task, Settings save (500 and 409 version_conflict), Run now (409), inbox answer (500, 390 dark), task Start (500): each shows a clear error, keeps the input and rolls back — fine",
+  "Session end mid-use: browser cookie lost, session signed out on the master (logout of the same session, DELETE /auth/sessions/<id> from another device) with a half-typed task and chat message (1280 light, 390 dark) → E5",
+  "Offline (Chromium offline mode) on Board and the New task dialog at 390 light and 1280 dark → E6; back online the app recovers",
+  "Slow network: every GET delayed 6 s on 27 pages at 1280 light and 5 at 390 dark (loading states) → E1/E2; double submit with a 3 s POST delay (Enter ×3 or double click) on New project, New task, task note and API token: no duplicates — fine",
+  "Events WebSocket refused while REST works (Playwright routeWebSocket) → E7; unknown task, run, drawer and node URLs show clear not-found states — fine; a task or run of another project under the wrong slug → E9",
+  "One malformed field in an API answer (labels: null on a task, options: null on an inbox item) → E10 (whole app blank)"
+ ],
+ "not_covered": [
+  "Workbench Terminal/Browser error states (needs a Docker node)",
+  "Login and setup wizard error states (round 2 covered them, VM-1981)",
+  "Attachment uploads over the limit (413): checked in code only (per-route ATTACHMENT_BODY_LIMIT)"
+ ],
+ "findings": [
+  {
+   "id": "E1",
+   "severity": "P2",
+   "title": "Dashboard shows missing data as facts: \"Needs you 0\", no health pill or status strip, and the first-run checklist asking to add an AI account while its reads load slowly or after they fail",
+   "screen": "Dashboard (/), header health pill, sidebar Inbox badge",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Seeded master (9 open inbox items, 3 urgent, 2 open health causes, one AI account). 2. Make GET /api/v1/inbox fail (403, or 500 after the 3 retries) and open /. 3. Separately make GET /api/v1/accounts fail and open /. 4. Separately make GET /api/v1/runs fail. 5. Slow network instead of a failure (every GET answered after 6 s): look at / during the first seconds (390 dark: the checklist is the first card).",
+   "expected": "A tile whose data did not load says so (\"–\" or an error mark, as Tasks done today and Tokens today already do); the status strip, health pill and checklist do not present a failed read as the state of the install.",
+   "actual": "Inbox failed: the Needs you tile reads \"0 · open inbox items\" (normal 9 · 3 urgent), the \"Status · 2 open causes\" strip, the \"2 health\" header pill and the sidebar Inbox badge disappear; only the Needs you card further down says \"Permission denied.\". Accounts failed: \"Get to the first run\" drops from 4 of 5 to 3 of 5 done and step 2 \"AI account\" offers \"Add account\" although an account exists. Runs failed: the Runs tile reads \"0 running\". Same at 390 dark (phone line \"0 running · no node ready 0 need you\"). While loading on a slow connection the same happens for every dashboard load: \"0/– slots · 0 need you\" (the Needs you card below says \"Loading…\") and \"Get to the first run 1 of 5 done\" with AI account \"Add account\", First project and First task undone, on an install that has all of them.",
+   "cause": "packages/web/src/pages/DashboardPage.tsx:187-190 (openItems = d.inbox.data ?? [] → questions 0, urgent 0) and :266-270 (Kpi shows the number without checking d.inbox.isError); running from d.runs.data ?? []; packages/web/src/pages/FirstRunChecklist.tsx:99-106 (accounts.data ?? [] → 0 confirmed accounts → step undone, no isError check); the health pill/status strip derive from the same inbox list; the checklist renders before accounts/projects/tasks are loaded (no isPending check)",
+   "paths": [
+    "packages/web/src/pages/DashboardPage.tsx",
+    "packages/web/src/pages/FirstRunChecklist.tsx",
+    "packages/web/src/shell/**"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/dapivinbox-dashboard-403-1280-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/slow/s-dashboard-390-dark.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/dapivaccounts-dashboard-403-1280-light.png"
+   ],
+   "baseline_shot": "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/d-dashboard-403-1280-light.png",
+   "dup": "checked (task similar --all, search): VM-607 (node page Updates tile, different screen), VM-616 (console noise), VM-393 (run page) — no dashboard task; not in VM-1988..1991"
+  },
+  {
+   "id": "E2",
+   "severity": "P3",
+   "title": "Lists state zero counts while loading or after a failed read: Projects \"0 projects · 0 active\", Inbox \"0 need you\" and 0 on every chip, Pipelines 0; Needs me stuck on \"Loading…\"",
+   "screen": "/projects, /inbox, /needs-me, /pipelines, /settings?section=automations, /settings?section=skills, Board header",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Seeded master (4 projects, 9 open inbox items). 2. Make GET /api/v1/projects fail (500 after retries, or 403) and open /projects. 3. Make GET /api/v1/inbox fail and open /inbox. 4. Make GET /api/v1/needs-me fail and open /needs-me. 5. Slow network (every GET answered after 6 s): open the same pages and /pipelines and /controller.",
+   "expected": "While a list did not load, its header and filter chips show no number (or \"–\"), the summary line names the failure, and the error offers Retry like Inbox and Search do.",
+   "actual": "/projects: \"0 projects · 0 active · 0 paused\" and chips All 0, Active 0, Paused 0, Done 0, Archived 0, Trash 0 above \"Internal error.\" (no Retry). /inbox: \"0 need you 0 FYI 0 urgent\", All 0 / Needs me 0 / FYI 0 and every type chip 0 above \"Could not load the inbox…\". /needs-me: the summary stays \"Loading…\" forever above \"Permission denied.\", no Retry. While loading (slow network) the same zero counts show for seconds on /projects, /inbox (\"Needs me 0 · FYI 0 · All 0\"), /pipelines (\"Pipelines 0\"), and the global Controller says \"Your first message starts the session.\" before its session state is known. Same pattern in Settings: Automations \"Rules 0 · every project … Permission denied. … No executions yet. Schedules 0\"; Skills \"All 0 · Built-in 0 · Custom 0 · Overrides 0 · Permission denied. Loading…\" (Loading… stays beside the error); the Board header \"0 tasks · Lanes: 0 open\" when the task list fails.",
+   "cause": "packages/web/src/pages/ProjectsPage.tsx:160-162 (all.length of an empty list when projects.error); packages/web/src/pages/NeedsMePage.tsx:89-93 (q.data ? … : \"Loading…\" also when q.error) and :175 (error line without Retry); packages/web/src/pages/InboxPage.tsx header counts from the empty list",
+   "paths": [
+    "packages/web/src/pages/ProjectsPage.tsx",
+    "packages/web/src/pages/NeedsMePage.tsx",
+    "packages/web/src/pages/InboxPage.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/proj-projects-500-390-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/r-inbox-403-1280-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/slow/s-inbox-390-dark.png"
+   ],
+   "dup": "checked (task similar --all): VM-430, VM-1260, VM-393, VM-928 — cosmetics of other screens, none about failed list counts"
+  },
+  {
+   "id": "E3",
+   "severity": "P3",
+   "title": "Every project page titles a failed project read (500 or 403) \"Project not found\" for a project that exists, with no Retry",
+   "screen": "/projects/<slug>/* (Board, Runs, run page, Memory, Settings, Controller, Milestones, task page)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light"
+   ],
+   "steps": "1. Seeded master. 2. Make GET /api/v1/projects fail with 500 (after the 3 retries) or 403. 3. Open /projects/shop/board (or any project tab, a task or run page).",
+   "expected": "A failed read says the project could not be loaded (as the node page does: \"Node not loaded\") and offers Retry; \"Project not found\" only for a 404 / unknown slug.",
+   "actual": "\"Project not found — Internal error. All projects\" (500) and \"Project not found — Permission denied.\" (403) on every project page; the only way out is a manual reload.",
+   "cause": "packages/web/src/pages/ProjectPage.tsx:235-243 (q.error || q.data === null → EmptyState title \"Project not found\" for any error; no refetch button); compare packages/web/src/pages/NodesPage.tsx:695",
+   "paths": [
+    "packages/web/src/pages/ProjectPage.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/proj-board-500-390-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/r-board-403-1280-light.png"
+   ],
+   "dup": "checked (task similar --all): VM-430, VM-1250, VM-1238, VM-393 — none about the project error title Filing check pointed at VM-2085 (Usage with an unknown ?project=): different screen and failure (a project read failing with 500/403 titled not found).",
+   "not_duplicate": true
+  },
+  {
+   "id": "E4",
+   "severity": "P3",
+   "title": "Settings show platform defaults as the current values when the config read fails: project General \"nothing overridden\", Prompt builder \"Minimal · DEFAULT\" (real: Targeted · GLOBAL), no error",
+   "screen": "/projects/<slug>/settings (General, MCP, Skills, Rules, Secrets, Permissions) and Settings › Prompt builder (global and project)",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "steps": "1. Seeded master; Sync Music overrides workflow.mode = parallel and workflow.max_dev_runs = 3. 2. Make GET /api/v1/projects/<id>/config?effective=true&explain=true fail (403, or 500 after the retries). 3. Open /projects/sync-music/settings. 4. Global: set Settings › Prompt builder › dev › \"What the run verifies before review\" = Targeted and save (config v4: prompt_builder.dev.verification = targeted). 5. Make GET /api/v1/config?effective=true&explain=true fail and open /settings?section=prompts.",
+   "expected": "The Project card and the sections that read the project config say the config could not be loaded (with Retry) instead of describing it.",
+   "actual": "The top card reads \"Overridden here: nothing — this project uses the platform settings\" (normal: integrations.roles.repo_host = Built-in, workflow.mode = Parallel, workflow.max_dev_runs = 3) and \"Memory from data … Now: request automatic\" (normal: request 2.0 GB). The only error is a \"Permission denied.\" further down by Recent changes; the MCP, Skills, Rules, Secrets, Permissions and Danger zone sections show no error at all. Prompt builder: the select shows \"Minimal\" with the DEFAULT badge (the saved value is Targeted, GLOBAL), no error anywhere on the page; after a change \"Save new version\" stays disabled without a reason (no data is lost).",
+   "cause": "packages/web/src/pages/settings/ProjectSettings.tsx:130 (doc = useProjectConfig; its error is not checked by the General card) and :300-335 (overrides from rowsOf(undefined) → empty → \"nothing — this project uses the platform settings\"); packages/web/src/pages/prompts/PromptBuilder.tsx:51-73 (doc undefined → saved = {} → every option shows its default and source DEFAULT; no error branch), fed by packages/web/src/pages/settings/GlobalSettings.tsx:300 and ProjectSettings.tsx:235 with doc.data only",
+   "paths": [
+    "packages/web/src/pages/settings/ProjectSettings.tsx",
+    "packages/web/src/pages/settings/GlobalSettings.tsx",
+    "packages/web/src/pages/prompts/PromptBuilder.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/ps/ps-general-fail403-1280-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/gs/gs-pb-cfgfail-1280-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/ps/ps-general-ok-1280-light.png"
+   ],
+   "dup": "checked (task similar --all): VM-427 (project settings cosmetics, done), VM-430 — none about a failed config read; VM-1986 is the Rules inheritance case (different query)"
+  },
+  {
+   "id": "E5",
+   "severity": "P2",
+   "title": "A session signed out while the app is open is never noticed: \"Reconnecting to the master… nothing is lost\" and \"Authentication required.\" instead of the sign-in card",
+   "screen": "Any page (seen on Board, Inbox, project Controller) after Settings › Security signs out that session, or a password change signs out the other sessions",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Device A (phone, 390 dark) opens /projects/shop/controller and types a message. 2. Device B signs out the session of A (Settings › Security › sessions, i.e. DELETE /api/v1/auth/sessions/<id>; a password change does the same to every other session). 3. Watch A for 75 s; press Send. (Variant: the browser loses its cookie: the same, but the pill stays 'live'.)",
+   "expected": "Within seconds A shows the sign-in card (keeping drafts and returning to the same page after sign-in), or at least a banner 'You were signed out — sign in again'.",
+   "actual": "The master closes the event socket of A at once (correct), but A shows 'offline · Reconnecting to the master… Live updates pause meanwhile; nothing is lost.' and reconnects with back-off forever (1, 3, 7, 15, 31, 61 s; each upgrade is refused with 401). Send answers 'Authentication required.'; refetches replace the transcript, the inbox list etc. with 'Authentication required.' and a Retry that cannot help; the inbox reads '0 need you' while the sidebar keeps stale badges (Inbox 9, Needs me 6). Still so after 75 s; only a manual reload (or refocusing the window after the 60 s staleTime of /auth/me) shows the sign-in card.",
+   "cause": "packages/web/src/App.tsx:26-35 (QueryClient without a QueryCache/MutationCache onError: a 401 never invalidates ['auth','me']); packages/web/src/lib/events.tsx:152-158 (onclose → reconnect with back-off, never re-checks /auth/me; a refused upgrade looks like a network drop); packages/web/src/auth/AuthGate.tsx:15-17 (useMe staleTime 60 s, refetched only on mount/focus)",
+   "paths": [
+    "packages/web/src/App.tsx",
+    "packages/web/src/lib/events.tsx",
+    "packages/web/src/auth/AuthGate.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/expire/z-3-phone-75s-390-dark.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/expire/z-2-phone-send-390-dark.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/expire/y-2-after-70s-1280-light.png"
+   ],
+   "dup": "checked (task similar --all, search): VM-2011 (done: the server kept streaming after a revocation — the server now closes the socket, verified here), VM-1419 (CLI), VM-401 — none about the web client noticing a signed-out session"
+  },
+  {
+   "id": "E6",
+   "severity": "P2",
+   "title": "Offline, an action hangs on \"Saving…\" with no offline notice and is sent when the connection returns, even after Cancel: a cancelled New task is created later",
+   "screen": "/projects/shop/board (New task dialog); any mutation (task, note, inbox answer, Run now) while the browser is offline",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Open /projects/shop/board. 2. Go offline (browser offline, navigator.onLine = false). 3. + Task, type a title, Create task. 4. The button reads 'Saving…'; press Cancel (the dialog closes). 5. Go online again and wait a few seconds; look at the board.",
+   "expected": "While offline the UI says so (the pill or a banner) and an action either fails with 'You are offline' or is visibly queued; a cancelled dialog never sends its request later.",
+   "actual": "The dialog shows 'Saving…' with no explanation while offline (the header pill still reads 'live' after 10 s offline in Chromium's offline mode; the phone strip shows no offline item). After Cancel and going online, the task 'Cancelled while offline' is created (SHO-6). Without Cancel the task is created when the connection returns, minutes later, with no message. Reproduced at 390 light and 1280 dark.",
+   "cause": "TanStack Query's default networkMode 'online' pauses mutations while navigator.onLine is false and resumes them on the 'online' event; the app neither shows paused mutations (isPaused) nor cancels them when their dialog closes (packages/web/src/App.tsx:26-35 sets no networkMode; packages/web/src/pages/board/TaskForm.tsx:516-517 shows isPending as 'Saving…'). The live pill only follows the event socket (packages/web/src/lib/events.tsx:127-158; Shell.tsx:769), not the browser's offline state.",
+   "paths": [
+    "packages/web/src/App.tsx",
+    "packages/web/src/lib/events.tsx",
+    "packages/web/src/shell/Shell.tsx",
+    "packages/web/src/pages/board/TaskForm.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/off/o-6-saving-offline-1280-dark.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/off/o-7-online-1280-dark.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/off/o-1-offline-390-light.png"
+   ],
+   "dup": "checked (task similar --all): VM-431, VM-480, VM-945, VM-882, VM-424, VM-447 — none about offline or paused actions",
+   "note": "The pill part depends on Chromium's offline emulation keeping the open WebSocket; the paused-and-resumed mutation is independent of it."
+  },
+  {
+   "id": "E7",
+   "severity": "P3",
+   "title": "When only the events WebSocket is refused (proxy without upgrades), the UI says \"offline · Reconnecting to the master…\" forever and no list refreshes, while the API works",
+   "screen": "Every page (seen on /projects/shop/board): header pill and reconnect banner",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "steps": "1. Refuse the upgrade of /api/v1/events (as a reverse proxy without WebSocket support does; here Playwright routeWebSocket closes it at once) while every REST call works. 2. Open /projects/shop/board. 3. Create a task through the API (or another device). 4. Watch for 90 s.",
+   "expected": "After a few failed attempts the UI checks the master over REST and says what is wrong ('Live updates are unavailable: the master is reachable but the events connection is refused — check the proxy's WebSocket support'), and lists fall back to polling so changes still appear.",
+   "actual": "The pill reads 'offline' and the banner 'Reconnecting to the master… Live updates pause meanwhile; nothing is lost.' for as long as the page is open (7 attempts in 90 s, back-off up to 30 s) although every API call answers; the task created meanwhile (SHO-7) never appears on the open board without a reload.",
+   "cause": "packages/web/src/lib/events.tsx:127-158 (reconnect loop only; no REST health probe, no distinction between master down and socket refused); queries rely on event invalidation and window focus (packages/web/src/App.tsx:26-35), no polling fallback while state is 'reconnecting'; banner text in packages/web/src/shell/Shell.tsx (reconnecting → 'offline')",
+   "paths": [
+    "packages/web/src/lib/events.tsx",
+    "packages/web/src/shell/Shell.tsx",
+    "packages/web/src/App.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/nows/n-2-board-45s-1280-light.png"
+   ],
+   "dup": "checked (task similar --all): no similar tasks Filing check pointed at VM-2058 (light chip contrast): unrelated.",
+   "not_duplicate": true
+  },
+  {
+   "id": "E8",
+   "severity": "P3",
+   "title": "Run page: a failed transcript read also says \"The agent has not said anything yet\" with 0 messages, 0 tools, 0 in/out beside tokens 42k/8.4k",
+   "screen": "/projects/sync-music/runs/01M9WE47HSQWE3HYM1N07SMJ5B › Transcript (a live run)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Seeded master; open a running run (Sync Music dev run, tokens in 42k · out 8.4k). 2. Make GET /api/v1/runs/<id>/transcript fail (403, or 500 after the retries). 3. Open /projects/sync-music/runs/<id>.",
+   "expected": "Only the error (with Retry); no empty-state sentence and no zero counters while the transcript is unknown.",
+   "actual": "The red 'Transcript could not be loaded: Permission denied.' is followed by the dashed card 'The agent has not said anything yet. Its messages and tool calls appear here as they happen.', the chips All 0 · Messages 0 · Tools 0 · Problems 0 and '0 msg · 0 tools · 0 in · 0 out · 0 cache', while the run header reports tokens in 42k · out 8.4k and cost $0.84. No Retry. Same at 390 dark with a 500 (after the retries): \"Transcript could not be loaded: Internal error.\" above the same empty-state sentence and zero counts.",
+   "cause": "packages/web/src/transcript/Transcript.tsx:520-533 (the error paragraph and the shown.length === 0 empty state render together: live → the not-said-anything text); the toolbar counts come from the empty block list",
+   "paths": [
+    "packages/web/src/transcript/Transcript.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/sub/sub3-run-403-1280-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/sub/sub3-run-500-390-dark.png"
+   ],
+   "dup": "checked (task similar --all): VM-937, VM-372, VM-393, VM-623 (run page cosmetics and layout, done) — none about the failed transcript read"
+  },
+  {
+   "id": "E9",
+   "severity": "P3",
+   "title": "A task or run of another project opens inside the wrong project's frame: /projects/shop/tasks/SM-1 shows Sync Music's task under Shop's header and buttons",
+   "screen": "/projects/<slug>/tasks/<KEY>, /projects/<slug>/runs/<id> with a key or run of another project",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "steps": "1. Seeded master: SM-1 and run 01M9WE47HSQWE3HYM1N07SMJ5B belong to Sync Music. 2. Open /projects/shop/tasks/SM-1 (a stale or hand-edited link, or a link built with the wrong slug). 3. Open /projects/shop/runs/01M9WE47HSQWE3HYM1N07SMJ5B.",
+   "expected": "Redirect to the item's own project (/projects/sync-music/…), or 'This task belongs to Sync Music' with a link; never Shop's header around it.",
+   "actual": "Both render inside Shop's frame: Shop header (Run now, Pause, Needs you 2, Running line, Limits), Shop's tabs with 'Board' selected, the document title 'Shop · SM-1 · VibeMachine' / 'Shop · Runs'. The header's Pause and Run now then act on Shop, not on the project of the task or run shown.",
+   "cause": "packages/web/src/pages/board/TaskPage.tsx:20-35 (loads the task by key, never compares task.project_id with the project from the URL); packages/web/src/pages/ProjectPage.tsx:228-229 and :294-295 (the run and task pages get the URL's project); the run page likewise",
+   "paths": [
+    "packages/web/src/pages/board/TaskPage.tsx",
+    "packages/web/src/pages/ProjectPage.tsx",
+    "packages/web/src/pages/runs/**"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/wrong/wp-task-sm1-under-shop-1280-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/wrong/wp-run-syncmusic-under-shop-1280-light.png"
+   ],
+   "dup": "checked (task similar --all): VM-425, VM-1260, VM-424, VM-623, VM-393 — cosmetics, none about a wrong project in the URL"
+  },
+  {
+   "id": "E10",
+   "severity": "P2",
+   "title": "No error boundary in the web UI: one render error in one card blanks the whole app (no sidebar, no message, no reload button)",
+   "screen": "Every page (shown on /projects/shop/board at 1280 light and /inbox at 390 dark)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Seeded master. 2. Let one item of a list answer carry an unexpected value, as a version-skewed master, a cached old bundle or a bad row would: GET /api/v1/projects/<id>/tasks with labels: null on the first task, or GET /api/v1/inbox with options: null on the first item (Playwright route.fetch + modified JSON). 3. Open /projects/shop/board, resp. /inbox.",
+   "expected": "The broken card (or at most the page body) shows 'Something went wrong here' with Reload, the shell (sidebar, header, navigation) stays usable and the error is logged.",
+   "actual": "TypeError: Cannot read properties of null (reading 'slice') on the board, (reading 'some') in the inbox; React unmounts the whole tree: an empty white (light) or black (dark) page with no text at all (body innerText length 0), no navigation and no hint to reload. VM-1072 (Inbox blank after a Discuss re-render) was one earlier instance of the same consequence.",
+   "cause": "No error boundary anywhere: grep ErrorBoundary/componentDidCatch/getDerivedStateFromError/errorElement in packages/web/src finds nothing; packages/web/src/App.tsx:90-102 renders Shell and Routes without one.",
+   "paths": [
+    "packages/web/src/App.tsx",
+    "packages/web/src/shell/Shell.tsx",
+    "packages/web/src/ui/**"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/crash/crash-board-itlabelsnull-1280-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/crash/crash-inbox-options-390-dark.png"
+   ],
+   "dup": "checked (task similar --all, search 'error boundary', 'blank page'): VM-1072 (done: one specific Inbox crash, fixed — the missing boundary remains), others cosmetics; no open task",
+   "not_duplicate": true
+  }
+ ],
+ "suspicions": [
+  {
+   "title": "A screenshot whose content is gone (GET /artifacts/<id>/content 404) shows the browser broken-image icon with the alt text in the run Artifacts viewer, no file-missing note",
+   "why_unconfirmed": "Retention deletes the artifact row with its content, so this needs a damaged data dir or a restore without artifact files; seen only with an injected 404 (.hunt/shots/errors/art/art-run-artifacts-404-1280-dark.png)."
+  },
+  {
+   "title": "The header pill keeps saying live while the browser is offline (navigator.onLine false for 10 s): the app does not use the browser offline/online events",
+   "why_unconfirmed": "Chromium offline emulation keeps an already open WebSocket alive; a real network loss usually closes the socket, so the pill may well turn offline in practice."
+  },
+  {
+   "title": "Task page Commits says No commits yet when the task runs read fails (the Runs section above shows the error)",
+   "why_unconfirmed": "Minor: the error is visible right above; commits come from the same runs query."
+  }
+ ]
+}

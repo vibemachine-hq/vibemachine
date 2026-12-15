@@ -168,7 +168,28 @@ export function cycleLine(c: ProjectCycles): string | null {
 function otherTestActive(repos: CycleRepos, projectId: string, runId: string): boolean {
   if (!repos.runs) return false;
   return ACTIVE_RUN.flatMap((status) => repos.runs!.list({ project_id: projectId, mode: 'test', status })).some(
-    (r) => r.id !== runId,
+    (r) => r.id !== runId && !r.pipeline_step,
+  );
+}
+
+/** Test sessions that have started: queued and starting ones have not joined a pass yet (VM-1974). */
+const STARTED_RUN = ['running', 'idle'] as const;
+
+/**
+ * Whether another test session already holds the project's current pass when `run` starts (VM-1974): one that started
+ * before it, whose `run.started` came first (status and start time change with that event, so they arrive in start
+ * order). A queued session, or one that started at the same time or later, has not joined any pass yet: counting it
+ * kept an abandoned testing cycle alive when two sessions were queued together.
+ */
+function earlierTestStarted(repos: CycleRepos, run: Run): boolean {
+  if (!repos.runs) return false;
+  const mine = run.started_at ?? null;
+  return STARTED_RUN.flatMap((status) => repos.runs!.list({ project_id: run.project_id, mode: 'test', status })).some(
+    (r) =>
+      r.id !== run.id &&
+      !r.pipeline_step &&
+      r.started_at !== null &&
+      (mine === null || r.started_at < mine || (r.started_at === mine && r.id < run.id)),
   );
 }
 
@@ -177,14 +198,19 @@ function otherTestActive(repos: CycleRepos, projectId: string, runId: string): b
  * early as `max_hours` when its oldest review task waited that long, else `no_dev_work`); the pass ends with the
  * project's last active test session. A testing cycle no active test session holds when a session starts is left over
  * from a pass whose end was missed (VM-1874: a master restart, a lost run): it is done first, so the new session
- * starts a pass of its own instead of joining a pass that never ends.
+ * starts a pass of its own instead of joining a pass that never ends. Only sessions that started before it hold that
+ * pass (VM-1974): sessions queued with it, or started after it, join the new one.
  */
 export function cycleRunEvent(repos: CycleRepos, type: string, run: Run | null | undefined, now: number): void {
-  if (!run || run.mode !== 'test' || !repos.cycles) return;
+  // A pipeline agent step's test run (VM-1190) is no test pass (VM-2036).
+  if (!run || run.mode !== 'test' || run.pipeline_step || !repos.cycles) return;
   if (type === 'run.started') {
+    // A session kept on a usage limit that resumed (VM-2040) is the same run: its pass goes on.
+    const first = run.stamps?.first_started_at;
+    if (first && run.started_at && first !== run.started_at) return;
     const project = repos.projects.get(run.project_id);
     if (!project) return;
-    if (repos.runs && !otherTestActive(repos, run.project_id, run.id)) testPassEnded(repos, run.project_id);
+    if (repos.runs && !earlierTestStarted(repos, run)) testPassEnded(repos, run.project_id);
     const settings = cycleSettings(repos, project);
     const state = cycleState(repos, run.project_id, settings);
     const waited = state.oldest_review_at ? (now - Date.parse(state.oldest_review_at)) / 3_600_000 : 0;

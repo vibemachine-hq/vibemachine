@@ -34,10 +34,11 @@ import {
   X,
 } from 'lucide-react';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useModal } from '../../ui/useModal.js';
 import { Link } from 'react-router';
 import { Markdown } from '../../transcript/markdown.js';
 import { TaskKeyText } from '../../ui/TaskRef.js';
-import { CostMark, outlierText, useTaskCosts, useTaskCostIndex } from './TaskCost.js';
+import { CostMark, TaskCostView, useTaskCosts, useTaskCostIndex } from './TaskCost.js';
 import { api, errorMessage, isNotFound } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { EmptyState, ModePill, Note, Pill, RunStatusPill, StatusPill, type Tone } from '../../ui/kit.js';
@@ -225,6 +226,10 @@ export function TaskDrawer({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   const phone = useMediaQuery(PHONE_QUERY);
+  // Focus moves into the drawer and returns to the card on close; on phones it covers the board, so it is modal there
+  // too: Tab stays inside, the board behind is inert (VM-2052).
+  const root = useRef<HTMLElement>(null);
+  useModal(root, { modal: phone });
   const [more, setMore] = useState(false);
   const [width, setWidth] = useDrawerWidth();
   // A narrower window keeps the remembered width within reach of the board.
@@ -236,9 +241,10 @@ export function TaskDrawer({
 
   return (
     <aside
+      ref={root}
       aria-label="Task details"
       style={{ '--drawer-w': `${width}px` } as React.CSSProperties}
-      className="fixed inset-y-0 right-0 z-40 flex w-[var(--drawer-w,380px)] flex-col border-l border-bd bg-s1 shadow-xl max-md:inset-0 max-md:w-full max-md:border-l-0"
+      className="fixed inset-y-0 right-0 z-40 flex w-[var(--drawer-w,380px)] flex-col border-l border-bd bg-s1 shadow-xl max-md:inset-0 max-md:w-full max-md:border-l-0 outline-none"
     >
       <ResizeEdge width={width} onResize={setWidth} />
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-bd px-4 max-md:h-[52px] max-md:gap-1 max-md:px-1">
@@ -1224,18 +1230,15 @@ function InboxLinks({ task }: { task: Task }) {
 /** The task's cost so far (VM-1748): its share of its work runs, and why it is marked when it costs an outlier. */
 function TaskCostField({ task, project }: { task: Task; project: Project }) {
   const q = useTaskCosts(project.id);
-  const cost = q.data?.items.find((c) => c.task_id === task.id);
-  if (q.isPending) return <span className="text-tx3">…</span>;
-  if (!cost || cost.cost_usd <= 0) return <span className="text-tx3">no run cost yet</span>;
-  const why = outlierText(cost, q.data);
   return (
-    <span className="flex min-w-0 flex-col gap-0.5" data-testid="task-cost-field">
-      <span className="text-[12px]">
-        <CostMark cost={cost} />
-        <span className="text-tx3">{` · ${cost.runs.toString()} work run${cost.runs === 1 ? '' : 's'}`}</span>
-      </span>
-      {why ? <span className="text-[12px] leading-[17px] break-words text-red">{why}</span> : null}
-    </span>
+    <TaskCostView
+      taskId={task.id}
+      costs={q.data}
+      pending={q.isPending}
+      error={q.error}
+      retrying={q.isFetching}
+      onRetry={() => void q.refetch()}
+    />
   );
 }
 

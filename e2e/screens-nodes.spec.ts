@@ -17,6 +17,27 @@ async function step(page: Page, title: string, body: () => Promise<void>): Promi
 test('nodes: add a machine, provision it and remove one being added', { tag: '@smoke' }, async ({ page }, info) => {
   test.setTimeout(180_000);
   const w = watch(page);
+  await step(page, 'add node: keyboard focus stays in the dialog and returns to the opener (VM-2052)', async () => {
+    await page.goto(`${base()}/nodes`);
+    await settle(page);
+    const opener = page.getByRole('button', { name: 'Add node' });
+    await opener.focus();
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    const inDialog = () => dialog.evaluate((d) => d.contains(document.activeElement));
+    expect(await inDialog()).toBe(true);
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press(i % 4 === 3 ? 'Shift+Tab' : 'Tab');
+      expect(await inDialog(), `Tab ${i + 1} left the dialog`).toBe(true);
+    }
+    // The page behind is inert while the dialog is open.
+    expect(await page.locator('[inert]').count()).toBeGreaterThan(0);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(opener).toBeFocused();
+    expect(await page.locator('[inert]').count()).toBe(0);
+  });
   await step(page, 'add node: bootstrap line, the machine shows up, manual join command (task 422)', async () => {
     await page.goto(`${base()}/nodes`);
     await settle(page);

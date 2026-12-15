@@ -191,7 +191,10 @@ async function waitForApproval(ctx: Context, item: InboxItem): Promise<number> {
     const current = await ctx.call('getInboxItem', { params: { id: item.id } });
     const answer = current.answer;
     if (answer?.option === 'approve') {
-      ctx.out(`approved by ${answer.by}${answer.text ? `: ${answer.text}` : ''}`);
+      const line = `approved by ${answer.by}${answer.text ? `: ${answer.text}` : ''}`;
+      // With --json stdout stays the item (VM-2007): the line goes to stderr like the other progress.
+      if (ctx.json) ctx.io.err(line);
+      else ctx.out(line);
       return 0;
     }
     if (answer || current.status === 'resolved') {
@@ -718,7 +721,9 @@ export const inboxCommands: Command[] = [
         type: 'string',
         value: '<trigger>',
         description:
-          'merged:<KEY> | deployed:<KEY>[@<pipeline>] (a succeeded pipeline run; @master = the master itself) | answered:<inbox id>',
+          "merged:<KEY> (done) | deployed:<KEY> (the running master contains the task's merge commit; in a project " +
+          'the master is not built from: any succeeded pipeline run after it) | deployed:<KEY>@<pipeline> (a run of ' +
+          'that pipeline succeeded after the task was done) | answered:<inbox id>',
       },
       for: {
         type: 'string',

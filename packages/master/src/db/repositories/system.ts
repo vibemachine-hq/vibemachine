@@ -235,6 +235,8 @@ export interface EventListFilter {
 /** Append-only activity / audit log. */
 export function eventRepository({ db, newId, now }: RepoContext) {
   return {
+    /** Use the same clock as durable event timestamps for relative lookbacks. */
+    nowMs: () => Date.parse(now()),
     append(input: EventInput): ActivityEvent {
       return db
         .insert(events)
@@ -536,6 +538,11 @@ export function apiTokenRepository({ db, newId, now }: RepoContext) {
     .from(apiTokens)
     .where(eq(apiTokens.hash, sql.placeholder('hash')))
     .prepare();
+  const byId = db
+    .select(tokenMeta)
+    .from(apiTokens)
+    .where(eq(apiTokens.id, sql.placeholder('id')))
+    .prepare();
   return {
     create(input: ApiTokenInput): ApiToken {
       return db
@@ -554,7 +561,7 @@ export function apiTokenRepository({ db, newId, now }: RepoContext) {
     },
 
     get(id: string): ApiToken | undefined {
-      return db.select(tokenMeta).from(apiTokens).where(eq(apiTokens.id, id)).get();
+      return byId.get({ id });
     },
 
     findByHash(hash: string): ApiToken | undefined {

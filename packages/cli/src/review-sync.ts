@@ -3,7 +3,9 @@
  * `vibem task review <KEY>` brings every writable session repo with new commits up to date with its `merge_to`, pushes
  * the run branch and asks the master to merge the task (`integrate`, VM-1603):
  *
- * 1. `git fetch origin <merge_to>`; nothing new on the run branch → the repo is skipped.
+ * 1. `git fetch origin <merge_to>`; repos without new work are skipped unless all are already contained (VM-1997). A
+ *    remote without `merge_to` yet (an empty remote, VM-69) gets the run branch pushed and the task goes to review
+ *    unmerged: the run-end merge creates the branch (VM-2005).
  * 2. `merge_to` not in HEAD → `git merge --no-edit origin/<merge_to>`. A conflict stops with exit 3 `behind_merge_to`
  *    and the files (the merge stays in progress for the agent to resolve); a clean merge where both sides changed the
  *    same files stops too, after the merge commit, so the agent re-runs those tests first.
@@ -96,7 +98,13 @@ export type RepoSync =
   /** `merge_to` does not merge cleanly: the merge is in progress with conflicts in `files`. */
   | { repo: string; status: 'conflict'; files: string[] }
   /** Merged cleanly, but `files` changed on both sides: re-run their tests before reviewing again. */
-  | { repo: string; status: 'overlap'; files: string[] };
+  | { repo: string; status: 'overlap'; files: string[] }
+  /**
+   * The remote has no `merge_to` branch yet (an empty remote, a new project's first run: VM-69 `remote_empty`, or
+   * `branch_missing`): the run branch with new commits is pushed, and the task goes to review unmerged so the run-end
+   * merge creates the branch (VM-2005).
+   */
+  | { repo: string; status: 'no_merge_to'; sha: string };
 
 const lines = (s: string) =>
   s
@@ -114,7 +122,27 @@ async function must(git: GitRun, dir: string, args: readonly string[], what: str
 export async function syncRepo(git: GitRun, repo: PlanRepo, branch: string): Promise<RepoSync> {
   const { dir, track } = repo;
   const remote = `refs/remotes/origin/${track}`;
-  await must(git, dir, ['fetch', '--quiet', 'origin', `+refs/heads/${track}:${remote}`], `git fetch origin ${track}`);
+  const fetched = await git(dir, ['fetch', '--quiet', 'origin', `+refs/heads/${track}:${remote}`]);
+  if (fetched.code !== 0) {
+    // `--exit-code`: 2 = the remote answered and has no such branch; anything else is the fetch's own failure.
+    const probe = await git(dir, ['ls-remote', '--exit-code', '--heads', 'origin', `refs/heads/${track}`]);
+    if (probe.code !== 2) {
+      throw new Error(
+        `git fetch origin ${track} failed in ${dir}: ${(fetched.stderr || fetched.stdout).trim().slice(0, 500)}`,
+      );
+    }
+    // No commit yet (an unborn branch): nothing of this repo to review.
+    if ((await git(dir, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])).code !== 0) {
+      return { repo: repo.name, status: 'nothing' };
+    }
+    await must(git, dir, ['push', '--quiet', 'origin', `HEAD:refs/heads/${branch}`], `git push origin ${branch}`);
+    const sha = (await must(git, dir, ['rev-parse', 'HEAD'], 'git rev-parse')).trim();
+    return { repo: repo.name, status: 'no_merge_to', sha };
+  }
+  // An unborn session branch (no commit yet) has no work to review.
+  if ((await git(dir, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])).code !== 0) {
+    return { repo: repo.name, status: 'nothing' };
+  }
   const ahead = Number((await must(git, dir, ['rev-list', '--count', `${remote}..HEAD`], 'git rev-list')).trim());
   if (!ahead) return { repo: repo.name, status: 'nothing' };
   let merged = false;
@@ -198,6 +226,19 @@ export interface ReviewInRun {
   err: (line: string) => void;
 }
 
+/**
+ * When one commit fixes several tasks, a previous review may already have landed it (VM-1997).
+ * Only name a commit actually pushed on this run's branch. A local tracking ref may be stale.
+ */
+async function containedTip(git: GitRun, repo: PlanRepo, branch: string): Promise<string | null> {
+  const ref = `refs/heads/${branch}`;
+  const head = await git(repo.dir, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
+  if (head.code !== 0) return null; // an unborn branch
+  const sha = head.stdout.trim();
+  const tips = await must(git, repo.dir, ['ls-remote', '--refs', 'origin', ref], 'git ls-remote');
+  return lines(tips).includes(`${sha}\t${ref}`) ? sha : null;
+}
+
 /** Steps 1–4 with the retry loop; returns the exit code (0 reviewed, {@link BEHIND_EXIT} stopped). */
 export async function reviewInRun(o: ReviewInRun): Promise<number> {
   if (o.noMerge) {
@@ -217,14 +258,37 @@ export async function reviewInRun(o: ReviewInRun): Promise<number> {
       return 0;
     }
     const ready: { repo: string; sha: string }[] = [];
+    const unborn: string[] = [];
     for (const repo of o.repos) {
       const s = await syncRepo(o.git, repo, o.branch);
+      if (s.status === 'no_merge_to') {
+        unborn.push(`${s.repo} (${repo.track})`);
+        continue;
+      }
       if (s.status === 'conflict' || s.status === 'overlap') {
         if (s.status === 'conflict') await o.attempts.set(o.key, failed + 1);
         o.err(behindMessage(o.key, repo, s.status, s.files, failed + (s.status === 'conflict' ? 1 : 0)));
         return BEHIND_EXIT;
       }
       if (s.status === 'ready') ready.push({ repo: s.repo, sha: s.sha });
+    }
+    // A merge branch the remote does not have yet is created by the run-end merge (VM-69, VM-2005): the task goes to
+    // review unmerged, its branch is pushed.
+    if (unborn.length) {
+      await o.review(null);
+      await o.attempts.set(o.key, 0);
+      o.out(
+        `${o.key}: in review unmerged; the remote has no merge branch yet in ${unborn.join(', ')}: the run-end merge ` +
+          'creates it with your pushed branch',
+      );
+      return 0;
+    }
+    // Never let an unchanged repo from an earlier task stand in for new work in a different repo.
+    if (!ready.length) {
+      for (const repo of o.repos) {
+        const sha = await containedTip(o.git, repo, o.branch);
+        if (sha) ready.push({ repo: repo.name, sha });
+      }
     }
     const answer = await o.review(ready.length ? ready : null);
     if (!answer.conflict) {

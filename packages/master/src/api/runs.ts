@@ -22,6 +22,7 @@ import { controllerPermitted, ownerOrPermitted } from '../auth/allow-all.js';
 import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/index.js';
 import type { GlobalController, RunService, RunSummaries } from '../runs/index.js';
+import { runSideRules } from '../runs/side-modes.js';
 import { stopActorText } from '../runs/service.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
@@ -203,7 +204,11 @@ export function registerRunRoutes(
       assertReadsRun(api.permissions, principal?.grant, params.id);
       const run = runs.load(params.id);
       // A worker run's summary lives on the run (VM-1925); only this read carries it.
-      return { ...run, summary: deps.repos.runs.summary(run.id) };
+      return {
+        ...run,
+        ...(run.mode === 'dev' ? { work_kind: runSideRules(deps.repos, run) ?? ('dev' as const) } : {}),
+        summary: deps.repos.runs.summary(run.id),
+      };
     });
     registerRoute(api, routes.getRunGit, deps, ({ params, principal }) => {
       // Like GET /runs/:id (VM-883).

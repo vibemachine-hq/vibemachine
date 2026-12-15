@@ -1,4 +1,5 @@
 // Node run dispatch (task 268): run.start payload, run.status/run.exit reports, run token in the session env.
+import { randomBytes } from 'node:crypto';
 import { PromptService } from '../prompts/service.js';
 import { GitReadProxy, READ_PROXY_USER } from '../git/read-proxy.js';
 import type { NodeRunStartMessage, Project, Run } from '@vibem/shared';
@@ -1009,6 +1010,12 @@ describe('NodeRunDispatcher', () => {
     // The agent's own `task start` of it is a no-op for the run that holds it.
     const devWho = { kind: 'run', actor: `run:${devRun.id}`, runId: devRun.id, mode: 'dev' } as const;
     expect(tasks.act(mdb.repos.tasks.get(devTask.id)!, 'start', devWho).status).toBe('in_progress');
+    // An explicit assignment must be started before the session boots as well (VM-2021).
+    const assigned = tasks.create(project.id, { title: 'assigned' } as never, { kind: 'controller', actor: 'system' });
+    const dedicated = mkRun({ task_ids: [assigned.id] });
+    await d.start(dedicated);
+    expect(mdb.repos.tasks.get(assigned.id)?.status).toBe('in_progress');
+    expect(tasks.next(project.id, 'dev', { runId: mkRun().id }).task).toBeNull();
     // The direct-mode dev phase closes after `cycle.max_hours` while review work waits (VM-1785/VM-1786; `cycle.size`
     // is retired): a later dev run's first task then stays ready.
     tasks.act(mdb.repos.tasks.get(devTask.id)!, 'review', devWho);
@@ -1398,6 +1405,66 @@ describe('work runs kept on a usage limit (VM-1677)', () => {
 });
 
 describe('NodeRunDispatcher git (task 269)', () => {
+  it('recovers provider credentials on re-adoption without rotating a live run token (VM-2013)', async () => {
+    const git = new FakeGitProvider();
+    await git.createRepo({ name: 'alpha-workspace' } as never);
+    const remote = git.repos.get('alpha-workspace')!.cloneUrl;
+    mdb.repos.repos.update(mdb.repos.repos.list(project.id)[0]!.id, { remote });
+    const key = randomBytes(32);
+    const master = () => {
+      const redactor = new Redactor();
+      const readProxy = new GitReadProxy(Date.now, mdb.repos.gitGrants);
+      const vault = new SecretVault({ repos: mdb.repos, key, redactor });
+      const dispatch = new NodeRunDispatcher({
+        repos: mdb.repos,
+        nodes: { startRun: () => Promise.resolve(), stopRun: () => Promise.resolve(true) },
+        runs,
+        tokens,
+        events,
+        redactor,
+        git,
+        readProxy,
+        vault,
+      });
+      return { dispatch, redactor, readProxy, vault };
+    };
+    const first = master();
+    const run = mkRun();
+    await first.dispatch.start(run);
+    mdb.repos.runs.update(run.id, { status: 'running' });
+    const identity = { id: run.id, project_id: project.id, node_id: nodeId };
+    const original = first.dispatch.sessionEnv(identity);
+    const row = mdb.repos.gitGrants.recover()[0]!;
+    expect(row.value_enc).not.toContain(original.VIBEM_GIT_PUSH_TOKEN!);
+    expect(first.vault.runGit.open('another-run', row.value_enc)).toBeUndefined();
+    const next = master();
+    const adopted = next.dispatch.sessionEnv({ ...identity, adopt: true });
+    expect(adopted).toMatchObject({
+      VIBEM_GIT_USER: expect.any(String),
+      VIBEM_GIT_ORIGIN: new URL(remote).origin,
+      VIBEM_GIT_PUSH_TOKEN: expect.any(String),
+    });
+    expect(adopted.VIBEM_GIT_PUSH_TOKEN === original.VIBEM_GIT_PUSH_TOKEN).toBe(true);
+    expect(adopted.VIBEM_TOKEN).toBeUndefined();
+    expect(next.redactor.redactString(adopted.VIBEM_GIT_PUSH_TOKEN!)).not.toBe(adopted.VIBEM_GIT_PUSH_TOKEN);
+    expect(next.readProxy.access(original.VIBEM_GIT_READ_TOKEN!)).toMatchObject({
+      runId: run.id,
+      push: { branch: `vibem/run-${run.id}` },
+    });
+    next.dispatch.onExit(nodeId, {
+      type: 'run.exit',
+      run_id: run.id,
+      outcome: 'succeeded',
+      reason: 'finished',
+      exit_code: 0,
+      oom: false,
+      killed: false,
+      at: new Date().toISOString(),
+    });
+    expect(next.readProxy.access(original.VIBEM_GIT_READ_TOKEN!)).toBeUndefined();
+    expect(mdb.sqlite.prepare('select count(*) as n from run_git_env').get()).toEqual({ n: 0 });
+  });
+
   it('a gitea provider adds VIBEM_GITEA_URL (the gitea MCP host) to the session env (task 292)', async () => {
     const git = new FakeGitProvider();
     (git as { name: string }).name = 'gitea';

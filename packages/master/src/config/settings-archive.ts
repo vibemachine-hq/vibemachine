@@ -14,12 +14,11 @@
 import { and, eq, getTableColumns, isNull } from 'drizzle-orm';
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import {
-  DANGER_SWITCHES,
-  OLD_SWITCH_KEYS,
   SETTINGS_ARCHIVE_ENTITIES,
   SETTINGS_ARCHIVE_FORMAT,
   SETTINGS_ARCHIVE_VERSION,
   VERSION,
+  migrateConfigLayer,
   parseExternalSecretRef,
   type Integration,
   type IntegrationCreate,
@@ -29,12 +28,14 @@ import {
   type SettingsImportItem,
   type SettingsImportResult,
 } from '@vibem/shared';
+import { dangerDroppedNote, withoutDangerKeys } from '../auth/presets.js';
 import { migrationState, type MasterDatabase } from '../db/index.js';
 import * as t from '../db/schema.js';
 import type { EventBus } from '../events/bus.js';
 import type { IntegrationService } from '../integrations/service.js';
 import { pipelineSecrets } from '../projects/export.js';
 import { configChanges, deepMerge } from '../projects/import.js';
+import { splitRuleExtras } from '../prompts/rules-migration.js';
 import type { PromptService } from '../prompts/service.js';
 import type { ConfigService } from './service.js';
 
@@ -125,7 +126,22 @@ export class SettingsArchiver {
 
     // Config: merged into this master's; danger switches never (an archive edited by hand included).
     const before = (repos.config.get()?.data ?? {}) as Row;
-    const incoming = withoutDanger(archive.config);
+    const stripped = withoutDangerKeys(archive.config as JsonObject);
+    const droppedNote = dangerDroppedNote(stripped.dropped, 'imported');
+    if (droppedNote) notes.push(droppedNote);
+    // An older archive is read as its current form first (VM-2028): pre-VM-1735 run instructions become the global
+    // rules prompts (with the archive's prompts below), retired keys their successors; the result lists what is stored.
+    const split = splitRuleExtras(stripped.doc);
+    const migrated = migrateConfigLayer(split.layer ?? stripped.doc);
+    const incoming = migrated.doc as Row;
+    for (const c of migrated.changes) notes.push(`config: ${c.note}`);
+    const archivedPrompts = new Set(archive.entities.prompts.map((p) => String(p.name)));
+    const ruleRows = split.rules
+      .filter((r) => !archivedPrompts.has(r.name))
+      .map((r) => {
+        notes.push(`\`${r.key}\` of the archive → the global rules prompt \`${r.name}\` (VM-1735)`);
+        return { name: r.name, body: r.body } as Row;
+      });
     const merged = deepMerge(before, incoming);
     const config = configChanges(before, merged);
     // Applied last: it may name the integrations created below (notification channels).
@@ -190,7 +206,7 @@ export class SettingsArchiver {
         String(p.body),
       ]),
     );
-    for (const row of archive.entities.prompts) {
+    for (const row of [...archive.entities.prompts, ...ruleRows]) {
       const name = String(row.name);
       const body = String(row.body ?? '');
       const current = prompts.get(name);
@@ -354,19 +370,9 @@ function secretUses(config: Row, entities: Record<SettingsArchiveEntity, Row[]>)
     .map(([name, where]) => ({ name, where: [...where].sort() }));
 }
 
-/** The config without its danger switches (they go on only with the password, SPEC §17.18). */
+/** The config without its danger switches and the keys they opened (they go on only with the password, SPEC §17.18). */
 function withoutDanger(data: Row): Row {
-  // The presets' markers (VM-1929) go too; their permission keys expire with them.
-  const { permissions_presets: _presets, ...out } = data;
-  const controllers = out.controllers as Row | undefined;
-  if (!controllers || typeof controllers !== 'object') return out;
-  const rest = { ...controllers };
-  for (const sw of [...DANGER_SWITCHES, ...OLD_SWITCH_KEYS]) {
-    delete rest[sw];
-    delete rest[`${sw}_until`];
-  }
-  delete rest.danger_mode_node;
-  return { ...out, controllers: rest };
+  return withoutDangerKeys(data as JsonObject).doc as Row;
 }
 
 /** The JSON merge patch that turns `before` into `after` (only additions and changes: a merge never removes). */

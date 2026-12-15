@@ -25,7 +25,7 @@ export function harnessOf(provider: string): Harness | undefined {
 }
 
 export { ClaudeCodeAdapter, CLAUDE_EFFORT_LEVELS, type ClaudeAdapterOptions } from './claude.js';
-export { CodexAdapter, CODEX_EFFORT_LEVELS, type CodexAdapterOptions } from './codex.js';
+export { CodexAdapter, CODEX_EFFORT_LEVELS, codexUsage, type CodexAdapterOptions } from './codex.js';
 export { isAuthFailure, limitFromText, resetFromText, type TextLimit } from './limits.js';
 export { renderMcpConfig, type McpFormat, type McpServerSpec, type RenderedMcpConfig } from './mcp.js';
 export { estimateCostUsd, priceOf, PRICES, PRICE_TABLE_VERSION } from './pricing.js';

@@ -20,6 +20,9 @@ import {
   tokenParts,
   totalTokens,
   UsagePage,
+  ProjectScope,
+  ProjectScopeNote,
+  projectScope,
   usageBuckets,
 } from './UsagePage.js';
 
@@ -259,5 +262,53 @@ describe('UsagePage', () => {
     expect(html).toContain('Runs of the range by their whole cost, also what they spent outside it.');
     expect(html).toContain('href="/projects/shop/runs/01RUN000000000000000000001"');
     expect(html).not.toContain('undefined');
+  });
+});
+
+describe('project scope (VM-1989)', () => {
+  const projects = [{ id: '01PROJ00000000000000000001', slug: 'shop', name: 'Shop' }];
+  const noop = () => {};
+  const scope = (project: string | null, list: typeof projects | undefined, error: unknown = null) =>
+    renderToString(
+      <>
+        <ProjectScope project={project} projects={list} error={error} onChange={noop} />
+        <ProjectScopeNote project={project} projects={list} error={error} onClear={noop} />
+      </>,
+    );
+
+  it('tells all, listed, loading, unlisted and unknown apart', () => {
+    expect(projectScope(null, undefined, new Error('x'))).toBe('all');
+    expect(projectScope('shop', projects, null)).toBe('listed');
+    expect(projectScope('shop', undefined, null)).toBe('loading');
+    expect(projectScope('shop', undefined, new Error('Forbidden'))).toBe('unlisted');
+    expect(projectScope('gone', projects, null)).toBe('unknown');
+  });
+
+  it('a listed project is selected by name, with no note', () => {
+    const html = scope('shop', projects);
+    expect(html).toMatch(/<option value="shop" selected="">Shop<\/option>/);
+    expect(html).not.toContain('usage-project-note');
+  });
+
+  it('a failed list keeps the filtered slug selected, says so and offers all projects', () => {
+    const html = scope('shop', undefined, new Error('Forbidden.'));
+    expect(html).toMatch(/<option value="shop" selected="">shop<\/option>/);
+    expect(html).not.toMatch(/<option value="" selected="">/);
+    expect(html).toContain('Could not load the project list: Forbidden. Showing usage of “shop” only.');
+    expect(html).toContain('Show all projects');
+  });
+
+  it('a failed list without a filter only says the list failed', () => {
+    const html = scope(null, undefined, new Error('Forbidden'));
+    expect(html).toMatch(/<option value="" selected="">All projects<\/option>/);
+    expect(html).toContain('Could not load the project list: Forbidden.');
+    expect(html).not.toContain('Show all projects');
+  });
+
+  it('a stale slug is selected as not found, with a way back to all projects', () => {
+    const html = scope('no-such-project', projects);
+    expect(html).toMatch(/<option value="no-such-project" selected="">no-such-project \(not found\)<\/option>/);
+    expect(html).toContain('No project “no-such-project”: nothing matches this filter.');
+    expect(html).toContain('Show all projects');
   });
 });

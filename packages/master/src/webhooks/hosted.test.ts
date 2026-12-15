@@ -239,9 +239,10 @@ describe('GitHub webhooks (task VM-781)', () => {
       action: 'completed',
       workflow_run: {
         id: 77,
+        event: 'schedule',
         name: 'Nightly',
         conclusion: 'success',
-        head_branch: 'develop',
+        head_branch: 'main',
         head_sha: 'f'.repeat(40),
         html_url: 'https://github.com/octo/code/actions/runs/77',
         updated_at: '2026-12-09T03:10:00Z',
@@ -258,7 +259,7 @@ describe('GitHub webhooks (task VM-781)', () => {
     expect(recorded).toHaveLength(1);
     expect(recorded[0]!.data).toMatchObject({
       workflow: 'Nightly',
-      branch: 'develop',
+      branch: 'main',
       conclusion: 'success',
       url: 'https://github.com/octo/code/actions/runs/77',
       host_run_id: '77',

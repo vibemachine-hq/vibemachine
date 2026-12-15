@@ -6,14 +6,13 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RULE_MODES, rulesPromptName, type Project, type Prompt, type RuleMode } from '@vibem/shared';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ProvenanceBadge } from '../../ui/ConfigEditor.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
-import { GLOBAL_PROMPTS_KEY, promptsKey } from './PromptOverrides.js';
 
 /** The rules sections of a layer: the common rules, then one per mode. */
 export const RULE_SECTIONS: readonly { mode: RuleMode | null; title: string; hint: string }[] = [
@@ -33,19 +32,40 @@ export function ownRule(list: readonly Prompt[] | undefined, mode: RuleMode | nu
   return list?.find((p) => p.name === rulesPromptName(mode) && p.scope === scope);
 }
 
+/** The listing filter of a layer's rules prompts (VM-1986): names holding `rules`, the exact names kept after. */
+export const RULES_FILTER = { filter: { name: { contains: 'rules' } }, limit: 500 } as const;
+
+/**
+ * The rules prompts of a layer (VM-1986): listed by name (`rules`, `rules.<mode>`) — an unfiltered listing has pages,
+ * and a layer with many prompts holds them past the first. `own` = the layer's own (a project's: scope project; its
+ * listing also holds the global prompts it inherits), `global` = the global ones (the global layer: the same list).
+ */
+export async function layerRules(list: {
+  global: () => Promise<Prompt[]>;
+  project?: () => Promise<Prompt[]>;
+}): Promise<{ global: Prompt[]; own: Prompt[] }> {
+  const names = new Set<string>(RULE_SECTIONS.map((s) => rulesPromptName(s.mode)));
+  const global = (await list.global()).filter((p) => names.has(p.name));
+  if (!list.project) return { global, own: global };
+  const own = (await list.project()).filter((p) => names.has(p.name) && p.scope === 'project');
+  return { global, own };
+}
+
 export function RulesPanel({ project }: { project: Project | null }) {
   const scope = project ? 'project' : 'global';
-  const global = useQuery({
-    queryKey: GLOBAL_PROMPTS_KEY,
-    queryFn: async () => (await api.ops.listGlobalPrompts({ query: { limit: 500 } as never })).items as Prompt[],
-  });
-  const own = useQuery({
-    queryKey: project ? promptsKey(project.id) : GLOBAL_PROMPTS_KEY,
-    queryFn: async () =>
-      project
-        ? ((await api.ops.listProjectPrompts({ params: { id: project.id }, query: { limit: 500 } as never }))
-            .items as Prompt[])
-        : ((await api.ops.listGlobalPrompts({ query: { limit: 500 } as never })).items as Prompt[]),
+  const rules = useQuery({
+    queryKey: ['rules', 'layer', project?.id ?? 'global'],
+    queryFn: () =>
+      layerRules({
+        global: async () => (await api.ops.listGlobalPrompts({ query: RULES_FILTER as never })).items as Prompt[],
+        ...(project
+          ? {
+              project: async () =>
+                (await api.ops.listProjectPrompts({ params: { id: project.id }, query: RULES_FILTER as never }))
+                  .items as Prompt[],
+            }
+          : {}),
+      }),
   });
   const preview = project ? `/projects/${project.slug}/settings?section=prompts` : '/settings/prompts';
   return (
@@ -65,9 +85,9 @@ export function RulesPanel({ project }: { project: Project | null }) {
           {' is the repository’s own: runs get it as CLAUDE.md and AGENTS.md in the checkout, versioned with the code.'}
         </p>
       </Card>
-      {own.error ? (
-        <Note tone="red">{errorMessage(own.error)}</Note>
-      ) : !own.data ? (
+      {rules.error ? (
+        <Note tone="red">{errorMessage(rules.error)}</Note>
+      ) : !rules.data ? (
         <Note>Loading…</Note>
       ) : (
         RULE_SECTIONS.map((s) => (
@@ -75,13 +95,22 @@ export function RulesPanel({ project }: { project: Project | null }) {
             key={s.title}
             project={project}
             section={s}
-            own={ownRule(own.data, s.mode, scope)}
-            inherited={project ? ownRule(global.data, s.mode, 'global') : undefined}
+            own={ownRule(rules.data.own, s.mode, scope)}
+            inherited={project ? ownRule(rules.data.global, s.mode, 'global') : undefined}
           />
         ))
       )}
     </div>
   );
+}
+
+/**
+ * The editor text after the saved rule changed from `prev` to `saved` (VM-1987): a draft that still showed `prev`
+ * (nothing typed, or a revert) follows the new version; one with edits of its own — typed while a save was in flight,
+ * or open while another tab saved — is kept as an unsaved draft, never overwritten.
+ */
+export function nextDraft(draft: string, prev: string, saved: string): string {
+  return draft.trim() === prev.trim() ? saved : draft;
 }
 
 function RuleCard({
@@ -99,15 +128,23 @@ function RuleCard({
   const name = rulesPromptName(section.mode);
   const saved = own?.body ?? '';
   const [draft, setDraft] = useState(saved);
-  useEffect(() => setDraft(saved), [saved]);
+  const prevSaved = useRef(saved);
+  useEffect(() => {
+    const prev = prevSaved.current;
+    prevSaved.current = saved;
+    setDraft((d) => nextDraft(d, prev, saved));
+  }, [saved]);
   const dirty = draft.trim() !== saved.trim();
   const [showHistory, setShowHistory] = useState(false);
   const [reverting, setReverting] = useState<number | null>(null);
-  const invalidate = () => {
-    void qc.invalidateQueries({ queryKey: ['prompts'] });
-    void qc.invalidateQueries({ queryKey: ['harness'] });
-    void qc.invalidateQueries({ queryKey: ['rules'] });
-  };
+  // Awaited by the mutations: Save stays pending until the new version is loaded, so a second save never sends
+  // the old version as ifVersion (VM-1987).
+  const invalidate = () =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: ['prompts'] }),
+      qc.invalidateQueries({ queryKey: ['harness'] }),
+      qc.invalidateQueries({ queryKey: ['rules'] }),
+    ]);
   const history = useQuery({
     queryKey: ['rules', 'history', project?.id ?? 'global', name, own?.version ?? 0],
     enabled: showHistory && Boolean(own),

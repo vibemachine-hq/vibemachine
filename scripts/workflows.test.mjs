@@ -266,8 +266,19 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
     expect(text).toMatch(
       /^concurrency:\n {2}group: images-\$\{\{ github\.event_name == 'pull_request' && github\.ref \|\| github\.sha \}\}\n {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m,
     );
-    expect(text).toMatch(
-      /run: node scripts\/image-release\.mjs \$\{\{ github\.ref == 'refs\/heads\/main' && '--release-tags-from origin' \|\| '' \}\}/,
+    // Main pushes look the tags up on origin; the canonical repo's claim the nightly tag before the build (VM-1964).
+    const meta = text.slice(text.indexOf('\n  meta:\n'), text.indexOf('\n  build:\n'));
+    expect(meta).toContain(
+      [
+        '        run: >-',
+        '          node scripts/image-release.mjs',
+        "          ${{ github.ref == 'refs/heads/main' && '--release-tags-from origin' || '' }}",
+        "          ${{ github.ref == 'refs/heads/main' && github.repository == 'vibemachine-hq/vibemachine' && '--claim' || '' }}",
+      ].join('\n'),
+    );
+    expect(meta).toMatch(/^ {4}permissions:\n {6}contents: write$/m);
+    expect(meta).toContain(
+      "persist-credentials: ${{ github.ref == 'refs/heads/main' && github.repository == 'vibemachine-hq/vibemachine' }}",
     );
     expect(text).not.toMatch(/outputs\.skip/);
     expect(text).toMatch(/^ {6}retag: \$\{\{ steps\.release\.outputs\.retag \}\}$/m);

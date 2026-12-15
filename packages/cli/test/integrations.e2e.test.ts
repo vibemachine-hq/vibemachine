@@ -1,5 +1,6 @@
 // `vibem integration ls|add|show|set|test|rm` (task VM-817) against a real test master with a fake adapter.
 import { FakeIntegrationAdapter } from '@vibem/shared/testing';
+import type { Run } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { main } from '../src/index.js';
 import { fakeIO } from './io.js';
@@ -191,5 +192,70 @@ describe('vibem integration smoke (VM-822)', () => {
       skipped: 2,
       results: [{ provider: 'github' }, { provider: 'telegram' }],
     });
+  });
+});
+
+// VM-1956: an owner-applied `integration set` from a session printed 'applied by the owner' and then crashed — the
+// chat carries at most 4000 characters of the call's answer, so a long integration arrived cut to a string.
+describe('vibem integration set as an owner_action (VM-1956)', () => {
+  const CUT = `{"id":"x","name":"github-hq","settings":{${'"k":1,'.repeat(10)}…`;
+
+  async function ownerApplied(scope: (run: Run) => { scope: string; name?: string }, mode: string, json = false) {
+    expect(
+      (await run(['integration', 'add', 'github-hq', '--provider', 'fakehub', '--token', '-'], `${TOKEN}\n`)).code,
+    ).toBe(0);
+    const project = m.db.repos.projects.list()[0]!;
+    const session = m.db.repos.runs.create({
+      project_id: project.id,
+      mode,
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    } as never) as Run;
+    const token = m.tokens.create(scope(session)).secret;
+    const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: token, VIBEM_RUN_ID: session.id } });
+    const sleep = io.sleep!;
+    io.sleep = (ms) => {
+      for (const r of m.db.repos.chatRequests.listByRun(session.id, ['pending'])) {
+        // The owner applied it; the session gets the answer cut to a string.
+        m.db.repos.chatRequests.resolve(r.id, {
+          state: 'answered',
+          answer: { decision: 'applied', status: 200, result: CUT },
+          summary: 'applied',
+          resolved_by: 'owner',
+          delivered_to: session.id,
+        });
+      }
+      return sleep(ms);
+    };
+    const argv = [
+      'integration',
+      'set',
+      'github-hq',
+      '--projects',
+      'shop',
+      '--why',
+      'hq repos',
+      '--approval-wait',
+      '30',
+    ];
+    const code = await main(json ? [...argv, '--json'] : argv, io);
+    return { code, out: io.stdout.join('\n'), err: io.stderr.join('\n') };
+  }
+
+  it('a controller session: the CLI reads the integration again, prints it and exits 0', async () => {
+    const res = await ownerApplied((r) => ({ scope: `controller:${r.project_id}`, name: `run ${r.id}` }), 'controller');
+    expect(res.code, res.err).toBe(0);
+    expect(res.err).toMatch(/applied by the owner/);
+    expect(res.out).toMatch(/^github-hq: version \d+/);
+  });
+
+  it('a session that may not read it back: a note instead of a crash, exit 0', async () => {
+    const res = await ownerApplied((r) => ({ scope: `run:${r.id}` }), 'chat', true);
+    expect(res.code, res.err).toBe(0);
+    expect(res.err).not.toMatch(/toLowerCase/);
+    expect(res.err).toMatch(/applied by the owner \(\S+\); its answer is longer than a chat carries/);
+    expect(res.out).toBe('');
   });
 });

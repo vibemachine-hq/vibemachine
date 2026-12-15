@@ -183,10 +183,11 @@ describe('task status machine (task 19)', () => {
   it('walks the happy path: ready → in_progress → review → done (dev run, test run)', async () => {
     const t = await add({ title: 'Feature' });
     const dev = runToken('dev');
-    const test = runToken('test');
     const started = await act(t.key, 'start', dev);
     expect(started.body).toMatchObject({ status: 'in_progress', started_at: expect.any(String) });
     expect((await act(t.key, 'review', dev)).body.status).toBe('review');
+    // The test session starts after the review: the work is in its checkout (VM-1962).
+    const test = runToken('test');
     // Dev runs never set done; test runs cannot start.
     expect((await act(t.key, 'done', dev)).status).toBe(403);
     expect((await act(t.key, 'start', test)).status).toBe(403);
@@ -203,9 +204,9 @@ describe('task status machine (task 19)', () => {
   it('owner_review: verify → verified + approval inbox item; only the owner closes it', async () => {
     const t = await add({ title: 'Needs review', owner_review: true });
     const dev = runToken('dev');
-    const test = runToken('test');
     await act(t.key, 'start', dev);
     await act(t.key, 'review', dev);
+    const test = runToken('test');
     expect((await act(t.key, 'done', test)).status).toBe(409);
     const verified = await act(t.key, 'verify', test, 'all acceptance criteria pass');
     expect(verified.body.status).toBe('verified');
@@ -241,12 +242,12 @@ describe('task status machine (task 19)', () => {
 
   it('reject → ready with attempts+1 and the note as handoff; max_attempts → blocked + inbox item', async () => {
     const t = await add({ title: 'Flaky', max_attempts: 2 });
-    const dev = runToken('dev');
-    const test = runToken('test');
     const cycle = async (note: string) => {
+      // Rejection ends both claims. Each attempt gets a new worker and a checkout with that review.
+      const dev = runToken('dev');
       await act(t.key, 'start', dev);
       await act(t.key, 'review', dev);
-      return act(t.key, 'reject', test, note);
+      return act(t.key, 'reject', runToken('test'), note);
     };
     const r1 = await cycle('button misaligned');
     expect(r1.body).toMatchObject({ status: 'ready', attempts: 1, handoff: 'Rejected (attempt 1): button misaligned' });

@@ -299,6 +299,44 @@ export function parseValue(text: string, current: unknown): Parsed {
  */
 export type PendingEdit = { kind: 'set'; value: unknown; invalid?: string } | { kind: 'reset' };
 
+/** A secret pasted in place (`{"value": …}`, inline secrets VM-67) anywhere in `v`. */
+function holdsPastedSecret(v: unknown): boolean {
+  if (Array.isArray(v)) return v.some(holdsPastedSecret);
+  if (typeof v !== 'object' || v === null) return false;
+  const keys = Object.keys(v);
+  if (keys.length === 1 && keys[0] === 'value') return true;
+  return Object.values(v).some(holdsPastedSecret);
+}
+
+/**
+ * Unsaved settings edits as a draft (VM-2073): JSON of `[path, edit]` pairs, so leaving the page or reloading keeps
+ * them until Save or Discard. Edits holding a pasted secret are left out: secret values never go to browser storage.
+ * `null` when nothing is left to keep.
+ */
+export function draftToJson(pending: ReadonlyMap<string, PendingEdit>): string | null {
+  const kept = [...pending].filter(([, e]) => e.kind === 'reset' || !holdsPastedSecret(e.value));
+  return kept.length ? JSON.stringify(kept) : null;
+}
+
+/** A stored draft back as pending edits; anything unreadable is dropped. */
+export function draftFromJson(text: string | null | undefined): Map<string, PendingEdit> {
+  const out = new Map<string, PendingEdit>();
+  if (!text) return out;
+  try {
+    const pairs: unknown = JSON.parse(text);
+    if (!Array.isArray(pairs)) return out;
+    for (const pair of pairs) {
+      if (!Array.isArray(pair) || typeof pair[0] !== 'string') continue;
+      const e = pair[1] as { kind?: unknown } | null;
+      if (e?.kind === 'reset') out.set(pair[0], { kind: 'reset' });
+      else if (e?.kind === 'set' && 'value' in e) out.set(pair[0], e as PendingEdit);
+    }
+  } catch {
+    // A broken draft is no draft.
+  }
+  return out;
+}
+
 /** The staged edits the schema refused, as [path, message]. */
 export function invalidEdits(pending: ReadonlyMap<string, PendingEdit>): [string, string][] {
   return [...pending].flatMap(([path, e]) =>

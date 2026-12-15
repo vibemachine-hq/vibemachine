@@ -344,6 +344,8 @@ export const TAKEOVER_PROTOCOL = 19;
 export const FILES_PROTOCOL = 13;
 /** `git.merge` (task 333): node-side merges of generic remotes. */
 export const GIT_MERGE_PROTOCOL = 14;
+/** Earlier nodes strip sha and would merge the moving branch tip (VM-1995). */
+export const GIT_MERGE_SHA_PROTOCOL = 48;
 export const GIT_MERGE_TIMEOUT_MS = 5 * 60_000;
 /** Built-in browser sessions (task 165) and their CDP target in `tunnel.open`. */
 export const BROWSER_PROTOCOL = 15;
@@ -1623,7 +1625,7 @@ export class NodeService {
   async gitMerge(nodeId: string, input: Omit<NodeGitMergeMessage, 'type' | 'request_id'>): Promise<MergeBranchResult> {
     const res = await this.request<NodeCommandResultMessage>(
       nodeId,
-      GIT_MERGE_PROTOCOL,
+      input.sha === undefined ? GIT_MERGE_PROTOCOL : GIT_MERGE_SHA_PROTOCOL,
       'node-side merges',
       GIT_MERGE_TIMEOUT_MS,
       (request_id) => ({ type: 'git.merge', request_id, ...input }),

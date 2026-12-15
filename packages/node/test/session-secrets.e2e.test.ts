@@ -125,33 +125,54 @@ describe('session secrets over the node channel (task 214)', () => {
       VIBEM_PROJECT: t.project.slug,
       // A dev run preloads the e2e guard (task VM-1031).
       VIBEM_E2E_GUARD: '1',
+      // First secrets request without in-memory dispatch state (VM-2013). Both proxy aliases use one grant.
+      VIBEM_GIT_PROXY: '/git-proxy',
+      VIBEM_GIT_USER: 'vibem-run',
+      VIBEM_GIT_TOKEN: expect.stringMatching(/^vgr_/),
+      VIBEM_GIT_READ_PROXY: '/git-proxy',
+      VIBEM_GIT_READ_PROXY_SSH: '1',
+      VIBEM_GIT_READ_TOKEN: env.VIBEM_GIT_TOKEN,
+      VIBEM_GIT_PUSH_BRANCH: `vibem/run-${run.id}`,
     });
     // Asking again replaces the run token (no pile-up of live tokens).
     const live = t.db.repos.apiTokens.list({ scope: `run:${run.id}` }).length;
     const again = await a.requestSecrets(run.id);
+    const grant = env.VIBEM_GIT_READ_TOKEN!;
+    expect(again.VIBEM_GIT_READ_TOKEN).toBe(grant);
     expect(again.VIBEM_TOKEN).not.toBe(env.VIBEM_TOKEN);
     expect(t.db.repos.apiTokens.list({ scope: `run:${run.id}` })).toHaveLength(live);
 
     // The agent prints the secret: the spool and the master's transcript get [REDACTED].
-    await a.runEvent(run.id, `export API_KEY=${SECRET}; echo ${SECRET}`, [{ kind: 'text', text: `key ${SECRET}` }]);
+    await a.runEvent(run.id, `export API_KEY=${SECRET}; echo ${SECRET} git=${grant}`, [
+      { kind: 'text', text: `key ${SECRET} git=${grant}` },
+    ]);
     const spooled = await allText(t.spoolDir);
     expect(spooled).toContain('[REDACTED]');
     expect(spooled).not.toContain(SECRET);
+    expect(spooled).toContain('git=[REDACTED]');
+    expect(spooled).not.toContain(grant);
     await until(() => t.app.transcripts!.read(run.id, { format: 'raw' }).items.length === 1);
-    expect(JSON.stringify(t.app.transcripts!.read(run.id, { format: 'raw' }))).not.toContain(SECRET);
+    const transcript = JSON.stringify(t.app.transcripts!.read(run.id, { format: 'raw' }));
+    expect(transcript).not.toContain(SECRET);
+    expect(transcript).toContain('git=[REDACTED]');
+    expect(transcript).not.toContain(grant);
     // Identity values stay readable (task 273); the run token is still redacted.
     await a.runEvent(run.id, `RUN=${run.id} NODE=${run.node_id} P=${t.project.slug} T=${again.VIBEM_TOKEN}`, []);
     const spooled2 = await allText(t.spoolDir);
     expect(spooled2).toContain(`RUN=${run.id} NODE=${run.node_id} P=${t.project.slug} T=[REDACTED]`);
     expect(spooled2).not.toContain(again.VIBEM_TOKEN);
     await a.closeRun(run.id);
-    expect(await allText(t.dataDir.root)).not.toContain(SECRET);
+    const disk = await allText(t.dataDir.root);
+    expect(disk).not.toContain(SECRET);
+    expect(disk).not.toContain(grant);
 
     // The delivery is audited by name.
     const audit = t.db.repos.events.list({ limit: 50 }).filter((e) => JSON.stringify(e).includes('secrets.delivered'));
     expect(audit).toHaveLength(2);
     expect(JSON.stringify(audit[0])).toContain('API_KEY');
     expect(JSON.stringify(audit[0])).toContain('VIBEM_TOKEN');
+    expect(JSON.stringify(audit[0])).toContain('VIBEM_GIT_READ_TOKEN');
+    expect(JSON.stringify(audit)).not.toContain(grant);
     expect(JSON.stringify(audit)).not.toContain(SECRET);
     expect(JSON.stringify(audit)).not.toContain(again.VIBEM_TOKEN);
 

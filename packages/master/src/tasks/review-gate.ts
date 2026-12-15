@@ -57,6 +57,21 @@ export function cycleConfig(
 export const isMergeHold = (t: Task | undefined): t is Task =>
   !!t && t.type === 'merge' && t.labels.includes('untrusted') && !['done', 'cancelled'].includes(t.status);
 
+/** Statuses of dev work a review task can wait for: no test run takes it until a dev run moved them (VM-2037). */
+const DEV_WAIT: ReadonlySet<Task['status']> = new Set(['ready', 'blocked', 'backlog']);
+
+/**
+ * What a review task waits for that only dev work (or the owner) moves (VM-2037): its dependencies and subtasks that
+ * are ready, blocked or in the backlog. No test run can take it meanwhile (VM-1540), so it makes no test due, holds no
+ * dev phase closed and is no test a drain waits for. Tasks only briefly untestable (their run active, a merge in
+ * flight, a device offline) are not listed: they still count.
+ */
+export function waitsForDevWork(repos: Pick<Repositories, 'tasks'>, task: Pick<Task, 'id' | 'depends_on'>): Task[] {
+  const deps = task.depends_on.map((id) => repos.tasks.get(id)).filter((d): d is Task => !!d && DEV_WAIT.has(d.status));
+  const subs = repos.tasks.children(task.id).filter((c) => DEV_WAIT.has(c.status));
+  return [...deps, ...subs];
+}
+
 /** The filling cycle of a project, computed from its tasks. */
 export function cycleState(repos: CycleRepos, projectId: string, cycle: Config['cycle']): CycleState {
   const designs = awaitingDesignReview(repos, projectId);
@@ -64,7 +79,10 @@ export function cycleState(repos: CycleRepos, projectId: string, cycle: Config['
   const inProgress = repos.tasks.list(projectId, { status: 'in_progress' }).filter(counts).length;
   // Tasks behind an owner's merge hold (VM-856, VM-1540) count for neither: the owner decides when they merge.
   const held = (t: Task) => t.depends_on.some((id) => isMergeHold(repos.tasks.get(id)));
-  const review = repos.tasks.list(projectId, { status: 'review' }).filter((t) => counts(t) && !held(t));
+  // Nor do tasks waiting for dev work (VM-2037): their test cannot start before it, so they hold no dev phase closed.
+  const review = repos.tasks
+    .list(projectId, { status: 'review' })
+    .filter((t) => counts(t) && !held(t) && waitsForDevWork(repos, t).length === 0);
   const entered = review.length ? (repos.cycleStats?.reviewEnteredAt(review.map((t) => t.id)) ?? {}) : {};
   let oldest: string | null = null;
   for (const t of review) {
@@ -79,10 +97,15 @@ export function cycleState(repos: CycleRepos, projectId: string, cycle: Config['
  * Start of the current dev phase (workflow.mode direct, VM-1785): the first dev run started after the last merge or
  * test run; null without one. `work` = the project's dev, merge and test runs, newest first.
  */
-export function devPhaseStart(work: readonly Pick<Run, 'mode' | 'started_at' | 'created_at'>[]): string | null {
+export function devPhaseStart(
+  work: readonly (Pick<Run, 'mode' | 'started_at' | 'created_at'> & {
+    stamps?: Pick<Run['stamps'], 'first_started_at'>;
+  })[],
+): string | null {
   const lastOther = work.findIndex((r) => r.mode !== 'dev');
   const first = (lastOther === -1 ? work : work.slice(0, lastOther)).filter((r) => r.mode === 'dev').at(-1);
-  return first ? (first.started_at ?? first.created_at) : null;
+  // Its first start (VM-2040): a session kept on a usage limit and resumed gets a new `started_at` per segment.
+  return first ? (first.stamps?.first_started_at ?? first.started_at ?? first.created_at) : null;
 }
 
 const WORK: ReadonlySet<string> = new Set<WorkMode>(['dev', 'merge', 'test']);
@@ -95,7 +118,9 @@ export function closedDevPhase(
 ): { hours: number; max_hours: number } | null {
   const config = cycleConfig(repos, project);
   if (!config || config.workflow.mode !== 'direct' || !repos.runs) return null;
-  const since = devPhaseStart(repos.runs.list({ project_id: project.id }).filter((r) => WORK.has(r.mode)));
+  const since = devPhaseStart(
+    repos.runs.list({ project_id: project.id }).filter((r) => WORK.has(r.mode) && !r.pipeline_step),
+  );
   if (!since) return null;
   const hours = (now - Date.parse(since)) / 3_600_000;
   if (hours < config.cycle.max_hours) return null;

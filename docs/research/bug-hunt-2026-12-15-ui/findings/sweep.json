@@ -1,0 +1,186 @@
+{
+ "area": "sweep",
+ "status": "done: full screen sweep by the sweep helper pass (fork of the lead) on its own seeded master (port 3104), develop c52a8d54; 5 findings (all P3), each reproduced on a second load or a second viewport, causes read in code, duplicates checked with vibem task similar --all / vibem search; not filed (the lead files)",
+ "covered": [
+  "121 routes x 4 (1280x860 light/dark, 390x844 touch light/dark) = 484 captures on the seed (scripts/seed-ui.mjs): all 69 STATIC routes of e2e/helpers.ts plus activity jobs/history tabs, board list/milestones views and drawer, task pages SHO-1/SHO-2, project automation/pipelines/runbooks/lanes/inbox redirects, every project settings section (integrations, mcp, skills, prompts, rules, tools, registry, repos, secrets, permissions, danger, models link), run pages of 7 runs (dev running + live tab, dev succeeded with log/artifacts/details tabs, test failed, merge lost, design, research, dev failed long Cyrillic project), node subpages (resources, runs, devices, tools, settings, system, logs), usage by node, share, global pipelines, all 8 integration kinds, settings templates/updates/diagnostics",
+  "Automatic per capture: horizontal scroll, raw undefined/NaN/null/[object Object]/Invalid Date, elements off-screen right, console errors/warnings, HTTP >= 400, failed requests, document title and h1s: no horizontal scroll, no raw placeholder (only legit text: 'undefined' inside the prompt text, 'null' in History config diffs), no console error or failed request on any of the 484 loads",
+  "Deep probe per route in 1280 light/dark and 390 dark: overlapping text boxes (clipped to their scroll/clip boxes), text cut without an ellipsis, light surfaces (luminance > 0.6) in dark theme, text contrast below 2.5:1: no light panel in dark, no text below 2.5:1, overlaps only content under the fixed phone tab bar, sticky headers and drawers (expected)",
+  "Looked at: contact sheets of 32 phone screens (390 light), 6 desktop dark screens, dashboard/usage at 1280 light, model table (VM-1957 rows) 1280 light / 390 dark, project controller with the limit line (VM-1984) 1280 light / 390 dark, glossary hints (VM-1982: one at a time, inside the viewport, close on an outside tap) 1280/390, long Cyrillic project board/memory/search and workshop chat 390 dark, dialogs and menus at 390 dark (New task, New project with internal scroll, palette, task actions sheet, project menu, Add node, Add provider account)",
+  "Not-found variants: unknown project, page, task, run, node, settings section, integrations tab: each names what is missing and links back",
+  "Changed since the round-2 audit (git diff 8ca73317..HEAD -- packages/web/src, 31 files): Usage (VM-1989 stale slug), task cost (VM-1988), account priority card (VM-1990), notification routing (VM-1991), Rules panel (VM-1986/1987), glossary hints and labels (VM-1982/1992), model table research/design rows (VM-1957), Codex usage windows on Dashboard/Accounts/controller limit line (VM-1984: a stale window reads unknown with an empty bar on both), glossary header (VM-1977), Projects sort and integration tabs on phones (VM-1979/1980): no regression found beyond S4/S5",
+  "Other viewports: phone landscape 844x390 and 932x430 (touch, the VM-1634 frame), small phone 375x667, tablet portrait 820x1180 (touch) on Dashboard, Board, drawer, controller, run Live, Settings, Inbox, Usage, node page: layouts hold; the controller hides its chrome on open (S3)",
+  "Simple mode (ui_mode simple, VM-1779) at 1280/390: navigation, More page, project tabs, Settings sections, project settings sections and the new-task form match SPEC; then switched back to expert",
+  "Theme switching: OS light → dark without a reload, the sidebar theme toggle, theme-color meta (S2)",
+  "Interactions: glossary hints one at a time and closing outside, task drawer by link and by click at 390/820/844/1280, New project dialog scrolls inside to Create on 390x844"
+ ],
+ "not_covered": [
+  "Setup wizard on a fresh master (the flows pass covers it)",
+  "Live states (runs starting/ending) and error states (other passes)",
+  "Keyboard/focus details (the a11y pass)"
+ ],
+ "findings": [
+  {
+   "id": "S1",
+   "severity": "P3",
+   "title": "Runs list on the phone: a run card's metrics row breaks inside its items ('1 / task', 'peak — of 3 / GB', '5.0k / out') instead of wrapping whole items",
+   "screen": "/projects/<slug>/runs (phone cards), e.g. /projects/sync-music/runs",
+   "viewports": [
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Seeded master (scripts/seed-ui.mjs). 2. Open /projects/sync-music/runs at 390 px. 3. Look at the succeeded dev runs zafygkj9 and 13x3qwpk (each has a task, a recorded peak memory and tokens).",
+   "expected": "The metrics row keeps each item on one line ('1 task', 'peak — of 3 GB', '25k in · 5.0k out', '$0.50') and wraps whole items to a second line when they do not fit.",
+   "actual": "The row is squeezed into one line of shrinking items, so the words break inside items: '20m  1 / task  peak — of 3 / GB  25k in · 5.0k / out  $0.50'. Runs without a task or with a shorter peak ('of 1 GB') still fit, so cards of one list differ in height and shape. Started when VM-441 added the peak memory item to the row.",
+   "cause": "packages/web/src/pages/runs/RunsPage.tsx:590 (<span className=\"flex gap-3 …\"> without flex-wrap; its items have no whitespace-nowrap, so flex shrinks them and their text wraps)",
+   "paths": [
+    "packages/web/src/pages/runs/RunsPage.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/z-syncruns.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/sync-runs-390-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/z-syncruns-dark.png"
+   ],
+   "dup": "checked: VM-623 (done: other run page/list cosmetics: Log CPU, Skills mono, phone tabs, failed row chevron), VM-427/431/430/425/424 (other screens); no task names the metrics row wrap"
+  },
+  {
+   "id": "S2",
+   "severity": "P3",
+   "title": "Theme 'system' is read only at page load: an OS light/dark switch leaves the open app in the old theme, the toggle has no way back to the system theme, and theme-color stays dark in light",
+   "screen": "Every page (shell); sidebar and More › Light/Dark theme",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Fresh browser profile (no vm-theme in localStorage), OS in light mode: open / — the app is light (class vm-light). 2. Switch the OS to dark mode (phones do it at sunset) without reloading. 3. Reload. 4. Use the sidebar 'Light theme'/'Dark theme' button once, then look for a way back to following the OS. 5. In the light theme read <meta name=theme-color>.",
+   "expected": "With no explicit choice the app follows the OS theme live (a matchMedia change listener), the theme control offers System as well as Light and Dark, and the browser/installed-app bar colour (theme-color) matches the shown theme (DESIGN §2: light is a full theme).",
+   "actual": "After the OS switch the open page stays light (class vm-light, body rgb(245,246,248)) while prefers-color-scheme is dark; only a reload makes it dark (same at 1280 and 390). The only control is 'Switch to light/dark theme': after one click the choice is stored and the OS is never followed again (saveTheme('system') is never offered). <meta name=theme-color> is #0D0F12 in the light theme too, and manifest.webmanifest has theme_color/background_color #0D0F12, so the phone's browser bar and the installed app's status bar and splash stay near-black above a light page.",
+   "cause": "packages/web/src/lib/theme.ts:16-23 (applyTheme reads matchMedia once; no change listener anywhere: main.tsx:11, Shell.tsx:468); packages/web/src/shell/Shell.tsx:466-488 (ThemeButton toggles dark/light only); packages/web/index.html:15 and packages/web/public/manifest.webmanifest:10-11 (fixed #0D0F12)",
+   "paths": [
+    "packages/web/src/lib/theme.ts",
+    "packages/web/src/shell/Shell.tsx",
+    "packages/web/src/main.tsx",
+    "packages/web/index.html"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/theme-1-load-light-390.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/theme-2-os-dark-noreload-390.png"
+   ],
+   "dup": "checked: vibem task similar/search 'theme system', 'theme-color', 'prefers-color-scheme': only unrelated cosmetics tasks (VM-431, VM-430, VM-393, VM-383, VM-625 native controls accent); no task about following the OS theme or theme-color"
+  },
+  {
+   "id": "S3",
+   "severity": "P3",
+   "title": "Phone: the controller opens without its top bar and status strip when the transcript is taller than the screen — the chat's jump to the end slides the phone chrome away",
+   "screen": "/projects/<slug>/controller and /controller on phones (375x667 portrait; landscape 844x390, 932x430)",
+   "viewports": [
+    "375x667",
+    "844x390"
+   ],
+   "themes": [
+    "dark",
+    "light"
+   ],
+   "steps": "1. Seeded master. 2. On a phone-sized touch screen whose height is below the transcript (375x667, or any phone in landscape: 844x390), open /projects/shop/controller (also /controller in landscape). 3. Look at the top of the page without touching it.",
+   "expected": "The page opens with the phone chrome (top bar: back, 'Shop · Controller · 2 chats' switcher, inbox button, menu; and the status strip) in view; it slides away only when the owner scrolls down (VM-1627).",
+   "actual": "The page opens scrolled to the end and the chrome is already hidden (header box at -76..-28, #main scrollTop 106 of 106 at 375x667, 282 of 282 at 844x390): no back button, no tab switcher, no inbox button until the owner scrolls up. At 390x844 the seed's short transcript fits, so the standard sweep does not show it; any longer real chat does. Run pages, the workshop chat and the board keep the bar (header 0..48).",
+   "cause": "packages/web/src/pages/controller/ControllerChat.tsx:1101-1112 (useChatScroll: toEnd scrolls #main to its end when a chat opens); packages/web/src/ui/scrollChrome.ts:71-97 (useScrollChrome hides the chrome on any scroll down of #main, programmatic or not)",
+   "paths": [
+    "packages/web/src/ui/scrollChrome.ts",
+    "packages/web/src/pages/controller/ControllerChat.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/L3.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/hdr-_projects_shop_controller-375x667.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/hdr-_projects_shop_controller-844x390.png"
+   ],
+   "dup": "checked: VM-1627 (done: built the collapse on scroll), VM-114 (done: chat stick-to-bottom during touch), VM-2060 (ready: focused control under the bottom tab bar, different), VM-425 (done: cosmetics); no task about the chrome hiding on open"
+  },
+  {
+   "id": "S4",
+   "severity": "P3",
+   "title": "Account priority has two numberings: Settings › Limits › Account priority shows the raw priority (0, 1), Integrations › AI › Account pool shows positions (1, 2) for the same order",
+   "screen": "/settings?section=limits (Account priority card) and /integrations/ai (Account pool, # column)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Seeded master (claude-max priority 0, codex-pi priority 1). 2. Open /settings?section=limits and scroll to Account priority. 3. Follow its 'change on Accounts →' link to /integrations/ai and read the # column of the Account pool.",
+   "expected": "One number per account on both screens (either the priority or the position), and equal priorities visibly equal (the pool picks among them by headroom).",
+   "actual": "The card reads '0 claude-max', '1 codex-pi'; the page it links to reads '1 claude-max', '2 codex-pi' (the real priority only in the tooltip 'priority 0'). With equal priorities the pool still shows 1, 2, an order that does not exist; with gaps (0, 5) the two screens disagree further.",
+   "cause": "packages/web/src/pages/settings/GeneralSettings.tsx:271-273 ({a.priority}, since VM-1728 on 2026-12-14) vs packages/web/src/pages/AccountsPage.tsx:461-467 (Rank renders index + 1, title 'priority N')",
+   "paths": [
+    "packages/web/src/pages/settings/GeneralSettings.tsx",
+    "packages/web/src/pages/AccountsPage.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/Z2.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/acctprio-1280-dark.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/integrations-ai-1280-light.png"
+   ],
+   "dup": "checked: VM-361 (done: two editors of account order; its card then numbered 1, 2 — the raw number came with VM-1728), VM-1250, VM-430, VM-732 (other cosmetics); no task about the two numberings"
+  },
+  {
+   "id": "S5",
+   "severity": "P3",
+   "title": "Usage with an unknown ?project=: a dozen requests still go out and 404 (console errors), the tiles stay '…' and the 7-day chart is titled 'Cost per hour'",
+   "screen": "/usage?project=<slug that does not exist> (a stale link or a deleted project)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Seeded master. 2. Open /usage?project=no-such-project. 3. Watch the console and network; read the tiles and the chart title.",
+   "expected": "Once the project list says the slug does not exist (the selector already shows 'no-such-project (not found)' and the note 'nothing matches this filter. Show all projects', VM-1989), the page sends no per-project queries, shows one clear empty/error state instead of loading placeholders, and the chart title names the period's bucket ('Cost per day · 7 days').",
+   "actual": "12 requests with project=no-such-project (runs/stats ×2, runs, usage ×2, usage/breakdown ×5, usage/efficiency ×2) answer 404 and log 12 console errors; 'Project not found.' is shown twice; the four tiles keep '…' as if loading; the chart card says 'Cost per hour · 7 days' (the unit falls back to hour without a report; also flashes while any period loads).",
+   "cause": "packages/web/src/pages/UsagePage.tsx:381-392 (the queries are built from ?project= without waiting for projectScope to resolve) and :651-652 (unit = report?.by ?? 'hour' instead of the period's own bucket)",
+   "paths": [
+    "packages/web/src/pages/UsagePage.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/z-usage-stale.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/usage-stale-slug-1280-light.png"
+   ],
+   "dup": "checked: VM-1989 (done: the selector and note for a stale slug; requests, tiles and unit unchanged), VM-433, VM-1010 (other Usage items); none open"
+  }
+ ],
+ "suspicions": [
+  {
+   "title": "Task actions offer 'Reopen' for an in-progress task (drawer, task page, phone sheet); it moves the task back to ready",
+   "why_unconfirmed": "By design per packages/web/src/pages/board/model.ts:55-59 (VM-885: the board offers reopen instead of release); a wording question for the owner, not a defect. Part 1 noted the same for backlog tasks."
+  },
+  {
+   "title": "Run page › Details of an ended test run says 'No task verified yet (a test run checks the tasks in review).'",
+   "why_unconfirmed": "Copy nit: noTaskText (packages/web/src/pages/runs/RunPage.tsx:701-715) ignores whether the run ended; 'yet' reads wrong on a failed or succeeded run. Too small for a task of its own."
+  },
+  {
+   "title": "Run log › Secrets step: the comma between name chips wraps to the start of the next line (', VIBEM_TOKEN') at 390",
+   "why_unconfirmed": "Cosmetic nit seen once on run ba8j1hdk at 390; not filed."
+  },
+  {
+   "title": "New task dialog › Verification placeholder 'run scripts/cluster-it.sh' names a script of VibeMachine's own repo in every project",
+   "why_unconfirmed": "Placeholder copy (packages/web/src/pages/board/TaskForm.tsx); harmless example, owner's call."
+  },
+  {
+   "title": "Dashboard Runs tile '0 running · no node ready · 3 away · 1 session' beside 'Live runs 4'",
+   "why_unconfirmed": "Consistent once 'away' is read as 'on unreachable nodes' (Nodes says '3 on unreachable nodes'); a wording question, not wrong data."
+  },
+  {
+   "title": "Simple mode: board cards still show 'LANE A/B/C' chips although simple mode hides the Lanes view and the lanes strip",
+   "why_unconfirmed": "SPEC (VM-1779) names only the Lanes view and strip; whether card lane chips count as an expert concept is the owner's call (seen on /projects/sync-music/board at 1280 in simple mode)."
+  }
+ ]
+}

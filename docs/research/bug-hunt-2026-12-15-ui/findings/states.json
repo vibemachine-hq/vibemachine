@@ -1,0 +1,115 @@
+{
+ "area": "states",
+ "status": "final (STATES pass, second wave, run 01M9WDXV, build c52a8d54, seeded master on 3108): 3 findings D1-D3, all P3, ranked",
+ "covered": [
+  "Overlay crawler (.hunt/scripts/states/crawl.mjs) over 64 routes (dashboard, inbox, projects, board kanban/list/lanes/milestones, task page and drawer, runs and run tabs, controller, chats, memory, automations, workbench, runbooks, project settings sections, nodes, accounts, integrations, pipelines, usage, search, every global settings section, history, activity, jobs, templates) in 4 combos: 390 dark 416 triggers/209 overlays, 390 light 418/211, 1280 light 363/105, 1280 dark 363/105",
+  "Per overlay: sticking out of the viewport, controls not reachable (elementFromPoint after scrollIntoView), clipped or cut text, light surfaces in dark, raw keys/undefined, closing by Escape, outside click and Close/Cancel, console errors and HTTP >= 400 on opening; forms with fields submitted once empty; destructive confirmations opened and cancelled",
+  "Visual review (contact sheets): about 80 distinct phone sheets at 390 dark, 30 desktop dialogs at 1280 light, 36 desktop overlays at 1280 dark: themed, fit the screen, buttons reachable, except D1",
+  "Invalid input in 10 forms at 1280 light (secret name, token name, schedule cron, rule event, node rename, repo remote, MCP server name, memory entry without text); node rename and repo remote again at 390 dark (D3)",
+  "Empty New task at 390 dark: 'The title is required.' in view, focus moves to Title with aria-invalid",
+  "Command palette at 390 dark (queries, results fit, Enter navigates, console clean); scroll lock behind phone sheets (project settings, settings, board Filters, inbox): the page behind does not scroll",
+  "Integrations › Add integration on every tab; glossary terms inside form labels (none found)"
+ ],
+ "not_covered": [
+  "Live-run dialogs (Limits… and other controls of a running session) and workbench terminal/browser panes: the seeded master has no connected node and no live run",
+  "Page controls behind the open task drawer at 390 (the drawer is a full-screen sheet; by design)",
+  "Destructive actions were not confirmed (only opened and cancelled); drag-and-drop states; tablet widths (768/1024); login and setup-wizard dialogs (the owner was already set up)"
+ ],
+ "findings": [
+  {
+   "id": "D3",
+   "rank": 1,
+   "severity": "P3",
+   "title": "Forms show only 'Invalid request body.' when the master refuses a field: its per-field reason (validation_failed details) is dropped",
+   "screen": "/nodes/pi5-master (Rename pi5-master), /projects/shop/settings?section=repos (Add repo); every form whose error goes through errorMessage()",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "A) /nodes/pi5-master › Rename pi5-master › New name 'Bad Name!' › Rename. B) /projects/shop/settings?section=repos › Add repo › Name 'docs', Remote 'not a url' › Add.",
+   "expected": "The dialog names the field and the reason the master gave, at the field or in the message: 'Name: letters, digits, \".\", \"_\" and \"-\", starting with a letter or digit'; 'Remote: expected an http(s) or ssh URL, user@host:path, or a provider ref like gitea:owner/repo'.",
+   "actual": "Both submits stay enabled; PATCH /api/v1/nodes/<id> and POST /api/v1/projects/<id>/repos answer 400 {code: validation_failed, message: 'invalid request body', details: [{path: 'body.name' | 'body.remote', message: <the reason above>}]}, and the dialog shows only 'Invalid request body.' (at 390 the repo dialog shows it at the very bottom, far from the Remote field), plus a console error. The user cannot tell which field is wrong or why. Reproduced at 1280 light and 390 dark.",
+   "cause": "packages/web/src/lib/api.ts:15 errorMessage() turns an ApiError into sentence(err.message) and ignores err.details; only McpDrawer.tsx:144, pipelines/model.ts and ui/config.ts format the details themselves, while about 440 other call sites use errorMessage(). Fixing it centrally (append the first detail as '<field>: <message>' for validation_failed) covers every form.",
+   "paths": [
+    "packages/web/src/lib/api.ts",
+    "packages/web/src/pages/mcp/McpDrawer.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/states/d3-montage-390-dark.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/states/inv-d-node-rename-to-invalid-chars.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/states/inv-d-repo-with-an-invalid-remote.png"
+   ],
+   "dup": "checked (task similar --all): VM-2067 (ready, this hunt's B3) is closest: it covers the 200 vs 100 name-length mismatch and quotes the same bare message for New project, but its fix (maxLength) does not touch errorMessage(); this is the general cause behind it. Either its own task or a note on VM-2067 that widens its scope. VM-2055 (ready: save errors not announced to screen readers) is different; VM-430 and VM-124 are done and different. Related: VM-2067 (this hunt, the name-length mismatch) — fixing errorMessage() also gives VM-2067 its field reason.",
+   "not_duplicate": true
+  },
+  {
+   "id": "D1",
+   "rank": 2,
+   "severity": "P3",
+   "title": "Board popovers hidden: at 390 a short lane's ⋮ menu is clipped by its lane card (Close lane… cut off); Filters opens under the task drawer",
+   "screen": "/projects/sync-music/board?view=lanes (lane ⋮ menu); /projects/shop/board?task=SHO-1 (Filters with the drawer open)",
+   "viewports": [
+    "390",
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "A) 390 px: open /projects/sync-music/board?view=lanes, scroll to the last lane (Lane C 'Audio output', one task) and tap its ⋮ menu. B) 1280 px: open /projects/shop/board?task=SHO-1 (the task drawer is open) and click Filters in the board toolbar.",
+   "expected": "A popover opens fully visible and on top: the lane menu flips upward or renders outside the lane card when there is no room below; the Filters popover stacks above the drawer (or the drawer closes) so every filter can be used.",
+   "actual": "A) Lane C's menu opens at y 810–996 of an 844 px screen inside the lane card (761–917, overflow hidden): 'Lane settings' is drawn over the bottom tab bar and 'Run in this order', 'Run profile…' and 'Close lane…' are clipped away; scrolling cannot reveal them because the card itself clips the menu (lanes A and B, taller cards, are fine). At 1280 the same last-lane menu opens below the fold of the main scroller. B) The Filters popover (z-30) opens under the drawer (z-40): its Mode select and the Cancelled chip lie under the drawer and cannot be clicked. Workaround: 'Lane settings' (still tappable) or the project's Lanes tab has Close lane…; closing the drawer frees Filters.",
+   "cause": "packages/web/src/pages/board/Lanes.tsx:1234 (menu `absolute right-0 z-30 mt-1` inside the lane section) and :1034 (lane section `overflow-hidden`), no flip when there is no room below; packages/web/src/pages/board/BoardPage.tsx:768 (filters popover z-30) vs packages/web/src/pages/board/TaskDrawer.tsx:241 (drawer `fixed … z-40`).",
+   "paths": [
+    "packages/web/src/pages/board/Lanes.tsx",
+    "packages/web/src/pages/board/BoardPage.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/states/zoom-lane.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/states/v-sheet.png"
+   ],
+   "dup": "checked (task similar --all): VM-615 (done: the phone Board settings popover opened past the screen bottom — same class, a different popover; its fix does not cover the lane menu or the Filters/drawer stacking), VM-424, VM-481 (done Board/Lanes cosmetics, different); none open",
+   "not_duplicate": true
+  },
+  {
+   "id": "D2",
+   "rank": 3,
+   "severity": "P3",
+   "title": "Expected refusals answer HTTP 409 and log console errors: Memory › Export now without a workspace repo, MCP › Check now with no node",
+   "screen": "/projects/shop/memory (Export now; at 390 inside More memory actions), /settings?section=mcp (Edit <server> › Check now)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "Seeded master (Shop has no workspace repo; no node connected). 1. /projects/shop/memory › Export now. 2. /settings?section=mcp › edit any server (chrome-devtools, context7, deepwiki, fetch, gitea, playwright, vibem) › Check now. Watch the browser console.",
+   "expected": "Expected states (no repo to export to, no node to check on) answer 200 with a state the dialog shows, or the button explains up front, so the console stays clean (the VM-616 rule; e2e and click-QA count console errors as failures).",
+   "actual": "POST /api/v1/projects/<id>/memory/export → 409 and POST /api/v1/mcp/<name>/check → 409; each logs 'Failed to load resource: the server responded with a status of 409 (Conflict)'. The UI itself handles it well ('Memory export needs a workspace repo with a remote in the git provider.' dialog; 'No node is connected.' under Check now). Reproduced at 1280 light and 390 dark, every MCP server. Re-checked at 1280 dark: same 409 and console error for both.",
+   "cause": "packages/master/src/memory/service.ts:429 (HttpError.conflict for a project without a workspace repo); packages/master/src/mcp/service.ts:559 (POST /mcp/:name/check: HttpError.conflict('no node is connected', reason node_unavailable)); the web calls them as plain mutations.",
+   "paths": [
+    "packages/master/src/memory/service.ts",
+    "packages/master/src/mcp/service.ts",
+    "packages/web/src/pages/memory/**",
+    "packages/web/src/pages/settings/**"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/states/d2-mcp-check-1280-dark.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/states/d2-memory-export-1280-dark.png"
+   ],
+   "dup": "checked (task similar --all): VM-616 (done: the same class for Settings › Registry and an unknown chat id), VM-1256 (done: runs/preview 409s); these two endpoints are new instances, none open",
+   "not_duplicate": true
+  }
+ ],
+ "suspicions": [
+  "Settings › Tokens › Create token: a name of spaces only disables Create without saying why (1280 light)",
+  "Project › Automations › Add rule: an unknown event ('no.such.event') disables Add rule with no visible reason (1280 light)",
+  "Search/command palette: 'SHO-1' also ranks 'Shop' and other '1' matches (relevance; the class of bulk B1)"
+ ]
+}

@@ -56,7 +56,7 @@ export interface PipelineNodeView {
 }
 
 export interface PipelineServiceDeps {
-  repos: Pick<Repositories, 'pipelines' | 'projects' | 'repos' | 'events' | 'nodes' | 'integrations'>;
+  repos: Pick<Repositories, 'pipelines' | 'projects' | 'repos' | 'milestones' | 'events' | 'nodes' | 'integrations'>;
   /** Secret metadata by name (never values). */
   secrets?: { get(name: string): { name: string; project_ids: readonly string[] } | undefined };
   events?: EventBus;
@@ -67,6 +67,8 @@ export interface PipelineServiceDeps {
   /** The owner's timezone and the clock, for the dry-run's window check (VM-989). */
   timeZone?: () => string;
   now?: () => number;
+  /** The executor (late-bound, VM-2100): a deleted pipeline's waiting and running runs are cancelled. */
+  runs?: () => { cancelActive(pipelineId: string, actor: string, why: string): number } | undefined;
 }
 
 const forbidden = (message: string) => new HttpError(403, 'forbidden', message);
@@ -280,6 +282,8 @@ export class PipelineService {
   delete(ref: string, projectRef: string | undefined, caller: PipelineCaller): { ok: true } {
     const row = this.get(ref, projectRef, caller);
     this.mayWrite(caller, row.project_id);
+    // Its triggers stop with it; runs still waiting or running are cancelled. Ended runs and their logs stay (VM-2100).
+    this.deps.runs?.()?.cancelActive(row.id, caller.actor, `pipeline ${row.name} was deleted`);
     this.repo.delete(row.id);
     this.publish('pipeline.deleted', row, caller, `pipeline ${row.name} removed`);
     return { ok: true };
@@ -773,9 +777,8 @@ export class PipelineService {
     if (row.project_id && event.project_id !== row.project_id) {
       return { type: event.type, event_seq: seq, matches: false, detail: `event ${seq} belongs to another project` };
     }
-    const ctx = contextOf(event);
-    const hit = row.triggers.find((t) => triggerMatches(t, ctx, (c) => eventMergeTo(this.deps.repos, c)));
-    if (!hit) {
+    const match = matchingTrigger(row, contextOf(event), triggerLookups(this.deps.repos));
+    if (!match) {
       return {
         type: event.type,
         event_seq: seq,
@@ -783,6 +786,7 @@ export class PipelineService {
         detail: `no trigger of the pipeline matches ${event.type}`,
       };
     }
+    const { trigger: hit, ctx } = match;
     if (ctx.actor.startsWith('pipeline:')) {
       return {
         type: hit.type,
@@ -817,16 +821,68 @@ export function eventMergeTo(repos: Pick<Repositories, 'repos'>, ctx: Automation
   return repo?.merge_to ?? undefined;
 }
 
+/** What `triggerMatches` looks up beyond the event data. */
+export interface TriggerLookups {
+  /** The pushed repo's `merge_to` (`eventMergeTo`), for `merge` triggers without `branch`. */
+  mergeTo?: (ctx: AutomationContext) => string | undefined;
+  /** A milestone by id, for `task` triggers with `milestone` (VM-2020). */
+  milestone?: (id: string) => { id: string; key: string; title: string } | undefined;
+}
+
+/** The lookups of `triggerMatches` against the master's repositories; `merge_to` resolved once per event. */
+export function triggerLookups(repos: Pick<Repositories, 'repos' | 'milestones'>): TriggerLookups {
+  const cache = new Map<AutomationContext, string | undefined>();
+  return {
+    mergeTo: (c) => {
+      if (!cache.has(c)) cache.set(c, eventMergeTo(repos, c));
+      return cache.get(c);
+    },
+    milestone: (id) => repos.milestones.get(id) ?? undefined,
+  };
+}
+
+/**
+ * Runs publish one run.merged per repo, then one run.integrated including the work merged on review.
+ * Match that batch once per pipeline, projecting the selected repo into the usual merge fields for
+ * conditions and trigger variables. Terminal merges and external pushes keep their individual events.
+ */
+export function matchingTrigger(p: Pipeline, ctx: AutomationContext, lookups: TriggerLookups = {}) {
+  if (ctx.type !== 'run.integrated') {
+    const trigger = p.triggers.find((t) => triggerMatches(t, ctx, lookups));
+    return trigger ? { trigger, ctx } : null;
+  }
+  const data = ctx.data as {
+    mode?: string;
+    repos?: { repo: string; base: string; branch?: string; status: string; sha?: string }[];
+  };
+  if (!ctx.run_id || data.mode === 'pull_request' || !Array.isArray(data.repos)) return null;
+  let first: { trigger: PipelineTrigger; ctx: AutomationContext } | null = null;
+  for (const trigger of p.triggers) {
+    if (trigger.type !== 'merge') continue;
+    for (const m of data.repos) {
+      if (m.status !== 'merged' && m.status !== 'fast_forward') continue;
+      if (trigger.repo && trigger.repo !== m.repo) continue;
+      if (trigger.branch && trigger.branch !== m.base && trigger.branch !== m.branch) continue;
+      const selected = {
+        ...ctx,
+        data: { ...data, repo: m.repo, base: m.base, branch: m.branch, result: { status: m.status, sha: m.sha } },
+      };
+      const match = { trigger, ctx: selected };
+      if (whenMatches({ events: [ctx.type], if: p.rules.if ?? {} } as never, selected)) return match;
+      first ??= match;
+    }
+  }
+  return first; // preserve the normal conditions verdict for the plan and the fire log
+}
+
 /**
  * Whether an event is one a trigger fires on (§17.45.3; schedules, webhooks and manual runs have no event).
- * `mergeTo` resolves the pushed repo's `merge_to` (`eventMergeTo`); a push fires a `merge` trigger without `branch`
- * only on that branch (or `data.merge_to` when the event carries one), never on a hard-coded `main`.
+ * `lookups.mergeTo` resolves the pushed repo's `merge_to` (`eventMergeTo`); a push fires a `merge` trigger without
+ * `branch` only on that branch (or `data.merge_to` when the event carries one), never on a hard-coded `main`.
+ * A `task` trigger's `milestone` (key, title or id) is compared with the task's `milestone_id` through
+ * `lookups.milestone` (VM-2020); a task without a milestone never matches it.
  */
-export function triggerMatches(
-  t: PipelineTrigger,
-  ctx: AutomationContext,
-  mergeTo?: (ctx: AutomationContext) => string | undefined,
-): boolean {
+export function triggerMatches(t: PipelineTrigger, ctx: AutomationContext, lookups: TriggerLookups = {}): boolean {
   const data = (ctx.data ?? {}) as Record<string, unknown>;
   const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
   switch (t.type) {
@@ -839,18 +895,23 @@ export function triggerMatches(
         const labels = Array.isArray(task.labels) ? task.labels : [];
         if (!t.labels.every((l) => labels.includes(l))) return false;
       }
+      if (t.milestone && !taskMilestoneMatches(t.milestone, str(task.milestone_id), lookups.milestone)) return false;
       return true;
     }
     case 'milestone_done':
       return ctx.type === 'milestone.done' && (!t.milestone || [data.key, data.title, data.id].includes(t.milestone));
     case 'merge': {
       if (ctx.type !== 'run.merged' && ctx.type !== 'repo.pushed') return false;
+      if (ctx.type === 'run.merged') {
+        const status = (data.result as { status?: string } | undefined)?.status;
+        if (ctx.run_id || (status !== 'merged' && status !== 'fast_forward')) return false;
+      }
       if (t.repo && str(data.repo) !== t.repo) return false;
       if (ctx.type === 'repo.pushed') {
         const branch = str(data.branch);
         if (branch === undefined || data.after === null) return false;
         if (t.branch) return branch === t.branch;
-        const target = str(data.merge_to) ?? mergeTo?.(ctx);
+        const target = str(data.merge_to) ?? lookups.mergeTo?.(ctx);
         return target !== undefined && branch === target;
       }
       return !t.branch || str(data.branch) === t.branch || str(data.base) === t.branch;
@@ -865,6 +926,7 @@ export function triggerMatches(
       // A completed CI workflow run (VM-1845): by workflow name or file, branch, conclusion.
       return (
         ctx.type === WORKFLOW_RUN_EVENT &&
+        data.trusted === true &&
         matchesWorkflow(
           {
             workflow: str(data.workflow) ?? '',
@@ -878,6 +940,18 @@ export function triggerMatches(
     default:
       return false;
   }
+}
+
+/** A task trigger's `milestone` (key, case-insensitive, title or id) names the task's milestone. */
+function taskMilestoneMatches(
+  ref: string,
+  milestoneId: string | undefined,
+  milestone: TriggerLookups['milestone'],
+): boolean {
+  if (!milestoneId) return false;
+  if (ref === milestoneId) return true;
+  const m = milestone?.(milestoneId);
+  return !!m && (m.key.toUpperCase() === ref.toUpperCase() || m.title === ref);
 }
 
 function globMatch(pattern: string, text: string): boolean {

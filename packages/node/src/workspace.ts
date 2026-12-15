@@ -45,6 +45,7 @@ import {
   DEFAULT_GIT_IDENTITY,
   GENERATED_RULES_FILES,
   gitIdentityEnv,
+  mergeHead,
   generatedRules,
   isCoreDumpPath,
   isGeneratedRules,
@@ -1362,8 +1363,8 @@ export class WorkspaceManager {
   }
 
   /**
-   * Paths the run branch changes since `base` (at most 2000), read from the staging repo after {@link commits} imported the
-   * branch (task 475: out-of-lane warnings). A branch the run deleted yields none.
+   * Run-end path guard and lane warnings (VM-2002). A successful push already imported the exact branch and
+   * fetched the trusted remote's heads. Never take the target ref from the agent's writable clone.
    */
   async changedPaths(
     slug: string,
@@ -1371,16 +1372,48 @@ export class WorkspaceManager {
     repo: WorkspaceRepo,
     branch: string,
     base: string,
+    pushed = false,
   ): Promise<string[]> {
     if (repo.role === 'reference') return [];
     if (base !== '' && !/^[0-9a-f]{40,64}$/.test(base)) throw new GitError(`invalid base commit ${base.slice(0, 80)}`);
-    const staging = await this.withLock(this.stagingDir(slug, sessionId, repo.name), () =>
-      this.importBranch(slug, sessionId, repo, branch),
-    );
-    const out = base
-      ? await this.run(['-C', staging, 'diff', '--name-only', '--no-renames', base, `refs/heads/${branch}`])
-      : await this.run(['-C', staging, 'ls-tree', '-r', '--name-only', `refs/heads/${branch}`]);
-    return out.split('\n').filter(Boolean).slice(0, 2000);
+    assertSafeName(slug, 'project slug');
+    assertSafeName(sessionId, 'session id');
+    const staging = this.stagingDir(slug, sessionId, repo.name);
+    return this.withLock(staging, async () => {
+      const head = `refs/heads/${branch}`;
+      const target = `refs/remotes/origin/${repo.merge_to}`;
+      if (!pushed) await this.importBranch(slug, sessionId, repo, branch);
+      let from = base;
+      if (base) {
+        try {
+          // Standalone callers have no push fetch. Missing targets, offline remotes and divergent start refs
+          // retain the session diff. Only move forward from the recorded start.
+          if (!pushed) {
+            await this.run([
+              ...this.remoteArgs(repo),
+              '-C',
+              staging,
+              'fetch',
+              '--quiet',
+              '--no-tags',
+              repo.remote,
+              `+refs/heads/${repo.merge_to}:${target}`,
+            ]);
+          }
+          const common = (await this.run(['-C', staging, 'merge-base', target, head])).trim();
+          if (common !== base) {
+            await this.run(['-C', staging, 'merge-base', '--is-ancestor', base, common]);
+            from = common;
+          }
+        } catch {
+          // Fall back to the full session diff.
+        }
+      }
+      const out = from
+        ? await this.run(['-C', staging, 'diff', '--name-only', '--no-renames', from, head])
+        : await this.run(['-C', staging, 'ls-tree', '-r', '--name-only', head]);
+      return out.split('\n').filter(Boolean).slice(0, 2000);
+    });
   }
 
   /**
@@ -1447,6 +1480,7 @@ export class WorkspaceManager {
       base: string;
       title: string;
       deleteHead?: boolean;
+      sha?: string;
       credentials?: GitCredentials;
       /** Author and committer of a merge commit (VM-1337); default {@link NODE_DEFAULT_GIT_IDENTITY}. */
       identity?: GitIdentity;
@@ -1474,6 +1508,7 @@ export class WorkspaceManager {
       base: string;
       title: string;
       deleteHead?: boolean;
+      sha?: string;
       credentials?: GitCredentials;
       identity?: GitIdentity;
     },
@@ -1503,12 +1538,15 @@ export class WorkspaceManager {
         (out) => out.trim(),
         () => null,
       );
-    const head = await resolve(input.head);
+    const tip = await resolve(input.head);
     const base = await resolve(input.base);
-    if (!head) return { status: 'missing', message: `${repo.name}: branch ${input.head} does not exist` };
+    if (!tip) return { status: 'missing', message: `${repo.name}: branch ${input.head} does not exist` };
+    const head = await mergeHead((args) => this.run(['-C', dir, ...args]), tip, input.sha);
+    if (!head)
+      return { status: 'missing', message: `${repo.name}: commit ${input.sha} is not on branch ${input.head}` };
     const remote = [...this.remoteArgs(repo, env), ...credentialArgs(input.credentials)];
     const deleteHead = async () => {
-      if (!input.deleteHead) return;
+      if (!input.deleteHead || head !== tip) return;
       await this.run(['-C', dir, ...remote, 'push', '--quiet', repo.remote, `:refs/heads/${input.head}`], {
         env,
       }).catch(() => undefined);

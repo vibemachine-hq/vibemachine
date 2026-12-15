@@ -57,7 +57,7 @@ export type HistoryDiff = z.infer<typeof HistoryDiff>;
 
 export const HistoryRevert = named(
   'HistoryRevert',
-  z.object({ entity: HistoryEntity, id: NonEmptyString, version: Version }),
+  z.object({ entity: HistoryEntity, id: NonEmptyString, version: Version, confirm_danger: z.boolean().optional() }),
   'Restore an entity to an earlier version (applied as a new version)',
 );
 export type HistoryRevert = z.infer<typeof HistoryRevert>;
@@ -71,6 +71,7 @@ export const HistoryUndo = named(
     until: Timestamp.optional(),
     /** Preview only (default true): the plan is returned, nothing changes. */
     dry_run: z.boolean().optional(),
+    confirm_danger: z.boolean().optional(),
   }),
   "Undo an actor's changes in a time range (SPEC §17.18)",
 );

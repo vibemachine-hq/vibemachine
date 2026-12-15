@@ -2,9 +2,9 @@
  * Web UI root (task 60): query client, auth gate, live events, router and the shell. `routes` is separate from the
  * router so tests render it inside a `MemoryRouter` / `StaticRouter`.
  */
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from 'react-router';
-import { AuthGate } from './auth/AuthGate.js';
+import { AuthGate, ME_KEY } from './auth/AuthGate.js';
 import { EventsProvider } from './lib/events.js';
 import { ApiError } from './lib/api.js';
 import { ControllerPage, MorePage, NotFoundPage, SettingsPage } from './pages/Pages.js';
@@ -23,16 +23,32 @@ import { UsagePage } from './pages/UsagePage.js';
 import { GlossaryPage } from './ui/Glossary.js';
 import { Shell } from './shell/Shell.js';
 
+/**
+ * A 401 on any read or write means the session may have ended (signed out elsewhere, a password change; VM-2089): ask
+ * `/auth/me` again, so the gate shows the sign-in instead of "Authentication required." on every card.
+ */
+export function onUnauthorized(client: QueryClient, err: unknown, key?: readonly unknown[]): void {
+  if (!(err instanceof ApiError) || err.status !== 401) return;
+  if (key && key[0] === ME_KEY[0]) return;
+  void client.invalidateQueries({ queryKey: ME_KEY });
+}
+
 export function makeQueryClient(): QueryClient {
-  return new QueryClient({
+  const client: QueryClient = new QueryClient({
+    queryCache: new QueryCache({ onError: (err, query) => onUnauthorized(client, err, query.queryKey) }),
+    mutationCache: new MutationCache({ onError: (err) => onUnauthorized(client, err) }),
     defaultOptions: {
       queries: {
         // 4xx answers do not get better by retrying; network errors and 5xx do (master restart).
         retry: (count, err) => count < 3 && !(err instanceof ApiError && err.status >= 400 && err.status < 500),
         refetchOnWindowFocus: true,
       },
+      // An action is sent now or fails now (VM-2090): TanStack's default 'online' mode paused it while the browser was
+      // offline ("Saving…" forever) and sent it when the connection returned, even after its dialog was cancelled.
+      mutations: { networkMode: 'always' },
     },
   });
+  return client;
 }
 
 export function AppRoutes() {
@@ -91,8 +107,9 @@ export function App({ client = makeQueryClient() }: { client?: QueryClient }) {
   return (
     <QueryClientProvider client={client}>
       <AuthGate>
-        {() => (
-          <EventsProvider enabled>
+        {(_me, signedOut) => (
+          // Signed out under the overlay: no reconnect loop; signing in again connects at once (VM-2089).
+          <EventsProvider enabled={!signedOut}>
             <BrowserRouter>
               <AppRoutes />
             </BrowserRouter>

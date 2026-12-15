@@ -1,7 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { GlossaryPage, GlossaryTerm, GlossaryText, hintPosition } from './Glossary.js';
+import { GlossaryPage, GlossaryTerm, GlossaryText, hintPosition, hintRegistry } from './Glossary.js';
 
 const render = (node: React.ReactNode) => renderToString(<MemoryRouter>{node}</MemoryRouter>);
 
@@ -20,6 +20,26 @@ describe('glossary hints (VM-1753)', () => {
     const page = render(<GlossaryPage />);
     expect(page).toContain('id="pre-merge-gate"');
     expect(page).toContain('checks a change before it is merged');
+  });
+
+  it('one hint open at a time: opening one closes the one before (VM-1982)', () => {
+    const reg = hintRegistry();
+    const closed: string[] = [];
+    const a = () => closed.push('a');
+    const b = () => closed.push('b');
+    reg.claim(a);
+    reg.claim(a);
+    expect(closed).toEqual([]);
+    reg.claim(b);
+    expect(closed).toEqual(['a']);
+    // A hint that closed by itself is not closed again.
+    reg.release(b);
+    reg.claim(a);
+    expect(closed).toEqual(['a']);
+    // Releasing another hint does not forget the open one.
+    reg.release(b);
+    reg.claim(b);
+    expect(closed).toEqual(['a', 'a']);
   });
 
   // VM-1878: the hint opened above a term at the top of the scroll area (and inside a truncated heading) was clipped,

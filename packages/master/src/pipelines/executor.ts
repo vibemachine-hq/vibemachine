@@ -688,6 +688,21 @@ export class PipelineRunService {
     return this.cancelRun(run, caller.actor, `cancelled by ${caller.actor}`);
   }
 
+  /**
+   * A pipeline is deleted (VM-2100): its waiting and running runs are cancelled; its ended runs and their logs stay
+   * readable (`GET /pipeline-runs/:id`).
+   */
+  cancelActive(pipelineId: string, actor: string, why: string): number {
+    let n = 0;
+    for (const run of this.runs.list(pipelineId, ACTIVE)) {
+      const now = this.runs.get(run.id);
+      if (!now || PIPELINE_RUN_TERMINAL.includes(now.status)) continue;
+      this.cancelRun(now, actor, why);
+      n++;
+    }
+    return n;
+  }
+
   /** A running run is aborted (its runner ends it `cancelled`); a waiting one ends at once. */
   private cancelRun(run: PipelineRun, actor: string, why: string): PipelineRun {
     const job = run.job_id ? this.deps.repos.jobs.get(run.job_id) : undefined;

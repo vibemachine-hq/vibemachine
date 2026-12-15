@@ -67,6 +67,25 @@ const merger = (onHostKeyFailure?: (remote: string) => void) =>
 const up = () => ({ remote: `ssh://git@ssh.example.invalid:2222${bare}`, key, knownHosts: 'pinned-line\n' });
 
 describe('SshMerger (VM-963)', () => {
+  it('pins the reviewed commit over SSH and refuses unrelated work (VM-1995)', async () => {
+    git(seed, 'checkout', '-qb', 'vibem/run-1');
+    commit('a.txt', 'reviewed', 'review');
+    const sha = git(seed, 'rev-parse', 'HEAD');
+    commit('later.txt', 'partial', 'later');
+    const later = git(seed, 'rev-parse', 'HEAD');
+    git(seed, 'push', '-q', 'origin', 'vibem/run-1');
+    git(seed, 'checkout', '-qb', 'other', 'main');
+    commit('other.txt', 'other', 'foreign');
+    git(seed, 'push', '-q', 'origin', 'other');
+    const input = { head: 'vibem/run-1', base: 'main', title: 'Review' };
+    expect(await merger().merge(up(), { ...input, sha: git(seed, 'rev-parse', 'HEAD') })).toMatchObject({
+      status: 'missing',
+    });
+    expect(await merger().merge(up(), { ...input, sha })).toEqual({ status: 'fast_forward', sha });
+    expect(git(bare, 'rev-parse', 'main')).toBe(sha);
+    expect(git(bare, 'rev-parse', input.head)).toBe(later);
+  });
+
   it('fast-forwards base to head over SSH with the deploy key, deletes head and leaves nothing behind', async () => {
     git(seed, 'checkout', '-qb', 'vibem/run-1');
     commit('b.txt', 'b\n', 'work');

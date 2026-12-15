@@ -44,6 +44,13 @@ const APPROVAL_POLL_S = 60;
 
 /** How often a refused owner-only call's chat request is looked at (task VM-1419). */
 const OWNER_ACTION_POLL_MS = 3000;
+/**
+ * The owner applied the call, but its answer reached the session cut (VM-1956) and could not be read again: the
+ * command stops here with exit 0 and this note instead of printing fields it does not have.
+ */
+export class OwnerApplied extends Error {
+  override name = 'OwnerApplied';
+}
 /** Methods an owner_action can carry. */
 const OFFERABLE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 /** Options of the CLI itself, not of the call: left out of the command line on the owner's card. */
@@ -264,8 +271,9 @@ export class Context {
   }
 
   /**
-   * Calls an operation: `--if-version` becomes If-Match on writes, POSTs carry an Idempotency-Key unique per call of
-   * this invocation and reused for the retries (network failures, 502–504), so a retry never runs twice.
+   * Calls an operation: `--if-version` becomes If-Match on writes, writes (POST, PATCH, PUT, DELETE; VM-2004) carry an
+   * Idempotency-Key unique per call of this invocation and reused for the retries (network failures, 502–504), so a
+   * retry never runs twice.
    */
   call<K extends OperationId>(
     operationId: K,
@@ -292,7 +300,8 @@ export class Context {
         return await request(operationId, input ?? {}, req);
       } catch (err) {
         if (err instanceof ApiError && err.code === 'confirmation_required') return this.awaitApproval(err);
-        if (err instanceof ApiError && ownerOnly(err)) return this.offerOwnerAction(err, ownerOnly(err)!);
+        if (err instanceof ApiError && ownerOnly(err))
+          return this.offerOwnerAction(err, ownerOnly(err)!, operationId, input);
         if (!(err instanceof ApiError) || !RETRY_STATUSES.has(err.status) || attempt >= RETRIES) throw err;
       }
     }
@@ -388,7 +397,12 @@ export class Context {
    * call's own. Calls a chat cannot carry, and callers outside a session (or sessions without chat requests), keep the
    * 403 — {@link describeError} names the owner's page.
    */
-  private async offerOwnerAction(err: ApiError, d: OwnerOnlyDetails): Promise<unknown> {
+  private async offerOwnerAction(
+    err: ApiError,
+    d: OwnerOnlyDetails,
+    operationId: OperationId,
+    input: unknown,
+  ): Promise<unknown> {
     const runId = this.io.env.VIBEM_RUN_ID;
     if (!runId || d.owner_action !== true || !OFFERABLE_METHODS.has(d.method)) throw err;
     const line = this.commandLine();
@@ -434,7 +448,7 @@ export class Context {
           };
           if (a.decision === 'applied') {
             this.io.err(`vibem: applied by the owner (${req.id})`);
-            return a.result;
+            return this.appliedResult(a.result, operationId, input, req.id);
           }
           if (a.decision === 'rejected') {
             throw new ApiError(
@@ -474,6 +488,40 @@ export class Context {
       }
       await sleep(OWNER_ACTION_POLL_MS);
     }
+  }
+
+  /**
+   * The answer of an owner-applied call as the command expects it (VM-1956): the chat carries at most
+   * `OWNER_ACTION_RESULT_MAX` characters of it, so a long answer (an integration, a config) arrives cut to a string.
+   * A PATCH or PUT whose resource has a GET on the same path reads it again; when that is not possible the command
+   * ends with {@link OwnerApplied} (exit 0) instead of reading fields of a string.
+   */
+  private async appliedResult(
+    result: unknown,
+    operationId: OperationId,
+    input: unknown,
+    requestId: string,
+  ): Promise<unknown> {
+    const cut = typeof result === 'string' && result.endsWith('…');
+    const meta = ROUTE_MANIFEST[operationId];
+    if (!cut && result !== undefined) return result;
+    const read =
+      meta.method === 'PATCH' || meta.method === 'PUT'
+        ? Object.values(ROUTE_MANIFEST).find((r) => r.method === 'GET' && r.path === meta.path)
+        : undefined;
+    if (read) {
+      const params = (input as { params?: unknown } | undefined)?.params;
+      try {
+        const call = this.call.bind(this) as (op: OperationId, input: unknown) => Promise<unknown>;
+        return await call(read.operationId as OperationId, params !== undefined ? { params } : {});
+      } catch {
+        // This token may not read it (a chat session): fall through.
+      }
+    }
+    if (!cut) return result;
+    throw new OwnerApplied(
+      `applied by the owner (${requestId}); its answer is longer than a chat carries${read ? ' and this session may not read it back' : ''}: the owner's page shows the result (vibem chat requests)`,
+    );
   }
 
   /**

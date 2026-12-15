@@ -1,3 +1,4 @@
+import { activeHolders, claimIds } from '../tasks/claims.js';
 import { boundedSet } from '../bounded-map.js';
 import {
   editedMessage,
@@ -75,6 +76,7 @@ import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { newId } from '../db/ids.js';
 import { releaseRunTasks, reopenUnmergedReview, type ReleaseDeps } from '../tasks/release.js';
+import { revokeRunTokenRows } from '../auth/tokens.js';
 import { wakeWorkshop } from '../projects/workshop.js';
 import type { EventBus } from '../events/index.js';
 import type { ModeChoice } from './mode.js';
@@ -193,6 +195,11 @@ export interface RunDispatcher {
   takeover?(run: Run, reason: string): Promise<void>;
   /** Asks the node to stop the run's session; the node reports the exit. False = the node is not reachable. */
   stop(run: Run, reason: string, kill?: boolean): Promise<boolean>;
+  /**
+   * Whether the node's channel is up now (VM-2014): a stop that failed on a connected node (it has no such session)
+   * ends the run; one that failed on a disconnected node waits for it. Absent = not known (treated as disconnected).
+   */
+  nodeConnected?(nodeId: string): boolean;
   /** Manual control on the run's node (task 184); the node's new control state. */
   control?(run: Run, action: RunControlAction): Promise<RunControlState>;
   /** Push on demand on the run's node (task VM-154). */
@@ -206,7 +213,7 @@ export interface RunDispatcher {
 export interface RunServiceOptions {
   db: Pick<MasterDatabase, 'transaction'>;
   repos: Pick<Repositories, 'runs' | 'projects' | 'tasks' | 'nodes' | 'config'> &
-    Partial<Pick<Repositories, 'repos' | 'devices' | 'events' | 'accounts' | 'controllerPending'>>;
+    Partial<Pick<Repositories, 'repos' | 'devices' | 'events' | 'accounts' | 'controllerPending' | 'apiTokens'>>;
   accounts?: Pick<AccountService, 'select'> & Partial<Pick<AccountService, 'explain' | 'choose' | 'providerFor'>>;
   events?: EventBus;
   /** Nodes with a live channel (default: every `ready` node). */
@@ -369,13 +376,21 @@ export const ALREADY_ACTIVE = /is already active on this node/;
 const NO_CONVERSATION = /No conversation found/i;
 
 /**
- * Whether a run start is automatic (VM-939): the scheduler (lanes, side runs), the system (OOM retries), schedules and
- * automations. A paused project refuses only these; the owner, controllers and runs start by hand.
+ * Whether a run start is automatic (VM-939): the scheduler (lanes, side runs), the system (OOM retries), schedules,
+ * automations and device-triggered runbooks. A paused project refuses only these; the owner, controllers and runs
+ * start by hand.
  */
 export function automaticStart(actor: string): boolean {
-  return (
-    actor === 'scheduler' || actor === 'system' || actor.startsWith('schedule:') || actor.startsWith('automation:')
-  );
+  return actor === 'scheduler' || actor === 'system' || automaticSession(actor);
+}
+
+/**
+ * Whether an interactive session start is automatic (VM-2019): a scheduled or device-triggered runbook's chat
+ * (`schedule:`, `runbook:`) or an automation's. Not `system`: the master's own controller sessions (follow-ups, guard
+ * holds, wake-ups) keep working while the project is paused (VM-939).
+ */
+export function automaticSession(actor: string): boolean {
+  return actor.startsWith('schedule:') || actor.startsWith('automation:') || actor.startsWith('runbook:');
 }
 
 /**
@@ -424,6 +439,7 @@ export class RunService {
   private pendingArmed = false;
   /** Stops listening for accounts that become usable (VM-1418), set while the delivery is armed. */
   private pendingUnsubscribe: (() => void) | null = null;
+  private startedUnsubscribe: (() => void) | null = null;
   /** Adds a note to an inbox item's thread (late binding: the inbox is built after the service). */
   private noteItem: ((itemId: string, text: string) => void) | null = null;
   /** Context for a controller's next owner message (VM-1035: outcomes of approved calls), by controller actor. */
@@ -696,7 +712,7 @@ export class RunService {
     if (interactive) body = { ...(body.node ? { node: body.node } : {}), mode: 'dev' };
     // Pause stops only the automatic starts (VM-939, owner decision 2026-12-06; VM-160 kept controller and chats): the
     // owner's and controllers' starts work while paused. Archived or done projects start nothing.
-    if (project.status === 'paused' && !interactive && automaticStart(actor)) {
+    if (project.status === 'paused' && (interactive ? automaticSession(actor) : automaticStart(actor))) {
       throw new HttpError(
         409,
         'project_paused',
@@ -741,6 +757,20 @@ export class RunService {
         : (this.opts.selectMode?.(project, config) ?? { mode: 'dev', reason: 'default' });
     // No work in any mode: a manual start still runs dev (the agent picks with `vibem next` or files work).
     const mode: ScheduledMode = choice.mode ?? 'dev';
+    if (task && !interactive) {
+      const holder = activeHolders(this.opts.repos, task).find(
+        (r) => r.mode !== 'chat' && ((r.mode === 'test') === (mode === 'test') || task.status === 'in_progress'),
+      );
+      if (holder)
+        throw new HttpError(409, 'taken_by_run', `${task.key} is taken by ${holder.mode} run ${holder.id}`, {
+          reason: 'taken_by_run',
+          key: task.key,
+          run_id: holder.id,
+          mode: holder.mode,
+          action: 'start',
+          status: task.status,
+        });
+    }
     // The settings of the mode: research and design have none of their own (VM-1840), they read dev's.
     const cfgMode = configModeOf(mode);
     // Parallel lanes (SPEC §17.35, task 475): dev runs only; an explicit lane must be open, a task's lane is implied.
@@ -1187,7 +1217,8 @@ export class RunService {
   }
 
   /**
-   * `POST /runs/:id/stop`: a queued run (or one whose node cannot be reached) ends `stopped` at once; an active run is
+   * `POST /runs/:id/stop`: a queued run ends `stopped` at once; a running one whose node is disconnected keeps the stop
+   * pending until the node is back (VM-2014; a node past the unreachable grace loses its runs anyway); an active run is
    * stopped by its node, which reports the exit (the run keeps its status until then; `reason` records the request,
    * `why` replaces the default "stopped by <actor>", e.g. for budget stops).
    */
@@ -1215,11 +1246,25 @@ export class RunService {
       this.dispatcher.mergeEnded?.(ended);
       return ended;
     }
+    // The node is only disconnected (VM-2014; past the unreachable grace its runs are lost already): the stop waits
+    // for it, so the node still interrupts the run, pushes what was committed and the run merges as usual.
+    if (
+      !delivered &&
+      now.node_id &&
+      now.status === 'running' &&
+      this.dispatcher.nodeConnected?.(now.node_id) !== true
+    ) {
+      return this.pendStop(now, reason, actor, kill);
+    }
     if (!delivered) return this.end(now, 'stopped', `${reason} (node unreachable)`, actor);
     // The node reports the exit later: only this request's reason may name who stopped it (VM-1424).
     // Stored on the run (VM-1456): a master restart before the exit keeps who stopped it.
     this.opts.repos.runs.setStopRequest(run.id, reason);
-    return this.opts.repos.runs.update(run.id, { reason }) as Run;
+    // A stop still pending from a disconnect (VM-2014) is this one now.
+    return this.opts.repos.runs.update(run.id, {
+      reason,
+      ...(now.stamps?.stop_pending ? { unstamp: ['stop_pending' as const] } : {}),
+    }) as Run;
   }
 
   /**
@@ -1410,7 +1455,7 @@ export class RunService {
 
   /** The task a run works on now: its last claimed task still in progress (VM-1713), else null. */
   private currentTaskOf(run: Run): Task | null {
-    for (const id of [...run.task_ids].reverse()) {
+    for (const id of [...claimIds(run)].reverse()) {
       const task = this.opts.repos.tasks.get(id) as Task | undefined;
       if (task?.status === 'in_progress') return task;
     }
@@ -1508,14 +1553,60 @@ export class RunService {
     return 'warn';
   }
 
+  /** Keeps an undelivered stop pending on the run (VM-2014): {@link deliverPendingStop} sends it once the node is back. */
+  private pendStop(run: Run, reason: string, actor: string, kill: boolean): Run {
+    this.opts.repos.runs.setStopRequest(run.id, reason);
+    this.opts.runLog?.record(run.id, {
+      step: 'session',
+      state: 'info',
+      output: `Stop not delivered: the node is not connected; it is sent when the node is back (${reason})`,
+    });
+    return this.opts.repos.runs.update(run.id, {
+      reason,
+      stamps: { stop_pending: { reason, actor, kill, at: new Date(this.now()).toISOString() } },
+    }) as Run;
+  }
+
+  /**
+   * Sends a stop that waited for the run's node (VM-2014): when the node reports the session again and on the 30 s
+   * tick. A soft stop's window is over by then, so it is a kill (the session had its wrap-up turn). True when the node
+   * took it; the pending stop is cleared then and the run ends with the node's exit and the stop's reason.
+   */
+  async deliverPendingStop(run: Run): Promise<boolean> {
+    const fresh = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
+    const pending = fresh.stamps?.stop_pending;
+    if (!pending || !this.dispatcher || ENDED_RUN_STATUSES.has(fresh.status)) return false;
+    const kill = pending.kill || !!fresh.stamps.soft_stop;
+    const delivered = await this.dispatcher.stop(fresh, pending.reason, kill).catch(() => false);
+    if (!delivered) {
+      // The node is back but has no such session: nothing will report the exit.
+      if (fresh.node_id && this.dispatcher.nodeConnected?.(fresh.node_id) === true) {
+        const now = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? fresh;
+        if (!ENDED_RUN_STATUSES.has(now.status)) {
+          this.end(now, 'stopped', `${pending.reason} (not running on its node)`, pending.actor);
+        }
+      }
+      return false;
+    }
+    this.opts.repos.runs.update(run.id, { unstamp: ['stop_pending'] });
+    this.opts.runLog?.record(run.id, { step: 'session', state: 'info', output: `Stop delivered: ${pending.reason}` });
+    return true;
+  }
+
   /**
    * Hard-stops the soft-stopped runs whose window is over (VM-1656); called every wake-up tick (30 s), so a master
-   * restart keeps the deadline. Returns the runs it stopped.
+   * restart keeps the deadline. Stops pending on a disconnected node (VM-2014) are sent again. Returns the runs it
+   * stopped.
    */
   async finishSoftStops(): Promise<Run[]> {
     const now = this.now();
     const out: Run[] = [];
     for (const run of this.opts.repos.runs.list({ status: 'running' }) as Run[]) {
+      // A stop that waited for the node (VM-2014): sent again on every tick until the node takes it.
+      if (run.stamps?.stop_pending) {
+        await this.deliverPendingStop(run);
+        continue;
+      }
       // "Finish and stop" past its limit (VM-1713): the soft stop's 2 minutes to commit and hand off, then the stop.
       const finish = run.stamps?.finish_request;
       if (
@@ -2523,7 +2614,7 @@ export class RunService {
     text: string,
     actor: string,
     attachments: MessageAttachment[] = [],
-    opts: { meta?: JsonObject } = {},
+    opts: { meta?: JsonObject; hold_if_unavailable?: boolean } = {},
   ): Promise<Run> {
     const sent = await this.controllerSend(project, text, actor, attachments, opts);
     if (sent.run) return sent.run;
@@ -2579,13 +2670,22 @@ export class RunService {
    * extra data of its `run.input` event when it goes in alone (the chat request it answers, VM-1150).
    * `skip_if_limited` (VM-1939): a message that is only worth it now — when the controller is limited it is dropped
    * instead of held (`skipped`), and nothing held goes in with it.
+   * `hold_if_unavailable` (VM-2018): a message nobody sends again (a fired follow-up, a system notice) is held the
+   * same way when the controller cannot take it now — its session is queued or starting (409 `controller_starting`)
+   * or a fresh one is refused (no node) — and goes in once a controller session runs (`run.started`) or at the next
+   * retry. `text: null` (delivering what is held) always keeps what is held on such a refusal.
    */
   async controllerSend(
     project: Project,
     text: string | null,
     actor: string,
     attachments: MessageAttachment[] = [],
-    opts: { item_id?: string | null; meta?: JsonObject; skip_if_limited?: boolean } = {},
+    opts: {
+      item_id?: string | null;
+      meta?: JsonObject;
+      skip_if_limited?: boolean;
+      hold_if_unavailable?: boolean;
+    } = {},
   ): Promise<ControllerDelivery> {
     // The owner writes: outcomes of the controller's approved calls go in first, as context (VM-1035).
     if (text !== null && actor === 'owner' && this.controllerNotes) {
@@ -2627,7 +2727,13 @@ export class RunService {
       );
     } catch (err) {
       const refused = startLimit(err, this.opts.repos.accounts?.list() ?? [], project.id, this.now());
-      if (!refused) throw err;
+      if (!refused) {
+        const why = unavailable(err);
+        if (why && !opts.skip_if_limited && (opts.hold_if_unavailable || text === null)) {
+          return this.holdUnavailable(project, fresh, why, current);
+        }
+        throw err;
+      }
       if (opts.skip_if_limited) {
         // The held messages stay held; only this one is dropped.
         return { run: current, queued: null, skipped: refused };
@@ -2725,6 +2831,48 @@ export class RunService {
       run: current,
       queued: { until: limit.until, reason: limit.reason, note, count: held.length },
     };
+  }
+
+  /**
+   * Persists messages the controller cannot take now (VM-2018: its session is starting, or no session can start) and
+   * arms the retry; a controller session that starts delivers them at once (`startPendingDelivery`).
+   */
+  private holdUnavailable(
+    project: Project,
+    messages: readonly TurnMessage[],
+    reason: string,
+    current: Run | null,
+  ): ControllerDelivery {
+    const store = this.opts.repos.controllerPending!;
+    const note = `The controller cannot take messages now (${reason}); queued, it goes in once a controller session runs.`;
+    for (const m of messages) {
+      store.create({
+        project_id: project.id,
+        text: m.text,
+        actor: m.actor,
+        inbox_item_id: m.item_id,
+        reason,
+        limited_until: null,
+        redelivery: false,
+        created_at: m.created_at,
+      });
+      if (m.item_id) this.noteItem?.(m.item_id, note);
+    }
+    const count = store.list(project.id).length;
+    if (!messages.length) {
+      this.opts.log?.('controller cannot take held messages now', { project_id: project.id, reason, count });
+    } else {
+      this.opts.events?.publish({
+        type: 'controller.pending',
+        actor: 'system',
+        project_id: project.id,
+        ...(current ? { run_id: current.id } : {}),
+        summary: `controller cannot take messages now (${reason}), ${count} message${count === 1 ? '' : 's'} queued`,
+        data: { count, limited_until: null },
+      });
+    }
+    this.armPending();
+    return { run: current, queued: { until: null, reason, note, count } };
   }
 
   /** Held messages reached the controller: removed from the queue, their items told. */
@@ -2854,6 +3002,14 @@ export class RunService {
         const account = row.data?.account;
         if (account?.state === 'ok' && account.enabled !== false) this.armPending(0);
       }) ?? null;
+    // A controller session runs now (VM-2018): what was held while it was queued or starting goes in.
+    this.startedUnsubscribe ??=
+      this.opts.events?.subscribe((e) => {
+        // `run.started` is a WebSocket type: it arrives as itself, its data the event's (`{ run, image }`).
+        if (e.type !== 'run.started' || !e.project_id) return;
+        if ((e.data as { run?: { mode?: string } } | undefined)?.run?.mode !== 'controller') return;
+        if (this.opts.repos.controllerPending?.list(e.project_id).length) this.armPending(0);
+      }) ?? null;
     this.armPending();
   }
 
@@ -2861,6 +3017,8 @@ export class RunService {
     this.pendingArmed = false;
     this.pendingUnsubscribe?.();
     this.pendingUnsubscribe = null;
+    this.startedUnsubscribe?.();
+    this.startedUnsubscribe = null;
     if (this.pendingTimer) clearTimeout(this.pendingTimer);
     this.pendingTimer = null;
   }
@@ -3178,7 +3336,7 @@ export class RunService {
    * An interactive session was let go after its idle time or lost its node process (task 360): `idle` keeps it
    * resumable (no end, no merge); published as `run.idle`.
    */
-  idle(reported: Run, reason: string, actor: string): Run {
+  idle(reported: Run, reason: string, actor: string, opts: { limitKept?: boolean } = {}): Run {
     this.opts.repos.runs.setStopRequest(reported.id, null);
     // The stored run, not the caller's copy: a refresh may have marked it since (task VM-93).
     const run = (this.opts.repos.runs.get(reported.id) as Run | undefined) ?? reported;
@@ -3190,7 +3348,10 @@ export class RunService {
       return (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
     }
     const updated = this.atomic(() => {
-      const updated = this.opts.repos.runs.update(run.id, { status: 'idle', reason }) as Run;
+      // A session kept on a usage limit (VM-1677) is timed from here (VM-2030), not from when a master process first
+      // saw it: its 36 h end survives master restarts.
+      const kept = opts.limitKept ? { stamps: { limit_kept_at: new Date(this.now()).toISOString() } } : {};
+      const updated = this.opts.repos.runs.update(run.id, { status: 'idle', reason, ...kept }) as Run;
       this.opts.events?.publish({
         type: 'run.idle',
         actor,
@@ -3260,6 +3421,12 @@ export class RunService {
     const now = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
     if (now.status !== 'idle') throw HttpError.conflict(`run ${run.id} is ${now.status}; only kept sessions resume`);
     if (!now.session_ref) throw HttpError.conflict(`run ${run.id} has no provider session to resume`);
+    // A held project spends nothing (VM-2029): the kept session waits like a start would be refused (409).
+    const hold = this.budgetHoldOf(now);
+    if (hold) throw HttpError.conflict(hold, { reason: 'budget_exceeded' });
+    // It resumes into a free slot only (VM-2035): its own was taken while it waited.
+    const room = this.resumeRoom(now);
+    if (room) throw HttpError.conflict(room, { reason: 'no_slot' });
     const from = now.account_id ? this.opts.repos.accounts?.get(now.account_id) : undefined;
     const moving = !!moveTo && moveTo.id !== now.account_id;
     const starting = this.opts.repos.runs.update(now.id, {
@@ -3296,6 +3463,38 @@ export class RunService {
       } as unknown as JsonObject,
     });
     return (this.opts.repos.runs.get(now.id) as Run | undefined) ?? starting;
+  }
+
+  /**
+   * Why a kept session may not resume now, or null: its project's daily budget hold (task 55, VM-2029), or no free
+   * slot — `cluster.max_parallel_runs` or its node's `capacity.max_runs` reached by active work runs (VM-2035; a kept
+   * run holds no slot while it waits, so the scheduler may have filled its own).
+   */
+  resumeHold(run: Pick<Run, 'project_id' | 'node_id'>): string | null {
+    return this.budgetHoldOf(run) ?? this.resumeRoom(run);
+  }
+
+  private budgetHoldOf(run: Pick<Run, 'project_id'>): string | null {
+    const project = this.opts.repos.projects.get(run.project_id) as Project | undefined;
+    return project ? (this.opts.budgetHold?.(project) ?? null) : null;
+  }
+
+  private resumeRoom(run: Pick<Run, 'project_id' | 'node_id'>): string | null {
+    const { repos } = this.opts;
+    const active = (['queued', 'starting', 'running'] as const)
+      .flatMap((status) => repos.runs.list({ status }) as Run[])
+      .filter((r) => WORK_RUN_MODES.has(r.mode));
+    const max = resolveConfig({ global: (repos.config.get()?.data ?? {}) as ConfigOverrides }).config.cluster
+      .max_parallel_runs;
+    if (active.length >= max) return `the cluster runs ${active.length} work runs (cluster.max_parallel_runs ${max})`;
+    const node = run.node_id ? repos.nodes.get(run.node_id) : undefined;
+    if (node) {
+      const busy = active.filter((r) => r.node_id === node.id).length;
+      if (busy >= node.capacity.max_runs) {
+        return `node ${node.name} is at its run limit (capacity.max_runs ${node.capacity.max_runs})`;
+      }
+    }
+    return null;
   }
 
   /**
@@ -3674,9 +3873,17 @@ export class RunService {
   private async startOomRetry(run: Run, plan: Extract<OomRetryPlan, { retry: true }>): Promise<Run | null> {
     try {
       const project = this.projectOf(run);
-      const open = run.task_ids
+      // The task it was killed on (VM-2022): not one it finished and merged on review (VM-1603/1605), which stays test
+      // work (release and salvage skip those too, VM-1789). Its in-progress task is back in ready by now.
+      const open = claimIds(run)
         .map((id) => this.opts.repos.tasks.get(id))
-        .find((t) => t && t.status !== 'done' && t.status !== 'cancelled');
+        .find(
+          (t) =>
+            t &&
+            t.status !== 'done' &&
+            t.status !== 'cancelled' &&
+            !Object.values(t.merged ?? {}).some((m) => m?.run_id === run.id),
+        );
       const retry = await this.start(
         project,
         {
@@ -3739,6 +3946,8 @@ export class RunService {
         reason,
         ended_at: new Date(this.now()).toISOString(),
       }) as Run;
+      // Its tokens die with it on every path that ends it, also when its node is out of reach (VM-2008).
+      if (this.opts.repos.apiTokens) revokeRunTokenRows(this.opts.repos.apiTokens, run.id);
       // Its tasks still in progress go back to ready (task VM-128): nothing else would give them out again.
       releaseRunTasks(
         { repos: this.opts.repos as ReleaseDeps['repos'], events: this.opts.events, now: this.now },
@@ -4121,4 +4330,13 @@ export function retryResources(r: RunResources): WantedResources {
       : r.requests,
     ...(s ? { services: s } : {}),
   };
+}
+
+/**
+ * Why the controller cannot take a message now (VM-2018), or null: its session is queued or starting (409
+ * `controller_starting`), or a fresh session was refused (409/503, e.g. no node can take it). Held and sent again.
+ */
+function unavailable(err: unknown): string | null {
+  if (!(err instanceof HttpError) || (err.statusCode !== 409 && err.statusCode !== 503)) return null;
+  return err.message.slice(0, 300);
 }

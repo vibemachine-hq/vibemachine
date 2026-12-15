@@ -15,6 +15,7 @@
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { gitIdentityEnv, type GitIdentity, type MergeBranchResult } from '@vibem/shared';
+import { mergeHead } from '@vibem/shared/node';
 import { sshTarget, type SshUpstream } from './ssh-bridge.js';
 import { withSshGit } from './ssh-git.js';
 
@@ -28,6 +29,7 @@ export interface SshMergeInput {
   /** Subject of a merge commit (fast-forwards create none). */
   title: string;
   deleteHead?: boolean;
+  sha?: string;
   /** Author and committer of a merge commit (VM-1337: the project's `git.identity`); default the built-in one. */
   identity?: GitIdentity;
 }
@@ -94,12 +96,14 @@ export class SshMerger {
         (out) => out.trim(),
         () => null,
       );
-    const head = await resolve(input.head);
+    const tip = await resolve(input.head);
     const base = await resolve(input.base);
-    if (!head) return { status: 'missing', message: `branch ${input.head} does not exist` };
+    if (!tip) return { status: 'missing', message: `branch ${input.head} does not exist` };
+    const head = await mergeHead((args) => git(['-C', dir, ...args]), tip, input.sha);
+    if (!head) return { status: 'missing', message: `commit ${input.sha} is not on branch ${input.head}` };
     const push = (refspec: string) => git([...transport, '-C', dir, 'push', '--quiet', remote, refspec]);
     const deleteHead = async () => {
-      if (input.deleteHead) await push(`:refs/heads/${input.head}`).catch(() => undefined);
+      if (input.deleteHead && head === tip) await push(`:refs/heads/${input.head}`).catch(() => undefined);
     };
     if (!base) {
       // The base branch does not exist yet (an empty remote, task VM-69): the merge creates it at `head`.

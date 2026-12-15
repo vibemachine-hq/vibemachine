@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import {
   sessionsNote,
+  countDoneSince,
   DASH_KEYS,
   DashboardPage,
   idleText,
@@ -280,6 +281,53 @@ describe('DashboardPage (task 61)', () => {
   });
 });
 
+describe('missing data is not a fact (VM-2086)', () => {
+  const failed = (c: QueryClient, key: readonly unknown[]) =>
+    c
+      .getQueryCache()
+      .build(c, { queryKey: key as unknown[] })
+      .setState({ status: 'error', error: new Error('Permission denied.'), fetchStatus: 'idle' });
+  const kpi = (html: string, label: string) => html.slice(html.indexOf(`>${label}</div>`)).slice(0, 400);
+
+  it('a failed inbox or runs read is a dash with "not loaded", and the status is unknown', () => {
+    const html = render((c) => {
+      // A failed query would be optimistically "pending" again on mount: keep it failed for the static render.
+      c.setDefaultOptions({ queries: { retryOnMount: false } });
+      failed(c, DASH_KEYS.inbox);
+      failed(c, DASH_KEYS.runs);
+      c.setQueryData(DASH_KEYS.nodes, []);
+    });
+    expect(kpi(html, 'Needs you')).toMatch(/font-semibold">–<\/div>/);
+    expect(kpi(html, 'Needs you')).toContain('not loaded: Permission denied.');
+    expect(kpi(html, 'Runs')).toMatch(/font-semibold">–<\/div>/);
+    expect(html).not.toContain('open inbox items');
+    expect(html).not.toContain('running · no node ready');
+    expect(html).toContain('Status unknown');
+    // The phone line: no "0 need you", no "0 running".
+    expect(html).not.toMatch(/>0<\/b> need you/);
+    expect(html).toMatch(/>–<\/b> need you/);
+    expect(html).toMatch(/>–<\/b> running/);
+  });
+
+  it('while loading: dashes and "loading…", no status strip either way', () => {
+    const html = render(() => {});
+    expect(kpi(html, 'Needs you')).toContain('loading…');
+    expect(kpi(html, 'Runs')).toContain('loading…');
+    expect(html).not.toContain('Status unknown');
+    expect(html).not.toMatch(/>0<\/b> need you/);
+  });
+
+  it('loaded: the numbers as before', () => {
+    const html = render((c) => {
+      c.setQueryData(DASH_KEYS.inbox, [item({ urgency: 'urgent' }), item({ id: 'I2' })]);
+      c.setQueryData(DASH_KEYS.runs, []);
+    });
+    expect(kpi(html, 'Needs you')).toMatch(/font-semibold">2<\/div>/);
+    expect(html).toMatch(/>2<\/b> need you/);
+    expect(html).not.toContain('not loaded');
+  });
+});
+
 describe('Live runs empty text (VM-409)', () => {
   const sched = (over: Partial<SchedulerStatus> = {}): SchedulerStatus =>
     ({ enabled: true, setting: 'on', locked_by: null, reason: null, projects: [], ...over }) as SchedulerStatus;
@@ -334,5 +382,26 @@ describe('Runs KPI copy (task 432)', () => {
     expect(sessionsNote(1)).toBe(' · 1 session');
     expect(sessionsNote(3)).toBe(' · 3 sessions');
     expect(`running / slots${sessionsNote(1)}`.length).toBeLessThanOrEqual(28);
+  });
+});
+
+describe('Tasks done today (VM-2069)', () => {
+  it('counts the done tasks of every project since midnight, all pages, from the tasks list', async () => {
+    const calls: [string, string, string | undefined][] = [];
+    const pages: Record<string, { items: { id: string }[]; next_cursor: string | null }[]> = {
+      P1: [
+        { items: [{ id: 'a' }, { id: 'b' }], next_cursor: 'c1' },
+        { items: [{ id: 'c' }], next_cursor: null },
+      ],
+      P2: [{ items: [], next_cursor: null }],
+      P3: [{ items: [{ id: 'd' }], next_cursor: null }],
+    };
+    const n = await countDoneSince(['P1', 'P2', 'P3'], '2026-12-15T00:00:00.000Z', async (id, since, cursor) => {
+      calls.push([id, since, cursor]);
+      return pages[id]![cursor ? 1 : 0]!;
+    });
+    expect(n).toBe(4);
+    expect(calls).toContainEqual(['P1', '2026-12-15T00:00:00.000Z', 'c1']);
+    expect(await countDoneSince([], 'x')).toBe(0);
   });
 });

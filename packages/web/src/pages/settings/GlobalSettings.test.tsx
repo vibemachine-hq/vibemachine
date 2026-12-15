@@ -450,8 +450,11 @@ describe('global settings (task 326)', () => {
     expect(block).toContain('docs/proposals/**');
     expect(block).toContain('data-setting="task_types.design.approval"');
     expect(block).not.toContain('data-setting="models.dev.claude.model"');
-    // No run mode of their own: no research/design rows anywhere in the settings.
-    expect(html).not.toMatch(/data-setting="(?!task_types\.)[a-z_]+\.(research|design)\./);
+    // No run mode of their own: no research/design rows in the settings but the model table's task type rows (VM-1957).
+    expect(html).not.toMatch(/data-setting="(?!task_types\.|models\.)[a-z_]+\.(research|design)\./);
+    const table = html.slice(html.indexOf('data-testid="model-table"'));
+    expect(table).toContain('data-setting="models.research.claude.model"');
+    expect(table).toContain('data-setting="models.design.codex.effort"');
     // Basic leaves the block out (none of its keys is basic).
     expect(render('/settings')).not.toContain('data-subgroup="task_types"');
   });

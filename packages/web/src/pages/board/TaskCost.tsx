@@ -6,7 +6,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { createContext, useMemo } from 'react';
 import type { TaskCost, TaskCosts } from '@vibem/shared';
-import { api } from '../../lib/api.js';
+import { api, errorMessage } from '../../lib/api.js';
+import { Button } from '../controls.js';
 import { usd } from '../../ui/format.js';
 
 export const taskCostsKey = (projectId: string) => ['usage', 'task-costs', projectId] as const;
@@ -51,6 +52,52 @@ export function CostMark({ cost, prefix = '' }: { cost: TaskCost | undefined; pr
       }
     >
       {`${prefix}${cost.outlier ? '⚠ ' : ''}${usd(cost.cost_usd)}`}
+    </span>
+  );
+}
+
+/**
+ * The task page's Cost field (VM-1748): its cost and work runs, why it is marked. A failed cost request says the cost
+ * is unavailable and offers Retry (VM-1988): it is never shown as "no run cost yet", which means a real zero.
+ */
+export function TaskCostView({
+  taskId,
+  costs,
+  pending,
+  error,
+  retrying = false,
+  onRetry,
+}: {
+  taskId: string;
+  costs: TaskCosts | undefined;
+  pending: boolean;
+  error: unknown;
+  retrying?: boolean;
+  onRetry: () => void;
+}) {
+  if (pending) return <span className="text-tx3">…</span>;
+  if (!costs) {
+    return (
+      <span className="flex min-w-0 flex-wrap items-center gap-2" data-testid="task-cost-error">
+        <span className="text-[12px] break-words text-red">
+          {`Cost unavailable${error ? `: ${errorMessage(error)}` : '.'}`}
+        </span>
+        <Button onClick={onRetry} disabled={retrying}>
+          {retrying ? 'Retrying…' : 'Retry'}
+        </Button>
+      </span>
+    );
+  }
+  const cost = costs.items.find((c) => c.task_id === taskId);
+  if (!cost || cost.cost_usd <= 0) return <span className="text-tx3">no run cost yet</span>;
+  const why = outlierText(cost, costs);
+  return (
+    <span className="flex min-w-0 flex-col gap-0.5" data-testid="task-cost-field">
+      <span className="text-[12px]">
+        <CostMark cost={cost} />
+        <span className="text-tx3">{` · ${cost.runs.toString()} work run${cost.runs === 1 ? '' : 's'}`}</span>
+      </span>
+      {why ? <span className="text-[12px] leading-[17px] break-words text-red">{why}</span> : null}
     </span>
   );
 }
