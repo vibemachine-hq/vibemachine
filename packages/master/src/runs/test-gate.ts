@@ -12,11 +12,15 @@ export type TestRole = 'gate' | 'tasks';
 
 const ACTIVE = new Set<Run['status']>(['queued', 'starting', 'running', 'idle']);
 
-type RoleRun = Pick<Run, 'id' | 'mode' | 'status' | 'created_at' | 'ended_at' | 'test_role'>;
+type RoleRun = Pick<Run, 'id' | 'mode' | 'status' | 'created_at' | 'ended_at' | 'test_role'> &
+  Partial<Pick<Run, 'pipeline_step'>>;
+
+/** Test sessions of the loop: a pipeline agent step's run has no test role (SPEC §17.45.10, VM-2036). */
+const isSession = (r: RoleRun) => r.mode === 'test' && !r.pipeline_step;
 
 /** The role of a new test session among the project's runs (its other test runs, any status). */
 export function testRoleFor(runs: readonly RoleRun[]): TestRole {
-  const tests = runs.filter((r) => r.mode === 'test');
+  const tests = runs.filter(isSession);
   const active = tests.filter((r) => ACTIVE.has(r.status));
   if (active.some((r) => r.test_role === 'gate')) return 'tasks';
   if (active.length === 0) return 'gate';
@@ -32,7 +36,7 @@ export function testRoleFor(runs: readonly RoleRun[]): TestRole {
 export function gateSuccessor<T extends RoleRun>(runs: readonly T[], ended: RoleRun): T | null {
   if (ended.mode !== 'test' || ended.test_role !== 'gate' || ended.status === 'succeeded') return null;
   const others = runs
-    .filter((r) => r.mode === 'test' && r.id !== ended.id && ACTIVE.has(r.status))
+    .filter((r) => isSession(r) && r.id !== ended.id && ACTIVE.has(r.status))
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
   if (others.some((r) => r.test_role === 'gate')) return null;
   return others[0] ?? null;

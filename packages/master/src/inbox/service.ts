@@ -607,7 +607,11 @@ export class InboxService {
       for (const t of tasks) {
         const current = this.repos.tasks.get(t.id) ?? t;
         if (blocking && current.status !== 'blocked' && this.opts.tasks.canAct(current, 'block', system)) {
-          this.opts.tasks.act(current, 'block', system, `blocked by inbox item: ${item.title}`, { blockedBy: item });
+          this.opts.tasks.act(current, 'block', system, `blocked by inbox item: ${item.title}`, {
+            blockedBy: item,
+            // The run asking keeps its task: it waits for the answer, it is not told to stop (VM-2047).
+            ...(who.kind === 'run' && who.runId ? { byRun: who.runId } : {}),
+          });
         } else if (!blocking && item.type === 'question' && item.default_option) {
           const label = options.find((o) => o.key === item.default_option)?.label ?? item.default_option;
           this.opts.tasks.addAssumption(

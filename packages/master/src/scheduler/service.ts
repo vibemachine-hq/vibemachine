@@ -337,7 +337,10 @@ export class Scheduler {
     const idle = repos.runs.list({ status: 'idle' });
     // A run kept on a usage limit (VM-1677) is the project's active run for its own rules (one stream, direct phases,
     // max_dev_runs, lanes; VM-2035) but holds no cluster slot while it waits: LimitedSessions resumes it into room.
+    // A pipeline agent step's run (VM-1190) takes a cluster slot but is no run of the project's loop (VM-2036): no task,
+    // no stream, no test phase.
     for (const r of [...active, ...idle.filter(isKeptWorkRun)]) {
+      if (r.pipeline_step) continue;
       activeOf.set(r.project_id, [...(activeOf.get(r.project_id) ?? []), r]);
     }
     // A run the owner took over (task 81) pauses its project's loop until release, idle or not (no slot counted).

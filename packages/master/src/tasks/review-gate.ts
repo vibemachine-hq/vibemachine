@@ -113,7 +113,9 @@ export function closedDevPhase(
 ): { hours: number; max_hours: number } | null {
   const config = cycleConfig(repos, project);
   if (!config || config.workflow.mode !== 'direct' || !repos.runs) return null;
-  const since = devPhaseStart(repos.runs.list({ project_id: project.id }).filter((r) => WORK.has(r.mode)));
+  const since = devPhaseStart(
+    repos.runs.list({ project_id: project.id }).filter((r) => WORK.has(r.mode) && !r.pipeline_step),
+  );
   if (!since) return null;
   const hours = (now - Date.parse(since)) / 3_600_000;
   if (hours < config.cycle.max_hours) return null;
