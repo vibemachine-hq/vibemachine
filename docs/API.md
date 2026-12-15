@@ -738,7 +738,9 @@ limits are the master's); the stdio `vibem-mcp` message tools (`input_run`, `ste
   --all` (every page) includes both. `q` is a full-text search (SQLite FTS5,
   unicode61 tokenizer: case- and diacritic-insensitive, Latin and Cyrillic) over title, tags and body: every word is
   prefix-matched and must occur; FTS operators in `q` are plain words; results are ranked best first (bm25, title
-  weighs most, then tags, then body) and paged in that order.
+  weighs most, then tags, then body) and paged in that order. A word of a script written without spaces (Chinese,
+  Japanese, Korean, Thai, …) or an emoji is matched as a substring instead (VM-2061: the tokenizer keeps such a run
+  as one token and drops emoji); a query of such words alone ranks title hits first.
 - Prune (VM-1926): selects the entries of `kind` (only ones written more than `older_than_days` ago; with `stale`
   only superseded or stale ones; never the current project state) and answers `{dry_run, count, items}` (the first
   100, newest first, `{id, kind, title, created_at, retired}`). `dry_run: false` deletes them in one transaction with
@@ -1042,7 +1044,8 @@ integration's own credential. CLI: `vibem integration mcp <name> --enable (--ser
 
 - Search (task 28): FTS5 over tasks (key, title, description, acceptance, labels), inbox items (title, context,
   options) and current memory entries (title, body, tags); words are prefix-matched and must all occur (same
-  tokenizer and sanitising as memory search). Hits `{type, id, project_id, key, title, status (task/inbox status or
+  tokenizer and sanitising as memory search; CJK words and emoji match as substrings, VM-2061 — their snippets are cut
+  around the first hit by the master). Hits `{type, id, project_id, key, title, status (task/inbox status or
   memory kind), snippet (each hit between U+E000 and U+E001 — private-use characters, so Markdown `**bold**` in the
   content is never taken for a hit, task VM-359), rank}` are merged across types by bm25 rank (titles weigh most). A query
   that is a task key (`sm-12`) returns that task first. Project controllers search only their project (another

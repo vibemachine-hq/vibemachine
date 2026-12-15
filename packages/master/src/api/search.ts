@@ -1,7 +1,7 @@
 import { routes, SEARCH_TYPES, type SearchHit, type SearchType } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { projectRestriction } from '../auth/authorize.js';
-import { ftsQuery, ftsTerms } from '../db/repositories/memory.js';
+import { ftsTerms, searchQuery } from '../db/repositories/memory.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { registerRoute, type RegisterDeps } from './register.js';
@@ -57,7 +57,7 @@ export function registerSearchRoutes(
           : {}),
       ...(any ? { any } : {}),
     };
-    const match = any ? any.terms.join(' OR ') : ftsQuery(query.q);
+    const match = any ? { match: any.terms.join(' OR '), contains: [] } : searchQuery(query.q);
     // A task key finds that task first (keys are not words the tokenizer keeps together).
     let pinned: SearchHit | undefined;
     if (types.includes('task') && TASK_KEY.test(query.q.trim())) {

@@ -1,6 +1,7 @@
 import { SEARCH_COUNT_CAP, SEARCH_MARK_END, SEARCH_MARK_START, type SearchHit, type SearchType } from '@vibem/shared';
 import { sql, type SQL } from 'drizzle-orm';
 import type { RepoContext } from './context.js';
+import type { SearchQuery } from './memory.js';
 
 export interface SearchFilter {
   types: readonly SearchType[];
@@ -30,8 +31,10 @@ const SNIPPET = (table: string) =>
   );
 
 /**
- * Global search (task 28) over the FTS5 indexes of tasks, inbox items and memory (migrations 0011, 0012). `match` is
- * a sanitised FTS5 query (`ftsQuery`). Ranks are bm25 with the title weighted most, merged across types.
+ * Global search (task 28) over the FTS5 indexes of tasks, inbox items and memory (migrations 0011, 0012). The query
+ * (`searchQuery`) is a sanitised FTS5 query plus substrings (VM-2061: CJK words and emoji, which the tokenizer never
+ * keeps as tokens) matched in the indexed columns. Ranks are bm25 with the title weighted most, merged across types;
+ * a query of substrings alone ranks title hits first and builds its snippets itself.
  */
 export function searchRepository({ db }: RepoContext) {
   const projectCond = (column: SQL, projectId: string | null | undefined): SQL =>
@@ -57,6 +60,40 @@ export function searchRepository({ db }: RepoContext) {
     run: { table: 'transcripts_fts', alias: 'f' },
     memory: { table: 'memories_fts', alias: 'memories_fts' },
   };
+  /** The indexed text columns of each FTS table (title first), searched for substrings (VM-2061; a key holds none). */
+  const columns: Record<SearchType, readonly string[]> = {
+    task: ['title', 'description', 'acceptance', 'labels'],
+    inbox: ['title', 'context', 'options'],
+    run: ['text'],
+    memory: ['title', 'body', 'tags'],
+  };
+  /** All indexed text of a row, title first, one column per line; empty JSON lists (`[]`) left out of snippets. */
+  const doc = (t: SearchType): SQL =>
+    sql.raw(columns[t].map((c) => `coalesce(nullif(${fts[t].alias}.${c}, '[]'), '')`).join(` || char(10) || `));
+  const containsCond = (t: SearchType, q: SearchQuery): SQL =>
+    q.contains.length === 0
+      ? sql`1`
+      : sql.join(
+          q.contains.map((term) => sql`instr(lower(${doc(t)}), ${term}) > 0`),
+          sql` AND `,
+        );
+  const matchCond = (t: SearchType, q: SearchQuery): SQL =>
+    q.match === null ? sql`1` : sql`${sql.raw(fts[t].table)} MATCH ${q.match}`;
+  /** Rank without an FTS match (substrings only): title hits first, like bm25's title weight. */
+  const containsRank = (t: SearchType, q: SearchQuery): SQL => {
+    const title = sql.raw(`lower(coalesce(${fts[t].alias}.${columns[t][0]}, ''))`);
+    return sql`-1.0 - 10.0 * (${sql.join(
+      q.contains.map((term) => sql`(instr(${title}, ${term}) > 0)`),
+      sql` + `,
+    )})`;
+  };
+  const rank = (t: SearchType, q: SearchQuery, bm25: string): SQL =>
+    q.match === null ? containsRank(t, q) : sql.raw(bm25);
+  /** The FTS snippet, or (substrings only) the row's text, cut around the first substring later ({@link cutSnippet}). */
+  const snippet = (t: SearchType, q: SearchQuery): SQL => (q.match === null ? doc(t) : SNIPPET(fts[t].table));
+  const finishSnippet = (text: string, q: SearchQuery): string =>
+    q.match === null ? cutSnippet(text, q.contains) : markTerms(text, q.contains);
+
   /** How many of the any-words terms a row contains (0 without any-words mode). */
   const matched = (t: SearchType, any: Scope['any']): SQL => {
     if (!any || any.terms.length === 0) return sql`0`;
@@ -77,39 +114,49 @@ export function searchRepository({ db }: RepoContext) {
     run: sql`transcripts_fts f JOIN runs r ON r.id = f.run_id`,
     memory: sql`memories_fts JOIN memories m ON m.id = memories_fts.id`,
   };
-  const where: Record<SearchType, (match: string, f: Scope) => SQL> = {
-    task: (match, f) => sql`tasks_fts MATCH ${match} AND ${projectCond(sql`t.project_id`, f.project_id)}
+  const where: Record<SearchType, (q: SearchQuery, f: Scope) => SQL> = {
+    task: (
+      q,
+      f,
+    ) => sql`${matchCond('task', q)} AND ${containsCond('task', q)} AND ${projectCond(sql`t.project_id`, f.project_id)}
       AND ${sinceCond(sql`t.updated_at`, f.since)} AND ${listCond(sql`t.status`, f.task_status?.in)}
       AND ${listCond(sql`t.status`, f.task_status?.not_in, true)} AND ${coverCond('task', f.any)}`,
-    inbox: (match, f) => sql`inbox_fts MATCH ${match} AND ${projectCond(sql`i.project_id`, f.project_id)}
+    inbox: (
+      q,
+      f,
+    ) => sql`${matchCond('inbox', q)} AND ${containsCond('inbox', q)} AND ${projectCond(sql`i.project_id`, f.project_id)}
       AND ${sinceCond(sql`i.created_at`, f.since)} AND ${listCond(sql`i.status`, f.inbox_status)}
       AND ${coverCond('inbox', f.any)}`,
-    run: (match, f) => sql`transcripts_fts MATCH ${match} AND ${projectCond(sql`r.project_id`, f.project_id)}
+    run: (
+      q,
+      f,
+    ) => sql`${matchCond('run', q)} AND ${containsCond('run', q)} AND ${projectCond(sql`r.project_id`, f.project_id)}
       AND ${sinceCond(sql`r.created_at`, f.since)} AND ${coverCond('run', f.any)}`,
-    memory: (match, f) => sql`memories_fts MATCH ${match} AND m.superseded_by IS NULL
+    memory: (q, f) => sql`${matchCond('memory', q)} AND ${containsCond('memory', q)} AND m.superseded_by IS NULL
       AND ${projectCond(sql`m.project_id`, f.project_id)} AND ${sinceCond(sql`m.created_at`, f.since)}
       AND ${coverCond('memory', f.any)}`,
   };
 
   return {
-    search(match: string, filter: SearchFilter): SearchHit[] {
+    search(q: SearchQuery, filter: SearchFilter): SearchHit[] {
       const limit = filter.limit;
       const any = filter.any;
       const hits: SearchHit[] = [];
       type Row = Omit<SearchHit, 'type' | 'matched' | 'words'> & { matched: number };
       if (filter.types.includes('task')) {
         const rows = db.all<Row>(sql`
-          SELECT t.id, t.project_id, t.key, t.title, t.status, ${SNIPPET('tasks_fts')} AS snippet,
-                 bm25(tasks_fts, 0.0, 10.0, 10.0, 1.0, 2.0, 5.0) AS rank, ${matched('task', any)} AS matched
-          FROM ${from.task} WHERE ${where.task(match, filter)}
+          SELECT t.id, t.project_id, t.key, t.title, t.status, ${snippet('task', q)} AS snippet,
+                 ${rank('task', q, 'bm25(tasks_fts, 0.0, 10.0, 10.0, 1.0, 2.0, 5.0)')} AS rank,
+                 ${matched('task', any)} AS matched
+          FROM ${from.task} WHERE ${where.task(q, filter)}
           ORDER BY matched DESC, rank LIMIT ${limit}`);
         hits.push(...rows.map((r) => ({ ...r, type: 'task' as const })));
       }
       if (filter.types.includes('inbox')) {
         const rows = db.all<Row>(sql`
-          SELECT i.id, i.project_id, NULL AS key, i.title, i.status, ${SNIPPET('inbox_fts')} AS snippet,
-                 bm25(inbox_fts, 0.0, 10.0, 1.0, 2.0) AS rank, ${matched('inbox', any)} AS matched
-          FROM ${from.inbox} WHERE ${where.inbox(match, filter)}
+          SELECT i.id, i.project_id, NULL AS key, i.title, i.status, ${snippet('inbox', q)} AS snippet,
+                 ${rank('inbox', q, 'bm25(inbox_fts, 0.0, 10.0, 1.0, 2.0)')} AS rank, ${matched('inbox', any)} AS matched
+          FROM ${from.inbox} WHERE ${where.inbox(q, filter)}
           ORDER BY matched DESC, rank LIMIT ${limit}`);
         hits.push(...rows.map((r) => ({ ...r, type: 'inbox' as const })));
       }
@@ -117,8 +164,9 @@ export function searchRepository({ db }: RepoContext) {
         // One hit per run (its best entry); the run's mode, status and first task title come along.
         const rows = db.all<Row & { seq: number }>(sql`
           SELECT r.id, r.project_id, NULL AS key, r.mode AS title, r.status, f.seq AS seq,
-                 ${SNIPPET('transcripts_fts')} AS snippet, bm25(transcripts_fts) AS rank, ${matched('run', any)} AS matched
-          FROM ${from.run} WHERE ${where.run(match, filter)}
+                 ${snippet('run', q)} AS snippet, ${rank('run', q, 'bm25(transcripts_fts)')} AS rank,
+                 ${matched('run', any)} AS matched
+          FROM ${from.run} WHERE ${where.run(q, filter)}
           ORDER BY matched DESC, rank LIMIT ${limit * 5}`);
         const seen = new Set<string>();
         for (const r of rows) {
@@ -130,16 +178,18 @@ export function searchRepository({ db }: RepoContext) {
       }
       if (filter.types.includes('memory')) {
         const rows = db.all<Row>(sql`
-          SELECT m.id, m.project_id, NULL AS key, m.title, m.kind AS status, ${SNIPPET('memories_fts')} AS snippet,
-                 bm25(memories_fts, 0.0, 10.0, 1.0, 5.0) AS rank, ${matched('memory', any)} AS matched
-          FROM ${from.memory} WHERE ${where.memory(match, filter)}
+          SELECT m.id, m.project_id, NULL AS key, m.title, m.kind AS status, ${snippet('memory', q)} AS snippet,
+                 ${rank('memory', q, 'bm25(memories_fts, 0.0, 10.0, 1.0, 5.0)')} AS rank,
+                 ${matched('memory', any)} AS matched
+          FROM ${from.memory} WHERE ${where.memory(q, filter)}
           ORDER BY matched DESC, rank LIMIT ${limit}`);
         hits.push(...rows.map((r) => ({ ...r, type: 'memory' as const })));
       }
       // Any-words mode: more shared words first, then bm25; `matched`/`words` only then.
       const out = hits.map((h): SearchHit => {
         const { matched: n, ...rest } = h as SearchHit & { matched: number };
-        return any ? { ...rest, matched: Number(n), words: any.terms.length } : rest;
+        const hit = { ...rest, snippet: finishSnippet(rest.snippet, q) };
+        return any ? { ...hit, matched: Number(n), words: any.terms.length } : hit;
       });
       return out
         .sort((a, b) => (b.matched ?? 0) - (a.matched ?? 0) || a.rank - b.rank || a.id.localeCompare(b.id))
@@ -152,7 +202,7 @@ export function searchRepository({ db }: RepoContext) {
      * unless the words match it anyway.
      */
     count(
-      match: string,
+      q: SearchQuery,
       filter: Omit<SearchFilter, 'limit'>,
       pinnedTask?: string,
     ): Partial<Record<SearchType, number>> {
@@ -160,12 +210,12 @@ export function searchRepository({ db }: RepoContext) {
       for (const t of filter.types) {
         const id = t === 'run' ? sql`DISTINCT r.id` : sql`1`;
         const row = db.get<{ n: number }>(sql`
-          SELECT count(*) AS n FROM (SELECT ${id} FROM ${from[t]} WHERE ${where[t](match, filter)}
+          SELECT count(*) AS n FROM (SELECT ${id} FROM ${from[t]} WHERE ${where[t](q, filter)}
                                      LIMIT ${SEARCH_COUNT_CAP})`);
         out[t] = Number(row?.n ?? 0);
       }
       if (pinnedTask !== undefined && out.task !== undefined && out.task < SEARCH_COUNT_CAP) {
-        const hit = db.get(sql`SELECT 1 FROM ${from.task} WHERE ${where.task(match, filter)} AND t.id = ${pinnedTask}`);
+        const hit = db.get(sql`SELECT 1 FROM ${from.task} WHERE ${where.task(q, filter)} AND t.id = ${pinnedTask}`);
         if (!hit) out.task += 1;
       }
       return out;
@@ -174,6 +224,59 @@ export function searchRepository({ db }: RepoContext) {
 }
 
 export type SearchRepository = ReturnType<typeof searchRepository>;
+
+/** Characters of context on each side of a substring hit in a snippet built without FTS (VM-2061). */
+const SNIPPET_CONTEXT = 32;
+
+/**
+ * Marks every occurrence of the substring terms (lower-cased) in `text` with the hit delimiters (VM-2061), outside
+ * hits already marked (an FTS snippet marks its own terms).
+ */
+export function markTerms(text: string, terms: readonly string[]): string {
+  if (terms.length === 0 || !text) return text;
+  const lower = text.toLowerCase();
+  // Lower-casing keeps UTF-16 offsets for the text this applies to (CJK, emoji, ASCII); otherwise mark nothing.
+  if (lower.length !== text.length) return text;
+  const marked = new Array<boolean>(text.length).fill(false);
+  let inHit = false;
+  const taken = new Array<boolean>(text.length).fill(false);
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === SEARCH_MARK_START) inHit = true;
+    taken[i] = inHit;
+    if (text[i] === SEARCH_MARK_END) inHit = false;
+  }
+  for (const term of terms) {
+    for (let at = lower.indexOf(term); at >= 0; at = lower.indexOf(term, at + term.length)) {
+      if (taken.slice(at, at + term.length).some(Boolean)) continue;
+      for (let i = at; i < at + term.length; i++) marked[i] = true;
+    }
+  }
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    if (marked[i] && !marked[i - 1]) out += SEARCH_MARK_START;
+    out += text[i];
+    if (marked[i] && !marked[i + 1]) out += SEARCH_MARK_END;
+  }
+  return out;
+}
+
+/**
+ * A snippet of a row's whole text (VM-2061: substring-only queries, where FTS5 builds none): one line around the first
+ * hit, {@link SNIPPET_CONTEXT} characters each side, cut ends shown as `…`, the hits marked.
+ */
+export function cutSnippet(text: string, terms: readonly string[]): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  const lower = flat.toLowerCase();
+  const hits = terms.map((t) => lower.indexOf(t)).filter((i) => i >= 0);
+  const first = hits.length > 0 ? Math.min(...hits) : 0;
+  let start = Math.max(0, first - SNIPPET_CONTEXT);
+  let end = Math.min(flat.length, first + (terms[0]?.length ?? 0) + SNIPPET_CONTEXT * 2);
+  // Never cut an emoji (a surrogate pair) in half.
+  if (start > 0 && /[\udc00-\udfff]/.test(flat[start] ?? '')) start--;
+  if (end < flat.length && /[\udc00-\udfff]/.test(flat[end] ?? '')) end++;
+  const cut = flat.slice(start, end);
+  return `${start > 0 ? '…' : ''}${markTerms(cut, terms)}${end < flat.length ? '…' : ''}`;
+}
 
 /**
  * Transcript search index (task VM-9, migration 0067): the text parts of transcript entries in `transcripts_fts`,

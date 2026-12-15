@@ -102,20 +102,33 @@ export function memoryRepository({ db, newId, now }: RepoContext) {
 
     /**
      * Full-text search in a project (FTS5, migration 0011): ids with their bm25 rank, best first (title weighs most,
-     * then tags, then body). `match` is an FTS5 query; build it with {@link ftsQuery}.
+     * then tags, then body). `match` is an FTS5 query (build it with {@link ftsQuery}) or a {@link SearchQuery}, whose
+     * substrings (VM-2061: CJK words, emoji) must occur in the title, body or tags; without an FTS query title hits
+     * rank first.
      */
     search(
       projectId: string,
-      match: string,
+      match: string | SearchQuery,
       only?: { kind: MemoryKind; current: true; limit: number },
     ): { id: string; rank: number }[] {
+      const q: SearchQuery = typeof match === 'string' ? { match, contains: [] } : match;
       // `only` (VM-1765): current entries of one kind, the best `limit`.
       const narrow = only ? sql` AND m.kind = ${only.kind} AND m.superseded_by IS NULL AND m.stale_at IS NULL` : sql``;
       const limit = only ? sql` LIMIT ${only.limit}` : sql``;
+      const text = sql`lower(coalesce(memories_fts.title, '') || char(10) || coalesce(memories_fts.body, '') || char(10) || coalesce(memories_fts.tags, ''))`;
+      const contains = q.contains.map((term) => sql` AND instr(${text}, ${term}) > 0`);
+      const rank =
+        q.match === null
+          ? sql`-1.0 - 10.0 * (${sql.join(
+              q.contains.map((term) => sql`(instr(lower(coalesce(memories_fts.title, '')), ${term}) > 0)`),
+              sql` + `,
+            )})`
+          : sql`bm25(memories_fts, 0.0, 10.0, 1.0, 5.0)`;
+      const matchCond = q.match === null ? sql`1` : sql`memories_fts MATCH ${q.match}`;
       return db.all<{ id: string; rank: number }>(sql`
-        SELECT m.id AS id, bm25(memories_fts, 0.0, 10.0, 1.0, 5.0) AS rank
+        SELECT m.id AS id, ${rank} AS rank
         FROM memories_fts JOIN memories m ON m.id = memories_fts.id
-        WHERE memories_fts MATCH ${match} AND m.project_id = ${projectId}${narrow}
+        WHERE ${matchCond}${sql.join(contains, sql``)} AND m.project_id = ${projectId}${narrow}
         ORDER BY rank, m.id${limit}`);
     },
 
@@ -149,6 +162,44 @@ export function ftsQuery(text: string): string | null {
     .slice(0, 32)
     .map((w) => `"${w}"*`)
     .join(' ');
+}
+
+/**
+ * Characters of scripts written without spaces between words (Han, kana, Hangul, Thai, …) and emoji (VM-2061). The
+ * FTS5 tokenizer (unicode61) keeps a run of such letters as one token and drops emoji, so a word inside a run or an
+ * emoji is never a token: those query words match as substrings instead ({@link searchQuery}).
+ */
+const UNSPACED =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}\p{Extended_Pictographic}]/u;
+/** Query words: letters, digits, marks (variation selectors too) and emoji with their joiners and modifiers. */
+const QUERY_WORD = /(?:[\p{L}\p{N}\p{M}_\p{Extended_Pictographic}\p{Emoji_Modifier}]|\u200d)+/gu;
+
+/** A search query (VM-2061): an FTS5 query over the words the tokenizer keeps, plus substrings every hit contains. */
+export interface SearchQuery {
+  /** {@link ftsQuery} of the spaced words; null when the query has only unspaced words or emoji. */
+  match: string | null;
+  /** Lower-cased runs of unspaced letters or emoji, each matched as a substring (all of them must occur). */
+  contains: string[];
+}
+
+/**
+ * Splits free text into a {@link SearchQuery} (VM-2061): a word holding a CJK (or other unspaced-script) letter or an
+ * emoji becomes a substring term, the other words FTS5 prefix terms as in {@link ftsQuery}. Null without any word.
+ */
+export function searchQuery(text: string): SearchQuery | null {
+  const spaced: string[] = [];
+  const contains: string[] = [];
+  for (const word of text.match(QUERY_WORD) ?? []) {
+    if (UNSPACED.test(word)) {
+      const term = word.replace(/\ufe0f/g, '').toLowerCase();
+      if (term && !contains.includes(term)) contains.push(term);
+    } else {
+      spaced.push(word);
+    }
+  }
+  const match = ftsQuery(spaced.join(' '));
+  if (match === null && contains.length === 0) return null;
+  return { match, contains: contains.slice(0, 8) };
 }
 
 /**
