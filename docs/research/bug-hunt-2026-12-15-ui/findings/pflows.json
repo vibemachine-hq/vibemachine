@@ -1,0 +1,42 @@
+{
+ "area": "pflows",
+ "status": "second-wave helper pass (project management flows), run 01M9WDXV on c52a8d54; reproduced twice, cause read in code; nothing filed by the helper",
+ "covered": [
+  "Repos & Git: add a built-in repo (dialog, persisted after reload, header '1 repo'), edit merge target (saved as merge_to), remove (confirm dialog, gone after reload) at 1280 light and 390 dark — fine",
+  "Danger zone: archive (Projects counts, Archived filter, sidebar 'All projects (4)'), delete → Trash → Restore (back as archived) — fine apart from PF1"
+ ],
+ "not_covered": [],
+ "findings": [
+  {
+   "id": "PF1",
+   "rank": 1,
+   "verified": true,
+   "severity": "P2",
+   "title": "An archived project cannot be restored from the UI: no Resume/Unarchive in the header, the phone sheet, the Projects row menu or the Danger zone",
+   "screen": "/projects/<slug>/settings?section=danger, /projects?status=archived (row ⋯ menu), project header and phone project sheet",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Create a project (or use any), Settings › Danger zone › Archive… › Archive. 2. Look for a way back: the Danger zone button now reads 'Archived' (disabled); Projects › Archived › the row's ⋯ menu offers only 'Open board' and 'Settings'; the project header shows only a disabled Run now (no Pause/Resume); the phone project sheet has Run now (disabled), Search, Rename…, Copy link, Project settings. 3. Delete project… › Restore from Trash brings it back as archived again.",
+   "expected": "Archive is offered as the non-destructive option ('Archive keeps everything instead'), so it can be undone where it was done: a Resume/Unarchive action on the archived project (header, phone sheet, Projects row menu and Danger zone). The API already supports it: POST /projects/:id/resume turns archived (and done) projects active (SPEC §556).",
+   "actual": "No control in the UI turns an archived (or done) project active again. The only ways back are the CLI (vibem project resume) or Activity › History › Project settings › 'Revert to v4' of the status change. Reproduced twice on c52a8d54 (1280 light, 390 dark).",
+   "cause": "packages/web/src/pages/ProjectPage.tsx:735 (Resume only when status === 'paused'); packages/web/src/pages/settings/ProjectSettings.tsx:429-430 (the Archive button becomes a disabled 'Archived'); packages/web/src/pages/ProjectsPage.tsx:390-411 (row menu: Pin/Unpin, Open board, Settings); packages/web/src/pages/ProjectTopBar.tsx:328-335 (phone sheet Pause/Resume only for active/paused)",
+   "paths": [
+    "packages/web/src/pages/ProjectPage.tsx",
+    "packages/web/src/pages/ProjectTopBar.tsx",
+    "packages/web/src/pages/ProjectsPage.tsx",
+    "packages/web/src/pages/settings/ProjectSettings.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/pflows/pf1-sheet.png"
+   ],
+   "dup": "checked: vibem task similar --all (VM-425, VM-430, VM-427, VM-731: cosmetics rounds, different) and vibem search 'unarchive' (no hits), 'restore archived project' (VM-677, VM-1423: different); none about restoring an archived project"
+  }
+ ],
+ "suspicions": []
+}
