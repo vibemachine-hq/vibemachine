@@ -37,7 +37,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { Link } from 'react-router';
 import { Markdown } from '../../transcript/markdown.js';
 import { TaskKeyText } from '../../ui/TaskRef.js';
-import { CostMark, outlierText, useTaskCosts, useTaskCostIndex } from './TaskCost.js';
+import { CostMark, TaskCostView, useTaskCosts, useTaskCostIndex } from './TaskCost.js';
 import { api, errorMessage, isNotFound } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { EmptyState, ModePill, Note, Pill, RunStatusPill, StatusPill, type Tone } from '../../ui/kit.js';
@@ -1224,18 +1224,15 @@ function InboxLinks({ task }: { task: Task }) {
 /** The task's cost so far (VM-1748): its share of its work runs, and why it is marked when it costs an outlier. */
 function TaskCostField({ task, project }: { task: Task; project: Project }) {
   const q = useTaskCosts(project.id);
-  const cost = q.data?.items.find((c) => c.task_id === task.id);
-  if (q.isPending) return <span className="text-tx3">…</span>;
-  if (!cost || cost.cost_usd <= 0) return <span className="text-tx3">no run cost yet</span>;
-  const why = outlierText(cost, q.data);
   return (
-    <span className="flex min-w-0 flex-col gap-0.5" data-testid="task-cost-field">
-      <span className="text-[12px]">
-        <CostMark cost={cost} />
-        <span className="text-tx3">{` · ${cost.runs.toString()} work run${cost.runs === 1 ? '' : 's'}`}</span>
-      </span>
-      {why ? <span className="text-[12px] leading-[17px] break-words text-red">{why}</span> : null}
-    </span>
+    <TaskCostView
+      taskId={task.id}
+      costs={q.data}
+      pending={q.isPending}
+      error={q.error}
+      retrying={q.isFetching}
+      onRetry={() => void q.refetch()}
+    />
   );
 }
 
