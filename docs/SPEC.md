@@ -4173,7 +4173,7 @@ start says so (CLI `rights:` line, the New chat dialog); for global reads ask th
 | `tasks.cancel_duplicate` | backlog/ready not held by another run | same | same | same | same | same | ✓ | ✓ | VM-885 (done, owner question Q1): extends VM-243 to tasks anyone filed; `duplicate_of` open or done; started tasks and tasks another active run holds 403. The owner gets a notice (below). |
 | `tasks.cancel` (any task), `tasks.set_status` (reopen, unready, status patch), `tasks.allow_tasks`, `source` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | Planning; `allow_tasks` lets side runs file `ready` follow-ups (VM-225, VM-880). |
 | `tasks.create` | ✓ | ✓ | ✓ | own types as asked, any other type as `backlog` (`ready` follow-ups with `allow_tasks`) | same as R | ✓ | ✓ | ✓ | VM-880 (done): `backlog` is the real protection (VM-225); requiring `allow_tasks` first added a round-trip and no safety. |
-| `tasks.create_bulk` (runs: create ops only, counted by `tasks_created`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | VM-880 (done): each create op is checked like a single create; a run's update, delete and action ops fail with `forbidden`. |
+| `tasks.create_bulk` (runs: create ops only, counted by `tasks_created`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | VM-880 (done): each create op is checked like a single create; a run's update, delete and action ops fail with `forbidden`. An explicit deny of `tasks.create`, `tasks.edit` or `tasks.delete` fails the matching op with `forbidden` too (VM-2010). |
 | `tasks.history_revert` (others' writes) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | — |
 
 **Duplicate notice** (VM-885). A run's duplicate cancel raises a low-urgency `proposal` item for the owner — not

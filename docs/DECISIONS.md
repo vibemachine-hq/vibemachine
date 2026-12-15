@@ -5784,3 +5784,12 @@ table, so a test session still blocks its own review task. A test run's `done` o
 every check its `verify` passes: another session's claim, the as-of-start checkout (VM-1962), browser evidence
 (VM-161) and the reported verification checks (VM-1746). `done` stays in the test role because owners may have
 granted it. The first VM-1772 implementation had covered done and block, and a merge lost that.
+
+### 2026-12-15 — Bulk task ops check the single routes' capabilities per op (VM-2010)
+
+`tasks.create`, `tasks.edit` and `tasks.delete` lived only in the route guard, so a role the owner denied one of
+them could still use `POST /tasks/bulk` with `tasks.create_bulk`. Each create, update and delete op now asks for
+its own capability, with the target task's project. An explicit deny fails the op with `forbidden`, and without an
+override the default is unchanged. The check is not in `TaskService.delete`, because the bulk rollback of a run's
+failed creates and history reverts call it without `tasks.delete`. Action ops already resolve their capabilities
+in `act`.

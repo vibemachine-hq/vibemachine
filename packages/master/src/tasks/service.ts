@@ -2993,6 +2993,16 @@ export class TaskService {
           if (!task || (own !== null && task.project_id !== own)) throw HttpError.notFound(`task not found: ${ref}`);
           return checkVersion(task, expected === undefined ? undefined : [expected]);
         };
+        // The single route's capability per op (VM-2010): an explicit deny of tasks.create, tasks.edit or tasks.delete
+        // closes the bulk op too (status actions resolve theirs in act). Not inside delete(): its rollbacks of a
+        // run's failed creates below run without tasks.delete.
+        const allowed = (capability: string, projectId: string) => {
+          if (!this.permitted(who, capability, projectId, true)) {
+            throw new HttpError(403, 'forbidden', `permissions: ${capability} is denied for this caller`, {
+              capability,
+            });
+          }
+        };
         // Run tokens file in bulk only (VM-880): each create is checked like a single create; their edits, deletes and
         // status actions go through the single routes, where the run's scope applies.
         if (who.kind === 'run' && op.op !== 'create') {
@@ -3006,6 +3016,7 @@ export class TaskService {
             const project = this.repos.projects.get(op.project_id);
             if (!project || (own !== null && project.id !== own)) throw HttpError.notFound('project not found');
             confine(project.id);
+            allowed('tasks.create', project.id);
             // A ref names one task per request; rebinding it would retarget later ops silently (task 128).
             if (op.ref && seenRefs.has(op.ref)) {
               throw new HttpError(400, 'validation_failed', `duplicate ref ${op.ref} in this request`);
@@ -3024,12 +3035,18 @@ export class TaskService {
             created.push({ index, taskId: task.id, ...(op.ref ? { ref: op.ref } : {}), uses });
             break;
           }
-          case 'update':
-            task = this.update(target(op.id, op.expected_version), op.patch as TaskPatch, who, aliases);
+          case 'update': {
+            const current = target(op.id, op.expected_version);
+            allowed('tasks.edit', current.project_id);
+            task = this.update(current, op.patch as TaskPatch, who, aliases);
             break;
-          case 'delete':
-            this.delete(target(op.id, op.expected_version), who);
+          }
+          case 'delete': {
+            const current = target(op.id, op.expected_version);
+            allowed('tasks.delete', current.project_id);
+            this.delete(current, who);
             break;
+          }
           case 'action':
             task = this.act(target(op.id, op.expected_version), op.action, who, op.note);
             break;
