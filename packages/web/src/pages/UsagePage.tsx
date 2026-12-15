@@ -790,6 +790,8 @@ const TH = 'px-3 py-2 text-left text-[12px] font-medium text-tx3';
 // Phones: 44 px rows, so each row's link keeps its whole VM-367 hit area (VM-1872).
 const TD = 'px-3 py-2 align-middle max-md:py-3.5';
 const NUM = 'text-right font-mono tabular-nums';
+/** A breakdown row's name: one truncated line on desktop (hover title), wrapped whole on phones (no hover, VM-2063). */
+const NAME = 'truncate max-md:whitespace-normal max-md:[overflow-wrap:anywhere]';
 
 function Breakdown({
   breakdown,
@@ -926,11 +928,11 @@ function Breakdown({
             <thead>
               <tr className="border-b border-bd">
                 <th className={`${TH} w-auto`}>{BREAKDOWN_LABEL[breakdown].slice(0, -1)}</th>
-                <th className={`${TH} w-[64px] text-right`}>Runs</th>
+                <th className={`${TH} w-[64px] text-right max-md:w-[48px] max-md:px-1.5`}>Runs</th>
                 <th className={`${TH} w-[84px] text-right max-md:hidden`}>Succeeded</th>
                 <th className={`${TH} w-[84px] text-right max-md:hidden`}>Tokens</th>
-                <th className={`${TH} w-[84px] text-right`}>Cost</th>
-                <th className={`${TH} w-[72px] text-right`} title={`Cost vs ${vs}`}>
+                <th className={`${TH} w-[84px] text-right max-md:w-[68px] max-md:px-1.5`}>Cost</th>
+                <th className={`${TH} w-[72px] text-right max-md:w-[64px] max-md:px-1.5`} title={`Cost vs ${vs}`}>
                   Change
                 </th>
                 <th className={`${TH} w-[92px] text-right max-md:hidden`}>Avg time</th>
@@ -942,27 +944,31 @@ function Breakdown({
                 return (
                   <tr key={JSON.stringify(g.key)} className="border-b border-bd last:border-b-0">
                     <td className={`${TD} min-w-0`}>
-                      <div className="flex min-w-0 items-center gap-1.5" title={n.key ? `${n.key} ${n.text}` : n.text}>
+                      {/* Phones have no hover title (VM-2063): the name wraps under its key. */}
+                      <div
+                        className="flex min-w-0 items-center gap-1.5 max-md:flex-wrap max-md:gap-x-1.5 max-md:gap-y-0"
+                        title={n.key ? `${n.key} ${n.text}` : n.text}
+                      >
                         {n.color !== undefined ? <AccountDot color={n.color} /> : null}
                         {n.key ? <span className="shrink-0 font-mono text-[12px] text-tx2">{n.key}</span> : null}
                         {n.href ? (
                           <Link
                             to={n.href}
-                            className={`min-w-0 truncate hover:underline ${n.mono ? 'font-mono text-[12px]' : ''}`}
+                            className={`min-w-0 hover:underline ${NAME} ${n.mono ? 'font-mono text-[12px]' : ''}`}
                           >
                             {n.text}
                           </Link>
                         ) : (
-                          <span className={`min-w-0 truncate ${n.mono ? 'font-mono text-[12px]' : ''}`}>{n.text}</span>
+                          <span className={`min-w-0 ${NAME} ${n.mono ? 'font-mono text-[12px]' : ''}`}>{n.text}</span>
                         )}
                       </div>
                       {n.sub ? <div className="truncate text-[12px] text-tx3">{n.sub}</div> : null}
                     </td>
-                    <td className={`${TD} ${NUM}`}>{g.runs}</td>
+                    <td className={`${TD} ${NUM} max-md:px-1.5`}>{g.runs}</td>
                     <td className={`${TD} ${NUM} max-md:hidden`}>{successRate(g)}</td>
                     <td className={`${TD} ${NUM} max-md:hidden`}>{tokens(totalTokens(g))}</td>
-                    <td className={`${TD} ${NUM}`}>{usd(g.cost_usd)}</td>
-                    <td className={`${TD} ${NUM}`}>
+                    <td className={`${TD} ${NUM} max-md:px-1.5`}>{usd(g.cost_usd)}</td>
+                    <td className={`${TD} ${NUM} max-md:px-1.5`}>
                       <Delta
                         cur={g.cost_usd}
                         prev={prevCost ? (prevCost.get(JSON.stringify(g.key)) ?? 0) : null}
