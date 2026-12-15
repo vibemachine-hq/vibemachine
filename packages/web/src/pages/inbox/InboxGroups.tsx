@@ -121,6 +121,14 @@ export function ProjectGroupView({
           {' FYI'}
         </span>
       ) : null}
+      {(['answered', 'resolved', 'expired'] as const).map((status) =>
+        group[status] ? (
+          <span key={status} className="text-[12px] whitespace-nowrap text-tx2">
+            <span className="font-mono font-semibold text-tx">{group[status]}</span>
+            {` ${status}`}
+          </span>
+        ) : null,
+      )}
       {group.urgent ? (
         <UrgencyBadge tone="red" icon={<AlertTriangle size={11} aria-hidden />}>
           {`${group.urgent} urgent`}
