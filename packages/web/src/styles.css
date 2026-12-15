@@ -41,14 +41,16 @@
   --tx: #14171c;
   --tx2: #454d5a;
   --tx3: #5b6371;
-  --ac: #c2410c;
+  /* Tones about 15 % darker than at first (VM-2058): text in a tone on its 14-20 % tint (pills, badges, banners)
+     reaches 4.5:1 on s1, bg and s2. */
+  --ac: #a5370a;
   --acTx: #ffffff;
-  --ac2: #9a3412;
-  --blue: #0b5fbf;
-  --yellow: #8a6a00;
-  --teal: #08747d;
-  --green: #1a7a35;
-  --red: #c22f28;
+  --ac2: #832c0f;
+  --blue: #0a56ac;
+  --yellow: #755a00;
+  --teal: #07636a;
+  --green: #16682d;
+  --red: #a52822;
   --gray: #5b6371;
   --scrim: rgba(20, 23, 28, 0.38);
 }
