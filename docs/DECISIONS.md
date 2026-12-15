@@ -5758,3 +5758,11 @@ merges (VM-1603) made that untrue: a task merged on review has its work on `merg
 commits after it. Such a task (a `merged` record naming the run) no longer depends on the hold. A failed pre-merge
 gate or the owner's Decline does not send it back either; the other review tasks still go back as before. This is
 the same rule VM-1789 applied to runs that end before their branch merges.
+
+### 2026-12-15 — `vibem task review` on a remote without merge_to reviews unmerged (VM-2005)
+
+A new project's first run often pushes to an empty remote. The in-run review fetched `merge_to` first and failed
+there, so the first task could not reach review. A missing remote branch (`git ls-remote --exit-code` answers 2) now
+pushes the run branch and reviews the task unmerged; the run-end merge creates the branch, as VM-69 describes. The
+CLI does not integrate on review here, because only the built-in git creates a missing base on merge and external
+providers may not. Any other fetch failure still fails the review.

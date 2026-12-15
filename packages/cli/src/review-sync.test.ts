@@ -263,6 +263,62 @@ describe('reviewInRun (VM-1604)', () => {
   });
 });
 
+describe('reviewInRun on a remote without merge_to (VM-2005)', () => {
+  /** A new project's first run: an empty bare remote and a session repo with an unborn run branch. */
+  async function emptyRemote(): Promise<{ bare: string; dir: string }> {
+    const bare = join(root, 'empty.git');
+    const dir = join(root, 'fresh');
+    await mkdir(bare);
+    await run(bare, 'init', '-q', '--bare', '-b', 'main');
+    await mkdir(dir);
+    await run(dir, 'init', '-q', '-b', BRANCH);
+    await run(dir, 'remote', 'add', 'origin', bare);
+    return { bare, dir };
+  }
+  const go = (repos: PlanRepo[], h = harness()) =>
+    reviewInRun({
+      git,
+      repos,
+      branch: BRANCH,
+      key: 'NEW-1',
+      review: (integrate) => {
+        h.calls.push(integrate);
+        return Promise.resolve({ conflict: null });
+      },
+      attempts: h.attempts,
+      out: (l) => h.out.push(l),
+      err: (l) => h.err.push(l),
+    });
+
+  it('pushes the run branch and reviews unmerged: the run-end merge creates the branch', async () => {
+    const { bare, dir } = await emptyRemote();
+    const sha = await commit(dir, 'README.md', '# New project\n', 'first files');
+    const h = harness();
+    expect(await go([{ name: 'workspace', role: 'workspace', dir, track: 'main' }], h)).toBe(0);
+    expect(h.calls).toEqual([null]);
+    expect(await run(bare, 'rev-parse', `refs/heads/${BRANCH}`)).toBe(sha);
+    expect(h.out[0]).toMatch(/NEW-1: in review unmerged; the remote has no merge branch yet in workspace \(main\)/);
+  });
+
+  it('an empty repo the task never touched (unborn branch) does not block a review of another repo', async () => {
+    const { dir } = await emptyRemote();
+    const sha = await commit(ws, 'c.txt', 'mine\n');
+    const h = harness();
+    expect(await go([repo(), { name: 'docs', role: 'code', dir, track: 'main' }], h)).toBe(0);
+    expect(h.calls).toEqual([[{ repo: 'workspace', sha }]]);
+    // Nothing anywhere: no throw on the unborn branch either.
+    const h2 = harness();
+    expect(await go([{ name: 'docs', role: 'code', dir, track: 'main' }], h2)).toBe(0);
+    expect(h2.calls).toEqual([null]);
+  });
+
+  it('a remote that cannot be read still fails the review', async () => {
+    await run(ws, 'remote', 'set-url', 'origin', join(root, 'gone.git'));
+    await commit(ws, 'c.txt', 'mine\n');
+    await expect(harness().go()).rejects.toThrow(/git fetch origin main failed/);
+  });
+});
+
 describe('clone plan (VM-1604)', () => {
   it('is found through VIBEM_CLONE_PLAN or beside the workspace; read-only and reference repos are not synced', async () => {
     const session = join(root, 'session');

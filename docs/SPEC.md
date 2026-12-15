@@ -2821,7 +2821,10 @@ dev|test|merge] [--global]`.
   tip (VM-1997). This records a second task fixed by the same commit without another push. A missing or different
   run tip is skipped. A 409 `merge_conflict` (another task merged in between) syncs again. Each stop or conflict counts as an attempt of
   that task (`.git/vibem-review-attempts.json` in the workspace); after 3 failed attempts, or with `--no-merge`, the
-  task goes to review unmerged and its work merges when the run ends. Outside runs, in other run modes and without a
+  task goes to review unmerged and its work merges when the run ends. A remote without the `merge_to` branch yet (an
+  empty remote, VM-69 `remote_empty`, or `branch_missing`) is no failure (VM-2005): the run branch is pushed and the
+  task goes to review unmerged, so the run-end merge creates the branch; a repo whose session branch has no commit yet
+  has nothing to review. Outside runs, in other run modes and without a
   clone plan the command is the plain review as before. The dev harness's hand-over step teaches the loop. The MCP
   `review_task` tool exposes `integrate` but runs no git: agents on MCP only use the CLI for this step.
 - **After per-task merges (task VM-1605, proposal VM-1592 §4.1 "What stays"):** the run-end merge of a dev run still
