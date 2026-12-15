@@ -5,6 +5,7 @@ import { slugify } from '@vibem/shared/light';
 import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { ApiError } from '../lib/api.js';
 import { GIT_PROVIDERS_KEY } from '../ui/git.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import { FirstProjectFields, type FirstProjectForm } from './FirstProjectFields.js';
@@ -376,5 +377,35 @@ describe('new project name hint (VM-2070)', () => {
   it('empty names and existing repositories keep their hints', () => {
     expect(hint('  ')).toContain('Folder and repos are created automatically');
     expect(hint('Shop', 'existing')).toContain('The repository will be attached');
+  });
+});
+
+describe('a failed project read (VM-2093)', () => {
+  const failed = (error: Error) => (c: QueryClient) => {
+    c.setDefaultOptions({ queries: { retryOnMount: false } });
+    c.setQueryData(projectKey('shop'), undefined);
+    c.getQueryCache()
+      .build(c, { queryKey: projectKey('shop') })
+      .setState({ status: 'error', error, fetchStatus: 'idle' });
+  };
+
+  it('a 500 or 403 is "Project not loaded" with the reason and Retry, not "Project not found"', () => {
+    for (const err of [new ApiError(500, 'internal', 'Internal error'), new ApiError(403, 'permission_denied', 'x')]) {
+      const html = render('/projects/shop/board', failed(err));
+      expect(html).toContain('Project not loaded');
+      expect(html).not.toContain('Project not found');
+      expect(html).toContain('Retry');
+      expect(html).toContain('All projects');
+    }
+  });
+
+  it('an unknown slug or a 404 stays "Project not found" without Retry', () => {
+    const gone = render('/projects/shop/board', (c) => c.setQueryData(projectKey('shop'), null));
+    expect(gone).toContain('Project not found');
+    expect(gone).toContain('There is no project “shop”.');
+    expect(gone).not.toContain('Retry');
+    const html = render('/projects/shop/board', failed(new ApiError(404, 'not_found', 'project not found')));
+    expect(html).toContain('Project not found');
+    expect(html).not.toContain('Retry');
   });
 });
