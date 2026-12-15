@@ -31,6 +31,14 @@ export const FYI_TYPES = [
   'notice',
 ] as const satisfies readonly InboxType[];
 
+/**
+ * What the Inbox's 'to answer' count holds (VM-2080, the owner question's default a): items waiting for an answer.
+ * Needs me also lists health, node items and agent decisions (they wait for an OK); the Inbox shows them as FYI.
+ */
+export const TO_ANSWER_HINT =
+  'Questions, approvals, proposals, blocked tasks, owner checks and limits waiting for your answer. Health, node ' +
+  'items and agent decisions are FYI here; Needs me lists them too, since they wait for your OK.';
+
 export type InboxShow = 'all' | 'needs' | 'fyi';
 export type InboxSort = 'urgent' | 'oldest' | 'newest' | 'status' | 'type' | 'title';
 export const INBOX_SORTS: Record<InboxSort, string> = {

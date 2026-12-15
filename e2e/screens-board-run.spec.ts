@@ -1945,7 +1945,11 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await expect(page).toHaveURL(/\/projects\/sync-music\/board\?view=lanes$/);
       const tab = page.getByRole('region', { name: 'Lane controls' });
       await expect(tab.getByTestId('lanes-limit')).toContainText('(owner-set)');
-      await expect(tab.getByRole('link', { name: 'Settings → Models' })).toBeVisible();
+      // VM-2077/VM-2110: the link names the setting's real place and opens it.
+      await expect(tab.getByRole('link', { name: 'Settings › General › Work cycle › Max dev runs' })).toHaveAttribute(
+        'href',
+        '/projects/sync-music/settings?setting=workflow.max_dev_runs',
+      );
       await settle(page);
       await check(page, w, info, 'vm1014-lanes-tab');
       // Each swimlane's Settings opens the LaneDrawer with every setting of that lane (VM-1442).
@@ -2027,11 +2031,11 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await expect(tab.getByRole('button', { name: /\+ Lane/ })).toHaveCount(0);
       await expect(tab.getByRole('link', { name: 'Allow lanes…' })).toHaveAttribute(
         'href',
-        '/projects/kvartyrna-bukhhalteriia/settings?section=models',
+        '/projects/kvartyrna-bukhhalteriia/settings?setting=workflow.max_dev_runs',
       );
       await check(page, w, info, 'vm1259-lanes-off');
       await page.getByRole('region', { name: 'Lane controls' }).getByRole('link', { name: 'Allow lanes…' }).click();
-      await expect(page).toHaveURL(/\/projects\/kvartyrna-bukhhalteriia\/settings\?section=models$/);
+      await expect(page).toHaveURL(/\/projects\/kvartyrna-bukhhalteriia\/settings\?setting=workflow\.max_dev_runs$/);
       expect(w.problems).toEqual([]);
     },
   );

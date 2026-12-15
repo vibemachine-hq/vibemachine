@@ -205,7 +205,7 @@ describe('inbox screen (task 67)', () => {
       'Open',
       'Answered',
       'Archive',
-      'Needs me',
+      'To answer',
       'FYI',
       'Owner checks',
       'Limits',
@@ -218,8 +218,13 @@ describe('inbox screen (task 67)', () => {
     expect(html).toContain('<option value="global">Platform</option>');
     expect(html).toContain('<option value="shop">Shop</option>');
     expect(html).toMatch(/aria-checked="true"[^>]*><span[^>]*>All/);
-    expect(html).toMatch(/>2<\/span> need you/);
+    expect(html).toMatch(/>2<\/span> to answer/);
     expect(html).toMatch(/>1<\/span> urgent/);
+    // VM-2080: the count says what it holds, not 'need you' (Needs me also counts health, nodes and agent decisions).
+    expect(html).not.toContain(' need you');
+    expect(html).toContain(
+      'title="Questions, approvals, proposals, blocked tasks, owner checks and limits waiting for',
+    );
   });
 
   it('Needs me / FYI and type filters come from the URL, old ?view=archive links still pick the status', () => {
@@ -776,7 +781,7 @@ describe('lists longer than one page (VM-690)', () => {
     // The oldest item (past the first page) is in the list.
     expect(open.items.some((i) => i.id === 'open-1270')).toBe(true);
     const html = render('/inbox', open.items);
-    expect(html).toContain('1271</span> need you');
+    expect(html).toContain('1271</span> to answer');
     expect(html).toContain(`${open.items.filter((i) => i.urgency === 'urgent').length}</span> urgent`);
     expect(html).not.toContain('Load more');
   });
