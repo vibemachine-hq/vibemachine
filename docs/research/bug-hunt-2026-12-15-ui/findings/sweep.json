@@ -38,6 +38,63 @@
     "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/z-syncruns-dark.png"
    ],
    "dup": "checked: VM-623 (done: other run page/list cosmetics: Log CPU, Skills mono, phone tabs, failed row chevron), VM-427/431/430/425/424 (other screens); no task names the metrics row wrap"
+  },
+  {
+   "id": "S2",
+   "severity": "P3",
+   "title": "Theme 'system' is read only at page load: an OS light/dark switch leaves the open app in the old theme, the toggle has no way back to the system theme, and theme-color stays dark in light",
+   "screen": "Every page (shell); sidebar and More › Light/Dark theme",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Fresh browser profile (no vm-theme in localStorage), OS in light mode: open / — the app is light (class vm-light). 2. Switch the OS to dark mode (phones do it at sunset) without reloading. 3. Reload. 4. Use the sidebar 'Light theme'/'Dark theme' button once, then look for a way back to following the OS. 5. In the light theme read <meta name=theme-color>.",
+   "expected": "With no explicit choice the app follows the OS theme live (a matchMedia change listener), the theme control offers System as well as Light and Dark, and the browser/installed-app bar colour (theme-color) matches the shown theme (DESIGN §2: light is a full theme).",
+   "actual": "After the OS switch the open page stays light (class vm-light, body rgb(245,246,248)) while prefers-color-scheme is dark; only a reload makes it dark (same at 1280 and 390). The only control is 'Switch to light/dark theme': after one click the choice is stored and the OS is never followed again (saveTheme('system') is never offered). <meta name=theme-color> is #0D0F12 in the light theme too, and manifest.webmanifest has theme_color/background_color #0D0F12, so the phone's browser bar and the installed app's status bar and splash stay near-black above a light page.",
+   "cause": "packages/web/src/lib/theme.ts:16-23 (applyTheme reads matchMedia once; no change listener anywhere: main.tsx:11, Shell.tsx:468); packages/web/src/shell/Shell.tsx:466-488 (ThemeButton toggles dark/light only); packages/web/index.html:15 and packages/web/public/manifest.webmanifest:10-11 (fixed #0D0F12)",
+   "paths": [
+    "packages/web/src/lib/theme.ts",
+    "packages/web/src/shell/Shell.tsx",
+    "packages/web/src/main.tsx",
+    "packages/web/index.html"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/theme-1-load-light-390.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/theme-2-os-dark-noreload-390.png"
+   ],
+   "dup": "checked: vibem task similar/search 'theme system', 'theme-color', 'prefers-color-scheme': only unrelated cosmetics tasks (VM-431, VM-430, VM-393, VM-383, VM-625 native controls accent); no task about following the OS theme or theme-color"
+  },
+  {
+   "id": "S3",
+   "severity": "P3",
+   "title": "Phone: the controller opens without its top bar and status strip when the transcript is taller than the screen — the chat's jump to the end slides the phone chrome away",
+   "screen": "/projects/<slug>/controller and /controller on phones (375x667 portrait; landscape 844x390, 932x430)",
+   "viewports": [
+    "375x667",
+    "844x390"
+   ],
+   "themes": [
+    "dark",
+    "light"
+   ],
+   "steps": "1. Seeded master. 2. On a phone-sized touch screen whose height is below the transcript (375x667, or any phone in landscape: 844x390), open /projects/shop/controller (also /controller in landscape). 3. Look at the top of the page without touching it.",
+   "expected": "The page opens with the phone chrome (top bar: back, 'Shop · Controller · 2 chats' switcher, inbox button, menu; and the status strip) in view; it slides away only when the owner scrolls down (VM-1627).",
+   "actual": "The page opens scrolled to the end and the chrome is already hidden (header box at -76..-28, #main scrollTop 106 of 106 at 375x667, 282 of 282 at 844x390): no back button, no tab switcher, no inbox button until the owner scrolls up. At 390x844 the seed's short transcript fits, so the standard sweep does not show it; any longer real chat does. Run pages, the workshop chat and the board keep the bar (header 0..48).",
+   "cause": "packages/web/src/pages/controller/ControllerChat.tsx:1101-1112 (useChatScroll: toEnd scrolls #main to its end when a chat opens); packages/web/src/ui/scrollChrome.ts:71-97 (useScrollChrome hides the chrome on any scroll down of #main, programmatic or not)",
+   "paths": [
+    "packages/web/src/ui/scrollChrome.ts",
+    "packages/web/src/pages/controller/ControllerChat.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/L3.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/hdr-_projects_shop_controller-375x667.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/hdr-_projects_shop_controller-844x390.png"
+   ],
+   "dup": "checked: VM-1627 (done: built the collapse on scroll), VM-114 (done: chat stick-to-bottom during touch), VM-2060 (ready: focused control under the bottom tab bar, different), VM-425 (done: cosmetics); no task about the chrome hiding on open"
   }
  ],
  "suspicions": []

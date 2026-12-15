@@ -91,24 +91,26 @@
   {
    "id": "E4",
    "severity": "P3",
-   "title": "Project Settings › General states \"Overridden here: nothing — this project uses the platform settings\" when the project config read fails",
-   "screen": "/projects/sync-music/settings (General; also MCP, Skills, Rules, Secrets, Permissions sections)",
+   "title": "Settings show platform defaults as the current values when the config read fails: project General \"nothing overridden\", Prompt builder \"Minimal · DEFAULT\" (real: Targeted · GLOBAL), no error",
+   "screen": "/projects/<slug>/settings (General, MCP, Skills, Rules, Secrets, Permissions) and Settings › Prompt builder (global and project)",
    "viewports": [
     "1280"
    ],
    "themes": [
     "light"
    ],
-   "steps": "1. Seeded master; Sync Music overrides workflow.mode = parallel and workflow.max_dev_runs = 3. 2. Make GET /api/v1/projects/<id>/config?effective=true&explain=true fail (403, or 500 after the retries). 3. Open /projects/sync-music/settings.",
+   "steps": "1. Seeded master; Sync Music overrides workflow.mode = parallel and workflow.max_dev_runs = 3. 2. Make GET /api/v1/projects/<id>/config?effective=true&explain=true fail (403, or 500 after the retries). 3. Open /projects/sync-music/settings. 4. Global: set Settings › Prompt builder › dev › \"What the run verifies before review\" = Targeted and save (config v4: prompt_builder.dev.verification = targeted). 5. Make GET /api/v1/config?effective=true&explain=true fail and open /settings?section=prompts.",
    "expected": "The Project card and the sections that read the project config say the config could not be loaded (with Retry) instead of describing it.",
-   "actual": "The top card reads \"Overridden here: nothing — this project uses the platform settings\" (normal: integrations.roles.repo_host = Built-in, workflow.mode = Parallel, workflow.max_dev_runs = 3) and \"Memory from data … Now: request automatic\" (normal: request 2.0 GB). The only error is a \"Permission denied.\" further down by Recent changes; the MCP, Skills, Rules, Secrets, Permissions and Danger zone sections show no error at all.",
-   "cause": "packages/web/src/pages/settings/ProjectSettings.tsx:130 (doc = useProjectConfig; its error is not checked by the General card) and :300-335 (overrides from rowsOf(undefined) → empty → \"nothing — this project uses the platform settings\")",
+   "actual": "The top card reads \"Overridden here: nothing — this project uses the platform settings\" (normal: integrations.roles.repo_host = Built-in, workflow.mode = Parallel, workflow.max_dev_runs = 3) and \"Memory from data … Now: request automatic\" (normal: request 2.0 GB). The only error is a \"Permission denied.\" further down by Recent changes; the MCP, Skills, Rules, Secrets, Permissions and Danger zone sections show no error at all. Prompt builder: the select shows \"Minimal\" with the DEFAULT badge (the saved value is Targeted, GLOBAL), no error anywhere on the page; after a change \"Save new version\" stays disabled without a reason (no data is lost).",
+   "cause": "packages/web/src/pages/settings/ProjectSettings.tsx:130 (doc = useProjectConfig; its error is not checked by the General card) and :300-335 (overrides from rowsOf(undefined) → empty → \"nothing — this project uses the platform settings\"); packages/web/src/pages/prompts/PromptBuilder.tsx:51-73 (doc undefined → saved = {} → every option shows its default and source DEFAULT; no error branch), fed by packages/web/src/pages/settings/GlobalSettings.tsx:300 and ProjectSettings.tsx:235 with doc.data only",
    "paths": [
     "packages/web/src/pages/settings/ProjectSettings.tsx",
-    "packages/web/src/pages/settings/**"
+    "packages/web/src/pages/settings/GlobalSettings.tsx",
+    "packages/web/src/pages/prompts/PromptBuilder.tsx"
    ],
    "shots": [
     "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/ps/ps-general-fail403-1280-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/gs/gs-pb-cfgfail-1280-light.png",
     "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/ps/ps-general-ok-1280-light.png"
    ],
    "dup": "checked (task similar --all): VM-427 (project settings cosmetics, done), VM-430 — none about a failed config read; VM-1986 is the Rules inheritance case (different query)"
@@ -172,6 +174,80 @@
    ],
    "dup": "checked (task similar --all): VM-431, VM-480, VM-945, VM-882, VM-424, VM-447 — none about offline or paused actions",
    "note": "The pill part depends on Chromium's offline emulation keeping the open WebSocket; the paused-and-resumed mutation is independent of it."
+  },
+  {
+   "id": "E7",
+   "severity": "P3",
+   "title": "When only the events WebSocket is refused (proxy without upgrades), the UI says \"offline · Reconnecting to the master…\" forever and no list refreshes, while the API works",
+   "screen": "Every page (seen on /projects/shop/board): header pill and reconnect banner",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "steps": "1. Refuse the upgrade of /api/v1/events (as a reverse proxy without WebSocket support does; here Playwright routeWebSocket closes it at once) while every REST call works. 2. Open /projects/shop/board. 3. Create a task through the API (or another device). 4. Watch for 90 s.",
+   "expected": "After a few failed attempts the UI checks the master over REST and says what is wrong ('Live updates are unavailable: the master is reachable but the events connection is refused — check the proxy's WebSocket support'), and lists fall back to polling so changes still appear.",
+   "actual": "The pill reads 'offline' and the banner 'Reconnecting to the master… Live updates pause meanwhile; nothing is lost.' for as long as the page is open (7 attempts in 90 s, back-off up to 30 s) although every API call answers; the task created meanwhile (SHO-7) never appears on the open board without a reload.",
+   "cause": "packages/web/src/lib/events.tsx:127-158 (reconnect loop only; no REST health probe, no distinction between master down and socket refused); queries rely on event invalidation and window focus (packages/web/src/App.tsx:26-35), no polling fallback while state is 'reconnecting'; banner text in packages/web/src/shell/Shell.tsx (reconnecting → 'offline')",
+   "paths": [
+    "packages/web/src/lib/events.tsx",
+    "packages/web/src/shell/Shell.tsx",
+    "packages/web/src/App.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/nows/n-2-board-45s-1280-light.png"
+   ],
+   "dup": "checked (task similar --all): no similar tasks"
+  },
+  {
+   "id": "E8",
+   "severity": "P3",
+   "title": "Run page: a failed transcript read also says \"The agent has not said anything yet\" with 0 messages, 0 tools, 0 in/out beside tokens 42k/8.4k",
+   "screen": "/projects/<slug>/runs/<id> › Transcript (a live run)",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "steps": "1. Seeded master; open a running run (Sync Music dev run, tokens in 42k · out 8.4k). 2. Make GET /api/v1/runs/<id>/transcript fail (403, or 500 after the retries). 3. Open the run page.",
+   "expected": "Only the error (with Retry); no empty-state sentence and no zero counters while the transcript is unknown.",
+   "actual": "The red 'Transcript could not be loaded: Permission denied.' is followed by the dashed card 'The agent has not said anything yet. Its messages and tool calls appear here as they happen.', the chips All 0 · Messages 0 · Tools 0 · Problems 0 and '0 msg · 0 tools · 0 in · 0 out · 0 cache', while the run header reports tokens in 42k · out 8.4k and cost $0.84. No Retry.",
+   "cause": "packages/web/src/transcript/Transcript.tsx:520-533 (the error paragraph and the shown.length === 0 empty state render together: live → the not-said-anything text); the toolbar counts come from the empty block list",
+   "paths": [
+    "packages/web/src/transcript/Transcript.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/sub/sub-run-403-1280-light.png"
+   ],
+   "dup": "checked (task similar --all): VM-937, VM-372, VM-393, VM-623 (run page cosmetics and layout, done) — none about the failed transcript read"
+  },
+  {
+   "id": "E9",
+   "severity": "P3",
+   "title": "A task or run of another project opens inside the wrong project's frame: /projects/shop/tasks/SM-1 shows Sync Music's task under Shop's header and buttons",
+   "screen": "/projects/<slug>/tasks/<KEY>, /projects/<slug>/runs/<id> with a key or run of another project",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "steps": "1. Seeded master: SM-1 and run 01M9WE47HSQWE3HYM1N07SMJ5B belong to Sync Music. 2. Open /projects/shop/tasks/SM-1 (a stale or hand-edited link, or a link built with the wrong slug). 3. Open /projects/shop/runs/01M9WE47HSQWE3HYM1N07SMJ5B.",
+   "expected": "Redirect to the item's own project (/projects/sync-music/…), or 'This task belongs to Sync Music' with a link; never Shop's header around it.",
+   "actual": "Both render inside Shop's frame: Shop header (Run now, Pause, Needs you 2, Running line, Limits), Shop's tabs with 'Board' selected, the document title 'Shop · SM-1 · VibeMachine' / 'Shop · Runs'. The header's Pause and Run now then act on Shop, not on the project of the task or run shown.",
+   "cause": "packages/web/src/pages/board/TaskPage.tsx:20-35 (loads the task by key, never compares task.project_id with the project from the URL); packages/web/src/pages/ProjectPage.tsx:228-229 and :294-295 (the run and task pages get the URL's project); the run page likewise",
+   "paths": [
+    "packages/web/src/pages/board/TaskPage.tsx",
+    "packages/web/src/pages/ProjectPage.tsx",
+    "packages/web/src/pages/runs/**"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/wrong/wp-task-sm1-under-shop-1280-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/wrong/wp-run-syncmusic-under-shop-1280-light.png"
+   ],
+   "dup": "checked (task similar --all): VM-425, VM-1260, VM-424, VM-623, VM-393 — cosmetics, none about a wrong project in the URL"
   }
  ],
  "suspicions": []

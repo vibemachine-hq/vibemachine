@@ -335,6 +335,32 @@
     "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl11-a-dialog.png"
    ],
    "dup": "checked: vibem task similar --all: VM-1252 (pipelines raw cron, done, other screen), VM-426 (automations cosmetics, done, no cron words): none about weekday names"
+  },
+  {
+   "id": "FL12",
+   "verified": true,
+   "severity": "P3",
+   "title": "Lane settings: an idle lane cannot be renamed or get another preferred model/node: Save fails with 'The lane has no open tasks'",
+   "screen": "Board › Lanes › Lane C settings (/projects/sync-music/board?view=lanes&lane_settings=C)",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "steps": "1. Seeded master, Sync Music › Board › Lanes: Lane C 'Audio output' is open and idle (0/0 done, 'no ready dev task in this lane'). 2. Its Settings: change Name (and Preferred model to claude-opus-5-5), Save. 3. Also PATCH /projects/sync-music/lanes/C with only {name} through the API.",
+   "expected": "Name, preferred model/node and owned paths of an open lane save whatever its task list is (the task-set rule matters when tasks or the filter change).",
+   "actual": "Red 'The lane has no open tasks (give tasks or a filter that matches open tasks)' under Save; nothing is saved (PATCH 400). The name-only API patch is refused the same way, so the only way to rename an idle lane is to add a task first.",
+   "cause": "packages/master/src/lanes/service.ts:512-529: update() always runs checkIndependent(next, lane), whose first check (:418-421) throws when the lane has no open task, also for patches that change only name, preferred model/node or justification.",
+   "paths": [
+    "packages/master/src/lanes/service.ts",
+    "packages/web/src/pages/board/LanesTab.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/lane-a-2saved-s.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/lane-a-1edit.png"
+   ],
+   "dup": "checked: vibem task similar --all: VM-1442 (the Lanes view/LaneDrawer feature, done), VM-770 (scheduler, other): none about the refusal"
   }
  ],
  "suspicions": [

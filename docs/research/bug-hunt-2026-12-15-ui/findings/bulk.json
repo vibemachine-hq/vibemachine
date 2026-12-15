@@ -1,12 +1,21 @@
 {
  "area": "bulk",
- "status": "reported by the bulk fork on the seed-bulk.mjs master; screenshots lost: verify, re-shoot and check duplicates before filing",
+ "status": "verified by the bulk helper of part 2 (run 01M9WDXVQ7FDBTR7RCME5CX36T) on a bulk-seeded master (seed + seed-bulk.mjs + 95 open questions through the API = 224 open inbox items, 8 lanes opened through the API): B1-B5 reproduced twice each with the cause read in code; B6-B10 new; duplicates checked with vibem task similar --all and vibem search",
  "covered": [
-  "Project bulk: Board kanban/list/milestones with 160 tasks, task page with long, unbroken, RTL and emoji titles, Runs list with 180 runs, Inbox and Needs me with 120+ items, Memory with 120 entries, Activity, Usage, Search, Dashboard, Projects, command palette, long and non-Latin input in forms"
+  "Project bulk (160 tasks, 180 runs, 120 memory entries, 224 open inbox items, 8 lanes) at 1280 and 390, light and dark: Board Kanban/List/Lanes/Milestones, Runs, Memory, Activity, Inbox, Needs me, task pages with the 300-character, unbroken, Arabic and CJK titles, Projects, Dashboard, Search, History; each loads in under 1.1 s, no horizontal scroll, no console errors",
+  "Runs list with 180 runs: 50 per page, Load more reaches all 180, no duplicate rows — fine",
+  "Memory with 120 entries: Load more reaches all, search finds Cyrillic, CJK (whole words) and Latin words — fine",
+  "Activity: 100 rows, Load older reaches all 161 — fine",
+  "Inbox with 185 project items: answering a card 25 cards down keeps the scroll position; the answered card leaves after the undo window — fine",
+  "Phone Kanban with 125 open cards: the column strip stays sticky, the column links jump to their section — fine",
+  "Inbox and Needs me cards with 140-character and unbroken option labels wrap inside their buttons at 390 — fine",
+  "Tab titles with the emoji/CJK project name ('Bulk — масові дані 批量数据 🚚 · BUL-1 · VibeMachine'), sidebar rows and the phone top bar cut long names with an ellipsis — fine",
+  "Part-1 suspicions: Projects › Sort select — its accessible name is 'Sort' (Chromium accessibility tree), the 'SortPriorityNameNewest' text was the label's textContent: fine, dropped. The page behind the New project dialog is not inert: confirmed, B9. Backlog task 'Reopen': as designed, kept as a suspicion. Long titles without a tooltip: see the suspicion and B6"
  ],
  "not_covered": [
-  "Lanes view with many lanes",
-  "Rendering-time measurements were not reported as findings"
+  "Inbox selection mode on the phone (it lives in the Filters sheet); B4 was reproduced at 1280 light and dark only — the code path is the same",
+  "Needs me 'Accept all recommended' with more than 200 acceptable items on screen (code read only; this data had 72)",
+  "Dialogs with Arabic text (no seeded dialog content is Arabic)"
  ],
  "findings": [
   {
@@ -98,7 +107,8 @@
     "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b3-newproject-error-1280-light.png",
     "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b3-newproject-error-390-dark.png"
    ],
-   "dup": "checked: no task about name length limits or the bare 'Invalid request body.' (similar: VM-425, VM-430, VM-426 cosmetics, done, different; vibem search 'Invalid request body', 'maxLength')"
+   "dup": "checked: no task about name length limits or the bare 'Invalid request body.' (similar: VM-425, VM-430, VM-426 cosmetics, done, different; vibem search 'Invalid request body', 'maxLength') Filing check pointed at VM-2055 (this hunt: save errors not announced to screen readers): different failure — this is the 200 vs 100 length mismatch and the bare message.",
+   "not_duplicate": true
   },
   {
    "id": "B4",
@@ -127,7 +137,8 @@
     "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b4-result-1280-light.png",
     "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b4-result-1280-dark.png"
    ],
-   "dup": "checked: VM-933 (done: introduced bulk actions with the 200 cap — this is a bug in it), VM-690 (done: inbox list paging at 200, different), VM-928 (design, different); none open"
+   "dup": "checked: VM-933 (done: introduced bulk actions with the 200 cap — this is a bug in it), VM-690 (done: inbox list paging at 200, different), VM-928 (design, different); none open Filing check pointed at VM-1752 (done: built Needs me with Accept all recommended): this is a new failure of that feature and of VM-933 bulk actions above 200 items, not the same bug.",
+   "not_duplicate": true
   },
   {
    "id": "B5",
@@ -254,15 +265,45 @@
    ],
    "steps": "1. Open /projects, New › Product. 2. Press Tab 40 times and watch where the focus is (document.activeElement).",
    "expected": "Focus stays inside the modal dialog (Tab from the last control goes to the first), the page behind is inert, as aria-modal=\"true\" promises to screen readers.",
-   "actual": "32 of 40 Tab presses at 1280 (27 at 390) put the focus on links and buttons behind the scrim (sidebar, project rows); no element is inert. Escape closes the dialog.",
+   "actual": "Tab 10 moves the focus from the dialog's last control to the 'VibeMachine' logo link behind the scrim (1280 dark); over 40 presses 32 land behind the dialog at 1280, 27 at 390 (sidebar, project rows). No element is inert. Escape closes the dialog.",
    "cause": "packages/web/src/pages/ProjectsPage.tsx:505-516 (own dialog markup, aria-modal only) and the shared Dialog packages/web/src/pages/controls.tsx:217-270 (Escape handler only, no Tab trap, no inert background).",
    "paths": [
     "packages/web/src/pages/controls.tsx",
     "packages/web/src/pages/ProjectsPage.tsx"
    ],
-   "shots": [],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b9-focus-behind-1280-dark.png"
+   ],
    "dup": "checked: no task about dialog focus traps (vibem search 'focus trap' empty; similar VM-418/430/424 different); none open",
-   "note": "Was the part-1 suspicion 'The page behind the New project dialog is not inert'. Belongs to the keyboard/screen-reader area too: merge with the a11y pass's dialog focus finding if it has one (one task). Evidence is the Tab count from .hunt/scripts/bulk/susp.mjs, no screenshot."
+   "note": "Was the part-1 suspicion 'The page behind the New project dialog is not inert'. Belongs to the keyboard/screen-reader area too: merge with the a11y pass's dialog focus finding if it has one (one task). The screenshot shows the dialog with the focus on the logo link behind it (faint ring); the Tab trace comes from .hunt/scripts/bulk/b9.mjs and susp.mjs.",
+   "duplicate_of": "VM-2052"
+  },
+  {
+   "id": "B10",
+   "verified": true,
+   "severity": "P3",
+   "title": "Board › Lanes: a lane's task card splits the task key over two lines ('BUL-' / '2 Unbroken_…') when the title is one long word",
+   "screen": "/projects/bulk/board?view=lanes (an open lane with a task whose title has no spaces)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Bulk seed; open lanes through POST /projects/<id>/lanes (8 lanes, lane A holds BUL-2 'Unbroken_identifier_without_spaces_xxx…'). 2. Open /projects/bulk/board?view=lanes.",
+   "expected": "The key stays on one line ('BUL-2') and the title is cut after it, as on the Kanban and List views.",
+   "actual": "Lane A › Ready: the card reads 'BUL-' on the first line and '2 Unbroken_identifier_without_…' on the second, at 1280 and 390.",
+   "cause": "packages/web/src/pages/board/Lanes.tsx:1364-1366: the key is an inline span inside a 'line-clamp-2 break-words' title span without whitespace-nowrap, so the line breaks after the hyphen of the key.",
+   "paths": [
+    "packages/web/src/pages/board/Lanes.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b10-lane-key-1280-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b10-lane-key-390-dark.png"
+   ],
+   "dup": "checked: VM-424 (done: Board and Milestones cosmetics incl. the Lanes panel on phones, not the key wrap), VM-431/430/623/704 (different); none open"
   }
  ],
  "suspicions": [
