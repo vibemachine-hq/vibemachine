@@ -1,0 +1,178 @@
+{
+ "G1": {
+  "task": "VM-1995",
+  "evidence": "01M9VW5QDZS1BRXHE1GDT12M5W"
+ },
+ "G2": {
+  "task": "VM-1996",
+  "evidence": "01M9VW5ZE6AGWE6MT0HHS5K10M"
+ },
+ "G3": {
+  "task": "VM-1997",
+  "evidence": "01M9VW6M13TK46619D0DS5XMFJ"
+ },
+ "G4": {
+  "task": "VM-1998",
+  "evidence": "01M9VW6MPM899ACJENP7GR5JDH"
+ },
+ "G5": {
+  "task": "VM-1999",
+  "evidence": "01M9VW6N9WFDVTGJ88ADHC22EV"
+ },
+ "G6": {
+  "task": "VM-2000",
+  "evidence": "01M9VW6NZJGTWV7A41NSGZ8NP5"
+ },
+ "G7": {
+  "task": "VM-2001",
+  "evidence": "01M9VW705SYXBKFXS5A4XRKV3G"
+ },
+ "C1": {
+  "task": "VM-2002",
+  "evidence": "01M9VW70S1JN9N0NB6R90HCARF"
+ },
+ "N1": {
+  "task": "VM-2003",
+  "evidence": "01M9VW71F51CQHQFBKXDHYDVNY"
+ },
+ "C2": {
+  "task": "VM-2004",
+  "evidence": "01M9VW72GVB83B8RAG0G8JJ870"
+ },
+ "C3": {
+  "task": "VM-2005",
+  "evidence": "01M9VW7355Q5NWYZSXYPX9ZC3T"
+ },
+ "C4": {
+  "task": "VM-2006",
+  "evidence": "01M9VW73RDWFNKK6MC2WW5TRC1"
+ },
+ "C5": {
+  "task": "VM-2007",
+  "evidence": "01M9VW74BKKGZ95DQEW7TZQ2GC"
+ },
+ "R1": {
+  "task": "VM-2008",
+  "evidence": "01M9VW74ZXDRCYJPPJAZHZJPBM"
+ },
+ "R2": {
+  "task": "VM-2009",
+  "evidence": "01M9VW75K9F90ND4NYC30G9E80"
+ },
+ "R3": {
+  "task": "VM-2010",
+  "evidence": "01M9VW7SD10HDH5787D3T0BCVW"
+ },
+ "R4": {
+  "task": "VM-2011",
+  "evidence": "01M9VW7T0FXH8RR2N86FCPJM65"
+ },
+ "S1": {
+  "task": "VM-2012",
+  "evidence": "01M9VW7VFNAY6209DF36XD4V91"
+ },
+ "S2": {
+  "task": "VM-2013",
+  "evidence": "01M9VW7W8ECD92YF2KP00JCTP4"
+ },
+ "S3": {
+  "task": "VM-2014",
+  "evidence": "01M9VW7X0P4HCPGM3EAXXYD00V"
+ },
+ "S4": {
+  "task": "VM-2015",
+  "evidence": "01M9VW7XMB9AY31PPMZXEQARZ5"
+ },
+ "P1": {
+  "task": "VM-2016",
+  "evidence": "01M9VW7Y8ABSA0B4Q9H59GTJ6P"
+ },
+ "P2": {
+  "task": "VM-2017",
+  "evidence": "01M9VW7YWJNBDACJYJAGTSFB3W"
+ },
+ "P3": {
+  "task": "VM-2018",
+  "evidence": "01M9VW7ZWB1JZHY1Y4QFPRMB8X"
+ },
+ "P4": {
+  "task": "VM-2019",
+  "evidence": "01M9VW80J8ECPNJQ4G8962CSJQ"
+ },
+ "P5": {
+  "task": "VM-2020",
+  "evidence": "01M9VW84ZVKE55GK8JVZ2EDSA7"
+ },
+ "T1": {
+  "task": "VM-2021",
+  "evidence": "01M9VW85PSA2Q880GAE8DCYVDK"
+ },
+ "T2": {
+  "task": "VM-2022",
+  "evidence": "01M9VW8GHD6FGZABDE25SJ176E"
+ },
+ "T3": {
+  "task": "VM-2023",
+  "evidence": "01M9VW8H7M80WW5ZR160GEA434"
+ },
+ "T4": {
+  "task": "VM-2024",
+  "evidence": "01M9VW8HVJTK4T1S2EFP88Z0HG"
+ },
+ "M1": {
+  "task": "VM-2025",
+  "evidence": "01M9VW8JFA65AZ0GN3A4PJ7AEZ"
+ },
+ "M2": {
+  "task": "VM-2026",
+  "evidence": "01M9VW8K3VTSJV76Y4Y5F0RBD3"
+ },
+ "M3": {
+  "task": "VM-2027",
+  "evidence": "01M9VW8M6E5XC2XC2YKQEHVSD5"
+ },
+ "M4": {
+  "task": "VM-2028",
+  "evidence": "01M9VW8QXJZN9XAWHDZG2W8P24"
+ },
+ "L1": {
+  "task": "VM-2029",
+  "evidence": "01M9VW8SJXTXK6PRSFCQ87E0KS"
+ },
+ "L2": {
+  "task": "VM-2030",
+  "evidence": "01M9VW8T6Z5D7SWNC4N2TDXDY1"
+ },
+ "L3": {
+  "task": "VM-2031",
+  "evidence": "01M9VW8TXNEYTCB3Y2NZ1NF0Z1"
+ },
+ "L4": {
+  "task": "VM-2032",
+  "evidence": "01M9VW8VHWPHY1BZF3QQ6VGJNZ"
+ },
+ "L5": {
+  "task": "VM-2033",
+  "evidence": "01M9VW8W6FWDSTW4JAHFARVN1C"
+ },
+ "L6": {
+  "task": "VM-2034",
+  "evidence": "01M9VW8WVHCT0S3KSWT76E34WD"
+ },
+ "K1": {
+  "task": "VM-2035",
+  "evidence": "01M9VW8XFTN854T58YNKGX7Z6J"
+ },
+ "K2": {
+  "task": "VM-2036",
+  "evidence": "01M9VW8YP0TX7JADT9P7DQBKCJ"
+ },
+ "K3": {
+  "task": "VM-2037",
+  "evidence": "01M9VW8ZAMGQ56MQJ48HP3JHRJ"
+ },
+ "K4": {
+  "task": "VM-2038",
+  "evidence": "01M9VW8ZZ1RFKS288VBF6X7YNN"
+ }
+}
