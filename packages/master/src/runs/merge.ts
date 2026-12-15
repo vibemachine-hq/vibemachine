@@ -588,7 +588,7 @@ export class MergeService {
         remote &&
         (result.status === 'fast_forward' || result.status === 'merged' || result.status === 'up_to_date')
       ) {
-        await this.cleanupConflictBranches(fresh, repo, remote, branch);
+        await this.cleanupConflictBranches(fresh, repo, remote, branch, git);
       }
     }
     if (held.length) out.push(...(await this.hold(fresh, held, sources, gate)));
@@ -1321,10 +1321,17 @@ export class MergeService {
 
   /**
    * After `merge_to` of a repo moved, deletes the conflicting branches of the project's recent merge tasks for that
-   * repo that it now contains (the provider keeps a branch with commits of its own). Never fails the merge.
+   * repo that it now contains (the provider keeps a branch with commits of its own). Never fails the merge. `git` is
+   * the provider the merge used: the project's own integration when it has one (VM-2001), not the master's default.
    */
-  private async cleanupConflictBranches(run: Run, repo: Repo, remote: string, merged: string): Promise<void> {
-    const { repos, git } = this.opts;
+  private async cleanupConflictBranches(
+    run: Run,
+    repo: Repo,
+    remote: string,
+    merged: string,
+    git: Pick<GitProvider, 'deleteMergedBranch'>,
+  ): Promise<void> {
+    const { repos } = this.opts;
     if (!git.deleteMergedBranch) return;
     const since = Date.now() - CLEANUP_WINDOW_MS;
     const branches = new Map<string, Task[]>();
