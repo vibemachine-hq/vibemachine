@@ -10,7 +10,14 @@ describe('schedules UI (task 104)', () => {
     expect(cronInWords('15 * * * *')).toBe('every hour at :15');
     expect(cronInWords('@weekly')).toBe('every Sunday at 00:00');
     expect(cronInWords('*/5 * * * *')).toBeNull();
-    expect(cronInWords('0 6 * * mon')).toBeNull();
+    // VM-2078: weekday names (the dialog's own example), in any case, and 7 for Sunday.
+    expect(cronInWords('0 9 * * mon')).toBe('every Monday at 09:00');
+    expect(cronInWords('0 6 * * MON')).toBe('every Monday at 06:00');
+    expect(cronInWords('0 9 * * mon-fri')).toBe('every weekday at 09:00');
+    expect(cronInWords('0 9 * * sun')).toBe('every Sunday at 09:00');
+    expect(cronInWords('0 9 * * 7')).toBe('every Sunday at 09:00');
+    expect(cronInWords('0  9 * *  sat')).toBe('every Saturday at 09:00');
+    expect(cronInWords('0 9 * * mon,wed')).toBeNull();
   });
 
   it('summarises actions', () => {
