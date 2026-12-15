@@ -176,7 +176,8 @@ export function isKeptWorkRun(r: Pick<Run, 'status' | 'mode' | 'takeover' | 'sta
 export function directRuns(repos: Pick<Repositories, 'runs'>, projectId: string): DirectRuns {
   const work = repos.runs
     .list({ project_id: projectId })
-    .filter((r) => r.mode === 'dev' || r.mode === 'merge' || r.mode === 'test');
+    // Pipeline agent step runs (VM-1190) are no phase of the loop (VM-2036).
+    .filter((r) => (r.mode === 'dev' || r.mode === 'merge' || r.mode === 'test') && !r.pipeline_step);
   const active = { dev: 0, merge: 0, test: 0 };
   for (const r of work) {
     if (r.status === 'queued' || r.status === 'starting' || r.status === 'running' || isKeptWorkRun(r)) {

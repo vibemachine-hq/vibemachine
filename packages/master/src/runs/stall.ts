@@ -125,6 +125,8 @@ export class StallMonitor {
       .filter(
         (r) =>
           WORK_MODES.has(r.mode) &&
+          // A pipeline agent step's run (VM-1190) does only its instruction, never the task loop (VM-2036).
+          !r.pipeline_step &&
           COUNTED.has(r.status) &&
           (r.started_at !== null || r.status === 'failed') &&
           (!since || at(r) > since),
