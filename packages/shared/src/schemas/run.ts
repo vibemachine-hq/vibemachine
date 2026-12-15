@@ -280,6 +280,20 @@ export const RunStamps = named(
       })
       .optional(),
     /**
+     * A stop that could not reach the run's node (VM-2014): the node was disconnected (its agent restarting for an
+     * update, or not reconnected yet after a master restart). The run keeps running with the stop pending and the
+     * master sends it when the node reports the session again (or on the next 30 s tick); a node that stays away past
+     * the unreachable grace loses the run as before. `kill` = the stop was a kill. Absent when none is pending.
+     */
+    stop_pending: z
+      .object({
+        reason: z.string(),
+        actor: z.string(),
+        kill: z.boolean(),
+        at: z.string(),
+      })
+      .optional(),
+    /**
      * "Finish and stop" (VM-1713, SPEC §17.19): the owner (or a controller, or a node drain) asked the run at `at` to
      * finish its current task (`task_key`, null = none in progress), take no new one (409 `finish_requested`) and end;
      * a succeeded end says "finished on request". Past `until` (`modes.<mode>.finish_timeout_minutes`) it gets a soft

@@ -19,6 +19,7 @@ import {
   VERSION,
   parseArchiveParts,
   parseExternalSecretRef,
+  type JsonObject,
   type ProjectArchivePart,
   type Project,
   type ProjectArchive,
@@ -26,6 +27,7 @@ import {
   type ProjectArchiveSecret,
   type TranscriptEntry,
 } from '@vibem/shared';
+import { withoutDangerKeys } from '../auth/presets.js';
 import { migrationState, type MasterDatabase } from '../db/index.js';
 import * as t from '../db/schema.js';
 import { HttpError } from '../errors.js';
@@ -141,6 +143,10 @@ export class ProjectExporter {
     const { deletion: _deletion, deleted_at: _deletedAt, purge_at: _purgeAt, ...projectData } = projectRow;
     // Without `settings` the project travels as its name and shape only (VM-1487).
     if (!parts.includes('settings')) Object.assign(projectData, { config_overrides: {}, definition_of_done: '' });
+    // Danger switches never travel (VM-2026, SPEC §10): the import would turn them on without the password.
+    else if (projectData.config_overrides && typeof projectData.config_overrides === 'object') {
+      projectData.config_overrides = withoutDangerKeys(projectData.config_overrides as JsonObject).doc;
+    }
 
     const prompts = db.select().from(t.prompts).where(eq(t.prompts.project_id, pid)).all() as Row[];
     const promptIds = prompts.map((p) => p.id as string);

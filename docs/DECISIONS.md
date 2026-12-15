@@ -5812,6 +5812,17 @@ master now treats an `inbox.resolved` pipeline approval card without an answer a
 `rejected` (SPEC §17.45.4, the same rule VM-1270 set for confirmations). Cards the executor closes itself (cancel,
 replace) belong to runs that already left `waiting_approval`, so nothing changes for them.
 
+### 2026-12-15 — Danger presets travel through no archive or template (VM-2026)
+
+Since VM-1929 a danger switch is a preset marker (`permissions_presets.<switch>`) plus `allow` keys in `permissions`
+/ `permissions_until`. Project export/import copied the config layer as is, so an imported project got an active
+preset without the password (and a pre-VM-1929 `controllers.allow_all` became a 7-day preset at the next start).
+Save-as-template stripped only `controllers`, so a template saved during a preset failed its whole config on apply,
+and the settings archive kept the preset's keys, so its config import failed. One helper, `withoutDangerKeys`
+(`auth/presets.ts`), now drops the markers, the old switches with their `_until`, danger mode and the keys whose
+expiry is one of those times; project export and import, template save and apply and the settings archive use it.
+The owner's own permission keys stay. Imports and template applies note the switches that were on.
+
 ### 2026-12-15 — Master messages the controller cannot take now are held, not lost (VM-2018)
 
 A fired controller follow-up and a chat follow-up's instruction are sent once: the follow-up is `fired` / the chat
@@ -5822,3 +5833,14 @@ of VM-645 (`controller_pending`) when the controller cannot take them now: its s
 does. The owner's own messages keep the 409, because API.md tells clients to send again. Holding instead of keeping
 the follow-up waiting keeps delivery at most once, without a second delivered mark. The held-messages header now
 reads "at your usage limit or not running yet".
+
+### 2026-12-15 — A stop waits for a disconnected node instead of ending the run (VM-2014)
+
+A stop that could not reach the run's node ended the run `stopped (node unreachable)` at once. A node that was only
+disconnected came back with the session, the master killed it, and the node's exit with the pushed branch was dropped
+because the run had already ended. The branch was never merged and the tasks were redone. Now, when the node's
+channel is down (`NodeService.connected`), the run keeps running with `stamps.stop_pending`. `onNodeSessions` sends the
+stop when the node reports the session again, and the 30 s soft-stop tick retries it. It goes out as a kill when a
+soft stop's window is over (the session already had its wrap-up turn), and otherwise as it was asked. Runs on a node
+past the unreachable grace are lost as before. A stop that fails on a connected node (it has no such session) still
+ends the run at once. This replaces the documented "ends at once while the node is unreachable" in API.md.

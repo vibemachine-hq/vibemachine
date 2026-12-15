@@ -5262,7 +5262,8 @@ Implemented (task VM-777): `GET /templates` lists the built-ins (code, read-only
 overlaid by the template's, uses its repos when the request lists none, and then creates its skills, prompts, config,
 milestones and automations as the owner's (a template is the owner's own); a part that fails (e.g. an MCP
 server or skill selected in the config that this master lacks) is skipped and noted in `project.template_applied`.
-Saving copies the project's entities except owner-only machine settings (danger switches, `full_access`,
+Saving copies the project's entities except owner-only machine settings (danger switches: the preset markers and the
+permission keys they wrote, VM-2026, also dropped when an older template is applied; `full_access`,
 `test_machines`, `host_root_setup`) and `config_sync`, takes workspace files from the caller (the CLI reads a local
 checkout with `--from`) or reads the standard ones from the workspace repo, and redacts registered secret values. The
 global controller proposes a template with the project and creates it with `vibem project new … --template <name>`.
@@ -5288,7 +5289,9 @@ automations, runbooks, schedules, pause points, task notes, project pipelines, w
 issue links, entity history (an archive with environments is refused since VM-991); `--artifacts` adds the artifact manifest
 (metadata only; not imported), `--transcripts` the finished runs with their transcript entries. Column names are the API
 field names, so rows serialise like entities in responses and outbox payloads. Secret values never: `secrets` lists the
-names the project uses, and the vault's redactor runs over every string. Import creates a new project with new ids
+names the project uses, and the vault's redactor runs over every string. Danger switches never travel (VM-2026): export
+and import drop the preset markers (`permissions_presets`), the old `controllers.*` switches and the permission keys
+they wrote (import notes the switches that were on); they go on only with the owner password. Import creates a new project with new ids
 (the same archive may come back to its own master); task keys keep their numbers under the new key prefix (the archived
 one when free); one id map rewrites every reference. Repos the source's provider hosted are provisioned anew on the
 target's provider (empty, the workspace seeded from the template — the history moves by `git push` or `--remote
@@ -5351,7 +5354,8 @@ with what happens to each, missing secrets/MCP servers/skills, notes) and then i
 #### 17.16.1 Master settings export / import
 Task VM-1543: `GET /settings/export` / `POST /settings/import` (owner only; CLI `vibem settings export [-o file]`,
 `vibem settings import <file> [--dry-run]`) carry what a new install needs besides its projects and its vault: the
-global config layer (danger switches and their `*_until` never: they go on only with the password), the integrations
+global config layer (danger switches, their `*_until`, the preset markers and the permission keys the presets wrote
+never, VM-2026: they go on only with the password), the integrations
 (owner-made and migrated ones; built-in and env ones exist on every master) as `IntegrationCreate` bodies with their
 secret **names**, project restrictions by slug and an AI account's pool fields (priority, colour, plan), global prompts
 (current body), global skills, MCP servers (non-built-in), automations, schedules and pipelines, and the nodes'
@@ -5431,7 +5435,11 @@ steers "stop now: commit, write the handoff and the run summary, end" into the r
 `context` = past the critical context threshold, VM-1679; `finish` = a "Finish and stop" past its limit, below); 2 minutes
 later (`SOFT_STOP_MS`, checked every 30 s, so a master restart keeps the deadline) the master stops it through its
 node like any stop: the node interrupts it, pushes what was committed and reports the exit, and the run merges as
-usual with the stop's reason. A run that ends by itself in the window is not stopped again. Guards keep refusing during
+usual with the stop's reason. A stop (any, the owner's too) that finds the node disconnected — its agent restarting
+for an update, or not reconnected yet after a master restart — keeps the run running with the stop pending
+(`stamps.stop_pending {reason, actor, kill, at}`, VM-2014) and goes out when the node reports the session again or on
+the next 30 s tick, as a kill when a soft stop's window is over; a node that stays away past the unreachable grace
+loses its runs as before. A run that ends by itself in the window is not stopped again. Guards keep refusing during
 the window: creating calls stay refused, and after an `api_calls` trip only 30 plain calls pass (`WIND_DOWN_CALLS`,
 enough for handoffs, reviews and the summary). A run that is not running on a node, or whose session takes no live
 input (Codex, scripted sessions), is stopped at once — still through its node, so its commits are pushed. The owner's

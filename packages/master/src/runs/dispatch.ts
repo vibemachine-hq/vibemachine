@@ -133,10 +133,11 @@ export interface NodeRunDispatcherOptions {
   /** Post-run merge into `merge_to` (task 52); without it run branches stay unmerged. */
   merges?: Pick<MergeService, 'afterRun'> & Partial<Pick<MergeService, 'afterTerminal'>>;
   nodes: Pick<NodeService, 'startRun' | 'stopRun'> &
-    Partial<Pick<NodeService, 'runControl' | 'runSteer' | 'runInput' | 'runPush' | 'runGitStatus'>>;
+    Partial<Pick<NodeService, 'runControl' | 'runSteer' | 'runInput' | 'runPush' | 'runGitStatus' | 'connected'>>;
   /** The highest transcript seq stored for a run (a resumed session continues after it; task 360). */
   transcriptSeq?: (runId: string) => number;
-  runs: Pick<RunService, 'end'> & Partial<Pick<RunService, 'idle' | 'stopRequested' | 'retrySetup'>>;
+  runs: Pick<RunService, 'end'> &
+    Partial<Pick<RunService, 'idle' | 'stopRequested' | 'retrySetup' | 'deliverPendingStop'>>;
   /** Seconds a work run works before a usage limit keeps its session (VM-1677; default {@link LIMIT_KEEP_AFTER_S}). */
   limitKeepAfterS?: number;
   tokens: Pick<TokenService, 'create' | 'revokeRunTokens'>;
@@ -458,6 +459,11 @@ export class NodeRunDispatcher implements RunDispatcher {
     // GPUs the run asked for (task VM-271): chosen and locked (exclusive) or counted (shared) on its node.
     const gpus = this.opts.devices.acquireGpus?.(run.id, run.node_id, run.resources?.gpu, run.project_id) ?? [];
     if (devices.length || gpus.length) payload.devices = [...devices, ...gpus];
+  }
+
+  /** Whether the node's channel is up now (VM-2014); unknown (no NodeService) counts as not connected. */
+  nodeConnected(nodeId: string): boolean {
+    return this.opts.nodes.connected?.(nodeId) ?? false;
   }
 
   async stop(run: Run, reason: string, kill = false): Promise<boolean> {
@@ -938,7 +944,11 @@ export class NodeRunDispatcher implements RunDispatcher {
     }
     for (const status of ['starting', 'running'] as const) {
       for (const run of this.opts.repos.runs.list({ node_id: nodeId, status }) as Run[]) {
-        if (live.has(run.id)) continue;
+        if (live.has(run.id)) {
+          // A stop that came due while the node was away (VM-2014) goes out now; the exit merges as usual.
+          if (run.stamps?.stop_pending) void this.opts.runs.deliverPendingStop?.(run);
+          continue;
+        }
         this.opts.tokens.revokeRunTokens(run.id);
         this.endGit(run.id);
         this.opts.devices?.release(run.id);

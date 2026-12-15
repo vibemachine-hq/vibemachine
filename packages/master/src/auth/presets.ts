@@ -25,6 +25,8 @@
 import { isDeepStrictEqual } from 'node:util';
 import {
   allowAllOpens,
+  DANGER_SWITCHES,
+  OLD_SWITCH_KEYS,
   capability as capabilityOf,
   resolvePermission,
   routes,
@@ -203,6 +205,101 @@ function getKey(doc: PermissionRoleDoc | undefined, key: string): unknown {
   return typeof g === 'object' && g !== null ? g[action] : undefined;
 }
 
+/** Removes the `allow` keys whose expiry is one of `owned` (what presets wrote) in place; how many went. */
+function dropOwnedKeys(
+  perms: Record<string, PermissionRoleDoc>,
+  untils: Record<string, Record<string, string>>,
+  owned: ReadonlySet<string>,
+): number {
+  let n = 0;
+  for (const [role, keys] of Object.entries(untils)) {
+    for (const [key, at] of Object.entries(keys)) {
+      if (key === '*' || !owned.has(at) || getKey(perms[role], key) !== 'allow') continue;
+      const [group, action] = splitKey(key);
+      const g = perms[role]![group] as Record<string, unknown>;
+      delete g[action];
+      if (Object.keys(g).length === 0) delete perms[role]![group];
+      if (Object.keys(perms[role]!).length === 0) delete perms[role];
+      delete keys[key];
+      if (Object.keys(keys).length === 0) delete untils[role];
+      n++;
+    }
+  }
+  return n;
+}
+
+/**
+ * A config layer without its danger switches (VM-2026; SPEC §10, §17.14, §17.16.1: they never travel, they go
+ * on only with the owner password): the preset markers (`permissions_presets`), the old `controllers.*` switches with
+ * their `_until` (pre-VM-1929, which the startup sweep would turn into presets), danger mode and the permission keys
+ * any of them wrote (an `allow` whose expiry is one of their times). Project export and import, save-as-template and
+ * its apply and the settings archive use it. `dropped` names the switches that were on (for a note); `doc` is the
+ * input itself when nothing changes.
+ */
+export function withoutDangerKeys(
+  doc: JsonObject,
+  nowMs = Date.now(),
+): { doc: JsonObject; dropped: string[]; keys: number } {
+  const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+  const dropped: string[] = [];
+  const owned = new Set<string>();
+  let touched = false;
+  const out: JsonObject = { ...doc };
+  if ('permissions_presets' in out) {
+    const presets = isObj(out.permissions_presets) ? out.permissions_presets : {};
+    for (const [sw, until] of Object.entries(presets)) {
+      if (typeof until !== 'string') continue;
+      owned.add(until);
+      if (Date.parse(until) > nowMs) dropped.push(`permissions_presets.${sw}`);
+    }
+    delete out.permissions_presets;
+    touched = true;
+  }
+  if (isObj(out.controllers)) {
+    const c = { ...out.controllers };
+    let cut = false;
+    for (const sw of DANGER_SWITCHES) {
+      const untilKey = `${sw}_until`;
+      if (!(sw in c) && !(untilKey in c)) continue;
+      const until = c[untilKey];
+      if (typeof until === 'string') owned.add(until);
+      const on = c[sw] === true && (typeof until !== 'string' || Date.parse(until) > nowMs);
+      if (on) dropped.push(`controllers.${sw}`);
+      delete c[sw];
+      delete c[untilKey];
+      cut = true;
+    }
+    for (const k of [...OLD_SWITCH_KEYS, 'danger_mode_node']) {
+      if (k in c) {
+        delete c[k];
+        cut = true;
+      }
+    }
+    if (cut) {
+      if (Object.keys(c).length) out.controllers = c as JsonObject;
+      else delete out.controllers;
+      touched = true;
+    }
+  }
+  const perms = structuredClone((out.permissions ?? {}) as Record<string, PermissionRoleDoc>);
+  const untils = structuredClone((out.permissions_until ?? {}) as Record<string, Record<string, string>>);
+  const keys = owned.size && isObj(out.permissions_until) ? dropOwnedKeys(perms, untils, owned) : 0;
+  if (keys) {
+    if (Object.keys(perms).length) out.permissions = perms as JsonObject;
+    else delete out.permissions;
+    if (Object.keys(untils).length) out.permissions_until = untils as JsonObject;
+    else delete out.permissions_until;
+  }
+  return { doc: touched || keys ? out : doc, dropped, keys };
+}
+
+/** The note for what `withoutDangerKeys` dropped, or null when no switch was on. */
+export function dangerDroppedNote(dropped: readonly string[], what: string): string | null {
+  return dropped.length
+    ? `danger switches are not ${what}: ${dropped.join(', ')} (turn them on with the owner password)`
+    : null;
+}
+
 /**
  * The layer document `next` with its preset keys made to match the presets its markers turn on now (VM-1928): keys
  * the presets of `before` or `next` wrote are removed, then every capability of the active presets is written as
@@ -219,21 +316,8 @@ export function syncPresetKeys(
   const doc = next as LayerDoc;
   const perms = structuredClone(doc.permissions ?? {}) as Record<string, PermissionRoleDoc>;
   const untils = structuredClone(doc.permissions_until ?? {}) as Record<string, Record<string, string>>;
-  let changed = false;
   // 1. Remove what a preset wrote (allow + an expiry equal to a marker's).
-  for (const [role, keys] of Object.entries(untils)) {
-    for (const [key, at] of Object.entries(keys)) {
-      if (key === '*' || !owned.has(at) || getKey(perms[role], key) !== 'allow') continue;
-      const [group, action] = splitKey(key);
-      const g = perms[role]![group] as Record<string, unknown>;
-      delete g[action];
-      if (Object.keys(g).length === 0) delete perms[role]![group];
-      if (Object.keys(perms[role]!).length === 0) delete perms[role];
-      delete keys[key];
-      if (Object.keys(keys).length === 0) delete untils[role];
-      changed = true;
-    }
-  }
+  let changed = dropOwnedKeys(perms, untils, owned) > 0;
   // 2. Write what the active presets grant.
   for (const role of presetRoles(layer)) {
     const active = activePresets(next, nowMs, { layer, role });
