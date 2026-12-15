@@ -97,10 +97,15 @@ export function cycleState(repos: CycleRepos, projectId: string, cycle: Config['
  * Start of the current dev phase (workflow.mode direct, VM-1785): the first dev run started after the last merge or
  * test run; null without one. `work` = the project's dev, merge and test runs, newest first.
  */
-export function devPhaseStart(work: readonly Pick<Run, 'mode' | 'started_at' | 'created_at'>[]): string | null {
+export function devPhaseStart(
+  work: readonly (Pick<Run, 'mode' | 'started_at' | 'created_at'> & {
+    stamps?: Pick<Run['stamps'], 'first_started_at'>;
+  })[],
+): string | null {
   const lastOther = work.findIndex((r) => r.mode !== 'dev');
   const first = (lastOther === -1 ? work : work.slice(0, lastOther)).filter((r) => r.mode === 'dev').at(-1);
-  return first ? (first.started_at ?? first.created_at) : null;
+  // Its first start (VM-2040): a session kept on a usage limit and resumed gets a new `started_at` per segment.
+  return first ? (first.stamps?.first_started_at ?? first.started_at ?? first.created_at) : null;
 }
 
 const WORK: ReadonlySet<string> = new Set<WorkMode>(['dev', 'merge', 'test']);

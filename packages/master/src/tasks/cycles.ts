@@ -205,6 +205,9 @@ export function cycleRunEvent(repos: CycleRepos, type: string, run: Run | null |
   // A pipeline agent step's test run (VM-1190) is no test pass (VM-2036).
   if (!run || run.mode !== 'test' || run.pipeline_step || !repos.cycles) return;
   if (type === 'run.started') {
+    // A session kept on a usage limit that resumed (VM-2040) is the same run: its pass goes on.
+    const first = run.stamps?.first_started_at;
+    if (first && run.started_at && first !== run.started_at) return;
     const project = repos.projects.get(run.project_id);
     if (!project) return;
     if (repos.runs && !earlierTestStarted(repos, run)) testPassEnded(repos, run.project_id);

@@ -557,7 +557,9 @@ Renaming changes `name` only (CLI session stores are keyed by path, so the slug/
   (active|paused|done → archived), `done` (active|paused → done); repeating the current status is a no-op, other
   moves → 409 `invalid_transition`. Create, update and status changes are activity entries (`project.*`).
   Paused stops only the automatic run starts (owner decision 2026-12-06, task VM-939): the scheduler (main stream,
-  lanes, side runs), OOM retries, schedules and automations get 409 `project_paused`. Everything else works: active
+  lanes, side runs), OOM retries, schedules and automations get 409 `project_paused`, and so do the chats of scheduled
+  and device-triggered runbooks (VM-2019; the owner's or a controller's Run now on a runbook question starts it by
+  hand). Everything else works: active
   runs keep working (`tasks/next`, start, handoff, review, inbox, memory, push and merge at the end), the owner and
   controllers start any mode by hand (UI Run now / Start run, `vibem run start`, merge runs), controller and chat
   sessions start and resume (task VM-160), and no task, inbox, memory or config call is refused for the pause. The
@@ -1379,7 +1381,7 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   end step warns (task VM-313).
   **Automatic retry after an OOM kill** (task VM-322, owner 2026-12-01; config `resources.oom_retry` `on` (default) |
   `off`, project override): a dev/test/merge/research run that ends `failed` with reason `oom…` starts again once —
-  same mode, its first open task, handoff kept — with `ceil(limit × 1.5)` MB, capped at the per-run max of the node it
+  same mode, its first open task (not one it merged on review: that stays test work, VM-2022), handoff kept — with `ceil(limit × 1.5)` MB, capped at the per-run max of the node it
   goes to: the same node when its per-run max is above the old limit and its free allocatable memory (allocatable −
   requests of its queued/starting/running runs) covers the new limit, else the first other ready node that fits (by
   name). The retry stamps `resources.limit_source: oom_retry` and `oom_retry_of`; the project setting is not changed.

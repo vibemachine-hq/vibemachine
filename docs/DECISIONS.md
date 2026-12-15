@@ -5915,3 +5915,12 @@ Importing a pre-VM-1784 project archive into a project kept the project's `workf
 prompts (`splitRuleExtras`, as template apply does) and then run `migrateConfigLayer`. This happens before the merge
 and the dry-run diff, and the import notes name each conversion. The archive's own rules prompts win over converted
 instructions of the same name.
+
+### 2026-12-15 — A resumed kept session keeps its dev phase start and its test pass (VM-2040)
+
+A session kept on a usage limit and resumed (VM-1677) gets a new `started_at` per segment and another `run.started`.
+The direct-mode dev phase restarted its `cycle.max_hours` clock at the resume, and a resumed test session ended its
+own pass and opened another. The node's first start is now recorded as `stamps.first_started_at`, and
+`devPhaseStart` measures the phase from it. `cycleRunEvent` ignores the `run.started` of a resume, which it detects
+as `first_started_at` ≠ `started_at`. `started_at` itself stays the start of the current segment: the deadline and the
+node timer count from it (VM-1805).
