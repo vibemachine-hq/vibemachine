@@ -77,6 +77,9 @@ interface Fixture {
   heldDup: Task;
   toRelease: Task;
   heldElse: Task;
+  /** VM-2009: in-progress tasks the peer holds, for block and wait-owner by others. */
+  heldBlock: Task;
+  heldWait: Task;
 }
 const fx = {} as Record<Role, Fixture>;
 let foreignRun = '';
@@ -177,7 +180,12 @@ beforeAll(async () => {
     const heldDup = task(p, `duplicate held by a peer near ${role}`, { status: 'ready' });
     const toRelease = task(p, `to release by ${role}`, { status: 'in_progress' });
     const heldElse = task(p, `held by a peer near ${role}`, { status: 'in_progress' });
-    db.repos.runs.update(peer.id, { status: 'running', task_ids: [heldDup.id, heldElse.id] });
+    const heldBlock = task(p, `held by a peer, to block, near ${role}`, { status: 'in_progress' });
+    const heldWait = task(p, `held by a peer, to send to the owner, near ${role}`, { status: 'in_progress' });
+    db.repos.runs.update(peer.id, {
+      status: 'running',
+      task_ids: [heldDup.id, heldElse.id, heldBlock.id, heldWait.id],
+    });
     const isRun = (RUN_ROLES as readonly string[]).includes(role);
     const run = db.repos.runs.create({
       project_id: role === 'gctl' ? internal.id : p.id,
@@ -219,6 +227,8 @@ beforeAll(async () => {
       heldDup,
       toRelease,
       heldElse,
+      heldBlock,
+      heldWait,
     };
   }
   // The scopes are the dispatcher's: run-scoped, project controller, global controller.
@@ -437,6 +447,26 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
         row: 'tasks.release: a task another run holds',
         expect: CTL_ONLY,
         call: (f, r) => ['POST', `/tasks/${f.heldElse.id}/release`, { note: `released by ${r}` }],
+      },
+      {
+        // VM-2009: parking a task takes it from its holder: only the holder (or a controller) does it.
+        row: 'tasks.block: a task another run holds',
+        expect: '409 403 403 409 409 409 ok ok ok',
+        call: (f) => ['POST', `/tasks/${f.heldBlock.id}/block`, { note: 'blocked by a sibling' }],
+      },
+      {
+        row: 'tasks.wait_owner: a task another run holds',
+        expect: '409 409 409 409 409 409 ok ok ok',
+        call: (f) => [
+          'POST',
+          `/tasks/${f.heldWait.id}/wait-owner`,
+          {
+            steps: 'Open the page on a phone and check it',
+            verified_in: 'fixtures',
+            evidence: 'unit tests of the page',
+            left_for_owner: 'a real phone',
+          },
+        ],
       },
       {
         row: 'tasks.set_status: reopen',

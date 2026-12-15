@@ -5774,3 +5774,13 @@ of reach ended in RunService and kept its `controller:<project>` token for good.
 (RunService's end record) deletes the run's tokens. The token check also refuses a controller token named
 `run <id>` whose run has ended or is idle. That covers any path that misses the revoke. A controller token with
 such a name but no such run (an owner's own token) is unaffected.
+
+### 2026-12-15 — Parking a task and a test run's done follow the claim checks (VM-2009)
+
+`block` and `wait-owner` take a task out of its holder's hands, so a run that does not hold the task gets 409
+`taken_by_run` when another active run holds it. A refused call does not make the caller a second holder. A
+blocking inbox item a run files has the same holder check. This is only the holder check, not the run's role
+table, so a test session still blocks its own review task. A test run's `done` of a review task now passes
+every check its `verify` passes: another session's claim, the as-of-start checkout (VM-1962), browser evidence
+(VM-161) and the reported verification checks (VM-1746). `done` stays in the test role because owners may have
+granted it. The first VM-1772 implementation had covered done and block, and a merge lost that.

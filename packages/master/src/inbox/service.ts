@@ -576,6 +576,9 @@ export class InboxService {
       throw new HttpError(400, 'validation_failed', 'option keys must be unique');
     }
     const blocking = input.blocking ?? input.type === 'blocked';
+    // A run blocks only tasks no other active run holds (VM-2009): the holder check alone (409 taken_by_run), not the
+    // run's role table, so a test session still blocks its own review task.
+    if (blocking) for (const t of tasks) this.opts.tasks.checkClaim(t, who, 'block');
     const urgency = input.urgency ?? 'normal';
     const auto = this.autoResolve(input, projectId, urgency);
 

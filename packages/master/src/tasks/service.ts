@@ -2164,19 +2164,24 @@ export class TaskService {
    * but once another live run holds it the filer gets the same 409 as any other run. A run that lost a race (the task already moved on in another run's hands) hears who took it
    * instead of a bare transition error. 409 `taken_by_run` with the holder.
    */
-  checkClaim(task: Task, who: TaskActor, action: TaskAction | 'handoff'): void {
+  checkClaim(task: Task, who: TaskActor, action: TaskAction | 'handoff' | 'wait_owner'): void {
     if (who.kind !== 'run' || who.mode === 'chat' || who.mode === 'controller') return;
     const run = this.repos.runs.get(who.runId);
     if (!run) return;
-    if ((action === 'verify' || action === 'reject') && run.mode === 'test') this.checkTestScope(task, run);
+    // A test run's `done` closes a review like verify does, so it passes verify's checks (VM-2009).
+    const testAction = action === 'verify' || action === 'reject' || (action === 'done' && run.mode === 'test');
+    if (testAction && run.mode === 'test') this.checkTestScope(task, run);
     if (holds(this.repos, run, task)) return;
-    const testAction = action === 'verify' || action === 'reject';
     const workAction = action === 'start' || action === 'review' || action === 'release' || action === 'handoff';
-    if (!testAction && !workAction) return;
+    // Parking a task (block, an owner check) takes it out of its holder's hands: only the holder does it (VM-2009).
+    const parkAction = action === 'block' || action === 'wait_owner';
+    if (!testAction && !workAction && !parkAction) return;
     const others = this.activeHolders(task).filter((r) => r.id !== run.id && r.mode !== 'chat');
     let holder: Run | undefined;
-    if (testAction) {
+    if (testAction || (parkAction && task.status === 'review')) {
       holder = others.find((r) => r.mode === 'test');
+    } else if (parkAction && task.status !== 'in_progress' && task.status !== 'ready') {
+      holder = undefined;
     } else if (task.status === 'in_progress') {
       holder = others.find((r) => r.mode !== 'test');
     } else if (task.status === 'ready') {
@@ -2192,7 +2197,8 @@ export class TaskService {
         throw HttpError.conflict(`${task.key} was handed back by this run; take another task with \`vibem next\``);
       return;
     }
-    const verb = action === 'handoff' ? 'write the handoff of' : action;
+    const verb =
+      action === 'handoff' ? 'write the handoff of' : action === 'wait_owner' ? 'send to an owner check' : action;
     throw new HttpError(
       409,
       'taken_by_run',
@@ -3095,6 +3101,8 @@ export class TaskService {
         action: 'wait_owner',
       });
     }
+    // Only the run that holds the task sends it to the owner (VM-2009), and then holds it below.
+    this.checkClaim(task, who, 'wait_owner');
     // Never ask the owner to answer an item that is answered already (VM-1074): the run gets the answer instead.
     if (who.kind !== 'owner') {
       refuseAnsweredAsk(`${input.steps}\n${input.verified ?? ''}`, task.project_id, inboxRefLookup(this.repos));
