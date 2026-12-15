@@ -21,7 +21,6 @@ import {
   type JsonObject,
   type Lane,
   type Config,
-  type MessageAttachment,
   type NodeAttachment,
   type Node,
   type Project,
@@ -124,6 +123,8 @@ import {
   messageWithAttachments,
   storeAttachments,
   validateAttachments,
+  type AttachmentInput,
+  type AttachmentSources,
   type AttachmentStore,
   type PreparedAttachments,
   type ValidatedAttachment,
@@ -270,6 +271,11 @@ export interface RunServiceOptions {
   lanes?: { load(project: Project, ref: string): Lane; ofTask(task: Task): Lane | undefined };
   /** Where message attachments are stored (task 537: artifacts of the run); without it they are only delivered. */
   attachmentStore?: AttachmentStore;
+  /**
+   * Where large attachments come from (task VM-2106): staged uploads of the caller (`upload_id`) and stored files of
+   * held messages copied back to disk (`artifact_id`). Without it only inline attachments are taken.
+   */
+  attachmentSources?: (actor: string) => AttachmentSources;
   /** Secret redaction of text attachments (task 537, the master's `Redactor`). */
   redact?: (text: string) => string;
   now?: () => number;
@@ -349,9 +355,14 @@ export function joinQueued(texts: readonly string[]): string {
 }
 
 /** Held messages' stored files as message attachments for a fresh session (VM-1297). */
-function heldAsMessageAttachments(held: readonly HeldInput[]): MessageAttachment[] {
+function heldAsMessageAttachments(held: readonly HeldInput[]): AttachmentInput[] {
   return held.flatMap((m) =>
-    m.attachments.map((a) => ({ name: a.path.split('/').pop() || a.path, mime: a.mime, data: a.data })),
+    m.attachments.map((a) => {
+      const name = a.path.split('/').pop() || a.path;
+      // A large file travelled by reference (VM-2106): its stored artifact is read back for the fresh session.
+      if (a.data === undefined && a.artifact_id) return { name, mime: a.mime, artifact_id: a.artifact_id };
+      return { name, mime: a.mime, data: a.data ?? '' };
+    }),
   );
 }
 
@@ -423,7 +434,7 @@ export class RunService {
    * The message an idle session was resumed with, until its next turn shows the resume worked (task VM-252): when the
    * provider no longer has the conversation, the message goes into a fresh session instead of being lost.
    */
-  private readonly resumedWith = new Map<string, { text: string; actor: string; attachments: MessageAttachment[] }>();
+  private readonly resumedWith = new Map<string, { text: string; actor: string; attachments: AttachmentInput[] }>();
   /** Sessions whose resume found no conversation (an `error` event with reason `resume_not_found`, task VM-252). */
   private readonly resumeLost = new Set<string>();
   /** The latest delivered/dropped messages per run (task VM-172; in memory, bounded). */
@@ -650,7 +661,7 @@ export class RunService {
         mode: 'controller' | 'chat';
         message?: string;
         /** Attachments of the opening message (task 537). */
-        attachments?: MessageAttachment[];
+        attachments?: AttachmentInput[];
         /** Extra data of the opening message's `run.input` event (the chat request it answers, VM-1150). */
         meta?: JsonObject;
         /** A chat's provider/model/effort the owner chose (task 80); the model policy fills the rest. */
@@ -723,7 +734,9 @@ export class RunService {
       throw HttpError.conflict(`project ${project.slug} is ${project.status}; resume it before starting runs`);
     }
     // Attachments are checked before anything is created (task 537).
-    const attached = interactive?.attachments?.length ? this.validate(project, interactive.attachments) : [];
+    const attached = interactive?.attachments?.length
+      ? await this.validate(project, interactive.attachments, actor)
+      : [];
     const hold = this.opts.budgetHold?.(project) ?? null;
     if (hold) throw HttpError.conflict(hold, { reason: 'budget_exceeded' });
     const needs = interactive ? null : (this.opts.secretsHold?.(project) ?? null);
@@ -2019,7 +2032,7 @@ export class RunService {
    * `POST /runs/:id/steer` (SPEC §17.29, task 316): a message into the running session without takeover; the node
    * writes it to the CLI's input and into the transcript as an owner event; audited as `run.steer`.
    */
-  async steer(run: Run, text: string, actor: string, attachments: MessageAttachment[] = []): Promise<Run> {
+  async steer(run: Run, text: string, actor: string, attachments: AttachmentInput[] = []): Promise<Run> {
     if (run.status !== 'running') {
       throw HttpError.conflict(`run ${run.id} is ${run.status}; only running runs can be steered`, {
         reason: 'not_running',
@@ -2028,7 +2041,11 @@ export class RunService {
     if (!this.dispatcher?.steer || !run.node_id) {
       throw new HttpError(503, 'unavailable', 'this master cannot reach the run on its node');
     }
-    const prepared = await this.prepareAttachments(run, this.validate(this.projectOf(run), attachments), actor);
+    const prepared = await this.prepareAttachments(
+      run,
+      await this.validate(this.projectOf(run), attachments, actor),
+      actor,
+    );
     await this.dispatcher.steer(
       run,
       messageWithAttachments(text, prepared.refs),
@@ -2081,7 +2098,7 @@ export class RunService {
     run: Run,
     text: string,
     actor: string,
-    attachments: MessageAttachment[] = [],
+    attachments: AttachmentInput[] = [],
     stored?: PreparedAttachments,
     /** Extra data of its `run.input` event: the chat request it answers (VM-1150). */
     meta?: JsonObject,
@@ -2113,7 +2130,8 @@ export class RunService {
     // Attachments (task 537): validated and stored once; queued messages carry what was stored (`stored`, whose text
     // already has the note about them).
     const prepared =
-      stored ?? (await this.prepareAttachments(run, this.validate(this.projectOf(run), attachments), actor));
+      stored ??
+      (await this.prepareAttachments(run, await this.validate(this.projectOf(run), attachments, actor), actor));
     if (!stored) {
       // Storing the files awaited: another message may have resumed the session meanwhile (VM-1296). Decide on the
       // run as it is now, so only one message resumes it and the other is held for its turn (VM-172).
@@ -2613,7 +2631,7 @@ export class RunService {
     project: Project,
     text: string,
     actor: string,
-    attachments: MessageAttachment[] = [],
+    attachments: AttachmentInput[] = [],
     opts: { meta?: JsonObject; hold_if_unavailable?: boolean } = {},
   ): Promise<Run> {
     const sent = await this.controllerSend(project, text, actor, attachments, opts);
@@ -2636,7 +2654,7 @@ export class RunService {
     run: Run,
     text: string,
     actor: string,
-    attachments: MessageAttachment[] = [],
+    attachments: AttachmentInput[] = [],
     opts: { item_id?: string | null; meta?: JsonObject } = {},
   ): Promise<Run> {
     const limited =
@@ -2679,7 +2697,7 @@ export class RunService {
     project: Project,
     text: string | null,
     actor: string,
-    attachments: MessageAttachment[] = [],
+    attachments: AttachmentInput[] = [],
     opts: {
       item_id?: string | null;
       meta?: JsonObject;
@@ -3070,7 +3088,7 @@ export class RunService {
     project: Project,
     text: string,
     actor: string,
-    attachments: MessageAttachment[] = [],
+    attachments: AttachmentInput[] = [],
     meta?: JsonObject,
   ): Promise<Run> {
     let current = this.controllerOf(project);
@@ -3299,13 +3317,18 @@ export class RunService {
   }
 
   /** Validates a message's attachments against the project's config `attachments` (task 537). */
-  private validate(project: Project, attachments: readonly MessageAttachment[]): ValidatedAttachment[] {
-    if (attachments.length === 0) return [];
+  private validate(
+    project: Project,
+    attachments: readonly AttachmentInput[],
+    actor: string,
+  ): Promise<ValidatedAttachment[]> {
+    if (attachments.length === 0) return Promise.resolve([]);
     return validateAttachments(
       attachments,
       this.config(project).attachments,
       this.opts.redact ?? ((t) => t),
       new Date(this.now()),
+      this.opts.attachmentSources?.(actor) ?? {},
     );
   }
 
@@ -3657,7 +3680,7 @@ export class RunService {
   private async wakeElsewhere(
     run: Run,
     blocker: string,
-    pending: { text: string; actor: string; attachments: MessageAttachment[] },
+    pending: { text: string; actor: string; attachments: AttachmentInput[] },
   ): Promise<Run> {
     const project = this.projectOf(run);
     const interactive =
@@ -3725,7 +3748,7 @@ export class RunService {
    * `run.input` events since it last went to sleep (`run.idle`). Only asked when the resume found no conversation, so
    * no turn of that process answered them. Null when there are none.
    */
-  private unansweredInput(run: Run): { text: string; actor: string; attachments: MessageAttachment[] } | null {
+  private unansweredInput(run: Run): { text: string; actor: string; attachments: AttachmentInput[] } | null {
     const events = this.opts.repos.events;
     if (!events) return null;
     const slept = events.list({ run_id: run.id, types: ['run.idle'], limit: 1 })[0]?.ts;
@@ -3741,7 +3764,7 @@ export class RunService {
 
   private continueLost(
     run: Run,
-    pending: { text: string; actor: string; attachments: MessageAttachment[] },
+    pending: { text: string; actor: string; attachments: AttachmentInput[] },
     actor: string,
     cause: { why: string; chat: string } = {
       why: 'the provider lost the session',

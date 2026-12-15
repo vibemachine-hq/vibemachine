@@ -39,3 +39,13 @@ export async function raw(
   }
   return res;
 }
+
+/** Streams attachment files to `POST /uploads` (task VM-2106) for `readAttachments`. */
+export function attachmentUploader(ctx: Context) {
+  return async (data: AsyncIterable<Uint8Array>, name: string, mime: string, _size: number): Promise<string> => {
+    const project = ctx.str('project');
+    const query = new URLSearchParams({ name, ...(project ? { project } : {}) });
+    const res = await raw(ctx, 'POST', `/uploads?${query.toString()}`, { body: data, type: mime });
+    return ((await res.json()) as { id: string }).id;
+  };
+}

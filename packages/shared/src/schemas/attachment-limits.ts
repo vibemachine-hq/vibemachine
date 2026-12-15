@@ -9,10 +9,25 @@ export type AttachmentImageType = (typeof ATTACHMENT_IMAGE_TYPES)[number];
 
 /** Most attachments one message may carry, whatever the config says. */
 export const ATTACHMENT_MAX_FILES = 20;
+/**
+ * Ceiling of attachments sent inline as base64 in a message's JSON body (MiB, decoded; images always travel inline
+ * and stay below it, config `attachments.image_max_mb`). Bigger files are uploaded first (`POST /uploads`, task
+ * VM-2106) and named by their upload id.
+ */
+export const ATTACHMENT_INLINE_MAX_MB = 24;
+/** Hard ceiling of one uploaded file (MiB): the artifact store's largest object; config `attachments.file_max_mb`. */
+export const ATTACHMENT_FILE_MAX_MB = 100;
 /** Hard ceiling of all attachments of one message (MiB, decoded); config `attachments.total_max_mb` stays below it. */
-export const ATTACHMENT_TOTAL_MAX_MB = 24;
-/** Body limit of the message routes that take attachments: the total as base64 plus the JSON around it. */
-export const ATTACHMENT_BODY_LIMIT = Math.ceil(((ATTACHMENT_TOTAL_MAX_MB * 4) / 3 + 2) * 1024 * 1024);
+export const ATTACHMENT_TOTAL_MAX_MB = 1024;
+/** Body limit of the message routes that take attachments: the inline ceiling as base64 plus the JSON around it. */
+export const ATTACHMENT_BODY_LIMIT = Math.ceil(((ATTACHMENT_INLINE_MAX_MB * 4) / 3 + 2) * 1024 * 1024);
+/**
+ * Files up to this size travel to the node inside the message (base64); bigger ones the node streams from the
+ * master's artifact store into the workspace (protocol 49, task VM-2106), so neither side holds them whole.
+ */
+export const ATTACHMENT_NODE_INLINE_BYTES = 1024 * 1024;
+/** How long an upload waits to be attached to a message before it is removed (ms). */
+export const ATTACHMENT_UPLOAD_TTL_MS = 6 * 60 * 60 * 1000;
 /** Workspace directory attachments are saved in (`attachments/<YYYY-MM-DD>/<name>`); git-excluded in sessions. */
 export const ATTACHMENTS_DIR = 'attachments';
 

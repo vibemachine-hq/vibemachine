@@ -31,6 +31,7 @@ import {
   type ToolCall,
 } from '@vibem/shared/light';
 import { readAttachments } from '../attachments.js';
+import { attachmentUploader } from '../raw.js';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { projectOpt, textArg } from './inbox.js';
@@ -70,7 +71,7 @@ export async function messageOf(
   const text = ((await textArg(ctx, value)) ?? '').trim();
   const files = ctx.strs('attach');
   if (!text && files.length === 0) throw new UsageError('empty message', ctx.command);
-  const attachments = files.length ? await readAttachments(ctx.io, files) : [];
+  const attachments = files.length ? await readAttachments(ctx.io, files, attachmentUploader(ctx)) : [];
   return { text, ...(attachments.length ? { attachments } : {}) };
 }
 const MODES = ['dev', 'test', 'merge'];

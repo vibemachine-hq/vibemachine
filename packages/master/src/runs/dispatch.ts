@@ -2011,8 +2011,8 @@ export interface TaskFile {
   mime: string;
   kind: 'image' | 'file';
   size: number;
-  /** The bytes as base64. */
-  data: string;
+  /** The bytes as base64; absent for a large file the node streams from the store (task VM-2106, protocol 49). */
+  data?: string;
   artifact_id: string;
 }
 
@@ -2028,7 +2028,7 @@ export function taskFileAttachments(key: string, files: readonly TaskFile[]): No
     path: `${taskAttachmentDir(key)}/${f.name}`,
     mime: f.mime,
     kind: f.kind,
-    data: f.data,
+    ...(f.data !== undefined ? { data: f.data } : { size: f.size }),
     artifact_id: f.artifact_id,
   }));
 }

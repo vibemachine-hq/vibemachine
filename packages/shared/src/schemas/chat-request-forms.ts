@@ -361,8 +361,8 @@ export function checkFormInput(
         continue;
       }
       const attachment = formAttachmentName(f.id, upload.name);
-      const size =
-        Math.floor((upload.data.length * 3) / 4) - (upload.data.endsWith('==') ? 2 : upload.data.endsWith('=') ? 1 : 0);
+      const data = upload.data ?? '';
+      const size = Math.floor((data.length * 3) / 4) - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0);
       files.push({ field: f.id, attachment: { ...upload, name: attachment } });
       values[f.id] = { name: upload.name, mime: upload.mime || 'application/octet-stream', size, attachment };
       continue;

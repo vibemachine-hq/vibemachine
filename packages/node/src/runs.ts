@@ -187,6 +187,8 @@ export function masterRelativeUrl<T extends string | null | undefined>(
 export interface RunChannel {
   /** `adopt` (VM-1661): the env of a re-adopted run, without a new run token (the agent refuses it on old masters). */
   requestSecrets(runId: string, opts?: { adopt?: boolean }): Promise<Record<string, string>>;
+  /** A large attachment's content from the master (protocol 49, task VM-2106); absent on older agents. */
+  fetchAttachment?(runId: string, artifactId: string): AsyncIterable<Uint8Array>;
   runEvent(runId: string, line: string, events: readonly AgentEvent[]): Promise<void>;
   closeRun(runId: string): Promise<void>;
   /** Lifecycle reports; `run.step` (task VM-54) goes only to masters on protocol ≥ 24 (the agent checks). */
@@ -2566,7 +2568,7 @@ export class RunExecutor {
     }
     // An idle interactive session ends for good (its next message resumes it); a work run between turns does not.
     if (entry.interactive && !entry.input.open) throw new Error(FINISHED);
-    const { message, images } = await this.withAttachments(entry, text, attachments);
+    const { message, images } = await this.withAttachments(runId, entry, text, attachments);
     if (entry.postRun) throw postRunError();
     if (entry.stopReason) throw new Error('the run is stopping');
     if (entry.interactive && !entry.input.open) throw new Error(FINISHED);
@@ -2595,7 +2597,10 @@ export class RunExecutor {
               artifact_id: a.artifact_id ?? null,
               name: a.path.split('/').pop()!,
               mime: a.mime,
-              size: Math.floor((a.data.length * 3) / 4) - (a.data.endsWith('==') ? 2 : a.data.endsWith('=') ? 1 : 0),
+              size:
+                a.data === undefined
+                  ? (a.size ?? 0)
+                  : Math.floor((a.data.length * 3) / 4) - (a.data.endsWith('==') ? 2 : a.data.endsWith('=') ? 1 : 0),
               kind: a.kind,
               path: a.path,
             })),
@@ -2605,15 +2610,23 @@ export class RunExecutor {
     return { delivered: !queued, queued };
   }
 
+  /** Large attachments of `runId` streamed from the master (task VM-2106), when the channel can. */
+  private attachmentFetch(runId: string): ((artifactId: string) => AsyncIterable<Uint8Array>) | undefined {
+    const channel = this.channel;
+    if (!channel?.fetchAttachment) return undefined;
+    return (artifactId) => channel.fetchAttachment!(runId, artifactId);
+  }
+
   /** Saves a message's attachments into the session workspace (task 537); the images for the adapter. */
   private async withAttachments(
+    runId: string,
     entry: ActiveRun,
     text: string,
     attachments: readonly NodeAttachment[],
   ): Promise<{ message: string; images: AgentImage[] }> {
     if (attachments.length === 0) return { message: text, images: [] };
     if (!entry.wsDir) throw new Error('the session has no workspace for attachments');
-    const saved = await saveAttachments(entry.wsDir, attachments);
+    const saved = await saveAttachments(entry.wsDir, attachments, this.attachmentFetch(runId));
     return { message: text + failedNote(saved.failed), images: saved.images };
   }
 
@@ -2689,7 +2702,7 @@ export class RunExecutor {
     }
     if (!entry.input.open || entry.interactive.wentIdle) throw new Error('the session went idle; resume it');
     // Saved first (task 537): the checks below and the write happen without a pause in between.
-    const withFiles = await this.withAttachments(entry, text, attachments);
+    const withFiles = await this.withAttachments(runId, entry, text, attachments);
     if (!entry.input.open || entry.interactive.wentIdle) throw new Error('the session went idle; resume it');
     if (entry.interactive.idle) clearTimeout(entry.interactive.idle);
     entry.interactive.idle = undefined;
@@ -3548,7 +3561,7 @@ export class RunExecutor {
         // Attachments of the opening/resuming message (task 537): saved into the workspace, images as image input.
         let images: AgentImage[] = [];
         if (run.attachments?.length) {
-          const saved = await saveAttachments(ws.dir, run.attachments);
+          const saved = await saveAttachments(ws.dir, run.attachments, this.attachmentFetch(run.id));
           images = saved.images;
           prompt += failedNote(saved.failed);
         }
