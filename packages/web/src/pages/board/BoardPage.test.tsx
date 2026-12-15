@@ -7,7 +7,7 @@ import { StaticRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { PROJECTS_KEY } from '../../ui/projects.js';
 import { milestonesKey } from '../ProjectsPage.js';
-import { BoardPage, FilterChips, FiltersPanel, modeNowhereIndex } from './BoardPage.js';
+import { BoardPage, FilterChips, FiltersPanel, modeNowhereIndex, movedText } from './BoardPage.js';
 import { SCHEDULER_KEY } from '../../ui/scheduler.js';
 import { activeFilters, boardKey, NO_FILTER, parseFilter, taskKey } from './model.js';
 import {
@@ -166,6 +166,12 @@ describe('task board (task 63)', () => {
     expect(html).toContain('aria-label="Run profile: account any Codex, effort low, may fall back to another account"');
     expect(html).toContain('Codex · low');
     expect(html.match(/data-testid="run-profile-badge"/g)).toHaveLength(1);
+  });
+
+  it('VM-2057: a polite live region is on the board from the start; a finished move reads "SHO-2 moved to In progress"', () => {
+    const html = render('/projects/shop/board');
+    expect(html).toMatch(/<p role="status" aria-live="polite" class="sr-only" data-testid="board-moved"><\/p>/);
+    expect(movedText('SHO-2', 'In progress')).toBe('SHO-2 moved to In progress');
   });
 
   it('VM-1441: the Filters panel holds every filter; active filters are removable chips with Clear filters', () => {

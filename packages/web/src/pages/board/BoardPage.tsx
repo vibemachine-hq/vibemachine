@@ -217,6 +217,11 @@ function useOwnerWaits(projectId: string, tasks: readonly Task[]): ReadonlyMap<s
 }
 
 /** Move a task with an optimistic update of the board cache (rolled back on error). */
+/** What a screen reader hears after a card moved (VM-2057). */
+export function movedText(key: string, column: string): string {
+  return `${key} moved to ${column}`;
+}
+
 export function useMoveTask(projectId: string) {
   const client = useQueryClient();
   return useMutation({
@@ -274,7 +279,17 @@ export function BoardPage({
   const filter = parseFilter(params);
   const openKey = params.get('task');
   const [form, setForm] = useState<{ task: Task | null } | null>(null);
-  const [pending, setPending] = useState<{ task: Task; to: TaskStatus; action: TaskAction } | null>(null);
+  const [pending, setPending] = useState<{ task: Task; to: TaskStatus; label: string; action: TaskAction } | null>(
+    null,
+  );
+  // A finished move, for screen readers (VM-2057): 'SHO-2 moved to In progress' in a polite live region; refusals and
+  // failures already show (and are announced) as alerts.
+  const [moved, setMoved] = useState('');
+  useEffect(() => {
+    if (!moved) return;
+    const t = setTimeout(() => setMoved(''), 6000);
+    return () => clearTimeout(t);
+  }, [moved]);
   // Start run from a card's ⋮ menu (task VM-499): the confirm dialog, then a note with the new run's link.
   const [startFor, setStartFor] = useState<Task | null>(null);
   const [started, setStarted] = useState<Run | null>(null);
@@ -335,8 +350,15 @@ export function BoardPage({
       return;
     }
     setRefusal(null);
-    if (m.note) setPending({ task, to: zone.target, action: m.action });
-    else move.mutate({ task, to: zone.target });
+    if (m.note) setPending({ task, to: zone.target, label: zone.label, action: m.action });
+    else moveTo(task, zone.target, zone.label);
+  };
+  const moveTo = (task: Task, to: TaskStatus, label: string, note?: string) => {
+    setMoved('');
+    move.mutate(
+      { task, to, ...(note !== undefined ? { note } : {}) },
+      { onSuccess: () => setMoved(movedText(task.key, label)) },
+    );
   };
 
   const clearFilters = () => setParams((prev) => clearedFilters(prev), { replace: true });
@@ -423,6 +445,9 @@ export function BoardPage({
                         {errorMessage(move.error)}
                       </p>
                     ) : null}
+                    <p role="status" aria-live="polite" className="sr-only" data-testid="board-moved">
+                      {moved}
+                    </p>
                     {started ? <StartedNote project={project} run={started} /> : null}
                     {tasks.error ? (
                       <Note tone="red">{errorMessage(tasks.error)}</Note>
@@ -529,7 +554,7 @@ export function BoardPage({
                         action={pending.action}
                         onCancel={() => setPending(null)}
                         onConfirm={(note) => {
-                          move.mutate({ task: pending.task, to: pending.to, note });
+                          moveTo(pending.task, pending.to, pending.label, note);
                           setPending(null);
                         }}
                       />
