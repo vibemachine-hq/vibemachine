@@ -4873,8 +4873,8 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    PATCH/PUT/state actions accept `If-Match` (CLI `--if-version`, MCP field `expected_version`) and return
    `409 version_conflict` with the current entity when stale. Without `If-Match` the write applies (last-writer-wins)
    but agents/controllers are instructed to send it for read-modify-write.
-2. **Idempotency.** All POST creates and actions accept `Idempotency-Key` (CLI/MCP send one automatically per
-   invocation); the master stores key → response for 24 h per token; a replay returns the stored response, a key
+2. **Idempotency.** All writes (POST creates and actions; PATCH, PUT and DELETE since VM-2004) accept `Idempotency-Key`
+   (CLI/MCP send one automatically per invocation, so a retry after a lost answer never applies a write twice); the master stores key → response for 24 h per token; a replay returns the stored response, a key
    reused with a different body → `422 idempotency_mismatch`. A response carrying a secret (a token, a join or
    bootstrap line) is never stored: only the used key, and its replay → `409 idempotent_secret` (task VM-325).
 3. **Durable outbox.** Every state change writes its event row in the **same SQLite transaction** (`events` table =

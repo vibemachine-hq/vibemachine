@@ -85,9 +85,20 @@ export type CloneEvent =
       snapshot?: string;
     };
 
+/**
+ * Where a line's clone marker starts, or -1 (VM-2003): only at the start of the line or right after a carriage return
+ * (git's `\r` progress shares the step's stderr line). A marker quoted inside other output — a tool result showing a
+ * file, the agent's text in a JSON stream line — is not one.
+ */
+export function cloneMarkerAt(line: string): number {
+  const text = line.replace(/\r+$/, '');
+  const at = text.lastIndexOf('\r') + 1;
+  return text.startsWith(CLONE_MARKER, at) ? at : -1;
+}
+
 /** A clone step marker line, or undefined for any other line (the command's own output). */
 export function parseCloneLine(line: string): CloneEvent | undefined {
-  const at = line.indexOf(CLONE_MARKER);
+  const at = cloneMarkerAt(line);
   if (at < 0) return undefined;
   const rest = line.slice(at + CLONE_MARKER.length).trim();
   const space = rest.indexOf(' ');
@@ -263,8 +274,8 @@ const STALL_HINT =
 
 /** A `failed` marker line with the snapshot added to its JSON (the line unchanged when it does not parse). */
 function withSnapshot(text: string, snapshot: string): string {
-  const at = text.indexOf(`${CLONE_MARKER}failed `);
-  if (at < 0) return text;
+  const at = cloneMarkerAt(text);
+  if (at < 0 || !text.startsWith(`${CLONE_MARKER}failed `, at)) return text;
   const rest = text.slice(at + CLONE_MARKER.length + 'failed '.length);
   const sp = rest.indexOf(' ');
   try {
