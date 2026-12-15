@@ -2628,7 +2628,9 @@ dev|test|merge] [--global]`.
   short prompt ("the usage limit reset / this session moved to account …; continue where you stopped, do not start
   over"), event `run.limit_resumed {account_id, moved, from_account_id?}`; the transcript continues. A failed resume
   is retried after 5 min; a run no account could resume within 36 h ends `limited` as before (its tasks back to the
-  queue, what it pushed merged, the node drops the worktree); one whose node stays unreachable past the lost grace
+  queue, what it pushed merged, the node drops the worktree), also one whose resumes keep failing (the first failed
+  retry past 36 h ends it). The 36 h count from the keep stored on the run (`stamps.limit_kept_at`, VM-2030), so a
+  master restart does not start them again; one whose node stays unreachable past the lost grace
   ends `lost` with the node's other runs. Stopping it ends it like any idle run; a run soft-stopped before it was kept
   (budget, guard, controller, pipeline: `stamps.soft_stop`) is never resumed and ends `stopped` when its 2-minute
   window is over (VM-1803). Quick ends (under
@@ -3161,7 +3163,9 @@ event's `data.placement`.
   State column use the later of both, and a successful `result` does not clear the limit while such a window is
   full (VM-738); a provider report (limits refresh or a run's rate windows) that carries every 5 h / weekly window
   the account has, each below 100 % and not `rejected`, turns a `limited` account `ok` before `limited_until`
-  (`account.state` `limited → ok (the provider reports free limit windows)`, VM-1459) —, spend/credits → `exhausted`, a login failure
+  (`account.state` `limited → ok (the provider reports free limit windows)`, VM-1459); a report re-sent from an older
+  snapshot (a Codex rollout line's time, `rate_windows.observedAt`) from before the limit (after a master restart:
+  before the start) neither clears it nor overwrites the windows unless it shows a used-up window (VM-2031) —, spend/credits → `exhausted`, a login failure
   (adapter error `reason: auth`, e.g. "refresh token was already used") → `invalid` + an urgent inbox item; the owner
   sets the account back to `ok` (`vibem account set <a> --state ok`) after a re-login.
 - Limit-aware placement (VM-1655, proposal VM-1597 §3.1 phase 1): a blocking window (5 h / weekly) reported at

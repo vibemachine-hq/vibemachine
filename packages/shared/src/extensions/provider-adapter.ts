@@ -102,11 +102,14 @@ export type AgentEvent =
   | { kind: 'limit'; resetAt?: string; message: string; reason?: 'usage' | 'credits' }
   /**
    * Account-wide limit windows the provider reported (task 528; Claude `rate_limit_event.unifiedWindows`): `utilization`
-   * 0–1, `resetsAt` ISO. Sent on every report, not only when a limit is hit.
+   * 0–1, `resetsAt` ISO. Sent on every report, not only when a limit is hit. `observedAt` (VM-2031): when the provider
+   * reported them, for a report re-sent from a snapshot (Codex rollout lines); absent = now. A report older than an
+   * account's limit cannot clear it.
    */
   | {
       kind: 'rate_windows';
       windows: { name: string; utilization: number; resetsAt?: string; status?: string; windowMinutes?: number }[];
+      observedAt?: string;
     }
   | { kind: 'result'; ok: boolean; summary?: string }
   /** The CLI started summarising the session's context (task VM-77; Claude `system` status `compacting`). */

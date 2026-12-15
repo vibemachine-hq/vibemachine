@@ -58,10 +58,14 @@ export interface LimitedSessionsOptions {
  * the provider session; once the run's account is usable again (its reset passed) the same session resumes there, or
  * — while it is still limited — on the next usable account of the same provider (its CLI state copied over by the node,
  * SPEC §17.30). The transcript continues; no new run re-reads the task. A session nobody can resume within
- * {@link LIMIT_KEEP_MAX_MS} ends `limited` as before.
+ * {@link LIMIT_KEEP_MAX_MS} of its keep (stored on the run, so a master restart does not restart the clock) ends
+ * `limited` as before, also one whose resumes keep failing (VM-2030).
  */
 export class LimitedSessions {
-  /** Since when this master saw each kept run (a master restart starts the clock again: generous, never early). */
+  /**
+   * Since when this master saw each kept run: the keep's age falls back to it for a run kept before the keep was
+   * stored (`stamps.limit_kept_at`, VM-2030); the earlier of the two counts.
+   */
   private readonly since = new Map<string, number>();
   /** The last failed resume per run (retried after {@link LIMIT_RESUME_RETRY_MS}). */
   private readonly failed = new Map<string, number>();
@@ -83,6 +87,7 @@ export class LimitedSessions {
     const resumed: string[] = [];
     for (const run of kept) {
       if (!this.since.has(run.id)) this.since.set(run.id, now);
+      const over = now - this.keptAt(run) >= (this.opts.maxKeepMs ?? LIMIT_KEEP_MAX_MS);
       const last = this.failed.get(run.id);
       if (last !== undefined && now - last < LIMIT_RESUME_RETRY_MS) continue;
       const current = run.account_id ? this.opts.account(run.account_id) : undefined;
@@ -96,9 +101,7 @@ export class LimitedSessions {
         }
       }
       if (!target) {
-        if (now - this.since.get(run.id)! >= (this.opts.maxKeepMs ?? LIMIT_KEEP_MAX_MS)) {
-          await this.expire(run, current);
-        }
+        if (over) await this.expire(run, current);
         continue;
       }
       try {
@@ -113,16 +116,26 @@ export class LimitedSessions {
           run_id: run.id,
           error: err instanceof Error ? err.message : String(err),
         });
+        // Past its 36 h: it ends instead of being retried every 5 min for ever (VM-2030).
+        if (over) await this.expire(run, current, true);
       }
     }
     return resumed;
   }
 
-  private async expire(run: Run, account: Account | undefined): Promise<void> {
+  /** When the run's session was kept: its stored stamp, never later than this master saw it. */
+  private keptAt(run: Run): number {
+    const stored = Date.parse(run.stamps?.limit_kept_at ?? '');
+    const seen = this.since.get(run.id)!;
+    return Number.isFinite(stored) ? Math.min(stored, seen) : seen;
+  }
+
+  private async expire(run: Run, account: Account | undefined, failing = false): Promise<void> {
     const hours = Math.round((this.opts.maxKeepMs ?? LIMIT_KEEP_MAX_MS) / 3600_000);
-    const reason =
-      `usage limit: no ${run.provider} account could resume the kept session within ${hours} h` +
-      (account?.limited_until ? ` (${account.name} limited until ${account.limited_until})` : '');
+    const reason = failing
+      ? `usage limit: the kept session could not be resumed within ${hours} h (its resumes failed)`
+      : `usage limit: no ${run.provider} account could resume the kept session within ${hours} h` +
+        (account?.limited_until ? ` (${account.name} limited until ${account.limited_until})` : '');
     try {
       await this.opts.expire(run, reason);
     } catch (err) {

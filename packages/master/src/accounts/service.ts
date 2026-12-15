@@ -190,8 +190,12 @@ export const reloginKey = (accountId: string, nodeId?: string) => `account:${acc
 export class AccountService {
   private readonly now: () => number;
 
+  /** When this service started: a limit learnt before it is older than that (VM-2031, `limitedSince` is in memory). */
+  private readonly startedAt: number;
+
   constructor(private readonly opts: AccountServiceOptions) {
     this.now = opts.now ?? Date.now;
+    this.startedAt = this.now();
   }
 
   /** Re-login items are health items (task VM-166): `account:<id>` and, for a node login, `account:<id>@<node>`. */
@@ -1073,7 +1077,7 @@ export class AccountService {
       return;
     }
     if (ev.kind === 'rate_windows') {
-      this.recordProviderLimits(run.account_id, ev.windows, run);
+      this.recordProviderLimits(run.account_id, ev.windows, run, ev.observedAt);
       return;
     }
     if (ev.kind === 'error' && ev.reason === 'auth' && run.node_id) {
@@ -1116,19 +1120,31 @@ export class AccountService {
       windowMinutes?: number;
     }[],
     run?: Pick<Run, 'id' | 'project_id'>,
+    observedAt?: string,
   ): void {
     const account = this.opts.repos.accounts.get(accountId);
     if (!account || windows.length === 0) return;
-    const byName = new Map((account.provider_limits?.windows ?? []).map((w) => [w.name, w]));
-    for (const w of windows) {
-      byName.set(w.name, {
-        name: w.name,
-        utilization: Math.max(0, w.utilization),
-        resets_at: w.resetsAt ?? null,
-        status: w.status ?? null,
-        window_minutes: w.windowMinutes ?? null,
-      });
+    const reported = windows.map((w) => ({
+      name: w.name,
+      utilization: Math.max(0, w.utilization),
+      resets_at: w.resetsAt ?? null,
+      status: w.status ?? null,
+      window_minutes: w.windowMinutes ?? null,
+    }));
+    // A report from before the account's limit (VM-2031: a sibling run's Codex rollout re-sends its pre-limit snapshot)
+    // is no news: it neither overwrites the windows the limit came with nor clears the limit (VM-1796, VM-1459). One that
+    // shows a used-up window still counts: it supports the limit and says when it ends.
+    const at = observedAt ? Date.parse(observedAt) : NaN;
+    if (
+      account.state === 'limited' &&
+      Number.isFinite(at) &&
+      at < (this.limitedSince.get(account.id)?.at ?? this.startedAt) &&
+      !providerLimitUntil({ windows: reported, updated_at: observedAt! }, this.now())
+    ) {
+      return;
     }
+    const byName = new Map((account.provider_limits?.windows ?? []).map((w) => [w.name, w]));
+    for (const w of reported) byName.set(w.name, w);
     const providerLimits = { windows: [...byName.values()], updated_at: new Date(this.now()).toISOString() };
     const updated = this.opts.repos.accounts.update(accountId, {
       provider_limits: providerLimits,
