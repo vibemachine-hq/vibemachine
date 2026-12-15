@@ -1,7 +1,8 @@
-// VM-2008 (found by VM-1993, finding R1): a project controller session stopped while its node is unreachable ends
-// `stopped` (RunService.stop, "node unreachable"); its session token `controller:<project>` (named `run <id>`) must die
-// with it (tokens.ts revokeRunTokens: "called when the run ends or goes idle"; API.md POST /projects/:id/controller:
-// "revoked when the session idles or ends"). RunService revokes on every end, and the token check refuses it anyway.
+// VM-2008 (found by VM-1993, finding R1): a project controller session stopped while its node is unreachable; its
+// session token `controller:<project>` (named `run <id>`) must die when the run ends (tokens.ts revokeRunTokens:
+// "called when the run ends or goes idle"; API.md POST /projects/:id/controller: "revoked when the session idles or
+// ends"). Since VM-2014 such a stop waits for the node (`stamps.stop_pending`) and the session lives on until the node
+// takes the stop or is given up (`lost`, VM-2102): the token dies with that end, not with the stop request.
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -37,7 +38,7 @@ const call = (secret: string, method: string, url: string, payload?: object) =>
   });
 
 describe('controller session token after its run ended (VM-2008)', () => {
-  it('is revoked when the owner stops the session while its node is unreachable', async () => {
+  it('is revoked when a session stopped while its node is unreachable ends', async () => {
     const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
     // A node the master has no connection to right now (a momentary disconnect, within the lost grace).
     const node = db.repos.nodes.create({ name: 'pi', arch: 'arm64' });
@@ -56,7 +57,17 @@ describe('controller session token after its run ended (VM-2008)', () => {
 
     const stopped = await call(owner, 'POST', `/runs/${run.id}/stop`, {});
     expect(stopped.statusCode).toBe(200);
-    expect(db.repos.runs.get(run.id)?.status).toBe('stopped');
+    // VM-2014: the stop waits for the node; the session (and so its token) is still alive meanwhile.
+    expect(db.repos.runs.get(run.id)).toMatchObject({ status: 'running', stamps: { stop_pending: {} } });
+    expect((await call(session, 'GET', `/projects/${project.slug}/tasks`)).statusCode).toBe(200);
+
+    // The node does not come back: past the lost grace the sweep gives the session up (`lost`).
+    db.repos.nodes.update(node.id, {
+      status: 'unreachable',
+      last_heartbeat: { at: new Date(Date.now() - 24 * 3_600_000).toISOString() },
+    } as never);
+    app.nodes!.sweep();
+    expect(db.repos.runs.get(run.id)?.status).toBe('lost');
 
     // The run has ended: its session token must be dead (401), not a standing controller credential.
     const after = await call(session, 'POST', `/projects/${project.slug}/tasks`, { title: 'written after the end' });
