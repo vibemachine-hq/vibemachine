@@ -2350,6 +2350,52 @@ describe('Scheduler with run profiles (VM-1912): runs never mix profiles, a dedi
   });
 });
 
+describe('direct mode: the "verify instead" fallback runs alone (VM-2038)', () => {
+  // Only a profiled dev task is ready and a task waits in review: dev is chosen, no plain stream can start, so
+  // directStarts plans a test session — it must neither get a profile dev run beside it nor start while merges of
+  // ended runs are in flight (VM-1141).
+  const tasks = () => new TaskService({ db: mdb });
+  let merging = false;
+  const direct = () =>
+    scheduler({
+      merging: () => merging,
+      lanes: { open: () => [], hasDevWork: (id, lane) => tasks().next(id, 'dev', { lane }).task !== null },
+      profileTask: (pr, lane, except) => {
+        const t = tasks().next(pr.id, 'dev', { lane, profile: { except } }).task;
+        const key = t ? runProfileKey(t.run_profile) : null;
+        return t && key ? { task: t.key, profile: key } : null;
+      },
+    });
+
+  beforeEach(async () => {
+    merging = false;
+    node('pi', 8);
+    setGlobal({ cluster: { max_parallel_runs: 8 } });
+    const p = project('direct-prof', { work: false });
+    mdb.repos.projects.update(p.id, { config_overrides: { workflow: { mode: 'direct', max_dev_runs: 3 } } } as never);
+    // The dev phase's run handed a task in and ended; the next ready task wants effort max (a run profile).
+    const dev = await runs.start(mdb.repos.projects.get(p.id)!, { mode: 'dev' }, 'owner');
+    mdb.repos.runs.update(dev.id, { status: 'running', started_at: new Date(now - 30 * 60_000).toISOString() });
+    runs.end(mdb.repos.runs.get(dev.id)!, 'succeeded', 'done', 'test');
+    mdb.repos.tasks.create({ project_id: p.id, title: 'handed in', status: 'review' } as never);
+    mdb.repos.tasks.create({
+      project_id: p.id,
+      title: 'hard one',
+      status: 'ready',
+      run_profile: { effort: 'max', allow_fallback: false },
+    } as never);
+  });
+
+  it('starts the test session alone, no profile dev run beside it', async () => {
+    expect((await direct().tick()).started.map((x) => x.mode)).toEqual(['test']);
+  });
+
+  it('starts no test session while merges of ended runs are in flight', async () => {
+    merging = true;
+    expect((await direct().tick()).started.map((x) => x.mode)).not.toContain('test');
+  });
+});
+
 describe('limit pacing: one dev run at a time near a window limit, L tasks held (VM-1809)', () => {
   let p: Project;
   const account = () => mdb.repos.accounts.list().find((a) => a.name === 'c')!;
