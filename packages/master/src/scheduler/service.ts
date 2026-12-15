@@ -42,7 +42,7 @@ import {
 } from '@vibem/shared';
 import type { DesignVariant } from '../tasks/design-variants.js';
 import type { Repositories } from '../db/index.js';
-import type { ModeChoice } from '../runs/mode.js';
+import { isKeptWorkRun, type ModeChoice } from '../runs/mode.js';
 import type { RunService } from '../runs/service.js';
 import { NO_PLACEMENT, placementWaitKey, type WaitStream } from './placement-wait.js';
 
@@ -334,10 +334,15 @@ export class Scheduler {
       return { ...result, skipped: 'full', yielded: this.yielding(active, now) };
     }
     const activeOf = new Map<string, Run[]>();
-    for (const r of active) activeOf.set(r.project_id, [...(activeOf.get(r.project_id) ?? []), r]);
+    const idle = repos.runs.list({ status: 'idle' });
+    // A run kept on a usage limit (VM-1677) is the project's active run for its own rules (one stream, direct phases,
+    // max_dev_runs, lanes; VM-2035) but holds no cluster slot while it waits: LimitedSessions resumes it into room.
+    for (const r of [...active, ...idle.filter(isKeptWorkRun)]) {
+      activeOf.set(r.project_id, [...(activeOf.get(r.project_id) ?? []), r]);
+    }
     // A run the owner took over (task 81) pauses its project's loop until release, idle or not (no slot counted).
     const takenOver = new Set<string>();
-    for (const r of repos.runs.list({ status: 'idle' })) if (r.takeover) takenOver.add(r.project_id);
+    for (const r of idle) if (r.takeover) takenOver.add(r.project_id);
 
     const candidates: Candidate[] = [];
     for (const project of repos.projects.list()) {

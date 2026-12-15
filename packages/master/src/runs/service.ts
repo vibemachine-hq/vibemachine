@@ -3413,8 +3413,11 @@ export class RunService {
     if (now.status !== 'idle') throw HttpError.conflict(`run ${run.id} is ${now.status}; only kept sessions resume`);
     if (!now.session_ref) throw HttpError.conflict(`run ${run.id} has no provider session to resume`);
     // A held project spends nothing (VM-2029): the kept session waits like a start would be refused (409).
-    const hold = this.resumeHold(now);
+    const hold = this.budgetHoldOf(now);
     if (hold) throw HttpError.conflict(hold, { reason: 'budget_exceeded' });
+    // It resumes into a free slot only (VM-2035): its own was taken while it waited.
+    const room = this.resumeRoom(now);
+    if (room) throw HttpError.conflict(room, { reason: 'no_slot' });
     const from = now.account_id ? this.opts.repos.accounts?.get(now.account_id) : undefined;
     const moving = !!moveTo && moveTo.id !== now.account_id;
     const starting = this.opts.repos.runs.update(now.id, {
@@ -3453,10 +3456,36 @@ export class RunService {
     return (this.opts.repos.runs.get(now.id) as Run | undefined) ?? starting;
   }
 
-  /** Why a kept session may not resume now (VM-2029): its project's daily budget hold (task 55), or null. */
-  resumeHold(run: Pick<Run, 'project_id'>): string | null {
+  /**
+   * Why a kept session may not resume now, or null: its project's daily budget hold (task 55, VM-2029), or no free
+   * slot — `cluster.max_parallel_runs` or its node's `capacity.max_runs` reached by active work runs (VM-2035; a kept
+   * run holds no slot while it waits, so the scheduler may have filled its own).
+   */
+  resumeHold(run: Pick<Run, 'project_id' | 'node_id'>): string | null {
+    return this.budgetHoldOf(run) ?? this.resumeRoom(run);
+  }
+
+  private budgetHoldOf(run: Pick<Run, 'project_id'>): string | null {
     const project = this.opts.repos.projects.get(run.project_id) as Project | undefined;
     return project ? (this.opts.budgetHold?.(project) ?? null) : null;
+  }
+
+  private resumeRoom(run: Pick<Run, 'project_id' | 'node_id'>): string | null {
+    const { repos } = this.opts;
+    const active = (['queued', 'starting', 'running'] as const)
+      .flatMap((status) => repos.runs.list({ status }) as Run[])
+      .filter((r) => WORK_RUN_MODES.has(r.mode));
+    const max = resolveConfig({ global: (repos.config.get()?.data ?? {}) as ConfigOverrides }).config.cluster
+      .max_parallel_runs;
+    if (active.length >= max) return `the cluster runs ${active.length} work runs (cluster.max_parallel_runs ${max})`;
+    const node = run.node_id ? repos.nodes.get(run.node_id) : undefined;
+    if (node) {
+      const busy = active.filter((r) => r.node_id === node.id).length;
+      if (busy >= node.capacity.max_runs) {
+        return `node ${node.name} is at its run limit (capacity.max_runs ${node.capacity.max_runs})`;
+      }
+    }
+    return null;
   }
 
   /**
