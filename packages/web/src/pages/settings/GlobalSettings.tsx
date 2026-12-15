@@ -15,7 +15,7 @@ import { SCHEDULE_TIME_KEYS, type ConfigDocument } from '@vibem/shared';
 import { Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
-import { api, errorMessage } from '../../lib/api.js';
+import { api } from '../../lib/api.js';
 import { GLOBAL_CONFIG_SECTIONS, rowsOf, sectionRows, type ConfigRow } from '../../ui/config.js';
 import {
   ConfigSaveBar,
@@ -44,6 +44,7 @@ import { UnknownSectionNote, useFixUnknownSection } from './UnknownSection.js';
 import { AutomationsPanel } from '../automations/AutomationsPanel.js';
 import { SchedulesSection } from '../automations/SchedulesSection.js';
 import { PromptBuilder } from '../prompts/PromptBuilder.js';
+import { ConfigLoadError } from './ConfigLoadError.js';
 import { RulesPanel } from '../prompts/RulesPanel.js';
 import { SkillsPanel } from '../skills/SkillsPanel.js';
 import { TemplatesSettings } from '../templates/Templates.js';
@@ -155,7 +156,19 @@ export const SIMPLE_SECTIONS: readonly SectionKey[] = [
 ];
 
 /** Sections whose content is built from the config document (they wait for it). */
-const NEEDS_CONFIG: readonly SectionKey[] = ['general', 'tools', 'notifications', 'preview', 'updates'];
+// Sections that describe or edit the config document: a failed read is an error with Retry there, never the platform
+// defaults shown as current values (VM-2088).
+const NEEDS_CONFIG: readonly SectionKey[] = [
+  'general',
+  'security',
+  'permissions',
+  'tools',
+  'skills',
+  'prompts',
+  'notifications',
+  'preview',
+  'updates',
+];
 
 export function GlobalSettings() {
   const [params] = useSearchParams();
@@ -262,8 +275,8 @@ export function GlobalSettings() {
               action={action}
             />
             <UnknownSectionNote shown={SETTINGS_NAV.find((n) => n.key === section)!.label} />
-            {NEEDS_CONFIG.includes(section) && doc.error ? (
-              <Note tone="red">{errorMessage(doc.error)}</Note>
+            {NEEDS_CONFIG.includes(section) && doc.error && !doc.data ? (
+              <ConfigLoadError error={doc.error} retrying={doc.isFetching} onRetry={() => void doc.refetch()} />
             ) : NEEDS_CONFIG.includes(section) && !doc.data ? (
               <Note>Loading…</Note>
             ) : section === 'general' ? (

@@ -32,6 +32,7 @@ import { SaveAsTemplateCard } from '../templates/Templates.js';
 import { ExportProjectCard } from '../projects/ProjectArchive.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader, Note, StatusPill } from '../../ui/kit.js';
+import { ConfigLoadError } from './ConfigLoadError.js';
 import { Button, Dialog } from '../controls.js';
 import { ProjectMcp } from '../mcp/ProjectMcp.js';
 import { PromptBuilder } from '../prompts/PromptBuilder.js';
@@ -74,6 +75,9 @@ function sourcesOf(rows: readonly ConfigRow[]): (path: string) => ConfigRow['sou
   const by = new Map(rows.map((r) => [r.path, r.source]));
   return (path) => by.get(path);
 }
+
+/** Sections made of the project config alone: a failed read replaces them with the error (VM-2088). */
+const CONFIG_SECTIONS: readonly SectionKey[] = ['mcp', 'skills', 'permissions'];
 
 const NAV: { key: SectionKey; label: string }[] = [
   { key: 'general', label: 'General' },
@@ -155,6 +159,17 @@ export function ProjectSettings({ project }: { project: Project }) {
     setParams(next); // pushed, so Back returns to the previous section (task 430)
   };
   const rows = rowsOf(doc.data);
+  // A failed read of the project config (VM-2088): the sections that describe or edit it say so with Retry instead of
+  // showing the platform defaults as this project's values.
+  const loadError =
+    doc.error && !doc.data ? (
+      <ConfigLoadError
+        error={doc.error}
+        what="the project's settings"
+        retrying={doc.isFetching}
+        onRetry={() => void doc.refetch()}
+      />
+    ) : null;
   const counts = new Map<string, number>();
   counts.set(
     'general',
@@ -204,30 +219,34 @@ export function ProjectSettings({ project }: { project: Project }) {
             <UnknownSectionNote shown={NAV.find((n) => n.key === section)!.label} />
             {section === 'general' ? (
               <>
-                <General project={project} doc={doc.data} editing={editing} advancedByDefault={legacy} />
-                {doc.error ? (
-                  <Note tone="red">{errorMessage(doc.error)}</Note>
-                ) : !doc.data ? (
-                  <Note>Loading…</Note>
-                ) : null}
+                <General
+                  project={project}
+                  doc={doc.data}
+                  editing={editing}
+                  advancedByDefault={legacy}
+                  failed={!!loadError}
+                />
+                {loadError ? <Card>{loadError}</Card> : !doc.data ? <Note>Loading…</Note> : null}
                 <RecentChangesPanel />
               </>
             ) : section === 'integrations' ? (
-              doc.error ? (
-                <Note tone="red">{errorMessage(doc.error)}</Note>
+              loadError ? (
+                <Card>{loadError}</Card>
               ) : (
                 <>
                   <ProjectIntegrationRoles project={project} doc={doc.data} rows={rows} editing={editing} />
                   <IssueIntakeCard rows={rows} editing={editing} layer="project" />
                 </>
               )
+            ) : loadError && CONFIG_SECTIONS.includes(section) ? (
+              <Card>{loadError}</Card>
             ) : section === 'mcp' ? (
               <ProjectMcp project={project} doc={doc.data} />
             ) : section === 'skills' ? (
               <SkillsPanel project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
             ) : section === 'tools' ? (
-              doc.error ? (
-                <Note tone="red">{errorMessage(doc.error)}</Note>
+              loadError ? (
+                <Card>{loadError}</Card>
               ) : !doc.data ? (
                 <Note>Loading…</Note>
               ) : (
@@ -235,14 +254,18 @@ export function ProjectSettings({ project }: { project: Project }) {
               )
             ) : section === 'prompts' ? (
               <>
-                <PromptBuilder project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
+                {loadError ? (
+                  <Card>{loadError}</Card>
+                ) : (
+                  <PromptBuilder project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
+                )}
                 <PromptOverrides project={project} />
               </>
             ) : section === 'rules' ? (
               <RulesPanel project={project} />
             ) : section === 'registry' ? (
-              doc.error ? (
-                <Note tone="red">{errorMessage(doc.error)}</Note>
+              loadError ? (
+                <Card>{loadError}</Card>
               ) : !doc.data ? (
                 <Note>Loading…</Note>
               ) : (
@@ -252,8 +275,8 @@ export function ProjectSettings({ project }: { project: Project }) {
               // Repos & Git (VM-1446, design VM-1426 artboard 08): the former Repos tab as rows, then the commit identity.
               <>
                 <ReposPage project={project} />
-                {doc.error ? (
-                  <Note tone="red">{errorMessage(doc.error)}</Note>
+                {loadError ? (
+                  <Card>{loadError}</Card>
                 ) : !doc.data ? (
                   <Note>Loading…</Note>
                 ) : (
@@ -269,7 +292,7 @@ export function ProjectSettings({ project }: { project: Project }) {
             ) : section === 'permissions' ? (
               <PermissionsSettings project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
             ) : section === 'danger' ? (
-              <DangerZone project={project} doc={doc.data} />
+              <DangerZone project={project} doc={doc.data} loadError={loadError} />
             ) : null}
             <ConfigSaveBar editing={editing} />
           </div>
@@ -293,11 +316,14 @@ function General({
   doc,
   editing,
   advancedByDefault,
+  failed,
 }: {
   project: Project;
   doc: ConfigDocument | undefined;
   editing: ConfigEditing;
   advancedByDefault: boolean;
+  /** The config read failed (VM-2088): the overrides and memory are unknown, not "nothing". */
+  failed: boolean;
 }) {
   const rows = rowsOf(doc);
   // The MCP matrix, skills and prompt options count in their own sections.
@@ -333,7 +359,11 @@ function General({
             </Fact>
           ) : null}
           <Fact label="Overridden here">
-            {overrides.length === 0 ? (
+            {failed ? (
+              <span className="text-red">unknown — the project&rsquo;s settings could not be loaded</span>
+            ) : !doc ? (
+              <span className="text-tx3">Loading…</span>
+            ) : overrides.length === 0 ? (
               <span className="text-tx3">nothing — this project uses the platform settings</span>
             ) : (
               <span className="flex flex-wrap gap-x-3 gap-y-0.5">
@@ -352,7 +382,7 @@ function General({
           </Fact>
         </dl>
       </Card>
-      <MemoryStatsCard project={project} doc={doc} />
+      {failed ? null : <MemoryStatsCard project={project} doc={doc} />}
       <SaveAsTemplateCard project={project} />
       <ExportProjectCard project={project} />
       {doc ? (
@@ -406,7 +436,16 @@ function General({
   );
 }
 
-function DangerZone({ project, doc }: { project: Project; doc: ConfigDocument | undefined }) {
+function DangerZone({
+  project,
+  doc,
+  loadError,
+}: {
+  project: Project;
+  doc: ConfigDocument | undefined;
+  /** The project config could not be read: its switches are not shown, archive and delete still are (VM-2088). */
+  loadError: ReactNode;
+}) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [archiving, setArchiving] = useState(false);
@@ -424,9 +463,15 @@ function DangerZone({ project, doc }: { project: Project; doc: ConfigDocument | 
   });
   return (
     <div className="flex flex-col gap-3">
-      <DangerSwitches doc={doc} projectId={project.id} />
-      <FullAccessCard project={project} doc={doc} />
-      <TestMachinesCard project={project} doc={doc} />
+      {loadError ? (
+        <Card>{loadError}</Card>
+      ) : (
+        <>
+          <DangerSwitches doc={doc} projectId={project.id} />
+          <FullAccessCard project={project} doc={doc} />
+          <TestMachinesCard project={project} doc={doc} />
+        </>
+      )}
       <Card>
         <CardHeader title="Archive project" />
         <div className="flex flex-wrap items-center gap-3 px-4 py-3">

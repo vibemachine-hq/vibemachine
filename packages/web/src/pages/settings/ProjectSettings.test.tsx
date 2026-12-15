@@ -410,3 +410,30 @@ describe('project settings (task 70)', () => {
     expect(html).toContain('Use the default');
   });
 });
+
+describe('a failed read of the project config (VM-2088)', () => {
+  const failed = (c: QueryClient) => {
+    c.setDefaultOptions({ queries: { retryOnMount: false } });
+    c.getQueryCache()
+      .find({ queryKey: projectConfigKey(P) })!
+      .setState({ status: 'error', data: undefined, error: new Error('Permission denied.'), fetchStatus: 'idle' });
+  };
+
+  it('the Project card says the overrides are unknown, not "nothing", and the error has Retry', () => {
+    const html = render('/projects/shop/settings', failed);
+    expect(html).toContain('unknown — the project’s settings could not be loaded');
+    expect(html).not.toContain('nothing — this project uses the platform settings');
+    expect(html).toContain('data-testid="config-load-error"');
+    expect(html).toContain('Could not load the project&#x27;s settings: Permission denied.');
+    expect(html).toContain('Retry');
+  });
+
+  it.each(['mcp', 'skills', 'prompts', 'permissions', 'danger', 'integrations', 'tools', 'registry', 'repos'])(
+    'the %s section shows the error with Retry instead of describing the config',
+    (section) => {
+      const html = render(`/projects/shop/settings?section=${section}`, failed);
+      expect(html).toContain('data-testid="config-load-error"');
+      expect(html).not.toContain('>DEFAULT<');
+    },
+  );
+});
