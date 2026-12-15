@@ -872,7 +872,11 @@ function ProjectHeader({
           ) : null}
           {/* VM-1834: with the status strip the pace line is its limits item (a row here scrolled under the strip). */}
           {!workshop && !editing && !inStrip ? <ProjectPaceLine projectId={project.id} /> : null}
-          {error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
+          {error ? (
+            <p role="alert" className="text-[13px] text-red">
+              {errorMessage(error)}
+            </p>
+          ) : null}
           {forceRun ? (
             <StartAnyway
               forceable={forceRun}
@@ -921,7 +925,11 @@ function ProjectHeader({
             scheduler line: the transcript needs the height at 1280×800 (VM-1235, VM-1870). */}
         {workshop || compact ? null : <ProjectPaceLine projectId={project.id} />}
       </header>
-      {error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
+      {error ? (
+        <p role="alert" className="text-[13px] text-red">
+          {errorMessage(error)}
+        </p>
+      ) : null}
       {forceRun ? (
         <StartAnyway
           forceable={forceRun}
@@ -1040,7 +1048,10 @@ function RenameForm({
         maxLength={200}
         onChange={(e) => setName(e.target.value)}
         onKeyDown={(e) => e.key === 'Escape' && onDone()}
-        className="h-9 min-w-0 flex-1 rounded-md border border-bd bg-bg px-3 text-[15px] font-semibold text-tx"
+        // A failed save marks the field and is announced (VM-2055).
+        aria-invalid={save.error ? true : undefined}
+        aria-describedby={save.error ? 'rename-project-err' : undefined}
+        className="h-9 min-w-0 flex-1 rounded-md border border-bd bg-bg px-3 text-[15px] font-semibold text-tx aria-[invalid=true]:border-red"
       />
       <button
         type="submit"
@@ -1052,7 +1063,11 @@ function RenameForm({
       <button type="button" onClick={onDone} className="h-9 rounded-md px-2 text-[13px] text-tx2 hover:bg-s2">
         Cancel
       </button>
-      {save.error ? <p className="w-full text-[13px] text-red">{errorMessage(save.error)}</p> : null}
+      {save.error ? (
+        <p id="rename-project-err" role="alert" className="w-full text-[13px] text-red">
+          {errorMessage(save.error)}
+        </p>
+      ) : null}
     </form>
   );
 }

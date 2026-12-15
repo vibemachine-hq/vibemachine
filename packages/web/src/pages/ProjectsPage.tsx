@@ -10,7 +10,7 @@ import { ChevronDown, MoreHorizontal, Pin, Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { isTopModal, useModal } from '../ui/useModal.js';
 import { Link, useNavigate } from 'react-router';
-import { api, errorMessage } from '../lib/api.js';
+import { api, errorField, errorMessage } from '../lib/api.js';
 import { ago, tokens } from '../ui/format.js';
 import { Card, Chip, EmptyState, ModePill, Note, StatusPill } from '../ui/kit.js';
 import { PROVIDER_KIND, useGitProviders } from '../ui/git.js';
@@ -552,6 +552,8 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
           <FirstProjectFields
             form={form}
             setForm={setForm}
+            // The server refused the name (VM-2055): the field is marked and points at the message.
+            nameErrorId={errorField(create.error) === 'name' ? 'new-project-err' : undefined}
             problem={'problem' in projectBody ? projectBody.problem : null}
             intro={false}
             showSample={false}
@@ -595,7 +597,11 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
           </Link>{' '}
           and it plans the project and picks a template for you.
         </p>
-        {create.error ? <p className="mt-3 text-[13px] text-red">{errorMessage(create.error)}</p> : null}
+        {create.error ? (
+          <p id="new-project-err" role="alert" className="mt-3 text-[13px] text-red">
+            {errorMessage(create.error)}
+          </p>
+        ) : null}
         <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"

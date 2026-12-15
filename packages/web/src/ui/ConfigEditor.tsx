@@ -394,7 +394,10 @@ export function SaveBar({
     >
       <span className="flex-1 text-[13px]">
         {error ? (
-          <span className="text-red">{error}</span>
+          // Announced (VM-2055): a screen reader hears the failed save, not only sees it.
+          <span role="alert" className="text-red">
+            {error}
+          </span>
         ) : (
           <strong className="font-semibold">{`${count} unsaved change${count === 1 ? '' : 's'}`}</strong>
         )}

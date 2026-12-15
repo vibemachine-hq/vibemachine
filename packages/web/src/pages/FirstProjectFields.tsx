@@ -61,7 +61,7 @@ export function firstProjectBody(f: FirstProjectForm): { body: Record<string, un
 }
 
 const field =
-  'h-9 w-full rounded-md border border-bd bg-s1 px-3 text-tx placeholder:text-tx3 max-md:h-12 max-md:text-[15px]';
+  'h-9 w-full rounded-md border border-bd bg-s1 px-3 text-tx placeholder:text-tx3 aria-[invalid=true]:border-red max-md:h-12 max-md:text-[15px]';
 
 export function FirstProjectFields({
   form,
@@ -72,6 +72,7 @@ export function FirstProjectFields({
   showSample = true,
   autoFocusName = false,
   withDescription = false,
+  nameErrorId,
 }: {
   form: FirstProjectForm;
   setForm: (f: FirstProjectForm) => void;
@@ -82,6 +83,8 @@ export function FirstProjectFields({
   autoFocusName?: boolean;
   /** Offer "From a description" first (the setup wizard, VM-1750). */
   withDescription?: boolean;
+  /** Id of a message about the name (a refused save): the field is marked invalid and described by it. */
+  nameErrorId?: string | undefined;
 }) {
   const templates = useTemplates();
   const sample = showSample ? (templates.data?.find((t) => t.name === form.template)?.sample_task ?? null) : null;
@@ -145,6 +148,8 @@ export function FirstProjectFields({
           placeholder="e.g. Sync Music"
           autoComplete="off"
           onChange={(e) => edit({ name: e.target.value })}
+          aria-invalid={nameErrorId ? true : undefined}
+          aria-describedby={nameErrorId}
         />
       </label>
       {nameHint}

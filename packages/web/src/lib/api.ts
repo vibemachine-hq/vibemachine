@@ -31,6 +31,24 @@ function sentence(msg: string): string {
   return /[.!?…)]$/.test(cap) ? cap : `${cap}.`;
 }
 
+/**
+ * The request body field a 400 names (VM-2055): the first issue's path (`body.name` from the API's validation, `/name`
+ * from a schema `instancePath`) or `details.field`; null when the error names none. Lets a form mark the field at
+ * fault (`aria-invalid`).
+ */
+export function errorField(err: unknown): string | null {
+  if (!(err instanceof ApiError) || err.status !== 400) return null;
+  const d = err.details;
+  if (Array.isArray(d)) {
+    const issue = d[0] as { path?: unknown; instancePath?: unknown } | undefined;
+    const raw = typeof issue?.path === 'string' ? issue.path.replace(/^body\.?/, '') : issue?.instancePath;
+    if (typeof raw !== 'string') return null;
+    return raw.split(/[./]/).find((part) => part !== '') ?? null;
+  }
+  const field = (d as { field?: unknown } | undefined)?.field;
+  return typeof field === 'string' && field ? field : null;
+}
+
 /** A 404 from the API: the thing does not exist (an empty state), not a failure (red text) — VM-413. */
 export function isNotFound(err: unknown): boolean {
   return err instanceof ApiError && err.status === 404;
