@@ -18,7 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FINDINGS = os.path.join(HERE, 'findings')
 ARTS = os.path.join(HERE, 'artifacts.json')
 FILED = os.path.join(HERE, 'filed.json')
-ORDER = ['live', 'flows', 'errors', 'a11y', 'bulk', 'sweep']
+ORDER = ['live', 'flows', 'errors', 'a11y', 'bulk', 'sweep', 'states', 'pflows']
 BUILD = 'c52a8d54'
 MILESTONE = 'M33'
 
