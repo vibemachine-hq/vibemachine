@@ -2157,7 +2157,8 @@ not after 20 settled); run stats count the tasks per test run (`test_tasks`). On
 time, so no second test run is queued beside one. The run list (UI, `vibem run ls`) shows how many tasks each run
 worked on (`run.task_ids`). **Cycle gate (tasks VM-88, VM-1606; since VM-1786 the end of the direct-mode dev phase):** in `workflow.mode`
 direct, once the dev phase is `cycle.max_hours` old and a following phase has work (dev tasks in review, a ready merge
-task), a dev run asking for a task that is not its own — `tasks/next` (unless it returns the run's own unfinished task)
+task; not review tasks waiting for dev work — a ready, blocked or backlog dependency or subtask —, which no test run
+can take, VM-2037), a dev run asking for a task that is not its own — `tasks/next` (unless it returns the run's own unfinished task)
 and `tasks/:id/start` — gets 409 `cycle_full {hours, max_hours}` ("the dev phase is over") and its prompt tells it to
 finish the current task, hand it over and end the run, so the merge and test phases follow. Parallel mode has no gate
 (before VM-1786 a full cycle of `cycle.size` tasks gated both). While the gate is closed the scheduler starts no dev
@@ -2216,7 +2217,7 @@ project drains), active runs keep their own tasks and finish, their branches are
 test runs verify the cycle's tasks as usual. Fix-ups a test run sends back stay in ready (`fixups: leave`, default) or
 are the cycle's work (`include`: dev runs take only them). When no run of the project is active (chats and controllers
 aside), no merge of an ended run is in flight and none of the cycle's tasks waits for its merge or test (or, with
-`include`, a dev run), the point fires: the normal pause plus the question "Paused after the cycle — check and resume"
+`include`, a dev run; a review task waiting for dev work the drain does not move is left over, VM-2037), the point fires: the normal pause plus the question "Paused after the cycle — check and resume"
 with the cycle's tasks done, merged, tested and left over. The header shows a `draining` pill and a line with what
 still runs and Cancel; resuming a draining project (`vibem project resume`, Cancel) removes the point. `pause.draining
 {id, since, fixups, waiting[]}` in `next-mode` / `GET /scheduler`, whose reason appends "draining (pause after cycle)".
