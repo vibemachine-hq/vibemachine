@@ -4640,7 +4640,9 @@ export async function buildApp({
             : {}),
           ...(runService
             ? {
-                sendController: (project: Project, text: string) => runService.controllerSend(project, text, 'system'),
+                // VM-2018: nobody sends it again, so a controller that cannot take it now gets it once a session runs.
+                sendController: (project: Project, text: string) =>
+                  runService.controllerSend(project, text, 'system', [], { hold_if_unavailable: true }),
               }
             : {}),
           onError: (err) => app.log.warn({ err }, 'follow-up check failed'),
@@ -5073,13 +5075,22 @@ export async function buildApp({
           });
           outbox?.register(pipelineTriggers.consumer());
           bus?.subscribe((event) => {
-            if (event.type !== 'inbox.answered') return;
+            if (event.type !== 'inbox.answered' && event.type !== 'inbox.resolved') return;
             const item = event.data as Partial<InboxItem> | undefined;
             if (item?.type !== 'approval' || item.gate !== PIPELINE_GATE) return;
             const runId = item.dedup_key?.startsWith(PIPELINE_APPROVAL_KEY)
               ? item.dedup_key.slice(PIPELINE_APPROVAL_KEY.length)
               : undefined;
-            if (!runId || !item.answer) return;
+            if (!runId) return;
+            if (event.type === 'inbox.resolved') {
+              // Closed without an answer (Resolve, Dismiss, bulk, VM-2017): SPEC §17.45.4 anything but approved →
+              // `rejected`. A card the executor closed itself belongs to a run that already left waiting_approval
+              // (decide() then does nothing); an answered card was decided by its `inbox.answered`.
+              if (item.answer) return;
+              setImmediate(() => pipelineRuns.decide(runId, false, 'anyone (card resolved without an answer)'));
+              return;
+            }
+            if (!item.answer) return;
             const ok = item.answer.option === 'approve' && item.answer.by === 'owner';
             setImmediate(() => pipelineRuns.decide(runId, ok, item.answer!.by));
           });
@@ -5974,10 +5985,13 @@ export async function buildApp({
             // The request the message answers rides on its `run.input` event (VM-1150).
             const opts = link ? { meta: { ...link } } : {};
             if (sessionOpen(run)) return runs.controllerInput(run, text, actor, attachments, opts);
+            // The master's own deliveries (a fired follow-up, VM-2018) are sent once: a controller that cannot take
+            // them now (starting, no node) gets them once a session runs; the owner's get the 409 and send again.
+            const held = actor === 'system' ? { ...opts, hold_if_unavailable: true } : opts;
             if (run.mode === 'controller') {
               return project.internal && global
-                ? global.say(text, actor, attachments, opts)
-                : runs.controllerSay(project, text, actor, attachments, opts);
+                ? global.say(text, actor, attachments, held)
+                : runs.controllerSay(project, text, actor, attachments, held);
             }
             throw HttpError.conflict(`the chat ${run.id} ended; its requests can no longer be answered`, {
               reason: 'session_ended',

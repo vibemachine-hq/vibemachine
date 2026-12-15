@@ -5803,3 +5803,22 @@ approved held merge, on a passed pre-merge gate, or an "Allow this once"), the m
 merge has run. When the app is ready, it queues marked runs again. It also queues runs that ended with work in the
 last 48 hours and have no merge outcome event; that covers runs from before the mark existed. A repeated merge
 answers `up_to_date`.
+
+### 2026-12-15 — A pipeline approval card closed without an answer rejects the run (VM-2017)
+
+Only an answered pipeline approval card reached `PipelineRunService.decide`. A Resolve, Dismiss or bulk resolve closed
+the card and left the run `waiting_approval` for ever; with `concurrency: skip` every later run was skipped. The
+master now treats an `inbox.resolved` pipeline approval card without an answer as "not approved": the run ends
+`rejected` (SPEC §17.45.4, the same rule VM-1270 set for confirmations). Cards the executor closes itself (cancel,
+replace) belong to runs that already left `waiting_approval`, so nothing changes for them.
+
+### 2026-12-15 — Master messages the controller cannot take now are held, not lost (VM-2018)
+
+A fired controller follow-up and a chat follow-up's instruction are sent once: the follow-up is `fired` / the chat
+request `answered` before delivery, so a failed delivery was only logged. Such messages now use the controller queue
+of VM-645 (`controller_pending`) when the controller cannot take them now: its session is queued or starting (409
+`controller_starting`) or a fresh session is refused (a 409/503 such as no node). The row's `reason` says why and
+`limited_until` is null. A controller `run.started` delivers them at once, otherwise the queue's 15-minute retry
+does. The owner's own messages keep the 409, because API.md tells clients to send again. Holding instead of keeping
+the follow-up waiting keeps delivery at most once, without a second delivered mark. The held-messages header now
+reads "at your usage limit or not running yet".
