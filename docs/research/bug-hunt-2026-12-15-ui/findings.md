@@ -1,7 +1,7 @@
 # Web UI bug hunt, 15 December 2026 · VM-1994
 
 <!-- BEGIN summary -->
-**48 bug tasks filed** in M33 (labels `ui`, `bug-hunt`) for 49 confirmed findings: 0 P1, 9 P2, 39 P3. 22 unconfirmed suspicions are listed apart and not filed.
+**48 bug tasks filed** in M33 (labels `ui`, `bug-hunt`) for 49 confirmed findings: 0 P1, 9 P2, 39 P3. 24 unconfirmed suspicions are listed apart and not filed.
 <!-- END summary -->
 
 This hunt ran in two parts. Part 1 (run `01M9WB1X`, `e3ba16e0`) built the tooling and found the live-update bugs and
@@ -72,7 +72,7 @@ findings hold for both.
 | FL4 | VM-2072 | P3 | Inbox (/inbox?status=answered, /inbox?status=archive) | 1280, 390 | light, dark | Inbox › Answered and Archive: a project group header says '1 need you' although its only item is answered or resolved | `01M9WFVNDPS3ZR7E73KAX7J333`, `01M9WFVNHWGB82DGXRGQZSS38S`, `01M9WFVNPC77CY6J5NYZ3BP1CE` |
 | FL5 | VM-2073 | P2 | Settings (/settings, every section) and project Settings (/projects/<… | 1280, 390 | light, dark | Settings drop unsaved changes without a warning: leaving through a link (sidebar or an in-page link such as 'Model rules') or reloading discards the 'N unsaved changes' | `01M9WFVPX1K9QVEA9FPREMHJVZ`, `01M9WFVQ1N415A484XTG91VTFX`, `01M9WFVQ5N8E90RVHTKTQQA9C2` |
 | FL6 | VM-2074 | P3 | History (/history) › Undo by actor / time range | 1280, 390 | light, dark | History › Undo by actor / time range: the preview names milestones, memory and deleted tasks by raw ULID ('delete milestone 01M9…') and logs a 404 for a deleted task | `01M9WFVQVS1ANZYS5JJFB500GA`, `01M9WFVQZX46R2J523NDR9V370` |
-| FL7 | VM-2080 | P3 | Dashboard (/), sidebar/phone tab badge, Needs me (/needs-me), Inbox (… | 1280, 390 | light, dark | 'Needs me' means three things: Dashboard 'Needs you 7', sidebar badge and Needs me page 4, Inbox 'Needs me 1 · 1 need you' on the same data | `01M9WFVXMFZ590JA208YMBS08W`, fl7-b-dash.png (not uploaded), fl7-b-inbox-needs.png (not uploaded) |
+| FL7 | VM-2080 (with B2) | P3 | Dashboard (/), sidebar/phone tab badge, Needs me (/needs-me), Inbox (… | 1280, 390 | light, dark | 'Needs me' means three things: Dashboard 'Needs you 7', sidebar badge and Needs me page 4, Inbox 'Needs me 1 · 1 need you' on the same data | `01M9WFVXMFZ590JA208YMBS08W`, fl7-b-dash.png (not uploaded), fl7-b-inbox-needs.png (not uploaded) |
 | FL8 | VM-2075 | P3 | Settings › General (/settings) › Recent changes, after a change on Se… | 1280, 390 | light, dark | Recent changes › Revert of a permission says 'it inherits the default again (now deny)' without naming the default (allow); null values read 'not set', unset ones 'not set in this layer' | `01M9WFVRNYNNAPZ8Z0PD3MRN23`, `01M9WFVRT4JKP8DMXV6DQDMTES`, `01M9WFVRYCS2ZMXY66ERWZ8WWT` |
 | FL9 | VM-2076 | P3 | Board drawer (/projects/<slug>/board?task=<KEY>) | 1280, 390 | light, dark | A task drawer left open keeps showing a task deleted elsewhere as live (status, Start / Mark done / Run now enabled) and refetches 404s on every live update | `01M9WFVSSVKAXVX9NPJ88J5JAF`, `01M9WFVSXJ6HHDM8AWVDC29DK2` |
 | FL10 | VM-2077 | P3 | Board › Lanes (/projects/sync-music/board?view=lanes) | 1280 | light, dark | Board › Lanes: 'workflow.max_dev_runs is set by you in Settings → Models' links to ?section=models, which opens the top of General; there is no Models section | `01M9WFVTJKP4NZGQ16DX9WK6G8`, `01M9WFVTQXYGRKRF6ZTPH38T7X` |
@@ -121,6 +121,8 @@ findings hold for both.
 - **flows** · Cancelling a task from the card menu or the drawer has no confirmation — Checked on c52a8d54: Cancel task changes the status at once (no dialog), but there is feedback — the drawer shows 'cancelled' with Reopen and the card leaves the open columns — and it is reversible. DESIGN.md:495 asks for a confirmation only for destructive a…
 - **flows** · A backlog task offers 'Reopen' (its backlog → ready move), and the phone action bar's first button is 'Mark done' — Reproduced on c52a8d54 (SM-12 created in backlog: desktop Mark done · Reopen · Block · Cancel task; phone bar Mark done · Reopen). The labels come from packages/web/src/pages/board/model.ts:47-71 and BAR_FIRST (:89); 'Reopen' for a task never closed and 'Mark…
 - **flows** · After Delete task the open drawer refetches the deleted task (404s) — Part of FL9 (verified).
+- **flows** · Milestone drawer: the × button's accessible name is 'Close milestone' (packages/web/src/pages/milestones/MilestonesPage.tsx:380), which reads like completing the milestone — Wording only (a11y area); not worth its own task under this run's task cap. Fold into an a11y labels task if one is filed.
+- **flows** · Add account › Anthropic API key (second step of the dialog) at 390 dark shows no scrim behind it, while the first step dims the page — Seen on one screenshot (acct-a-2key.png), not checked at 1280 or light; cosmetic.
 - **errors** · A screenshot whose content is gone (GET /artifacts/<id>/content 404) shows the browser broken-image icon with the alt text in the run Artifacts viewer, no file-missing note — Retention deletes the artifact row with its content, so this needs a damaged data dir or a restore without artifact files; seen only with an injected 404 (.hunt/shots/errors/art/art-run-artifacts-404-1280-dark.png).
 - **errors** · The header pill keeps saying live while the browser is offline (navigator.onLine false for 10 s): the app does not use the browser offline/online events — Chromium offline emulation keeps an already open WebSocket alive; a real network loss usually closes the socket, so the pill may well turn offline in practice.
 - **errors** · Task page Commits says No commits yet when the task runs read fails (the Runs section above shows the error) — Minor: the error is visible right above; commits come from the same runs query.
@@ -166,12 +168,21 @@ findings hold for both.
 - Inbox answers of several kinds from Inbox, Needs me and the dashboard
 - Settings change and revert from Recent changes and History undo
 - Memory, milestones, lanes, schedules, runbook in an empty section (VM-1815 did not come back)
-- not covered: Secrets add/replace/delete (dialog opened only)
-- not covered: API tokens
-- not covered: Lane edit, milestone close, adding an automation rule
-- not covered: Search for new items
-- not covered: Setup wizard at 390
-- not covered: Adding integrations, node join tokens or accounts
+- Part 2 (run 01M9WDXVQ7FDBTR7RCME5CX36T, c52a8d54): FL1-FL12 reproduced twice each in the browser at 1280 light and 390 dark, causes read in code, duplicates checked (FL11 partly: '@weekly' is in words now)
+- Secrets add → same-name add (warns 'Replaces the stored value', button Replace) → replace → rename → delete (confirm names the secret): global at 1280 light, project Shop at 390 dark — fine
+- API tokens create (Cyrillic + emoji name, scopes, expiry; shown-once banner with Copy) and revoke (confirm 'Clients using this token get 401 at once'): 1280 light and 390 dark — fine (the scope list shows 'Controller of Shop' twice after FL2)
+- Milestone create (Cyrillic title, acceptance lines) → drawer → Check acceptance… Record failure / Record pass (a milestone with 0 tasks turns done on a pass, as its text says): 1280 light — fine
+- Automation › Add rule (event run.ended, condition, create-task action with placeholders, non-Latin name): saved and listed at 1280; dialog at 390 dark — fine
+- Search: a task created through the API is found at once by /search (title word and description word) and by the command palette (prefix) — fine
+- Setup wizard at 390 dark on a fresh master: code + password → AI account (Skip) → First project (three sources, templates); after a re-login the dashboard checklist takes over (wizard not resumed, by design) — fine
+- Integrations › Add integration: 'Fake (test)' git provider with a Cyrillic name and a fake token, listed with its capabilities: 1280 light — fine
+- Nodes › Add node › Manual › Create join token (one-time, CA pin), listed under Join tokens, Revoke… with a confirm at 390 dark → 'Join tokens 0' — fine
+- Integrations › AI › + Account dialog at 390 dark: the five sign-in kinds, Anthropic API key form filled with fake values (not submitted, to avoid a provider call)
+- not covered: Lane create (+ Lane) and Close lane…; lane task order drag and drop
+- not covered: Submitting the Add account forms (would call the provider with a fake key) and device/setup-token logins
+- not covered: Setup wizard steps 4-5 (first task, ready check) at 390: the wizard was left after step 3 by a re-login; the dashboard checklist covered the rest
+- not covered: Webhook / ask / start-run rule actions firing (the scheduler is off on the throwaway master)
+- not covered: Integration edit, test connection and delete; non-git integration kinds (notify, AI, trackers)
 
 **errors**
 

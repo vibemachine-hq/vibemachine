@@ -7,15 +7,24 @@
   "Tasks: create, edit, status changes, notes, delete/cancel, task page and drawer",
   "Inbox answers of several kinds from Inbox, Needs me and the dashboard",
   "Settings change and revert from Recent changes and History undo",
-  "Memory, milestones, lanes, schedules, runbook in an empty section (VM-1815 did not come back)"
+  "Memory, milestones, lanes, schedules, runbook in an empty section (VM-1815 did not come back)",
+  "Part 2 (run 01M9WDXVQ7FDBTR7RCME5CX36T, c52a8d54): FL1-FL12 reproduced twice each in the browser at 1280 light and 390 dark, causes read in code, duplicates checked (FL11 partly: '@weekly' is in words now)",
+  "Secrets add → same-name add (warns 'Replaces the stored value', button Replace) → replace → rename → delete (confirm names the secret): global at 1280 light, project Shop at 390 dark — fine",
+  "API tokens create (Cyrillic + emoji name, scopes, expiry; shown-once banner with Copy) and revoke (confirm 'Clients using this token get 401 at once'): 1280 light and 390 dark — fine (the scope list shows 'Controller of Shop' twice after FL2)",
+  "Milestone create (Cyrillic title, acceptance lines) → drawer → Check acceptance… Record failure / Record pass (a milestone with 0 tasks turns done on a pass, as its text says): 1280 light — fine",
+  "Automation › Add rule (event run.ended, condition, create-task action with placeholders, non-Latin name): saved and listed at 1280; dialog at 390 dark — fine",
+  "Search: a task created through the API is found at once by /search (title word and description word) and by the command palette (prefix) — fine",
+  "Setup wizard at 390 dark on a fresh master: code + password → AI account (Skip) → First project (three sources, templates); after a re-login the dashboard checklist takes over (wizard not resumed, by design) — fine",
+  "Integrations › Add integration: 'Fake (test)' git provider with a Cyrillic name and a fake token, listed with its capabilities: 1280 light — fine",
+  "Nodes › Add node › Manual › Create join token (one-time, CA pin), listed under Join tokens, Revoke… with a confirm at 390 dark → 'Join tokens 0' — fine",
+  "Integrations › AI › + Account dialog at 390 dark: the five sign-in kinds, Anthropic API key form filled with fake values (not submitted, to avoid a provider call)"
  ],
  "not_covered": [
-  "Secrets add/replace/delete (dialog opened only)",
-  "API tokens",
-  "Lane edit, milestone close, adding an automation rule",
-  "Search for new items",
-  "Setup wizard at 390",
-  "Adding integrations, node join tokens or accounts"
+  "Lane create (+ Lane) and Close lane…; lane task order drag and drop",
+  "Submitting the Add account forms (would call the provider with a fake key) and device/setup-token logins",
+  "Setup wizard steps 4-5 (first task, ready check) at 390: the wizard was left after step 3 by a re-login; the dashboard checklist covered the rest",
+  "Webhook / ask / start-run rule actions firing (the scheduler is off on the throwaway master)",
+  "Integration edit, test connection and delete; non-git integration kinds (notify, AI, trackers)"
  ],
  "findings": [
   {
@@ -221,7 +230,8 @@
     "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl7-b-dash.png",
     "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl7-b-inbox-needs.png"
    ],
-   "dup": "checked: vibem task similar --all and search 'needs me count': VM-1752/VM-929/VM-1440 (the features, done), VM-690 (paging): none open about the disagreement"
+   "dup": "checked: vibem task similar --all and search 'needs me count': VM-1752/VM-929/VM-1440 (the features, done), VM-690 (paging): none open about the disagreement",
+   "merged_into": "B2"
   },
   {
    "id": "FL8",
@@ -375,6 +385,14 @@
   {
    "title": "After Delete task the open drawer refetches the deleted task (404s)",
    "why_unconfirmed": "Part of FL9 (verified)."
+  },
+  {
+   "title": "Milestone drawer: the × button's accessible name is 'Close milestone' (packages/web/src/pages/milestones/MilestonesPage.tsx:380), which reads like completing the milestone",
+   "why_unconfirmed": "Wording only (a11y area); not worth its own task under this run's task cap. Fold into an a11y labels task if one is filed."
+  },
+  {
+   "title": "Add account › Anthropic API key (second step of the dialog) at 390 dark shows no scrim behind it, while the first step dims the page",
+   "why_unconfirmed": "Seen on one screenshot (acct-a-2key.png), not checked at 1280 or light; cosmetic."
   }
  ]
 }
