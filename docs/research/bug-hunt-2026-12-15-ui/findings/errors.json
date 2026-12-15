@@ -99,7 +99,8 @@
     "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/proj-board-500-390-light.png",
     "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/r-board-403-1280-light.png"
    ],
-   "dup": "checked (task similar --all): VM-430, VM-1250, VM-1238, VM-393 — none about the project error title"
+   "dup": "checked (task similar --all): VM-430, VM-1250, VM-1238, VM-393 — none about the project error title Filing check pointed at VM-2085 (Usage with an unknown ?project=): different screen and failure (a project read failing with 500/403 titled not found).",
+   "not_duplicate": true
   },
   {
    "id": "E4",
@@ -159,7 +160,7 @@
   },
   {
    "id": "E6",
-   "severity": "P3",
+   "severity": "P2",
    "title": "Offline, an action hangs on \"Saving…\" with no offline notice and is sent when the connection returns, even after Cancel: a cancelled New task is created later",
    "screen": "/projects/shop/board (New task dialog); any mutation (task, note, inbox answer, Run now) while the browser is offline",
    "viewports": [
@@ -211,7 +212,8 @@
    "shots": [
     "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/nows/n-2-board-45s-1280-light.png"
    ],
-   "dup": "checked (task similar --all): no similar tasks"
+   "dup": "checked (task similar --all): no similar tasks Filing check pointed at VM-2058 (light chip contrast): unrelated.",
+   "not_duplicate": true
   },
   {
    "id": "E8",
