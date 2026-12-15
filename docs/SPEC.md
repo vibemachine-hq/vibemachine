@@ -2632,7 +2632,9 @@ dev|test|merge] [--global]`.
   short prompt ("the usage limit reset / this session moved to account …; continue where you stopped, do not start
   over"), event `run.limit_resumed {account_id, moved, from_account_id?}`; the transcript continues. A failed resume
   is retried after 5 min; while the project is held for its daily budget the session waits (a resume is refused 409,
-  VM-2029); a run no account could resume within 36 h ends `limited` as before (its tasks back to the
+  VM-2029). A kept run counts as the project's active run for its own rules (one dev run or one per lane in direct
+  mode, `max_dev_runs`, the pause-after-cycle drain) but holds no cluster or node slot while it waits; it resumes only
+  when `cluster.max_parallel_runs` and its node's `capacity.max_runs` leave room (VM-2035); a run no account could resume within 36 h ends `limited` as before (its tasks back to the
   queue, what it pushed merged, the node drops the worktree), also one whose resumes keep failing (the first failed
   retry past 36 h ends it). The 36 h count from the keep stored on the run (`stamps.limit_kept_at`, VM-2030), so a
   master restart does not start them again; one whose node stays unreachable past the lost grace
