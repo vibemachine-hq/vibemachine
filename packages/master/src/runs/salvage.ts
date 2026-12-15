@@ -130,9 +130,13 @@ export class RunSalvage {
   onSalvaged(nodeId: string, msg: NodeRunSalvagedMessage): void {
     const run = this.opts.repos.runs.get(msg.run_id) as Run | undefined;
     const pending = this.pending.get(msg.run_id);
-    if (pending) {
-      this.pending.delete(msg.run_id);
-      void this.opts.git?.revoke(pending.slug, pending.tokenName).catch((err: unknown) =>
+    this.pending.delete(msg.run_id);
+    // After a master restart nothing is pending although the tokens were issued (VM-2015): their names derive from the
+    // run id, as for a run's own tokens (endGit), so they are revoked from the run row — for the run's own node only.
+    const slug =
+      pending?.slug ?? (run && run.node_id === nodeId ? this.opts.repos.projects.get(run.project_id)?.slug : undefined);
+    if (slug) {
+      void this.opts.git?.revoke(slug, pending?.tokenName ?? salvageTokenName(msg.run_id)).catch((err: unknown) =>
         this.opts.log?.('salvage git credentials could not be revoked', {
           run_id: msg.run_id,
           error: err instanceof Error ? err.message : String(err),
