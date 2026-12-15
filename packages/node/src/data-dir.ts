@@ -18,7 +18,7 @@
  * their credentials through `CLAUDE_CONFIG_DIR` / `CODEX_HOME`. The host user's own `~/.claude` / `~/.codex` are never
  * mounted ({@link assertNotHostLogin}).
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { constants, existsSync, readFileSync, realpathSync } from 'node:fs';
 import {
   chmod,
@@ -563,11 +563,22 @@ export interface AccountLockInfo {
   holder: string;
   pid: number;
   at: string;
+  /**
+   * The writing node process (VM-2034): in a restarted container the agent gets the same pid every time (tini →
+   * entrypoint → `exec node`), so a pid alone cannot tell this process from the crashed one before it. Absent in
+   * locks of older node versions.
+   */
+  incarnation?: string;
 }
+
+/** This node process's incarnation (VM-2034): its locks carry it; a lock with its pid but another one is stale. */
+const PROCESS_INCARNATION = randomUUID();
 
 /**
  * Account locks of a node (SPEC §17.30): an exclusive lock file `locks/<account>.lock` (O_EXCL) names the holding
- * session and the node process. A lock of a process that is gone (node restart, crash) is stale and taken over.
+ * session and the node process (pid and incarnation). A lock of a process that is gone (node restart, crash) is stale
+ * and taken over — also one with this process's pid from an earlier process (a restarted container, VM-2034), except a
+ * session lease of a run kept for re-adoption (`adoptable`, VM-1661), which the re-adopting process takes over.
  * `acquire` waits (polling, FIFO within this process) until the account is free or the timeout passes.
  * Sessions of one node may **share** a login (task 486, decision 66: the provider CLIs serialise their own token
  * refresh in the account dir, verified with parallel Codex sessions): a `session` lease is a file
@@ -576,18 +587,26 @@ export interface AccountLockInfo {
  */
 export class AccountLocks {
   private readonly waiters = new Map<string, Promise<unknown>>();
+  private readonly incarnation: string;
 
   constructor(
     private readonly dir: string,
     private readonly opts: {
+      /** Tests: the process this instance stands for (each instance with one is its own process, VM-2034). */
       pid?: number;
       isAlive?: (pid: number) => boolean;
+      /** The writing process's identity (default: this process's; a fresh one with an injected `pid`). */
+      incarnation?: string;
+      /** Whether a holder is a run kept for re-adoption by this node (its lease outlives the old process). */
+      adoptable?: (holder: string) => boolean;
       now?: () => Date;
       pollMs?: number;
       /** Session leases of this node share the account (default true; `VIBEM_ACCOUNT_SHARING=0` turns it off). */
       shareSessions?: boolean;
     } = {},
-  ) {}
+  ) {
+    this.incarnation = opts.incarnation ?? (opts.pid !== undefined ? randomUUID() : PROCESS_INCARNATION);
+  }
 
   private sharedDir(accountId: string): string {
     return join(this.dir, `${check(ACCOUNT, accountId, 'account id')}.shared`);
@@ -605,7 +624,7 @@ export class AccountLocks {
       const path = join(dir, name);
       try {
         const info = JSON.parse(await readFile(path, 'utf8')) as AccountLockInfo;
-        if (typeof info.holder === 'string' && typeof info.pid === 'number' && this.alive(info.pid)) {
+        if (typeof info.holder === 'string' && typeof info.pid === 'number' && this.live(info)) {
           out.push(info);
           continue;
         }
@@ -620,14 +639,14 @@ export class AccountLocks {
   /** Takes a session lease that other session leases may share; false while an exclusive holder has the account. */
   async tryAcquireShared(accountId: string, holder: string): Promise<boolean> {
     const exclusive = await this.read(accountId);
-    if (exclusive && this.alive(exclusive.pid)) return false;
+    if (exclusive && this.live(exclusive)) return false;
     const dir = this.sharedDir(accountId);
     await mkdir(dir, { recursive: true, mode: 0o700 });
-    const info: AccountLockInfo = { holder, pid: this.pid, at: (this.opts.now?.() ?? new Date()).toISOString() };
+    const info = this.info(holder);
     await writeFile(this.sharedFile(accountId, holder), `${JSON.stringify(info)}\n`, { mode: 0o600 });
     // An exclusive holder that came in meanwhile wins.
     const again = await this.read(accountId);
-    if (again && this.alive(again.pid)) {
+    if (again && this.live(again)) {
       await rm(this.sharedFile(accountId, holder), { force: true });
       return false;
     }
@@ -645,7 +664,7 @@ export class AccountLocks {
   /** Current holder — the exclusive one, else the first session lease (stale locks are reported as free). */
   async holder(accountId: string): Promise<AccountLockInfo | undefined> {
     const info = await this.read(accountId);
-    if (info && this.alive(info.pid)) return info;
+    if (info && this.live(info)) return info;
     return (await this.sharedHolders(accountId))[0];
   }
 
@@ -653,7 +672,7 @@ export class AccountLocks {
   async tryAcquire(accountId: string, holder: string): Promise<boolean> {
     const path = this.file(accountId);
     await mkdir(this.dir, { recursive: true, mode: 0o700 });
-    const info: AccountLockInfo = { holder, pid: this.pid, at: (this.opts.now?.() ?? new Date()).toISOString() };
+    const info = this.info(holder);
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const fh = await open(path, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600);
@@ -663,7 +682,7 @@ export class AccountLocks {
           await fh.close();
         }
         // Session leases sharing the account keep an exclusive holder out (task 486).
-        if ((await this.sharedHolders(accountId)).some((h) => !(h.holder === holder && h.pid === this.pid))) {
+        if ((await this.sharedHolders(accountId)).some((h) => !(h.holder === holder && this.mine(h)))) {
           await rm(path, { force: true });
           return false;
         }
@@ -671,7 +690,7 @@ export class AccountLocks {
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
         const cur = await this.read(accountId);
-        if (cur && this.alive(cur.pid)) return cur.holder === holder && cur.pid === this.pid;
+        if (cur && this.live(cur)) return cur.holder === holder && this.mine(cur);
         await rm(path, { force: true }); // stale (or unreadable) → take over
       }
     }
@@ -733,11 +752,11 @@ export class AccountLocks {
   /** Whether `holder` of this process holds the account's lock (exclusive or a session lease) right now. */
   async holds(accountId: string, holder: string): Promise<boolean> {
     const cur = await this.read(accountId);
-    if (cur !== undefined && cur.holder === holder && cur.pid === this.pid) return true;
+    if (cur !== undefined && cur.holder === holder && this.mine(cur)) return true;
     if (!LOCK_HOLDER.test(holder)) return false;
     try {
       const info = JSON.parse(await readFile(this.sharedFile(accountId, holder), 'utf8')) as AccountLockInfo;
-      return info.holder === holder && info.pid === this.pid;
+      return info.holder === holder && this.mine(info);
     } catch {
       return false;
     }
@@ -757,6 +776,26 @@ export class AccountLocks {
     } catch {
       return undefined;
     }
+  }
+
+  private info(holder: string): AccountLockInfo {
+    const at = (this.opts.now?.() ?? new Date()).toISOString();
+    return { holder, pid: this.pid, at, incarnation: this.incarnation };
+  }
+
+  /** Written by this process (its pid and incarnation). */
+  private mine(info: AccountLockInfo): boolean {
+    return info.pid === this.pid && info.incarnation === this.incarnation;
+  }
+
+  /**
+   * Whether a lock's process still holds it (VM-2034): this process's own; another live pid; a run kept for
+   * re-adoption. This pid from another incarnation is a crashed predecessor in a restarted container: stale.
+   */
+  private live(info: AccountLockInfo): boolean {
+    if (this.mine(info)) return true;
+    if (info.pid !== this.pid && this.alive(info.pid)) return true;
+    return this.opts.adoptable?.(info.holder) === true;
   }
 
   private alive(pid: number): boolean {
