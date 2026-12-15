@@ -103,8 +103,8 @@
   },
   {
    "id": "L4",
-   "severity": "P3",
-   "title": "Stall pause: every 3 more no-progress runs raise another '<project>: 3 runs without progress' card while the earlier ones stay open; only the newest card's answer ends the cooldown",
+   "severity": "P2",
+   "title": "Stall pause: each further no-progress streak raises another '<project>: 3 runs without progress' card while older ones stay open, and 'Resume now' on an older card leaves the pause",
    "screen": "Inbox (/inbox?project=shop), Needs me, Dashboard Needs-you card",
    "viewports": [
     "1280",
