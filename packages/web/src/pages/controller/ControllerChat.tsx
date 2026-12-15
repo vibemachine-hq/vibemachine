@@ -877,8 +877,11 @@ export function ControllerChat({
                   toolbarIn={toolbarIn}
                 />
               ) : refreshedFrom && history ? null : (
-                // Short inline code (a CLI line) never breaks inside a flag (VM-708).
-                <div className="px-4 py-6 text-[13px] text-tx2 [&_code]:whitespace-nowrap">{intro}</div>
+                // Short inline code (a CLI line) never breaks inside a flag (VM-708); a `data-wrap` code (a long slug)
+                // may break anywhere, or it ran past the panel on phones (VM-2104).
+                <div className="px-4 py-6 text-[13px] text-tx2 [&_code:not([data-wrap])]:whitespace-nowrap [&_code[data-wrap]]:[overflow-wrap:anywhere]">
+                  {intro}
+                </div>
               )}
               {/* Fresh context (task VM-77): the summary is written before the session ends; show that it is under way. */}
               {doRefresh.isPending && refreshStarted ? (

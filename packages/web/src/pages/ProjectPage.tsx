@@ -1347,7 +1347,12 @@ function ProjectControllerChat({ project }: { project: Project }) {
           <p className="mt-1 max-w-[72ch] [overflow-wrap:anywhere]">
             It plans milestones and tasks, keeps the backlog healthy, answers inbox items with you and changes the
             project&apos;s settings — ask it anything about {project.name}. From a terminal:{' '}
-            <code className="font-mono text-[12px] text-tx">{`vibem controller say "…" -p ${project.slug}`}</code>.
+            <code className="font-mono text-[12px] text-tx">vibem controller say &quot;…&quot; -p</code>{' '}
+            {/* The slug may wrap (VM-2104): a long one ran past the panel at 390 px. */}
+            <code data-wrap className="font-mono text-[12px] text-tx">
+              {project.slug}
+            </code>
+            .
           </p>
         </>
       }

@@ -229,6 +229,10 @@ describe('ProjectPage frame (task 62)', () => {
       c.setQueryData(['projects', project({}).id, 'controller'], null); // no session yet (task 406)
     });
     expect(html).toContain('vibem controller say');
+    // VM-2104: the slug is a code of its own that may wrap; the command before it does not break (VM-708).
+    expect(html).toMatch(
+      /<code class="[^"]*">vibem controller say &quot;…&quot; -p<\/code> <code data-wrap="true" class="[^"]*">shop<\/code>\./,
+    );
     // VM-1028: the line wraps inside the card on phones (long name or slug).
     // VM-1263: and keeps the 72ch prose measure on wide screens.
     expect(html).toMatch(/<p class="mt-1 max-w-\[72ch\] \[overflow-wrap:anywhere\]">It plans milestones/);
