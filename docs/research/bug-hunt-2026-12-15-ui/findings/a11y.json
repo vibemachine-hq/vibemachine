@@ -1,0 +1,308 @@
+{
+ "area": "a11y",
+ "status": "a11y helper pass of run 01M9WDXVQ7FDBTR7RCME5CX36T (done): 9 findings, each reproduced at least twice (two widths or two themes), cause read in code, duplicate check per finding; not filed",
+ "covered": [
+  "Seeded master (start-master.sh 3103 seed), headless Chromium 1259, scripts in .hunt/scripts/a11y: scan.mjs (CDP accessibility tree: unnamed or odd control names; landmarks, h1, document.title, live regions, duplicate ids, WCAG text contrast against the effective background, first Tab stops) on Dashboard, Inbox, Needs me, Board kanban and list, task page, Runs, run page, Controller, Memory, Nodes, Settings, project Settings, Usage, Search, Projects, Activity at 1280 light/dark and 390 light",
+  "Every control on those pages has an accessible name (CDP AX tree); the New task and Add node dialogs' fields are labelled; the Projects Sort select is named 'Sort' (the part-1 suspicion 'SortPriorityNameNewest' came from textContent, not the accessible name) — fine",
+  "Landmarks: one main, nav 'Main' plus labelled section navs on every page; lang=en; document.title follows the route — fine (run page see A5)",
+  "Focus rings (rings.mjs): 2 px accent outline with 2 px offset on cards, chips, buttons, inputs, selects, switches, tabs, links in light and dark; the controller composer shows focus on its wrapper — fine",
+  "Command palette: combobox + listbox, aria-activedescendant follows ArrowDown, Tab stays in the input, Escape closes — fine",
+  "Board card menu (⋯ Move to…): focus moves to the first item, arrows move, Escape returns focus to the button — fine",
+  "Board card keyboard move: Alt+Arrow moves a card between columns (aria-keyshortcuts announced) — works (feedback see A6)",
+  "Form errors of the New task dialog: aria-invalid + aria-describedby + role=alert, focus on the field — fine",
+  "prefers-reduced-motion: no running animation on Dashboard, Board, Runs, Nodes except the scroll-driven tab-strip fade — fine",
+  "Dark theme text contrast on the main screens: no failure except dimmed stale node metrics (suspicion)",
+  "Keyboard-only flows that work: answer an inbox question (focus the option, Enter; Undo is the next Tab stop inside a live region), open a task from the board (Enter), move a card (Alt+Arrow), card ⋯ menu, palette, login (focus in the field, wrong password announced with aria-invalid)",
+  "Drag-and-drop lists all have a keyboard alternative (board cards, lanes, sidebar projects, milestones, pipeline steps)",
+  "Pointer-only elements: none reachable only by mouse on 22 routes (the Settings label's repeated last word is aria-hidden on purpose)",
+  "Reflow at 320 px (WCAG 1.4.10) on 17 main routes: no horizontal scrolling, no <img> without alt",
+  "Usage charts are svg role=img with a descriptive aria-label (one wrong value, A8)",
+  "Phone sheets (Menu, Status, Sections, card actions) move focus in and return it on Escape (the Tab leak is part of A1)"
+ ],
+ "not_covered": [
+  "Real screen readers (NVDA, VoiceOver, TalkBack): only the Chromium accessibility tree and DOM checks",
+  "Run status changes and chat replies arriving live (no live node on this master; the lead's live pass covers live updates)",
+  "Text spacing override (WCAG 1.4.12) and Windows high-contrast mode",
+  "Workbench terminal and browser panes, Lightbox, pipeline editor"
+ ],
+ "findings": [
+  {
+   "id": "A1",
+   "severity": "P2",
+   "title": "Modals leak keyboard focus: Dialog never focuses itself, Tab walks out of dialogs, phone sheets and the drawer, closing drops focus",
+   "screen": "Every dialog built on Dialog (pages/controls.tsx, 61 files: Add node, Rename…, confirmations, Settings dialogs); New project (/projects › New › Product); New task (Board); task drawer at 390 (/projects/shop/board?task=SHO-1); phone sheets (ui/Sheet.tsx): Menu, Status, card actions (390)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. /nodes, Tab to 'Add node', press Enter. 2. Note where focus is, then press Tab 8 times. 3. Press Escape. 4. /projects › New › Product: press Tab 10 times. 5. Board: focus a card, Enter (drawer), at 390 press Tab twice. 6. Board › New task (+ Task), Escape. 7. At 390: Menu (top bar), Enter, press Tab 12 times; the same for 'Status: …' on the Board and a card's ⋯ sheet.",
+   "expected": "A modal (role=dialog aria-modal=true) moves focus into itself when it opens, keeps Tab and Shift+Tab inside, makes the page behind inert, and returns focus to the control that opened it when it closes (WAI-ARIA dialog pattern; WCAG 2.4.3). The full-screen phone drawer behaves like a modal too.",
+   "actual": "Add node (shared Dialog): focus stays on 'Add node' behind the scrim; the first Tab lands on an invisible full-screen 'Close' button (the scrim), Tabs 7-14 walk the Nodes page behind the dialog ('pi5-master', 'Remove gpu box', …) — 8 of 14 Tab presses outside the dialog, at 1280 light and 390 dark; after Escape focus is wherever it had wandered, not on 'Add node'. New project dialog: focus starts in the name field but the 9th Tab leaves it: 19 of 30 Tabs walk the sidebar behind it; nothing is inert (0 [inert] elements). New task: Escape closes it and focus falls to <body> (not back to '+ Task'). Task drawer at 390 covers the whole screen, but focus stays on the board card behind it; Tab moves through cards hidden under the drawer (elementFromPoint = the drawer) before reaching 'Close task'; at 1280 Escape from the drawer drops focus to <body>. Phone sheets move focus in and return it on Escape, but Tab leaves them after their last item and walks the page behind: Menu 8 of 12 Tabs outside, Status 7 of 12, card actions 5 of 12 (390 dark).",
+   "cause": "packages/web/src/pages/controls.tsx:217-271 (Dialog: only a window Escape listener; no initial focus, no focus trap, no return; the scrim is a focusable <button aria-label=\"Close\"> before the dialog); packages/web/src/pages/ProjectsPage.tsx:480-520 (New project: autofocus only); packages/web/src/pages/board/TaskForm.tsx:159-161 (focus in, no return); packages/web/src/pages/board/TaskDrawer.tsx:177, :222-223 (drawer: no focus move, no return); packages/web/src/ui/Sheet.tsx (focus in and return, no trap, page not inert)",
+   "paths": [
+    "packages/web/src/pages/controls.tsx",
+    "packages/web/src/pages/ProjectsPage.tsx",
+    "packages/web/src/pages/board/TaskForm.tsx",
+    "packages/web/src/pages/board/TaskDrawer.tsx",
+    "packages/web/src/ui/Sheet.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/a11y/a1-add-node-focus-behind-1280-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/a11y/a1-new-project-focus-1280-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/a11y/a1-drawer-focus-behind-390-dark.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/a11y/phone-menu-390-dark.png"
+   ],
+   "dup": "checked: vibem task similar --all and vibem search 'focus trap' / 'accessibility': only cosmetics tasks VM-424, VM-431, VM-430 (different); no open or done task on dialog focus. Confirms the part-1 suspicion 'the page behind the New project dialog is not inert'."
+  },
+  {
+   "id": "A2",
+   "severity": "P3",
+   "title": "Menus, radio groups and tab lists ignore the arrow keys: menus keep focus on their button, each radio and tab is its own Tab stop",
+   "screen": "/projects (New ▾, '<project> actions'), project header 'Pause ▾', controller 'Session actions' (390); radio groups: Inbox 'Show' (All/Needs me/FYI), Board 'View' (Kanban/List/Lanes/Milestones), Settings 'Settings shown' and every Segmented control; Board column tabs at 390",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. /projects: Tab to 'New', press Enter, then ArrowDown twice. 2. Tab to 'Shop actions', Enter, ArrowDown, Escape. 3. /projects/shop/board: Tab to 'Pause', Enter, ArrowDown. 4. /inbox: focus 'All' in the Show group, press ArrowRight / ArrowDown. 5. Board: focus 'Kanban' in View, ArrowRight. 6. At 390: Board column tab 'In progress', ArrowRight.",
+   "expected": "WAI-ARIA keyboard models for the roles the UI declares: a role=menu popup puts focus on its first item, ArrowUp/ArrowDown move, Escape returns focus to the button (as the board card menu ⋯ and the sidebar project menu already do); a radiogroup and a tablist are one Tab stop whose options follow the arrow keys.",
+   "actual": "Menus: New ▾, Pause ▾ and Session actions open with focus left on the button; ArrowDown does nothing; the items are reachable only by Tab. 'Shop actions' focuses 'Pin project', ArrowDown stays there and Escape drops focus to <body>. Radio groups (Segmented, Board View, Inbox Show): ArrowRight/ArrowDown change neither focus nor selection, and each option is a Tab stop (Inbox: 22 filter Tab stops before the first card). Board column tabs at 390 (role=tablist): 4 of 4 tabs are Tab stops, arrows do nothing, no aria-controls. Same at 1280 light and 390 dark. Of 13 files with role=\"menu\" only BoardPage.tsx and SidebarProjects.tsx handle arrows.",
+   "cause": "Menus: packages/web/src/pages/ProjectsPage.tsx:236-289 (NewMenu: role=menu, no focus move, no keys) and :390-400 (row menu: focus in, no arrows, no return); ProjectTopBar.tsx, ProjectPage.tsx, controller/SessionMenu.tsx, board/Lanes.tsx, automations/AutomationRow.tsx, InboxPage.tsx, tools/parts.tsx, containers/ContainersPanel.tsx, inbox/BulkBar.tsx, ui/rowlink.tsx (no ArrowDown handling; working example BoardPage.tsx:2111-2117). Radio groups: packages/web/src/pages/controls.tsx:49-96 (Segmented: role=radio buttons, all tabbable, no key handler), BoardPage.tsx:1051 and ProjectPage.tsx:358 (View). Tabs: BoardPage.tsx:1299 (Board columns tablist).",
+   "paths": [
+    "packages/web/src/pages/ProjectsPage.tsx",
+    "packages/web/src/pages/ProjectTopBar.tsx",
+    "packages/web/src/pages/ProjectPage.tsx",
+    "packages/web/src/pages/controller/SessionMenu.tsx",
+    "packages/web/src/ui/rowlink.tsx",
+    "packages/web/src/pages/InboxPage.tsx",
+    "packages/web/src/pages/inbox/BulkBar.tsx",
+    "packages/web/src/pages/board/Lanes.tsx",
+    "packages/web/src/pages/automations/AutomationRow.tsx",
+    "packages/web/src/pages/tools/parts.tsx",
+    "packages/web/src/pages/containers/ContainersPanel.tsx",
+    "packages/web/src/pages/controls.tsx",
+    "packages/web/src/pages/board/BoardPage.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/a11y/menu-projects-new-1280-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/a11y/menu-projects-new-390-dark.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/a11y/a2-radios-inbox-1280-light.png"
+   ],
+   "dup": "checked: vibem task similar --all: VM-424, VM-623, VM-95 (different); none about menu keyboard support"
+  },
+  {
+   "id": "A3",
+   "severity": "P3",
+   "title": "No skip link: keyboard users press Tab 25 times through the sidebar and top bar before reaching a page's content (Board)",
+   "screen": "Every page at 1280 (shell); /projects/shop/board measured",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Open /projects/shop/board at 1280. 2. Press Tab from the top of the page and count until focus enters <main>.",
+   "expected": "The first Tab stop is a 'Skip to content' link that moves focus to #main (WCAG 2.4.1 Bypass blocks); the shell already gives <main id=\"main\">.",
+   "actual": "The first Tab goes to the sidebar ('Needs me', 'Controller', 'Dashboard', …, pinned and recent projects, Activity, About, Expert mode, theme, Sign out, Collapse, Search, health, Turn on, Rename project, Pin project, …): 25 presses before the first control in <main>. The same on every page; the count grows with pinned projects.",
+   "cause": "packages/web/src/shell/Shell.tsx:255-265 (main#main exists, no skip link before the Sidebar at :296)",
+   "paths": [
+    "packages/web/src/shell/Shell.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/a11y/a3-board-tab12-1280-light.png"
+   ],
+   "dup": "checked: vibem task similar --all: VM-430, VM-1260, VM-424, VM-1264 (different, cosmetics); none about a skip link"
+  },
+  {
+   "id": "A4",
+   "severity": "P3",
+   "title": "Save errors are silent for screen readers: Settings save bar, project rename and New project show plain text (no role=alert)",
+   "screen": "/settings (save bar), project header Rename project (/projects/shop/board), /projects › New › Product",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Answer every POST/PATCH/PUT with 500 (Playwright route) — or, without a route, type a 150-character project name in New project. 2. /settings: toggle Quiet hours, Save. 3. Board: Rename project, add ' x', Enter. 4. New project: Create project.",
+   "expected": "A failed save is announced (role=alert or a polite live region) and the field at fault is marked (aria-invalid + aria-describedby), as the New task dialog does for its empty title.",
+   "actual": "The messages appear only visually: Settings 'Hunt: simulated server failure.' in a <span> in the save bar; Rename in a <p> under the field; New project 'Invalid request body.' in a <p> — none inside a live region, no aria-invalid, focus stays on the button. A screen-reader user hears nothing after pressing Save. In the web source 165 red error lines have no role=\"alert\" (50 have it).",
+   "cause": "packages/web/src/pages/ProjectsPage.tsx:578 (New project: <p className=\"… text-red\">{errorMessage(create.error)}</p>); packages/web/src/pages/ProjectPage.tsx:870, :919 (rename and header errors, plain <p>); packages/web/src/ui/ConfigEditor.tsx:395 (Settings save bar: <span className=\"text-red\">{error}</span>); grep -E '<p[^>]*text-red' packages/web/src: 165 lines without role=\"alert\", 50 with",
+   "paths": [
+    "packages/web/src/pages/ProjectsPage.tsx",
+    "packages/web/src/pages/ProjectPage.tsx",
+    "packages/web/src/ui/ConfigEditor.tsx",
+    "packages/web/src/pages/controls.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/a11y/err500-settings-1280-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/a11y/err500-rename-1280-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/a11y/form-new-project-long-1280-light.png"
+   ],
+   "dup": "checked: vibem search 'aria-live' / 'screen reader': VM-1142 (two radiogroups one name, different), VM-405 (fake label buttons, different); none about unannounced errors. B3 (part 1: name length 200 vs 100) is the trigger for the New project case, not the same bug."
+  },
+  {
+   "id": "A5",
+   "severity": "P3",
+   "title": "Two identical h1 on project pages and Settings ('Shop'/'Shop'), no heading for the section; a run page's title names no run",
+   "screen": "/projects/shop/board, /runs, /controller, /memory, /settings (project and global), a run page",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Open /projects/shop/board at 1280 and list the headings (screen-reader heading list or document.querySelectorAll('h1')). 2. Open /settings. 3. Open /projects/shop/runs/<id> and read document.title.",
+   "expected": "One h1 per page that names the page (e.g. 'Shop · Board'), section headings below it; a run page's title names the run (as task pages name the task: 'Shop · SHO-1 · VibeMachine').",
+   "actual": "Board, Runs, Memory, Controller, project Settings at 1280: h1 'Shop' in the top bar and h1 'Shop' in the project header, no heading says Board/Runs/…; /settings: h1 'Settings' in the top bar and again in the Settings header, the section name ('/ General') is outside the heading — at 1280 and 390. A run page's title is 'Shop · Runs · VibeMachine', the same as the Runs list.",
+   "cause": "packages/web/src/shell/Shell.tsx:619 (top bar <h1> with the page title) plus the page's own <h1>: packages/web/src/pages/ProjectPage.tsx:688 (project header) and packages/web/src/pages/settings/VaultSettings.tsx:26 (SettingsHeader: <h1>Settings</h1>, section in a <span>); the run page never sets its document title (Shell.tsx:127-175 setter)",
+   "paths": [
+    "packages/web/src/shell/Shell.tsx",
+    "packages/web/src/pages/ProjectPage.tsx",
+    "packages/web/src/pages/settings/VaultSettings.tsx",
+    "packages/web/src/pages/runs/**"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/a11y/a3-board-tab12-1280-light.png"
+   ],
+   "dup": "checked: vibem task similar --all 'duplicate h1 heading': none about headings or the run page title"
+  },
+  {
+   "id": "A6",
+   "severity": "P3",
+   "title": "Board: moving a card with Alt+Arrow gives screen-reader users no feedback (no live announcement of the new column)",
+   "screen": "/projects/shop/board (kanban)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Board, Tab to a card (its name is 'SHO-2 Cart badge…', aria-keyshortcuts Alt+Arrow…). 2. Press Alt+ArrowRight.",
+   "expected": "The move is announced ('SHO-2 moved to In progress') through a polite live region, as drag-and-drop boards do.",
+   "actual": "The card moves (SHO-2 To do → In progress at 1280 light; SHO-1 In progress → Review at 390 dark) and keeps focus, but nothing is announced: no live region receives text (the only live region on the page holds the scheduler banner). A screen-reader user cannot tell whether the move worked or where the card went.",
+   "cause": "packages/web/src/pages/board/BoardPage.tsx:1277 (keyMove) and :1803 (card onKeyDown): the move is sent, nothing is announced",
+   "paths": [
+    "packages/web/src/pages/board/BoardPage.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/a11y/card-move-1280-light.png"
+   ],
+   "dup": "checked: vibem task similar --all: none about announcing board moves"
+  },
+  {
+   "id": "A7",
+   "severity": "P3",
+   "title": "Light theme: tinted status chips and badges have 3.9–4.5:1 text contrast at 10–12 px (approval, active, test, careful, counts, 'Turn on')",
+   "screen": "Inbox, Needs me, Board header, Projects, Memory, Settings, Usage, Search, Scheduler banner (light theme; dark passes)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light"
+   ],
+   "steps": "1. Light theme, open /inbox and /projects/shop/board. 2. Measure the text/background contrast of the chips ('approval', 'Recommended', '1 urgent', 'active', 'test', 'state', 'careful'), the red count badges ('2') and the banner's 'Turn on'.",
+   "expected": "At least 4.5:1 for text under 18.66 px bold / 24 px (WCAG 1.4.3).",
+   "actual": "Amber rgb(138,106,0) on rgb(238,234,219) 4.21:1 ('test', 'careful', 'state', 'awaiting approval'); 'Turn on' amber on rgb(229,226,213) 3.91:1 (12 px); red rgb(194,47,40) on rgb(237,218,219) 4.21:1 (badge '2'); green rgb(26,122,53) on rgb(214,228,220) 4.13:1 ('active'); accent rgb(194,65,12) on rgb(246,228,221) 4.21:1 ('approval'), on rgb(240,228,224) 4.16:1 ('0 of 8'), 'Recommended' 4.48:1 at 10 px. Same values at 1280 and 390; the dark theme passes everywhere.",
+   "cause": "packages/web/src/ui/kit.tsx:25-27 (Pill: 'text in the tone colour on a 14 % tint') with the light theme tones of packages/web/src/styles.css:44-51 (--ac #c2410c, --yellow #8a6a00, --green #1a7a35, --red #c22f28): on a 14 % tint they reach only 3.9–4.5:1; the count badges and the scheduler banner's 'Turn on' use the same tints",
+   "paths": [
+    "packages/web/src/ui/kit.tsx",
+    "packages/web/src/styles.css"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/a11y/a7-inbox-1280-light.png"
+   ],
+   "dup": "checked: vibem search 'contrast': earlier audits (VM-597, VM-434, VM-1222) report no dark-mode contrast problem; VM-1776 (tab indicator, done, different); none about light chip contrast"
+  },
+  {
+   "id": "A8",
+   "severity": "P3",
+   "title": "Usage › Accounts: a chart's screen-reader label reads 'latest 5 h unknown%, weekly unknown%' for an account without window data",
+   "screen": "/usage (Accounts section, an account whose windows are unknown, e.g. the seed's codex-pi)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Open /usage. 2. Read the accessible name of the codex-pi window chart (svg role=img), e.g. with a screen reader or the accessibility tree.",
+   "expected": "'latest 5 h unknown, weekly unknown' (as the visible text says 'unknown'), or the values left out.",
+   "actual": "aria-label 'codex-pi: use of the 5 h and weekly windows over the range; latest 5 h unknown%, weekly unknown%; at its limit 20 min' at 1280 light and 390 dark; the visible text above the chart says 'unknown' correctly.",
+   "cause": "packages/web/src/pages/usage/AccountsSection.tsx:258 (`${pct(latest.five_hour) ?? 'unknown'}%` appends % to the fallback)",
+   "paths": [
+    "packages/web/src/pages/usage/AccountsSection.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/a11y/a8-usage-unknown-1280-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/a11y/a8-usage-unknown-390-dark.png"
+   ],
+   "dup": "checked: vibem task similar --all: VM-1821 (done: limit chart ignores the range, different), VM-433 (done: Usage cosmetics, different); none about the label"
+  },
+  {
+   "id": "A9",
+   "severity": "P3",
+   "title": "Phone: tabbing down a page scrolls the focused control under the fixed bottom tab bar, where it is hidden (Settings, Inbox, task page)",
+   "screen": "/settings, /inbox, /projects/shop/tasks/SHO-1 at 390 (any long page under the bottom tabs; also desktop zoomed to a phone width)",
+   "viewports": [
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. 390 px, open /settings. 2. Press Tab repeatedly (a hardware keyboard, or a desktop browser zoomed to ~400 %). 3. Watch the focused control when the page scrolls.",
+   "expected": "The focused control stays visible above the bottom tab bar (WCAG 2.4.11 Focus not obscured): #main keeps a scroll padding as tall as the bar.",
+   "actual": "Settings: 6 of 42 focused controls end up under the bar (e.g. 'Effort (dev, Claude)' select at y 791 of 844, only its ring's top edge peeks out); Inbox 2 of 36 (the 'Platform · Not tied to a project' group header fully hidden); task SHO-1 2 of 34 (an assumption's 'OK' link). Same in light and dark.",
+   "cause": "packages/web/src/shell/Shell.tsx:255-259 (#main is the scroll container under the fixed BottomTabs; it has padding-bottom 76 px for the end of the content but no scroll-padding-bottom, so scrolling a focused element into view puts it at the very bottom, under the bar) and :905 (BottomTabs fixed inset-x-0 bottom-0 z-20)",
+   "paths": [
+    "packages/web/src/shell/Shell.tsx",
+    "packages/web/src/styles.css"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/a11y/obscured-_settings-390-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/a11y/obscured-_inbox-390-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/a11y/obscured-_projects_shop_tasks_SHO_1-390-light.png"
+   ],
+   "dup": "checked: vibem task similar --all: VM-589 (cancelled: an e2e click hitting the tab bar, test-only), VM-1627 (done: #main the only scroll container — the cause's origin, not this bug), VM-614 (done: composer slash menu under the sticky chrome, different)"
+  }
+ ],
+ "suspicions": [
+  {
+   "title": "Stale node metrics (unreachable node) are dimmed with opacity-45 + grayscale: 2.2:1 (light) / 2.7:1 (dark) text contrast on Nodes and the Dashboard Nodes card",
+   "why_unconfirmed": "Deliberate 'last heartbeat' styling (NodesPage.tsx:575, kit.tsx:316); whether stale values must meet 4.5:1 is a design decision."
+  },
+  {
+   "title": "Controller chat and run transcripts have no role=log or polite live region for new messages: replies arriving during a session are not announced (only the 'working' status line is role=status, transcript/Transcript.tsx:1301)",
+   "why_unconfirmed": "Read in code only; no live session on this master (no node) to hear a reply arrive."
+  },
+  {
+   "title": "A run's status change (running → succeeded/failed) on the run page and the Board is not in a live region",
+   "why_unconfirmed": "Code only (RunLive.tsx has role=status for monitor errors only); not observed with a live run."
+  },
+  {
+   "title": "Route changes are not announced and focus stays on the clicked link (SPA navigation): screen-reader users get no cue that the page changed besides document.title",
+   "why_unconfirmed": "Common SPA behaviour, not a WCAG failure by itself; needs a real screen reader to judge."
+  },
+  {
+   "title": "Answering an inbox card by keyboard drops focus to <body> (the option button is replaced by the sent state); Chrome's next Tab still lands on Undo",
+   "why_unconfirmed": "The next Tab continues in place in Chromium; impact on screen-reader virtual cursors not tested."
+  }
+ ]
+}

@@ -10,49 +10,269 @@
  ],
  "findings": [
   {
-   "id": "B4",
-   "severity": "P2",
-   "title": "Inbox bulk actions on more than 200 selected items always fail: Resolve on 219 items gives 'Not sent: 218 items · Invalid request body.' because POST /inbox/bulk takes at most 200 ids; Retry and Needs me 'Accept all recommended' also send everything in one request"
-  },
-  {
    "id": "B1",
+   "verified": true,
    "severity": "P3",
-   "title": "Search and the command palette find no CJK word inside a title or question (购物车, 日期格式 → 'No results' while 21 tasks and 30 inbox items contain them); emoji searches never match",
-   "cause": "SQLite full-text tokenizer unicode61 (per the fork)"
+   "title": "Search and the command palette find no Chinese/Japanese word inside a title (购物车, 日期格式 → 'No results') and never match emoji",
+   "screen": "/search?q=…, command palette (Ctrl K) on any page",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Bulk seed: 20 tasks titled '修复购物车在切换语言后显示错误的价格和运费 #n' (\"fix the shopping cart …\"), 30 inbox questions '发票使用哪种日期格式？ (n)', tasks 'Emoji in product names 🛒🎁🔥 …'. 2. Open /search?q=购物车 (shopping cart). 3. Press Ctrl K and type 日期格式 (date format). 4. Search 🛒.",
+   "expected": "A word inside a CJK title finds it, as Latin, Cyrillic and Arabic words do (лічильників, الأسعار and Emoji each find 20).",
+   "actual": "'0 results · No results for “购物车”'; the palette 'No matching tasks, inbox items or memory.' for 日期格式; 🛒 0 results. Only the whole unbroken CJK run (the full title up to '#') or a prefix query of its first characters matches.",
+   "cause": "FTS5 tables use tokenize='unicode61 remove_diacritics 2' (packages/master/drizzle/0012_search_fts.sql:5 tasks_fts, inbox_fts; 0011_memory_fts.sql:6; 0067_transcripts_fts.sql:7): unicode61 keeps a run of CJK characters without spaces as one token and drops emoji as separators, so a word inside the run or an emoji is never a token (packages/master/src/api/search.ts).",
+   "paths": [
+    "packages/master/src/api/search.ts",
+    "packages/master/drizzle/**"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b1-search-cjk-1280-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b1-palette-cjk-1280-light.png"
+   ],
+   "dup": "checked: no open or done task about CJK/emoji search or the tokenizer (vibem search 'tokenizer', 'CJK search'; similar: VM-430, VM-427 unrelated cosmetics)"
   },
   {
    "id": "B2",
+   "verified": true,
    "severity": "P3",
-   "title": "'Needs you' counts disagree: Dashboard 129, Inbox 123, Needs me 100 (the Dashboard counts every open item, Needs me excludes stale ones); Inbox 'With a recommended option 92' vs Needs me 'Accept all recommended (72)'",
-   "note": "Merge with FL7 (and the lost sweep S1) into one task."
+   "title": "'Needs you' counts disagree across Dashboard (224), Inbox (218 need you) and Needs me (195); recommended 92 in the Inbox vs 72 on Needs me",
+   "screen": "/ (Needs you KPI), /inbox (header and Needs me tab), /needs-me (header, Accept all recommended), sidebar badges",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Bulk seed plus 95 open questions (224 open inbox items: 6 FYI — report, digest, update, assumption, 2 health; 26 stale because their task is done). 2. Open /, /inbox and /needs-me, read the counts. 3. In /inbox click Select, open Select ▾.",
+   "expected": "One meaning of 'needs you' and one number for it everywhere (or labels that say what each number counts); the recommended count of the Inbox and Needs me agree.",
+   "actual": "Dashboard 'Needs you 224 · 33 urgent' (390: '224 need you'): every open item, FYI and stale included. Inbox '218 need you · 6 FYI · 33 urgent · 26 stale', tab 'Needs me 218': FYI types out, stale in. Needs me page '195 owner actions across projects' and the sidebar 'Needs me' badge: stale out (−26) but health and assumption in (+3): 218 − 26 + 3 = 195. Inbox Select ▾ 'With a recommended option 92' vs Needs me 'Accept all recommended (72)' (stale in vs out). Inbox chip 'Health 2' vs Needs me chip 'Health 3'. Before the master's stale sweep ran (first minutes after start) Needs me counted the stale items too (126 vs 100 later on the same data), so the number also jumps without any change.",
+   "cause": "Three definitions: packages/web/src/pages/DashboardPage.tsx:187-189 (every open item, listInboxAll); packages/web/src/pages/inbox/grouping.ts:22-30 and :189-199 (FYI_TYPES assumption, health, node, update, digest, report, notice are not 'need you'; stale counted); packages/shared/src/needs-me.ts:19-30 and :62-73 (NEEDS_ME_INBOX_TYPES includes health, assumption, node; stale, muted and handled items excluded) used by GET /needs-me (packages/master/src/inbox/needs-me.ts) and the badge (packages/web/src/pages/needs-me/query.ts:18).",
+   "paths": [
+    "packages/web/src/pages/DashboardPage.tsx",
+    "packages/web/src/pages/inbox/grouping.ts",
+    "packages/shared/src/needs-me.ts",
+    "packages/web/src/pages/InboxPage.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b2-counts-1280-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b2-dash-390-dark.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b2-needsme-390-dark.png"
+   ],
+   "dup": "checked: VM-1752 (done: built the Needs me queue, different), VM-929 (done: inbox Needs me / FYI split, different), VM-690, VM-1027, VM-430 (different); none open. Same root as FL7 (flows pass): one task.",
+   "note": "One task together with FL7 (sidebar badge / Needs me page 6 vs Inbox Needs me tab 3 on the seed master: same three definitions)."
   },
   {
    "id": "B3",
+   "verified": true,
    "severity": "P3",
-   "title": "Name fields accept 200 characters but the master takes 100, and the UI shows only 'Invalid request body.' (seen for New project, Rename project and New schedule; same mismatch in code for New workshop, the setup wizard, automation rules and runbooks)"
+   "title": "Name fields take 200 characters but the master only 100: a longer project name fails with a bare 'Invalid request body.' below the form",
+   "screen": "/projects › New › Product (New project dialog); same input limit in Rename project, New schedule, automation rules, runbooks, the setup wizard",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Open /projects, New › Product. 2. Type a 119-character name (e.g. 'Розрахунок комунальних платежів для трьох квартир з лічильниками води, газу та електроенергії — 2027 рік, kvartal 1-4 ✓'). 3. Create project.",
+   "expected": "The field stops at the master's limit (100) or says 'Name: at most 100 characters' at the field before sending.",
+   "actual": "The field takes all 119 characters (maxLength 200) and shows the folder slug as if fine; POST /api/v1/projects answers 400 and the dialog shows only 'Invalid request body.' at the bottom, without naming the field or the limit (390: below the template grid, out of view of the Name field).",
+   "cause": "packages/shared/src/schemas/common.ts:50 (TEXT_LIMITS.name = 100) and :70 (NameText) vs maxLength={200} in packages/web/src/pages/FirstProjectFields.tsx:144 (New project), packages/web/src/pages/ProjectPage.tsx:1035 (rename), packages/web/src/pages/automations/SchedulesSection.tsx:416, packages/web/src/pages/automations/AutomationsPanel.tsx:533, packages/web/src/pages/workshop/RunbooksPage.tsx:526, packages/web/src/auth/SetupWizard.tsx:624; the dialog prints the API's generic message without its field details.",
+   "paths": [
+    "packages/web/src/pages/FirstProjectFields.tsx",
+    "packages/web/src/pages/ProjectPage.tsx",
+    "packages/web/src/pages/automations/**",
+    "packages/web/src/pages/workshop/RunbooksPage.tsx",
+    "packages/web/src/auth/SetupWizard.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b3-newproject-error-1280-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b3-newproject-error-390-dark.png"
+   ],
+   "dup": "checked: no task about name length limits or the bare 'Invalid request body.' (similar: VM-425, VM-430, VM-426 cosmetics, done, different; vibem search 'Invalid request body', 'maxLength')"
+  },
+  {
+   "id": "B4",
+   "verified": true,
+   "severity": "P2",
+   "title": "Inbox bulk actions and Needs me 'Accept all recommended' fail for more than 200 items: the UI sends every id in one request, the master takes at most 200",
+   "screen": "/inbox (selection mode: Select ▾ › All visible, then any action); /needs-me (Accept all recommended)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Bulk seed (start-master.sh … bulk) plus 95 more open questions through POST /inbox (224 open items). 2. Open /inbox, click Select, Select ▾ › 'All visible 224'. 3. Click 'Accept recommended · 92'; the dialog says 'Apply “Accept recommended” to 92 of 224 items?'; confirm. 4. Wait for the 10 s undo window.",
+   "expected": "The action applies to all 92 items it names (the UI splits the selection into requests of at most INBOX_BULK_MAX = 200 ids, or the master accepts the selection), or the UI says up front that at most 200 items can be changed at once.",
+   "actual": "POST /api/v1/inbox/bulk answers 400; the toast says 'Not sent: 92 items · Invalid request body.' and every card 'Not sent: A · Yes · Invalid request body.' with Undo/Retry; Retry sends the same request and fails again. Resolve… and Discuss together (224) fail the same way. Needs me 'Accept all recommended (N)' sends all N acceptable ids in one request too, so it fails once more than 200 items are acceptable (code; here 72). Reproduced at 1280 dark with Resolve… (reason given) on 222 of 223 items: 400 again; each card then reads 'Not sent: · Invalid request body.' (empty action label for Resolve).",
+   "cause": "packages/shared/src/inbox-bulk.ts:16 (INBOX_BULK_MAX = 200) and packages/shared/src/schemas/inbox.ts:466 (ids max 200); the web sends the whole selection unchunked: packages/web/src/pages/inbox/bulk-pending.ts:60-63 and :152 (send), packages/web/src/pages/inbox/BulkBar.tsx:124-133; packages/web/src/pages/NeedsMePage.tsx:70 (accept all). The selection itself has no cap (BulkBar 'All visible 224').",
+   "paths": [
+    "packages/web/src/pages/inbox/**",
+    "packages/web/src/pages/NeedsMePage.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b4-confirm-1280-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b4-result-1280-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b4-result-1280-dark.png"
+   ],
+   "dup": "checked: VM-933 (done: introduced bulk actions with the 200 cap — this is a bug in it), VM-690 (done: inbox list paging at 200, different), VM-928 (design, different); none open"
   },
   {
    "id": "B5",
+   "verified": true,
    "severity": "P3",
-   "title": "While a node is offline, Activity gets an identical 'inbox.updated · Node pi5-master is offline' row every 2 minutes"
+   "title": "An open health item is rewritten on every 2-minute check: Activity gets an identical 'inbox.updated · Node … is offline' row every 2 min",
+   "screen": "/activity (All), also the Inbox health item's version and every open page's inbox refetch",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. A master whose node is offline (the seed's pi5-master has no agent; any seeded master shows it within a few minutes). 2. Leave it running 10 min. 3. Open /activity.",
+   "expected": "While the facts stay the same, the open health item is updated quietly at most every HEALTH_SEEN_EVERY_MS (10 min), as VM-1760 intends; Activity shows one row (or one grouped row) for the episode.",
+   "actual": "Identical rows 'inbox.updated · Node pi5-master is offline · system' at 08:48, 08:51, 08:53, 08:55 … (one per health check), the item's version goes 2, 3, 4, 5. The only change each time is 'Seen on N checks in a row by the health watch' and the episode end time. Every row is also a live inbox.updated event that makes open pages refetch their inbox queries.",
+   "cause": "packages/master/src/doctor/watch.ts:117 writes the streak ('Seen on ${streak} checks in a row') into the context, so packages/master/src/inbox/health.ts:182-186 (repeat(): same = old context === new facts) never sees the same facts and the HEALTH_SEEN_EVERY_MS throttle (:70) never applies; each repeat publishes inbox.updated (:198).",
+   "paths": [
+    "packages/master/src/doctor/watch.ts",
+    "packages/master/src/inbox/health.ts"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b5-activity-1280-dark.png"
+   ],
+   "dup": "checked: VM-1760 (done: added the 10-min same-facts throttle — this is a bug in it), VM-125, VM-352 (done, different); none open"
+  },
+  {
+   "id": "B6",
+   "verified": true,
+   "severity": "P3",
+   "title": "Usage › Breakdown › Tasks on phones cuts every task title to about 8 characters ('Fix the ca…', 'Translate …'): the rows cannot be told apart",
+   "screen": "/usage?project=bulk&by=task (Breakdown, Tasks tab)",
+   "viewports": [
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Bulk seed. 2. Open /usage?project=bulk&by=task at 390 px. 3. Scroll to Breakdown › Tasks.",
+   "expected": "The task title is readable on a phone (wraps to two lines, or the numbers move under the title as in other phone tables); the hover title of the desktop does not exist on touch.",
+   "actual": "The Task column gets about 90 px beside Runs, Cost and Change: 'BUL-9 Fix the ca…', 'BUL-8 Translate …', 'BUL-13 Emoji in …', 'BUL-91 修复购物…'; only the key tells the rows apart. At 1280 the same rows fit or have a title tooltip.",
+   "cause": "packages/web/src/pages/UsagePage.tsx:940-958 (breakdown row: name cell 'min-w-0 truncate' with a title attribute only, four fixed columns on every width)",
+   "paths": [
+    "packages/web/src/pages/UsagePage.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b6-usage-bytask-crop-390-dark.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b6-usage-bytask-1280-light.png"
+   ],
+   "dup": "checked: VM-433 (done: Usage cosmetics — expensive runs columns, chart labels; not this table on phones), VM-1978 (round 2: project selector size at 390, different), VM-430/431/623 (different); none open"
+  },
+  {
+   "id": "B7",
+   "verified": true,
+   "severity": "P3",
+   "title": "Right-to-left titles are laid out as left-to-right text: a cut Arabic title shows its last word instead of its first, wrapped lines start on the left",
+   "screen": "Usage › Breakdown › Tasks (390), Board list and cards, task page title, inbox cards (every place that shows user text)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Bulk seed: tasks titled 'إصلاح عرض الأسعار في سلة التسوق عند تغيير البلد #n' (BUL-4, BUL-12, BUL-20 …). 2. Open /usage?project=bulk&by=task at 390: row BUL-20. 3. Open /projects/bulk/board?view=list at 390: BUL-156. 4. Open /projects/bulk/tasks/BUL-4 at 1280.",
+   "expected": "User text gets its own direction (dir=\"auto\" or unicode-bidi: plaintext): an Arabic title starts at the right, a cut one shows its first words with the ellipsis on the left, wrapped lines align right.",
+   "actual": "Usage at 390: 'BUL-20 19# البلد…' — the visible part is the title's END (its last word 'البلد' and the number), the start is cut off. Board list at 390: the two wrapped lines of BUL-156 are left-aligned. Task page: the Arabic title is left-aligned. There is no dir attribute or unicode-bidi rule anywhere in packages/web/src.",
+   "cause": "No dir=\"auto\" / unicode-bidi: plaintext on user-text elements (grep over packages/web/src finds none): titles inherit the page's LTR direction, so an RTL run is ordered right-to-left inside an LTR box and text-overflow: ellipsis cuts its logical start.",
+   "paths": [
+    "packages/web/src/**"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b6-usage-bytask-crop-390-dark.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/sw-list-390-dark.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b7-task-rtl-1280-light.png"
+   ],
+   "dup": "checked: no task about RTL/bidi of user text (vibem search 'RTL' only finds VM-425's path-truncation trick; similar: VM-425/430/431/433 cosmetics, different); none open"
+  },
+  {
+   "id": "B8",
+   "verified": true,
+   "severity": "P3",
+   "title": "Project header 'Needs you' and the sidebar project badges count only the first 200 open inbox items: Bulk shows 173 while its inbox has 185",
+   "screen": "Project header Needs you button (/projects/bulk/*), phone top bar, sidebar project rows",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Bulk seed plus 95 open questions: 224 open inbox items in all, 185 of project bulk. 2. Open /projects/bulk/board: the header button says 'Needs you 173' (phone: inbox icon 173). 3. Click it: /inbox?project=bulk says 'All 185 · Needs me 185'.",
+   "expected": "The project's Needs you count is the number of its open items (185), the same as the inbox it opens.",
+   "actual": "173: GET /inbox?status=open&limit=200&fields=id,project_id returns the newest 200 of 224 open items (next_cursor set), 173 of them in bulk; the 12 older bulk items are not counted. The sidebar project badges use the same numbers (shown as 99+ here).",
+   "cause": "packages/web/src/shell/SidebarProjects.tsx useOpenInboxByProject() (one page, limit 200, next_cursor ignored), used by packages/web/src/pages/ProjectPage.tsx:210-213 (header openInbox) and the sidebar badges. VM-690 (done 2026-12-05) fixed the same 200-cap in the Inbox, the shell count and the Dashboard (listInboxAll) but not this hook.",
+   "paths": [
+    "packages/web/src/shell/SidebarProjects.tsx",
+    "packages/web/src/pages/ProjectPage.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/sw-board-390-dark.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/sw-inbox-390-dark.png"
+   ],
+   "dup": "checked: VM-690 (done 2026-12-05: same 200-item cap fixed in the Inbox, shell and Dashboard; this per-project hook was not covered — related, not a duplicate), VM-1631, VM-1260 (different); none open"
+  },
+  {
+   "id": "B9",
+   "verified": true,
+   "severity": "P3",
+   "title": "Dialogs say aria-modal but do not keep keyboard focus: Tab walks from the New project dialog into the page behind it",
+   "screen": "/projects › New › Product (New project dialog); the shared Dialog of pages/controls.tsx (57 pages use it)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Open /projects, New › Product. 2. Press Tab 40 times and watch where the focus is (document.activeElement).",
+   "expected": "Focus stays inside the modal dialog (Tab from the last control goes to the first), the page behind is inert, as aria-modal=\"true\" promises to screen readers.",
+   "actual": "32 of 40 Tab presses at 1280 (27 at 390) put the focus on links and buttons behind the scrim (sidebar, project rows); no element is inert. Escape closes the dialog.",
+   "cause": "packages/web/src/pages/ProjectsPage.tsx:505-516 (own dialog markup, aria-modal only) and the shared Dialog packages/web/src/pages/controls.tsx:217-270 (Escape handler only, no Tab trap, no inert background).",
+   "paths": [
+    "packages/web/src/pages/controls.tsx",
+    "packages/web/src/pages/ProjectsPage.tsx"
+   ],
+   "shots": [],
+   "dup": "checked: no task about dialog focus traps (vibem search 'focus trap' empty; similar VM-418/430/424 different); none open",
+   "note": "Was the part-1 suspicion 'The page behind the New project dialog is not inert'. Belongs to the keyboard/screen-reader area too: merge with the a11y pass's dialog focus finding if it has one (one task). Evidence is the Tab count from .hunt/scripts/bulk/susp.mjs, no screenshot."
   }
  ],
  "suspicions": [
   {
+   "title": "A backlog task offers 'Reopen' (it moves the task to ready) and on the phone its first action is 'Mark done'",
+   "why_unconfirmed": "Checked: works as designed — DESIGN §Board: 'Dropping backlog cards above the divider reopens them (ready)'; packages/web/src/pages/board/model.ts ACTION_FROM.reopen includes backlog and BAR_FIRST puts done before reopen. A wording/design question ('Make ready'), not filed."
+  },
+  {
    "title": "Long titles clipped without a tooltip on Usage and the Board list",
-   "why_unconfirmed": "From a DOM scan; no screenshot looked at."
-  },
-  {
-   "title": "Projects › Sort select's accessible name reads 'SortPriorityNameNewest'",
-   "why_unconfirmed": "Outside the fork's area, not checked further."
-  },
-  {
-   "title": "The page behind the New project dialog is not inert",
-   "why_unconfirmed": "Outside the fork's area, not checked further."
-  },
-  {
-   "title": "A backlog task offers 'Reopen', and on the phone its main button is 'Mark done'",
-   "why_unconfirmed": "Outside the fork's area, not checked further."
+   "why_unconfirmed": "Checked: the Usage breakdown rows have a title tooltip at 1280 (UsagePage.tsx:945); on phones the cut is filed as B6. The Board list clamps the 300-character and unbroken titles to two lines without a tooltip, but one click opens the drawer with the full title: cosmetic, not filed."
   }
  ]
 }

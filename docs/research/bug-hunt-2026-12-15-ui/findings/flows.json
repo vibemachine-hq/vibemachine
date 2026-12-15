@@ -1,6 +1,6 @@
 {
  "area": "flows",
- "status": "reported by the flows fork (own masters, clicked in the browser); NOT yet checked for duplicates (the fork ran no 'vibem task similar'), screenshots lost: verify, re-shoot and check duplicates before filing",
+ "status": "verified by the flows helper of run 01M9WDXVQ7FDBTR7RCME5CX36T on c52a8d54 (develop): each finding reproduced twice in the browser, cause read in the code, duplicate check with vibem task similar --all",
  "covered": [
   "Fresh install: setup wizard 5 steps, first project, first task, dashboard checklist (1280)",
   "New project (blank, template, validation, taken name)",
@@ -21,70 +21,334 @@
   {
    "id": "FL1",
    "severity": "P2",
-   "title": "Dashboard 'Tasks done today' never counts a task the owner or a run moves to done: it counts task.done activity events, which the master never writes",
-   "note": "The fork suggests it may be P1 (wrong data shown as truth)."
+   "title": "Dashboard 'Tasks done today' never counts a task moved to done: it counts task.done activity events, but the master writes task.updated",
+   "note": "The fork suggests it may be P1 (wrong data shown as truth).",
+   "verified": true,
+   "screen": "Dashboard (/)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Seeded master (scripts/seed-ui.mjs; it inserts one demo task.done activity row). 2. Dashboard: 'Tasks done today 1'. 3. Mark a task done: SHO-2 through POST /tasks/SHO-2/done, SM-5 through its task page › Mark done (390 dark). 4. Reload the Dashboard.",
+   "expected": "Tasks done today counts every task that reached done since midnight (owner, controller, test run), so 3 here.",
+   "actual": "Still '1 since midnight' (only the seed's demo row). Activity shows 'task.updated owner SHO-2: ready → done' and 'SM-5: review → done'; GET /activity?type=task.done returns only the seeded row. On a real install (no seed rows) the KPI stays 0 forever.",
+   "cause": "packages/web/src/pages/DashboardPage.tsx:158-162 (listActivity type 'task.done'; shown at :225 phone and :271 desktop); the master writes no task.done event: every status change is type 'task.updated' with data.to (e.g. packages/master/src/runs/service.ts:4033, tasks/release.ts:48); the activity type filter matches the exact type or its 'task.done.' prefix (packages/master/src/db/repositories/system.ts:276-277). The e2e seed inserts a task.done row (scripts/seed-ui.mjs:1072), which hides the bug in tests.",
+   "paths": [
+    "packages/web/src/pages/DashboardPage.tsx",
+    "packages/master/src/api/activity.ts",
+    "scripts/seed-ui.mjs"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl1-dashboard-1280-light-crop.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl1-sm5-1.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl1-dashboard-390-dark.png"
+   ],
+   "dup": "checked: vibem task similar --all and vibem search 'done today' / 'task.done': no task about this KPI (VM-383 is the accounts meter, VM-934 stale inbox)"
   },
   {
    "id": "FL2",
    "severity": "P3",
-   "title": "New project: the name hint promises folder/repos 'shop' for a name that is already taken; the project is silently created as shop-2, a second project also named 'Shop'"
+   "title": "New project with a name already in use: the hint promises folder and repos 'shop', then a second project also named 'Shop' is created silently as shop-2",
+   "verified": true,
+   "screen": "Projects › New project (/projects?new=1)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Seeded master (project Shop, slug shop). 2. Projects › New › New project, type the name 'Shop'. 3. Read the hint under Name. 4. Create. Again at 390 dark with 'Sync Music'.",
+   "expected": "The hint shows the slug the project will really get (shop-2) or warns that a project named Shop exists, before Create.",
+   "actual": "The hint says 'Folder and repos: shop · created automatically'; Create opens /projects/shop-2 and the list shows two projects named 'Shop' (keys SHO and S2) with nothing telling them apart. Every project picker then lists 'Shop' twice too (Inbox project filter; Settings › API tokens › Create token scope 'Controller of Shop' twice). Same with 'Sync Music' → sync-music-2.",
+   "cause": "packages/web/src/pages/ProjectsPage.tsx:545 shows slugify(form.name) without checking taken slugs; the master allocates uniqueSlug (packages/master/src/projects/service.ts:248, SPEC §548 'taken slugs get -2'). No duplicate-name check on either side.",
+   "paths": [
+    "packages/web/src/pages/ProjectsPage.tsx",
+    "packages/web/src/pages/FirstProjectFields.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl2-a-sheet.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl2-b-hint.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl2-b-created.png"
+   ],
+   "dup": "checked: vibem task similar --all: no match (VM-427, VM-619, VM-1252 are other screens)"
   },
   {
    "id": "FL3",
    "severity": "P3",
-   "title": "Dashboard 'Get to the first run' checklist goes backwards when a second project is created: First task turns undone and the later steps with it"
+   "title": "Dashboard 'Get to the first run' checklist goes backwards when another project is created: First task and the run step turn undone for the new empty project",
+   "verified": true,
+   "screen": "Dashboard (/) › Get to the first run",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. A master whose first run has not succeeded yet, with a project that has a task (seed: 'Get to the first run 4 of 5 done … First task (done) 1 in Квартирна бухгалтерія'). 2. Create another project (Projects › New › New project). 3. Back to the Dashboard.",
+   "expected": "Steps already done stay done (the checklist tracks the owner's first run, not whichever project is newest).",
+   "actual": "'3 of 5 done': First project names the new project, First task is undone ('One line is enough. Open the board') and the run step points at the empty project.",
+   "cause": "packages/web/src/pages/FirstRunChecklist.tsx:108-111 picks the newest product project and derives the task/run steps from it only (:113-126), while the checklist stays visible until the first run succeeded (:87-92).",
+   "paths": [
+    "packages/web/src/pages/FirstRunChecklist.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl3-checklist-crop.png"
+   ],
+   "dup": "checked: VM-1657, VM-1750 (the features, done), VM-1749 (onboarding audit): none about the checklist going backwards"
   },
   {
    "id": "FL4",
    "severity": "P3",
-   "title": "Inbox › Answered (and Archive): the project group header still says '1 need you' for a group whose only item is answered"
+   "title": "Inbox › Answered and Archive: a project group header says '1 need you' although its only item is answered or resolved",
+   "verified": true,
+   "screen": "Inbox (/inbox?status=answered, /inbox?status=archive)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Seeded master. 2. Answer the Shop approval 'Deploy v1.4 of Shop to production' (Approve) and the KB question (option a). 3. Open Inbox › status Answered, then Archive.",
+   "expected": "Group headers of the Answered and Archive views count what they show (e.g. '1 answered'), never 'need you'.",
+   "actual": "Answered: '1 answered' and the group 'Shop 1 need you' over the answered approval. Archive: groups '1 need you', '2 FYI', '3 FYI' (the resolved approval counts as need you). Same at 390 dark.",
+   "cause": "packages/web/src/pages/inbox/grouping.ts:164-167 counts every item by type (isFyi → fyi, else needs) regardless of its status; packages/web/src/pages/inbox/InboxGroups.tsx:109-116 prints group.needs as 'need you' in every view.",
+   "paths": [
+    "packages/web/src/pages/inbox/grouping.ts",
+    "packages/web/src/pages/inbox/InboxGroups.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl4-a-answered-crop.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl4-b-answered.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl4-a-archive.png"
+   ],
+   "dup": "checked: VM-1260 (project page cosmetics, other), VM-690 (paging), VM-934 (stale items), VM-1631 (phone toolbar): none about the group counts"
   },
   {
    "id": "FL5",
    "severity": "P2",
-   "title": "Settings: unsaved changes are dropped without a warning when you leave Settings (any sidebar link, a reload or closing the tab); the 'N unsaved changes' bar gives no guard"
+   "title": "Settings drop unsaved changes without a warning: leaving through a link (sidebar or an in-page link such as 'Model rules') or reloading discards the 'N unsaved changes'",
+   "verified": true,
+   "screen": "Settings (/settings, every section) and project Settings (/projects/<slug>/settings)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. /settings › General: set Max dev runs 8 → 7; the sticky bar says '1 unsaved change · Discard · Save'. 2. Click Dashboard in the sidebar (or any link, or reload). 3. Go back to Settings. Again at 390 dark in /projects/shop/settings?section=limits (Context warning (dev)).",
+   "expected": "Leaving with pending edits asks first (stay / discard), or the edits are kept as a draft until saved or discarded (the bar 'N unsaved' promises they are pending).",
+   "actual": "No prompt (no dialog, no beforeunload); back on Settings the value is the saved 8 again and the bar is gone: the edit is lost silently. Same in project Settings on the phone.",
+   "cause": "No navigation or beforeunload guard anywhere in packages/web/src (grep beforeunload/useBlocker: only the inbox send queues); the pending edits live in ConfigEditor component state (packages/web/src/ui/ConfigEditor.tsx:376-400 SaveBar), lost on unmount.",
+   "paths": [
+    "packages/web/src/ui/ConfigEditor.tsx",
+    "packages/web/src/pages/settings/**",
+    "packages/web/src/pages/project/**"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl5-a-sheet.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl5-a-dirty.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl5-b-dirty.png"
+   ],
+   "dup": "checked: vibem task similar --all (none) and vibem search 'unsaved': VM-343 (no auto-reload on a new deploy while editing, different), VM-1987 (Rules editor during a save, different), VM-282, VM-407 (other)"
   },
   {
    "id": "FL6",
    "severity": "P3",
-   "title": "History › Undo by actor / time range: the preview names milestones and deleted tasks by raw ULID ('delete milestone 01M9…') and the page logs a 404"
+   "title": "History › Undo by actor / time range: the preview names milestones, memory and deleted tasks by raw ULID ('delete milestone 01M9…') and logs a 404 for a deleted task",
+   "verified": true,
+   "screen": "History (/history) › Undo by actor / time range",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. As the owner create milestone 'Hunt milestone v2' in Shop, create task SHO-3 and delete it. 2. /history › Undo by actor / time range: Actor owner, Range Last 10 minutes, Preview.",
+   "expected": "Each plan row names what it changes: 'M0 · Hunt milestone v2', 'SHO-3 · Hunt temp task to delete (deleted)', no failing request.",
+   "actual": "Rows 'skip task 01M9WEJ75Z8C5AX50SFKMZ6AS3 deleted' and 'delete milestone 01M9WEJB4XV0Z7EXMZ5PTA1D6K'; GET /api/v1/tasks/01M9WEJ75Z… answers 404 and the console logs it. Same at 390 dark.",
+   "cause": "packages/web/src/pages/HistoryPage.tsx:458-476 (UndoTarget): only tasks (fetched one by one with getTask, 404 for a deleted task) and projects/config get a name; every other entity prints its id. The undo plan of POST /history/undo carries no label.",
+   "paths": [
+    "packages/web/src/pages/HistoryPage.tsx",
+    "packages/master/src/history/**"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl6-b-plan.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl6-a-plan-s.png"
+   ],
+   "dup": "checked: vibem task similar --all: only VM-430 (settings cosmetics, other)"
   },
   {
    "id": "FL7",
    "severity": "P3",
-   "title": "'Needs me' means two different things: the sidebar badge and the Needs me page count 6 (health, agent decisions, node items included) while the Inbox 'Needs me' tab counts 3",
-   "note": "Overlaps bulk B2 and the lost sweep S1: one task."
+   "title": "'Needs me' means three things: Dashboard 'Needs you 7', sidebar badge and Needs me page 4, Inbox 'Needs me 1 · 1 need you' on the same data",
+   "note": "Same root cause as bulk B2 (verified on the bulk seed): file ONE task for FL7 + B2.",
+   "verified": true,
+   "screen": "Dashboard (/), sidebar/phone tab badge, Needs me (/needs-me), Inbox (/inbox, Needs me segment)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Seeded master (after answering one question and one approval). 2. Read Dashboard 'Needs you', the sidebar 'Needs me' badge, the Needs me page header and the Inbox header and its 'Needs me' segment.",
+   "expected": "One meaning of 'needs you/me' and one number for it everywhere, or labels that say what each number counts.",
+   "actual": "Dashboard 'Needs you 7 · 2 urgent'; sidebar 'Needs me 4' and /needs-me '4 owner actions across projects' (Questions 1, Health 3); Inbox '1 need you · 6 FYI', segment 'Needs me 1' (Questions 0, Limits 1). Same at 390 dark (tab bar badge 4, '7 need you' on the dashboard). Health items count as FYI in the Inbox but as owner actions on Needs me.",
+   "cause": "Three definitions: packages/web/src/pages/DashboardPage.tsx (every open item), packages/web/src/pages/inbox/grouping.ts:21-30 (FYI types incl. health, node, limit… not 'need you'), packages/shared/src/needs-me.ts (NEEDS_ME types incl. health, stale excluded) used by GET /needs-me and the badge.",
+   "paths": [
+    "packages/web/src/pages/DashboardPage.tsx",
+    "packages/web/src/pages/inbox/grouping.ts",
+    "packages/shared/src/needs-me.ts",
+    "packages/web/src/pages/NeedsMePage.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl7-a-sheet.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl7-b-dash.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl7-b-inbox-needs.png"
+   ],
+   "dup": "checked: vibem task similar --all and search 'needs me count': VM-1752/VM-929/VM-1440 (the features, done), VM-690 (paging): none open about the disagreement"
   },
   {
    "id": "FL8",
    "severity": "P3",
-   "title": "Settings › Recent changes: reverting a permission says 'it inherits the default again (now deny)' without naming the default (allow); 'not set' vs 'not set in this layer' mixed",
-   "note": "Left over from VM-1833 (done): file as a regression of VM-1833 if it reproduces."
+   "title": "Recent changes › Revert of a permission says 'it inherits the default again (now deny)' without naming the default (allow); null values read 'not set', unset ones 'not set in this layer'",
+   "note": "Left over from VM-1833 (done): file as a regression of VM-1833 if it reproduces.",
+   "verified": true,
+   "regression_of": "VM-1833",
+   "screen": "Settings › General (/settings) › Recent changes, after a change on Settings › Permissions",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. /settings/permissions: Dev runs tasks.read allow → deny, Save. 2. /settings › Recent changes: the row 'Permissions › dev › tasks › read · not set in this layer → deny'; click its Revert.",
+   "expected": "As VM-1833 fixed for other keys ('it inherits on (default) again (now off)' for cluster.scheduler): 'it inherits allow (default) again (now deny)'. One wording for a key without a value.",
+   "actual": "Dialog: 'Removes the value from this layer; it inherits the default again (now deny).' — the default is not named. The panel mixes 'Repo host · not set → Built-in' (null) with 'not set in this layer → deny' (unset), although VM-1833's handoff says unset values read 'not set in this layer' consistently. Same at 390 dark.",
+   "cause": "packages/web/src/ui/ConfigChanges.tsx:88-95 (defaultValueText walks DEFAULT_CONFIG; the permissions block there is empty per role, packages/shared/src/config/schema.ts:1794-1800, because permission defaults come from the capability catalogue, so it falls back to 'the default'); packages/web/src/ui/config.ts:224 renders null as 'not set' while ConfigChanges.tsx:85 renders undefined as 'not set in this layer'.",
+   "paths": [
+    "packages/web/src/ui/ConfigChanges.tsx",
+    "packages/web/src/ui/config.ts"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl8-a-dialog-crop.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl8-a-panel.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl8-b-dialog.png"
+   ],
+   "dup": "checked: VM-1833 (done 2026-12-13: the same bug for config keys; its fix does not cover permissions.* keys, whose defaults are not in DEFAULT_CONFIG): file as a left-over of VM-1833, not a new kind"
   },
   {
    "id": "FL9",
    "severity": "P3",
-   "title": "A task drawer left open on another device keeps showing a task deleted elsewhere as live (status, Start / Run now / Add note enabled) and refetches a 404 on every live update"
+   "title": "A task drawer left open keeps showing a task deleted elsewhere as live (status, Start / Mark done / Run now enabled) and refetches 404s on every live update",
+   "verified": true,
+   "screen": "Board drawer (/projects/<slug>/board?task=<KEY>)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Open /projects/sync-music/board?task=SM-9 (drawer open). 2. On another device (here the API) delete SM-9. 3. Let a live event arrive (another task created). Again at 390 dark with SM-6.",
+   "expected": "The drawer says the task was deleted (or closes) and offers no actions on it; no repeated requests for a task that is gone.",
+   "actual": "The card leaves the board, but the drawer keeps 'SM-9 ready · Exclusive-mode output on USB DACs' with Start, Mark done, Back to backlog, Block, Cancel task and Run this task now… enabled. GET /tasks/SM-9, /tasks/<id>/attachments and /notes answer 404 and the console logs each. On the phone only the Notes section says 'Task not found.' under a task shown as ready with Run now… and Start.",
+   "cause": "packages/web/src/pages/board/TaskDrawer.tsx:214-220: the task query has placeholderData from the board list and falls back to the stale q.data/listed on error; a 404 is never treated as deleted, and every tasks-domain event refetches it.",
+   "paths": [
+    "packages/web/src/pages/board/TaskDrawer.tsx",
+    "packages/web/src/pages/board/BoardPage.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl9-a-sheet.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl9-b-after-s.png"
+   ],
+   "dup": "checked: vibem task similar --all: no similar tasks"
   },
   {
    "id": "FL10",
    "severity": "P3",
-   "title": "Board › Lanes: 'workflow.max_dev_runs is set by you in Settings → Models' links to a Settings section that does not exist (?section=models)"
+   "title": "Board › Lanes: 'workflow.max_dev_runs is set by you in Settings → Models' links to ?section=models, which opens the top of General; there is no Models section",
+   "verified": true,
+   "screen": "Board › Lanes (/projects/sync-music/board?view=lanes)",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. /projects/sync-music/board?view=lanes (the limit chip '3 of 3 parallel lanes'). 2. Click 'Settings → Models' in the line beside it.",
+   "expected": "The link names the real place (Settings › General › Work cycle › Max dev runs) and lands on that setting, scrolled into view and highlighted.",
+   "actual": "It opens /projects/sync-music/settings?section=models: the top of General (Project card); the section nav has no 'Models' entry and Max dev runs is far below the fold (not in the viewport). The phone lanes view does not show the line at all.",
+   "cause": "packages/web/src/pages/board/Lanes.tsx:262 (maxLanesHref → ?section=models, a former section alias that ProjectSettings maps to General with Advanced on, ProjectSettings.tsx:7) and packages/web/src/pages/board/LanesTab.tsx:94-97 (link text 'Settings → Models').",
+   "paths": [
+    "packages/web/src/pages/board/Lanes.tsx",
+    "packages/web/src/pages/board/LanesTab.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl10-a-sheet.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl10-c-target.png"
+   ],
+   "dup": "checked: vibem task similar --all: VM-413 (not-found states), VM-1259 (+ Lane enabled at max_lanes 1), VM-1260 (Repos link 'Settings › Git'): related cosmetics, none about this link"
   },
   {
    "id": "FL11",
    "severity": "P3",
-   "title": "Automation › Schedules: the list shows only the raw cron for the forms the dialog itself suggests ('0 9 * * mon', '@weekly'), while numeric weekdays read 'every Monday at 06:00'"
+   "title": "Automation › Schedules: a cron with a weekday name ('0 6 * * mon', the dialog's own example) is shown raw, while '0 6 * * 1' reads 'every Monday at 06:00'",
+   "verified": true,
+   "screen": "Project Automation › Schedules (/projects/shop/automations) and the New schedule dialog",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. /projects/shop/automations › + Schedule. 2. The cron hint suggests '0 6 * * mon' and '@weekly'. 3. Add schedules '0 9 * * mon', '@weekly', '0 6 * * 1'.",
+   "expected": "'0 9 * * mon' reads 'every Monday at 09:00' in the dialog and the list, like '0 6 * * 1'.",
+   "actual": "Dialog and list show only the raw '0 9 * * mon' (the dialog adds next times, no words); '0 6 * * 1' reads 'every Monday at 06:00'; '@weekly' reads 'every Sunday at 00:00' (the part-1 report that @weekly is raw did not reproduce).",
+   "cause": "packages/web/src/pages/automations/SchedulesSection.tsx:61-83 (cronInWords): the weekday field matches only (\\d|\\*|1-5), not mon…sun names, which the hint at :425 suggests.",
+   "paths": [
+    "packages/web/src/pages/automations/SchedulesSection.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl11-a-list-s.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl11-a-dialog.png"
+   ],
+   "dup": "checked: vibem task similar --all: VM-1252 (pipelines raw cron, done, other screen), VM-426 (automations cosmetics, done, no cron words): none about weekday names"
   }
  ],
  "suspicions": [
   {
-   "title": "Cancelling a task from the kanban card menu (Move to… › Cancelled) or the drawer has no confirmation and no feedback: the card just vanishes",
-   "why_unconfirmed": "May be by design (undo through History)."
+   "title": "Cancelling a task from the card menu or the drawer has no confirmation",
+   "why_unconfirmed": "Checked on c52a8d54: Cancel task changes the status at once (no dialog), but there is feedback — the drawer shows 'cancelled' with Reopen and the card leaves the open columns — and it is reversible. DESIGN.md:495 asks for a confirmation only for destructive actions (Stop run, Drain, Delete). Not filed."
   },
   {
-   "title": "After Delete task the open drawer refetches the deleted task: GET /api/v1/tasks/<key>, /attachments, /notes answer 404 and log console errors",
-   "why_unconfirmed": "Console noise only; see FL9."
+   "title": "A backlog task offers 'Reopen' (its backlog → ready move), and the phone action bar's first button is 'Mark done'",
+   "why_unconfirmed": "Reproduced on c52a8d54 (SM-12 created in backlog: desktop Mark done · Reopen · Block · Cancel task; phone bar Mark done · Reopen). The labels come from packages/web/src/pages/board/model.ts:47-71 and BAR_FIRST (:89); 'Reopen' for a task never closed and 'Mark done' before it read oddly, but neither DESIGN.md nor the VM-1598 drawer design names the backlog bar. A wording question for the owner, not filed."
+  },
+  {
+   "title": "After Delete task the open drawer refetches the deleted task (404s)",
+   "why_unconfirmed": "Part of FL9 (verified)."
   }
  ]
 }

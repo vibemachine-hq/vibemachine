@@ -1,0 +1,44 @@
+{
+ "area": "sweep",
+ "status": "full screen sweep by the sweep helper pass (fork of the lead), own seeded master on port 3104; in progress",
+ "covered": [
+  "121 routes x 4 (1280x860 light/dark, 390x844 touch light/dark) = 484 captures on the seed (scripts/seed-ui.mjs): all 69 STATIC routes of e2e/helpers.ts plus activity jobs/history tabs, board list/milestones views and drawer, task pages SHO-1/SHO-2, project automation/pipelines/runbooks/lanes/inbox redirects, every project settings section (integrations, mcp, skills, prompts, rules, tools, registry, repos, secrets, permissions, danger, models link), run pages of 7 runs (dev running + live tab, dev succeeded with log/artifacts/details tabs, test failed, merge lost, design, research, dev failed long Cyrillic project), node subpages (resources, runs, devices, tools, settings, system, logs), usage by node, share, global pipelines, all 8 integration kinds, settings templates/updates/diagnostics",
+  "Automatic per capture: horizontal scroll, raw undefined/NaN/null/[object Object]/Invalid Date, elements off-screen right, console errors/warnings, HTTP >= 400, failed requests, document title and h1s: no horizontal scroll, no raw placeholder (only legit text: 'undefined' inside the prompt text, 'null' in History config diffs), no console error or failed request on any of the 484 loads",
+  "Deep probe per route in 1280 light/dark and 390 dark: overlapping text boxes (clipped to their scroll/clip boxes), text cut without an ellipsis, light surfaces (luminance > 0.6) in dark theme, text contrast below 2.5:1: no light panel in dark, no text below 2.5:1, overlaps only content under the fixed phone tab bar, sticky headers and drawers (expected)",
+  "Looked at: contact sheets of 32 phone screens (390 light), 6 desktop dark screens, dashboard/usage at 1280 light, model table (VM-1957 rows) 1280 light / 390 dark, project controller with the limit line (VM-1984) 1280 light / 390 dark, glossary hints (VM-1982: one at a time, inside the viewport, close on an outside tap) 1280/390, long Cyrillic project board/memory/search and workshop chat 390 dark, dialogs and menus at 390 dark (New task, New project with internal scroll, palette, task actions sheet, project menu, Add node, Add provider account)",
+  "Not-found variants: unknown project, page, task, run, node, settings section, integrations tab: each names what is missing and links back"
+ ],
+ "not_covered": [
+  "Setup wizard on a fresh master (the flows pass covers it)",
+  "Live states (runs starting/ending) and error states (other passes)"
+ ],
+ "findings": [
+  {
+   "id": "S1",
+   "severity": "P3",
+   "title": "Runs list on the phone: a run card's metrics row breaks inside its items ('1 / task', 'peak — of 3 / GB', '5.0k / out') instead of wrapping whole items",
+   "screen": "/projects/<slug>/runs (phone cards), e.g. /projects/sync-music/runs",
+   "viewports": [
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Seeded master (scripts/seed-ui.mjs). 2. Open /projects/sync-music/runs at 390 px. 3. Look at the succeeded dev runs zafygkj9 and 13x3qwpk (each has a task, a recorded peak memory and tokens).",
+   "expected": "The metrics row keeps each item on one line ('1 task', 'peak — of 3 GB', '25k in · 5.0k out', '$0.50') and wraps whole items to a second line when they do not fit.",
+   "actual": "The row is squeezed into one line of shrinking items, so the words break inside items: '20m  1 / task  peak — of 3 / GB  25k in · 5.0k / out  $0.50'. Runs without a task or with a shorter peak ('of 1 GB') still fit, so cards of one list differ in height and shape. Started when VM-441 added the peak memory item to the row.",
+   "cause": "packages/web/src/pages/runs/RunsPage.tsx:590 (<span className=\"flex gap-3 …\"> without flex-wrap; its items have no whitespace-nowrap, so flex shrinks them and their text wraps)",
+   "paths": [
+    "packages/web/src/pages/runs/RunsPage.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/z-syncruns.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/sync-runs-390-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/z-syncruns-dark.png"
+   ],
+   "dup": "checked: VM-623 (done: other run page/list cosmetics: Log CPU, Skills mono, phone tabs, failed row chevron), VM-427/431/430/425/424 (other screens); no task names the metrics row wrap"
+  }
+ ],
+ "suspicions": []
+}
