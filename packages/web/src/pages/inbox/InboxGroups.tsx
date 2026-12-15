@@ -9,7 +9,7 @@ import { Link } from 'react-router';
 import type { ReactNode } from 'react';
 import { ago } from '../../ui/format.js';
 import { StatusPill, toneVar } from '../../ui/kit.js';
-import { inText, type ProjectGroup, type TaskGroup } from './grouping.js';
+import { inText, TO_ANSWER_HINT, type ProjectGroup, type TaskGroup } from './grouping.js';
 
 function Chevron({ open }: { open: boolean }) {
   return open ? (
@@ -108,11 +108,11 @@ export function ProjectGroupView({
   const counts = (
     <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1" data-testid="group-counts">
       {group.needs ? (
-        <span className="text-[12px] whitespace-nowrap text-tx2">
+        <span className="text-[12px] whitespace-nowrap text-tx2" title={TO_ANSWER_HINT}>
           <span className="font-mono font-semibold" style={{ color: toneVar('ac') }}>
             {group.needs}
           </span>
-          {' need you'}
+          {' to answer'}
         </span>
       ) : null}
       {group.fyi ? (

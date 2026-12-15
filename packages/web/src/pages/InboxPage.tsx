@@ -92,6 +92,7 @@ import {
   parseShow,
   parseSort,
   typesOf,
+  TO_ANSWER_HINT,
   type InboxSort,
 } from './inbox/grouping.js';
 
@@ -1006,7 +1007,10 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
 
   const showLabels = {
     all: <ShowLabel text="All" count={view === 'open' && known ? counts.all : undefined} />,
-    needs: <ShowLabel text="Needs me" count={view === 'open' && known ? counts.needs : undefined} />,
+    // 'To answer', not 'Needs me' (VM-2080): Needs me (the page) also counts health, node items and agent decisions.
+    needs: (
+      <ShowLabel text="To answer" count={view === 'open' && known ? counts.needs : undefined} title={TO_ANSWER_HINT} />
+    ),
     fyi: <ShowLabel text="FYI" count={view === 'open' && known ? counts.fyi : undefined} />,
   };
   const projectSelect = (
@@ -1094,11 +1098,11 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
             <span data-testid="count-unknown">{list.isError ? 'Could not load the inbox' : 'Loading the inbox…'}</span>
           ) : view === 'open' ? (
             <>
-              <span data-testid="count-needs">
+              <span data-testid="count-needs" title={TO_ANSWER_HINT}>
                 <span className="font-mono text-[20px] font-semibold" style={{ color: toneVar('ac') }}>
                   {counts.needs}
                 </span>
-                {' need you'}
+                {' to answer'}
               </span>
               <span data-testid="count-fyi">
                 <span className="font-mono text-[20px] font-semibold text-tx">{counts.fyi}</span>
@@ -1266,7 +1270,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
           <span>Showing</span>
           {show !== 'all' ? (
             <FilterTag label="Clear the view filter" onClick={() => set('view', null)}>
-              {show === 'fyi' ? 'FYI' : 'Needs me'}
+              {show === 'fyi' ? 'FYI' : 'To answer'}
             </FilterTag>
           ) : null}
           {type ? (
@@ -1670,9 +1674,9 @@ function FilterTag({ label, onClick, children }: { label: string; onClick: () =>
   );
 }
 
-function ShowLabel({ text, count }: { text: string; count: number | undefined }) {
+function ShowLabel({ text, count, title }: { text: string; count: number | undefined; title?: string }) {
   return (
-    <span className="inline-flex items-center gap-1.5">
+    <span className="inline-flex items-center gap-1.5" title={title}>
       {text}
       {count !== undefined ? <span className="font-mono text-tx3">{count}</span> : null}
     </span>
