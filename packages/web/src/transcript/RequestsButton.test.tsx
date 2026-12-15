@@ -4,12 +4,19 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fullTime } from '../ui/format.js';
 import { chatRequestsKey } from './chatRequestParts.js';
 import { recentResult, requestsPanel, RequestsButton, RequestsPanelBody, untilText } from './RequestsButton.js';
 
 const NOW = Date.parse('2026-12-08T12:00:00.000Z');
+// The components read the clock (useNow): pin it to the fixtures' NOW, never wall time (VM-2101: the fixtures expired).
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: NOW });
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 const RUN = '01M97Z0000000000000000000R';
 let seq = 0;
 const req = (over: Partial<ChatRequest> = {}): ChatRequest => ({
