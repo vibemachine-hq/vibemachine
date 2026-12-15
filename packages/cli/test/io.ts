@@ -7,6 +7,8 @@ export interface FakeIO extends CliIO {
   files: Map<string, { content: string; mode: number | undefined }>;
   /** Binary files (readBytes/writeBytes) and raw stdout bytes. */
   bytes: Map<string, Uint8Array>;
+  /** Local directories `pathKind` reports (the working directory `.` always exists). */
+  dirs: Set<string>;
   stdoutBytes: Uint8Array[];
   /** The fake clock (ms); `sleep` advances it instead of waiting. */
   clock: { now: number; slept: number[] };
@@ -16,7 +18,10 @@ export interface FakeIO extends CliIO {
 export function fakeIO(opts: { env?: Record<string, string>; stdin?: string; fetch?: FetchLike } = {}): FakeIO {
   const files = new Map<string, { content: string; mode: number | undefined }>();
   const bytes = new Map<string, Uint8Array>();
+  const dirs = new Set<string>(['.', '/']);
   const io: FakeIO = {
+    dirs,
+    pathKind: (path) => Promise.resolve(dirs.has(path) ? 'directory' : bytes.has(path) ? 'file' : null),
     stdout: [],
     stderr: [],
     files,

@@ -26,6 +26,8 @@ export interface CliIO {
     opts?: { overwrite?: boolean; mode?: number },
   ): Promise<number>;
   fileSize?(path: string): Promise<number>;
+  /** What a local path is (`vibem test-machine cp` destinations, VM-2105); null when it does not exist. */
+  pathKind?(path: string): Promise<'file' | 'directory' | 'other' | null>;
   /** Writes raw bytes to stdout (`vibem artifact get <id> -o -`). */
   writeStdout?(data: Uint8Array): Promise<void>;
   /** WHATWG fetch for binary bodies (default: the global fetch). */
@@ -106,6 +108,10 @@ export async function processIO(): Promise<CliIO> {
       }
     },
     fileSize: async (p) => (await fs.stat(p)).size,
+    pathKind: async (p) => {
+      const st = await fs.stat(p).catch(() => null);
+      return !st ? null : st.isDirectory() ? 'directory' : st.isFile() ? 'file' : 'other';
+    },
     writeStdout: (data) =>
       new Promise<void>((resolve, reject) => process.stdout.write(data, (err) => (err ? reject(err) : resolve()))),
     hostname: () => os.hostname(),

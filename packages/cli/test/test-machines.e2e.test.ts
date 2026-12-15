@@ -4,6 +4,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { NodeExecResult, NodeTestMachine } from '@vibem/shared';
 import { NodeAgent, joinMaster, nodeHello, type TestMachineHandler } from '../../node/src/index.js';
 import { main } from '../src/index.js';
+import { posix } from 'node:path';
+import { Readable } from 'node:stream';
+import { packFile } from '../src/tar-stream.js';
 import { fakeIO } from './io.js';
 import { startTestMaster, type TestMaster } from './master.js';
 
@@ -50,13 +53,30 @@ class Machines implements TestMachineHandler {
   async list(runId?: string) {
     return this.machines.filter((t) => !runId || t.run_id === runId);
   }
-  async copyIn(_input: { run_id: string; id: string; path: string }, tar: AsyncIterable<Uint8Array>) {
+  /** The machine's file system for cp (VM-2105): directories and files; errors as Docker's archive API words them. */
+  dirs = new Set(['/', '/tmp', '/root']);
+  files = new Map<string, Buffer>();
+  async copyIn(input: { run_id: string; id: string; path: string }, tar: AsyncIterable<Uint8Array>) {
     const chunks: Buffer[] = [];
     for await (const chunk of tar) chunks.push(Buffer.from(chunk));
-    this.archive = Buffer.concat(chunks);
+    const archive = Buffer.concat(chunks);
+    if (!this.dirs.has(input.path)) {
+      throw new Error(
+        this.files.has(input.path)
+          ? 'archive: extraction point is not a directory'
+          : `archive: Could not find the file ${input.path} in container vibem-test-machine-${input.id}`,
+      );
+    }
+    const name = archive.subarray(0, 100).toString('utf8').replace(/\0.*$/s, '');
+    if (!name) return; // an empty archive: nothing to extract
+    this.archive = archive;
+    const size = Number.parseInt(archive.subarray(124, 136).toString('ascii').replace(/\0.*$/, '').trim(), 8);
+    this.files.set(posix.join(input.path, name), archive.subarray(512, 512 + size));
   }
-  async copyOut() {
-    return (await import('node:stream')).Readable.from([this.archive]);
+  async copyOut(input: { run_id: string; id: string; path: string }) {
+    const data = this.files.get(input.path);
+    if (!data) throw new Error(`archive: Could not find the file ${input.path} in container`);
+    return Readable.from(packFile(posix.basename(input.path), data.length, Readable.from([data])));
   }
   async exec(input: { script: string }, out: (s: 'stdout' | 'stderr', l: string[]) => void): Promise<NodeExecResult> {
     this.scripts.push(input.script);
@@ -169,6 +189,58 @@ describe('vibem test-machine (task VM-534)', () => {
       const got = downloaded.io.bytes.get('downloaded file.bin');
       expect(got?.length).toBe(file.length);
       expect(got && Buffer.compare(got, file), 'downloaded bytes differ from the uploaded file').toBe(0);
+
+      // VM-2105: the destination rules of cp, the same both ways.
+      const cpHelp = await vibem(['test-machine', 'cp', '--help'], env);
+      expect(cpHelp.out.join('\n')).toMatch(/ends in \/ or names an existing directory/);
+      expect(cpHelp.out.join('\n')).toMatch(/parent directory must exist/);
+      const hi = Buffer.from('hi\n');
+      const withA = (io: ReturnType<typeof fakeIO>) => io.bytes.set('/tmp/a.txt', hi);
+      const up = (dest: string) => vibem(['test-machine', 'cp', '/tmp/a.txt', `${id}:${dest}`], env, undefined, withA);
+      // A destination that is no directory: written at exactly that path.
+      const renamed = await up('/root/other.txt');
+      expect(renamed.code, renamed.err.join('\n')).toBe(0);
+      expect(renamed.out).toEqual([`copied 3 bytes to ${id}:/root/other.txt`]);
+      expect(machines.files.get('/root/other.txt')).toEqual(hi);
+      expect(machines.files.has('/root/a.txt')).toBe(false);
+      // ... also over an existing file.
+      expect((await up('/root/other.txt')).code).toBe(0);
+      // An existing directory, with or without the slash: the source name inside it.
+      expect((await up('/root')).code).toBe(0);
+      expect(machines.files.get('/root/a.txt')).toEqual(hi);
+      expect((await up('/tmp/')).code).toBe(0);
+      expect(machines.files.get('/tmp/a.txt')).toEqual(hi);
+      // A missing parent, or a slash after something that is no directory: refused, nothing written.
+      const before = machines.files.size;
+      const noParent = await up('/missing/x.txt');
+      expect(noParent.code).not.toBe(0);
+      expect(noParent.err.join('\n')).toMatch(/\/missing is not an existing directory/);
+      expect((await up('/nodir/')).code).not.toBe(0);
+      expect((await up('/root/other.txt/')).code).not.toBe(0);
+      expect(machines.files.size).toBe(before);
+
+      const down = (src: string, dest: string, dirs: string[] = []) =>
+        vibem(['test-machine', 'cp', `${id}:${src}`, dest], env, undefined, (io) => {
+          for (const d of dirs) io.dirs.add(d);
+        });
+      // A local destination that is no directory: exactly that path.
+      const copied = await down('/root/other.txt', 'copy.txt');
+      expect(copied.code, copied.err.join('\n')).toBe(0);
+      expect(copied.io.bytes.get('copy.txt')).toEqual(hi);
+      expect(copied.io.bytes.has('other.txt')).toBe(false);
+      // An existing local directory, with or without the slash: the source name inside it.
+      const intoDir = await down('/root/other.txt', 'out', ['out']);
+      expect(intoDir.code, intoDir.err.join('\n')).toBe(0);
+      expect(intoDir.io.bytes.get('out/other.txt')).toEqual(hi);
+      const intoSlash = await down('/root/other.txt', 'out/', ['out']);
+      expect(intoSlash.code, intoSlash.err.join('\n')).toBe(0);
+      expect(intoSlash.io.bytes.get('out/other.txt')).toEqual(hi);
+      // A missing local parent, or a slash after no directory: refused before anything is fetched.
+      const missing = await down('/root/other.txt', 'nowhere/x.txt');
+      expect(missing.code).not.toBe(0);
+      expect(missing.err.join('\n')).toMatch(/nowhere is not an existing directory/);
+      expect([...missing.io.bytes.keys()]).toEqual([]);
+      expect((await down('/root/other.txt', 'nowhere/')).code).not.toBe(0);
 
       const sibling = m.db.repos.runs.create({
         project_id: project.id,

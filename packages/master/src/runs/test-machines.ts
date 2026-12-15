@@ -266,7 +266,11 @@ export class TestMachines {
   /** Streams a tar archive into a path of this run's test machine. */
   async copyIn(run: Run, tmId: string, path: string, source: AsyncIterable<Uint8Array>): Promise<{ copied: true }> {
     const { machine, node } = await this.copyTarget(run, tmId);
-    await this.deps.nodes.testMachineCopyIn(node.id, { run_id: run.id, id: machine.id, path }, source);
+    try {
+      await this.deps.nodes.testMachineCopyIn(node.id, { run_id: run.id, id: machine.id, path }, source);
+    } catch (err) {
+      throw copyInError(err, machine.id, path);
+    }
     return { copied: true };
   }
 
@@ -699,4 +703,20 @@ export class TestMachines {
     clearInterval(this.timer);
     this.timer = undefined;
   }
+}
+
+/**
+ * Docker's archive errors of a copy into a test machine as API errors (VM-2105): the extraction directory is missing
+ * (404) or not a directory (409 `not_a_directory`). `vibem test-machine cp` tells a destination directory from a
+ * destination file by them; anything else stays an internal error.
+ */
+export function copyInError(err: unknown, machine: string, path: string): unknown {
+  const message = err instanceof Error ? err.message : String(err);
+  if (/not a directory/i.test(message)) {
+    return HttpError.conflict(`${machine}:${path} is not a directory`, { reason: 'not_a_directory', path });
+  }
+  if (/could not find the file|no such file or directory/i.test(message)) {
+    return new HttpError(404, 'not_found', `${machine}:${path} does not exist`, { reason: 'path_not_found', path });
+  }
+  return err;
 }
