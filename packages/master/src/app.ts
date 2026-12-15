@@ -4679,10 +4679,17 @@ export async function buildApp({
           ...(bus ? { events: bus } : {}),
           notice: (projectId, text, taskIds) =>
             inbox.notice(projectId, { text, tasks: taskIds }, { kind: 'controller', actor: 'system' }),
+          // Nobody sends a diagnosis again: a controller that cannot take it now (queued, starting, no node) gets it
+          // held in its queue (VM-2045, like follow-ups VM-2018).
           ...(runService
-            ? { sendProject: (project: Project, text: string) => runService.controllerSend(project, text, 'system') }
+            ? {
+                sendProject: (project: Project, text: string) =>
+                  runService.controllerSend(project, text, 'system', [], { hold_if_unavailable: true }),
+              }
             : {}),
-          ...(globalController ? { sendGlobal: (text: string) => globalController.say(text, 'system') } : {}),
+          ...(globalController
+            ? { sendGlobal: (text: string) => globalController.say(text, 'system', [], { hold_if_unavailable: true }) }
+            : {}),
           now,
           onError: (err) => app.log.warn({ err }, 'failure diagnosis failed'),
         });
