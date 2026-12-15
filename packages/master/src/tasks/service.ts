@@ -2061,8 +2061,16 @@ export class TaskService {
    * the task is taken out of its `task_ids` unless it was set back to in_progress — it then picks work with `vibem
    * next` like any run.
    */
-  private steerHolders(task: Task, from: TaskStatus, to: TaskStatus, reason: string, by: string): void {
-    const holders = this.activeHolders(task).filter((r) => r.mode !== 'chat');
+  private steerHolders(
+    task: Task,
+    from: TaskStatus,
+    to: TaskStatus,
+    reason: string,
+    by: string,
+    holderIds?: string[],
+  ): void {
+    const runs = holderIds ? holderIds.flatMap((id) => this.repos.runs.get(id) ?? []) : this.activeHolders(task);
+    const holders = runs.filter((r) => r.mode !== 'chat');
     const keep = to === 'in_progress' || (to === 'review' && from === 'in_progress');
     const next = keep
       ? 'Check whether it still needs your work before you go on.'
@@ -2070,7 +2078,8 @@ export class TaskService {
     const text = `[VibeMachine] The ${by} set ${task.key} from ${from} to ${to}: ${reason}\n${next}`;
     for (const run of holders) {
       if (run.status === 'running') {
-        if (!keep && !(to === 'review' && run.mode === 'test')) withdraw(this.repos, run, task.id);
+        const withdrawn = !claimIds(run).includes(task.id); // a reopen withdrew it already
+        if (!keep && !withdrawn && !(to === 'review' && run.mode === 'test')) withdraw(this.repos, run, task.id);
         this.opts.steerRun?.(run.id, text);
       } else if (to !== 'in_progress') {
         this.repos.runs.update(run.id, { task_ids: run.task_ids.filter((id) => id !== task.id) });
@@ -2558,6 +2567,13 @@ export class TaskService {
     const now = new Date().toISOString();
     const created: InboxItem[] = [];
     const resolved: InboxItem[] = [];
+    // The owner's or a controller's move of a task off in_progress or ready (cancel, block, reopen, …) steers the
+    // runs holding it, like a status edit (VM-344, VM-2023). Taken before the move: a reopen withdraws them. Moves
+    // off review are left out: its listers may be stale (a rejected task's builder must not be told to stop).
+    const steered =
+      who.kind !== 'run' && action !== 'release' && (from === 'in_progress' || from === 'ready')
+        ? this.activeHolders(task).map((r) => r.id)
+        : [];
     const updated =
       this.opts.db.transaction(() => {
         if (approval.trust_approved_by) task = this.repos.tasks.update(task.id, approval) ?? task;
@@ -2606,6 +2622,10 @@ export class TaskService {
       if (who.kind !== 'run') {
         this.steerHolders(updated, from, updated.status, note!.trim(), who.kind === 'owner' ? 'owner' : 'controller');
       }
+    }
+    if (steered.length && from !== updated.status && updated.status !== 'in_progress') {
+      const why = note?.trim() || `${action} without a note`;
+      this.steerHolders(updated, from, updated.status, why, who.kind === 'owner' ? 'owner' : 'controller', steered);
     }
     if (
       task.type === 'request' &&
