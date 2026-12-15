@@ -4853,9 +4853,12 @@ export async function buildApp({
         // Pipelines (SPEC §17.45, task VM-987): definitions, validation and the dry-run; the executor is VM-988.
         // Step targets (VM-848): node (script.run on a node), ssh and http from the master; tests pass fakes.
         let stepTargets: PipelineTargets = {};
+        // The executor, late-bound (it needs this service): a deleted pipeline's active runs are cancelled (VM-2100).
+        const pipelineRunRef: { current?: PipelineRunService } = {};
         const pipelines = new PipelineService({
           repos: db.repos,
           targets: () => stepTargets,
+          runs: () => pipelineRunRef.current,
           now,
           timeZone: () =>
             ownerTimeZone(
@@ -5057,6 +5060,7 @@ export async function buildApp({
               },
             })
           : undefined;
+        if (pipelineRuns) pipelineRunRef.current = pipelineRuns;
         // Triggers and rules (VM-989): the `pipelines` outbox consumer, the schedule/window tick, webhooks.
         const pipelineTriggers = pipelineRuns
           ? new PipelineTriggers({

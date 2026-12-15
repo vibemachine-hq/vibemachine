@@ -1534,15 +1534,17 @@ export const pipelines = sqliteTable(
   (t) => [uniqueIndex('pipelines_project_name_uq').on(t.project_id, t.name)],
 );
 
-/** Runs of a pipeline (SPEC §17.45.5, task VM-988): trigger, status and steps; the work is a `pipeline_run` job. */
+/**
+ * Runs of a pipeline (SPEC §17.45.5, task VM-988): trigger, status and steps; the work is a `pipeline_run` job.
+ * `pipeline_id` has no foreign key (VM-2100): the runs and their logs outlive a deleted pipeline (the deploy record);
+ * they go with their project.
+ */
 export const pipelineRuns = sqliteTable(
   'pipeline_runs',
   {
     id: text('id').primaryKey(),
     version: ver(),
-    pipeline_id: text('pipeline_id')
-      .notNull()
-      .references(() => pipelines.id, { onDelete: 'cascade' }),
+    pipeline_id: text('pipeline_id').notNull(),
     pipeline_name: text('pipeline_name').notNull(),
     pipeline_version: integer('pipeline_version').notNull(),
     project_id: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),

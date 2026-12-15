@@ -8487,6 +8487,9 @@ behind other master jobs; at most `pipelines.max_parallel` (2) run at once on th
   name) and placeholders and shows the plan; nothing runs, nothing is sent.
 - **Results**: events `pipeline.started|succeeded|failed|cancelled` (notifications route them); a failed run keeps one
   open, non-blocking inbox item per pipeline (updated by later failures, resolved by the next success).
+- **Deleting a pipeline** (VM-2100): its triggers stop and its waiting or running runs are cancelled; its runs and
+  their step logs stay (the deploy record) and are read by id (`GET /pipeline-runs/:id`). They show the pipeline as
+  deleted and cannot be rerun. A new pipeline of the same name lists only its own runs. Runs go with their project.
 
 - **Resume after a restart** (VM-1025): a run that a master shutdown or crash interrupts in a step marked
   `resume_after_restart` (a wait or a check, safe to repeat), with every earlier main step succeeded or skipped and no

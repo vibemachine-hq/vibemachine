@@ -74,6 +74,11 @@ export function pipelineRunRepository({ db, newId, now }: RepoContext) {
         .get();
     },
 
+    /** Removes a pipeline's runs with their logs (they outlive a deleted pipeline otherwise, VM-2100). */
+    deleteByPipeline(pipelineId: string): number {
+      return db.delete(pipelineRuns).where(eq(pipelineRuns.pipeline_id, pipelineId)).run().changes;
+    },
+
     /** Runs in any of `statuses` (every pipeline). */
     byStatus(statuses: readonly PipelineRunStatus[]): PipelineRun[] {
       return db

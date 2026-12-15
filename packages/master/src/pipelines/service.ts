@@ -67,6 +67,8 @@ export interface PipelineServiceDeps {
   /** The owner's timezone and the clock, for the dry-run's window check (VM-989). */
   timeZone?: () => string;
   now?: () => number;
+  /** The executor (late-bound, VM-2100): a deleted pipeline's waiting and running runs are cancelled. */
+  runs?: () => { cancelActive(pipelineId: string, actor: string, why: string): number } | undefined;
 }
 
 const forbidden = (message: string) => new HttpError(403, 'forbidden', message);
@@ -280,6 +282,8 @@ export class PipelineService {
   delete(ref: string, projectRef: string | undefined, caller: PipelineCaller): { ok: true } {
     const row = this.get(ref, projectRef, caller);
     this.mayWrite(caller, row.project_id);
+    // Its triggers stop with it; runs still waiting or running are cancelled. Ended runs and their logs stay (VM-2100).
+    this.deps.runs?.()?.cancelActive(row.id, caller.actor, `pipeline ${row.name} was deleted`);
     this.repo.delete(row.id);
     this.publish('pipeline.deleted', row, caller, `pipeline ${row.name} removed`);
     return { ok: true };

@@ -22,6 +22,7 @@ import {
   parseHeaders,
   parseKv,
   pathLabel,
+  pipelineRemoved,
   problemList,
   problemsOf,
   rerunnableSteps,
@@ -360,5 +361,15 @@ describe('YAML errors in parts (VM-1252)', () => {
       message: 'the document must be a mapping',
       frame: null,
     });
+  });
+});
+
+describe('a run whose pipeline was deleted (VM-2100)', () => {
+  it('is removed when the name answers 404 or names a newer pipeline; undecided while loading', () => {
+    const run = { pipeline_id: 'p1' };
+    expect(pipelineRemoved(run, undefined, true)).toBe(true);
+    expect(pipelineRemoved(run, { id: 'p2' }, false)).toBe(true);
+    expect(pipelineRemoved(run, { id: 'p1' }, false)).toBe(false);
+    expect(pipelineRemoved(run, undefined, false)).toBe(false);
   });
 });

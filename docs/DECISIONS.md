@@ -5932,3 +5932,13 @@ conflict involving the same lane, and the code moved the pause to the newest mer
 the lane resumed while its own conflict was still open. `lane.paused.task_ids` now lists every merge task the lane
 waits for, with `task_id` as the first one. A landed or finished merge task leaves the list, and the lane resumes when
 the list is empty. Only a merge run's own re-conflict replaces the tasks it worked on, as before.
+
+### 2026-12-15 — Pipeline runs outlive their pipeline (VM-2100)
+
+`pipeline_runs.pipeline_id` referenced `pipelines.id` with `ON DELETE CASCADE`, so deleting a pipeline deleted every
+run and its step logs, although the delete dialog and API.md promised that the history stays. The runs are the deploy
+record (who deployed what, logs, rollback points), so they now stay: migration 0148 rebuilds `pipeline_runs` without
+that foreign key (the project's still removes them with the project). Deleting a pipeline first cancels its waiting
+and running runs, so nothing runs for a pipeline that no longer exists. The run page shows such a run as read-only
+with the pipeline marked deleted. The VM-1582 data migration that removes the system self-update pipeline now
+removes its runs explicitly.
