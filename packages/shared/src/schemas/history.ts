@@ -85,6 +85,11 @@ export const HistoryUndoResult = named(
       z.object({
         entity: HistoryEntity,
         entity_id: z.string(),
+        /**
+         * What it is, from its newest recorded version (VM-2074): `SHO-3 · title` for tasks, `M1 · title` for
+         * milestones, the name of a project, skill or pipeline, `Global settings`; also for deleted entities.
+         */
+        label: z.string().optional(),
         /** `revert` to `to_version`, `delete` (the actor created it) or `skip` (see `reason`). */
         action: z.enum(['revert', 'delete', 'skip']),
         to_version: Version.optional(),

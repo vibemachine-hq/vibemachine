@@ -1547,6 +1547,7 @@ export const taskCommands: Command[] = [
             i.action,
             i.entity,
             i.entity_id,
+            i.label ? oneLine(i.label, 60) : undefined,
             pre('to v', i.to_version),
             i.reason ? oneLine(i.reason, 80) : undefined,
             i.applied ? 'applied' : undefined,
