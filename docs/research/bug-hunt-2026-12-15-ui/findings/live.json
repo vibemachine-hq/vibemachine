@@ -1,6 +1,6 @@
 {
  "area": "live",
- "status": "confirmed by the lead (reproduced 2-3 times, cause read in code)",
+ "status": "confirmed by the lead: reproduced in part 1 (2-3 times) and again on c52a8d54 in part 2 (run 01M9WDXV), screenshots re-shot",
  "covered": [
   "Replay node (live-node.sh) on a seeded master: 8 dev runs started through the API while Dashboard, project Runs, Board, Nodes, node page, Activity, Needs me, Usage, task page and the run page were open (1280 light, 390 dark, 1280 dark); each page's text after the run ended compared with its text after a reload",
   "Run page live: starting → running → succeeded without a reload (status pill, Live tab, composer, transcript, cost) — fine",
@@ -21,7 +21,7 @@
   {
    "id": "L1",
    "severity": "P3",
-   "title": "A run's end does not refresh cost and usage numbers: the board card and task page cost and the Usage page keep the old totals until a reload",
+   "title": "A run's end does not refresh cost and usage numbers: the board card and task page Cost, the Runs model scorecard and the dashboard first-run checklist keep their old values until a reload",
    "screen": "Project Board (/projects/shop/board), task page (/projects/shop/tasks/SHO-2), Usage (/usage)",
    "viewports": [
     "1280",
@@ -33,10 +33,16 @@
    ],
    "steps": "1. Seeded master + live-node.sh. 2. Open /projects/shop/board (SHO-2 shows its cost) and /usage. 3. Start a dev run of Shop (it takes SHO-2); wait until it ends. 4. Wait 10 s more without a reload. 5. Reload.",
    "expected": "When a run of a task ends, the task's cost on its card and task page and the Usage totals follow (SPEC §17.27: events invalidate the queries of their domain).",
-   "actual": "Board card $0.0017 live vs $0.0034 after the reload (1280 light); $0.0034 vs $0.0051 (390 dark); $0.0051 vs $0.0068 (1280 dark). Usage: 'Shop 12 runs 551k' live vs '13 588k' after the reload; 'SHO-2 · 3 runs $0.0051' vs '4 runs $0.0068'. The run page itself shows the new cost.",
+   "actual": "Board card $0.0017 live vs $0.0034 after the reload (1280 light); $0.0034 vs $0.0051 (390 dark); $0.0051 vs $0.0068 (1280 dark). Usage: 'Shop 12 runs 551k' live vs '13 588k' after the reload; 'SHO-2 · 3 runs $0.0051' vs '4 runs $0.0068'. The run page itself shows the new cost. Part 2 (c52a8d54, 1280 light): SHO-2 card '$0.0017' live vs '$0.0034' after the reload; task page 'Cost $0.0017 · 1 work run' vs '$0.0034 · 2 work runs'; Runs 'Models · last 30 days: no ended work runs' vs '2 profiles · comparisons need 30 verdicts each'; the Dashboard still showed 'Get to the first run 4 of 5 done' after the first run ended (gone after the reload); Usage 'succeeded — 7' vs 8 in the status table.",
    "cause": "packages/web/src/lib/events.tsx:39-53 (domainsOf: run.* → runs, tasks, activity only); packages/web/src/pages/board/TaskCost.tsx:13-23 (key ['usage','task-costs',id], staleTime 60 s, no refetch); packages/web/src/pages/UsagePage.tsx:224 (['usage','page',…])",
-   "shots": [],
-   "note": "Screenshots were lost with the run container (/tmp); re-shoot with observe.mjs before filing."
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/live/l1d-sheet-card.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/live/l1d-sheet-task.png"
+   ],
+   "paths": [
+    "packages/web/src/lib/events.tsx"
+   ],
+   "dup": "checked (task similar --all): VM-393, VM-623, VM-433 (done, run page/usage cosmetics: different); none about live invalidation of usage"
   },
   {
    "id": "L2",
@@ -53,10 +59,17 @@
    ],
    "steps": "1. Seeded master + live-node.sh (the seed's 'Test after a dev session' automation starts a test run when a dev run ends). 2. Open /projects/shop/board. 3. Start a dev run of Shop; read the 'Running:' line and the phase line every 5 s until 75 s after the end (observe.mjs prints it). 4. Reload.",
    "expected": "The Running line, phase line, cycle chip and the 'Runs N live' tab follow a run's start and end within a second or two and never contradict each other.",
-   "actual": "While the dev run ran: 'Running: 2 dev runs … Test phase: 1 test run active' for 20+ s. At the end: 'Running: 2 dev runs … Dev phase · 1 min of 4 h: waiting for 2 dev runs, then merge and test' for ~15 s although the dev run had ended and a test run had started; the phase line followed after up to 30 s. 'cycle 1 · 1' live vs 'cycle 1 · 0' after a reload; 'Runs 2 live' vs '1 live'; the phone strip 'dev phase' vs 'test phase'.",
+   "actual": "While the dev run ran: 'Running: 2 dev runs … Test phase: 1 test run active' for 20+ s. At the end: 'Running: 2 dev runs … Dev phase · 1 min of 4 h: waiting for 2 dev runs, then merge and test' for ~15 s although the dev run had ended and a test run had started; the phase line followed after up to 30 s. 'cycle 1 · 1' live vs 'cycle 1 · 0' after a reload; 'Runs 2 live' vs '1 live'; the phone strip 'dev phase' vs 'test phase'. Part 2 (c52a8d54, 1280 light, header sampled every 2 s against GET /runs): run started at +0 → the Running line said 'dev run' until +15 s; my dev run ended and the test run started at +46 s → 'Running: 2 dev runs … waiting for 2 dev runs' until +60 s; the test run ended at +91 s → 'Running: test run, dev run' until +105 s and 'Test phase: 1 test run active' until +120 s, so from +105 s to +118 s the header read 'Running: dev run' beside 'Test phase: 1 test run active'. Cycle chip 'cycle 1 · 1' vs 0.",
    "cause": "packages/web/src/ui/scheduler.tsx:27-35 (Running line from GET /scheduler, key ['config','scheduler'], refetchInterval 15 s); packages/web/src/ui/phase.tsx:12-20 (phase line, ['next-mode', id], refetchInterval 30 s); neither key root is invalidated by run.* events (events.tsx domainsOf)",
-   "shots": [],
-   "note": "Screenshots were lost with the run container (/tmp); re-shoot with observe.mjs before filing."
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/live/l2d-sheet.png"
+   ],
+   "paths": [
+    "packages/web/src/lib/events.tsx",
+    "packages/web/src/ui/scheduler.tsx",
+    "packages/web/src/ui/phase.tsx"
+   ],
+   "dup": "checked: VM-423 (done, project header cosmetics), VM-393, VM-623 (done, run page): different"
   },
   {
    "id": "L3",
@@ -72,10 +85,16 @@
    ],
    "steps": "1. A project with a live controller session (send a message in /projects/shop/controller with live-node.sh running). 2. Look at the project's row in the sidebar while the session runs.",
    "expected": "The row names the mode in full or in a short form that fits, like dev and test.",
-   "actual": "'Shop 5 contr…' while the controller session runs; dev, test and idle fit. A research run reads 'resea…' (8 mono characters do not fit 44 px either).",
+   "actual": "'Shop 5 contr…' while the controller session runs; dev, test and idle fit. A research run reads 'resea…' (8 mono characters do not fit 44 px either). Part 2 (c52a8d54): a controller message from /projects/shop/controller → the Shop row reads 'contr…' (mode span clientWidth 44 px, scrollWidth 70 px).",
    "cause": "packages/web/src/shell/SidebarProjects.tsx:112 (meta = run.mode) and :451 (w-11 truncate, 11 px mono); also :526 (drag preview)",
-   "shots": [],
-   "note": "Screenshots were lost with the run container (/tmp); re-shoot with observe.mjs before filing."
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/live/l3d-row-x3.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/live/l4-inbox-desktop-light.png"
+   ],
+   "paths": [
+    "packages/web/src/shell/SidebarProjects.tsx"
+   ],
+   "dup": "checked: VM-431, VM-430, VM-425 (done cosmetics rounds): different"
   },
   {
    "id": "L4",
@@ -92,10 +111,15 @@
    ],
    "steps": "1. Seeded master + live-node.sh. 2. Start dev runs of Shop that make no progress until a stall pause is raised (3 runs, counting the automation's test runs). 3. During the cooldown start 3 more no-progress runs (owner starts are allowed), twice. 4. Open /inbox?project=shop.",
    "expected": "One open stall card per project (a newer pause updates or replaces the open card), and 'Resume now' on any open stall card ends the pause it names.",
-   "actual": "Three open blocked cards 'Shop: 3 runs without progress' (raised 08:04, 08:08, 08:11) naming different cooldown ends (until 09:04 / 09:08 / 09:11), dedup_key null. cooldownUntil() reads only the newest stall event's item, so 'Resume now' on an older card answers it but leaves the pause (visible with the scheduler on; this master's scheduler was off, so the effect itself was not seen on screen).",
+   "actual": "Three open blocked cards 'Shop: 3 runs without progress' (raised 08:04, 08:08, 08:11) naming different cooldown ends (until 09:04 / 09:08 / 09:11), dedup_key null. cooldownUntil() reads only the newest stall event's item, so 'Resume now' on an older card answers it but leaves the pause (visible with the scheduler on; this master's scheduler was off, so the effect itself was not seen on screen). Part 2 (c52a8d54): after 3 owner-started dev runs (each followed by the automation's test run) Shop had two open cards 'Shop: 3 runs without progress' (08:51 and 08:53), dedup_key null; both shown at 1280 light and 390 dark. stall.ts:96-104 unchanged: cooldownUntil() reads only the newest stall's item.",
    "cause": "packages/master/src/runs/stall.ts:107-171 (check() creates a new item every time, earlier items stay open) and :96-104 (cooldownUntil reads only the newest stall's item)",
-   "shots": [],
-   "note": "Screenshots were lost with the run container (/tmp); re-shoot with observe.mjs before filing."
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/live/l4-sheet.png"
+   ],
+   "paths": [
+    "packages/master/src/runs/stall.ts"
+   ],
+   "dup": "checked: VM-1806 (done: setup-failure hold vs stall pause for the same runs; related, different bug), VM-447 (done): different"
   }
  ],
  "suspicions": [
