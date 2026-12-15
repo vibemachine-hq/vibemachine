@@ -2588,7 +2588,9 @@ dev|test|merge] [--global]`.
   `blocked` inbox item (non-blocking; options `resume` / `wait`; diagnosis = each run's outcome and summary, no model
   call). The scheduler skips the project until `until` (now + `stall.cooldown_minutes`) or until the owner answers
   (anything but `wait`) or dismisses the item. Runs that failed in setup (ended `failed` without `started_at`) count as
-  runs without progress (task VM-49).
+  runs without progress (task VM-49). A project has one open stall item (VM-2051): a new stall (owner-started runs
+  during the cooldown still count) resolves the earlier stalls' items still open ("replaced by a newer stall pause",
+  event `inbox.resolved`), so the open card is the pause the scheduler applies and its Resume ends it.
 - Setup failure hold (task VM-49, `packages/master/src/runs/setup-hold.ts`): a setup failure = a dev/test/merge run
   that ended `failed` before its agent started (dispatch, workspace checkout, image, account, tool install). The second
   consecutive one with the same error (ids, numbers and temp paths ignored) holds the project's loop: event
