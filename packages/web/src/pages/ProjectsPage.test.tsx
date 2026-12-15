@@ -13,6 +13,7 @@ import { movedTab } from './ProjectFrame.js';
 import {
   PROJECTS_PAGE_KEYS,
   NewProjectDialog,
+  NewProjectNameHint,
   ProjectsPage,
   currentMilestone,
   currentTaskKey,
@@ -333,5 +334,47 @@ describe('latestRunPerProject (VM-696)', () => {
     );
     expect(html).not.toContain('no runs yet');
     expect(html).toContain('design');
+  });
+});
+
+describe('new project name hint (VM-2070)', () => {
+  const projects = [
+    { slug: 'shop', name: 'Shop' },
+    { slug: 'sync-music', name: 'Sync Music' },
+    { slug: 'sync-music-2', name: 'Sync Music' },
+  ];
+  const hint = (name: string, source: 'new' | 'existing' = 'new') =>
+    renderToString(<NewProjectNameHint name={name} source={source} projects={projects} />).replace(/<!-- -->/g, '');
+
+  it('a free name shows its slug', () => {
+    expect(hint('Garden planner')).toContain(
+      'Folder and repos: <span class="whitespace-nowrap font-mono text-tx2">garden-planner</span>',
+    );
+    expect(hint('Garden planner')).not.toContain('already exists');
+  });
+
+  it('a name in use names the project and the slug the master will really give', () => {
+    const shop = hint(' shop ');
+    expect(shop).toContain(
+      'A project named “Shop” already exists (<span class="whitespace-nowrap font-mono">shop</span>)',
+    );
+    expect(shop).toContain('This one gets folder and repos <span class="whitespace-nowrap font-mono">shop-2</span>');
+    expect(hint('Sync Music')).toContain('<span class="whitespace-nowrap font-mono">sync-music-3</span>');
+  });
+
+  it('a different name whose slug is taken says so', () => {
+    const html = hint('Shop!');
+    expect(html).toContain('<span class="whitespace-nowrap font-mono">shop</span> is taken.');
+    expect(html).toContain('<span class="whitespace-nowrap font-mono">shop-2</span>');
+  });
+
+  it('a long slug may break instead of overflowing the dialog', () => {
+    const long = 'A very long project name that keeps going and going on';
+    expect(hint(long)).toMatch(/class="break-all font-mono text-tx2">a-very-long-project-name/);
+  });
+
+  it('empty names and existing repositories keep their hints', () => {
+    expect(hint('  ')).toContain('Folder and repos are created automatically');
+    expect(hint('Shop', 'existing')).toContain('The repository will be attached');
   });
 });
