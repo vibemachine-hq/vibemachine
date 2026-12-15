@@ -194,7 +194,7 @@ it(`a ${SIZE_MB} MB chat attachment reaches the session's attachments/ folder wi
       `${seconds.toFixed(1)} s; heap + array buffers grew at most ${growthMb.toFixed(1)} MB${gc ? ' (live, after GC)' : ''}`,
   );
   // Whole-file buffering would grow memory by at least the file and its base64 (over twice its size). Streaming keeps
-  // ~10 MB live for 100 MB (measured with --expose-gc); without forced GC uncollected chunks count too.
-  expect(growthMb).toBeLessThan(gc ? Math.max(24, SIZE_MB / 4) : Math.max(48, SIZE_MB * 0.8));
+  // 10–35 MB live for 100 MB (measured with --expose-gc); without forced GC uncollected chunks count too.
+  expect(growthMb).toBeLessThan(gc ? Math.max(40, SIZE_MB * 0.4) : Math.max(48, SIZE_MB * 0.8));
   agent.stop();
 }, 120_000);
