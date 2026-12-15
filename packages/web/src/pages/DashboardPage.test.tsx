@@ -5,6 +5,7 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../ui/projects.js';
+import { needsMeKey } from './needs-me/model.js';
 import {
   sessionsNote,
   countDoneSince,
@@ -294,13 +295,14 @@ describe('missing data is not a fact (VM-2086)', () => {
       // A failed query would be optimistically "pending" again on mount: keep it failed for the static render.
       c.setDefaultOptions({ queries: { retryOnMount: false } });
       failed(c, DASH_KEYS.inbox);
+      failed(c, needsMeKey);
       failed(c, DASH_KEYS.runs);
       c.setQueryData(DASH_KEYS.nodes, []);
     });
     expect(kpi(html, 'Needs you')).toMatch(/font-semibold">–<\/div>/);
     expect(kpi(html, 'Needs you')).toContain('not loaded: Permission denied.');
     expect(kpi(html, 'Runs')).toMatch(/font-semibold">–<\/div>/);
-    expect(html).not.toContain('open inbox items');
+    expect(html).not.toContain('owner actions');
     expect(html).not.toContain('running · no node ready');
     expect(html).toContain('Status unknown');
     // The phone line: no "0 need you", no "0 running".
@@ -320,11 +322,32 @@ describe('missing data is not a fact (VM-2086)', () => {
   it('loaded: the numbers as before', () => {
     const html = render((c) => {
       c.setQueryData(DASH_KEYS.inbox, [item({ urgency: 'urgent' }), item({ id: 'I2' })]);
+      c.setQueryData(needsMeKey, { items: [], count: 2, acceptable: 0 });
       c.setQueryData(DASH_KEYS.runs, []);
     });
     expect(kpi(html, 'Needs you')).toMatch(/font-semibold">2<\/div>/);
     expect(html).toMatch(/>2<\/b> need you/);
     expect(html).not.toContain('not loaded');
+  });
+
+  // VM-2080: one meaning of 'needs you' — the Needs me queue's count (the sidebar badge's); FYI and stale inbox items
+  // are not in it, nor in the card's list.
+  it('counts what Needs me counts, not every open inbox item', () => {
+    const html = render((c) => {
+      c.setQueryData(DASH_KEYS.inbox, [
+        item({ id: 'Q1', title: 'Real question' }),
+        item({ id: 'S1', title: 'Stale question', stale_reason: 'its task is done' }),
+        item({ id: 'D1', type: 'digest', title: 'Morning digest' }),
+      ]);
+      c.setQueryData(needsMeKey, { items: [], count: 3, acceptable: 0 });
+      c.setQueryData(DASH_KEYS.runs, []);
+    });
+    expect(kpi(html, 'Needs you')).toMatch(/font-semibold">3<\/div>/);
+    expect(kpi(html, 'Needs you')).toContain('owner actions');
+    expect(html).toContain('Real question');
+    expect(html).not.toContain('Stale question');
+    expect(html).not.toContain('Morning digest');
+    expect(html).toMatch(/href="\/needs-me"[^>]*>3<!-- --> open/);
   });
 });
 

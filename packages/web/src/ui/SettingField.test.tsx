@@ -321,6 +321,8 @@ describe('helpers', () => {
   it('describeCron reads common schedules', () => {
     expect(describeCron('0 2 * * *')).toBe('every day at 02:00');
     expect(describeCron('30 9 * * 1-5')).toBe('weekdays at 09:30');
+    expect(describeCron('30 9 * * mon-fri')).toBe('weekdays at 09:30'); // VM-2078: weekday names
+    expect(describeCron('0 6 * * tue')).toBe('every Tuesday at 06:00');
     expect(describeCron('*/15 * * * *')).toBe('every 15 minutes');
     expect(describeCron('0 3 * * 0')).toBe('every Sunday at 03:00');
     expect(describeCron('0 0 1,15 * *')).toBeNull();

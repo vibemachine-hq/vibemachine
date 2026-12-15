@@ -20,6 +20,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Note, StatusPill } from '../../ui/kit.js';
+import { cronWeekdayNumbers } from '../../ui/SettingField.js';
 import { AREA, Button, Dialog, INPUT, Toggle } from '../controls.js';
 import { AutomationRow, AutomationRows, AutomationSection, ROW_BUTTON } from './AutomationRow.js';
 
@@ -61,7 +62,8 @@ const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
 
 /** Common expressions in words ("every day at 03:00"); null when it is not one of them. */
 export function cronInWords(expr: string): string | null {
-  const e = expr.trim().toLowerCase();
+  // Weekday names as numbers (VM-2078: the dialog's own example is `0 6 * * mon`).
+  const e = cronWeekdayNumbers(expr);
   const short: Record<string, string> = {
     '@hourly': 'every hour',
     '@daily': 'every day at 00:00',
@@ -79,7 +81,7 @@ export function cronInWords(expr: string): string | null {
   const time = `${h!.padStart(2, '0')}:${mi!.padStart(2, '0')}`;
   if (d === '*' && wd === '*') return `every day at ${time}`;
   if (d === '*' && wd === '1-5') return `every weekday at ${time}`;
-  if (d === '*') return `every ${WEEKDAYS[Number(wd) % 7]} at ${time}`;
+  if (d === '*') return `every ${WEEKDAYS[Number(wd) % 7]} at ${time}`; // 0 and 7 are Sunday
   if (wd === '*') return `on day ${d} of every month at ${time}`;
   return null;
 }

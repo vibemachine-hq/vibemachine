@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
+import { ApiError } from '@vibem/shared/light';
 import { PROJECTS_KEY } from '../../ui/projects.js';
 import { milestonesKey } from '../ProjectsPage.js';
 import { BoardPage, FilterChips, FiltersPanel, modeNowhereIndex, movedText } from './BoardPage.js';
@@ -450,6 +451,34 @@ describe('task board (task 63)', () => {
     expect(html).toContain('data-testid="task-git-links"');
     expect(html).toContain('SH-3: Task 3');
     expect(html).toContain('>open</span>');
+  });
+
+  // VM-2076: a task deleted elsewhere (its fetch answered 404) is shown as deleted, with no actions, and not fetched
+  // again on every live event, even while the board list still holds the old copy.
+  it('drawer of a task deleted elsewhere says so and offers no actions', async () => {
+    const c = client((qc) => qc.setQueryData(taskKey('SH-2'), tasks[1]!));
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    try {
+      const query = c.getQueryCache().find({ queryKey: taskKey('SH-2') })!;
+      query.setState({
+        status: 'error',
+        error: new ApiError(404, 'not_found', 'task SH-2 not found'),
+        data: undefined,
+      });
+      const html = render('/projects/shop/board?task=SH-2', c);
+      expect(html).toContain('Task deleted');
+      expect(html.replace(/<!-- -->/g, '')).toContain(
+        `SH-2</span> · ${tasks[1]!.title} was deleted; it is no longer in Shop.`,
+      );
+      for (const action of ['Mark done', '>Start<', 'Cancel task', 'Run this task now']) {
+        expect(html).not.toContain(action);
+      }
+      await c.invalidateQueries({ queryKey: taskKey('SH-2') });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('drawer for a blocked task offers reopen, done and cancel; deep link by key works before the fetch', () => {

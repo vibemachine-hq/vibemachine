@@ -62,9 +62,6 @@ export async function registerArtifactRoutes(
     });
     if (uploads) {
       registerRoute(scope, routes.uploadAttachment, deps, async ({ query, request, reply, principal }) => {
-        // A refusal before the body is read or mid-stream (too large, unknown project) closes the connection: the client may still
-        // be streaming the rest, which would otherwise hold a keep-alive socket open.
-        reply.header('connection', 'close');
         if (!principal) throw new HttpError(401, 'unauthorized', 'authentication required');
         let projectId: string | null = projectRestriction(principal.grant);
         if (query.project) {
@@ -81,17 +78,22 @@ export async function registerArtifactRoutes(
         const mb = Math.max(limits.file_max_mb, limits.image_max_mb);
         const length = Number(request.headers['content-length']);
         const body = request.body as AsyncIterable<Uint8Array> | undefined;
-        const staged = await uploads.store.put({
-          name: query.name,
-          mime: request.headers['content-type'],
-          data: body ?? emptyBody(),
-          ...(Number.isFinite(length) && request.headers['content-length'] !== undefined ? { length } : {}),
-          maxBytes: mb * UPLOAD_MB,
-          limitLabel: `${mbLabel(mb)} (config attachments.${mb === limits.file_max_mb ? 'file' : 'image'}_max_mb)`,
-          actor: actorOf(principal),
-        });
-        reply.removeHeader('connection');
-        return staged;
+        try {
+          return await uploads.store.put({
+            name: query.name,
+            mime: request.headers['content-type'],
+            data: body ?? emptyBody(),
+            ...(Number.isFinite(length) && request.headers['content-length'] !== undefined ? { length } : {}),
+            maxBytes: mb * UPLOAD_MB,
+            limitLabel: `${mbLabel(mb)} (config attachments.${mb === limits.file_max_mb ? 'file' : 'image'}_max_mb)`,
+            actor: actorOf(principal),
+          });
+        } catch (err) {
+          // A refused upload leaves the rest of the body unread: close the connection instead of keeping a
+          // half-read request alive (the client stops sending, a server close does not wait for it).
+          reply.header('connection', 'close');
+          throw err;
+        }
       });
     }
   });

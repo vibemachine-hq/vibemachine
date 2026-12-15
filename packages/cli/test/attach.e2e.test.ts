@@ -118,7 +118,8 @@ describe('vibem --attach (task 551)', () => {
       'big.bin': new Uint8Array(25 * 1024 * 1024),
     });
     expect(big.code).toBe(1);
-    // Over 2 MB it streams to POST /uploads (VM-2106): the master refuses it past the configured limit.
+    // Over 2 MB the file is streamed to POST /uploads (VM-2106); the master refuses it against the project's
+    // file limit (default 10 MB) before any message is sent.
     expect(big.err.join('\n')).toMatch(/big\.bin is larger than 10 MB \(config attachments\.file_max_mb\)/);
 
     expect((await vibem(['run', 'say', chat.id, ''])).code).toBe(2);

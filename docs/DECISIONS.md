@@ -5953,4 +5953,14 @@ client asks `/auth/me` again on every socket close and every 401 answer; a sessi
 gets a "You were signed out" sign-in over the still mounted page (drafts and the route kept), and the sign-in
 refetches everything and reconnects. Sign out on the device itself still shows the plain sign-in card.
 - **2026-12-15 — `vibem test-machine cp` destinations follow `cp` (VM-2105).** A destination ending in `/` or naming an existing directory gets the file under its source name; any other destination is the file's own path (parent must exist), in both directions. Before, a machine destination was always treated as `dirname` + the source name. The machine side is probed with an empty archive (Docker extracts nothing; it fails unless the path is a directory), so no node protocol change; the master now answers a copy into a missing path with 404 `path_not_found` and into a non-directory with 409 `not_a_directory` instead of a 500.
-- **2026-12-15 — Attachments up to 100 MB per file, streamed (VM-2106).** Owner request: chat and task attachments up to 100 MB per file and 200 MB per message. The 24 MB cap came from sending files as base64 inside one JSON body. Large files are now uploaded first (`POST /uploads`, raw body streamed to the master's data dir, kept 6 h for their uploader) and named by `upload_id`; the master validates and redacts them in chunks on disk, stores them as artifacts from a file stream, and files over 1 MiB reach the node by reference: the node streams them from the artifact store over node protocol 49 into the workspace. Caps: `file_max_mb` ≤ 100 (the artifact store's largest object), `total_max_mb` ≤ 1024, `image_max_mb` ≤ 24 (images still travel inline as provider image input). A protocol-48 node is refused a large message attachment (409) and gets no large task files.
+
+### 2026-12-15 — Attachments up to 100 MB per file, streamed (VM-2106)
+
+Owner request: chat and task attachments up to 100 MB per file and 200 MB per message. The 24 MB cap came from
+sending files as base64 inside one JSON body. Large files are now uploaded first (`POST /uploads`, raw body streamed to
+the master's data dir, kept 6 h for their uploader) and named by `upload_id`; the master validates and redacts them in
+chunks on disk, stores them as artifacts from a file stream, and files over 1 MiB reach the node by reference: the
+node streams them from the artifact store over node protocol 49 into the workspace. Caps: `file_max_mb` ≤ 100 (the
+artifact store's largest object), `total_max_mb` ≤ 1024, `image_max_mb` ≤ 24 (images still travel inline as provider
+image input). A protocol-48 node is refused a large message attachment (409) and gets no large task files.
+

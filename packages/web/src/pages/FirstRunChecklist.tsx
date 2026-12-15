@@ -5,7 +5,7 @@
  * only (the first run comes from `GET /auth/me`); hidden once done, and on installs that had a succeeded run before it
  * existed (recorded by the migration).
  */
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Account, Project, Run, Task } from '@vibem/shared';
 import { Check } from 'lucide-react';
 import { useState } from 'react';
@@ -40,7 +40,7 @@ export interface ChecklistInput {
   accounts: number | null;
   /** An account whose login is not finished yet (the step offers Log in for it), if any. */
   pending?: string | null;
-  /** The newest product project (the one the checklist works on), if any. */
+  /** The product project the checklist works on ({@link checklistProject}), if any. */
   project: Pick<Project, 'name'> | null | undefined;
   tasks: number | null;
   /** An active run in that project. */
@@ -103,6 +103,21 @@ export function progressText(steps: readonly ChecklistStep[]): string {
   return `${steps.filter((s) => s.done).length} of ${steps.length} done${unknown ? ` · ${unknown} unknown` : ''}`;
 }
 
+/** How many product projects the checklist reads tasks of (the newest ones): onboarding masters have a handful. */
+export const CHECKLIST_PROJECTS = 20;
+
+/**
+ * The project the checklist works on (VM-2071): the newest product project with a task, else the newest one. A new
+ * empty project never turns done steps undone; `tasks` holds the task lists that answered, by project id.
+ */
+export function checklistProject<P extends Pick<Project, 'id' | 'created_at'>>(
+  projects: readonly P[],
+  tasks: Readonly<Record<string, readonly unknown[] | undefined>>,
+): P | null {
+  const newest = [...projects].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  return newest.find((p) => (tasks[p.id] ?? []).length > 0) ?? newest[0] ?? null;
+}
+
 export function FirstRunChecklist() {
   const me = useMe();
   const first = me.data?.first_run;
@@ -130,17 +145,27 @@ function Checklist() {
   const confirmed = (accounts.data ?? []).filter(loginConfirmed);
   const pending = confirmed.length ? undefined : (accounts.data ?? []).find((a) => !loginConfirmed(a));
   const projects = useProjects();
-  const project =
-    (projects.data ?? [])
-      .filter((p) => p.kind !== 'workshop' && !p.internal)
-      .sort((a, b) => b.created_at.localeCompare(a.created_at))[0] ?? null;
-  const tasks = useQuery({
-    queryKey: ['tasks', 'first-run', project?.id],
-    queryFn: async () =>
-      (await api.ops.listTasks({ params: { id: project!.id }, query: { limit: 50 } as never })).items as Task[],
-    enabled: project !== null,
-    refetchInterval: 15_000,
+  const candidates = (projects.data ?? [])
+    .filter((p) => p.kind !== 'workshop' && !p.internal)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .slice(0, CHECKLIST_PROJECTS);
+  // Every product project's tasks (VM-2071): the steps done in one project stay done when another one is created.
+  const taskReads = useQueries({
+    queries: candidates.map((p) => ({
+      queryKey: ['tasks', 'first-run', p.id],
+      queryFn: async () =>
+        (await api.ops.listTasks({ params: { id: p.id }, query: { limit: 50 } as never })).items as Task[],
+      refetchInterval: 15_000,
+    })),
   });
+  const tasksBy: Record<string, Task[] | undefined> = {};
+  candidates.forEach((p, i) => (tasksBy[p.id] = taskReads[i]?.data));
+  const project = checklistProject(candidates, tasksBy);
+  const tasks = taskReads[candidates.findIndex((p) => p.id === project?.id)] ?? {
+    data: undefined,
+    isError: false,
+    error: null,
+  };
   const runs = useQuery({
     queryKey: ['runs', 'first-run', project?.id],
     queryFn: async () =>
@@ -152,7 +177,7 @@ function Checklist() {
   const taskList = tasks.data ?? [];
   // Nothing until every read answered (VM-2086: a slow network showed "1 of 5 done" and "Add account" on an install
   // that has all of them); a failed read makes its steps unknown, never undone.
-  const reads = project === null ? [accounts, projects] : [accounts, projects, tasks, runs];
+  const reads = project === null ? [accounts, projects] : [accounts, projects, ...taskReads, runs];
   if (reads.some((q) => q.data === undefined && !q.isError)) return null;
   const failed = reads.find((q) => q.data === undefined && q.isError)?.error;
   const firstRunSeen =

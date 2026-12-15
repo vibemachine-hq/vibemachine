@@ -88,6 +88,7 @@ import {
   inboxCounts,
   loadCollapsed,
   matchesShow,
+  typeMatchesShow,
   parseShow,
   parseSort,
   typesOf,
@@ -673,7 +674,7 @@ export function passes(
     Partial<Pick<ReturnType<typeof inboxParams>, 'cause'>>,
 ): boolean {
   return (
-    matchesShow(item.type, f.show) &&
+    matchesShow(item, f.show) &&
     (f.type === null || item.type === f.type) &&
     matchesFocus(item, f.focus) &&
     (!f.group || item.group_key === f.group) &&
@@ -735,7 +736,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
         else next.set(key, value);
         // A type chip of the other view goes with the switch (the chip row shows only the view's types).
         const t = parseType(next.get('type'));
-        if (key === 'view' && t && !matchesShow(t, parseShow(value))) next.delete('type');
+        if (key === 'view' && t && !typeMatchesShow(t, parseShow(value))) next.delete('type');
         if (key !== 'item') next.delete('item');
         return next;
       },
