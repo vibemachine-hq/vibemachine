@@ -1,4 +1,5 @@
 import type { Account, Run } from '@vibem/shared';
+import { strictPinMet } from '../tasks/run-profile.js';
 import { isInteractive } from './dispatch.js';
 
 /** How often the master looks for kept limited sessions to resume (VM-1677). */
@@ -31,6 +32,21 @@ export function limitResumeMessage(moved: { from: string; to: string } | null): 
   );
 }
 
+/**
+ * Whether a kept session may move to `to` (VM-2029): every run profile of its tasks without `allow_fallback` must allow
+ * that account, as at placement (VM-1911: a pin that cannot take the run waits, never silently elsewhere). A
+ * `provider:<p>` pin allows any account of that provider; a named pin only the named account.
+ */
+export function keptMoveAllowed(
+  run: Pick<Run, 'provider' | 'model'>,
+  to: Pick<Account, 'id'>,
+  profiles: readonly Parameters<typeof strictPinMet>[0][],
+  accounts: { getByName(name: string): { id: string } | undefined },
+): boolean {
+  const moved = { account_id: to.id, provider: run.provider, model: run.model };
+  return profiles.every((p) => strictPinMet(p, moved, accounts));
+}
+
 export interface LimitedSessionsOptions {
   /** Idle runs (the kept ones are picked with {@link isLimitKept}). */
   idle: () => readonly Run[];
@@ -42,6 +58,11 @@ export interface LimitedSessionsOptions {
    * copied between node logins; a vault account's lives in the kept session dir), or null.
    */
   another: (run: Run, current: Account | undefined) => Account | null;
+  /**
+   * Why the run may not resume now (the project's daily budget hold, VM-2029), or null: the session keeps waiting
+   * while it lasts and still ends after {@link LIMIT_KEEP_MAX_MS}.
+   */
+  held?: (run: Run) => string | null;
   /** Whether the run's node is connected (its kept worktree lives there). */
   connected: (nodeId: string) => boolean;
   /** Resumes the session on its node, on `moveTo` when given (RunService.resumeLimited). */
@@ -100,7 +121,7 @@ export class LimitedSessions {
           moved = !!target;
         }
       }
-      if (!target) {
+      if (!target || this.opts.held?.(run)) {
         if (over) await this.expire(run, current);
         continue;
       }

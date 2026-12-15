@@ -2619,7 +2619,8 @@ dev|test|merge] [--global]`.
   limit (…) — the session is kept and resumes after the reset or on another <provider> account`. Every minute
   (`LimitedSessions`) the master resumes such runs whose node is connected: on their own account once it is usable
   again (the reset passed), else on the next usable account of the same provider on that node (the account
-  choice by priority, then headroom) **of the same login kind** — the run's `account_id` changes and the session moves without two accounts ever
+  choice by priority, then headroom) **of the same login kind**, and only one the run profiles of its tasks allow (a
+  strict pin without `allow_fallback` waits for its account, VM-2029) — the run's `account_id` changes and the session moves without two accounts ever
   writing one session dir (§17.30): for node logins `run.start.resume_from_account {id, name}` makes the node copy the
   session's files (Claude `projects/<cwd>/<id>.jsonl` and `<id>/`, `todos/`, `file-history/`; Codex
   `sessions/…/rollout-…-<id>.jsonl`) from the old account's provider dir into the new one before the CLI resumes —
@@ -2627,7 +2628,8 @@ dev|test|merge] [--global]`.
   (`<cli>-config`, like a chat), so any vault account resumes it. The resume is `run.start` with `resume_session` and a
   short prompt ("the usage limit reset / this session moved to account …; continue where you stopped, do not start
   over"), event `run.limit_resumed {account_id, moved, from_account_id?}`; the transcript continues. A failed resume
-  is retried after 5 min; a run no account could resume within 36 h ends `limited` as before (its tasks back to the
+  is retried after 5 min; while the project is held for its daily budget the session waits (a resume is refused 409,
+  VM-2029); a run no account could resume within 36 h ends `limited` as before (its tasks back to the
   queue, what it pushed merged, the node drops the worktree), also one whose resumes keep failing (the first failed
   retry past 36 h ends it). The 36 h count from the keep stored on the run (`stamps.limit_kept_at`, VM-2030), so a
   master restart does not start them again; one whose node stays unreachable past the lost grace

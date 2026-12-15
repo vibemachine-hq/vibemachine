@@ -423,7 +423,8 @@ import { NodeUpdatePlans } from './nodes/update-plan.js';
 import { dockerNodeImageSource, type NodeImageSource } from './nodes/node-image.js';
 import { provisionAgentState, ProvisionSessionService } from './nodes/provision-sessions.js';
 import { SessionWakeups, WAKEUP_TICK_MS } from './runs/wakeups.js';
-import { LimitedSessions, LIMIT_RESUME_TICK_MS } from './runs/limit-resume.js';
+import { keptMoveAllowed, LimitedSessions, LIMIT_RESUME_TICK_MS } from './runs/limit-resume.js';
+import { claimIds } from './tasks/claims.js';
 import { ProvisionService } from './nodes/provision.js';
 import type { NodeTls } from './tls/node-tls.js';
 import { polyglotServer, type PolyglotServer, type RequestHandler } from './tls/polyglot.js';
@@ -3998,8 +3999,15 @@ export async function buildApp({
       idle: () => db.repos.runs.list({ status: 'idle' }) as Run[],
       account: (id) => db.repos.accounts.get(id),
       usable: (account, run) => accounts.usable(account, query(run)),
-      another: (run, current) =>
-        accounts.select({ ...query(run), login: current && current.secret !== null ? 'vault' : 'node' }) ?? null,
+      another: (run, current) => {
+        const next = accounts.select({ ...query(run), login: current && current.secret !== null ? 'vault' : 'node' });
+        if (!next) return null;
+        // A strict pin of its tasks' run profiles keeps the session waiting for the pinned account (VM-2029).
+        const lane = run.lane_id ? (db.repos.lanes.get(run.lane_id) ?? null) : null;
+        const profiles = db.repos.tasks.getMany(claimIds(run)).map((t) => effectiveRunProfile(t, lane));
+        return keptMoveAllowed(run, next, profiles, db.repos.accounts) ? next : null;
+      },
+      held: (run) => runs.resumeHold(run),
       connected: (nodeId) => nodes.connected(nodeId),
       resume: async (run, message, moveTo) => {
         await runs.resumeLimited(run, message, 'system', moveTo);

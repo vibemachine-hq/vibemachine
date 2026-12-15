@@ -3412,6 +3412,9 @@ export class RunService {
     const now = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
     if (now.status !== 'idle') throw HttpError.conflict(`run ${run.id} is ${now.status}; only kept sessions resume`);
     if (!now.session_ref) throw HttpError.conflict(`run ${run.id} has no provider session to resume`);
+    // A held project spends nothing (VM-2029): the kept session waits like a start would be refused (409).
+    const hold = this.resumeHold(now);
+    if (hold) throw HttpError.conflict(hold, { reason: 'budget_exceeded' });
     const from = now.account_id ? this.opts.repos.accounts?.get(now.account_id) : undefined;
     const moving = !!moveTo && moveTo.id !== now.account_id;
     const starting = this.opts.repos.runs.update(now.id, {
@@ -3448,6 +3451,12 @@ export class RunService {
       } as unknown as JsonObject,
     });
     return (this.opts.repos.runs.get(now.id) as Run | undefined) ?? starting;
+  }
+
+  /** Why a kept session may not resume now (VM-2029): its project's daily budget hold (task 55), or null. */
+  resumeHold(run: Pick<Run, 'project_id'>): string | null {
+    const project = this.opts.repos.projects.get(run.project_id) as Project | undefined;
+    return project ? (this.opts.budgetHold?.(project) ?? null) : null;
   }
 
   /**
