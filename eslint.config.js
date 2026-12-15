@@ -42,6 +42,13 @@ export default tseslint.config(
             "JSXElement[openingElement.name.name='p']:has(JSXAttribute[name.name='className'] > Literal[value=/(^| )text-red( |$)/]):not(:has(JSXAttribute[name.name='role'])):has(CallExpression[callee.name='errorMessage'])",
           message: 'Show an error message with <ErrorLine> from ui/kit (role="alert", VM-2103), not a bare red <p>.',
         },
+        {
+          // VM-2114: an ErrorLine (or any role="alert") inside another role="alert" is announced twice and the page
+          // has two alerts where one is meant. (Nested :has() because a :has(> A > B) chain never matches.)
+          selector:
+            "JSXElement:has(> JSXOpeningElement:has(> JSXAttribute[name.name='role'][value.value='alert'])) JSXElement:matches([openingElement.name.name='ErrorLine'], :has(> JSXOpeningElement:has(> JSXAttribute[name.name='role'][value.value='alert'])))",
+          message: 'No alert inside a role="alert": <ErrorLine> is one already, drop the outer role (VM-2114).',
+        },
       ],
     },
   },

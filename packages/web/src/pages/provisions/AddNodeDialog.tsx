@@ -327,7 +327,11 @@ function Autonomous({ onClose }: { onClose: () => void }) {
               ) : null}
               {start.error ? <Note tone="red">{errorMessage(start.error)}</Note> : null}
               {stuck ? (
-                <div className="flex flex-col gap-2 rounded-md border border-red px-3 py-2.5" role="alert">
+                // Not an alert itself: the ErrorLine inside announces the reason; nested alerts speak twice (VM-2114).
+                <div
+                  className="flex flex-col gap-2 rounded-md border border-red px-3 py-2.5"
+                  data-testid="agent-refused"
+                >
                   <ErrorLine className="break-words text-[13px]">{stuck.error}</ErrorLine>
                   <div className="flex flex-wrap items-center gap-2">
                     <Button disabled={retry.isPending} onClick={() => retry.mutate({ id: stuck.id, force: false })}>

@@ -146,8 +146,8 @@ test('nodes: add a machine, provision it and remove one being added', { tag: '@s
         });
       });
       await dialog.getByRole('button', { name: 'Start provisioning' }).click({ timeout: loadMs(10_000) });
-      const alert = dialog.getByRole('alert');
-      await expect(alert).toContainText(refused);
+      const alert = dialog.getByTestId('agent-refused');
+      await expect(alert.getByRole('alert')).toContainText(refused);
       await expect(alert.getByTestId('start-anyway')).toContainText('overcommits the node by 130 MB');
       await check(page, w, info, 'add-node-agent-refused');
       // A plain retry is refused again (the reason stays), Start anyway goes through and opens the session.

@@ -121,7 +121,8 @@ export function ContainersPanel(
   // "reported no containers" empty state — nothing was read.
   if ('error' in all && all.error && empty) {
     const failed = (
-      <div className="flex min-w-0 flex-col items-start gap-2" role="alert">
+      // The ErrorLine is the alert; the box around it is not one too (VM-2114).
+      <div className="flex min-w-0 flex-col items-start gap-2">
         <ErrorLine className="text-[13px] break-words">{`The node cannot read Docker: ${all.error}`}</ErrorLine>
         <p className="text-[12px] text-tx2">
           Start Docker on the machine (or let the node user reach its socket); the node reports again within a minute.

@@ -274,7 +274,8 @@ export function LoginProblemView({
   onFallback?: (() => void) | undefined;
 }) {
   return (
-    <div role="alert" className="flex flex-col gap-2">
+    // The ErrorLine announces the problem; the box is no alert of its own (nested alerts speak twice, VM-2114).
+    <div className="flex flex-col gap-2">
       <ErrorLine className="text-[12px] break-words">{problem.message}</ErrorLine>
       <div className="flex flex-wrap gap-2">
         {problem.restart ? <Button onClick={onRestart}>Start again</Button> : null}

@@ -49,11 +49,8 @@ export function DangerModeStrip() {
       >
         Stop now
       </button>
-      {stop.error ? (
-        <span role="alert" className="w-full text-red">
-          {errorMessage(stop.error)}
-        </span>
-      ) : null}
+      {/* The strip is the alert already: a change inside it is announced, a nested alert would speak twice (VM-2114). */}
+      {stop.error ? <span className="w-full text-red">{errorMessage(stop.error)}</span> : null}
     </div>
   );
 }
