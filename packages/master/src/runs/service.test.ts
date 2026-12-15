@@ -698,25 +698,39 @@ describe('RunService.stop and list', () => {
 
     const stops: string[] = [];
     let reachable = true;
+    let connected = false;
     svc.setDispatcher({
       start: () => Promise.resolve(),
       stop: (run, reason) => {
         stops.push(`${run.id}:${reason}`);
         return Promise.resolve(reachable);
       },
+      nodeConnected: () => connected,
     });
     const running = mk('running');
     expect(await svc.stop(running, 'owner')).toMatchObject({ status: 'running', reason: 'stopped by owner' });
     expect(stops).toEqual([`${running.id}:stopped by owner`]);
     reachable = false;
+    // The node is disconnected (VM-2014): the stop waits for it, the run keeps running.
+    const away = mk('running');
+    const pending = await svc.stop(away, 'owner');
+    expect(pending).toMatchObject({ status: 'running', reason: 'stopped by owner' });
+    expect(pending.stamps.stop_pending).toMatchObject({ reason: 'stopped by owner', actor: 'owner', kill: false });
+    // Connected, but the node has no such session: it ends at once.
+    connected = true;
     const lost = mk('running');
     expect(await svc.stop(lost, 'owner')).toMatchObject({
       status: 'stopped',
       reason: 'stopped by owner (node unreachable)',
     });
 
-    expect(svc.list({ status: 'running' }, null).map((r) => r.id)).toEqual([running.id]);
-    expect(svc.list({ node: 'pi' }, null)).toHaveLength(3);
+    expect(
+      svc
+        .list({ status: 'running' }, null)
+        .map((r) => r.id)
+        .sort(),
+    ).toEqual([running.id, away.id].sort());
+    expect(svc.list({ node: 'pi' }, null)).toHaveLength(4);
     const beta = mdb.repos.projects.create({ slug: 'beta', name: 'Beta' });
     expect(svc.list({}, beta.id)).toEqual([]);
     expect(() => svc.list({ project: 'alpha' }, beta.id)).toThrow(/confined/);

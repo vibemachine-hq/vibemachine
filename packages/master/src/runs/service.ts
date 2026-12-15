@@ -195,6 +195,11 @@ export interface RunDispatcher {
   takeover?(run: Run, reason: string): Promise<void>;
   /** Asks the node to stop the run's session; the node reports the exit. False = the node is not reachable. */
   stop(run: Run, reason: string, kill?: boolean): Promise<boolean>;
+  /**
+   * Whether the node's channel is up now (VM-2014): a stop that failed on a connected node (it has no such session)
+   * ends the run; one that failed on a disconnected node waits for it. Absent = not known (treated as disconnected).
+   */
+  nodeConnected?(nodeId: string): boolean;
   /** Manual control on the run's node (task 184); the node's new control state. */
   control?(run: Run, action: RunControlAction): Promise<RunControlState>;
   /** Push on demand on the run's node (task VM-154). */
@@ -1204,7 +1209,8 @@ export class RunService {
   }
 
   /**
-   * `POST /runs/:id/stop`: a queued run (or one whose node cannot be reached) ends `stopped` at once; an active run is
+   * `POST /runs/:id/stop`: a queued run ends `stopped` at once; a running one whose node is disconnected keeps the stop
+   * pending until the node is back (VM-2014; a node past the unreachable grace loses its runs anyway); an active run is
    * stopped by its node, which reports the exit (the run keeps its status until then; `reason` records the request,
    * `why` replaces the default "stopped by <actor>", e.g. for budget stops).
    */
@@ -1232,11 +1238,25 @@ export class RunService {
       this.dispatcher.mergeEnded?.(ended);
       return ended;
     }
+    // The node is only disconnected (VM-2014; past the unreachable grace its runs are lost already): the stop waits
+    // for it, so the node still interrupts the run, pushes what was committed and the run merges as usual.
+    if (
+      !delivered &&
+      now.node_id &&
+      now.status === 'running' &&
+      this.dispatcher.nodeConnected?.(now.node_id) !== true
+    ) {
+      return this.pendStop(now, reason, actor, kill);
+    }
     if (!delivered) return this.end(now, 'stopped', `${reason} (node unreachable)`, actor);
     // The node reports the exit later: only this request's reason may name who stopped it (VM-1424).
     // Stored on the run (VM-1456): a master restart before the exit keeps who stopped it.
     this.opts.repos.runs.setStopRequest(run.id, reason);
-    return this.opts.repos.runs.update(run.id, { reason }) as Run;
+    // A stop still pending from a disconnect (VM-2014) is this one now.
+    return this.opts.repos.runs.update(run.id, {
+      reason,
+      ...(now.stamps?.stop_pending ? { unstamp: ['stop_pending' as const] } : {}),
+    }) as Run;
   }
 
   /**
@@ -1529,10 +1549,55 @@ export class RunService {
    * Hard-stops the soft-stopped runs whose window is over (VM-1656); called every wake-up tick (30 s), so a master
    * restart keeps the deadline. Returns the runs it stopped.
    */
+  /** Keeps an undelivered stop pending on the run (VM-2014): {@link deliverPendingStop} sends it once the node is back. */
+  private pendStop(run: Run, reason: string, actor: string, kill: boolean): Run {
+    this.opts.repos.runs.setStopRequest(run.id, reason);
+    this.opts.runLog?.record(run.id, {
+      step: 'session',
+      state: 'info',
+      output: `Stop not delivered: the node is not connected; it is sent when the node is back (${reason})`,
+    });
+    return this.opts.repos.runs.update(run.id, {
+      reason,
+      stamps: { stop_pending: { reason, actor, kill, at: new Date(this.now()).toISOString() } },
+    }) as Run;
+  }
+
+  /**
+   * Sends a stop that waited for the run's node (VM-2014): when the node reports the session again and on the 30 s
+   * tick. A soft stop's window is over by then, so it is a kill (the session had its wrap-up turn). True when the node
+   * took it; the pending stop is cleared then and the run ends with the node's exit and the stop's reason.
+   */
+  async deliverPendingStop(run: Run): Promise<boolean> {
+    const fresh = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
+    const pending = fresh.stamps?.stop_pending;
+    if (!pending || !this.dispatcher || ENDED_RUN_STATUSES.has(fresh.status)) return false;
+    const kill = pending.kill || !!fresh.stamps.soft_stop;
+    const delivered = await this.dispatcher.stop(fresh, pending.reason, kill).catch(() => false);
+    if (!delivered) {
+      // The node is back but has no such session: nothing will report the exit.
+      if (fresh.node_id && this.dispatcher.nodeConnected?.(fresh.node_id) === true) {
+        const now = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? fresh;
+        if (!ENDED_RUN_STATUSES.has(now.status)) {
+          this.end(now, 'stopped', `${pending.reason} (not running on its node)`, pending.actor);
+        }
+      }
+      return false;
+    }
+    this.opts.repos.runs.update(run.id, { unstamp: ['stop_pending'] });
+    this.opts.runLog?.record(run.id, { step: 'session', state: 'info', output: `Stop delivered: ${pending.reason}` });
+    return true;
+  }
+
   async finishSoftStops(): Promise<Run[]> {
     const now = this.now();
     const out: Run[] = [];
     for (const run of this.opts.repos.runs.list({ status: 'running' }) as Run[]) {
+      // A stop that waited for the node (VM-2014): sent again on every tick until the node takes it.
+      if (run.stamps?.stop_pending) {
+        await this.deliverPendingStop(run);
+        continue;
+      }
       // "Finish and stop" past its limit (VM-1713): the soft stop's 2 minutes to commit and hand off, then the stop.
       const finish = run.stamps?.finish_request;
       if (

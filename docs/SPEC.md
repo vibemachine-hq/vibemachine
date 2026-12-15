@@ -5427,7 +5427,11 @@ steers "stop now: commit, write the handoff and the run summary, end" into the r
 `context` = past the critical context threshold, VM-1679; `finish` = a "Finish and stop" past its limit, below); 2 minutes
 later (`SOFT_STOP_MS`, checked every 30 s, so a master restart keeps the deadline) the master stops it through its
 node like any stop: the node interrupts it, pushes what was committed and reports the exit, and the run merges as
-usual with the stop's reason. A run that ends by itself in the window is not stopped again. Guards keep refusing during
+usual with the stop's reason. A stop (any, the owner's too) that finds the node disconnected — its agent restarting
+for an update, or not reconnected yet after a master restart — keeps the run running with the stop pending
+(`stamps.stop_pending {reason, actor, kill, at}`, VM-2014) and goes out when the node reports the session again or on
+the next 30 s tick, as a kill when a soft stop's window is over; a node that stays away past the unreachable grace
+loses its runs as before. A run that ends by itself in the window is not stopped again. Guards keep refusing during
 the window: creating calls stay refused, and after an `api_calls` trip only 30 plain calls pass (`WIND_DOWN_CALLS`,
 enough for handoffs, reviews and the summary). A run that is not running on a node, or whose session takes no live
 input (Codex, scripted sessions), is stopped at once — still through its node, so its commits are pushed. The owner's

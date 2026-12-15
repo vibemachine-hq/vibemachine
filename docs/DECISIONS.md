@@ -5822,3 +5822,14 @@ of VM-645 (`controller_pending`) when the controller cannot take them now: its s
 does. The owner's own messages keep the 409, because API.md tells clients to send again. Holding instead of keeping
 the follow-up waiting keeps delivery at most once, without a second delivered mark. The held-messages header now
 reads "at your usage limit or not running yet".
+
+### 2026-12-15 — A stop waits for a disconnected node instead of ending the run (VM-2014)
+
+A stop that could not reach the run's node ended the run `stopped (node unreachable)` at once. A node that was only
+disconnected came back with the session, the master killed it, and the node's exit with the pushed branch was dropped
+because the run had already ended. The branch was never merged and the tasks were redone. Now, when the node's
+channel is down (`NodeService.connected`), the run keeps running with `stamps.stop_pending`. `onNodeSessions` sends the
+stop when the node reports the session again, and the 30 s soft-stop tick retries it. It goes out as a kill when a
+soft stop's window is over (the session already had its wrap-up turn), and otherwise as it was asked. Runs on a node
+past the unreachable grace are lost as before. A stop that fails on a connected node (it has no such session) still
+ends the run at once. This replaces the documented "ends at once while the node is unreachable" in API.md.
