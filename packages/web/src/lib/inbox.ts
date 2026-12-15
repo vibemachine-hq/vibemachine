@@ -34,3 +34,17 @@ export async function listInboxAll<T = InboxItem>(
     cursor = next;
   }
 }
+
+/**
+ * Open inbox items per project id (the project header's Needs you and the sidebar badges): every page, not the newest
+ * 200 (VM-2065), so the count is what the project's inbox lists.
+ */
+export async function openInboxByProject(): Promise<Record<string, number>> {
+  const { items } = await listInboxAll<Pick<InboxItem, 'id' | 'project_id'>>({
+    status: 'open',
+    fields: 'id,project_id',
+  });
+  const out: Record<string, number> = {};
+  for (const i of items) if (i.project_id) out[i.project_id] = (out[i.project_id] ?? 0) + 1;
+  return out;
+}
