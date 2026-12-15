@@ -8426,7 +8426,7 @@ matcher; waiting runs are moved on by the same 30 s tick. The approval card is a
   outside them waits for the next window (`window_policy: wait`, default) or is skipped (`skip`).
 - **Approval** (`approval`, default false): when on, a run first opens one approval inbox card with the planned steps
   (targets, commands or requests, the resolved commits and trigger); only the owner answers; approved → it runs,
-  anything else → `rejected`. Turning approval off on a pipeline that has it on is owner-only.
+  anything else → `rejected`, also a card closed without an answer (Resolve, Dismiss, bulk; VM-2017). Turning approval off on a pipeline that has it on is owner-only.
 - **Loop guard** `max_per_hour` (default 10): more triggers in a rolling hour are skipped and reported once.
 
 #### 17.45.5 Runs
