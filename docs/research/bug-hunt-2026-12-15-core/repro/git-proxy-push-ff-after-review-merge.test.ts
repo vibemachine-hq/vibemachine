@@ -20,6 +20,7 @@ import {
   registerGitReadProxy,
   type ProxyPushAudit,
 } from '../../../../packages/master/src/git/read-proxy.js';
+import { gitPushAncestry } from '../../../../packages/master/src/git/push-ancestry.js';
 import { recordProxyPush, type PushedRuns } from '../../../../packages/master/src/runs/git-status.js';
 
 const exec = promisify(execFile);
@@ -105,6 +106,9 @@ beforeEach(async () => {
       {
         mayPush: () => true,
         limits: () => ({ maxBlobBytes: 1 << 20, maxBytes: 8 << 20 }),
+        // The upstream ancestry check app.ts wires since the fix (VM-1999; regression test:
+        // packages/master/src/git/read-proxy-ff.test.ts).
+        ancestry: gitPushAncestry({ dir: join(tmp, 'ancestry') }),
         // As app.ts wires it: the audit, then the run's pushed tip (VM-944).
         onPush: (a) => {
           audits.push(a);

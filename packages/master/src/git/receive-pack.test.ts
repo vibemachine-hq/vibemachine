@@ -6,7 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
+  boundaryCommits,
   checkPush,
+  NON_FAST_FORWARD,
   parsePack,
   parseReceivePack,
   reaches,
@@ -105,6 +107,30 @@ describe('checkPush (VM-806)', () => {
     const banded = refusalResponse({ ...both, capabilities: ['side-band-64k'] }, refused);
     expect(banded.subarray(4, 5)[0]).toBe(2);
     expect(banded.toString()).toContain('ng refs/heads/main');
+  });
+
+  it('a fast-forward through commits the remote has: boundary commits, and refs the upstream confirmed (VM-1999)', () => {
+    writeFileSync(join(repo, 'next.txt'), 'next\n');
+    git(repo, ['add', 'next.txt']);
+    git(repo, ['commit', '-q', '-m', 'three']);
+    const three = text(repo, 'rev-parse', 'HEAD');
+    git(repo, ['reset', '-q', '--hard', two]);
+    // The client leaves `two` out (the remote has it): from `three` the pack stands on `two`, not on `one`.
+    const { objects } = parsePack(packOf(`${three}\n^${two}`));
+    expect(reaches(objects, three, one)).toBe(false);
+    expect(boundaryCommits(objects, three)).toEqual([two]);
+    // A push of a commit the remote already has: the pack is empty, the commit itself is the boundary.
+    expect(boundaryCommits(new Map(), two)).toEqual([two]);
+    const req = parseReceivePack(
+      body([`${one} ${three} refs/heads/vibem/run-1`], 'report-status', packOf(`${three}\n^${two}`)),
+    );
+    expect([...checkPush(req, rules).values()]).toEqual([NON_FAST_FORWARD]);
+    const fastForward = new Set(['refs/heads/vibem/run-1']);
+    expect(checkPush(req, { ...rules, fastForward }).size).toBe(0);
+    // Confirmed refs still get every other check.
+    expect([...checkPush(req, { ...rules, fastForward, maxBlobBytes: 2 }).values()][0]).toMatch(
+      /next\.txt: .* over the blob limit/,
+    );
   });
 });
 

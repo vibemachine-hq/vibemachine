@@ -698,7 +698,9 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   request in memory (at most `git.push_max_mb`, default 200 MiB) and checks it in plain JS before it goes upstream with
   the master's credential: only the own branch (other branches, `main` included, and tags are refused: "main changes
   only through the platform merge"), no deletion, no force (the new commit must reach the old one through the pushed
-  commits), no blob over `git.push_max_blob_mb` (default 50 MiB) and none matching a distinctive secret shape
+  commits; when the path runs through commits the upstream already has, e.g. a fast-forward to `merge_to` after a
+  per-task merge, the master fetches the pack's boundary commits from the upstream into a commits-only cache,
+  `<data>/git-proxy-ancestry`, and accepts the push when the old commit is their ancestor, VM-1999), no blob over `git.push_max_blob_mb` (default 50 MiB) and none matching a distinctive secret shape
   (Anthropic/OpenAI/GitHub/VibeMachine tokens, private keys, JWTs, AWS access keys), each blob scanned whole: the
   proxy adds `no-thin` to the receive-pack advertisement so git sends full objects, and refuses a pack that still holds
   thin deltas (VM-1271); a refusal names the file and the rule in git's own report (`remote: vibem: …`, `! [remote rejected]`). Both limits are owner-only config keys. Every

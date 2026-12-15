@@ -5737,3 +5737,16 @@ task. When reviewing new work, the CLI continues to omit unchanged repositories 
 Use the run integration summary to fire each matching merge pipeline once, including when all changes landed
 at review. Keep the reviewed commit for task tracking and record the actual resulting tip separately so webhook
 and polling deliveries of our own merges do not start extra pipelines.
+
+### 2026-12-15 — The proxy's force check asks the upstream for fast-forwards outside the pack (VM-1999)
+
+Since per-task merges (VM-1603), a run that fast-forwards to `merge_to` pushes a pack whose path to the old tip runs
+through `merge_to` commits the upstream has, so the VM-806 rule "the new commit reaches the old one through the
+pushed commits" refused normal pushes, and for SSH remotes the node's post-run push too. When the pack alone does not
+show it, the master now fetches the pack's boundary commits (parents it lacks, or the pushed commit itself) from the
+same upstream with its credential into a commits-only cache per remote (`<data>/git-proxy-ancestry`, `--filter=tree:0`
+where supported) and accepts the push when the old tip is their ancestor; every other check still applies. This
+narrows VM-806's "a push that only moves the branch to a commit the upstream already has is refused": it now passes
+when it is a fast-forward. A real rewrite is still refused. A commit the upstream lacks fails the fetch, which
+counts as no. The master image has git (the VM-806 note that it lacks one is stale). Asking `merge_to` alone would
+not cover fast-forwards to other branches.

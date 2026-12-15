@@ -21,7 +21,17 @@ import type { Socket } from 'node:net';
 import { gunzipSync } from 'node:zlib';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Repositories } from '../db/index.js';
-import { checkPush, parseReceivePack, refusalResponse, withNoThin, type ReceivePackRequest } from './receive-pack.js';
+import {
+  boundaryCommits,
+  checkPush,
+  NON_FAST_FORWARD,
+  parsePack,
+  parseReceivePack,
+  refusalResponse,
+  withNoThin,
+  type ReceivePackRequest,
+} from './receive-pack.js';
+import type { PushAncestry } from './push-ancestry.js';
 import { parseCredential } from './remote-creds.js';
 import { GitProxyBusyError, type GitProxyLimiter, type GitProxySlot } from './proxy-limiter.js';
 import type { GitProxyOpTrace, GitProxyTracer } from './proxy-trace.js';
@@ -282,6 +292,11 @@ export interface ProxyPushOptions {
   /** The limits that apply to the run's project (`git.push_max_blob_mb`, `git.push_max_mb`). */
   limits(runId: string): { maxBlobBytes: number; maxBytes: number };
   onPush?(audit: ProxyPushAudit): void;
+  /**
+   * Asks the upstream whether a push the pack alone cannot show as a fast-forward is one (VM-1999: history through
+   * `merge_to` commits the upstream has; {@link gitPushAncestry}); absent = such pushes are refused as non-fast-forward.
+   */
+  ancestry?: PushAncestry;
 }
 
 function tokenOf(request: FastifyRequest): string | undefined {
@@ -1100,7 +1115,7 @@ type PushSender = (body: Buffer, done: (ok: boolean, reason?: string) => void) =
 async function servePush(
   request: FastifyRequest,
   reply: FastifyReply,
-  found: { project: string },
+  found: ResolvedUpstream,
   repo: string,
   runId: string,
   branch: string,
@@ -1144,6 +1159,8 @@ async function servePush(
   } else {
     try {
       refused = checkPush(req, { branch, maxBlobBytes: limits.maxBlobBytes });
+      const fastForward = await upstreamFastForwards(req, refused, found, push.ancestry);
+      if (fastForward.size) refused = checkPush(req, { branch, maxBlobBytes: limits.maxBlobBytes, fastForward });
     } catch (err) {
       const reason = `the pack could not be checked (${err instanceof Error ? err.message : String(err)})`;
       refused = new Map(req.commands.map((c) => [c.ref, reason]));
@@ -1160,6 +1177,27 @@ async function servePush(
   send(body, (ok, reason) =>
     audit({ updates, bytes: body.length, result: ok ? 'ok' : 'upstream_error', ...(ok ? {} : { reason }) }),
   );
+}
+
+/**
+ * The refs refused only as non-fast-forward whose old commit the upstream shows under the pack's boundary commits
+ * (VM-1999); empty when any other refusal stands (the push is refused anyway) or nothing is confirmed.
+ */
+async function upstreamFastForwards(
+  req: ReceivePackRequest,
+  refused: ReadonlyMap<string, string>,
+  found: ResolvedUpstream,
+  ancestry: PushAncestry | undefined,
+): Promise<Set<string>> {
+  const confirmed = new Set<string>();
+  if (!ancestry || !refused.size || [...refused.values()].some((r) => r !== NON_FAST_FORWARD)) return confirmed;
+  const { objects } = req.pack ? parsePack(req.pack) : { objects: new Map() };
+  for (const c of req.commands) {
+    if (!refused.has(c.ref)) continue;
+    if (!(await ancestry(found, c.old, boundaryCommits(objects, c.new)))) return new Set();
+    confirmed.add(c.ref);
+  }
+  return confirmed;
 }
 
 /**

@@ -323,6 +323,7 @@ import { GitProxyLimiter } from './git/proxy-limiter.js';
 import { GitProxyTracer } from './git/proxy-trace.js';
 import { SshBridge, type SshUpstream } from './git/ssh-bridge.js';
 import { SshMerger, type SshMergeInput } from './git/ssh-merge.js';
+import { gitPushAncestry } from './git/push-ancestry.js';
 import {
   DeployKeys,
   HOST_KEY_FAILURE,
@@ -1424,6 +1425,12 @@ export async function buildApp({
           }).config;
           return { maxBlobBytes: git.push_max_blob_mb * 1048576, maxBytes: git.push_max_mb * 1048576 };
         },
+        // A fast-forward through commits the upstream has (after a per-task merge, VM-1999) is asked of the upstream.
+        ancestry: gitPushAncestry({
+          dir: join(env.dataDir, 'git-proxy-ancestry'),
+          ssh: { dir: join(env.dataDir, 'ssh-ancestry'), onHostKeyFailure: (remote) => sshHostKeyFailure(remote) },
+          log: (msg) => app.log.warn({ git_push: msg }, 'git proxy push ancestry'),
+        }),
         onPush: (push) => {
           app.log.info({ git_push: push }, 'git proxy push');
           // The run's Branches card shows what the remote has (task VM-944).
