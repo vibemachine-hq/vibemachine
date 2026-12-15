@@ -8,7 +8,8 @@ import { useQuery } from '@tanstack/react-query';
 import type { Account } from '@vibem/shared';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { api } from '../../lib/api.js';
+import { api, errorMessage } from '../../lib/api.js';
+import { Button } from '../controls.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { SettingsGroups } from './SettingsGroups.js';
 import { ParallelismNote } from './WorkCycle.js';
@@ -211,7 +212,27 @@ function AccountPriority() {
     queryKey: ACCOUNTS_KEYS.list,
     queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
   });
-  const accounts = poolOrder(q.data ?? []);
+  return (
+    <AccountPriorityCard accounts={q.data} error={q.error} retrying={q.isFetching} onRetry={() => void q.refetch()} />
+  );
+}
+
+/**
+ * The account priority card: Loading… while the first request runs, the failure with Retry when it failed (VM-1990:
+ * never Loading… forever, never "No accounts yet"), the empty pool, or the accounts in pool order.
+ */
+export function AccountPriorityCard({
+  accounts: list,
+  error,
+  retrying = false,
+  onRetry,
+}: {
+  accounts: Account[] | undefined;
+  error: unknown;
+  retrying?: boolean;
+  onRetry: () => void;
+}) {
+  const accounts = poolOrder(list ?? []);
   return (
     <div className="min-w-0 rounded-lg">
       <Card>
@@ -223,7 +244,17 @@ function AccountPriority() {
             </Link>
           }
         />
-        {!q.data ? (
+        {!list && error ? (
+          <p
+            className="flex flex-wrap items-center gap-2 px-4 py-3 text-[13px] text-red"
+            data-testid="account-priority-error"
+          >
+            {`Could not load the accounts: ${errorMessage(error)}`}
+            <Button onClick={onRetry} disabled={retrying}>
+              {retrying ? 'Retrying…' : 'Retry'}
+            </Button>
+          </p>
+        ) : !list ? (
           <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
         ) : accounts.length === 0 ? (
           <p className="px-4 py-3 text-[13px] text-tx3">
