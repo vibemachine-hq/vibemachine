@@ -60,8 +60,8 @@ export interface RegisterDeps {
     Partial<Pick<Repositories, 'idempotency' | 'jobs' | 'artifacts'>>;
 }
 
-/** POST routes where `Idempotency-Key` is ignored. `uploadArtifact`: the body is a stream (not fingerprinted). */
-const NOT_IDEMPOTENT = new Set<string>(['uploadArtifact']);
+/** POST routes where `Idempotency-Key` is ignored. `uploadArtifact`, `uploadAttachment`: the body is a stream (not fingerprinted). */
+const NOT_IDEMPOTENT = new Set<string>(['uploadArtifact', 'uploadAttachment']);
 /**
  * A VibeMachine token in a response (task VM-325): the backstop for a route not marked `returnsSecret` — such a
  * response is not stored either (`redact.ts` uses the same shape).

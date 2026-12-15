@@ -2123,6 +2123,58 @@ export const NodeWatchdogAckMessage = z.object({
   ids: z.array(z.string().min(1).max(64)).max(100),
 });
 
+// ── Attachment streams (protocol 49, task VM-2106) ────────────────────────────
+
+/** Protocol 49: `NodeAttachment` without `data` (a large file) and the `attachment.*` stream messages. */
+export const ATTACHMENT_STREAM_PROTOCOL = 49;
+/** Largest raw chunk per `attachment.chunk` (base64 adds a third). */
+export const ATTACHMENT_CHUNK_BYTES = 256 * 1024;
+/** Chunks the master may have in flight (sent, not acknowledged) per stream. */
+export const ATTACHMENT_STREAM_WINDOW = 4;
+
+/**
+ * Node → master: stream the content of `artifact_id` (an attachment of `run_id`'s messages or a file of one of its
+ * tasks) for saving into the run's workspace. The master answers with `attachment.chunk`s (each acknowledged with
+ * `attachment.ack` once written) and one `attachment.end`.
+ */
+export const NodeAttachmentFetchMessage = z.object({
+  type: z.literal('attachment.fetch'),
+  request_id: z.string().min(1).max(64),
+  run_id: Ulid,
+  artifact_id: Ulid,
+});
+export type NodeAttachmentFetchMessage = z.infer<typeof NodeAttachmentFetchMessage>;
+
+/** Node → master: chunk `seq` of the stream is written; the master may send the next one. */
+export const NodeAttachmentAckMessage = z.object({
+  type: z.literal('attachment.ack'),
+  request_id: z.string().min(1).max(64),
+  seq: z.int().min(0),
+});
+export type NodeAttachmentAckMessage = z.infer<typeof NodeAttachmentAckMessage>;
+
+/** Master → node: chunk `seq` (from 0) of an `attachment.fetch` stream, base64. */
+export const NodeAttachmentChunkMessage = z.object({
+  type: z.literal('attachment.chunk'),
+  request_id: z.string().min(1).max(64),
+  seq: z.int().min(0),
+  data: z
+    .string()
+    .min(1)
+    .max(Math.ceil(ATTACHMENT_CHUNK_BYTES / 3) * 4 + 4),
+});
+export type NodeAttachmentChunkMessage = z.infer<typeof NodeAttachmentChunkMessage>;
+
+/** Master → node: the stream ended — all `size` bytes were sent (`ok`), or why not (`not_found`, `forbidden`, …). */
+export const NodeAttachmentEndMessage = z.object({
+  type: z.literal('attachment.end'),
+  request_id: z.string().min(1).max(64),
+  ok: z.boolean(),
+  size: z.int().min(0).optional(),
+  error: z.object({ code: z.string().max(32), message: z.string().max(2000) }).optional(),
+});
+export type NodeAttachmentEndMessage = z.infer<typeof NodeAttachmentEndMessage>;
+
 /** Node → master. Unknown types are rejected (close `badMessage`). */
 export const NodeToMasterMessage = z.discriminatedUnion('type', [
   NodeHelloMessage,
@@ -2139,6 +2191,8 @@ export const NodeToMasterMessage = z.discriminatedUnion('type', [
   NodeRunSalvagedMessage,
   NodeAccountLoginDoneMessage,
   NodeWatchdogEventsMessage,
+  NodeAttachmentFetchMessage,
+  NodeAttachmentAckMessage,
   TunnelResponseMessage,
   TunnelDataMessage,
   TunnelEndMessage,
@@ -2249,6 +2303,8 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodePackagesGcMessage,
   LogsOpenMessage,
   TerminalAttachMessage,
+  NodeAttachmentChunkMessage,
+  NodeAttachmentEndMessage,
   TunnelOpenMessage,
   TunnelDataMessage,
   TunnelEndMessage,

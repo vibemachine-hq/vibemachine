@@ -77,6 +77,9 @@ import {
   LEGACY_MAX_RUN_MINUTES,
   NO_TIME_LIMIT_PROTOCOL,
   TASK_ATTACHMENTS_PROTOCOL,
+  ATTACHMENT_CHUNK_BYTES,
+  ATTACHMENT_STREAM_PROTOCOL,
+  ATTACHMENT_STREAM_WINDOW,
   WATCHDOG_PROTOCOL,
   RUN_PUSH_PROTOCOL,
   RUN_GIT_STATUS_PROTOCOL,
@@ -189,6 +192,12 @@ export interface NodeServiceOptions {
     /** A restarted node re-adopts the running run (VM-1661): no new run token. */
     opts?: { adopt?: boolean },
   ) => Record<string, string> | Promise<Record<string, string>>;
+  /**
+   * The content of an attachment a node streams into a run's workspace (`attachment.fetch`, protocol 49, task
+   * VM-2106): an artifact of the run's messages or of one of its tasks, for a run placed on that node; throws an
+   * `HttpError` (`not_found`, `forbidden`) otherwise.
+   */
+  attachmentContent?: (nodeId: string, runId: string, artifactId: string) => Promise<AsyncIterable<Uint8Array>>;
   /** Stores `run.event` transcripts (task 39); without it run events are acknowledged and dropped. */
   transcripts?: Pick<TranscriptService, 'ingest'>;
   onError?: (err: unknown) => void;
@@ -289,6 +298,26 @@ export const DEPLOY_TARGET_PROTOCOL = 31;
 export const SCRIPT_SLACK_MS = 5 * 60_000;
 /** The node accepts a run once it validated it (the session itself reports later). */
 export const RUN_START_TIMEOUT_MS = 30_000;
+/** How long the master waits for a node's acknowledgement of one attachment chunk (task VM-2106). */
+const ATTACHMENT_ACK_TIMEOUT_MS = 60_000;
+/** The slowest node link a large attachment is given time for (bytes per second; task VM-2106). */
+const ATTACHMENT_MIN_RATE = 512 * 1024;
+
+/** Bytes of the attachments the node streams from the master (those without inline data). */
+function streamedBytes(list: readonly NodeAttachment[] | undefined): number {
+  return (list ?? []).reduce((n, a) => (a.data === undefined ? n + (a.size ?? 0) : n), 0);
+}
+
+/** The protocol a message with these attachments needs: 49 with streamed ones, 22 with any, else `base`. */
+function attachmentsProtocol(list: readonly NodeAttachment[] | undefined, base: number): number {
+  if (!list?.length) return base;
+  return list.some((a) => a.data === undefined) ? ATTACHMENT_STREAM_PROTOCOL : Math.max(base, ATTACHMENTS_PROTOCOL);
+}
+
+/** The node saves a message's attachments before it answers: time for streaming the large ones. */
+function attachmentsTimeout(list: readonly NodeAttachment[] | undefined): number {
+  return RUN_START_TIMEOUT_MS + Math.ceil((streamedBytes(list) / ATTACHMENT_MIN_RATE) * 1000);
+}
 /** How long the master waits for a `docker.result` (stop/restart wait up to 10 s for the container). */
 export const DOCKER_ACTION_TIMEOUT_MS = 60_000;
 /** `docker exec` + stats of a busy run. */
@@ -1394,11 +1423,18 @@ export class NodeService {
       const { attachments: _all, ...rest } = run;
       run = kept.length ? { ...rest, attachments: kept } : rest;
     }
+    // A node before protocol 49 cannot stream large files (task VM-2106): it gets the task's other files (the prompt
+    // names `vibem task files <KEY>`); a large message attachment needs the update (the request refuses it).
+    if (run.attachments?.length && proto !== null && proto < ATTACHMENT_STREAM_PROTOCOL) {
+      const kept = run.attachments.filter((a) => a.data !== undefined || !a.path.startsWith('attachments/task-'));
+      const { attachments: _all, ...rest } = run;
+      run = kept.length ? { ...rest, attachments: kept } : rest;
+    }
     const res = await this.request<NodeCommandResultMessage>(
       nodeId,
-      run.attachments?.length ? ATTACHMENTS_PROTOCOL : RUNS_PROTOCOL,
-      'runs',
-      RUN_START_TIMEOUT_MS,
+      attachmentsProtocol(run.attachments, RUNS_PROTOCOL),
+      streamedBytes(run.attachments) ? 'large attachments' : 'runs',
+      attachmentsTimeout(run.attachments),
       (request_id) => ({ type: 'run.start', request_id, run }),
     );
     if (!res.ok) throw new Error(res.error?.message ?? 'the node refused the run');
@@ -1484,9 +1520,9 @@ export class NodeService {
   ): Promise<void> {
     const res = await this.request<NodeCommandResultMessage>(
       nodeId,
-      attachments?.length ? ATTACHMENTS_PROTOCOL : RUN_CONTROL_PROTOCOL,
-      attachments?.length ? 'attachments' : 'steer',
-      RUN_START_TIMEOUT_MS,
+      attachmentsProtocol(attachments, RUN_CONTROL_PROTOCOL),
+      streamedBytes(attachments) ? 'large attachments' : attachments?.length ? 'attachments' : 'steer',
+      attachmentsTimeout(attachments),
       (request_id) => ({
         type: 'run.steer',
         request_id,
@@ -1507,9 +1543,9 @@ export class NodeService {
   async runInput(nodeId: string, runId: string, text: string, attachments?: NodeAttachment[]): Promise<void> {
     const res = await this.request<NodeCommandResultMessage>(
       nodeId,
-      attachments?.length ? ATTACHMENTS_PROTOCOL : INTERACTIVE_PROTOCOL,
-      attachments?.length ? 'attachments' : 'interactive sessions',
-      RUN_START_TIMEOUT_MS,
+      attachmentsProtocol(attachments, INTERACTIVE_PROTOCOL),
+      streamedBytes(attachments) ? 'large attachments' : attachments?.length ? 'attachments' : 'interactive sessions',
+      attachmentsTimeout(attachments),
       (request_id) => ({
         type: 'run.input',
         request_id,
@@ -2665,6 +2701,16 @@ export class NodeService {
       this.onSecretsRequest(nodeId, conn, msg.request_id, msg.run_id, msg.adopt === true);
       return;
     }
+    if (msg.type === 'attachment.fetch') {
+      void this.onAttachmentFetch(nodeId, conn, msg.request_id, msg.run_id, msg.artifact_id);
+      return;
+    }
+    if (msg.type === 'attachment.ack') {
+      const key = `${nodeId}:${msg.request_id}`;
+      this.attachmentAcks.get(key)?.get(msg.seq)?.();
+      this.attachmentAcks.get(key)?.delete(msg.seq);
+      return;
+    }
     if (msg.type === 'command.progress') {
       conn.pending.get(msg.request_id)?.progress?.(msg.percent, msg.lines, msg.stream);
       return;
@@ -2727,6 +2773,78 @@ export class NodeService {
   }
 
   /** Answers `secrets.request`: the run's session env, or an error code — never a partial env. */
+  /** Acknowledgement waiters of the attachment streams to nodes, by `<node id>:<request id>` and chunk seq. */
+  private readonly attachmentAcks = new Map<string, Map<number, () => void>>();
+
+  /**
+   * `attachment.fetch` (protocol 49, task VM-2106): streams an artifact to the node in `attachment.chunk`s, at most
+   * `ATTACHMENT_STREAM_WINDOW` unacknowledged at once, then `attachment.end`. Neither side holds the file whole.
+   */
+  private async onAttachmentFetch(
+    nodeId: string,
+    conn: Connection,
+    requestId: string,
+    runId: string,
+    artifactId: string,
+  ): Promise<void> {
+    const key = `${nodeId}:${requestId}`;
+    const waiting = new Map<number, () => void>();
+    this.attachmentAcks.set(key, waiting);
+    const ackOf = (seq: number) =>
+      new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          waiting.delete(seq);
+          reject(new Error('the node did not acknowledge the attachment chunk in time'));
+        }, ATTACHMENT_ACK_TIMEOUT_MS);
+        timer.unref?.();
+        waiting.set(seq, () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    try {
+      if (!this.opts.attachmentContent)
+        throw new HttpError(403, 'forbidden', 'this master does not stream attachments');
+      const data = await this.opts.attachmentContent(nodeId, runId, artifactId);
+      const inflight: Promise<void>[] = [];
+      let seq = 0;
+      let size = 0;
+      for await (const part of data) {
+        const buf = Buffer.isBuffer(part) ? part : Buffer.from(part);
+        for (let at = 0; at < buf.length; at += ATTACHMENT_CHUNK_BYTES) {
+          if (this.connections.get(nodeId) !== conn) throw new Error('the node disconnected');
+          const piece = buf.subarray(at, at + ATTACHMENT_CHUNK_BYTES);
+          const ack = ackOf(seq);
+          ack.catch(() => undefined);
+          inflight.push(ack);
+          this.send(conn.socket, {
+            type: 'attachment.chunk',
+            request_id: requestId,
+            seq,
+            data: piece.toString('base64'),
+          });
+          seq++;
+          size += piece.length;
+          if (inflight.length >= ATTACHMENT_STREAM_WINDOW) await inflight.shift();
+        }
+      }
+      await Promise.all(inflight);
+      this.send(conn.socket, { type: 'attachment.end', request_id: requestId, ok: true, size });
+    } catch (err) {
+      const code = err instanceof HttpError ? err.code : 'failed';
+      const message = err instanceof Error ? err.message : String(err);
+      if (!(err instanceof HttpError)) this.opts.onError?.(err);
+      this.send(conn.socket, {
+        type: 'attachment.end',
+        request_id: requestId,
+        ok: false,
+        error: { code: code.slice(0, 32), message: message.slice(0, 2000) },
+      });
+    } finally {
+      this.attachmentAcks.delete(key);
+    }
+  }
+
   private onSecretsRequest(nodeId: string, conn: Connection, requestId: string, runId: string, adopt = false): void {
     const fail = (err: unknown) => {
       const code = err instanceof HttpError ? err.code : 'failed';

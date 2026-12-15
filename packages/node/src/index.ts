@@ -10,6 +10,7 @@ export {
   type WebSocketLike,
 } from './agent.js';
 export { nodeHello } from './hello.js';
+export { saveAttachments, type AttachmentFetch, type SavedAttachments } from './attachments.js';
 export { NodeLogBuffer, type NodeLogBufferOptions } from './node-log.js';
 export {
   NODE_CAPABILITIES,

@@ -44,6 +44,7 @@ export {
   TUNNEL_WINDOW,
   TUNNEL_WS_MAX_MESSAGE,
   WATCHDOG_PROTOCOL,
+  ATTACHMENT_STREAM_PROTOCOL,
 } from './schemas/node-protocol.js';
 export { MasterToProbeMessage, PROBE_OUTPUT_MAX, PROBE_PROTOCOL, PROBE_WS_CLOSE } from './schemas/probe.js';
 export { INVENTORY_MAX_ITEMS, VIBEM_LABELS, managedLabels } from './schemas/inventory.js';

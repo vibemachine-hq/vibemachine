@@ -5,6 +5,7 @@ import { FOLLOW_UP_RESULT_ITEM, parseFollowUpWhen } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { AttachmentError, readAttachments } from '../attachments.js';
+import { attachmentUploader } from '../raw.js';
 import { line, oneLine } from '../output.js';
 import { textArg } from './inbox.js';
 
@@ -273,7 +274,7 @@ export const chatRequestCommands: Command[] = [
       if (paths.length === 0) throw new UsageError('give at least one file', ctx.command);
       let attachments;
       try {
-        attachments = await readAttachments(ctx.io, paths);
+        attachments = await readAttachments(ctx.io, paths, attachmentUploader(ctx));
       } catch (err) {
         if (err instanceof AttachmentError) throw new UsageError(err.message, ctx.command);
         throw err;

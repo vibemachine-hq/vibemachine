@@ -2,8 +2,10 @@
  * Composer attachments (task 537): images and files the owner pastes (Ctrl+V, screenshots), drops or picks (file
  * picker; on a phone the camera/gallery picker). Images of the configured types are downscaled in the browser to
  * `attachments.image_max_px` on their long side and re-encoded until they fit `attachments.image_max_mb` (GIFs within
- * the limits stay as they are, keeping their animation); other files are checked against `file_max_mb`. Everything
- * travels as base64 with the message (`attachments` of the message routes).
+ * the limits stay as they are, keeping their animation); other files are checked against `file_max_mb`. Images and
+ * small files travel as base64 with the message (`attachments` of the message routes); larger files (over
+ * `UPLOAD_ABOVE_BYTES`, task VM-2106) are uploaded at once with progress (`POST /api/v1/uploads`, streamed to disk on
+ * the master) and the message names them by `upload_id`.
  */
 import type { MessageAttachment } from '@vibem/shared';
 
@@ -34,8 +36,12 @@ export interface AttachmentDraft {
   kind: 'image' | 'file';
   /** Bytes after downscaling. */
   size: number;
-  /** base64 */
-  data: string;
+  /** base64 (images and small files). */
+  data?: string;
+  /** The staged upload a large file became (task VM-2106). */
+  upload_id?: string;
+  /** Upload progress 0…1 while a large file is uploading (no `upload_id` yet). */
+  progress?: number;
   /** `data:` URL for an image thumbnail. */
   preview?: string;
   /** What the browser did to it, e.g. `downscaled from 4032×3024`. */
@@ -43,6 +49,8 @@ export interface AttachmentDraft {
 }
 
 const MB = 1024 * 1024;
+/** Files above this go up as uploads with progress instead of base64 in the message (task VM-2106). */
+export const UPLOAD_ABOVE_BYTES = 2 * MB;
 
 /** `12 KB`, `1.4 MB`. */
 export function formatSize(bytes: number): string {
@@ -69,13 +77,64 @@ export function pastedName(mime: string, now = new Date()): string {
 export function draftsProblem(drafts: readonly AttachmentDraft[], limits: AttachmentLimits): string | null {
   if (drafts.length > limits.max_files) return `At most ${limits.max_files} attachments per message.`;
   const total = drafts.reduce((n, d) => n + d.size, 0);
-  if (total > limits.total_max_mb * MB) return `Attachments over ${limits.total_max_mb} MB together.`;
+  if (total > limits.total_max_mb * MB) {
+    return `The attachments are ${formatSize(total)} together, over the ${limits.total_max_mb} MB limit of a message — remove some.`;
+  }
   return null;
 }
 
-/** The drafts as the API's `attachments`. */
+/** The drafts as the API's `attachments` (inline data or the upload). */
 export function toPayload(drafts: readonly AttachmentDraft[]): MessageAttachment[] {
-  return drafts.map((d) => ({ name: d.name, mime: d.mime, data: d.data }));
+  return drafts.map((d) =>
+    d.upload_id
+      ? { name: d.name, mime: d.mime, upload_id: d.upload_id }
+      : { name: d.name, mime: d.mime, data: d.data ?? '' },
+  );
+}
+
+/** What the master answers to an upload. */
+export interface UploadResult {
+  id: string;
+  size: number;
+}
+
+/** Uploads a file with progress (0…1); rejects with the master's message. Swappable for tests. */
+export type Uploader = (file: Blob, name: string, onProgress: (fraction: number) => void) => Promise<UploadResult>;
+
+/** `POST /api/v1/uploads` with XMLHttpRequest (fetch has no upload progress); the body is streamed by the browser. */
+export const xhrUpload: Uploader = (file, name, onProgress) =>
+  new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `/api/v1/uploads?name=${encodeURIComponent(name)}`);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && e.total > 0) onProgress(e.loaded / e.total);
+    };
+    xhr.onload = () => {
+      type Body = { id?: string; size?: number; error?: { message?: string } } | null;
+      let body: Body;
+      try {
+        body = JSON.parse(xhr.responseText) as Body;
+      } catch {
+        body = null;
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && body?.id) {
+        resolve({ id: body.id, size: body.size ?? file.size });
+        return;
+      }
+      reject(new Error(uploadError(xhr.status, name, body?.error?.message)));
+    };
+    xhr.onerror = () => reject(new Error(`${name} could not be uploaded: the connection to the master failed.`));
+    xhr.onabort = () => reject(new Error(`The upload of ${name} was cancelled.`));
+    xhr.send(file);
+  });
+
+/** A clear message for a failed upload: the master's words, or what the status means. */
+export function uploadError(status: number, name: string, message?: string): string {
+  if (status === 413) return message ? `${message.replace(/\.$/, '')}.` : `${name} is larger than the upload limit.`;
+  if (message) return `${name} could not be uploaded: ${message}.`;
+  return `${name} could not be uploaded (HTTP ${status || 'error'}).`;
 }
 
 /** Files of a paste or drop (clipboard items that are files, e.g. a screenshot). */
@@ -121,7 +180,11 @@ export async function prepareFile(file: File, limits: AttachmentLimits, pasted =
   const name = pasted && type.startsWith('image/') ? pastedName(type) : file.name || pastedName(type || 'image/png');
   if (limits.image_types.includes(type)) return prepareImage(file, type, name, limits);
   if (file.size > limits.file_max_mb * MB) {
-    throw new Error(`${name} is larger than ${limits.file_max_mb} MB.`);
+    throw new Error(`${name} is ${formatSize(file.size)}, over the ${limits.file_max_mb} MB limit for a file.`);
+  }
+  // Large files are uploaded by the composer (progress) instead of read into the page (task VM-2106).
+  if (file.size > UPLOAD_ABOVE_BYTES) {
+    return { id: nextId(), name, mime: type || 'application/octet-stream', kind: 'file', size: file.size, progress: 0 };
   }
   const url = await readDataUrl(file);
   return {
