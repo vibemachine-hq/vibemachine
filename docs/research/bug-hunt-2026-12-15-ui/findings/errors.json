@@ -1,8 +1,21 @@
 {
  "area": "errors",
- "status": "in progress",
- "covered": [],
- "not_covered": [],
+ "status": "done by the errors helper pass (own master on 3102, Playwright route/offline/routeWebSocket); every finding reproduced at least twice, causes read in code, duplicates checked with vibem task similar --all; screenshots in .hunt/shots/errors (not committed): upload before filing",
+ "covered": [
+  "Failed reads (403 and 500 after the 3 retries) on 24 main screens, first all GETs at once, then each page's main query alone (Dashboard per KPI request, Board kanban/list, task page, drawer, Inbox, Needs me, Runs, run page, Memory, Milestones, Nodes, node page, Usage, Activity, Search, Settings, project Settings, project and global Controller, History, Projects, Chats), 1280 light; key cases at 390 dark/light",
+  "17 global Settings sections and 12 project Settings sections with their reads failing; run page transcript, task notes, task runs and git links failing",
+  "Failed writes with the master's real error bodies: New project (500), New task, Settings save (500 and 409 version_conflict), Run now (409), inbox answer (500, 390 dark), task Start (500): each shows a clear error, keeps the input and rolls back — fine",
+  "Session end mid-use: browser cookie lost, session signed out on the master (logout of the same session, DELETE /auth/sessions/<id> from another device) with a half-typed task and chat message (1280 light, 390 dark) → E5",
+  "Offline (Chromium offline mode) on Board and the New task dialog at 390 light and 1280 dark → E6; back online the app recovers",
+  "Slow network: every GET delayed 6 s on 27 pages at 1280 light and 5 at 390 dark (loading states) → E1/E2; double submit with a 3 s POST delay (Enter ×3 or double click) on New project, New task, task note and API token: no duplicates — fine",
+  "Events WebSocket refused while REST works (Playwright routeWebSocket) → E7; unknown task, run, drawer and node URLs show clear not-found states — fine; a task or run of another project under the wrong slug → E9",
+  "One malformed field in an API answer (labels: null on a task, options: null on an inbox item) → E10 (whole app blank)"
+ ],
+ "not_covered": [
+  "Workbench Terminal/Browser error states (needs a Docker node)",
+  "Login and setup wizard error states (round 2 covered them, VM-1981)",
+  "Attachment uploads over the limit (413): checked in code only (per-route ATTACHMENT_BODY_LIMIT)"
+ ],
  "findings": [
   {
    "id": "E1",
@@ -66,7 +79,7 @@
   {
    "id": "E3",
    "severity": "P3",
-   "title": "Every project page titles a failed project read (500, 403, network) \"Project not found\" for a project that exists, with no Retry",
+   "title": "Every project page titles a failed project read (500 or 403) \"Project not found\" for a project that exists, with no Retry",
    "screen": "/projects/<slug>/* (Board, Runs, run page, Memory, Settings, Controller, Milestones, task page)",
    "viewports": [
     "1280",
@@ -204,22 +217,25 @@
    "id": "E8",
    "severity": "P3",
    "title": "Run page: a failed transcript read also says \"The agent has not said anything yet\" with 0 messages, 0 tools, 0 in/out beside tokens 42k/8.4k",
-   "screen": "/projects/<slug>/runs/<id> › Transcript (a live run)",
+   "screen": "/projects/sync-music/runs/01M9WE47HSQWE3HYM1N07SMJ5B › Transcript (a live run)",
    "viewports": [
-    "1280"
+    "1280",
+    "390"
    ],
    "themes": [
-    "light"
+    "light",
+    "dark"
    ],
-   "steps": "1. Seeded master; open a running run (Sync Music dev run, tokens in 42k · out 8.4k). 2. Make GET /api/v1/runs/<id>/transcript fail (403, or 500 after the retries). 3. Open the run page.",
+   "steps": "1. Seeded master; open a running run (Sync Music dev run, tokens in 42k · out 8.4k). 2. Make GET /api/v1/runs/<id>/transcript fail (403, or 500 after the retries). 3. Open /projects/sync-music/runs/<id>.",
    "expected": "Only the error (with Retry); no empty-state sentence and no zero counters while the transcript is unknown.",
-   "actual": "The red 'Transcript could not be loaded: Permission denied.' is followed by the dashed card 'The agent has not said anything yet. Its messages and tool calls appear here as they happen.', the chips All 0 · Messages 0 · Tools 0 · Problems 0 and '0 msg · 0 tools · 0 in · 0 out · 0 cache', while the run header reports tokens in 42k · out 8.4k and cost $0.84. No Retry.",
+   "actual": "The red 'Transcript could not be loaded: Permission denied.' is followed by the dashed card 'The agent has not said anything yet. Its messages and tool calls appear here as they happen.', the chips All 0 · Messages 0 · Tools 0 · Problems 0 and '0 msg · 0 tools · 0 in · 0 out · 0 cache', while the run header reports tokens in 42k · out 8.4k and cost $0.84. No Retry. Same at 390 dark with a 500 (after the retries): \"Transcript could not be loaded: Internal error.\" above the same empty-state sentence and zero counts.",
    "cause": "packages/web/src/transcript/Transcript.tsx:520-533 (the error paragraph and the shown.length === 0 empty state render together: live → the not-said-anything text); the toolbar counts come from the empty block list",
    "paths": [
     "packages/web/src/transcript/Transcript.tsx"
    ],
    "shots": [
-    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/sub/sub-run-403-1280-light.png"
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/sub/sub3-run-403-1280-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/sub/sub3-run-500-390-dark.png"
    ],
    "dup": "checked (task similar --all): VM-937, VM-372, VM-393, VM-623 (run page cosmetics and layout, done) — none about the failed transcript read"
   },
@@ -278,5 +294,18 @@
    "dup": "checked (task similar --all, search 'error boundary', 'blank page'): VM-1072 (done: one specific Inbox crash, fixed — the missing boundary remains), others cosmetics; no open task"
   }
  ],
- "suspicions": []
+ "suspicions": [
+  {
+   "title": "A screenshot whose content is gone (GET /artifacts/<id>/content 404) shows the browser broken-image icon with the alt text in the run Artifacts viewer, no file-missing note",
+   "why_unconfirmed": "Retention deletes the artifact row with its content, so this needs a damaged data dir or a restore without artifact files; seen only with an injected 404 (.hunt/shots/errors/art/art-run-artifacts-404-1280-dark.png)."
+  },
+  {
+   "title": "The header pill keeps saying live while the browser is offline (navigator.onLine false for 10 s): the app does not use the browser offline/online events",
+   "why_unconfirmed": "Chromium offline emulation keeps an already open WebSocket alive; a real network loss usually closes the socket, so the pill may well turn offline in practice."
+  },
+  {
+   "title": "Task page Commits says No commits yet when the task runs read fails (the Runs section above shows the error)",
+   "why_unconfirmed": "Minor: the error is visible right above; commits come from the same runs query."
+  }
+ ]
 }

@@ -28,6 +28,17 @@ def shots(item):
     return ', '.join(out) or '—'
 
 
+def task(f):
+    if f.get('duplicate_of'):
+        return f"{f['duplicate_of']} (same bug, noted there)"
+    if f.get('merged_into'):
+        return f"{filed.get(f['id'], filed.get(f['merged_into'], '?'))} (with {f['merged_into']})"
+    key = filed.get(f['id'])
+    if key and any(key == filed.get(o) for o in f.get('merged', [])):
+        return f"{key} (with {', '.join(f['merged'])})"
+    return key or 'not filed'
+
+
 areas = [a for a in ORDER if os.path.exists(os.path.join(FINDINGS, f'{a}.json'))]
 out = []
 out.append('| Id | Task | P | Screen | Width | Theme | Finding | Screenshot artifacts |')
@@ -36,8 +47,8 @@ for area in areas:
     data = json.load(open(os.path.join(FINDINGS, f'{area}.json')))
     for f in data.get('findings', []):
         out.append(
-            f"| {f['id']} | {filed.get(f['id'], 'to file')} | {cell(f.get('severity'))} | {cell(f.get('screen'), 70)} | "
-            f"{cell(' '.join(f.get('viewports', [])))} | {cell(' '.join(f.get('themes', [])))} | "
+            f"| {f['id']} | {task(f)} | {cell(f.get('severity'))} | {cell(f.get('screen'), 70)} | "
+            f"{cell(', '.join(f.get('viewports', [])))} | {cell(', '.join(f.get('themes', [])))} | "
             f"{cell(f.get('title'), 220)} | {shots(f)} |")
 out.append('')
 out.append('### Unconfirmed suspicions (not filed)')
@@ -58,4 +69,16 @@ for area in areas:
     for c in data.get('not_covered', []):
         out.append(f'- not covered: {cell(c, 300)}')
     out.append('')
-sys.stdout.write('\n'.join(out) + '\n')
+if '--write' not in sys.argv:
+    sys.stdout.write('\n'.join(out) + '\n')
+
+# --write: splice the tables into findings.md between the BEGIN/END markers.
+if '--write' in sys.argv:
+    md = os.path.join(HERE, 'findings.md')
+    doc = open(md).read()
+    begin, end = '<!-- BEGIN report.py -->', '<!-- END report.py -->'
+    if begin in doc and end in doc:
+        head, rest = doc.split(begin, 1)
+        tail = rest.split(end, 1)[1]
+        open(md, 'w').write(head + begin + '\n' + '\n'.join(out) + '\n' + end + tail)
+        print('findings.md updated', file=sys.stderr)

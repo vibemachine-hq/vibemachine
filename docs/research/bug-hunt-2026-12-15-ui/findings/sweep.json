@@ -1,16 +1,22 @@
 {
  "area": "sweep",
- "status": "full screen sweep by the sweep helper pass (fork of the lead), own seeded master on port 3104; in progress",
+ "status": "done: full screen sweep by the sweep helper pass (fork of the lead) on its own seeded master (port 3104), develop c52a8d54; 5 findings (all P3), each reproduced on a second load or a second viewport, causes read in code, duplicates checked with vibem task similar --all / vibem search; not filed (the lead files)",
  "covered": [
   "121 routes x 4 (1280x860 light/dark, 390x844 touch light/dark) = 484 captures on the seed (scripts/seed-ui.mjs): all 69 STATIC routes of e2e/helpers.ts plus activity jobs/history tabs, board list/milestones views and drawer, task pages SHO-1/SHO-2, project automation/pipelines/runbooks/lanes/inbox redirects, every project settings section (integrations, mcp, skills, prompts, rules, tools, registry, repos, secrets, permissions, danger, models link), run pages of 7 runs (dev running + live tab, dev succeeded with log/artifacts/details tabs, test failed, merge lost, design, research, dev failed long Cyrillic project), node subpages (resources, runs, devices, tools, settings, system, logs), usage by node, share, global pipelines, all 8 integration kinds, settings templates/updates/diagnostics",
   "Automatic per capture: horizontal scroll, raw undefined/NaN/null/[object Object]/Invalid Date, elements off-screen right, console errors/warnings, HTTP >= 400, failed requests, document title and h1s: no horizontal scroll, no raw placeholder (only legit text: 'undefined' inside the prompt text, 'null' in History config diffs), no console error or failed request on any of the 484 loads",
   "Deep probe per route in 1280 light/dark and 390 dark: overlapping text boxes (clipped to their scroll/clip boxes), text cut without an ellipsis, light surfaces (luminance > 0.6) in dark theme, text contrast below 2.5:1: no light panel in dark, no text below 2.5:1, overlaps only content under the fixed phone tab bar, sticky headers and drawers (expected)",
   "Looked at: contact sheets of 32 phone screens (390 light), 6 desktop dark screens, dashboard/usage at 1280 light, model table (VM-1957 rows) 1280 light / 390 dark, project controller with the limit line (VM-1984) 1280 light / 390 dark, glossary hints (VM-1982: one at a time, inside the viewport, close on an outside tap) 1280/390, long Cyrillic project board/memory/search and workshop chat 390 dark, dialogs and menus at 390 dark (New task, New project with internal scroll, palette, task actions sheet, project menu, Add node, Add provider account)",
-  "Not-found variants: unknown project, page, task, run, node, settings section, integrations tab: each names what is missing and links back"
+  "Not-found variants: unknown project, page, task, run, node, settings section, integrations tab: each names what is missing and links back",
+  "Changed since the round-2 audit (git diff 8ca73317..HEAD -- packages/web/src, 31 files): Usage (VM-1989 stale slug), task cost (VM-1988), account priority card (VM-1990), notification routing (VM-1991), Rules panel (VM-1986/1987), glossary hints and labels (VM-1982/1992), model table research/design rows (VM-1957), Codex usage windows on Dashboard/Accounts/controller limit line (VM-1984: a stale window reads unknown with an empty bar on both), glossary header (VM-1977), Projects sort and integration tabs on phones (VM-1979/1980): no regression found beyond S4/S5",
+  "Other viewports: phone landscape 844x390 and 932x430 (touch, the VM-1634 frame), small phone 375x667, tablet portrait 820x1180 (touch) on Dashboard, Board, drawer, controller, run Live, Settings, Inbox, Usage, node page: layouts hold; the controller hides its chrome on open (S3)",
+  "Simple mode (ui_mode simple, VM-1779) at 1280/390: navigation, More page, project tabs, Settings sections, project settings sections and the new-task form match SPEC; then switched back to expert",
+  "Theme switching: OS light → dark without a reload, the sidebar theme toggle, theme-color meta (S2)",
+  "Interactions: glossary hints one at a time and closing outside, task drawer by link and by click at 390/820/844/1280, New project dialog scrolls inside to Create on 390x844"
  ],
  "not_covered": [
   "Setup wizard on a fresh master (the flows pass covers it)",
-  "Live states (runs starting/ending) and error states (other passes)"
+  "Live states (runs starting/ending) and error states (other passes)",
+  "Keyboard/focus details (the a11y pass)"
  ],
  "findings": [
   {
@@ -171,6 +177,10 @@
   {
    "title": "Dashboard Runs tile '0 running · no node ready · 3 away · 1 session' beside 'Live runs 4'",
    "why_unconfirmed": "Consistent once 'away' is read as 'on unreachable nodes' (Nodes says '3 on unreachable nodes'); a wording question, not wrong data."
+  },
+  {
+   "title": "Simple mode: board cards still show 'LANE A/B/C' chips although simple mode hides the Lanes view and the lanes strip",
+   "why_unconfirmed": "SPEC (VM-1779) names only the Lanes view and strip; whether card lane chips count as an expert concept is the owner's call (seen on /projects/sync-music/board at 1280 in simple mode)."
   }
  ]
 }
