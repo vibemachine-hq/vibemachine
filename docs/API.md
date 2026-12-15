@@ -25,8 +25,8 @@ CLI details (task 193): settings come from env (`VIBEM_API`, `VIBEM_TOKEN`, `VIB
 (`$VIBEM_CONFIG`, default `~/.config/vibem/config.json`, 0600), then `http://localhost:3100`; `--api` overrides.
 `vibem login` reads the owner password from stdin, creates an owner token `vibem-cli@<host>` and stores it;
 `vibem logout` revokes it. Without the password, inside the master container: `vibem-master reset-password` (stdin) and
-`vibem-master token create [--name N] [--scope S]` (SPEC §12 local recovery; task 264). Every invocation sends one `X-Request-Id` and a W3C `traceparent`; each POST carries an
-`Idempotency-Key` that is reused when the CLI retries (network failure, 502–504; at most 2 retries). Write commands
+`vibem-master token create [--name N] [--scope S]` (SPEC §12 local recovery; task 264). Every invocation sends one `X-Request-Id` and a W3C `traceparent`; each write (POST,
+PATCH, PUT, DELETE; VM-2004) carries an `Idempotency-Key` that is reused when the CLI retries (network failure, 502–504; at most 2 retries). Write commands
 take `--if-version <n>` (If-Match; a conflict prints the current version). List commands take `--limit`, `--cursor`,
 `--all` (follow `next_cursor`), `--fields a,b` and repeatable `--filter field[op]=value` (`field=value` = `eq`).
 A page with more after it ends with `more: --cursor <c>  (only N items shown, more exist: use --all for every page)` on
@@ -125,7 +125,7 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   Without `If-Match` the write applies (last writer wins). Bulk ops take `expected_version` per update/delete/action
   op (stale → that op fails with `version_conflict`). `If-Match` on `POST /secrets` requires the secret to exist
   (missing → 404). Typed client: `RequestOptions.ifVersion`; CLI `--if-version <n>`; MCP `expected_version`.
-- Idempotency (SPEC §17.2): every authenticated POST accepts `Idempotency-Key` (1–255 visible ASCII chars, else
+- Idempotency (SPEC §17.2): every authenticated write (POST, PATCH, PUT, DELETE; VM-2004) accepts `Idempotency-Key` (1–255 visible ASCII chars, else
   400). The first **successful** response is stored per credential (API token, or the owner for session/trusted
   access) + key for 24 h; a retry with the same method, path and body (key order irrelevant) gets the stored status
   and body plus `Idempotent-Replayed: true`; the key with a different request → **422 `idempotency_mismatch`**; a
