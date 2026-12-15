@@ -33,4 +33,24 @@ describe('LimitStatus (VM-645)', () => {
     expect(html).toMatch(/Limited until \d\d:\d\d · 1 message queued/);
     expect(html).toContain('they go to the controller together after the reset.');
   });
+
+  it('says it waits for the controller session when no held message has a limit (VM-2046)', () => {
+    const held = {
+      ...msg('1'),
+      actor: 'master',
+      reason: 'the controller session is queued; send the message once it runs',
+      limited_until: null,
+    };
+    const list = { limited_until: null, items: [held, { ...held, id: '2' }] };
+    expect(limitStatusText(list)).toBe('Waiting for the controller session · 2 messages queued');
+    const html = renderToString(<LimitStatus list={list} />).replace(/<!-- -->/g, '');
+    expect(html).toContain('Waiting for the controller session · 2 messages queued');
+    expect(html).toContain('they go to the controller as soon as its session runs.');
+    expect(html).toContain('title="the controller session is queued; send the message once it runs"');
+    expect(html).not.toContain('usage limit');
+    // One message held on a limit keeps the limit text.
+    expect(limitStatusText({ limited_until: null, items: [held, msg('3')] })).toBe(
+      'At its usage limit · 2 messages queued',
+    );
+  });
 });
