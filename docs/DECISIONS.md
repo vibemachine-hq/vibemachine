@@ -5924,3 +5924,11 @@ own pass and opened another. The node's first start is now recorded as `stamps.f
 `devPhaseStart` measures the phase from it. `cycleRunEvent` ignores the `run.started` of a resume, which it detects
 as `first_started_at` ≠ `started_at`. `started_at` itself stays the start of the current segment: the deadline and the
 node timer count from it (VM-1805).
+
+### 2026-12-15 — A lane paused by several conflicts waits for all of them (VM-2042)
+
+SPEC §17.35 paused a lane until the merge task of its conflict landed, but said nothing about a second, unrelated
+conflict involving the same lane, and the code moved the pause to the newest merge task. When that one landed first,
+the lane resumed while its own conflict was still open. `lane.paused.task_ids` now lists every merge task the lane
+waits for, with `task_id` as the first one. A landed or finished merge task leaves the list, and the lane resumes when
+the list is empty. Only a merge run's own re-conflict replaces the tasks it worked on, as before.
