@@ -4,7 +4,7 @@ import type { Project, Prompt } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { layerRules, RULES_FILTER, RulesPanel } from './RulesPanel.js';
+import { layerRules, nextDraft, RULES_FILTER, RulesPanel } from './RulesPanel.js';
 
 const project = { id: 'P1', slug: 'shop', name: 'Shop', status: 'active' } as Project;
 const prompt = (name: string, scope: 'global' | 'project', body: string, version = 1) =>
@@ -54,5 +54,22 @@ describe('layerRules (VM-1986)', () => {
     expect(html).toContain('Check pagination.');
     expect(html).toContain('Global rule.');
     expect(html).not.toContain('Loading…');
+  });
+});
+
+describe('nextDraft (VM-1987)', () => {
+  it('keeps text typed while a save was in flight when the new version arrives', () => {
+    // v1 'Check receipts.' → Save sends 'Check totals.'; the owner types on before v2 arrives.
+    const typed = 'Check totals. Also verify receipts.';
+    expect(nextDraft(typed, 'Check receipts.', 'Check totals.')).toBe(typed);
+    // Nothing typed after Save: the draft is the new version (not dirty).
+    expect(nextDraft('Check totals.', 'Check receipts.', 'Check totals.')).toBe('Check totals.');
+  });
+
+  it('a clean draft follows a new version (revert, another tab), a dirty one is never overwritten', () => {
+    expect(nextDraft('Check receipts.', 'Check receipts.', 'Reverted text.')).toBe('Reverted text.');
+    expect(nextDraft(' Check receipts.\n', 'Check receipts.', 'Reverted text.')).toBe('Reverted text.');
+    expect(nextDraft('', '', 'First version.')).toBe('First version.');
+    expect(nextDraft('My edit.', 'Check receipts.', 'Other tab.')).toBe('My edit.');
   });
 });
