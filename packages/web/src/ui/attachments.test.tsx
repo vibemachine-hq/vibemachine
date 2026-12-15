@@ -46,7 +46,7 @@ describe('composer attachments (task 537)', () => {
     const limits = { ...DEFAULT_ATTACHMENT_LIMITS, max_files: 2, total_max_mb: 1 };
     expect(draftsProblem([draft(10), draft(20)], limits)).toBeNull();
     expect(draftsProblem([draft(1), draft(2), draft(3)], limits)).toMatch(/At most 2/);
-    expect(draftsProblem([draft(1024 * 1024 + 1)], limits)).toMatch(/over 1 MB together/);
+    expect(draftsProblem([draft(1024 * 1024 + 1)], limits)).toMatch(/over the 1 MB limit of a message/);
     expect(toPayload([draft(10, { preview: 'data:…', note: 'x' })])).toEqual([
       { name: 'a.png', mime: 'image/png', data: 'AAAA' },
     ]);

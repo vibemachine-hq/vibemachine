@@ -47,7 +47,8 @@ export async function saveAttachments(
       if (a.data === undefined) {
         if (!a.artifact_id) throw new Error('the attachment has neither content nor a stored file');
         if (!fetch) throw new Error('this node cannot fetch large attachments from the master');
-        await saveStreamed(file, a.size, fetch(a.artifact_id));
+        const artifactId = a.artifact_id;
+        await saveStreamed(file, a.size, () => fetch(artifactId));
         out.saved.push(a.path);
         continue;
       }
@@ -85,7 +86,11 @@ export async function saveAttachments(
  * Writes the streamed content into a new `file` (O_EXCL, no symlink). An existing regular file of the expected size is
  * the same message again (a resume); a failed stream removes what it wrote.
  */
-async function saveStreamed(file: string, size: number | undefined, data: AsyncIterable<Uint8Array>): Promise<void> {
+async function saveStreamed(
+  file: string,
+  size: number | undefined,
+  data: () => AsyncIterable<Uint8Array>,
+): Promise<void> {
   const fh = await open(
     file,
     constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
@@ -97,7 +102,7 @@ async function saveStreamed(file: string, size: number | undefined, data: AsyncI
   if (!fh) return;
   let written = 0;
   try {
-    for await (const chunk of data) {
+    for await (const chunk of data()) {
       await fh.write(chunk);
       written += chunk.length;
     }

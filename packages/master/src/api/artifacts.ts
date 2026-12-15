@@ -84,7 +84,7 @@ export async function registerArtifactRoutes(
           data: body ?? emptyBody(),
           ...(Number.isFinite(length) && request.headers['content-length'] !== undefined ? { length } : {}),
           maxBytes: mb * UPLOAD_MB,
-          limitLabel: `${mbLabel(mb)} (config attachments.file_max_mb)`,
+          limitLabel: `${mbLabel(mb)} (config attachments.${mb === limits.file_max_mb ? 'file' : 'image'}_max_mb)`,
           actor: actorOf(principal),
         });
       });
