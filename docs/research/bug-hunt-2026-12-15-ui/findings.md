@@ -1,7 +1,7 @@
 # Web UI bug hunt, 15 December 2026 · VM-1994
 
 <!-- BEGIN summary -->
-**48 bug tasks filed** in M33 (labels `ui`, `bug-hunt`) for 49 confirmed findings: 0 P1, 9 P2, 39 P3. 24 unconfirmed suspicions are listed apart and not filed.
+**51 bug tasks filed** in M33 (labels `ui`, `bug-hunt`) for 52 confirmed findings: 0 P1, 9 P2, 42 P3. 1 confirmed findings wait unfiled (the run's task guard): PF1. 27 unconfirmed suspicions are listed apart and not filed.
 <!-- END summary -->
 
 This hunt ran in two parts. Part 1 (run `01M9WB1X`, `e3ba16e0`) built the tooling and found the live-update bugs and
@@ -112,6 +112,10 @@ findings hold for both.
 | S3 | VM-2083 | P3 | /projects/<slug>/controller and /controller on phones (375x667 portra… | 375x667, 844x390 | dark, light | Phone: the controller opens without its top bar and status strip when the transcript is taller than the screen — the chat's jump to the end slides the phone chrome away | `01M9WFZS34GC5R2PRV4Z4XZ5C3`, `01M9WFZS7VZGNBD15020SJ1B7Z`, `01M9WFZSDD8K18XHM0EW0PTXWJ` |
 | S4 | VM-2084 | P3 | /settings?section=limits (Account priority card) and /integrations/ai… | 1280, 390 | light, dark | Account priority has two numberings: Settings › Limits › Account priority shows the raw priority (0, 1), Integrations › AI › Account pool shows positions (1, 2) for the same order | `01M9WFZTKR4BP64RZ2PPCZZRXY`, `01M9WFZTR010ZK5TA4PZVD5EDM`, `01M9WFZTVZ639RGP3T6EC2WMA2` |
 | S5 | VM-2085 | P3 | /usage?project=<slug that does not exist> (a stale link or a deleted … | 1280, 390 | light, dark | Usage with an unknown ?project=: a dozen requests still go out and 404 (console errors), the tiles stay '…' and the 7-day chart is titled 'Cost per hour' | `01M9WFZVJ7CPG85DVJZG6X1WQV`, `01M9WFZVPQJZM5F2ZDFAVHZWK6` |
+| D3 | VM-2096 | P3 | /nodes/pi5-master (Rename pi5-master), /projects/shop/settings?sectio… | 1280, 390 | light, dark | Forms show only 'Invalid request body.' when the master refuses a field: its per-field reason (validation_failed details) is dropped | `01M9WGWSRDMHYGGHC8DE1TNJCE`, `01M9WGWT1WBNR7APWS41BKR4XP`, `01M9WGWTY0S6N8ZM67WKZWWPAS` |
+| D1 | VM-2097 | P3 | /projects/sync-music/board?view=lanes (lane ⋮ menu); /projects/shop/b… | 390, 1280 | light, dark | Board popovers hidden: at 390 a short lane's ⋮ menu is clipped by its lane card (Close lane… cut off); Filters opens under the task drawer | `01M9WGWW5P46P4X52ZRC3M1JAE`, `01M9WGWWBA7A9M09RBHGQ79419` |
+| D2 | VM-2098 | P3 | /projects/shop/memory (Export now; at 390 inside More memory actions)… | 1280, 390 | light, dark | Expected refusals answer HTTP 409 and log console errors: Memory › Export now without a workspace repo, MCP › Check now with no node | `01M9WGWX0V8DW3JA3Q8W24BWF8`, `01M9WGWX5NBJME9J08PXGN6VAY` |
+| PF1 | not filed | P2 | /projects/<slug>/settings?section=danger, /projects?status=archived (… | 1280, 390 | light, dark | An archived project cannot be restored from the UI: no Resume/Unarchive in the header, the phone sheet, the Projects row menu or the Danger zone | pf1-sheet.png (not uploaded) |
 
 ### Unconfirmed suspicions (not filed)
 
@@ -139,6 +143,9 @@ findings hold for both.
 - **sweep** · New task dialog › Verification placeholder 'run scripts/cluster-it.sh' names a script of VibeMachine's own repo in every project — Placeholder copy (packages/web/src/pages/board/TaskForm.tsx); harmless example, owner's call.
 - **sweep** · Dashboard Runs tile '0 running · no node ready · 3 away · 1 session' beside 'Live runs 4' — Consistent once 'away' is read as 'on unreachable nodes' (Nodes says '3 on unreachable nodes'); a wording question, not wrong data.
 - **sweep** · Simple mode: board cards still show 'LANE A/B/C' chips although simple mode hides the Lanes view and the lanes strip — SPEC (VM-1779) names only the Lanes view and strip; whether card lane chips count as an expert concept is the owner's call (seen on /projects/sync-music/board at 1280 in simple mode).
+- **states** · Settings › Tokens › Create token: a name of spaces only disables Create without saying why (1280 light) — 
+- **states** · Project › Automations › Add rule: an unknown event ('no.such.event') disables Add rule with no visible reason (1280 light) — 
+- **states** · Search/command palette: 'SHO-1' also ranks 'Shop' and other '1' matches (relevance; the class of bulk B1) — 
 
 ### Coverage per area
 
@@ -251,6 +258,24 @@ findings hold for both.
 - not covered: Setup wizard on a fresh master (the flows pass covers it)
 - not covered: Live states (runs starting/ending) and error states (other passes)
 - not covered: Keyboard/focus details (the a11y pass)
+
+**states**
+
+- Overlay crawler (.hunt/scripts/states/crawl.mjs) over 64 routes (dashboard, inbox, projects, board kanban/list/lanes/milestones, task page and drawer, runs and run tabs, controller, chats, memory, automations, workbench, runbooks, project settings sections, nodes, accounts, integrations, pipelines, usage, search, every global settings section, history, activity, jobs, templates) in 4 combos: 390 …
+- Per overlay: sticking out of the viewport, controls not reachable (elementFromPoint after scrollIntoView), clipped or cut text, light surfaces in dark, raw keys/undefined, closing by Escape, outside click and Close/Cancel, console errors and HTTP >= 400 on opening; forms with fields submitted once empty; destructive confirmations opened and cancelled
+- Visual review (contact sheets): about 80 distinct phone sheets at 390 dark, 30 desktop dialogs at 1280 light, 36 desktop overlays at 1280 dark: themed, fit the screen, buttons reachable, except D1
+- Invalid input in 10 forms at 1280 light (secret name, token name, schedule cron, rule event, node rename, repo remote, MCP server name, memory entry without text); node rename and repo remote again at 390 dark (D3)
+- Empty New task at 390 dark: 'The title is required.' in view, focus moves to Title with aria-invalid
+- Command palette at 390 dark (queries, results fit, Enter navigates, console clean); scroll lock behind phone sheets (project settings, settings, board Filters, inbox): the page behind does not scroll
+- Integrations › Add integration on every tab; glossary terms inside form labels (none found)
+- not covered: Live-run dialogs (Limits… and other controls of a running session) and workbench terminal/browser panes: the seeded master has no connected node and no live run
+- not covered: Page controls behind the open task drawer at 390 (the drawer is a full-screen sheet; by design)
+- not covered: Destructive actions were not confirmed (only opened and cancelled); drag-and-drop states; tablet widths (768/1024); login and setup-wizard dialogs (the owner was already set up)
+
+**pflows**
+
+- Repos & Git: add a built-in repo (dialog, persisted after reload, header '1 repo'), edit merge target (saved as merge_to), remove (confirm dialog, gone after reload) at 1280 light and 390 dark — fine
+- Danger zone: archive (Projects counts, Archived filter, sidebar 'All projects (4)'), delete → Trash → Restore (back as archived) — fine apart from PF1
 
 <!-- END report.py -->
 

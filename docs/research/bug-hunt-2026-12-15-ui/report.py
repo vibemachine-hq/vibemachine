@@ -56,6 +56,7 @@ out.append('')
 for area in areas:
     data = json.load(open(os.path.join(FINDINGS, f'{area}.json')))
     for s in data.get('suspicions', []):
+        s = s if isinstance(s, dict) else {'title': s, 'why_unconfirmed': ''}
         out.append(f"- **{area}** · {cell(s.get('title'), 240)} — {cell(s.get('why_unconfirmed'), 260)}")
 out.append('')
 out.append('### Coverage per area')
