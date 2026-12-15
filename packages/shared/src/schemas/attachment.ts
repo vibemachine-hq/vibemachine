@@ -7,13 +7,17 @@
  */
 import { z } from 'zod';
 import { Ulid } from './common.js';
-import { ATTACHMENT_MAX_FILES, ATTACHMENT_TOTAL_MAX_MB, type AttachmentImageType } from './attachment-limits.js';
+import { ATTACHMENT_INLINE_MAX_MB, ATTACHMENT_MAX_FILES, type AttachmentImageType } from './attachment-limits.js';
 import { named } from './registry.js';
 
 export {
   ATTACHMENT_IMAGE_TYPES,
   ATTACHMENT_MAX_FILES,
   ATTACHMENT_TOTAL_MAX_MB,
+  ATTACHMENT_INLINE_MAX_MB,
+  ATTACHMENT_FILE_MAX_MB,
+  ATTACHMENT_NODE_INLINE_BYTES,
+  ATTACHMENT_UPLOAD_TTL_MS,
   ATTACHMENT_BODY_LIMIT,
   ATTACHMENTS_DIR,
   attachmentMimeOf,
@@ -22,19 +26,30 @@ export {
 
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
-/** One attachment of a message as the client sends it: the file name, its mime type and the bytes as base64. */
+/**
+ * One attachment of a message as the client sends it: the file name, its mime type and either the bytes as base64
+ * (`data`, up to `ATTACHMENT_INLINE_MAX_MB`) or the id of a file uploaded before (`upload_id`, `POST /uploads`, task
+ * VM-2106: large files, streamed to disk).
+ */
 export const MessageAttachment = named(
   'MessageAttachment',
-  z.object({
-    name: z.string().trim().min(1).max(200),
-    /** The browser's type; empty or unknown = `application/octet-stream` (images are checked by their bytes). */
-    mime: z.string().trim().max(200).optional(),
-    data: z
-      .string()
-      .min(1)
-      .max(Math.ceil((ATTACHMENT_TOTAL_MAX_MB * 4 * 1024 * 1024) / 3) + 4)
-      .regex(BASE64, 'base64'),
-  }),
+  z
+    .object({
+      name: z.string().trim().min(1).max(200),
+      /** The browser's type; empty or unknown = `application/octet-stream` (images are checked by their bytes). */
+      mime: z.string().trim().max(200).optional(),
+      data: z
+        .string()
+        .min(1)
+        .max(Math.ceil((ATTACHMENT_INLINE_MAX_MB * 4 * 1024 * 1024) / 3) + 4)
+        .regex(BASE64, 'base64')
+        .optional(),
+      /** A file uploaded with `POST /uploads` by the same caller (task VM-2106). */
+      upload_id: Ulid.optional(),
+    })
+    .refine((a) => (a.data === undefined) !== (a.upload_id === undefined), {
+      message: 'an attachment has either data (base64) or an upload_id',
+    }),
 );
 export type MessageAttachment = z.infer<typeof MessageAttachment>;
 
@@ -47,6 +62,30 @@ export const TaskAttachmentsRequest = named(
   z.object({ attachments: MessageAttachments.min(1) }),
 );
 export type TaskAttachmentsRequest = z.infer<typeof TaskAttachmentsRequest>;
+
+/** `POST /uploads?name=…`: the raw body is the file (task VM-2106). */
+export const AttachmentUploadQuery = named(
+  'AttachmentUploadQuery',
+  z.object({
+    name: z.string().trim().min(1).max(200),
+    /** The project whose config `attachments` limits the file (default: the global config). */
+    project: z.string().min(1).max(100).optional(),
+  }),
+);
+export type AttachmentUploadQuery = z.infer<typeof AttachmentUploadQuery>;
+
+/** An uploaded file waiting to be attached to a message (`upload_id` of a `MessageAttachment`). */
+export const AttachmentUpload = named(
+  'AttachmentUpload',
+  z.object({
+    id: Ulid,
+    name: z.string(),
+    mime: z.string(),
+    size: z.int().min(0),
+    expires_at: z.string(),
+  }),
+);
+export type AttachmentUpload = z.infer<typeof AttachmentUpload>;
 
 /**
  * A stored attachment (in `run.input` / `run.steer` event data and owner transcript events): what the transcript
@@ -80,12 +119,17 @@ export const ATTACHMENT_PATH =
 /** Workspace directory of a task's attachments in a run (task VM-150): `attachments/task-VM-12`. */
 export const taskAttachmentDir = (key: string): string => `attachments/task-${key}`;
 
-/** An attachment as the master hands it to the node (protocol 22): where to save it and the bytes. */
+/**
+ * An attachment as the master hands it to the node (protocol 22): where to save it and the bytes. Since protocol 49
+ * (task VM-2106) a large file comes without `data`: the node streams it from the master (`attachment.fetch` of
+ * `artifact_id`) straight into the workspace; `size` is its length.
+ */
 export const NodeAttachment = z.object({
   path: z.string().regex(ATTACHMENT_PATH),
   mime: z.string().max(200),
   kind: z.enum(['image', 'file']),
-  data: z.string().regex(BASE64),
+  data: z.string().regex(BASE64).optional(),
+  size: z.int().min(0).optional(),
   artifact_id: Ulid.nullable().optional(),
 });
 export type NodeAttachment = z.infer<typeof NodeAttachment>;

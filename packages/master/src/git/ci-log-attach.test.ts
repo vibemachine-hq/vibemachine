@@ -53,7 +53,11 @@ beforeEach(() => {
     tasks,
     artifacts: {
       attachToTask: async ({ task, files }) => {
-        for (const f of files) attached.push({ task: task.key, name: f.name, text: f.bytes.toString('utf8') });
+        for (const f of files) {
+          const parts: Uint8Array[] = [];
+          for await (const part of f.data()) parts.push(part);
+          attached.push({ task: task.key, name: f.name, text: Buffer.concat(parts).toString('utf8') });
+        }
         return [];
       },
     },

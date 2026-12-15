@@ -23,4 +23,4 @@ export {
 } from './merge.js';
 export { RunSummaries, runTag, type RunSummaryOptions } from './summary.js';
 export { GLOBAL_CONTROLLER_HARNESS, GLOBAL_CONTROLLER_PROJECT, GlobalController } from './global-controller.js';
-export { attachmentArtifacts, type AttachmentStore } from './attachments.js';
+export { attachmentArtifacts, type AttachmentSources, type AttachmentStore } from './attachments.js';

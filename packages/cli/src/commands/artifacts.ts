@@ -13,7 +13,7 @@ import {
 } from '@vibem/shared/light';
 import { readAttachments } from '../attachments.js';
 import { UsageError, type Command } from '../command.js';
-import { raw } from '../raw.js';
+import { raw, attachmentUploader } from '../raw.js';
 import { detail, line, oneLine } from '../output.js';
 import { bytes } from './containers.js';
 import { taskKeys } from './slugs.js';
@@ -153,7 +153,7 @@ export const artifactCommands: Command[] = [
           }
           throw err;
         }
-        const [attachment] = await readAttachments(ctx.io, [file]);
+        const [attachment] = await readAttachments(ctx.io, [file], attachmentUploader(ctx));
         const added: Pick<Artifact, 'id' | 'kind' | 'name' | 'size'>[] = [];
         for (const key of tasks) {
           const r = await ctx.call('addTaskAttachments', {

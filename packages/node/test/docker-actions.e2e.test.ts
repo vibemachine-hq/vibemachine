@@ -383,10 +383,11 @@ describe('docker actions over the node channel (task 233)', () => {
 
   it('a node of protocol N-1 keeps Docker actions (4) and browser sessions (15)', async () => {
     const t = await setup({ proto: PROTOCOL_VERSION - 1 });
-    // Protocol 48 adds git.merge.sha. Older nodes strip it, so never send a pinned merge to them.
-    expect(PROTOCOL_VERSION - 1).toBe(47);
+    // Protocol 49 adds streamed attachments (VM-2106, its N-1 handling is in attachment-stream.test.ts); protocol 48
+    // (git.merge.sha, VM-1995) is N-1 now, so a pinned merge reaches it (this fake node answers 502).
+    expect(PROTOCOL_VERSION - 1).toBe(48);
     await expect(t.app.nodes!.gitMerge(t.nodeId, { ...mergeInput, sha: 'a'.repeat(40) })).rejects.toMatchObject({
-      details: { reason: 'node_outdated' },
+      statusCode: 502,
     });
     await expect(t.app.nodes!.gitMerge(t.nodeId, mergeInput)).rejects.toMatchObject({ statusCode: 502 });
     expect((await t.call('POST', '/nodes/pi/containers/vibem-run-1/stop')).status).toBe(200);

@@ -15,7 +15,7 @@ import {
 import type { ArtifactService } from '../artifacts/service.js';
 import type { Grant } from '../auth/tokens.js';
 import { HttpError } from '../errors.js';
-import { validateAttachments } from './attachments.js';
+import { attachmentData, validateAttachments, type AttachmentSources } from './attachments.js';
 import type { ChatRequests } from './chat-requests.js';
 
 export interface ChatFilesDeps {
@@ -25,6 +25,8 @@ export interface ChatFilesDeps {
   limits: (projectId: string) => Config['attachments'];
   redact: (text: string) => string;
   now: () => number;
+  /** Staged uploads of the caller (task VM-2106). */
+  sources?: (actor: string) => AttachmentSources;
 }
 
 export class ChatFiles {
@@ -32,11 +34,12 @@ export class ChatFiles {
 
   async send(runId: string, body: ChatFilesRequest, grant: Grant, actor: string): Promise<ChatRequest> {
     const run = this.deps.requests.session(runId, grant);
-    const files = validateAttachments(
+    const files = await validateAttachments(
       body.attachments,
       this.deps.limits(run.project_id),
       this.deps.redact,
       new Date(this.deps.now()),
+      this.deps.sources?.(actor) ?? {},
     );
     const secret = files.flatMap((f, i) => (f.redacted ? [body.attachments[i]!.name] : []));
     if (secret.length) {
@@ -64,10 +67,8 @@ export class ChatFiles {
           kind: 'attachment',
           mime: f.mime,
           tasks: [],
-          data: (async function* () {
-            yield new Uint8Array(f.bytes);
-          })(),
-          length: f.bytes.length,
+          data: attachmentData(f),
+          length: f.size,
           grant,
           actor,
         });
