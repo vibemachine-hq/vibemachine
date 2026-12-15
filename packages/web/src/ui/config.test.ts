@@ -4,6 +4,9 @@ import {
   draftToJson,
   buildPatch,
   configFieldErrors,
+  configIssueText,
+  configLabel,
+  numberRange,
   displayValue,
   editText,
   invalidEdits,
@@ -75,8 +78,21 @@ describe('config editing model (task 70)', () => {
       { path: 'body.modes.dev.max_run_minutes', message: 'second' },
       { nope: 1 },
     ]);
-    expect([...errors]).toEqual([['modes.dev.max_run_minutes', 'Too small: expected number to be >0']]);
+    // In plain words (VM-2096), not the schema library's raw text.
+    expect([...errors]).toEqual([['modes.dev.max_run_minutes', 'more than 0 min']]);
     expect(configFieldErrors(undefined).size).toBe(0);
+  });
+
+  it('names a refused number setting with its unit, and shows the allowed range (VM-2096)', () => {
+    expect(configIssueText('attachments.file_max_mb', 'Too big: expected number to be <=24')).toBe('at most 24 MB');
+    expect(configIssueText('attachments.file_max_mb', 'must be a whole file')).toBe('must be a whole file');
+    expect(configLabel('attachments.file_max_mb')).toBe('Largest file');
+    expect(configLabel('no.such.key')).toBe('no.such.key');
+    expect(numberRange(0.1, 24)).toBe('0.1–24');
+    expect(numberRange(undefined, 24)).toBe('at most 24');
+    expect(numberRange(1, undefined)).toBe('at least 1');
+    expect(numberRange(0, undefined)).toBeNull();
+    expect(numberRange(undefined, undefined)).toBeNull();
   });
 
   it('builds one merge patch: nested sets and resets as null', () => {

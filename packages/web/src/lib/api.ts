@@ -19,8 +19,79 @@ export function errorMessage(err: unknown): string {
       ? 'You are offline: nothing was sent. Try again when the connection is back.'
       : 'The master is not reachable.';
   }
-  if (err instanceof ApiError) return sentence(err.message);
+  if (err instanceof ApiError) {
+    const issues = issueLines(err);
+    if (!issues.length) return sentence(err.message);
+    // The master's own message is a bare "invalid request body" (or repeats an issue): the issues say it all (VM-2096).
+    const top = err.message.trim();
+    const generic = GENERIC_INVALID.test(top) || issues.some((i) => i.message === top);
+    const lines = issues.map((i) => sentence(i.field ? `${i.field}: ${plainIssue(i.message)}` : plainIssue(i.message)));
+    const more = issues.length > MAX_ISSUES ? ` (${issues.length - MAX_ISSUES} more)` : '';
+    return [...(generic ? [] : [sentence(top)]), ...lines.slice(0, MAX_ISSUES)].join(' ') + more;
+  }
   return sentence(err instanceof Error ? err.message : String(err));
+}
+
+/** Master messages that only say "the request was refused" and leave the reason to the issues. */
+const GENERIC_INVALID =
+  /^(invalid (request )?(body|query|params|querystring|request)|invalid \w+ config|(body|querystring|params)\/)/i;
+const MAX_ISSUES = 3;
+
+/**
+ * The field issues of a 400 (VM-2096): the master's `validation_failed` details `[{path: 'body.name', message}]` (or a
+ * schema's `{instancePath: '/name', message}`), each with a readable field label ("Name", "File max mb"); none for a
+ * plain error.
+ */
+export function issueLines(err: unknown): { field: string | null; message: string }[] {
+  if (!(err instanceof ApiError) || err.status !== 400 || !Array.isArray(err.details)) return [];
+  const out: { field: string | null; message: string }[] = [];
+  for (const d of err.details as unknown[]) {
+    if (!d || typeof d !== 'object') continue;
+    const { path, instancePath, message } = d as { path?: unknown; instancePath?: unknown; message?: unknown };
+    if (typeof message !== 'string' || !message.trim()) continue;
+    const raw = typeof path === 'string' ? path.replace(/^(body|query|params)\.?/, '') : instancePath;
+    const parts = typeof raw === 'string' ? raw.split(/[./]/).filter((x) => x !== '' && !/^\d+$/.test(x)) : [];
+    const last = parts.at(-1);
+    out.push({ field: last ? fieldLabel(last) : null, message: message.trim() });
+  }
+  return out;
+}
+
+/** `file_max_mb` → "File max mb", `remote` → "Remote". */
+function fieldLabel(key: string): string {
+  const words = key.replace(/[_-]+/g, ' ').trim();
+  return words ? words[0]!.toUpperCase() + words.slice(1) : key;
+}
+
+/**
+ * A schema library's raw issue in plain words (VM-2096): "Too big: expected number to be <=24" → "at most 24",
+ * "Invalid input: expected string, received undefined" → "required". Messages the master wrote itself stay as they are.
+ */
+export function plainIssue(message: string): string {
+  const m = message.trim();
+  let r: RegExpMatchArray | null;
+  if ((r = m.match(/^Too (big|small): expected (\w+) to (?:have|be) ([<>]=?)\s*(-?[\d.]+)\s*(\w+)?$/))) {
+    const [, , kind, op, n, unit] = r;
+    const count = unit ?? (kind === 'string' ? 'characters' : kind === 'array' || kind === 'set' ? 'items' : '');
+    if (op === '>=' && n === '1' && count) return 'must not be empty';
+    const what = count ? `${n} ${Number(n) === 1 ? count.replace(/s$/, '') : count}` : n!;
+    return op === '<='
+      ? `at most ${what}`
+      : op === '<'
+        ? `less than ${what}`
+        : op === '>='
+          ? `at least ${what}`
+          : `more than ${what}`;
+  }
+  if (/^Invalid input: expected (int|integer), received (?!undefined)/i.test(m)) return 'must be a whole number';
+  if ((r = m.match(/^Invalid input: expected (\w+), received (\w+)$/))) {
+    return r[2] === 'undefined' ? 'required' : `must be ${/^[aeiou]/.test(r[1]!) ? 'an' : 'a'} ${r[1]}`;
+  }
+  if ((r = m.match(/^Invalid option: expected one of (.+)$/)))
+    return `one of ${r[1]!.replace(/"/g, '').split('|').join(', ')}`;
+  if (/^Invalid string: must match pattern/.test(m)) return 'contains characters that are not allowed';
+  if ((r = m.match(/^Unrecognized keys?: (.+)$/))) return `unknown field ${r[1]}`;
+  return m;
 }
 
 function sentence(msg: string): string {
