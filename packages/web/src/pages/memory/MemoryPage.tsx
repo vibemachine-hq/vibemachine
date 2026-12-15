@@ -9,7 +9,7 @@
  */
 import { TaskKeyText } from '../../ui/TaskRef.js';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Memory, MemoryExportResult, Project, ProjectState, SimilarDecision } from '@vibem/shared';
+import type { Memory, MemoryExportResult, Project, ProjectState, Repo, SimilarDecision } from '@vibem/shared';
 import { Check, ChevronLeft, Download, EllipsisVertical, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -21,6 +21,7 @@ import { SortBar, useTableSort } from '../../ui/sort.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { TaskChip } from '../runs/RunPage.js';
 import { shortRun } from '../runs/model.js';
+import { reposKey } from '../repos/ReposPage.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { Sheet, SHEET_LABEL, SHEET_ROW } from '../../ui/Sheet.js';
@@ -987,24 +988,42 @@ function ExportButton({ project }: { project: Project }) {
   );
 }
 
+/** Why an export cannot run (VM-2098: said here instead of a 409 from the master), or null. */
+export function exportBlocked(repos: readonly Pick<Repo, 'role' | 'remote'>[] | undefined): string | null {
+  if (!repos) return null;
+  return repos.some((r) => r.role === 'workspace' && r.remote)
+    ? null
+    : 'Memory export needs a workspace repo with a remote in the git provider.';
+}
+
 /** "Export now" and its result dialog; phones start it from the ⋮ sheet (VM-1633). */
 function useMemoryExport(project: Project): { run: () => void; pending: boolean; dialog: ReactNode } {
   const [result, setResult] = useState<MemoryExportResult | null>(null);
+  const repos = useQuery({
+    queryKey: reposKey(project.id),
+    queryFn: async () =>
+      (await api.ops.listRepos({ params: { id: project.id }, query: { limit: 100 } as never })).items as Repo[],
+  });
+  const blocked = exportBlocked(repos.data);
+  const [explain, setExplain] = useState(false);
   const exp = useMutation({
     mutationFn: () => api.ops.exportMemory({ params: { id: project.id } }) as Promise<MemoryExportResult>,
     onSuccess: setResult,
   });
   const close = () => {
     setResult(null);
+    setExplain(false);
     exp.reset();
   };
   return {
-    run: () => exp.mutate(),
+    run: () => (blocked ? setExplain(true) : exp.mutate()),
     pending: exp.isPending,
     dialog:
-      result || exp.error ? (
+      result || exp.error || explain ? (
         <Dialog title="Memory export" onClose={close} actions={<Button onClick={close}>Close</Button>}>
-          {exp.error ? (
+          {explain && blocked ? (
+            <p>{blocked}</p>
+          ) : exp.error ? (
             <p className="text-red">{errorMessage(exp.error)}</p>
           ) : result ? (
             <>

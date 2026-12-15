@@ -6,7 +6,7 @@ import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { memoryListKey, parseMemoryFilter, projectStateKey } from './model.js';
-import { SimilarDecisions, supersededKey, tagText } from './MemoryPage.js';
+import { exportBlocked, SimilarDecisions, supersededKey, tagText } from './MemoryPage.js';
 
 const P = '01JPROJ0000000000000000001';
 const now = new Date().toISOString();
@@ -75,6 +75,16 @@ const fact = (over: Partial<Memory>) =>
     reviewed_at: null,
     ...over,
   }) as Memory;
+
+describe('Export now without a workspace remote (VM-2098)', () => {
+  it('says why up front instead of asking the master for a 409', () => {
+    expect(exportBlocked(undefined)).toBeNull();
+    expect(exportBlocked([])).toContain('needs a workspace repo with a remote');
+    expect(exportBlocked([{ role: 'code', remote: 'https://gitea.example.com/a/b.git' }])).not.toBeNull();
+    expect(exportBlocked([{ role: 'workspace', remote: null as never }])).not.toBeNull();
+    expect(exportBlocked([{ role: 'workspace', remote: 'https://gitea.example.com/a/b.git' }])).toBeNull();
+  });
+});
 
 describe('fact review (VM-1764)', () => {
   it('a fact on the review clock offers Confirm and Keep; kept or expiring facts do not', () => {
