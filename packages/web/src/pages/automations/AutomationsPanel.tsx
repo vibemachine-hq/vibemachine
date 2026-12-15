@@ -21,7 +21,7 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, CardHeader, Note, StatusPill } from '../../ui/kit.js';
+import { Card, CardHeader, LoadError, Note, StatusPill } from '../../ui/kit.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
 import { SECRETS_KEY } from '../settings/VaultSettings.js';
@@ -105,7 +105,7 @@ export function AutomationsPanel({
       <AutomationSection
         id="Automations"
         title="Rules"
-        count={`${rules.length} · ${project ? 'this project' : 'every project'}`}
+        count={`${all.data ? `${rules.length} · ` : ''}${project ? 'this project' : 'every project'}`}
         actions={
           <>
             <Button onClick={() => setTemplates(true)}>From template</Button>
@@ -126,8 +126,8 @@ export function AutomationsPanel({
           )
         }
       >
-        {all.error ? (
-          <Note tone="red">{errorMessage(all.error)}</Note>
+        {all.error && !all.data ? (
+          <LoadError what="the rules" error={all.error} retrying={all.isFetching} onRetry={() => void all.refetch()} />
         ) : all.isPending ? (
           <Note>Loading…</Note>
         ) : (
@@ -143,7 +143,7 @@ export function AutomationsPanel({
           </AutomationRows>
         )}
       </AutomationSection>
-      {log ? <ExecutionLog entries={entries} /> : null}
+      {log ? <ExecutionLog entries={entries} known={all.data !== undefined} /> : null}
       {templates ? (
         <TemplatePicker
           onClose={() => setTemplates(false)}
@@ -277,7 +277,14 @@ function RuleRow({
   );
 }
 
-function ExecutionLog({ entries }: { entries: { e: AutomationExecution; rule: Automation }[] }) {
+function ExecutionLog({
+  entries,
+  known,
+}: {
+  entries: { e: AutomationExecution; rule: Automation }[];
+  /** The rules loaded: without them nothing tells whether they ran (VM-2087). */
+  known: boolean;
+}) {
   return (
     <Card className="min-w-0">
       <CardHeader
@@ -288,7 +295,9 @@ function ExecutionLog({ entries }: { entries: { e: AutomationExecution; rule: Au
           </Link>
         }
       />
-      {entries.length === 0 ? (
+      {!known ? (
+        <p className="px-4 py-4 text-[13px] text-tx3">–</p>
+      ) : entries.length === 0 ? (
         <p className="px-4 py-4 text-[13px] text-tx3">No executions yet.</p>
       ) : (
         <ul className="flex flex-col divide-y divide-bd">

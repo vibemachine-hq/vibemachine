@@ -14,7 +14,7 @@ import { api, errorMessage } from '../lib/api.js';
 import { ChatRequestCard } from '../transcript/ChatRequestCard.js';
 import { Markdown } from '../transcript/markdown.js';
 import { ago, plural } from '../ui/format.js';
-import { Chip, EmptyState, Pill, type Tone } from '../ui/kit.js';
+import { Chip, EmptyState, LoadError, Pill, type Tone } from '../ui/kit.js';
 import { Button, INPUT } from './controls.js';
 import { sendInChunks } from './inbox/bulk-pending.js';
 import { CardAnswers } from './inbox/CardAnswers.js';
@@ -87,7 +87,9 @@ export function NeedsMePage() {
             ? q.data.count
               ? `${plural(q.data.count, 'owner action')} across projects · most blocking first`
               : 'Nothing waits for you'
-            : 'Loading…'}
+            : q.error
+              ? 'Could not load what needs you'
+              : 'Loading…'}
         </span>
         <span className="flex-1 max-md:hidden" />
         {plan.ids.length ? (
@@ -169,7 +171,11 @@ export function NeedsMePage() {
         </div>
       ) : null}
 
-      {q.error ? <p className="text-[13px] text-red">{errorMessage(q.error)}</p> : null}
+      {q.error && !q.data ? (
+        <LoadError what="what needs you" error={q.error} retrying={q.isFetching} onRetry={() => void q.refetch()} />
+      ) : q.error ? (
+        <p className="text-[13px] text-red">{errorMessage(q.error)}</p>
+      ) : null}
       {q.data && !all.length ? (
         <EmptyState title="Nothing needs you">
           Questions, approvals, owner checks, chat requests and health problems of every project show up here.{' '}

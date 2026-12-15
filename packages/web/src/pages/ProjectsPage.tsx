@@ -11,8 +11,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { isTopModal, useModal } from '../ui/useModal.js';
 import { Link, useNavigate } from 'react-router';
 import { api, errorField, errorMessage } from '../lib/api.js';
-import { ago, tokens } from '../ui/format.js';
-import { Card, Chip, EmptyState, ModePill, Note, StatusPill } from '../ui/kit.js';
+import { ago, plural, tokens } from '../ui/format.js';
+import { Card, Chip, EmptyState, LoadError, ModePill, Note, StatusPill } from '../ui/kit.js';
 import { PROVIDER_KIND, useGitProviders } from '../ui/git.js';
 import { PROJECTS_KEY, reactivateLabel, useAllProjects, useProjects } from '../ui/projects.js';
 import { usePins } from '../ui/pins.js';
@@ -137,12 +137,15 @@ export function ProjectsPage() {
   const pins = usePins();
   const list = visibleProjects(all, filter, sort, pins.pinned);
   const trash = useTrash();
-  const count = (s: ProjectFilter) =>
+  // Counts only of a loaded list (VM-2087): no zeros while it loads or after a failed read.
+  const count = (s: ProjectFilter): number | undefined =>
     s === 'trash'
-      ? (trash.data?.length ?? 0)
-      : s === 'all'
-        ? all.filter((p) => p.status !== 'archived').length
-        : all.filter((p) => p.status === s).length;
+      ? trash.data?.length
+      : !projects.data
+        ? undefined
+        : s === 'all'
+          ? all.filter((p) => p.status !== 'archived').length
+          : all.filter((p) => p.status === s).length;
   const set = (key: string, value: string | null) => {
     setParams(
       (prev) => {
@@ -158,8 +161,12 @@ export function ProjectsPage() {
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
       <header className="flex flex-wrap items-center gap-3">
-        <p className="text-[13px] text-tx2">
-          {all.length} project{all.length === 1 ? '' : 's'} · {count('active')} active · {count('paused')} paused
+        <p className="text-[13px] text-tx2" data-testid="projects-summary">
+          {projects.data
+            ? `${plural(all.length, 'project')} · ${count('active')} active · ${count('paused')} paused`
+            : projects.error
+              ? 'Could not load the projects'
+              : 'Loading projects…'}
         </p>
         <NewMenu onPick={setCreating} />
       </header>
@@ -187,7 +194,12 @@ export function ProjectsPage() {
       {filter === 'trash' ? (
         <TrashList />
       ) : projects.error ? (
-        <Note tone="red">{errorMessage(projects.error)}</Note>
+        <LoadError
+          what="the projects"
+          error={projects.error}
+          retrying={projects.isFetching}
+          onRetry={() => void projects.refetch()}
+        />
       ) : projects.isPending ? (
         <Note>Loading…</Note>
       ) : list.length === 0 ? (

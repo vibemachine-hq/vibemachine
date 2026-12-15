@@ -16,6 +16,7 @@ import { LaneContext, laneIndex, useLanes } from './Lanes.js';
 import { taskKey } from './model.js';
 import { DrawerBody, taskPageHref } from './TaskDrawer.js';
 import { TaskFormDialog } from './TaskForm.js';
+import { inOtherProject, OwnProjectRedirect } from '../OwnProject.js';
 
 export function TaskPage({ project, taskRef }: { project: Project; taskRef: string }) {
   const navigate = useNavigate();
@@ -33,6 +34,12 @@ export function TaskPage({ project, taskRef }: { project: Project; taskRef: stri
   const ms = [...(milestones.data ?? [])].sort((a, b) => a.order - b.order);
   const [editing, setEditing] = useState<Task | null>(null);
   const board = `/projects/${encodeURIComponent(project.slug)}/board`;
+  // A task of another project (a stale or hand-edited link) opens under its own project (VM-2092).
+  if (inOtherProject(project, q.data)) {
+    return (
+      <OwnProjectRedirect owner={q.data!.project_id} what="This task" hrefOf={(p) => taskPageHref(p, q.data!.key)} />
+    );
+  }
 
   return (
     <LaneContext.Provider value={laneIndex(lanes.data ?? [])}>

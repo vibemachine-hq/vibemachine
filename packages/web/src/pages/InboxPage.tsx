@@ -800,11 +800,13 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
   const loaded = list.data?.items ?? [];
   const hasMore = list.data?.more ?? false;
   const counts = inboxCounts(loaded);
+  // Counts only of a loaded list (VM-2087): while it loads or after a failed read no chip or header shows a number.
+  const known = list.data !== undefined;
   // Stale items (task VM-934): nobody needs them any more; one click clears them.
   const stale = view === 'open' ? loaded.filter((i) => i.status === 'open' && i.stale_reason).length : 0;
   // Type chip counts: the loaded items of the view (Needs me / FYI) and the other filters.
   const typeCount = (t: InboxType) =>
-    view === 'open' ? loaded.filter((i) => i.type === t && passes(i, { ...f, type: null })).length : undefined;
+    view === 'open' && known ? loaded.filter((i) => i.type === t && passes(i, { ...f, type: null })).length : undefined;
   // New items wait while the pointer is over the list and fade in (VM-691).
   const live = useLiveList(
     list.data ? loaded.filter((i) => passes(i, f)) : undefined,
@@ -1003,9 +1005,9 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
     });
 
   const showLabels = {
-    all: <ShowLabel text="All" count={view === 'open' ? counts.all : undefined} />,
-    needs: <ShowLabel text="Needs me" count={view === 'open' ? counts.needs : undefined} />,
-    fyi: <ShowLabel text="FYI" count={view === 'open' ? counts.fyi : undefined} />,
+    all: <ShowLabel text="All" count={view === 'open' && known ? counts.all : undefined} />,
+    needs: <ShowLabel text="Needs me" count={view === 'open' && known ? counts.needs : undefined} />,
+    fyi: <ShowLabel text="FYI" count={view === 'open' && known ? counts.fyi : undefined} />,
   };
   const projectSelect = (
     <select
@@ -1088,7 +1090,9 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
           carries (the stale pill, the project inbox's OK all). */}
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 max-md:hidden max-md:has-[[data-keep]]:flex">
         <p className="flex flex-wrap items-baseline gap-x-3 text-[13px] text-tx2 max-md:hidden" aria-live="polite">
-          {view === 'open' ? (
+          {!known ? (
+            <span data-testid="count-unknown">{list.isError ? 'Could not load the inbox' : 'Loading the inbox…'}</span>
+          ) : view === 'open' ? (
             <>
               <span data-testid="count-needs">
                 <span className="font-mono text-[20px] font-semibold" style={{ color: toneVar('ac') }}>
