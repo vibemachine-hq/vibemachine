@@ -1356,6 +1356,10 @@ export function stopLine(r: Run): string {
       (f.delivered === false ? ' — the session takes no live input: its next `vibem next` tells it' : '')
     );
   }
+  // A stop that reached no node (VM-2014): it waits for the node to reconnect, then the node stops the session.
+  if (r.stamps?.stop_pending && (r.status === 'running' || r.status === 'starting')) {
+    return `${r.id} stopping: the node is not connected; the stop is sent when it is back`;
+  }
   return `${r.id} ${r.status === 'running' || r.status === 'starting' ? 'stopping (the node stops the session)' : runState(r)}`;
 }
 
