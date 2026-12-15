@@ -47,10 +47,15 @@ const row = (name: string, o: Partial<Integration> = {}) =>
     ...o,
   }) as Integration;
 
-function render(d: ConfigDocument, integrations: Integration[]) {
-  const c = new QueryClient();
+function render(d: ConfigDocument, integrations: Integration[] | Error) {
+  // A failed query stays failed on mount (no retry would clear it to pending in a server render).
+  const c = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
   c.setQueryData(GLOBAL_CONFIG_KEY, d);
-  c.setQueryData(INTEGRATIONS_KEY, integrations);
+  if (integrations instanceof Error)
+    c.getQueryCache()
+      .build(c, { queryKey: INTEGRATIONS_KEY })
+      .setState({ status: 'error', error: integrations, fetchStatus: 'idle', errorUpdatedAt: Date.now() });
+  else c.setQueryData(INTEGRATIONS_KEY, integrations);
   return renderToString(
     <QueryClientProvider client={c}>
       <StaticRouter location="/settings/notifications">
@@ -88,6 +93,18 @@ describe('notification routing by integration name (VM-1353)', () => {
     const html = render(doc({ run_failed: ['old-pager'] }), [row('old-pager', { enabled: false })]);
     expect(html).toContain('title="Integration old-pager (disabled: nothing is sent)"');
     expect(html).toMatch(/line-through[^"]*">old-pager<\/span>/);
+  });
+
+  it('a failed integration lookup says connected channels may be missing and offers a retry (VM-1991)', () => {
+    const html = render(doc({ inbox_blocking: ['webpush', 'ntfy'] }), new Error('Forbidden.'));
+    expect(html).toContain('Could not load the integrations, so connected channels may be missing below: Forbidden. ');
+    expect(html).toMatch(/<button type="button"[^>]*>Retry<\/button>/);
+    // What the rows name stays, not struck through: nothing says it is not set up while the lookup failed.
+    const table = html.slice(html.indexOf('aria-label="Notification routing"'));
+    expect(table).toContain('>ntfy</span>');
+    expect(table).not.toContain('not set up');
+    // A loaded list has no such line.
+    expect(render(doc({ inbox_blocking: ['webpush'] }), [])).not.toContain('Could not load the integrations');
   });
 
   it('columns are the connected channels; a built-in one not set up shows only while a row names it', () => {
