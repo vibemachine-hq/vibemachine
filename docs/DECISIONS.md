@@ -5725,3 +5725,9 @@ SSH and node-side merges verify the named commit against the fetched run branch.
 48 for a pinned node merge because older nodes would ignore the SHA. A provider that can merge only a branch
 head skips per-task integration and keeps its usual run-end merge. Checking the head in a separate request
 would leave a race with the next push.
+
+### 2026-12-15 — Multiple reviews of one pushed commit (VM-1997)
+
+When no writable repository has new commits, review still requests integration for each HEAD already in
+`merge_to` that matches the remote run branch tip. This lets the master record the contained commit on each
+task. When reviewing new work, the CLI continues to omit unchanged repositories (VM-1604).

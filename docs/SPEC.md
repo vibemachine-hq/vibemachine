@@ -2815,7 +2815,9 @@ dev|test|merge] [--global]`.
   `HEAD`, `git merge --no-edit origin/<merge_to>`. A conflict, or a clean merge where a file changed on both sides,
   stops with exit 3 `behind_merge_to` naming the files (resolve, re-run the touched tests, commit, review again).
   Otherwise it pushes `HEAD` to the run branch (through the git proxy) and reviews with `integrate: [{repo, sha}]`.
-  A 409 `merge_conflict` (another task merged in between) syncs again. Each stop or conflict counts as an attempt of
+  If no repo has new commits, the CLI still names each already-contained `HEAD` matching the remote run branch's
+  tip (VM-1997). This records a second task fixed by the same commit without another push. A missing or different
+  run tip is skipped. A 409 `merge_conflict` (another task merged in between) syncs again. Each stop or conflict counts as an attempt of
   that task (`.git/vibem-review-attempts.json` in the workspace); after 3 failed attempts, or with `--no-merge`, the
   task goes to review unmerged and its work merges when the run ends. Outside runs, in other run modes and without a
   clone plan the command is the plain review as before. The dev harness's hand-over step teaches the loop. The MCP

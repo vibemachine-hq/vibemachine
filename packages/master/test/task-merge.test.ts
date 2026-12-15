@@ -16,6 +16,7 @@ import type { ProxyPushAudit } from '../src/git/read-proxy.js';
 import { gateHoldTaskTitle, MergeService } from '../src/runs/merge.js';
 import { recordProxyPush, type PushedRuns } from '../src/runs/git-status.js';
 import { TaskService } from '../src/tasks/service.js';
+import { reopenUnmergedReview } from '../src/tasks/release.js';
 import { unmergedReview } from '../src/tasks/test-scope.js';
 import { memoryDb } from './db.js';
 
@@ -260,6 +261,25 @@ describe('MergeService.integrateTask (VM-1603)', () => {
       { repo: 'workspace', status: 'up_to_date', sha: SHA2 },
     ]);
     expect(mdb.repos.tasks.get(other.id)!.merged?.workspace?.sha).toBe(SHA2);
+  });
+
+  it('both reviews of one commit stay testable when their run fails (VM-1997)', async () => {
+    const tasks = [startedTask('A'), startedTask('B')];
+    const run = devRun(tasks.map((t) => t.id));
+    const input = [{ repo: 'workspace', sha: SHA }];
+    for (const task of tasks) {
+      await merges.integrateTask(run, task, input);
+      mdb.repos.tasks.update(task.id, { status: 'review' });
+      git.mergeOutcomes.set(`p-workspace:vibem/run-${run.id}`, { status: 'up_to_date' });
+    }
+    const waiting = unmergedReview(mdb.repos, project.id, Date.parse(run.created_at) + 60000);
+    for (const task of tasks) {
+      expect(mdb.repos.tasks.get(task.id)?.merged?.workspace?.sha).toBe(SHA);
+      expect(waiting.has(task.id)).toBe(false);
+    }
+    const failed = mdb.repos.runs.update(run.id, { status: 'failed' })!;
+    expect(reopenUnmergedReview({ repos: mdb.repos, events }, failed, 'exit 1')).toEqual([]);
+    for (const task of tasks) expect(mdb.repos.tasks.get(task.id)?.status).toBe('review');
   });
 
   it('pull_request repos, untrusted runs, a blocking secret scan and unknown repos do not merge now', async () => {

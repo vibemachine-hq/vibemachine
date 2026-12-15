@@ -3,7 +3,7 @@
  * `vibem task review <KEY>` brings every writable session repo with new commits up to date with its `merge_to`, pushes
  * the run branch and asks the master to merge the task (`integrate`, VM-1603):
  *
- * 1. `git fetch origin <merge_to>`; nothing new on the run branch → the repo is skipped.
+ * 1. `git fetch origin <merge_to>`; repos without new work are skipped unless all are already contained (VM-1997).
  * 2. `merge_to` not in HEAD → `git merge --no-edit origin/<merge_to>`. A conflict stops with exit 3 `behind_merge_to`
  *    and the files (the merge stays in progress for the agent to resolve); a clean merge where both sides changed the
  *    same files stops too, after the merge commit, so the agent re-runs those tests first.
@@ -198,6 +198,17 @@ export interface ReviewInRun {
   err: (line: string) => void;
 }
 
+/**
+ * When one commit fixes several tasks, a previous review may already have landed it (VM-1997).
+ * Only name a commit actually pushed on this run's branch. A local tracking ref may be stale.
+ */
+async function containedTip(git: GitRun, repo: PlanRepo, branch: string): Promise<string | null> {
+  const ref = `refs/heads/${branch}`;
+  const sha = (await must(git, repo.dir, ['rev-parse', 'HEAD'], 'git rev-parse')).trim();
+  const tips = await must(git, repo.dir, ['ls-remote', '--refs', 'origin', ref], 'git ls-remote');
+  return lines(tips).includes(`${sha}\t${ref}`) ? sha : null;
+}
+
 /** Steps 1–4 with the retry loop; returns the exit code (0 reviewed, {@link BEHIND_EXIT} stopped). */
 export async function reviewInRun(o: ReviewInRun): Promise<number> {
   if (o.noMerge) {
@@ -225,6 +236,13 @@ export async function reviewInRun(o: ReviewInRun): Promise<number> {
         return BEHIND_EXIT;
       }
       if (s.status === 'ready') ready.push({ repo: s.repo, sha: s.sha });
+    }
+    // Never let an unchanged repo from an earlier task stand in for new work in a different repo.
+    if (!ready.length) {
+      for (const repo of o.repos) {
+        const sha = await containedTip(o.git, repo, o.branch);
+        if (sha) ready.push({ repo: repo.name, sha });
+      }
     }
     const answer = await o.review(ready.length ? ready : null);
     if (!answer.conflict) {

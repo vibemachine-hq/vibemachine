@@ -138,6 +138,49 @@ describe('reviewInRun (VM-1604)', () => {
     expect(h.out[0]).toContain('nothing to merge');
   });
 
+  it('names the same pushed tip on another review after it landed, even when main advanced (VM-1997)', async () => {
+    const sha = await commit(ws, 'fix.txt', 'both tasks');
+    const h = harness();
+    expect(await h.go()).toBe(0);
+    await run(origin, 'update-ref', 'refs/heads/main', sha);
+    await landOnMain('more.txt', 'other work');
+    expect(await h.go()).toBe(0);
+    expect(h.calls).toEqual([[{ repo: 'workspace', sha }], [{ repo: 'workspace', sha }]]);
+    expect(await run(ws, 'rev-parse', 'HEAD')).toBe(sha);
+    expect(await remoteHead(BRANCH)).toBe(sha);
+
+    // A cached tracking ref still matches, but the remote branch has advanced or disappeared.
+    await run(origin, 'update-ref', `refs/heads/${BRANCH}`, await remoteHead('main'));
+    expect(await h.go()).toBe(0);
+    expect(h.calls.at(-1)).toBeNull();
+    await run(origin, 'update-ref', '-d', `refs/heads/${BRANCH}`);
+    expect(await h.go()).toBe(0);
+    expect(h.calls.at(-1)).toBeNull();
+  });
+
+  it('does not credit a previously landed repo when reviewing new work elsewhere', async () => {
+    const sha = await commit(ws, 'a.txt', 'first task');
+    const h = harness();
+    await h.go();
+    await run(origin, 'update-ref', 'refs/heads/main', sha);
+    await run(other, 'pull', '-q', 'origin', 'main');
+    const second = await commit(other, 'b.txt', 'second task');
+    const integrate: ReviewCall = async (items) => {
+      expect(items).toEqual([{ repo: 'lib', sha: second }]);
+      return { conflict: null };
+    };
+    await reviewInRun({
+      git,
+      repos: [repo(), { ...repo(), name: 'lib', dir: other }],
+      branch: BRANCH,
+      key: 'VM-2',
+      review: integrate,
+      attempts: h.attempts,
+      out: () => undefined,
+      err: () => undefined,
+    });
+  });
+
   it('merge_to moved on other files: merges it in cleanly, pushes and integrates the merge commit', async () => {
     await commit(ws, 'c.txt', 'mine\n');
     await landOnMain('d.txt', 'theirs\n');
