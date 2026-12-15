@@ -96,6 +96,14 @@ export interface SidebarProject {
   meta: string;
 }
 
+/** Short forms of the modes too long for the row's mode column (VM-2048: 44 px, about 6 mono characters). */
+const SHORT_META: Readonly<Record<string, string>> = { controller: 'ctrl', research: 'rsrch', terminal: 'term' };
+
+/** The row's mode column text: the mode in full when it fits (dev, test, paused…), else its short form. */
+export function sidebarMetaLabel(meta: string): string {
+  return SHORT_META[meta] ?? meta;
+}
+
 type ProjectLike = Pick<Project, 'id' | 'slug' | 'name' | 'status' | 'priority'>;
 
 /**
@@ -460,7 +468,12 @@ export function SidebarProjects({
           />
           <span className="min-w-0 flex-1 truncate">{p.name}</span>
           {counts[p.id] ? <Badge n={counts[p.id]} small /> : null}
-          <span className="w-11 shrink-0 truncate text-right font-mono text-[11px] text-tx3">{p.meta}</span>
+          <span
+            className="w-11 shrink-0 truncate text-right font-mono text-[11px] text-tx3"
+            title={sidebarMetaLabel(p.meta) === p.meta ? undefined : p.meta}
+          >
+            {sidebarMetaLabel(p.meta)}
+          </span>
         </Link>
         <button
           type="button"
@@ -536,7 +549,7 @@ export function SidebarProjects({
               />
               <span className="min-w-0 flex-1 truncate">{dnd.drag.item.name}</span>
               <span className="w-11 shrink-0 truncate text-right font-mono text-[11px] text-tx3">
-                {dnd.drag.item.meta}
+                {sidebarMetaLabel(dnd.drag.item.meta)}
               </span>
             </div>
           </div>

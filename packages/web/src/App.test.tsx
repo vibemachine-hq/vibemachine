@@ -3,13 +3,21 @@ import { MutationObserver, QueryClient, QueryClientProvider, onlineManager } fro
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { NODE_RUN_MODES, RUN_MODES } from '@vibem/shared';
 import { AppRoutes, makeQueryClient, onUnauthorized } from './App.js';
 import { ApiError, errorMessage } from './lib/api.js';
 import { LoginPage, ME_KEY, SetupPage, gateView, loginError } from './auth/AuthGate.js';
 import { backoffMs, domainTypeOf, domainsOf, eventsUrl } from './lib/events.js';
 import { resolveTheme, storedTheme } from './lib/theme.js';
 import { badgeText, isActive, titleOf } from './shell/nav.js';
-import { defaultRail, healthBadgeLabel, remaining, sidebarLimit, sidebarProjects } from './shell/Shell.js';
+import {
+  defaultRail,
+  healthBadgeLabel,
+  remaining,
+  sidebarLimit,
+  sidebarMetaLabel,
+  sidebarProjects,
+} from './shell/Shell.js';
 
 const render = (path: string, client = new QueryClient()) =>
   renderToString(
@@ -218,6 +226,19 @@ describe('shell (task 60)', () => {
     // A paused project whose last run still finishes: paused dot, the run's mode (task 410).
     const paused = sidebarProjects([...projects], [{ project_id: 'B', status: 'running', mode: 'dev' }] as never);
     expect(paused.items[0]).toEqual({ id: 'B', slug: 'b', name: 'Beta', dot: 'yellow', meta: 'dev' });
+  });
+
+  it('sidebar projects: every run mode fits the 6-character mode column (VM-2048)', () => {
+    for (const mode of [...RUN_MODES, ...NODE_RUN_MODES, 'paused', 'done', 'idle']) {
+      expect(sidebarMetaLabel(mode).length, mode).toBeLessThanOrEqual(6);
+    }
+    expect(sidebarMetaLabel('controller')).toBe('ctrl');
+    expect(sidebarMetaLabel('dev')).toBe('dev');
+    // The row keeps the full mode for its labels.
+    const r = sidebarProjects([{ id: 'A', slug: 'a', name: 'Alpha', status: 'active', priority: 1 }], [
+      { project_id: 'A', status: 'running', mode: 'controller' },
+    ] as never);
+    expect(r.items[0]?.meta).toBe('controller');
   });
 
   it('sidebar projects: pinned first in pin order, archived pins left out, recently opened next (task 539)', () => {

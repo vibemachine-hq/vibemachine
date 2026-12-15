@@ -62,7 +62,7 @@ import { Sheet } from '../ui/Sheet.js';
 import { ErrorBoundary } from '../ui/ErrorBoundary.js';
 import { Badge, SidebarProjects, navClass } from './SidebarProjects.js';
 
-export { sidebarLimit, sidebarProjects, type SidebarProject } from './SidebarProjects.js';
+export { sidebarLimit, sidebarMetaLabel, sidebarProjects, type SidebarProject } from './SidebarProjects.js';
 
 const RAIL_KEY = 'vm-rail';
 /** One icon size in the sidebar and the rail (task 369, DESIGN §3). */
