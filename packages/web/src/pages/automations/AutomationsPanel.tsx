@@ -13,6 +13,7 @@ import type {
   Secret,
   SecretInput,
 } from '@vibem/shared';
+import { TEXT_LIMITS } from '@vibem/shared';
 import { WORK_MODES } from '@vibem/shared';
 import { Activity, Plus, Zap } from 'lucide-react';
 import { useState } from 'react';
@@ -530,7 +531,12 @@ function RuleDialog({
       <div className="flex flex-col gap-3 text-[12px] text-tx2">
         <label className="flex flex-col gap-1">
           Name
-          <input value={name} maxLength={200} onChange={(e) => setName(e.target.value)} className={INPUT} />
+          <input
+            value={name}
+            maxLength={TEXT_LIMITS.name}
+            onChange={(e) => setName(e.target.value)}
+            className={INPUT}
+          />
         </label>
         <label className="flex flex-col gap-1">
           <span>

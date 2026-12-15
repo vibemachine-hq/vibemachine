@@ -6,6 +6,7 @@
 import { chatHref } from '../chats/ChatsPage.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Project, Run, Runbook, RunbookInput, RunbookTrigger, Schedule } from '@vibem/shared';
+import { TEXT_LIMITS } from '@vibem/shared';
 import { BookOpen, Play, Plus, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
@@ -523,7 +524,7 @@ function RunbookDialog({
           Name
           <input
             value={name}
-            maxLength={200}
+            maxLength={TEXT_LIMITS.name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Re-apply debloat"
             className={INPUT}

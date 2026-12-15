@@ -6,6 +6,7 @@
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { Project, Run } from '@vibem/shared';
+import { TEXT_LIMITS } from '@vibem/shared';
 import { slugify } from '@vibem/shared/light';
 import { Plus, X } from 'lucide-react';
 import { useState } from 'react';
@@ -176,7 +177,7 @@ export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
           Name
           <input
             value={name ?? derived}
-            maxLength={200}
+            maxLength={TEXT_LIMITS.name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Named after your sentence"
             className={INPUT}

@@ -1,6 +1,6 @@
 // Projects list and project page frame (task 62).
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { MilestoneView, Project, Run } from '@vibem/shared';
+import { TEXT_LIMITS, type MilestoneView, type Project, type Run } from '@vibem/shared';
 import { slugify } from '@vibem/shared/light';
 import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
@@ -251,6 +251,9 @@ describe('new project dialog from the first-run checklist (VM-1859)', () => {
     expect(html).toContain('New project');
     expect(html).toContain('Existing repository');
     expect(html).not.toContain('Repository URL');
+    // The Name field stops at the master's limit (VM-2067: it took 200, the API refuses more than 100).
+    expect(html).toMatch(new RegExp(`<input[^>]*maxLength="${TEXT_LIMITS.name}"[^>]*>`, 'i'));
+    expect(html).not.toMatch(/maxLength="200"/i);
 
     const existing: FirstProjectForm = {
       source: 'existing',

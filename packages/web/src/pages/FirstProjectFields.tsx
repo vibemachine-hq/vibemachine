@@ -2,7 +2,7 @@
  * Shared project fields for guided setup and the project dialog (VM-1859): new, an existing repository, or (setup
  * only, VM-1750) from a description — a new project whose description the first task plans from.
  */
-import { isSshRemoteUrl, repoRemoteProblem, type SecretInput } from '@vibem/shared';
+import { isSshRemoteUrl, repoRemoteProblem, type SecretInput, TEXT_LIMITS } from '@vibem/shared';
 import type { ReactNode } from 'react';
 import { useEffect, useRef } from 'react';
 import { useTemplates, TemplatePicker } from './templates/Templates.js';
@@ -144,7 +144,7 @@ export function FirstProjectFields({
           ref={nameInput}
           className={field}
           value={form.name}
-          maxLength={200}
+          maxLength={TEXT_LIMITS.name}
           placeholder="e.g. Sync Music"
           autoComplete="off"
           onChange={(e) => edit({ name: e.target.value })}

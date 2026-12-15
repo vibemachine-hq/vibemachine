@@ -12,6 +12,7 @@ import {
   type Runbook,
   type Schedule,
   type ScheduleAction,
+  TEXT_LIMITS,
 } from '@vibem/shared';
 import { CalendarClock, Play, Plus } from 'lucide-react';
 import { useState } from 'react';
@@ -413,7 +414,7 @@ function ScheduleDialog({
           Name
           <input
             value={name}
-            maxLength={200}
+            maxLength={TEXT_LIMITS.name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Nightly test"
             className={INPUT}
