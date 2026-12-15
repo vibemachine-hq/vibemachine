@@ -665,7 +665,11 @@ describe('vibem history', () => {
     expect(preview.code, preview.err.join('\n')).toBe(0);
     expect(preview.out).toContain('(preview; run again with --apply)');
     expect(preview.out.some((l) => l.startsWith('delete  task  '))).toBe(true);
-    expect(preview.out.some((l) => /^revert {2}task {2}\S+ {2}to v3$/.test(l))).toBe(true);
+    // Rows name what they change (VM-2074).
+    expect(preview.out.some((l) => l.startsWith('delete  task  ') && l.endsWith(' · By controller'))).toBe(true);
+    expect(preview.out).toContainEqual(
+      expect.stringMatching(new RegExp(`^revert {2}task {2}\\S+ {2}${k} · Controller title {2}to v3$`)),
+    );
     expect((await vibem(['task', 'show', made])).code).toBe(0);
     const applied = await vibem(['history', 'undo', '--actor', actor, '--since', since, '--apply', '--json']);
     const result = parse<HistoryUndoResult>(applied.out);
