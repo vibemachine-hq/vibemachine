@@ -212,7 +212,7 @@ import { PromptService } from './prompts/index.js';
 import { registerPromptRoutes } from './api/prompts.js';
 import { registerMemoryRoutes } from './api/memory.js';
 import { registerSearchRoutes } from './api/search.js';
-import { registerConfigRoutes } from './api/config.js';
+import { configWriter, registerConfigRoutes } from './api/config.js';
 import { registerPermissionRoutes } from './api/permissions.js';
 import { registerPreferencesRoutes } from './api/preferences.js';
 import { PreferencesService } from './preferences/service.js';
@@ -5369,13 +5369,19 @@ export async function buildApp({
             const off = bus.subscribe((event) => configSync.onEvent(event));
             app.addHook('onClose', async () => void off());
           }
+          const history = new HistoryService({
+            db,
+            tasks: taskService,
+            config: configService,
+            writer: (grant, projectId) => configWriter(api, grant ?? undefined, projectId),
+            ...(bus ? { events: bus } : {}),
+          });
+          registerHistoryRoutes(api, { repos: db.repos }, history, taskService);
           configSync.start();
           app.addHook('onClose', async () => configSync.stop());
         }
         if (skillService) registerSkillRoutes(api, { repos: db.repos }, skillService);
         outbox?.register(automations.consumer());
-        const history = new HistoryService({ db, tasks: taskService, now, ...(bus ? { events: bus } : {}) });
-        registerHistoryRoutes(api, { repos: db.repos }, history, taskService);
         if (doctor) registerDoctorRoutes(api, { repos: db.repos }, doctor);
       }
       if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus, inlineSecrets);

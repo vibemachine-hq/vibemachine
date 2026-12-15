@@ -5712,3 +5712,9 @@ Rejection and reassignment withdraw claims without removing historical task link
 attribution. A voluntary release still removes its link (VM-885). A run cannot reclaim withdrawn work through
 `next`, a retry or a review with integration. An explicit run start respects existing claims. Test sessions
 check their checkout for rejection as well as verification. Run cleanup and salvage leave later attempts alone.
+
+### 2026-12-15 — Config history restores use the config service (VM-2025)
+
+A revert or applied undo replaces the whole layer through the same checks and audits as PATCH. Legacy switches
+are migrated before validation so the next restart cannot enable a preset. The owner can confirm a dangerous
+permission grant with `--yes`. Turning on a danger switch still requires the separate password flow.

@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
+import { sweepConfigLayers } from '../src/config/migrate.js';
 import { AuthService, type PasswordHasher } from '../src/auth/index.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
@@ -124,5 +125,119 @@ describe('history revert of config (VM-603)', () => {
     expect(refused.status, JSON.stringify(refused.body)).toBe(403);
     expect(refused.body.error?.message).toMatch(/only the owner can change gates/);
     expect((await revert(before, owner, 'project', project.slug)).status).toBe(200);
+  });
+});
+
+describe('restoring config through the config service (VM-2025)', () => {
+  const sweep = () => sweepConfigLayers({ repos: mdb.repos, transaction: mdb.transaction, now: mdb.clock! });
+  const events = (type: string) => mdb.repos.events.list({ type });
+
+  it.each(['global', 'project'])('checks legacy switches after migration and before writing %s', async (layer) => {
+    const global = layer === 'global';
+    const old = { controllers: global ? { allow_approvals: true } : { allow_all: true } };
+    const save = (doc: Record<string, unknown>) =>
+      global
+        ? mdb.repos.config.put(doc as never)
+        : mdb.repos.projects.update(project.id, { config_overrides: doc as never });
+    const version = () => (global ? configVersion() : mdb.repos.projects.get(project.id)!.version);
+    save(old);
+    const target = version();
+    save({});
+    sweep();
+    const before = version();
+    const response = await call('POST', '/history/revert', {
+      entity: global ? 'config' : 'project',
+      id: global ? 'global' : project.id,
+      version: target,
+      confirm_danger: true,
+    });
+    expect(response.status).toBe(403);
+    expect(version()).toBe(before);
+    sweep();
+    expect(await active()).toEqual([]);
+    expect(mdb.repos.projects.get(project.id)?.config_overrides).toEqual({});
+  });
+
+  it('respects explicit security denies on both revert and applied undo', async () => {
+    const policy = (value: string) => ({ network: { default: { policy: value } } });
+    expect(
+      (
+        await call('PATCH', '/config', {
+          permissions: { global_controller: { config: { write_security: 'deny' } } },
+          ...policy('full'),
+        })
+      ).status,
+    ).toBe(200);
+    const v = configVersion();
+    expect((await call('PATCH', '/config', policy('none'))).status).toBe(200);
+    const change = mdb.repos.history.list('config', 'global', 1)[0]!;
+    expect((await revert(v, globalCtl)).status).toBe(403);
+    const undo = { actor: change.actor, since: change.at, dry_run: false };
+    expect((await call('POST', '/history/undo', undo, globalCtl)).status).toBe(403);
+    expect(mdb.repos.config.get()?.data).toMatchObject(policy('none'));
+    expect(configVersion()).toBe(change.version);
+  });
+
+  it('requires owner confirmation and audits restored dangerous grants', async () => {
+    const grant = { permissions: { global_controller: { nodes: { host_exec: 'allow' } } } };
+    expect((await call('PATCH', '/config?confirm_danger=1', grant)).status).toBe(200);
+    const v = configVersion();
+    expect((await call('PATCH', '/config', { permissions: null })).status).toBe(200);
+    const audits = events('permissions.changed').length;
+    const latest = mdb.repos.history.list('config', 'global', 1)[0]!;
+    const undo = { actor: latest.actor, since: latest.at, confirm_danger: true };
+    const preview = await call('POST', '/history/undo', undo);
+    expect(preview.body).toMatchObject({
+      dry_run: true,
+      items: expect.arrayContaining([expect.objectContaining({ entity: 'config', applied: false, to_version: v })]),
+    });
+    expect(configVersion()).toBe(latest.version);
+    const refusal = await revert(v);
+    expect(refusal.status).toBe(409);
+    expect(refusal.body.error).toMatchObject({ details: { reason: 'dangerous_grant' } });
+    expect(events('permissions.changed')).toHaveLength(audits);
+    const body = { entity: 'config', id: 'global', version: v, confirm_danger: true };
+    expect((await call('POST', '/history/revert', body, globalCtl)).status).toBe(403);
+    expect((await call('POST', '/history/revert', body)).status).toBe(200);
+    expect(events('permissions.changed')).toHaveLength(audits + 1);
+    expect(mdb.repos.config.get()?.data).toMatchObject(grant);
+  });
+
+  it('publishes the changed paths and full access audit on layer replacement', async () => {
+    const snapshot = { full_access: true, budget: { daily_usd: 5 }, tools: { preinstall: ['jq'] } };
+    expect((await call('PATCH', '/config', snapshot)).status).toBe(200);
+    const v = configVersion();
+    expect(
+      (
+        await call('PATCH', '/config', {
+          full_access: false,
+          budget: { daily_usd: 50 },
+          tools: { preinstall: null },
+          context: { repo_map_tokens: 1200 },
+        })
+      ).status,
+    ).toBe(200);
+    const count = events('project.full_access').length;
+    expect((await revert(v)).status).toBe(200);
+    expect(events('project.full_access')).toHaveLength(count + 1);
+    expect(mdb.repos.config.get()?.data).toEqual(snapshot);
+    expect(events('config.changed').find((e) => e.data.reverted)?.data).toMatchObject({
+      layer: 'global',
+      paths: expect.arrayContaining(['budget.daily_usd', 'tools.preinstall', 'context.repo_map_tokens', 'full_access']),
+    });
+  });
+
+  it('restores project fields and overrides in one version and publishes both events', async () => {
+    const first = mdb.repos.projects.update(project.id, { name: 'Earlier', config_overrides: { full_access: true } })!;
+    const second = mdb.repos.projects.update(project.id, { name: 'Now', config_overrides: { full_access: false } })!;
+    expect((await revert(first.version, owner, 'project', project.id)).status).toBe(200);
+    expect(mdb.repos.projects.get(project.id)).toMatchObject({
+      name: 'Earlier',
+      config_overrides: { full_access: true },
+      version: second.version + 1,
+    });
+    for (const type of ['project.updated', 'config.changed'])
+      expect(events(type).find((e) => e.data.reverted)?.project_id).toBe(project.id);
+    expect(events('project.full_access')[0]?.project_id).toBe(project.id);
   });
 });

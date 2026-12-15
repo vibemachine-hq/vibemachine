@@ -33,6 +33,7 @@ export function registerHistoryRoutes(
       grantOf(principal),
       tasks.actorFor(grantOf(principal), actorOf(principal)),
       ifMatch,
+      body.confirm_danger,
     ),
   );
   // A caller's own last write on a task (task VM-886): runs too, limited to versions they wrote.

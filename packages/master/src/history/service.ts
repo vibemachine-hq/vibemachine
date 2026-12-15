@@ -3,7 +3,6 @@
  * them and applies old snapshots as new versions (never destructive) through one transaction with their events.
  */
 import type {
-  ConfigOverrides,
   HistoryDiff,
   HistoryEntity,
   HistoryEntry,
@@ -14,7 +13,7 @@ import type {
 import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
-import { checkConfigLayerWrite } from '../config/service.js';
+import type { ConfigService, ConfigWriter } from '../config/service.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { TaskActor, TaskService } from '../tasks/index.js';
@@ -47,8 +46,8 @@ export interface HistoryServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & { repos: Repos };
   tasks: TaskService;
   events?: EventBus;
-  /** Clock for the danger switches' expiry in config reverts (task VM-603). */
-  now?: () => number;
+  config: ConfigService;
+  writer: (grant: Grant | null, projectId: string | null) => ConfigWriter;
 }
 
 /**
@@ -95,10 +94,6 @@ interface Resolved {
 
 export class HistoryService {
   constructor(private readonly opts: HistoryServiceOptions) {}
-
-  private now(): number {
-    return (this.opts.now ?? Date.now)();
-  }
 
   private get repos(): Repos {
     return this.opts.db.repos;
@@ -184,13 +179,14 @@ export class HistoryService {
     grant: Grant | null,
     who: TaskActor,
     ifMatch?: number[],
+    confirmDanger = false,
   ): HistoryEntry {
     const { id } = this.resolve(entity, ref, grant);
     const target = this.version(entity, id, version);
     return this.atomic(() => {
       const current = this.current(entity, id);
       if (current) checkVersion(current, ifMatch);
-      this.apply(entity, id, target.data, who, `reverted to version ${version}`);
+      this.apply(entity, id, target.data, who, `reverted to version ${version}`, grant, confirmDanger);
       return this.repos.history.list(entity, id, 1)[0] as HistoryEntry;
     });
   }
@@ -229,7 +225,14 @@ export class HistoryService {
           reason: 'created',
         });
       }
-      this.apply('task', id, previous.data, who, `reverted to version ${previous.version} (own last write undone)`);
+      this.apply(
+        'task',
+        id,
+        previous.data,
+        who,
+        `reverted to version ${previous.version} (own last write undone)`,
+        grant,
+      );
       return this.repos.history.list('task', id, 1)[0] as HistoryEntry;
     });
   }
@@ -252,7 +255,15 @@ export class HistoryService {
   }
 
   /** Writes a snapshot's restorable fields as a new version and announces it. */
-  private apply(entity: HistoryEntity, id: string, data: JsonObject, who: TaskActor, why: string): void {
+  private apply(
+    entity: HistoryEntity,
+    id: string,
+    data: JsonObject,
+    who: TaskActor,
+    why: string,
+    grant: Grant | null,
+    confirmDanger = false,
+  ): void {
     const pick = (fields: readonly string[]) =>
       Object.fromEntries(fields.filter((f) => f in data).map((f) => [f, data[f]]));
     const values = pick(RESTORED[entity]);
@@ -290,23 +301,17 @@ export class HistoryService {
       case 'project': {
         const project = this.repos.projects.get(id);
         if (!project) throw new HttpError(409, 'conflict', 'the project was deleted; it cannot be reverted');
-        // Its config overrides follow the config rules (task VM-603).
         if ('config_overrides' in values) {
-          const global = (this.repos.config.get()?.data ?? {}) as ConfigOverrides;
-          const before = (project.config_overrides ?? {}) as JsonObject;
-          const next = (values.config_overrides ?? {}) as JsonObject;
-          checkConfigLayerWrite(
-            before,
-            next,
-            { owner: who.kind === 'owner' },
-            () => [
-              { global, project: before as ConfigOverrides },
-              { global, project: next as ConfigOverrides },
-            ],
-            this.now(),
+          this.opts.config.restoreLayer(
+            (values.config_overrides ?? {}) as JsonObject,
+            who.actor,
+            this.opts.writer(grant, id),
+            confirmDanger,
+            why,
+            project,
+            values,
           );
-        }
-        this.repos.projects.update(id, values);
+        } else this.repos.projects.update(id, values);
         const ev = events?.publish({
           type: 'project.updated',
           project_id: id,
@@ -332,24 +337,13 @@ export class HistoryService {
         return;
       }
       case 'config': {
-        // The rules of PATCH /config (task VM-603): owner-only keys, and danger switches only with the password.
-        const before = (this.repos.config.get()?.data ?? {}) as JsonObject;
-        const next = (values.data as JsonObject | undefined) ?? {};
-        checkConfigLayerWrite(
-          before,
-          next,
-          { owner: who.kind === 'owner', globalController: who.actor === 'controller:global' },
-          () => [{ global: before as ConfigOverrides }, { global: next as ConfigOverrides }],
-          this.now(),
+        this.opts.config.restoreLayer(
+          (values.data ?? {}) as JsonObject,
+          who.actor,
+          this.opts.writer(grant, null),
+          confirmDanger,
+          why,
         );
-        this.repos.config.put(next);
-        const ev = events?.publish({
-          type: 'config.changed',
-          actor: who.actor,
-          summary: `global config ${why}`,
-          data: { reverted: true },
-        });
-        if (ev) this.repos.history.linkEvent('config', 'global', ev.seq);
         return;
       }
       case 'skill': {
@@ -423,6 +417,8 @@ export class HistoryService {
             previous.data,
             who,
             `undo of ${input.actor} (version ${previous.version})`,
+            grant,
+            input.confirm_danger,
           );
         }
         return { ...base, action: 'revert' as const, to_version: previous.version, applied: !dryRun };

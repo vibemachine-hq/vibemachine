@@ -5379,6 +5379,9 @@ A revert of a config layer or of a project's `config_overrides` follows the rule
 keys stay the owner's (403 for a controller, its standing rights and the danger switches it holds apply as for a patch),
 and a revert never turns a danger switch on — not even the owner's (403: switches go on only with the password through
 `POST /config/danger`, with their auto-revert); turning switches off by a revert is fine.
+Revert and applied undo migrate legacy switches before checking the restored layer (VM-2025). Explicit permission
+denials apply. Restoring dangerous grants requires owner confirmation (`confirm_danger: true`). Restores emit the
+usual permission and full access audits and include `layer`, `paths` and `reverted: true` in config change events.
 Settings › Recent changes (VM-1751): the global and project Settings pages list the layer's per-key changes between
 consecutive versions (key, before → after, who, when, optional reason; newest first) with a Revert on each key's newest change, and
 a "Changed <when> by <who> · Revert" line under each changed field. That Revert sets one key back with an ordinary

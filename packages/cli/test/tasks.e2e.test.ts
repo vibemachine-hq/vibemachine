@@ -616,6 +616,19 @@ describe('vibem request', () => {
 });
 
 describe('vibem history', () => {
+  it('history revert confirms a dangerous grant only with --yes (VM-2025)', async () => {
+    const p = await project('Config History');
+    const config_overrides = { permissions: { dev: { nodes: { host_exec: 'allow' } } } };
+    const v = m.db.repos.projects.update(p.id, { config_overrides })!.version;
+    m.db.repos.projects.update(p.id, { config_overrides: {} });
+    const args = ['history', 'revert', 'project', p.slug, String(v)];
+    expect((await vibem(args)).code).toBe(1);
+    expect(m.db.repos.projects.get(p.id)?.config_overrides).toEqual({});
+    const result = await vibem([...args, '--yes']);
+    expect(result.code, result.err.join('\n')).toBe(0);
+    expect(m.db.repos.projects.get(p.id)?.config_overrides).toEqual(config_overrides);
+  });
+
   it('lists versions, diffs, reverts (with If-Match) and undoes an actor', async () => {
     const p = await project('Hist Proj');
     const env = { VIBEM_PROJECT: 'hist-proj' };
