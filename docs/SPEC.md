@@ -658,7 +658,9 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   https one (VM-806: held in memory, inflated, own branch only, no force/delete/tags, blob size and secret checks, a
   refusal in report-status, audited as `run.agent_push`); only a push that passed goes down a receive-pack channel, whose
   advertisement is skipped, and the remote's own report-status goes back to git. The push is audited `ok` when
-  receive-pack exited 0, else `upstream_error` with ssh's first message line. `info/refs` answers with the remote's advertisement; each POST (v2 `ls-refs` /
+  receive-pack exited 0 and its report-status took every ref, `refused` with git's reason when it reports a `ng` ref or
+  a failed unpack (VM-1996, as for https: a declining hook, push protection, a ruleset), else `upstream_error` with
+  ssh's first message line. `info/refs` answers with the remote's advertisement; each POST (v2 `ls-refs` /
   `fetch`, a v0 negotiation round) is a fresh channel whose advertisement is skipped. The client's `Git-Protocol`
   (allow-listed) goes along with `SendEnv`; a server that drops it answers v0. Nothing is cached; the key is written
   for the channel only (0600 under `<data>/ssh-bridge`, removed when it ends) and never leaves the master. A failure

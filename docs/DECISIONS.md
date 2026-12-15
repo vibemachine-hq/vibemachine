@@ -5864,3 +5864,13 @@ judged by `kill(pid, 0)`. A session lease whose holder is a run kept for re-adop
 `adopt.leaseKey`) stays live until the re-adopting process takes it as its own. Locks of older node versions carry no
 incarnation and are stale when they have this process's pid. A boot id plus process start time was not used: it has
 no advantage for this process's own pid, and in tests several instances stand for one process.
+
+### 2026-12-15 — The git proxy reads the upstream's report-status before it audits a push ok (VM-1996)
+
+The proxy audited a push `ok` whenever the upstream answered HTTP 200 (https) or receive-pack exited 0 (SSH). It did
+so even when receive-pack's report-status refused the ref (`ng`: a declining pre-receive hook, push protection, a
+ruleset, a stale old value). `recordProxyPush` then moved the run's pushed tip to a sha the remote lacks, and
+`run.agent_push` said "agent push ok", which fired `run_pushed` follow-ups. The proxy now captures the answer (up to
+4 MiB, inflated, side-band demuxed) and parses report-status. A `ng` ref, a failed unpack or a band-3 fatal error is
+audited `refused` with git's reason. An answer it cannot read (no report, over the cap) keeps the old HTTP or exit
+code verdict. The answer still streams to git unchanged.

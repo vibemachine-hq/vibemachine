@@ -15,7 +15,7 @@
  * the reason per ref.
  */
 import { createHash } from 'node:crypto';
-import { inflateSync } from 'node:zlib';
+import { gunzipSync, inflateSync } from 'node:zlib';
 
 export const ZERO_SHA = '0000000000000000000000000000000000000000';
 
@@ -459,4 +459,100 @@ export function refusalResponse(req: ReceivePackRequest, refused: ReadonlyMap<st
   }
   out.push(Buffer.from('0000'));
   return Buffer.concat(out);
+}
+
+/** What the upstream's receive-pack reported (VM-1996): `unpack` (`ok` or git's error) and each ref's result. */
+export interface ReportStatus {
+  unpack: string;
+  refs: { ref: string; ok: boolean; reason?: string }[];
+  /** A fatal error on side-band 3. */
+  error?: string;
+}
+
+/** The pkt-line payloads of `buf` (flush/delim packets skipped); null when it is not a pkt-line stream. */
+function pktPayloads(buf: Buffer): Buffer[] | null {
+  const out: Buffer[] = [];
+  let i = 0;
+  while (i < buf.length) {
+    if (i + 4 > buf.length) return null;
+    const head = buf.subarray(i, i + 4).toString('latin1');
+    if (!/^[0-9a-f]{4}$/i.test(head)) return null;
+    const len = Number.parseInt(head, 16);
+    if (len < 4) {
+      i += 4;
+      continue;
+    }
+    if (i + len > buf.length) return null;
+    out.push(buf.subarray(i + 4, i + len));
+    i += len;
+  }
+  return out;
+}
+
+/**
+ * Parses a receive-pack answer's report-status (VM-1996): side-band demuxed when the push asked for it (band 1 = the
+ * report, band 3 = a fatal error). Null when the answer holds no report (it cannot tell).
+ */
+export function parseReportStatus(answer: Buffer, sideband: boolean): ReportStatus | null {
+  let report = answer;
+  let error: string | undefined;
+  if (sideband) {
+    const packets = pktPayloads(answer);
+    if (!packets) return null;
+    const data: Buffer[] = [];
+    for (const p of packets) {
+      if (p[0] === 1) data.push(p.subarray(1));
+      else if (p[0] === 3) error = `${error ?? ''}${p.subarray(1).toString('utf8')}`;
+    }
+    report = Buffer.concat(data);
+  }
+  const lines = pktPayloads(report);
+  if (!lines) return error ? { unpack: 'unknown', refs: [], error: error.trim() } : null;
+  let unpack: string | undefined;
+  const refs: ReportStatus['refs'] = [];
+  for (const raw of lines) {
+    const line = raw.toString('utf8').replace(/\n$/, '');
+    if (line.startsWith('unpack ')) unpack = line.slice(7);
+    else if (line.startsWith('ok ')) refs.push({ ref: line.slice(3), ok: true });
+    else if (line.startsWith('ng ')) {
+      const rest = line.slice(3);
+      const sp = rest.indexOf(' ');
+      refs.push(sp < 0 ? { ref: rest, ok: false } : { ref: rest.slice(0, sp), ok: false, reason: rest.slice(sp + 1) });
+    }
+  }
+  if (unpack === undefined) return error ? { unpack: 'unknown', refs, error: error.trim() } : null;
+  return { unpack, refs, ...(error ? { error: error.trim() } : {}) };
+}
+
+/** Why a reported push did not land (VM-1996), or null when the upstream took every ref. */
+export function reportRefusal(report: ReportStatus): string | null {
+  const why: string[] = [];
+  if (report.error) why.push(report.error);
+  if (report.unpack !== 'ok') why.push(`unpack ${report.unpack}`);
+  for (const r of report.refs) if (!r.ok) why.push(`${r.ref}: ${r.reason ?? 'refused'}`);
+  return why.length ? `the upstream refused the push (${why.join('; ')})` : null;
+}
+
+/** The most of a push's answer kept to read its report-status (VM-1996): the report is small, progress may not be. */
+const ANSWER_CAPTURE_MAX = 4 << 20;
+
+/** Collects an answer's bytes up to {@link ANSWER_CAPTURE_MAX}; `answer` inflates a gzip one; null when over. */
+export function answerCapture(): { add: (chunk: Buffer) => void; answer: (encoding?: string) => Buffer | null } {
+  const parts: Buffer[] = [];
+  let size = 0;
+  return {
+    add: (chunk) => {
+      size += chunk.length;
+      if (size <= ANSWER_CAPTURE_MAX) parts.push(chunk);
+    },
+    answer: (encoding) => {
+      if (size > ANSWER_CAPTURE_MAX) return null;
+      const raw = Buffer.concat(parts);
+      try {
+        return encoding === 'gzip' ? gunzipSync(raw, { maxOutputLength: ANSWER_CAPTURE_MAX }) : raw;
+      } catch {
+        return null;
+      }
+    },
+  };
 }
