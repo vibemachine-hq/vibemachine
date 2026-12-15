@@ -404,8 +404,13 @@ export class Scheduler {
       // branch, which settles its merge task — another merge run would find nothing to do.
       // A test session waits too (VM-1141): started before the ended dev run's branch is in merge_to, it would check
       // out the old merge_to and reject the work it was meant to verify.
-      if ((mode === 'merge' || mode === 'test') && this.opts.merging?.(project.id)) {
-        starts = starts.filter((st) => st.body.mode === 'dev');
+      // Every merge/test start counts, also the "verify instead" fallback of a dev choice (VM-2038).
+      const mergeOrTest = (st: Candidate['starts'][number]) => {
+        const m = st.body.mode ?? mode;
+        return m === 'merge' || m === 'test';
+      };
+      if (starts.some(mergeOrTest) && this.opts.merging?.(project.id)) {
+        starts = starts.filter((st) => !mergeOrTest(st));
       }
       // A test session starting now may bring parallel ones (task VM-333) when enough review tasks wait for them.
       if (!concurrent && mode === 'test' && starts.length > 0) {
@@ -420,11 +425,13 @@ export class Scheduler {
         }
       }
       // Run profiles (VM-1912): a ready task whose profile no active dev run has gets a dev run of its own, within the
-      // project's dev runs — dev chosen (or workflow.mode parallel), never beside a merge/test phase in direct mode.
+      // project's dev runs — dev chosen (or workflow.mode parallel), never beside a merge/test phase in direct mode nor
+      // beside a planned test session outside parallel mode (VM-2038: the "verify instead" fallback runs alone).
       const profiles =
         !!this.opts.profileTask &&
         (mode === 'dev' || concurrent) &&
         !(choice.phase && running.some((r) => r.mode !== 'dev')) &&
+        !(!concurrent && starts.some(mergeOrTest)) &&
         !this.cycleGate(project);
       if (profiles) {
         if (!concurrent && !choice.phase && lanes.length === 0 && !auto && mode === 'dev') {
