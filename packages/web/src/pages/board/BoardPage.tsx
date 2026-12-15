@@ -1839,7 +1839,7 @@ export function TaskCard({
       data-live={live ? (live.down ? 'node-down' : '') : undefined}
       data-phone-card={phoneCard ? '' : undefined}
       // A run works on the task (VM-397): the accent border, as on the Lanes view.
-      className={`group relative cursor-pointer rounded-md border text-left select-none [-webkit-touch-callout:none] hover:border-tx3 focus-visible:border-ac focus-visible:outline-none ${
+      className={`group relative cursor-pointer rounded-md border text-start select-none [-webkit-touch-callout:none] hover:border-tx3 focus-visible:border-ac focus-visible:outline-none ${
         wait
           ? 'border-yellow/50 border-l-[3px] border-l-yellow bg-yellow/10'
           : live && !phoneCard
@@ -2041,7 +2041,7 @@ function OwnerWaitNote({ wait, compact = false }: { wait: OwnerWait; compact?: b
  * only) and Start run… / the run holding the task (task VM-499); keyboard and touch friendly.
  */
 const MENU_ITEM =
-  'flex h-8 w-full items-center gap-2 px-3 text-left text-[13px] hover:bg-s2 focus-visible:bg-s2 focus-visible:outline-none max-md:h-11';
+  'flex h-8 w-full items-center gap-2 px-3 text-start text-[13px] hover:bg-s2 focus-visible:bg-s2 focus-visible:outline-none max-md:h-11';
 
 function MoveMenu({
   task,
@@ -2340,7 +2340,7 @@ function TaskList({
                 <button
                   type="button"
                   onClick={() => onOpen(t)}
-                  className={`${grid} min-w-0 flex-1 py-2.5 pl-4 text-left text-[13px] max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-1`}
+                  className={`${grid} min-w-0 flex-1 py-2.5 pl-4 text-start text-[13px] max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-1`}
                 >
                   <span className="font-mono text-[12px] text-tx3 max-lg:order-1">{t.key}</span>
                   <span className="min-w-0 max-lg:order-3 max-lg:col-span-2">

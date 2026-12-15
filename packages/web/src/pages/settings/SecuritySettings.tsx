@@ -195,7 +195,7 @@ function Sessions() {
         </p>
       ) : (
         // A table with a header row on desktop (artboard Security, task 386); stacked rows on phones.
-        <table className="w-full text-left text-[13px]" aria-label="Sessions">
+        <table className="w-full text-start text-[13px]" aria-label="Sessions">
           <thead className="text-[12px] text-tx3 max-md:hidden">
             <tr className="border-b border-bd">
               <th className="px-4 py-2 font-normal">Device</th>

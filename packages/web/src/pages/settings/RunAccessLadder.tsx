@@ -124,7 +124,7 @@ export function RunAccessLadder({
               data-step={step}
               tabIndex={rovingTabIndex(RUN_ACCESS_STEPS, i, (x) => x === current)}
               onClick={() => choose(step)}
-              className={`flex w-full min-w-0 items-start gap-3 px-4 py-2.5 text-left max-md:py-3 ${on ? 'bg-s2' : 'hover:bg-s2'}`}
+              className={`flex w-full min-w-0 items-start gap-3 px-4 py-2.5 text-start max-md:py-3 ${on ? 'bg-s2' : 'hover:bg-s2'}`}
             >
               <span
                 aria-hidden="true"
@@ -163,7 +163,7 @@ export function RunAccessLadder({
           type="button"
           aria-expanded={showDetails}
           onClick={() => setOpen((o) => !o)}
-          className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-[12px] text-tx2 hover:bg-s2 max-md:py-3"
+          className="flex w-full items-center gap-2 px-4 py-2.5 text-start text-[12px] text-tx2 hover:bg-s2 max-md:py-3"
         >
           {showDetails ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
           Details: runtime per mode, container user, memory limit of run containers, host setup scripts

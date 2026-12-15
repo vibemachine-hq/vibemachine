@@ -375,7 +375,7 @@ function Versions({
                   type="button"
                   aria-current={on ? 'true' : undefined}
                   onClick={() => onSelect(String(h.version))}
-                  className={`flex w-full min-w-0 flex-col gap-0.5 rounded-md border px-2.5 py-2 text-left max-md:min-h-11 ${
+                  className={`flex w-full min-w-0 flex-col gap-0.5 rounded-md border px-2.5 py-2 text-start max-md:min-h-11 ${
                     on ? 'border-bd bg-s2' : 'border-transparent hover:bg-s2'
                   }`}
                 >

@@ -627,7 +627,7 @@ function ToolGroupRow({
         aria-controls={open ? panel : undefined}
         onClick={() => onToggleGroup(group.key, !open)}
         title={fullTime(group.at)}
-        className="flex min-h-9 w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 py-1.5 text-left hover:bg-s2 max-md:min-h-11"
+        className="flex min-h-9 w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 py-1.5 text-start hover:bg-s2 max-md:min-h-11"
       >
         <ChevronRight
           size={14}
@@ -1124,7 +1124,7 @@ function SupersededAnswer({
         type="button"
         aria-expanded={open}
         onClick={() => onToggle(block.key)}
-        className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-[12px] text-tx2 hover:bg-s2 max-md:min-h-11"
+        className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-start text-[12px] text-tx2 hover:bg-s2 max-md:min-h-11"
       >
         <ChevronRight
           size={13}
@@ -1388,7 +1388,7 @@ function ToolRow({
         aria-controls={open ? panel : undefined}
         onClick={() => onToggle(block.key)}
         title={fullTime(block.at)}
-        className="flex min-h-9 w-full min-w-0 items-center gap-2 px-2.5 py-1.5 text-left hover:bg-s3 max-md:min-h-11"
+        className="flex min-h-9 w-full min-w-0 items-center gap-2 px-2.5 py-1.5 text-start hover:bg-s3 max-md:min-h-11"
       >
         <span className="flex w-4 shrink-0 justify-center">{icon}</span>
         <span className="shrink-0 font-mono text-[12px] font-semibold">{block.label}</span>
@@ -1615,7 +1615,7 @@ function DiffFileView({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="flex min-h-8 w-full min-w-0 items-center gap-2 border-b border-bd px-2 py-1 text-left hover:bg-s2 max-md:min-h-10"
+        className="flex min-h-8 w-full min-w-0 items-center gap-2 border-b border-bd px-2 py-1 text-start hover:bg-s2 max-md:min-h-10"
       >
         <ChevronRight
           size={13}

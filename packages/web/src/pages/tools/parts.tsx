@@ -543,7 +543,7 @@ function AddMenu({
                 setOpen(false);
                 onAdd(t);
               }}
-              className="truncate px-3 py-2 text-left text-[12px] text-tx2 hover:bg-s2 hover:text-tx"
+              className="truncate px-3 py-2 text-start text-[12px] text-tx2 hover:bg-s2 hover:text-tx"
             >
               {t.project ? `${t.label}'s list` : `Add to ${t.label}`}
             </button>

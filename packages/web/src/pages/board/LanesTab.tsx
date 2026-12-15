@@ -161,7 +161,7 @@ export function ClosedLanes({ project }: { project: Project }) {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-[12px] text-tx2 hover:bg-s2 max-md:min-h-11"
+        className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-start text-[12px] text-tx2 hover:bg-s2 max-md:min-h-11"
       >
         {open ? (
           <ChevronDown size={14} className="shrink-0" aria-hidden="true" />

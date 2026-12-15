@@ -439,7 +439,7 @@ function TreeLevel({
             <button
               type="button"
               onClick={() => onToggle(e.path)}
-              className="flex h-7 w-full min-w-0 items-center gap-1.5 pr-3 text-left text-[13px] hover:bg-s2 max-md:h-10"
+              className="flex h-7 w-full min-w-0 items-center gap-1.5 pr-3 text-start text-[13px] hover:bg-s2 max-md:h-10"
               style={{ paddingLeft: 8 + depth * 14 }}
             >
               <ChevronRight
@@ -507,7 +507,7 @@ function FileRow({
       onClick={() => !deleted && onOpen(entry.path)}
       disabled={deleted || entry.type === 'submodule'}
       title={entry.path}
-      className={`flex h-7 w-full min-w-0 items-center gap-1.5 pr-3 text-left text-[13px] max-md:h-10 ${
+      className={`flex h-7 w-full min-w-0 items-center gap-1.5 pr-3 text-start text-[13px] max-md:h-10 ${
         selected ? 'bg-s3 font-semibold' : 'hover:bg-s2'
       } ${deleted ? 'text-tx3 line-through' : ''}`}
       style={{ paddingLeft: 8 + depth * 14 + 18 }}
@@ -563,7 +563,7 @@ function SearchResults({
               <button
                 type="button"
                 onClick={() => onOpen(p)}
-                className="flex w-full min-w-0 items-center gap-1.5 rounded px-2 py-1 text-left hover:bg-s2"
+                className="flex w-full min-w-0 items-center gap-1.5 rounded px-2 py-1 text-start hover:bg-s2"
               >
                 <File size={13} aria-hidden="true" className="shrink-0 text-tx3" />
                 <span className="min-w-0 truncate font-mono text-[12px]">{p}</span>
@@ -575,7 +575,7 @@ function SearchResults({
               <button
                 type="button"
                 onClick={() => onOpen(m.path, m.line)}
-                className="flex w-full min-w-0 flex-col rounded px-2 py-1 text-left hover:bg-s2"
+                className="flex w-full min-w-0 flex-col rounded px-2 py-1 text-start hover:bg-s2"
               >
                 <span className="truncate font-mono text-[11px] text-tx3">{`${m.path}:${m.line}`}</span>
                 <span className="truncate font-mono text-[12px]">{m.text.trim()}</span>

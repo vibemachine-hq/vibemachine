@@ -169,7 +169,7 @@ export function GlossaryTerm({ term, children }: { term: GlossaryKey; children?:
               onMouseLeave={leave}
               onClick={(event) => event.stopPropagation()}
               style={pos ? { top: pos.top, left: pos.left } : { top: 0, left: 0, visibility: 'hidden' }}
-              className="fixed z-50 block w-64 max-w-[min(18rem,80vw)] rounded-md border border-bd bg-s1 p-3 text-left text-xs leading-relaxed font-normal whitespace-normal text-tx shadow-xl"
+              className="fixed z-50 block w-64 max-w-[min(18rem,80vw)] rounded-md border border-bd bg-s1 p-3 text-start text-xs leading-relaxed font-normal whitespace-normal text-tx shadow-xl"
             >
               <span className="block">{entry.description}</span>
               <Link

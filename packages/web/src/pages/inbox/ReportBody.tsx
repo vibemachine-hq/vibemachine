@@ -64,7 +64,7 @@ export function ReportBody({ context }: { context: string }) {
                   type="button"
                   aria-label={`View ${s.name}`}
                   onClick={() => setViewing(i)}
-                  className="flex w-full min-w-0 flex-col gap-1 rounded-md border border-bd p-1.5 text-left hover:bg-s2"
+                  className="flex w-full min-w-0 flex-col gap-1 rounded-md border border-bd p-1.5 text-start hover:bg-s2"
                 >
                   <img
                     src={s.src}

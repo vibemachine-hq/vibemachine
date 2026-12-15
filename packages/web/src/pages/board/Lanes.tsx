@@ -518,7 +518,7 @@ function LaneItem({
         onClick={onSelect}
         aria-expanded={selected}
         aria-controls={selected ? `lane-details-${lane.key}` : undefined}
-        className="flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-s2 max-md:min-h-11"
+        className="flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-start hover:bg-s2 max-md:min-h-11"
       >
         <LaneBadge lane={lane} />
         <b className="max-w-[220px] min-w-0 truncate font-semibold max-md:max-w-[160px]" title={lane.name}>
@@ -1216,7 +1216,7 @@ function LaneMenu({
       document.removeEventListener('keydown', esc);
     };
   }, [open]);
-  const item = 'flex min-h-9 w-full items-center px-3 text-left text-[13px] hover:bg-s2 max-md:min-h-11';
+  const item = 'flex min-h-9 w-full items-center px-3 text-start text-[13px] hover:bg-s2 max-md:min-h-11';
   return (
     <div ref={box} className="relative shrink-0">
       <button
@@ -1358,7 +1358,7 @@ function SwimColumns({
                 key={t.id}
                 type="button"
                 onClick={() => onOpen(t)}
-                className={`flex min-w-0 flex-col items-start gap-0.5 rounded-md border bg-s1 px-2 py-1.5 text-left hover:border-tx3 ${phoneFolded ? 'max-md:hidden' : ''}`}
+                className={`flex min-w-0 flex-col items-start gap-0.5 rounded-md border bg-s1 px-2 py-1.5 text-start hover:border-tx3 ${phoneFolded ? 'max-md:hidden' : ''}`}
                 style={{ borderColor: live.has(t.id) ? 'var(--ac)' : 'var(--bd)' }}
               >
                 {/* The key never breaks; a title of one long word wraps anywhere after it (VM-2066). */}

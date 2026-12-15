@@ -1061,7 +1061,7 @@ function TaskLink({ t, onOpen }: { t: Pick<Task, 'key' | 'title' | 'status'>; on
     <button
       type="button"
       onClick={() => onOpen(t.key)}
-      className="flex w-full min-w-0 items-center gap-2 rounded px-1 py-1 text-left text-[13px] hover:bg-s2"
+      className="flex w-full min-w-0 items-center gap-2 rounded px-1 py-1 text-start text-[13px] hover:bg-s2"
     >
       <span className="shrink-0 font-mono text-[12px] text-tx3">{t.key}</span>
       <span className="min-w-0 flex-1 truncate">{t.title}</span>

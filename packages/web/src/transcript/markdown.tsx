@@ -393,7 +393,7 @@ function Block({ block, breaks }: { block: MdBlock; breaks: boolean }) {
             <thead>
               <tr>
                 {block.head.map((c, k) => (
-                  <th key={k} className="border border-bd bg-s2 px-2 py-1 text-left font-semibold">
+                  <th key={k} className="border border-bd bg-s2 px-2 py-1 text-start font-semibold">
                     <Inline text={c} />
                   </th>
                 ))}

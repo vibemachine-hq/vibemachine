@@ -1159,7 +1159,7 @@ function PauseButton({
         setOpen(false);
         act();
       }}
-      className="flex w-full flex-col px-3 py-2 text-left hover:bg-s2 disabled:opacity-50 disabled:hover:bg-transparent"
+      className="flex w-full flex-col px-3 py-2 text-start hover:bg-s2 disabled:opacity-50 disabled:hover:bg-transparent"
     >
       <span className="text-[13px] font-semibold">{label}</span>
       <span className="text-[12px] text-tx3">{hint}</span>
@@ -1272,7 +1272,7 @@ function RunNowButton({
                 setOpen(false);
                 onRun(m.mode);
               }}
-              className="flex w-full flex-col px-3 py-2 text-left hover:bg-s2"
+              className="flex w-full flex-col px-3 py-2 text-start hover:bg-s2"
             >
               <span className="text-[13px] font-semibold">{m.label}</span>
               <span className="text-[12px] text-tx3">{m.hint}</span>
@@ -1286,7 +1286,7 @@ function RunNowButton({
               setOpen(false);
               onChoose();
             }}
-            className="flex w-full flex-col px-3 py-2 text-left hover:bg-s2"
+            className="flex w-full flex-col px-3 py-2 text-start hover:bg-s2"
           >
             <span className="text-[13px] font-semibold">Choose task, node…</span>
             <span className="text-[12px] text-tx3">mode, task, node, overcommit</span>

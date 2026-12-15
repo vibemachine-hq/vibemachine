@@ -112,6 +112,17 @@ body {
 }
 
 /*
+ * User text gets its own direction (VM-2064): every element's text takes its base direction from its first strong
+ * character (unicode-bidi: plaintext, like dir="auto" but without flipping `direction`, so flex rows, padding and the
+ * page layout stay left-to-right). An Arabic or Hebrew title starts at the right, wrapped lines align right
+ * (text-align: start follows the paragraph) and a cut one keeps its first words with the ellipsis at its end. The UI
+ * itself is English, so only user text changes. Code stays left-to-right. Zero specificity: utilities still win.
+ */
+:where(body *:not(pre, pre *, code, kbd, samp, svg, svg *)) {
+  unicode-bidi: plaintext;
+}
+
+/*
  * Touch targets on phones (VM-367, DESIGN §6 "≥ 44 px"): links, buttons and switches in the page content get an
  * invisible ::after that grows their hit area to at least 44 × 44 px around the visible control, so dense rows keep
  * their look. Positioned controls (absolute/fixed/sticky) already contain their ::after; `vm-no-hit` opts out.

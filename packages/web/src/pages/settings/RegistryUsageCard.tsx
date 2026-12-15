@@ -247,7 +247,7 @@ export function RegistryUsageCard() {
                   <col className="w-[150px]" />
                 </colgroup>
                 <thead>
-                  <tr className="border-b border-bd text-left text-[12px] text-tx3">
+                  <tr className="border-b border-bd text-start text-[12px] text-tx3">
                     <th className="px-4 py-2 font-[550]">Project</th>
                     <th className="px-2 py-2 font-[550]" />
                     <th className="px-2 py-2 text-right font-[550]">Images</th>
@@ -291,7 +291,7 @@ export function RegistryUsageCard() {
               {u.projects.length > USAGE_ROWS ? (
                 <button
                   type="button"
-                  className="w-full border-t border-bd px-4 py-2 text-left text-[12px] text-blue hover:underline max-md:min-h-11"
+                  className="w-full border-t border-bd px-4 py-2 text-start text-[12px] text-blue hover:underline max-md:min-h-11"
                   onClick={() => setAll(!all)}
                 >
                   {all ? 'Show fewer' : `Show all ${u.projects.length}`}

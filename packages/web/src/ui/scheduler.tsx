@@ -171,7 +171,7 @@ function DetailLine({
         title={`${head} ${reason}`}
         aria-expanded={wrapped}
         onClick={() => setWrapped((w) => !w)}
-        className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+        className="flex min-w-0 flex-1 items-center gap-1.5 text-start"
       >
         {icon}
         <span className={`min-w-0 ${wrapped ? 'break-words' : 'truncate'}`}>
@@ -246,7 +246,7 @@ export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
         setOpen(!open);
         writeLinesOpen(!open);
       }}
-      className={`inline-flex max-w-full min-w-0 items-center gap-0.5 rounded text-left text-[12px] hover:text-tx max-md:min-h-8 ${
+      className={`inline-flex max-w-full min-w-0 items-center gap-0.5 rounded text-start text-[12px] hover:text-tx max-md:min-h-8 ${
         attention ? 'font-semibold text-tx2' : 'text-tx3'
       }`}
     >

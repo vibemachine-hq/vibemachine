@@ -499,7 +499,7 @@ export function InstallButton({ rail = false, row = false }: { rail?: boolean; r
 }
 
 /** Row look of the phone More page (task 392): same height, padding, icon size and colour as its links. */
-export const MORE_ROW = 'flex h-12 w-full items-center gap-3 px-4 text-left text-tx';
+export const MORE_ROW = 'flex h-12 w-full items-center gap-3 px-4 text-start text-tx';
 
 export function ThemeButton({ rail = false, row = false }: { rail?: boolean; row?: boolean }) {
   const [theme, setTheme] = useState<'dark' | 'light'>(() =>

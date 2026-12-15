@@ -295,7 +295,7 @@ function Group({
     </>
   );
   const cls =
-    'flex w-full min-w-0 items-center gap-2 border-b border-bd bg-s2 px-3 py-[7px] text-left text-[12px] font-semibold text-tx2';
+    'flex w-full min-w-0 items-center gap-2 border-b border-bd bg-s2 px-3 py-[7px] text-start text-[12px] font-semibold text-tx2';
   return (
     <div role="group" aria-labelledby={id} data-group={title}>
       {onToggle ? (
