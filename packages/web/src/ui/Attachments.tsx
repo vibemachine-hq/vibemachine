@@ -14,8 +14,10 @@ import {
   formatSize,
   prepareFile,
   toPayload,
+  xhrUpload,
   type AttachmentDraft,
   type AttachmentLimits,
+  type Uploader,
 } from './attachments.js';
 import { AnnotateDialog } from './AnnotateDialog.js';
 import { idbStore, type DraftAttachmentStore } from './drafts.js';
@@ -24,7 +26,7 @@ import { useGlobalEffectiveConfig } from './slots.js';
 export interface ComposerAttachments {
   drafts: AttachmentDraft[];
   limits: AttachmentLimits;
-  /** Files are being read/downscaled. */
+  /** Files are being read/downscaled or uploaded (sending waits for them). */
   busy: boolean;
   /** The last problem (a file too large, unreadable, too many). */
   error: string | null;
@@ -66,6 +68,8 @@ const hasFiles = (e: DragEvent) => [...(e.dataTransfer?.types ?? [])].includes('
 export function useComposerAttachments(
   draftKey: string | null = null,
   store: DraftAttachmentStore | null = idbStore(),
+  /** Large files go up with progress before the message is sent (task VM-2106). */
+  upload: Uploader = xhrUpload,
 ): ComposerAttachments {
   const effective = useGlobalEffectiveConfig().data as { attachments?: Partial<AttachmentLimits> } | undefined;
   const limits = useMemo(() => ({ ...DEFAULT_ATTACHMENT_LIMITS, ...effective?.attachments }), [effective]);
@@ -80,7 +84,8 @@ export function useComposerAttachments(
     store.get(draftKey).then(
       (saved) => {
         if (!live) return;
-        setDrafts(saved ?? []);
+        // An upload cut off by the reload left no file on the master: only finished drafts come back.
+        setDrafts((saved ?? []).filter((d) => d.data !== undefined || d.upload_id !== undefined));
         setLoadedKey(draftKey);
       },
       () => live && setLoadedKey(draftKey),
@@ -112,10 +117,36 @@ export function useComposerAttachments(
       setError(null);
       setPending((n) => n + files.length);
       const problems: string[] = [];
+      const uploads: Promise<void>[] = [];
       for (const file of files) {
         try {
           const draft = await prepareFile(file, limits, pasted);
           setDrafts((prev) => [...prev, draft]);
+          if (draft.progress !== undefined && draft.upload_id === undefined) {
+            // Uploaded at once with progress (task VM-2106); a failure removes the chip and says why.
+            setPending((n) => n + 1);
+            uploads.push(
+              upload(file, draft.name, (fraction) =>
+                setDrafts((prev) => prev.map((d) => (d.id === draft.id ? { ...d, progress: fraction } : d))),
+              )
+                .then(
+                  (res) => {
+                    setDrafts((prev) =>
+                      prev.map((d) =>
+                        d.id === draft.id ? { ...d, upload_id: res.id, size: res.size, progress: undefined } : d,
+                      ),
+                    );
+                  },
+                  (err: unknown) => {
+                    setDrafts((prev) => prev.filter((d) => d.id !== draft.id));
+                    setError((prev) =>
+                      [prev, err instanceof Error ? err.message : String(err)].filter(Boolean).join(' '),
+                    );
+                  },
+                )
+                .finally(() => setPending((n) => n - 1)),
+            );
+          }
         } catch (err) {
           problems.push(err instanceof Error ? err.message : String(err));
         } finally {
@@ -123,8 +154,9 @@ export function useComposerAttachments(
         }
       }
       if (problems.length) setError(problems.join(' '));
+      await Promise.all(uploads);
     },
-    [limits],
+    [limits, upload],
   );
 
   return {
@@ -136,6 +168,7 @@ export function useComposerAttachments(
     add,
     remove: (id) => setDrafts((prev) => prev.filter((d) => d.id !== id)),
     replace: async (id, file) => {
+      // Annotation is for images, which always travel inline.
       const next = await prepareFile(file, limits);
       const annotated = { ...next, note: next.note ? `annotated · ${next.note}` : 'annotated' };
       setDrafts((prev) => prev.map((d) => (d.id === id ? annotated : d)));
@@ -288,7 +321,24 @@ export function AttachmentTray({ att }: { att: ComposerAttachments }) {
                 <span className="truncate text-[11px] text-tx3">
                   {formatSize(d.size)}
                   {d.note ? ` · ${d.note}` : ''}
+                  {uploading(d) ? ` · uploading ${Math.floor((d.progress ?? 0) * 100)} %` : ''}
                 </span>
+                {uploading(d) ? (
+                  <span
+                    role="progressbar"
+                    aria-label={`Uploading ${d.name}`}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Math.floor((d.progress ?? 0) * 100)}
+                    data-testid="attachment-progress"
+                    className="mt-1 block h-1 w-full overflow-hidden rounded bg-s3"
+                  >
+                    <span
+                      className="block h-full bg-ac transition-[width]"
+                      style={{ width: `${Math.floor((d.progress ?? 0) * 100)}%` }}
+                    />
+                  </span>
+                ) : null}
               </span>
               {d.kind === 'image' && d.preview ? (
                 <button
@@ -312,13 +362,22 @@ export function AttachmentTray({ att }: { att: ComposerAttachments }) {
               </button>
             </li>
           ))}
-          {att.busy ? <li className="px-1 py-2 text-[12px] text-tx3">Preparing…</li> : null}
+          {att.busy && !att.drafts.some(uploading) ? (
+            <li className="px-1 py-2 text-[12px] text-tx3">Preparing…</li>
+          ) : null}
         </ul>
       ) : null}
-      {note ? <p className="text-[12px] text-red">{note}</p> : null}
+      {note ? (
+        <p role="alert" className="text-[12px] text-red">
+          {note}
+        </p>
+      ) : null}
     </div>
   );
 }
+
+/** A large file still on its way to the master (task VM-2106). */
+const uploading = (d: AttachmentDraft) => d.progress !== undefined && d.upload_id === undefined;
 
 /** Drop hint over a composer while a file is dragged onto it. */
 export function DropOverlay({ att }: { att: ComposerAttachments }) {

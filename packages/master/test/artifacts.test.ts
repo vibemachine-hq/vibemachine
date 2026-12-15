@@ -387,7 +387,17 @@ describe('task attachments (task VM-147)', () => {
     const svc = new ArtifactService({ repos: db.repos, store, now: () => now });
     const [a] = await svc.attachToTask({
       task: t.task,
-      files: [{ name: 'x.txt', mime: 'text/plain', kind: 'file', bytes: Buffer.from('x') }],
+      files: [
+        {
+          name: 'x.txt',
+          mime: 'text/plain',
+          kind: 'file',
+          size: 1,
+          data: async function* () {
+            yield Buffer.from('x');
+          },
+        },
+      ],
       actor: 'owner',
     });
     expect(a!.run_id).toBeNull();

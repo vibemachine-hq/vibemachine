@@ -505,3 +505,18 @@ describe('git.identity (VM-1337)', () => {
       expect(ok({ name }), JSON.stringify(name)).toBe(false);
   });
 });
+
+describe('attachment limits (task VM-2106)', () => {
+  it('accepts 100 MB per file and 200 MB per message (up to 100 and 1024); images stay within 24 MB', () => {
+    const at = (attachments: object) =>
+      resolveConfig({ global: { attachments } as ConfigOverrides }).config.attachments;
+    expect(at({ file_max_mb: 100, total_max_mb: 200 })).toMatchObject({ file_max_mb: 100, total_max_mb: 200 });
+    expect(at({ total_max_mb: 1024 }).total_max_mb).toBe(1024);
+    // What `vibem config set attachments.file_max_mb 100 --global` validates (it was refused at 24 before).
+    expect(validateConfigOverrides({ attachments: { file_max_mb: 100, total_max_mb: 200 } }).ok).toBe(true);
+    const refused = (attachments: object) => JSON.stringify(validateConfigOverrides({ attachments }));
+    expect(refused({ file_max_mb: 101 })).toMatch(/"ok":false.*file_max_mb/);
+    expect(refused({ total_max_mb: 1025 })).toMatch(/"ok":false.*total_max_mb/);
+    expect(refused({ image_max_mb: 25 })).toMatch(/"ok":false.*image_max_mb/);
+  });
+});
