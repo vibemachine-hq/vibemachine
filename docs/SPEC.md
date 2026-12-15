@@ -788,7 +788,9 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   target (timestamps, `waiting_on`, `blocked`/`approval` inbox items, request waiters, parent settling); the change is
   recorded in the task history and Activity as "controller set status X → Y: <reason>". A run holding the task is
   never orphaned: a running one is steered off it (or told to check it, when set to `in_progress`), one that has not
-  started yet loses it from its `task_ids`. Runs keep the action rules above. Deleting a task stays unconfirmed
+  started yet loses it from its `task_ids`. Their actions that move a task off `in_progress` or `ready` (cancel, block,
+  reopen, unready, release) steer its holders the same way (VM-2023); moves off `review` do not (its listers may be
+  stale). Runs keep the action rules above. Deleting a task stays unconfirmed
   (decision 2026-11-27); cancelling needs no approval.
 - Links: task ↔ runs, task ↔ commits (per repo), task ↔ inbox items, task ↔ memory entries.
 - **Run edits are scoped** (task VM-886, §12.1): a run changes title, description, acceptance, type, labels and
@@ -830,7 +832,10 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   5 minutes (a master restart with a new build) — the row is `fired`, event `followup.fired`, and a `dev` follow-up
   goes `backlog` → `ready` (note "Follow-up fired: …"), while a `controller` one stays in the backlog with that note
   and the project controller gets a message (held for its usage limit like any) to do it and close the task (only
-  while the task is still in the backlog). A follow-up that can no longer be acted on is `cancelled` (VM-1792/1793,
+  while the task is still in the backlog). Nobody sends that message again, so when the controller cannot take it
+  now — its session is queued or starting, or a fresh one is refused (no node) — it is held the same way and goes in
+  once a controller session runs (`run.started`) or at the queue's next retry (VM-2018; also a chat follow-up's
+  instruction, VM-1002). A follow-up that can no longer be acted on is `cancelled` (VM-1792/1793,
   event `followup.cancelled {followup, task, note}`): its own task was cancelled, done or deleted, or its trigger can
   never hold — the trigger task was cancelled or deleted, the inbox item is gone or closed without an answer (then its
   task stays in the backlog with a note "Follow-up cancelled: …"). Unknown

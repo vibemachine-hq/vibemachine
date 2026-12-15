@@ -5822,3 +5822,14 @@ and the settings archive kept the preset's keys, so its config import failed. On
 (`auth/presets.ts`), now drops the markers, the old switches with their `_until`, danger mode and the keys whose
 expiry is one of those times; project export and import, template save and apply and the settings archive use it.
 The owner's own permission keys stay. Imports and template applies note the switches that were on.
+
+### 2026-12-15 — Master messages the controller cannot take now are held, not lost (VM-2018)
+
+A fired controller follow-up and a chat follow-up's instruction are sent once: the follow-up is `fired` / the chat
+request `answered` before delivery, so a failed delivery was only logged. Such messages now use the controller queue
+of VM-645 (`controller_pending`) when the controller cannot take them now: its session is queued or starting (409
+`controller_starting`) or a fresh session is refused (a 409/503 such as no node). The row's `reason` says why and
+`limited_until` is null. A controller `run.started` delivers them at once, otherwise the queue's 15-minute retry
+does. The owner's own messages keep the 409, because API.md tells clients to send again. Holding instead of keeping
+the follow-up waiting keeps delivery at most once, without a second delivered mark. The held-messages header now
+reads "at your usage limit or not running yet".

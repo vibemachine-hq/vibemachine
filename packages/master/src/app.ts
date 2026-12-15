@@ -4640,7 +4640,9 @@ export async function buildApp({
             : {}),
           ...(runService
             ? {
-                sendController: (project: Project, text: string) => runService.controllerSend(project, text, 'system'),
+                // VM-2018: nobody sends it again, so a controller that cannot take it now gets it once a session runs.
+                sendController: (project: Project, text: string) =>
+                  runService.controllerSend(project, text, 'system', [], { hold_if_unavailable: true }),
               }
             : {}),
           onError: (err) => app.log.warn({ err }, 'follow-up check failed'),
@@ -5983,10 +5985,13 @@ export async function buildApp({
             // The request the message answers rides on its `run.input` event (VM-1150).
             const opts = link ? { meta: { ...link } } : {};
             if (sessionOpen(run)) return runs.controllerInput(run, text, actor, attachments, opts);
+            // The master's own deliveries (a fired follow-up, VM-2018) are sent once: a controller that cannot take
+            // them now (starting, no node) gets them once a session runs; the owner's get the 409 and send again.
+            const held = actor === 'system' ? { ...opts, hold_if_unavailable: true } : opts;
             if (run.mode === 'controller') {
               return project.internal && global
-                ? global.say(text, actor, attachments, opts)
-                : runs.controllerSay(project, text, actor, attachments, opts);
+                ? global.say(text, actor, attachments, held)
+                : runs.controllerSay(project, text, actor, attachments, held);
             }
             throw HttpError.conflict(`the chat ${run.id} ended; its requests can no longer be answered`, {
               reason: 'session_ended',

@@ -265,7 +265,7 @@ export class GlobalController {
     text: string,
     actor: string,
     attachments: MessageAttachment[] = [],
-    opts: { meta?: JsonObject } = {},
+    opts: { meta?: JsonObject; hold_if_unavailable?: boolean } = {},
   ): Promise<Run> {
     return this.opts.runs.controllerSay(await this.ensure(), text, actor, attachments, opts);
   }
