@@ -3,7 +3,13 @@ import { SESSION_MODES, WORK_MODES } from '../schemas/common.js';
 import { GIT_IDENTITY_EMAIL, GIT_IDENTITY_NAME, PROVIDERS, type Provider } from '../schemas/common.js';
 import { GPU_VENDORS } from '../schemas/device.js';
 import { SKILL_NAME } from '../schemas/skill.js';
-import { ATTACHMENT_IMAGE_TYPES, ATTACHMENT_MAX_FILES, ATTACHMENT_TOTAL_MAX_MB } from '../schemas/attachment.js';
+import {
+  ATTACHMENT_FILE_MAX_MB,
+  ATTACHMENT_IMAGE_TYPES,
+  ATTACHMENT_INLINE_MAX_MB,
+  ATTACHMENT_MAX_FILES,
+  ATTACHMENT_TOTAL_MAX_MB,
+} from '../schemas/attachment.js';
 import { isValidTimeZone } from './schedule.js';
 import { BACKUP_PARTS, EFFORTS } from './enums.js';
 import { PermissionRoleDoc, PermissionUntilDoc } from '../permissions.js';
@@ -866,8 +872,10 @@ function build() {
       /** Image types sent to the provider as image input; other images count as files. */
       image_types: z.array(z.enum(ATTACHMENT_IMAGE_TYPES)),
       image_max_px: z.number().int().min(256).max(8000),
-      image_max_mb: z.number().positive().max(ATTACHMENT_TOTAL_MAX_MB),
-      file_max_mb: z.number().positive().max(ATTACHMENT_TOTAL_MAX_MB),
+      /** Images travel inline (base64) to the provider: at most the inline ceiling. */
+      image_max_mb: z.number().positive().max(ATTACHMENT_INLINE_MAX_MB),
+      /** Files above the inline ceiling are uploaded first (task VM-2106). */
+      file_max_mb: z.number().positive().max(ATTACHMENT_FILE_MAX_MB),
       total_max_mb: z.number().positive().max(ATTACHMENT_TOTAL_MAX_MB),
       /** Mime patterns of accepted files (`text/*`, `application/pdf`; `*\/*` = any). */
       file_types: z.array(z.string().min(1).max(200)),

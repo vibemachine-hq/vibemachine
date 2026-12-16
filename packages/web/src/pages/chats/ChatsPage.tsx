@@ -15,7 +15,7 @@ import { useEventListener } from '../../lib/events.js';
 import { DRAFT_DOT_CLASS, useHasDraft } from '../../ui/drafts.js';
 import { usePhoneFrame } from '../../ui/media.js';
 import { ago } from '../../ui/format.js';
-import { Card, EmptyState, Note, RunStatusPill } from '../../ui/kit.js';
+import { Card, EmptyState, ErrorLine, Note, RunStatusPill } from '../../ui/kit.js';
 import { ModelPicker } from '../../ui/ModelPicker.js';
 import { ControllerChat } from '../controller/ControllerChat.js';
 import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
@@ -407,7 +407,7 @@ function WorkshopStart({
             Send
           </Button>
         </div>
-        {start.error ? <p className="text-[12px] text-red">{errorMessage(start.error)}</p> : null}
+        {start.error ? <ErrorLine className="text-[12px]">{errorMessage(start.error)}</ErrorLine> : null}
         {forceableOf(start.error) ? (
           <StartAnyway
             forceable={forceableOf(start.error)!}
@@ -640,7 +640,7 @@ function NewChatDialog({
         </p>
         {/* Which rights the chat has (VM-893). */}
         <p className="text-tx3">{chatRightsNote(project.internal === true)}</p>
-        {start.error ? <p className="text-red">{errorMessage(start.error)}</p> : null}
+        {start.error ? <ErrorLine>{errorMessage(start.error)}</ErrorLine> : null}
         {forceableOf(start.error) ? (
           <StartAnyway
             forceable={forceableOf(start.error)!}

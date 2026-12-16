@@ -18,7 +18,7 @@ import { rowsOf, type ConfigRow } from '../../ui/config.js';
 import { ProvenanceBadge } from '../../ui/ConfigEditor.js';
 import { LAYER_TONE } from '../../ui/SettingField.js';
 import { ago } from '../../ui/format.js';
-import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog, Segmented, Toggle } from '../controls.js';
 import {
   BUILDER_LABELS,
@@ -221,7 +221,7 @@ export function PromptBuilder({
               }
             />
             {preview.error ? (
-              <p className="px-4 py-3 text-[13px] text-red">{errorMessage(preview.error)}</p>
+              <ErrorLine className="px-4 py-3 text-[13px]">{errorMessage(preview.error)}</ErrorLine>
             ) : !preview.data ? (
               <Note>Loading…</Note>
             ) : (
@@ -241,7 +241,7 @@ export function PromptBuilder({
                     ) : null}
                   </div>
                 ) : null}
-                {reset.error ? <p className="text-[12px] text-red">{errorMessage(reset.error)}</p> : null}
+                {reset.error ? <ErrorLine className="text-[12px]">{errorMessage(reset.error)}</ErrorLine> : null}
                 {preview.data.blocks.map((b) => {
                   const changed = savedBlocks.size > 0 && savedBlocks.get(b.id) !== b.text;
                   const src = [...new Set(b.sources.map((s) => s.source))].filter((s) => s !== 'default');
@@ -344,7 +344,9 @@ export function PromptBuilder({
         >
           <span className="min-w-0 flex-1 text-[13px]">
             {save.error ? (
-              <span className="text-red">{errorMessage(save.error)}</span>
+              <span role="alert" className="text-red">
+                {errorMessage(save.error)}
+              </span>
             ) : dirty ? (
               <strong className="font-semibold">{`${changeCount(diffBuilder(saved, draft).length)} unsaved`}</strong>
             ) : (
@@ -378,7 +380,7 @@ export function PromptBuilder({
           }
         >
           {`The project's own ${mode} prompt (v${ownPrompt.version}) is deleted and its runs use the global ${mode} prompt again. Its versions stay in the activity log. The builder options are not changed.`}
-          {reset.error ? <p className="mt-2 text-red">{errorMessage(reset.error)}</p> : null}
+          {reset.error ? <ErrorLine className="mt-2">{errorMessage(reset.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </div>
@@ -551,7 +553,7 @@ function Versions({
         </p>
       ) : null}
       {error ? (
-        <p className="px-4 py-3 text-[13px] text-red">{error}</p>
+        <ErrorLine className="px-4 py-3 text-[13px]">{error}</ErrorLine>
       ) : loading ? (
         <Note>Loading…</Note>
       ) : versions.length === 0 ? (

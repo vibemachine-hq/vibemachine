@@ -9,7 +9,7 @@ import { ruleModeOf, type Project, type Prompt } from '@vibem/shared';
 import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
-import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { BUILDER_MODES } from './model.js';
 
@@ -74,7 +74,7 @@ export function PromptOverrides({ project }: { project: Project }) {
     <Card>
       <CardHeader title="Prompt overrides" right={<span className="font-mono">{rows.length || ''}</span>} />
       {own.error ? (
-        <p className="px-4 py-3 text-[13px] text-red">{errorMessage(own.error)}</p>
+        <ErrorLine className="px-4 py-3 text-[13px]">{errorMessage(own.error)}</ErrorLine>
       ) : !own.data ? (
         <Note>Loading…</Note>
       ) : rows.length === 0 ? (
@@ -106,7 +106,7 @@ export function PromptOverrides({ project }: { project: Project }) {
         </ul>
       )}
       {global.error ? (
-        <p className="px-4 pb-3 text-[12px] text-red">{`Global prompts: ${errorMessage(global.error)}`}</p>
+        <ErrorLine className="px-4 pb-3 text-[12px]">{`Global prompts: ${errorMessage(global.error)}`}</ErrorLine>
       ) : null}
       {confirm ? (
         <Dialog
@@ -132,7 +132,7 @@ export function PromptOverrides({ project }: { project: Project }) {
           {confirm.hasGlobal
             ? `The project's own ${confirm.name} prompt (v${confirm.version}) is deleted and the project uses the global ${confirm.name} prompt again. Its versions stay in the activity log.`
             : `The project's ${confirm.name} prompt (v${confirm.version}) is deleted. There is no global prompt of that name, so nothing replaces it. Its versions stay in the activity log.`}
-          {remove.error ? <p className="mt-2 text-red">{errorMessage(remove.error)}</p> : null}
+          {remove.error ? <ErrorLine className="mt-2">{errorMessage(remove.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </Card>

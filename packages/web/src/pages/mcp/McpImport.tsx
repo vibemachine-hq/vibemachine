@@ -8,7 +8,7 @@ import type { McpImportResult } from '@vibem/shared';
 import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { plural } from '../../ui/format.js';
-import { Card, CardHeader, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, Pill } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
 import { Button } from '../controls.js';
 import { MCP_KEY } from './model.js';
@@ -107,7 +107,7 @@ export function McpImport({ onClose }: { onClose: () => void }) {
             {r?.secrets.length ? 'Move secrets & import' : 'Import'}
           </Button>
         </div>
-        {run.error ? <p className="text-[13px] text-red">{errorMessage(run.error)}</p> : null}
+        {run.error ? <ErrorLine className="text-[13px]">{errorMessage(run.error)}</ErrorLine> : null}
         {r ? (
           <div className="flex flex-col gap-2 text-[13px]" aria-label="Import preview">
             {!r.dry_run ? (

@@ -190,7 +190,7 @@ export function DataTable({
                     key={c.key}
                     scope="col"
                     aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
-                    className={`px-0 py-0 font-medium whitespace-nowrap text-tx3 ${numeric(c) ? 'text-right' : 'text-left'}`}
+                    className={`px-0 py-0 font-medium whitespace-nowrap text-tx3 ${numeric(c) ? 'text-right' : 'text-start'}`}
                   >
                     <button
                       type="button"

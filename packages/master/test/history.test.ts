@@ -133,6 +133,19 @@ describe('undo by actor and time range', () => {
     expect((await history(mine.key))[0]).toMatchObject({ version: 4, actor: 'owner' });
   });
 
+  // VM-2074: every plan item names what it changes, also milestones and tasks deleted since.
+  it('labels plan items by key and title, also deleted ones', async () => {
+    const since = '2000-01-01T00:00:00.000Z'; // the app's clock is fake: everything the owner did in this test
+    const m = (await call<{ id: string; key: string }>('POST', '/projects/sync-music/milestones', { title: 'Hunt v2' }))
+      .body;
+    const gone = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'temp task' })).body;
+    expect((await call('DELETE', `/tasks/${gone.key}`)).status).toBeLessThan(300);
+    const preview = await call<HistoryUndoResult>('POST', '/history/undo', { actor: 'owner', since });
+    const plan = Object.fromEntries(preview.body.items.map((i) => [i.entity_id, i]));
+    expect(plan[m.id]).toMatchObject({ entity: 'milestone', action: 'delete', label: `${m.key} · Hunt v2` });
+    expect(plan[gone.id]).toMatchObject({ action: 'skip', reason: 'deleted', label: `${gone.key} · temp task` });
+  });
+
   it('undo needs the owner or a global controller', async () => {
     const r = await call('POST', '/history/undo', { actor: 'owner', since: '2026-01-01T00:00:00.000Z' }, ctl);
     expect(r.status).toBe(403);

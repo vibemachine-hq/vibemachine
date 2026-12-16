@@ -5,17 +5,18 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ControllerPendingList, Project, Repo, Run } from '@vibem/shared';
+import { TEXT_LIMITS } from '@vibem/shared';
 import { ArrowUpRight, ChevronDown, Pause, Pencil, Pin, Play } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router';
-import { ApiError, api, errorMessage } from '../lib/api.js';
+import { api, errorMessage, isNotFound } from '../lib/api.js';
 import { DRAFT_DOT_CLASS, useHasDraft } from '../ui/drafts.js';
-import { EmptyState, FullAccessPill, Note, Pill, SCROLL_FADE, StatusPill } from '../ui/kit.js';
+import { EmptyState, ErrorLine, FullAccessPill, Note, Pill, SCROLL_FADE, StatusPill } from '../ui/kit.js';
 import { useActiveInView } from '../ui/scroll.js';
 import { indicatorBox, resetMainScroll, slideIndicator, useSwitchFade, type IndicatorBox } from '../ui/motion.js';
 import { PHONE_QUERY, useMediaQuery, usePhoneFrame } from '../ui/media.js';
 import { Sheet, SHEET_ROW, SHEET_ROW_ON } from '../ui/Sheet.js';
-import { PROJECTS_KEY, projectKey, projectRefQuery, useProjectByRef } from '../ui/projects.js';
+import { PROJECTS_KEY, projectKey, projectRefQuery, reactivateLabel, useProjectByRef } from '../ui/projects.js';
 import { recordRecentProject, usePins } from '../ui/pins.js';
 import { useDocumentTitle } from '../shell/Shell.js';
 import {
@@ -29,6 +30,7 @@ import {
 import { TaskPage } from './board/TaskPage.js';
 import { MilestonesPage } from './milestones/MilestonesPage.js';
 import { RunPage } from './runs/RunPage.js';
+import { shortRun } from './runs/model.js';
 import { ChatsPage, ControllerChats } from './chats/ChatsPage.js';
 import { MemoryPage } from './memory/MemoryPage.js';
 import { reposKey } from './repos/ReposPage.js';
@@ -56,6 +58,7 @@ import { DrainingLine, PendingPausePoints, useDraining, usePauseAfterCycle } fro
 import { forceableOf, StartAnyway } from '../ui/StartAnyway.js';
 import { START_MODES, StartRunDialog, type StartMode } from './board/StartRun.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
+import { rovingTabIndex } from '../ui/ariaKeys.js';
 
 /** Tabs in DESIGN order; `task` = the backlog task that builds the screen. */
 export const PROJECT_TABS = [
@@ -227,16 +230,25 @@ export function ProjectPage() {
   const tab = current.tab;
   const runId = tab.path === 'runs' || tab.path === 'chats' ? rest.split('/')[1] : undefined;
   const taskRef = taskPageRef(rest);
-  useDocumentTitle(q.data ? `${q.data.name} · ${taskRef ?? current.label}` : null);
+  // A run page names its run (VM-2056), as a task page names its task.
+  const runRef = tab.path === 'runs' && runId ? shortRun(runId) : null;
+  useDocumentTitle(q.data ? `${q.data.name} · ${taskRef ?? runRef ?? current.label}` : null);
   // The tab row scrolls sideways when it does not fit; keep the active tab in view (tasks 347, VM-353).
   const navRef = useActiveInView<HTMLElement>(`${current.key}|${q.data !== undefined}`);
   const location = useLocation();
-  if (q.error || q.data === null) {
+  // Not found only for an unknown slug or a 404; any other failed read is "not loaded" with Retry (VM-2093).
+  const notFound = q.data === null || (!!q.error && isNotFound(q.error));
+  if (notFound || (q.error && q.data === undefined)) {
     return (
-      <EmptyState title="Project not found">
-        {q.data === null || (q.error instanceof ApiError && q.error.status === 404)
-          ? `There is no project “${slug}”.`
-          : errorMessage(q.error)}{' '}
+      <EmptyState title={notFound ? 'Project not found' : 'Project not loaded'}>
+        {notFound ? `There is no project “${slug}”.` : errorMessage(q.error)}{' '}
+        {notFound ? null : (
+          <>
+            <Button onClick={() => void q.refetch()} disabled={q.isFetching}>
+              {q.isFetching ? 'Retrying…' : 'Retry'}
+            </Button>{' '}
+          </>
+        )}
         <Link className="text-blue hover:underline" to="/projects">
           All projects
         </Link>
@@ -355,13 +367,14 @@ function BoardViewSwitch({ view, fill = false }: { view: BoardTabView; fill?: bo
         </button>
         {sheet ? (
           <Sheet title="View" label="View" onClose={() => setSheet(false)}>
-            <div role="radiogroup" aria-label="View">
-              {views.map((v) => (
+            <div role="radiogroup" aria-label="View" data-arrows="focus">
+              {views.map((v, i) => (
                 <button
                   key={v}
                   type="button"
                   role="radio"
                   aria-checked={v === view}
+                  tabIndex={rovingTabIndex(views, i, (x) => x === view)}
                   onClick={() => {
                     setSheet(false);
                     pick(v);
@@ -644,9 +657,11 @@ function ProjectHeader({
     client.setQueryData(projectKey(p.slug), p);
     void client.invalidateQueries({ queryKey: PROJECTS_KEY });
   };
+  const reactivate = workshop ? null : reactivateLabel(project.status);
   const pause = useMutation({
+    // Paused, archived and done projects turn active again; an active one pauses (VM-2099).
     mutationFn: () =>
-      project.status === 'paused'
+      reactivateLabel(project.status)
         ? api.ops.resumeProject({ params: { id: project.id } })
         : api.ops.pauseProject({ params: { id: project.id } }),
     onSuccess: refresh,
@@ -685,12 +700,13 @@ function ProjectHeader({
     // row's width and left the icons far right of a two-line name.
     // nowrap on the wrapper, normal inside the name: no line break between the last word and the icons.
     <div className={`min-w-0 text-[20px] leading-7 whitespace-nowrap ${compact ? 'flex items-center' : ''}`}>
-      <h1
+      {/* h2: the top bar holds the page's h1 ('Shop · Board', VM-2056). */}
+      <h2
         title={project.name}
         className={compact ? 'min-w-0 truncate font-[650]' : 'inline font-[650] whitespace-normal break-words'}
       >
         {project.name}
-      </h1>
+      </h2>
       <span className="ml-1.5 inline-flex gap-1.5 align-middle">
         <RenameAndPin project={project} onRename={() => setEditing(true)} />
       </span>
@@ -732,16 +748,16 @@ function ProjectHeader({
         <PromoteButton project={project} onDone={refresh} />
       ) : (
         <>
-          {project.status === 'paused' && (
+          {reactivate && (
             <button
               type="button"
               onClick={() => pause.mutate()}
               disabled={pause.isPending}
-              title="Resume the project"
+              title={`${reactivate} the project: it becomes active again`}
               className="inline-flex h-9 items-center gap-1.5 rounded-md border border-bd px-3 text-[13px] text-tx hover:bg-s2 disabled:opacity-50 max-md:h-11 max-md:w-11 max-md:justify-center max-md:px-0"
             >
               <Play size={14} aria-hidden="true" />
-              <span className="max-md:sr-only">Resume</span>
+              <span className="max-md:sr-only">{reactivate}</span>
             </button>
           )}
           {project.status === 'active' && (
@@ -839,10 +855,11 @@ function ProjectHeader({
                     }
               }
               pause={
-                workshop || (project.status !== 'active' && project.status !== 'paused')
+                workshop || (project.status !== 'active' && !reactivate)
                   ? null
                   : {
-                      paused: project.status === 'paused',
+                      paused: reactivate !== null,
+                      resumeLabel: reactivate ?? 'Resume',
                       disabled: pause.isPending || afterCycle.isPending,
                       draining,
                       onPause: () => pause.mutate(),
@@ -867,7 +884,11 @@ function ProjectHeader({
           ) : null}
           {/* VM-1834: with the status strip the pace line is its limits item (a row here scrolled under the strip). */}
           {!workshop && !editing && !inStrip ? <ProjectPaceLine projectId={project.id} /> : null}
-          {error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
+          {error ? (
+            <p role="alert" className="text-[13px] text-red">
+              {errorMessage(error)}
+            </p>
+          ) : null}
           {forceRun ? (
             <StartAnyway
               forceable={forceRun}
@@ -916,7 +937,11 @@ function ProjectHeader({
             scheduler line: the transcript needs the height at 1280×800 (VM-1235, VM-1870). */}
         {workshop || compact ? null : <ProjectPaceLine projectId={project.id} />}
       </header>
-      {error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
+      {error ? (
+        <p role="alert" className="text-[13px] text-red">
+          {errorMessage(error)}
+        </p>
+      ) : null}
       {forceRun ? (
         <StartAnyway
           forceable={forceRun}
@@ -1032,10 +1057,13 @@ function RenameForm({
         id="rename-project"
         ref={input}
         value={name}
-        maxLength={200}
+        maxLength={TEXT_LIMITS.name}
         onChange={(e) => setName(e.target.value)}
         onKeyDown={(e) => e.key === 'Escape' && onDone()}
-        className="h-9 min-w-0 flex-1 rounded-md border border-bd bg-bg px-3 text-[15px] font-semibold text-tx"
+        // A failed save marks the field and is announced (VM-2055).
+        aria-invalid={save.error ? true : undefined}
+        aria-describedby={save.error ? 'rename-project-err' : undefined}
+        className="h-9 min-w-0 flex-1 rounded-md border border-bd bg-bg px-3 text-[15px] font-semibold text-tx aria-[invalid=true]:border-red"
       />
       <button
         type="submit"
@@ -1047,7 +1075,11 @@ function RenameForm({
       <button type="button" onClick={onDone} className="h-9 rounded-md px-2 text-[13px] text-tx2 hover:bg-s2">
         Cancel
       </button>
-      {save.error ? <p className="w-full text-[13px] text-red">{errorMessage(save.error)}</p> : null}
+      {save.error ? (
+        <p id="rename-project-err" role="alert" className="w-full text-[13px] text-red">
+          {errorMessage(save.error)}
+        </p>
+      ) : null}
     </form>
   );
 }
@@ -1090,7 +1122,7 @@ function PromoteButton({ project, onDone }: { project: Project; onDone: (p: Proj
             It becomes a product: milestones and the board drive it and the scheduler starts dev and test runs on its
             own. Files, chats, memory and runbooks stay. This cannot be undone.
           </p>
-          {promote.error ? <p className="mt-2 text-red">{errorMessage(promote.error)}</p> : null}
+          {promote.error ? <ErrorLine className="mt-2">{errorMessage(promote.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </>
@@ -1134,7 +1166,7 @@ function PauseButton({
         setOpen(false);
         act();
       }}
-      className="flex w-full flex-col px-3 py-2 text-left hover:bg-s2 disabled:opacity-50 disabled:hover:bg-transparent"
+      className="flex w-full flex-col px-3 py-2 text-start hover:bg-s2 disabled:opacity-50 disabled:hover:bg-transparent"
     >
       <span className="text-[13px] font-semibold">{label}</span>
       <span className="text-[12px] text-tx3">{hint}</span>
@@ -1247,7 +1279,7 @@ function RunNowButton({
                 setOpen(false);
                 onRun(m.mode);
               }}
-              className="flex w-full flex-col px-3 py-2 text-left hover:bg-s2"
+              className="flex w-full flex-col px-3 py-2 text-start hover:bg-s2"
             >
               <span className="text-[13px] font-semibold">{m.label}</span>
               <span className="text-[12px] text-tx3">{m.hint}</span>
@@ -1261,7 +1293,7 @@ function RunNowButton({
               setOpen(false);
               onChoose();
             }}
-            className="flex w-full flex-col px-3 py-2 text-left hover:bg-s2"
+            className="flex w-full flex-col px-3 py-2 text-start hover:bg-s2"
           >
             <span className="text-[13px] font-semibold">Choose task, node…</span>
             <span className="text-[12px] text-tx3">mode, task, node, overcommit</span>
@@ -1315,7 +1347,12 @@ function ProjectControllerChat({ project }: { project: Project }) {
           <p className="mt-1 max-w-[72ch] [overflow-wrap:anywhere]">
             It plans milestones and tasks, keeps the backlog healthy, answers inbox items with you and changes the
             project&apos;s settings — ask it anything about {project.name}. From a terminal:{' '}
-            <code className="font-mono text-[12px] text-tx">{`vibem controller say "…" -p ${project.slug}`}</code>.
+            <code className="font-mono text-[12px] text-tx">vibem controller say &quot;…&quot; -p</code>{' '}
+            {/* The slug may wrap (VM-2104): a long one ran past the panel at 390 px. */}
+            <code data-wrap className="font-mono text-[12px] text-tx">
+              {project.slug}
+            </code>
+            .
           </p>
         </>
       }

@@ -9,10 +9,10 @@ import type { DeployKey, GitAccount, GitAccountReissue, Project, Repo, Secret } 
 import { ChevronDown, ChevronRight, Copy, KeyRound, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { ApiError, api, errorMessage } from '../../lib/api.js';
+import { ApiError, api, errorField, errorMessage } from '../../lib/api.js';
 import { useCopied } from '../../ui/clipboard.js';
 import { ago } from '../../ui/format.js';
-import { Card, CardHeader, EmptyState, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog, INPUT, Segmented } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
@@ -168,7 +168,7 @@ function GitAccountLine({ project }: { project: Project }) {
               {`${live} run${live === 1 ? ' is' : 's are'} live and hold${live === 1 ? 's' : ''} tokens of this account: stop ${live === 1 ? 'it' : 'them'} or wait for the end first.`}
             </p>
           ) : null}
-          {reissue.error ? <p className="mt-2 text-red">{errorMessage(reissue.error)}</p> : null}
+          {reissue.error ? <ErrorLine className="mt-2">{errorMessage(reissue.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </div>
@@ -318,7 +318,7 @@ export function ReposPage({ project }: { project: Project }) {
               </span>
             </label>
           ) : null}
-          {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
+          {del.error ? <ErrorLine className="mt-2">{errorMessage(del.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </div>
@@ -512,7 +512,7 @@ function IntegrationField({ repo: r, project }: { repo: Repo; project: Project }
             ? `Runs open a pull request into ${r.merge_to}; you review and merge it on the provider.`
             : `Runs merge into ${r.merge_to} after the run.`}
       </p>
-      {error ? <p className="text-[12px] text-red sm:pl-[122px]">{error}</p> : null}
+      {error ? <ErrorLine className="text-[12px] sm:pl-[122px]">{error}</ErrorLine> : null}
     </div>
   );
 }
@@ -558,6 +558,9 @@ export function savedWarningTitle(repo: Pick<Repo, 'name' | 'warnings'>): string
 
 export const ADDABLE_ROLES = ['code', 'reference'] as const;
 
+/** Repo dialog fields that show a refusal at their input (VM-2096). */
+const REPO_FIELDS = new Set(['name', 'remote', 'default_branch', 'merge_to', 'path']);
+
 function RepoDialog({
   project,
   repo,
@@ -592,6 +595,15 @@ function RepoDialog({
       : save.error
         ? errorMessage(save.error)
         : null;
+  // The refused field (VM-2096) gets the reason under its input, not only at the dialog's end (far below on a phone).
+  const refused = error ? errorField(save.error) : null;
+  const shownAt = refused && (refused !== 'name' || !repo) && REPO_FIELDS.has(refused) ? refused : null;
+  const at = (field: string) =>
+    shownAt === field ? (
+      <span role="alert" className="block text-[12px] text-red">
+        {error}
+      </span>
+    ) : null;
   return (
     <Dialog
       title={repo ? `Edit ${repo.name}` : 'Add a repository'}
@@ -619,8 +631,10 @@ function RepoDialog({
                 autoComplete="off"
                 value={form.name}
                 onChange={(e) => set('name', e.target.value)}
+                aria-invalid={shownAt === 'name' || undefined}
                 className={input}
               />
+              {at('name')}
             </Labeled>
             <Labeled label="Role" hint={REPO_ROLE_HINT[form.role]} group>
               <Segmented label="Role" value={form.role} options={ADDABLE_ROLES} onChange={(v) => set('role', v)} />
@@ -637,8 +651,10 @@ function RepoDialog({
             value={form.remote}
             onChange={(e) => set('remote', e.target.value)}
             placeholder="e.g. https://github.com/me/app.git"
+            aria-invalid={shownAt === 'remote' || undefined}
             className={`${input} font-mono`}
           />
+          {at('remote')}
         </Labeled>
         <label className="flex items-center gap-2 text-[13px]">
           <input type="checkbox" checked={form.readonly} onChange={(e) => set('readonly', e.target.checked)} />
@@ -652,8 +668,10 @@ function RepoDialog({
               value={form.default_branch}
               onChange={(e) => set('default_branch', e.target.value)}
               placeholder="default: main"
+              aria-invalid={shownAt === 'default_branch' || undefined}
               className={`${input} font-mono`}
             />
+            {at('default_branch')}
           </Labeled>
           <Labeled label="Merge target">
             <input
@@ -662,8 +680,10 @@ function RepoDialog({
               value={form.merge_to}
               onChange={(e) => set('merge_to', e.target.value)}
               placeholder={`default: ${form.default_branch.trim() || 'main'}`}
+              aria-invalid={shownAt === 'merge_to' || undefined}
               className={`${input} font-mono`}
             />
+            {at('merge_to')}
           </Labeled>
         </div>
         <Labeled label="Path in the workspace">
@@ -672,8 +692,10 @@ function RepoDialog({
             value={form.path}
             onChange={(e) => set('path', e.target.value)}
             placeholder={`default: ${form.name || 'the repo name'}` /* the master defaults the path to the name */}
+            aria-invalid={shownAt === 'path' || undefined}
             className={`${input} font-mono`}
           />
+          {at('path')}
         </Labeled>
         {ssh ? (
           <Note>SSH remotes use the project deploy key below, not a credential.</Note>
@@ -701,7 +723,7 @@ function RepoDialog({
             ) : null}
           </div>
         )}
-        {error ? <p className="text-red">{error}</p> : null}
+        {error && !shownAt ? <ErrorLine>{error}</ErrorLine> : null}
       </div>
     </Dialog>
   );
@@ -744,7 +766,7 @@ function DeployKeyCard({ project, usesSsh }: { project: Project; usesSsh: boolea
             <Button onClick={() => setShow(true)}>Show key</Button>
           </div>
         ) : key.error ? (
-          <p className="text-[13px] text-red">{errorMessage(key.error)}</p>
+          <ErrorLine className="text-[13px]">{errorMessage(key.error)}</ErrorLine>
         ) : !key.data ? (
           <p className="text-[13px] text-tx3">Loading…</p>
         ) : (
@@ -788,7 +810,7 @@ function DeployKeyCard({ project, usesSsh }: { project: Project; usesSsh: boolea
           }
         >
           <p>The old key stops working at once; runs on ssh remotes fail until you add the new public key.</p>
-          {rotate.error ? <p className="mt-2 text-red">{errorMessage(rotate.error)}</p> : null}
+          {rotate.error ? <ErrorLine className="mt-2">{errorMessage(rotate.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </Card>

@@ -21,7 +21,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { configValue, stageValue, TextKey } from './GeneralSettings.js';
@@ -225,7 +225,7 @@ function WebPushCard() {
         </p>
       ) : null}
       {list.error ? (
-        <p className="px-4 py-3 text-[13px] text-red">{errorMessage(list.error)}</p>
+        <ErrorLine className="px-4 py-3 text-[13px]">{errorMessage(list.error)}</ErrorLine>
       ) : list.isPending ? (
         <Note>Loading…</Note>
       ) : items.length === 0 ? (
@@ -502,7 +502,7 @@ function NotificationTableCard({ rows, editing }: { rows: readonly ConfigRow[]; 
         </ul>
       ) : (
         <ScrollX hint="Swipe the table for more channels">
-          <table className="w-full text-left text-[13px]" aria-label="Notification routing">
+          <table className="w-full text-start text-[13px]" aria-label="Notification routing">
             <thead className="text-[12px] text-tx3">
               <tr className="border-b border-bd">
                 <th className="px-4 py-2 font-normal">Event</th>
@@ -539,7 +539,7 @@ function NotificationTableCard({ rows, editing }: { rows: readonly ConfigRow[]; 
             </tbody>
             <tfoot className="border-t-2 border-bd">
               <tr>
-                <th scope="row" className="px-4 py-2 text-left font-normal">
+                <th scope="row" className="px-4 py-2 text-start font-normal">
                   <span className="block">Approve from here</span>
                   <span className="block text-[12px] text-tx3">
                     approval items get Approve/Reject buttons in this channel · owner only
@@ -732,7 +732,7 @@ function BuiltinChannelRow({
           {run.data.ok ? 'Test notification sent.' : run.data.error}
         </p>
       ) : run.error ? (
-        <p className="text-[12px] text-red">{errorMessage(run.error)}</p>
+        <ErrorLine className="text-[12px]">{errorMessage(run.error)}</ErrorLine>
       ) : null}
     </li>
   );

@@ -15,6 +15,7 @@ import {
   Info,
   LogOut,
   SlidersHorizontal,
+  Monitor,
   Moon,
   ShieldAlert,
   MoreHorizontal,
@@ -24,6 +25,7 @@ import {
   RefreshCw,
   Search,
   Sun,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   createContext,
@@ -43,11 +45,11 @@ import { useNeedsMeCount } from '../pages/needs-me/query.js';
 import { useLiveState, type LiveState } from '../lib/events.js';
 import { listenForWorkerNavigation, promptInstall, useInstallState } from '../lib/pwa.js';
 import { useBuildWatch, type UpdateState } from '../lib/update.js';
-import { applyTheme, saveTheme, storedTheme } from '../lib/theme.js';
+import { nextTheme, saveTheme, THEME_LABELS, useTheme } from '../lib/theme.js';
 import { clearDrafts } from '../ui/drafts.js';
 import { SchedulerBanner, useSchedulerStatus, useSetScheduler } from '../ui/scheduler.js';
 import { StatusRegistry, StatusStrip, useStatusRegistry, type PageStatus } from '../ui/StatusStrip.js';
-import { OFFLINE_TEXT, browserOffline, globalStatusItems } from '../ui/status.js';
+import { DEGRADED_DETAIL, OFFLINE_TEXT, browserOffline, globalStatusItems } from '../ui/status.js';
 import { useProjectByRef } from '../ui/projects.js';
 import { COLUMN, COLUMN_GUTTER } from '../ui/column.js';
 import { CommandPalette } from './CommandPalette.js';
@@ -59,9 +61,10 @@ import { PHONE_BAR_ROW, PhoneBarSlot } from './phoneBar.js';
 import { useKeyboardUp, usePhoneFrame } from '../ui/media.js';
 import { useChromeSliding, useScrollChrome } from '../ui/scrollChrome.js';
 import { Sheet } from '../ui/Sheet.js';
+import { ErrorBoundary } from '../ui/ErrorBoundary.js';
 import { Badge, SidebarProjects, navClass } from './SidebarProjects.js';
 
-export { sidebarLimit, sidebarProjects, type SidebarProject } from './SidebarProjects.js';
+export { sidebarLimit, sidebarMetaLabel, sidebarProjects, type SidebarProject } from './SidebarProjects.js';
 
 const RAIL_KEY = 'vm-rail';
 /** One icon size in the sidebar and the rail (task 369, DESIGN §3). */
@@ -205,6 +208,9 @@ export function Shell({ children }: { children: ReactNode }) {
     // Project pages: the project's name instead of "Projects" (task 392).
     <TopBar
       title={pathname.startsWith('/projects/') && pageTitle ? (pageTitle.split(' · ')[0] ?? title) : title}
+      // The page's one h1 names the section too for screen readers ('Shop · Board', VM-2056); the page headers below
+      // it are h2.
+      detail={pathname.startsWith('/projects/') && pageTitle ? pageTitle.split(' · ').slice(1).join(' · ') : ''}
       live={live}
       frame={frame}
       q={searchText}
@@ -223,6 +229,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex h-full min-h-0 bg-bg text-tx">
+      <SkipLink />
       <Sidebar rail={rail} onToggle={toggleRail} counts={counts} pathname={pathname} />
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {frame ? (
@@ -246,7 +253,7 @@ export function Shell({ children }: { children: ReactNode }) {
         ) : (
           <>
             {topBar}
-            {live === 'reconnecting' && <ReconnectBanner />}
+            {live === 'reconnecting' || live === 'degraded' ? <ReconnectBanner degraded={live === 'degraded'} /> : null}
             {update.state !== 'current' ? <UpdateBanner state={update.state} onReload={update.reload} /> : null}
             <DangerBanner />
             {/* Task 530: where runs would start — the Dashboard and project pages. */}
@@ -259,12 +266,21 @@ export function Shell({ children }: { children: ReactNode }) {
         )}
         <main
           id="main"
+          // The skip link's target (VM-2054): focusable from script only, so the next Tab is the page's first control.
+          tabIndex={-1}
           data-chrome={chromeHidden ? 'hidden' : undefined}
-          className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-6 py-5 land:px-3 land:py-2 max-md:px-3 max-md:pt-3 max-md:pb-[calc(76px+env(safe-area-inset-bottom))]"
+          // Phone: the fixed bottom tabs (52 px + border) cover the end of #main. The bottom padding lets the content end
+          // above them; the scroll padding keeps a control scrolled into view by Tab above them too (VM-2060, WCAG 2.4.11).
+          className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] outline-none px-6 py-5 land:px-3 land:py-2 max-md:px-3 max-md:pt-3 max-md:pb-[calc(76px+env(safe-area-inset-bottom))] max-md:scroll-pb-[calc(64px+env(safe-area-inset-bottom))]"
         >
           <PhoneBarSlot.Provider value={projectBar ? barSlot : null}>
             <StatusRegistry.Provider value={frame ? statusRegistry : null}>
-              <PageTitleContext.Provider value={setPageTitle}>{children}</PageTitleContext.Provider>
+              <PageTitleContext.Provider value={setPageTitle}>
+                {/* A render error stays in the page body; the shell keeps working (VM-2095). */}
+                <ErrorBoundary scope="page" resetKey={pathname}>
+                  {children}
+                </ErrorBoundary>
+              </PageTitleContext.Provider>
             </StatusRegistry.Provider>
           </PhoneBarSlot.Provider>
         </main>
@@ -272,6 +288,25 @@ export function Shell({ children }: { children: ReactNode }) {
       <BottomTabs counts={counts} pathname={pathname} hidden={keyboard} />
       <CommandPalette open={palette} onClose={() => setPalette(false)} initialQuery={searchText} />
     </div>
+  );
+}
+
+/**
+ * 'Skip to content' (VM-2054, WCAG 2.4.1): the first Tab stop of every page, shown only while focused; it moves the
+ * focus to the page body (`#main`) past the sidebar and the top bar. No hash navigation: the router keeps the URL.
+ */
+export function SkipLink() {
+  return (
+    <a
+      href="#main"
+      onClick={(e) => {
+        e.preventDefault();
+        document.getElementById('main')?.focus({ preventScroll: true });
+      }}
+      className="sr-only rounded-md bg-ac text-[13px] font-semibold text-ac-tx shadow-xl focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100] focus:px-3 focus:py-2"
+    >
+      Skip to content
+    </a>
   );
 }
 
@@ -466,30 +501,28 @@ export function InstallButton({ rail = false, row = false }: { rail?: boolean; r
 }
 
 /** Row look of the phone More page (task 392): same height, padding, icon size and colour as its links. */
-export const MORE_ROW = 'flex h-12 w-full items-center gap-3 px-4 text-left text-tx';
+export const MORE_ROW = 'flex h-12 w-full items-center gap-3 px-4 text-start text-tx';
 
+/**
+ * The theme control (VM-2082): System (follows the OS, live), Light and Dark in turn; the label names the setting in
+ * use, the tooltip what a click picks.
+ */
 export function ThemeButton({ rail = false, row = false }: { rail?: boolean; row?: boolean }) {
-  const [theme, setTheme] = useState<'dark' | 'light'>(() =>
-    typeof document === 'undefined' ? 'dark' : applyTheme(storedTheme()),
-  );
-  const next = theme === 'dark' ? 'light' : 'dark';
+  const { setting, shown } = useTheme();
+  const next = nextTheme(setting);
+  const Icon = setting === 'system' ? Monitor : setting === 'light' ? Sun : Moon;
+  const now = setting === 'system' ? `${THEME_LABELS.system} (${shown} now)` : THEME_LABELS[setting];
+  const hint = `${now}: switch to ${THEME_LABELS[next].toLowerCase()}`;
   return (
     <button
       type="button"
       className={row ? MORE_ROW : navClass(false, rail)}
-      onClick={() => {
-        saveTheme(next);
-        setTheme(next);
-      }}
-      aria-label={`Switch to ${next} theme`}
-      title={`Switch to ${next} theme`}
+      onClick={() => saveTheme(next)}
+      aria-label={hint}
+      title={hint}
     >
-      {theme === 'dark' ? (
-        <Sun size={row ? 18 : NAV_ICON} strokeWidth={1.8} className={`shrink-0 ${row ? 'text-tx2' : ''}`} />
-      ) : (
-        <Moon size={row ? 18 : NAV_ICON} strokeWidth={1.8} className={`shrink-0 ${row ? 'text-tx2' : ''}`} />
-      )}
-      {!rail && <span>{theme === 'dark' ? 'Light theme' : 'Dark theme'}</span>}
+      <Icon size={row ? 18 : NAV_ICON} strokeWidth={1.8} className={`shrink-0 ${row ? 'text-tx2' : ''}`} />
+      {!rail && <span>{THEME_LABELS[setting]}</span>}
     </button>
   );
 }
@@ -563,8 +596,11 @@ function TopBar({
   q,
   setQ,
   back = null,
+  detail = '',
 }: {
   title: string;
+  /** Read after the title by screen readers only (a project page's section or task). */
+  detail?: string;
   live: LiveState;
   frame: boolean;
   /** The desktop search field's text; Ctrl+K opens the palette with it (the palette lives in the Shell). */
@@ -599,7 +635,10 @@ function TopBar({
               </h1>
             </>
           ) : (
-            <h1 className="min-w-0 flex-1 truncate pl-2 text-[16px] font-[650]">{title}</h1>
+            <h1 className="min-w-0 flex-1 truncate pl-2 text-[16px] font-[650]">
+              {title}
+              {detail ? <span className="sr-only">{` · ${detail}`}</span> : null}
+            </h1>
           )}
           <Link
             to="/search"
@@ -622,7 +661,10 @@ function TopBar({
           <span className="md:hidden">
             <Logo compact />
           </span>
-          <h1 className="min-w-0 flex-1 truncate text-[16px] font-[650] md:text-[18px]">{title}</h1>
+          <h1 className="min-w-0 flex-1 truncate text-[16px] font-[650] md:text-[18px]">
+            {title}
+            {detail ? <span className="sr-only">{` · ${detail}`}</span> : null}
+          </h1>
           <form role="search" onSubmit={submit} className="relative max-md:hidden">
             <Search size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-tx3" />
             <input
@@ -792,12 +834,21 @@ function LivePill({ state }: { state: LiveState }) {
     live: { text: 'live', color: 'var(--green)' },
     connecting: { text: 'connecting', color: 'var(--gray)' },
     reconnecting: { text: 'offline', color: 'var(--red)' },
+    degraded: { text: 'polling', color: 'var(--yellow)' },
   } as const;
   const s = map[state];
   return (
     <span
       className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-bd px-2 font-mono text-[11px] leading-[22px] text-tx2"
-      title={state === 'live' ? 'Live updates on' : state === 'connecting' ? 'Connecting…' : 'Reconnecting…'}
+      title={
+        state === 'live'
+          ? 'Live updates on'
+          : state === 'connecting'
+            ? 'Connecting…'
+            : state === 'degraded'
+              ? 'Live updates unavailable: lists refresh every 15 s'
+              : 'Reconnecting…'
+      }
     >
       <span className="h-1.5 w-1.5 rounded-full" style={{ background: s.color }} aria-hidden="true" />
       {s.text}
@@ -867,15 +918,25 @@ export function remaining(iso: string, now = Date.now()): string {
   return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`;
 }
 
-export function ReconnectBanner() {
+export function ReconnectBanner({ degraded = false }: { degraded?: boolean }) {
   return (
     <div
       role="status"
       className="flex shrink-0 items-center gap-2 border-b border-bd px-6 py-2 text-tx max-md:px-3"
-      style={{ background: 'color-mix(in srgb, var(--ac) 12%, transparent)' }}
+      style={{ background: `color-mix(in srgb, var(${degraded ? '--yellow' : '--ac'}) 12%, transparent)` }}
     >
-      <RefreshCw size={14} className="animate-spin text-ac" aria-hidden="true" />
-      {browserOffline() ? (
+      {degraded ? (
+        <AlertTriangle size={14} className="shrink-0 text-yellow" aria-hidden="true" />
+      ) : (
+        <RefreshCw size={14} className="shrink-0 animate-spin text-ac" aria-hidden="true" />
+      )}
+      {degraded ? (
+        // The master answers, only the events socket is refused (VM-2094): name the likely cause.
+        <span className="min-w-0">
+          <strong className="font-semibold">Live updates are unavailable.</strong>{' '}
+          <span className="text-tx2">{DEGRADED_DETAIL}</span>
+        </span>
+      ) : browserOffline() ? (
         // The browser has no network (VM-2090): actions fail at once instead of waiting, so say it.
         <span className="min-w-0">
           <strong className="font-semibold">Offline.</strong>{' '}

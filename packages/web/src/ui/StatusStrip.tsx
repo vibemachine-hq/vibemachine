@@ -128,7 +128,7 @@ export function StatusStrip({
         aria-expanded={open}
         aria-label={`Status: ${stripText(sorted)}`}
         onClick={() => setOpen(true)}
-        className="flex h-7 w-full shrink-0 items-center gap-1 border-b border-bd bg-s1 pr-2 pl-3 text-left text-[12px] whitespace-nowrap text-tx2"
+        className="flex h-7 w-full shrink-0 items-center gap-1 border-b border-bd bg-s1 pr-2 pl-3 text-start text-[12px] whitespace-nowrap text-tx2"
       >
         <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
           {sorted.map((it, i) => (

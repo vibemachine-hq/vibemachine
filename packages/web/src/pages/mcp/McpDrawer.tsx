@@ -11,8 +11,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useModal } from '../../ui/useModal.js';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
-import { Note, Pill, toneVar } from '../../ui/kit.js';
+import { ErrorLine, Note, Pill, toneVar } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
+import { useNodesQuery } from '../../ui/nodeDown.js';
 import { Button, Dialog, INPUT, Segmented } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { SecretField } from '../../ui/SecretField.js';
@@ -100,6 +101,9 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
       onClose();
     },
   });
+  // No node connected (VM-2098): the master would refuse the check (409), so the button says so up front instead.
+  const nodes = useNodesQuery();
+  const noNode = !!nodes.data && nodes.data.every((n) => n.connected_at === null);
   const check = useMutation({
     mutationFn: () => api.ops.checkMcp({ params: { name: server!.name }, body: {} }) as Promise<McpCheckList>,
     onSuccess: (r) => qc.setQueryData(mcpChecksKey(r.name), r),
@@ -406,12 +410,19 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
                     {install.isPending ? 'Queuing…' : install.isSuccess ? 'Install queued' : 'Install on nodes'}
                   </Button>
                 ) : null}
-                <Button onClick={() => check.mutate()} disabled={check.isPending}>
+                <Button
+                  onClick={() => check.mutate()}
+                  disabled={check.isPending || noNode}
+                  title={noNode ? 'A check runs on a connected node' : undefined}
+                >
                   {check.isPending ? 'Checking…' : 'Check now'}
                 </Button>
               </div>
-              {check.error ? <p className="text-[12px] text-red">{errorMessage(check.error)}</p> : null}
-              {install.error ? <p className="text-[12px] text-red">{errorMessage(install.error)}</p> : null}
+              {noNode ? (
+                <p className="text-[12px] text-tx3">No node is connected: a check runs on a connected node.</p>
+              ) : null}
+              {check.error ? <ErrorLine className="text-[12px]">{errorMessage(check.error)}</ErrorLine> : null}
+              {install.error ? <ErrorLine className="text-[12px]">{errorMessage(install.error)}</ErrorLine> : null}
               {checks.data?.checks.length ? (
                 <ul className="flex flex-col gap-2">
                   {checks.data.checks.map((c) => (
@@ -492,7 +503,7 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
               </span>
             </label>
           ) : null}
-          {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
+          {del.error ? <ErrorLine className="mt-2">{errorMessage(del.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </aside>

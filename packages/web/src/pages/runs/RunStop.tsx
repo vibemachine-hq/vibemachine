@@ -12,6 +12,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { Button, Dialog } from '../controls.js';
 import { ago } from '../../ui/format.js';
 import { shortRun } from './model.js';
+import { ErrorLine } from '../../ui/kit.js';
 
 type StopBody = { kill?: boolean; finish?: boolean; cancel_finish?: boolean };
 
@@ -110,7 +111,7 @@ export function StopButton({ run }: { run: Run }) {
               </p>
             </>
           )}
-          {stop.error ? <p className="mt-2 text-red">{errorMessage(stop.error)}</p> : null}
+          {stop.error ? <ErrorLine className="mt-2">{errorMessage(stop.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </>
@@ -169,7 +170,7 @@ export function StopControls({ run }: { run: Run }) {
                 ? FINISH_HELP
                 : 'The agent is interrupted and gets a grace period to commit and hand off.'}
           </p>
-          {stop.error ? <p className="mt-2 text-red">{errorMessage(stop.error)}</p> : null}
+          {stop.error ? <ErrorLine className="mt-2">{errorMessage(stop.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </>
@@ -202,7 +203,11 @@ export function FinishingNote({ run, readOnly = false }: { run: Run; readOnly?: 
           Cancel
         </Button>
       )}
-      {cancel.error ? <span className="text-red">{errorMessage(cancel.error)}</span> : null}
+      {cancel.error ? (
+        <span role="alert" className="text-red">
+          {errorMessage(cancel.error)}
+        </span>
+      ) : null}
     </p>
   );
 }

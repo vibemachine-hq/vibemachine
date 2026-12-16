@@ -27,7 +27,7 @@ import { useModal } from '../ui/useModal.js';
 import { useLocation, useNavigate } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { Highlighted, fetchSearch, hitHref, searchHref, searchTypeTone, useDebounced } from '../pages/SearchPage.js';
-import { Pill } from '../ui/kit.js';
+import { ErrorLine, Pill } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
 import { PREFERENCES_KEY, usePins, useSetPinned } from '../ui/pins.js';
 import { NAV_TARGETS } from './nav.js';
@@ -549,7 +549,7 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
                 {hitOptions.map((o, i) => renderOption(o, jumpCount + actionCount + i))}
               </ul>
               {search.isError ? (
-                <p className="px-3 py-1.5 text-[12px] text-red">{`Search failed: ${errorMessage(search.error)}`}</p>
+                <ErrorLine className="px-3 py-1.5 text-[12px]">{`Search failed: ${errorMessage(search.error)}`}</ErrorLine>
               ) : !searching && search.data && hits.length === 0 ? (
                 <p className="px-3 py-1.5 text-[12px] text-tx3">No matching tasks, inbox items or memory.</p>
               ) : null}
@@ -575,7 +575,11 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
           <span>
             <Kbd>Esc</Kbd> close
           </span>
-          {act.error ? <span className="text-red">{errorMessage(act.error)}</span> : null}
+          {act.error ? (
+            <span role="alert" className="text-red">
+              {errorMessage(act.error)}
+            </span>
+          ) : null}
         </footer>
       </div>
     </div>

@@ -1,10 +1,11 @@
 // Projects list and project page frame (task 62).
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { MilestoneView, Project, Run } from '@vibem/shared';
+import { TEXT_LIMITS, type MilestoneView, type Project, type Run } from '@vibem/shared';
 import { slugify } from '@vibem/shared/light';
 import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { ApiError } from '../lib/api.js';
 import { GIT_PROVIDERS_KEY } from '../ui/git.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import { FirstProjectFields, type FirstProjectForm } from './FirstProjectFields.js';
@@ -13,6 +14,7 @@ import { movedTab } from './ProjectFrame.js';
 import {
   PROJECTS_PAGE_KEYS,
   NewProjectDialog,
+  NewProjectNameHint,
   ProjectsPage,
   currentMilestone,
   currentTaskKey,
@@ -126,6 +128,25 @@ describe('ProjectsPage (task 62)', () => {
   it('empty list invites to create a project', () => {
     expect(render('/projects', (c) => c.setQueryData(PROJECTS_KEY, []))).toContain('No projects yet');
   });
+
+  it('a list that did not load shows no counts; a failed read says so and offers Retry (VM-2087)', () => {
+    const loading = render('/projects', () => {});
+    expect(loading).toContain('Loading projects…');
+    expect(loading).not.toContain('0 projects');
+    expect(loading).not.toMatch(/font-mono text-tx3">0</);
+    const failed = render('/projects', (c) => {
+      // An errored query stays errored on mount (the page's own Retry asks again).
+      c.setQueryDefaults(PROJECTS_KEY, { retryOnMount: false });
+      c.getQueryCache()
+        .build(c, { queryKey: PROJECTS_KEY })
+        .setState({ status: 'error', error: new Error('Internal error.'), fetchStatus: 'idle' });
+    });
+    expect(failed).toContain('Could not load the projects</p>');
+    expect(failed).toContain('Could not load the projects: Internal error.');
+    expect(failed).toContain('>Retry</button>');
+    expect(failed).not.toContain('0 projects');
+    expect(failed).not.toMatch(/font-mono text-tx3">0</);
+  });
 });
 
 describe('ProjectPage frame (task 62)', () => {
@@ -165,7 +186,7 @@ describe('ProjectPage frame (task 62)', () => {
 
   it('header with name, rename, pause, run now and every tab; the active tab is marked', () => {
     const html = render('/projects/shop/board', (c) => c.setQueryData(projectKey('shop'), project({})));
-    expect(html).toContain('<h1');
+    expect(html).toContain('<h2'); // the page's h1 is the shell's top bar (VM-2056)
     expect(html).toContain('Shop');
     expect(html).toContain('aria-label="Rename project"');
     expect(html).toContain('Pause');
@@ -208,6 +229,10 @@ describe('ProjectPage frame (task 62)', () => {
       c.setQueryData(['projects', project({}).id, 'controller'], null); // no session yet (task 406)
     });
     expect(html).toContain('vibem controller say');
+    // VM-2104: the slug is a code of its own that may wrap; the command before it does not break (VM-708).
+    expect(html).toMatch(
+      /<code class="[^"]*">vibem controller say &quot;…&quot; -p<\/code> <code data-wrap="true" class="[^"]*">shop<\/code>\./,
+    );
     // VM-1028: the line wraps inside the card on phones (long name or slug).
     // VM-1263: and keeps the 72ch prose measure on wide screens.
     expect(html).toMatch(/<p class="mt-1 max-w-\[72ch\] \[overflow-wrap:anywhere\]">It plans milestones/);
@@ -251,6 +276,9 @@ describe('new project dialog from the first-run checklist (VM-1859)', () => {
     expect(html).toContain('New project');
     expect(html).toContain('Existing repository');
     expect(html).not.toContain('Repository URL');
+    // The Name field stops at the master's limit (VM-2067: it took 200, the API refuses more than 100).
+    expect(html).toMatch(new RegExp(`<input[^>]*maxLength="${TEXT_LIMITS.name}"[^>]*>`, 'i'));
+    expect(html).not.toMatch(/maxLength="200"/i);
 
     const existing: FirstProjectForm = {
       source: 'existing',
@@ -330,5 +358,77 @@ describe('latestRunPerProject (VM-696)', () => {
     );
     expect(html).not.toContain('no runs yet');
     expect(html).toContain('design');
+  });
+});
+
+describe('new project name hint (VM-2070)', () => {
+  const projects = [
+    { slug: 'shop', name: 'Shop' },
+    { slug: 'sync-music', name: 'Sync Music' },
+    { slug: 'sync-music-2', name: 'Sync Music' },
+  ];
+  const hint = (name: string, source: 'new' | 'existing' = 'new') =>
+    renderToString(<NewProjectNameHint name={name} source={source} projects={projects} />).replace(/<!-- -->/g, '');
+
+  it('a free name shows its slug', () => {
+    expect(hint('Garden planner')).toContain(
+      'Folder and repos: <span class="whitespace-nowrap font-mono text-tx2">garden-planner</span>',
+    );
+    expect(hint('Garden planner')).not.toContain('already exists');
+  });
+
+  it('a name in use names the project and the slug the master will really give', () => {
+    const shop = hint(' shop ');
+    expect(shop).toContain(
+      'A project named “Shop” already exists (<span class="whitespace-nowrap font-mono">shop</span>)',
+    );
+    expect(shop).toContain('This one gets folder and repos <span class="whitespace-nowrap font-mono">shop-2</span>');
+    expect(hint('Sync Music')).toContain('<span class="whitespace-nowrap font-mono">sync-music-3</span>');
+  });
+
+  it('a different name whose slug is taken says so', () => {
+    const html = hint('Shop!');
+    expect(html).toContain('<span class="whitespace-nowrap font-mono">shop</span> is taken.');
+    expect(html).toContain('<span class="whitespace-nowrap font-mono">shop-2</span>');
+  });
+
+  it('a long slug may break instead of overflowing the dialog', () => {
+    const long = 'A very long project name that keeps going and going on';
+    expect(hint(long)).toMatch(/class="break-all font-mono text-tx2">a-very-long-project-name/);
+  });
+
+  it('empty names and existing repositories keep their hints', () => {
+    expect(hint('  ')).toContain('Folder and repos are created automatically');
+    expect(hint('Shop', 'existing')).toContain('The repository will be attached');
+  });
+});
+
+describe('a failed project read (VM-2093)', () => {
+  const failed = (error: Error) => (c: QueryClient) => {
+    c.setDefaultOptions({ queries: { retryOnMount: false } });
+    c.setQueryData(projectKey('shop'), undefined);
+    c.getQueryCache()
+      .build(c, { queryKey: projectKey('shop') })
+      .setState({ status: 'error', error, fetchStatus: 'idle' });
+  };
+
+  it('a 500 or 403 is "Project not loaded" with the reason and Retry, not "Project not found"', () => {
+    for (const err of [new ApiError(500, 'internal', 'Internal error'), new ApiError(403, 'permission_denied', 'x')]) {
+      const html = render('/projects/shop/board', failed(err));
+      expect(html).toContain('Project not loaded');
+      expect(html).not.toContain('Project not found');
+      expect(html).toContain('Retry');
+      expect(html).toContain('All projects');
+    }
+  });
+
+  it('an unknown slug or a 404 stays "Project not found" without Retry', () => {
+    const gone = render('/projects/shop/board', (c) => c.setQueryData(projectKey('shop'), null));
+    expect(gone).toContain('Project not found');
+    expect(gone).toContain('There is no project “shop”.');
+    expect(gone).not.toContain('Retry');
+    const html = render('/projects/shop/board', failed(new ApiError(404, 'not_found', 'project not found')));
+    expect(html).toContain('Project not found');
+    expect(html).not.toContain('Retry');
   });
 });

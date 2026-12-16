@@ -6,6 +6,7 @@
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { Project, Run } from '@vibem/shared';
+import { TEXT_LIMITS } from '@vibem/shared';
 import { slugify } from '@vibem/shared/light';
 import { Plus, X } from 'lucide-react';
 import { useState } from 'react';
@@ -14,6 +15,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
 import { PROJECTS_KEY } from '../../ui/projects.js';
 import { Button, Dialog } from '../controls.js';
+import { ErrorLine } from '../../ui/kit.js';
 
 const FILLER = new Set([
   'a',
@@ -176,7 +178,7 @@ export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
           Name
           <input
             value={name ?? derived}
-            maxLength={200}
+            maxLength={TEXT_LIMITS.name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Named after your sentence"
             className={INPUT}
@@ -243,7 +245,7 @@ export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
         {problem ? (
           <p className="text-yellow">{problem}</p>
         ) : create.error ? (
-          <p className="text-red">{errorMessage(create.error)}</p>
+          <ErrorLine>{errorMessage(create.error)}</ErrorLine>
         ) : null}
       </div>
     </Dialog>

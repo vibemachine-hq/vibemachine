@@ -88,9 +88,11 @@ import {
   inboxCounts,
   loadCollapsed,
   matchesShow,
+  typeMatchesShow,
   parseShow,
   parseSort,
   typesOf,
+  TO_ANSWER_HINT,
   type InboxSort,
 } from './inbox/grouping.js';
 
@@ -673,7 +675,7 @@ export function passes(
     Partial<Pick<ReturnType<typeof inboxParams>, 'cause'>>,
 ): boolean {
   return (
-    matchesShow(item.type, f.show) &&
+    matchesShow(item, f.show) &&
     (f.type === null || item.type === f.type) &&
     matchesFocus(item, f.focus) &&
     (!f.group || item.group_key === f.group) &&
@@ -735,7 +737,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
         else next.set(key, value);
         // A type chip of the other view goes with the switch (the chip row shows only the view's types).
         const t = parseType(next.get('type'));
-        if (key === 'view' && t && !matchesShow(t, parseShow(value))) next.delete('type');
+        if (key === 'view' && t && !typeMatchesShow(t, parseShow(value))) next.delete('type');
         if (key !== 'item') next.delete('item');
         return next;
       },
@@ -799,11 +801,13 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
   const loaded = list.data?.items ?? [];
   const hasMore = list.data?.more ?? false;
   const counts = inboxCounts(loaded);
+  // Counts only of a loaded list (VM-2087): while it loads or after a failed read no chip or header shows a number.
+  const known = list.data !== undefined;
   // Stale items (task VM-934): nobody needs them any more; one click clears them.
   const stale = view === 'open' ? loaded.filter((i) => i.status === 'open' && i.stale_reason).length : 0;
   // Type chip counts: the loaded items of the view (Needs me / FYI) and the other filters.
   const typeCount = (t: InboxType) =>
-    view === 'open' ? loaded.filter((i) => i.type === t && passes(i, { ...f, type: null })).length : undefined;
+    view === 'open' && known ? loaded.filter((i) => i.type === t && passes(i, { ...f, type: null })).length : undefined;
   // New items wait while the pointer is over the list and fade in (VM-691).
   const live = useLiveList(
     list.data ? loaded.filter((i) => passes(i, f)) : undefined,
@@ -1002,9 +1006,12 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
     });
 
   const showLabels = {
-    all: <ShowLabel text="All" count={view === 'open' ? counts.all : undefined} />,
-    needs: <ShowLabel text="Needs me" count={view === 'open' ? counts.needs : undefined} />,
-    fyi: <ShowLabel text="FYI" count={view === 'open' ? counts.fyi : undefined} />,
+    all: <ShowLabel text="All" count={view === 'open' && known ? counts.all : undefined} />,
+    // 'To answer', not 'Needs me' (VM-2080): Needs me (the page) also counts health, node items and agent decisions.
+    needs: (
+      <ShowLabel text="To answer" count={view === 'open' && known ? counts.needs : undefined} title={TO_ANSWER_HINT} />
+    ),
+    fyi: <ShowLabel text="FYI" count={view === 'open' && known ? counts.fyi : undefined} />,
   };
   const projectSelect = (
     <select
@@ -1087,13 +1094,15 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
           carries (the stale pill, the project inbox's OK all). */}
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 max-md:hidden max-md:has-[[data-keep]]:flex">
         <p className="flex flex-wrap items-baseline gap-x-3 text-[13px] text-tx2 max-md:hidden" aria-live="polite">
-          {view === 'open' ? (
+          {!known ? (
+            <span data-testid="count-unknown">{list.isError ? 'Could not load the inbox' : 'Loading the inbox…'}</span>
+          ) : view === 'open' ? (
             <>
-              <span data-testid="count-needs">
+              <span data-testid="count-needs" title={TO_ANSWER_HINT}>
                 <span className="font-mono text-[20px] font-semibold" style={{ color: toneVar('ac') }}>
                   {counts.needs}
                 </span>
-                {' need you'}
+                {' to answer'}
               </span>
               <span data-testid="count-fyi">
                 <span className="font-mono text-[20px] font-semibold text-tx">{counts.fyi}</span>
@@ -1261,7 +1270,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
           <span>Showing</span>
           {show !== 'all' ? (
             <FilterTag label="Clear the view filter" onClick={() => set('view', null)}>
-              {show === 'fyi' ? 'FYI' : 'Needs me'}
+              {show === 'fyi' ? 'FYI' : 'To answer'}
             </FilterTag>
           ) : null}
           {type ? (
@@ -1665,9 +1674,9 @@ function FilterTag({ label, onClick, children }: { label: string; onClick: () =>
   );
 }
 
-function ShowLabel({ text, count }: { text: string; count: number | undefined }) {
+function ShowLabel({ text, count, title }: { text: string; count: number | undefined; title?: string }) {
   return (
-    <span className="inline-flex items-center gap-1.5">
+    <span className="inline-flex items-center gap-1.5" title={title}>
       {text}
       {count !== undefined ? <span className="font-mono text-tx3">{count}</span> : null}
     </span>
@@ -1928,7 +1937,7 @@ function InboxCard({
         <RowButton
           onClick={onSelect}
           aria-current={selected ? 'true' : undefined}
-          className={`flex w-full min-w-0 flex-col gap-1.5 px-3 py-2.5 text-left hover:bg-s2 max-md:min-h-12 ${
+          className={`flex w-full min-w-0 flex-col gap-1.5 px-3 py-2.5 text-start hover:bg-s2 max-md:min-h-12 ${
             onDiscuss ? 'pr-11 max-md:pr-14' : ''
           }`}
         >
@@ -2040,7 +2049,11 @@ function StalePill({ count, project, mutations }: { count: number; project: stri
           {clear.isPending ? 'Clearing…' : 'Clear'}
         </button>
       </span>
-      {clear.isError ? <span className="text-red">{errorMessage(clear.error)}</span> : null}
+      {clear.isError ? (
+        <span role="alert" className="text-red">
+          {errorMessage(clear.error)}
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -2084,7 +2097,7 @@ function OptionButtons({
             disabled={disabled}
             aria-pressed={selected !== undefined ? picked : undefined}
             onClick={() => onPick(o.key)}
-            className={`flex min-h-9 w-full min-w-0 items-center gap-2.5 rounded-md border px-3 py-1.5 text-left text-[13px] disabled:opacity-60 max-md:min-h-12 max-md:text-[14px] ${
+            className={`flex min-h-9 w-full min-w-0 items-center gap-2.5 rounded-md border px-3 py-1.5 text-start text-[13px] disabled:opacity-60 max-md:min-h-12 max-md:text-[14px] ${
               primary
                 ? 'justify-center border-ac bg-ac font-semibold text-ac-tx hover:bg-ac2'
                 : picked

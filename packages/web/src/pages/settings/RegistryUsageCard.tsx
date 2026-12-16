@@ -13,7 +13,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, CardHeader, Note, Pill, type Tone } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, Note, Pill, type Tone } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 
 export const REGISTRY_USAGE_KEY = ['registry', 'usage'] as const;
@@ -225,7 +225,9 @@ export function RegistryUsageCard() {
                 {running ? 'Running…' : 'Run now'}
               </Button>
               {runNow.error ? (
-                <span className="break-words text-[12px] text-red">{errorMessage(runNow.error)}</span>
+                <span role="alert" className="break-words text-[12px] text-red">
+                  {errorMessage(runNow.error)}
+                </span>
               ) : null}
               {runNow.data ? (
                 <Link to={`/activity/jobs?job=${runNow.data.job_id}`} className="text-[12px] text-blue hover:underline">
@@ -247,7 +249,7 @@ export function RegistryUsageCard() {
                   <col className="w-[150px]" />
                 </colgroup>
                 <thead>
-                  <tr className="border-b border-bd text-left text-[12px] text-tx3">
+                  <tr className="border-b border-bd text-start text-[12px] text-tx3">
                     <th className="px-4 py-2 font-[550]">Project</th>
                     <th className="px-2 py-2 font-[550]" />
                     <th className="px-2 py-2 text-right font-[550]">Images</th>
@@ -291,7 +293,7 @@ export function RegistryUsageCard() {
               {u.projects.length > USAGE_ROWS ? (
                 <button
                   type="button"
-                  className="w-full border-t border-bd px-4 py-2 text-left text-[12px] text-blue hover:underline max-md:min-h-11"
+                  className="w-full border-t border-bd px-4 py-2 text-start text-[12px] text-blue hover:underline max-md:min-h-11"
                   onClick={() => setAll(!all)}
                 >
                   {all ? 'Show fewer' : `Show all ${u.projects.length}`}
@@ -384,7 +386,7 @@ function PruneDialog({ onClose }: { onClose: () => void }) {
           />
         </div>
         {preview.error ? (
-          <p className="text-red">{errorMessage(preview.error)}</p>
+          <ErrorLine>{errorMessage(preview.error)}</ErrorLine>
         ) : !preview.data ? (
           <p className="text-tx3">Listing the registry…</p>
         ) : !p ? (
@@ -420,7 +422,7 @@ function PruneDialog({ onClose }: { onClose: () => void }) {
             </p>
           </>
         )}
-        {del.error ? <p className="text-red">{errorMessage(del.error)}</p> : null}
+        {del.error ? <ErrorLine>{errorMessage(del.error)}</ErrorLine> : null}
         {del.data ? (
           <p>
             <Link to={`/activity/jobs?job=${del.data.job_id}`} className="text-blue hover:underline">

@@ -16,7 +16,7 @@ import { lineDiff } from '../../transcript/diff.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { DiffBlocks } from '../../transcript/Transcript.js';
 import { rowsOf } from '../../ui/config.js';
-import { Chip, EmptyState, Note, Pill } from '../../ui/kit.js';
+import { Chip, EmptyState, LoadError, Note, Pill } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import {
   contentProblem,
@@ -33,6 +33,7 @@ import {
   type SkillMode,
   type SkillRow,
 } from './model.js';
+import { rovingTabIndex } from '../../ui/ariaKeys.js';
 
 type KindFilter = 'all' | SkillKind;
 const FILTERS: { key: KindFilter; label: string }[] = [
@@ -121,13 +122,28 @@ export function SkillsPanel({
             key={f.key}
             active={filter === f.key}
             onClick={() => setFilter(f.key)}
-            count={f.key === 'all' ? skills.length : skills.filter((s) => skillKind(s) === f.key).length}
+            count={
+              !list.data
+                ? undefined
+                : f.key === 'all'
+                  ? skills.length
+                  : skills.filter((s) => skillKind(s) === f.key).length
+            }
           >
             {f.label}
           </Chip>
         ))}
       </div>
-      {list.error ? <Note tone="red">{errorMessage(list.error)}</Note> : null}
+      {list.error && !list.data ? (
+        <LoadError
+          what="the skills"
+          error={list.error}
+          retrying={list.isFetching}
+          onRetry={() => void list.refetch()}
+        />
+      ) : list.error ? (
+        <Note tone="red">{errorMessage(list.error)}</Note>
+      ) : null}
       {list.data && shown.length === 0 && !current && selected !== 'new' ? (
         // A filter with no skills: one full-width empty state with its next action, not a small card beside a
         // missing editor (VM-735).
@@ -150,7 +166,9 @@ export function SkillsPanel({
         <div className="flex min-w-0 items-start gap-4 max-lg:flex-col">
           <section className="flex w-[260px] shrink-0 flex-col gap-2 max-lg:w-full" aria-label="Skills">
             {!list.data ? (
-              <Note>Loading…</Note>
+              list.error ? null : (
+                <Note>Loading…</Note>
+              )
             ) : shown.length === 0 ? (
               <Note>No skills of this kind.</Note>
             ) : (
@@ -167,7 +185,7 @@ export function SkillsPanel({
                         type="button"
                         aria-current={on ? 'true' : undefined}
                         onClick={() => setSelected(s.id)}
-                        className={`flex w-full min-w-0 flex-col gap-0.5 rounded-lg border px-2.5 py-2 text-left max-md:min-h-11 ${
+                        className={`flex w-full min-w-0 flex-col gap-0.5 rounded-lg border px-2.5 py-2 text-start max-md:min-h-11 ${
                           on ? 'border-bd bg-s2' : 'border-transparent hover:bg-s2'
                         }`}
                       >
@@ -423,12 +441,13 @@ function SkillEditor({
         </p>
       )}
       <div className="flex flex-wrap items-center gap-1 px-3.5 pt-2" role="tablist" aria-label="Skill files">
-        {['SKILL.md', ...fileNames].map((f) => (
+        {['SKILL.md', ...fileNames].map((f, i, all) => (
           <span key={f} className="inline-flex items-center">
             <button
               type="button"
               role="tab"
               aria-selected={tab === f}
+              tabIndex={rovingTabIndex(all, i, (x) => x === tab)}
               onClick={() => setTab(f)}
               className={`inline-flex h-6 items-center rounded-full px-2.5 font-mono text-[11px] max-md:h-9 ${
                 tab === f ? 'bg-s3 font-semibold text-tx' : 'text-tx3 hover:bg-s2'

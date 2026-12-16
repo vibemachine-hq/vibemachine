@@ -13,6 +13,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { Button } from '../controls.js';
+import { ErrorLine } from '../../ui/kit.js';
 
 /** Open confirmation items raised for this controller (`controller:<project id>` / `controller:global`). */
 export function openConfirmations(items: readonly InboxItem[], actor: string): InboxItem[] {
@@ -142,7 +143,7 @@ export function Confirmations({ actor }: { actor: string }) {
           </li>
         ))}
       </ul>
-      {answer.error ? <p className="px-4 pb-2 text-[12px] text-red">{errorMessage(answer.error)}</p> : null}
+      {answer.error ? <ErrorLine className="px-4 pb-2 text-[12px]">{errorMessage(answer.error)}</ErrorLine> : null}
     </section>
   );
 }

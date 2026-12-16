@@ -83,6 +83,29 @@ describe('HealthWatch (task VM-142)', () => {
     expect(open()).toEqual([]);
   });
 
+  it('a check that keeps failing with the same facts updates its item at most every HEALTH_SEEN_EVERY_MS (VM-2062)', async () => {
+    db.close();
+    db = memoryDb(now); // created_at on the watch's clock
+    events = new EventBus({ repos: db.repos, transaction: db.transaction });
+    const w = watch();
+    status['node.connection'] = 'fail';
+    await w.tick();
+    const [item] = (await w.tick()).raised;
+    const stored = () => db.repos.inbox.get(item!.id)!;
+    const first = stored();
+    for (let i = 0; i < 4; i++) {
+      now += 120_000; // 2-minute ticks, 8 min in all: the facts stay the same, the item is not rewritten
+      await w.tick();
+    }
+    expect(stored()).toMatchObject({ context: first.context, version: first.version });
+    now += 2 * 120_000; // past 10 min: one quiet last-seen refresh
+    await w.tick();
+    expect(stored().version).toBe(first.version + 1);
+    now += 120_000;
+    await w.tick();
+    expect(stored().version).toBe(first.version + 1);
+  });
+
   it('damps flapping: a single bad tick between good ones never opens an item; a blip does not resolve one', async () => {
     const w = watch();
     for (const s of ['fail', 'ok', 'fail', 'ok', 'warn', 'ok'] as DoctorStatus[]) {

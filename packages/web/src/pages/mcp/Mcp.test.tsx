@@ -41,8 +41,9 @@ const generated = {
   source: 'integration:Linear Team',
 } as unknown as McpServer;
 
-function render(node: ReactNode, servers: McpServer[] = [context7]) {
+function render(node: ReactNode, servers: McpServer[] = [context7], nodes?: { connected_at: string | null }[]) {
   const c = new QueryClient();
+  if (nodes) c.setQueryData(['nodes', 'list'], nodes);
   c.setQueryData(MCP_KEY, servers);
   c.setQueryData(
     ['integrations', 'list'],
@@ -83,6 +84,24 @@ describe('MCP pages polish (task 347)', () => {
     expect(html).toMatch(
       /<span class="ml-auto flex w-\[34px\] shrink-0 justify-end"><button[^>]*aria-label="Disable context7"/,
     );
+  });
+});
+
+describe('Check now without a connected node (VM-2098)', () => {
+  it('is disabled with the reason up front instead of a 409; one connected node enables it', () => {
+    const none = render(
+      <McpDrawer server={context7} onClose={() => undefined} />,
+      [context7],
+      [{ connected_at: null }],
+    );
+    expect(none).toContain('No node is connected: a check runs on a connected node.');
+    expect(none).toMatch(/<button[^>]*disabled=""[^>]*>Check now<\/button>/);
+    const one = render(
+      <McpDrawer server={context7} onClose={() => undefined} />,
+      [context7],
+      [{ connected_at: '2026-12-15T10:00:00Z' }],
+    );
+    expect(one).not.toContain('No node is connected');
   });
 });
 

@@ -12,6 +12,7 @@ import { isViewableImage, taskAttachmentsKey } from './board/TaskAttachments.js'
 import { contentUrl } from './runs/RunArtifacts.js';
 import { useTaskRuns } from './board/TaskDrawer.js';
 import { usd } from '../ui/format.js';
+import { ErrorLine } from '../ui/kit.js';
 
 /** Whether an inbox item is a design's review item. */
 export const isDesignReview = (item: Pick<InboxItem, 'type' | 'gate'>) =>
@@ -32,7 +33,7 @@ export function DesignScreens({ taskId }: { taskId: string }) {
       (await api.ops.listTaskAttachments({ params: { id: taskId }, query: { limit: 200 } })).items as Artifact[],
   });
   const shots = designShots(list.data ?? []);
-  if (list.error) return <p className="text-[12px] text-red">{errorMessage(list.error)}</p>;
+  if (list.error) return <ErrorLine className="text-[12px]">{errorMessage(list.error)}</ErrorLine>;
   if (list.isPending) return <p className="text-[12px] text-tx3">Loading screenshots…</p>;
   if (!shots.length) return <p className="text-[12px] text-tx3">The design run attached no screenshots.</p>;
   return (
@@ -44,7 +45,7 @@ export function DesignScreens({ taskId }: { taskId: string }) {
               type="button"
               aria-label={`View ${s.name}`}
               onClick={() => setViewing(i)}
-              className="flex w-full min-w-0 flex-col gap-1 rounded-md border border-bd p-1.5 text-left hover:bg-s2"
+              className="flex w-full min-w-0 flex-col gap-1 rounded-md border border-bd p-1.5 text-start hover:bg-s2"
             >
               <img
                 src={contentUrl(s.id)}

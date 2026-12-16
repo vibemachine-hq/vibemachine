@@ -14,6 +14,7 @@ import { Button } from '../pages/controls.js';
 import { useChatRequests } from './chatRequestParts.js';
 import type { OwnerAnswer } from './model.js';
 import { answerOf, deliveryKey, useRunDelivery } from './owner.js';
+import { ErrorLine } from '../ui/kit.js';
 
 /** The queued messages of a run (oldest first). */
 export function queuedOf(items: readonly RunInputRecord[] | undefined): RunInputRecord[] {
@@ -128,7 +129,7 @@ function QueuedItem({ item, requests }: { item: RunInputRecord; requests: readon
           </div>
         </div>
       )}
-      {error ? <p className="text-[12px] text-red">{errorMessage(error)}</p> : null}
+      {error ? <ErrorLine className="text-[12px]">{errorMessage(error)}</ErrorLine> : null}
     </li>
   );
 }

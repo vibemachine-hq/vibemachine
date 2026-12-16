@@ -16,7 +16,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
-import { Pill } from '../../ui/kit.js';
+import { ErrorLine, Pill } from '../../ui/kit.js';
 import { Button, Dialog, INPUT, Segmented, Tag } from '../controls.js';
 import { stageRecord, stageValue } from '../settings/GeneralSettings.js';
 import { categoryLabel, CELL_LABEL, sizeLabel, TOOL_CATALOG_KEY, type CatalogTool, type NodeCell } from './model.js';
@@ -388,7 +388,7 @@ export function ToolDrawer({
             </Button>
           </Section>
         ) : null}
-        {error ? <p className="px-4 py-2 text-[12px] text-red">{errorMessage(error)}</p> : null}
+        {error ? <ErrorLine className="px-4 py-2 text-[12px]">{errorMessage(error)}</ErrorLine> : null}
       </div>
       <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-bd px-4 py-2.5 text-[12px] text-tx3">
         Changes join the page's Save bar
@@ -461,7 +461,9 @@ function NewestVersion({ name, installed }: { name: string; installed: string | 
         </button>
       </p>
       {(check.error ?? latest.error) ? (
-        <p className="text-[12px] [overflow-wrap:anywhere] text-red">{errorMessage(check.error ?? latest.error)}</p>
+        <ErrorLine className="text-[12px] [overflow-wrap:anywhere]">
+          {errorMessage(check.error ?? latest.error)}
+        </ErrorLine>
       ) : l?.error ? (
         <p className="text-[12px] [overflow-wrap:anywhere] text-red">{`The last check failed: ${l.error}`}</p>
       ) : null}

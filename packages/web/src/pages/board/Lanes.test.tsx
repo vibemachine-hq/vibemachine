@@ -149,7 +149,7 @@ describe('lanes on the board (task 476)', () => {
     expect(html).toContain('(owner-set)');
     expect(html).toContain('+ Lane</button>');
     expect(html).toContain('the project works in one stream');
-    expect(html).toContain('href="/projects/shop/settings?section=models"');
+    expect(html).toContain('href="/projects/shop/settings?setting=workflow.max_dev_runs"');
   });
 
   it('lanes off with a lane still open (dev_runs lowered to 1, VM-1259): no + Lane, the chip says lanes off', () => {

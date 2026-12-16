@@ -863,7 +863,8 @@ test('settings: about, updates and backups', async ({ page }, info) => {
       // The real thing first: the seeded master has a data dir, so Back up now takes a backup through the job.
       await page.goto(`${base()}/settings/updates`);
       await settle(page);
-      await expect(page.getByRole('heading', { name: 'Backups' })).toBeVisible();
+      // exact (VM-2111): the top bar's h1 'Settings / Updates & backups' contains it too.
+      await expect(page.getByRole('heading', { name: 'Backups', exact: true })).toBeVisible();
       await expect(page.getByText('coming soon', { exact: false })).toHaveCount(0);
       await page.getByRole('button', { name: 'Back up now' }).click();
       await page

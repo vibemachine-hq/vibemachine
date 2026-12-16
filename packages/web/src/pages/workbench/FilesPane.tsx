@@ -11,7 +11,7 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { DiffBlocks } from '../../transcript/Transcript.js';
 import { parseUnified, type DiffFile } from '../../transcript/diff.js';
-import { Card, CardHeader, EmptyState, Note, Pill, SCROLL_FADE, type Tone } from '../../ui/kit.js';
+import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, SCROLL_FADE, type Tone } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { NoReadyNode } from '../NoReadyNode.js';
 import { reposKey } from '../repos/ReposPage.js';
@@ -124,7 +124,7 @@ export function FilesPane({ project }: { project: Project }) {
             </div>
           ) : tree.error ? (
             <div className="flex flex-col gap-2 px-4 py-3 text-[13px]">
-              <p className="text-red">{errorMessage(tree.error)}</p>
+              <ErrorLine>{errorMessage(tree.error)}</ErrorLine>
               <p className="text-tx3">
                 Files come from a node&apos;s copy of the repo: a branch shows after the first run on a node, a run
                 worktree while the run is active.
@@ -439,7 +439,7 @@ function TreeLevel({
             <button
               type="button"
               onClick={() => onToggle(e.path)}
-              className="flex h-7 w-full min-w-0 items-center gap-1.5 pr-3 text-left text-[13px] hover:bg-s2 max-md:h-10"
+              className="flex h-7 w-full min-w-0 items-center gap-1.5 pr-3 text-start text-[13px] hover:bg-s2 max-md:h-10"
               style={{ paddingLeft: 8 + depth * 14 }}
             >
               <ChevronRight
@@ -507,7 +507,7 @@ function FileRow({
       onClick={() => !deleted && onOpen(entry.path)}
       disabled={deleted || entry.type === 'submodule'}
       title={entry.path}
-      className={`flex h-7 w-full min-w-0 items-center gap-1.5 pr-3 text-left text-[13px] max-md:h-10 ${
+      className={`flex h-7 w-full min-w-0 items-center gap-1.5 pr-3 text-start text-[13px] max-md:h-10 ${
         selected ? 'bg-s3 font-semibold' : 'hover:bg-s2'
       } ${deleted ? 'text-tx3 line-through' : ''}`}
       style={{ paddingLeft: 8 + depth * 14 + 18 }}
@@ -551,7 +551,7 @@ function SearchResults({
         </button>
       </div>
       {res.error ? (
-        <p className="px-2 text-[13px] text-red">{errorMessage(res.error)}</p>
+        <ErrorLine className="px-2 text-[13px]">{errorMessage(res.error)}</ErrorLine>
       ) : !res.data ? (
         <Note>Searching…</Note>
       ) : res.data.names.length + res.data.matches.length === 0 ? (
@@ -563,7 +563,7 @@ function SearchResults({
               <button
                 type="button"
                 onClick={() => onOpen(p)}
-                className="flex w-full min-w-0 items-center gap-1.5 rounded px-2 py-1 text-left hover:bg-s2"
+                className="flex w-full min-w-0 items-center gap-1.5 rounded px-2 py-1 text-start hover:bg-s2"
               >
                 <File size={13} aria-hidden="true" className="shrink-0 text-tx3" />
                 <span className="min-w-0 truncate font-mono text-[12px]">{p}</span>
@@ -575,7 +575,7 @@ function SearchResults({
               <button
                 type="button"
                 onClick={() => onOpen(m.path, m.line)}
-                className="flex w-full min-w-0 flex-col rounded px-2 py-1 text-left hover:bg-s2"
+                className="flex w-full min-w-0 flex-col rounded px-2 py-1 text-start hover:bg-s2"
               >
                 <span className="truncate font-mono text-[11px] text-tx3">{`${m.path}:${m.line}`}</span>
                 <span className="truncate font-mono text-[12px]">{m.text.trim()}</span>
@@ -635,7 +635,7 @@ function DiffPane({
         }
       />
       {res.error ? (
-        <p className="px-4 py-3 text-[13px] text-red">{errorMessage(res.error)}</p>
+        <ErrorLine className="px-4 py-3 text-[13px]">{errorMessage(res.error)}</ErrorLine>
       ) : !res.data ? (
         <Note>Loading the diff…</Note>
       ) : res.data.files.length === 0 ? (

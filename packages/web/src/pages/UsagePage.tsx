@@ -236,7 +236,7 @@ function useUsageReport(
   });
 }
 
-function useStats(breakdown: UsageBreakdown, win: UsageWindow, project: string | null) {
+function useStats(breakdown: UsageBreakdown, win: UsageWindow, project: string | null, enabled = true) {
   return useQuery({
     queryKey: ['runs', 'stats', 'usage-page', breakdown, win.since, win.until, project],
     queryFn: async () =>
@@ -244,6 +244,7 @@ function useStats(breakdown: UsageBreakdown, win: UsageWindow, project: string |
         query: { group_by: GROUP_BY[breakdown], ...windowQuery(win), ...(project ? { project } : {}) } as never,
       })) as RunStats,
     refetchInterval: win.until ? false : 60_000,
+    enabled,
   });
 }
 
@@ -404,13 +405,16 @@ export function UsagePage() {
       { replace: true },
     );
   const projectList = useProjects();
-  const totals = useStats('project', period, project);
+  // VM-2085: no per-project request before the list knows the slug, none at all for a slug it lacks (a stale link).
+  const scope = projectScope(project, projectList.data, projectList.error);
+  const ready = scope !== 'loading' && scope !== 'unknown';
+  const totals = useStats('project', period, project, ready);
   const sum = totals.data ? sumGroups(totals.data.groups) : null;
-  const prevTotals = useStats('project', prev, project);
+  const prevTotals = useStats('project', prev, project, ready);
   const prevSum = prevTotals.data ? sumGroups(prevTotals.data.groups) : null;
   const chart = chartWindows(period);
-  const report = useUsageReport(chart.cur, period.by, project, split);
-  const prevReport = useUsageReport(chart.prev, period.by, project, false);
+  const report = useUsageReport(chart.cur, period.by, project, split, ready);
+  const prevReport = useUsageReport(chart.prev, period.by, project, false, ready);
   const avg = (g: typeof sum) => (g && g.timed ? g.duration_ms / g.timed : null);
   const slug = periodSlug(period);
   return (
@@ -469,110 +473,116 @@ export function UsagePage() {
         error={projectList.error}
         onClear={() => set('project', null)}
       />
-      {totals.error ? <Note tone="red">{errorMessage(totals.error)}</Note> : null}
-      <div className="grid grid-cols-4 gap-3 max-lg:grid-cols-2" data-testid="usage-kpis">
-        <Kpi
-          label="Cost"
-          value={sum ? usd(sum.cost_usd) : '…'}
-          delta={<Delta cur={sum?.cost_usd} prev={prevSum?.cost_usd} format={usd} good="down" vs={vs} />}
-          sub={report.data?.totals.unpriced ? `excl. ${report.data.totals.unpriced} unpriced` : 'priced usage'}
-        />
-        <Kpi
-          label="Tokens"
-          value={sum ? tokens(totalTokens(sum)) : '…'}
-          delta={
-            <Delta
-              cur={sum ? totalTokens(sum) : null}
-              prev={prevSum ? totalTokens(prevSum) : null}
-              format={tokens}
-              vs={vs}
+      {/* The note above is the whole page for a slug that is no project; the list loading is one line (VM-2085). */}
+      {scope === 'loading' ? <Note>Loading…</Note> : null}
+      {ready ? (
+        <>
+          {totals.error ? <Note tone="red">{errorMessage(totals.error)}</Note> : null}
+          <div className="grid grid-cols-4 gap-3 max-lg:grid-cols-2" data-testid="usage-kpis">
+            <Kpi
+              label="Cost"
+              value={sum ? usd(sum.cost_usd) : '…'}
+              delta={<Delta cur={sum?.cost_usd} prev={prevSum?.cost_usd} format={usd} good="down" vs={vs} />}
+              sub={report.data?.totals.unpriced ? `excl. ${report.data.totals.unpriced} unpriced` : 'priced usage'}
             />
-          }
-          sub={
-            sum ? (
-              <span title={tokenParts(sum).join(' · ')}>
-                {tokenParts(sum).map((p, i) => (
-                  // Wraps between the parts only (phone: the tile is half the width).
-                  <Fragment key={p}>
-                    {i > 0 ? ' · ' : null}
-                    <span className="whitespace-nowrap">{p}</span>
-                  </Fragment>
-                ))}
-              </span>
-            ) : null
-          }
-          wrap
-        />
-        <Kpi
-          label="Runs"
-          value={sum ? sum.runs : '…'}
-          delta={<Delta cur={sum?.runs} prev={prevSum?.runs} format={String} vs={vs} />}
-          sub={
-            sum ? (
-              <span title="Ended dev, test, merge and research runs; chat and controller sessions are not counted">
-                <span className="whitespace-nowrap">{runsSub(sum)}</span>
-                {testTasksSub(sum) ? (
-                  <span
-                    title={`${sum.test_tasks!.tasks} tasks verified or rejected in ${sum.test_tasks!.runs} ended test runs`}
-                  >
-                    {' · '}
-                    <span className="whitespace-nowrap">{testTasksSub(sum)}</span>
+            <Kpi
+              label="Tokens"
+              value={sum ? tokens(totalTokens(sum)) : '…'}
+              delta={
+                <Delta
+                  cur={sum ? totalTokens(sum) : null}
+                  prev={prevSum ? totalTokens(prevSum) : null}
+                  format={tokens}
+                  vs={vs}
+                />
+              }
+              sub={
+                sum ? (
+                  <span title={tokenParts(sum).join(' · ')}>
+                    {tokenParts(sum).map((p, i) => (
+                      // Wraps between the parts only (phone: the tile is half the width).
+                      <Fragment key={p}>
+                        {i > 0 ? ' · ' : null}
+                        <span className="whitespace-nowrap">{p}</span>
+                      </Fragment>
+                    ))}
                   </span>
-                ) : null}
-              </span>
-            ) : null
-          }
-          wrap
-        />
-        <Kpi
-          label="Average run"
-          value={sum ? shortDuration(avg(sum)) : '…'}
-          delta={
-            sum && prevSum && avg(sum) !== null && avg(prevSum) !== null ? (
-              <Delta cur={avg(sum)} prev={avg(prevSum)} format={shortDuration} vs={vs} />
-            ) : null
-          }
-          sub={
-            sum ? (
-              <span title="Ended runs and sessions with a start and an end time">
-                {`${sum.timed} timed run${sum.timed === 1 ? '' : 's'}`}
-              </span>
-            ) : null
-          }
-        />
-      </div>
-      <UsageChart
-        report={report.data}
-        prevReport={prevReport.data}
-        error={report.error}
-        metric={metric}
-        onMetric={(m) => set('metric', m === 'cost' ? null : m)}
-        split={split}
-        onSplit={(on) => set('split', on ? 'account' : null)}
-        period={period}
-        vs={vs}
-      />
-      {/* Per account: limit windows, plan, capacity, forecast and their history (VM-1008). */}
-      <AccountsSection query={historyQuery(period)} slug={slug} />
-      {/* Per node: CPU, memory used vs reserved by runs, disk and runs, with the runs behind a bucket (VM-1011). */}
-      <NodesSection query={historyQuery(period)} slug={slug} />
-      {/* Side by side on wide screens: a full 1240 px row left ~750 px between a name and its numbers (VM-433). */}
-      <div className="grid min-w-0 items-start gap-3 min-[1600px]:grid-cols-2">
-        <Breakdown
-          breakdown={breakdown}
-          onBreakdown={(b) => set('by', b === 'project' ? null : b)}
-          win={period}
-          prev={prev}
-          vs={vs}
-          slug={slug}
-          project={project}
-        />
-        <TopRuns win={period} slug={slug} project={project} />
-      </div>
-      {/* Where the money goes: work vs sessions, by project/mode/lane/milestone, top tasks and runs (VM-1009). */}
-      <SpendSection win={period} prev={prev} vs={vs} slug={slug} project={project} />
-      {/* Cache share and savings, wasted spend, cost per finished task and throughput (VM-1010). */}
-      <EfficiencySection win={period} prev={prev} vs={vs} slug={slug} project={project} />
+                ) : null
+              }
+              wrap
+            />
+            <Kpi
+              label="Runs"
+              value={sum ? sum.runs : '…'}
+              delta={<Delta cur={sum?.runs} prev={prevSum?.runs} format={String} vs={vs} />}
+              sub={
+                sum ? (
+                  <span title="Ended dev, test, merge and research runs; chat and controller sessions are not counted">
+                    <span className="whitespace-nowrap">{runsSub(sum)}</span>
+                    {testTasksSub(sum) ? (
+                      <span
+                        title={`${sum.test_tasks!.tasks} tasks verified or rejected in ${sum.test_tasks!.runs} ended test runs`}
+                      >
+                        {' · '}
+                        <span className="whitespace-nowrap">{testTasksSub(sum)}</span>
+                      </span>
+                    ) : null}
+                  </span>
+                ) : null
+              }
+              wrap
+            />
+            <Kpi
+              label="Average run"
+              value={sum ? shortDuration(avg(sum)) : '…'}
+              delta={
+                sum && prevSum && avg(sum) !== null && avg(prevSum) !== null ? (
+                  <Delta cur={avg(sum)} prev={avg(prevSum)} format={shortDuration} vs={vs} />
+                ) : null
+              }
+              sub={
+                sum ? (
+                  <span title="Ended runs and sessions with a start and an end time">
+                    {`${sum.timed} timed run${sum.timed === 1 ? '' : 's'}`}
+                  </span>
+                ) : null
+              }
+            />
+          </div>
+          <UsageChart
+            report={report.data}
+            prevReport={prevReport.data}
+            error={report.error}
+            metric={metric}
+            onMetric={(m) => set('metric', m === 'cost' ? null : m)}
+            split={split}
+            onSplit={(on) => set('split', on ? 'account' : null)}
+            period={period}
+            vs={vs}
+          />
+          {/* Per account: limit windows, plan, capacity, forecast and their history (VM-1008). */}
+          <AccountsSection query={historyQuery(period)} slug={slug} />
+          {/* Per node: CPU, memory used vs reserved by runs, disk and runs, with the runs behind a bucket (VM-1011). */}
+          <NodesSection query={historyQuery(period)} slug={slug} />
+          {/* Side by side on wide screens: a full 1240 px row left ~750 px between a name and its numbers (VM-433). */}
+          <div className="grid min-w-0 items-start gap-3 min-[1600px]:grid-cols-2">
+            <Breakdown
+              breakdown={breakdown}
+              onBreakdown={(b) => set('by', b === 'project' ? null : b)}
+              win={period}
+              prev={prev}
+              vs={vs}
+              slug={slug}
+              project={project}
+            />
+            <TopRuns win={period} slug={slug} project={project} />
+          </div>
+          {/* Where the money goes: work vs sessions, by project/mode/lane/milestone, top tasks and runs (VM-1009). */}
+          <SpendSection win={period} prev={prev} vs={vs} slug={slug} project={project} />
+          {/* Cache share and savings, wasted spend, cost per finished task and throughput (VM-1010). */}
+          <EfficiencySection win={period} prev={prev} vs={vs} slug={slug} project={project} />
+        </>
+      ) : null}
     </div>
   );
 }
@@ -648,7 +658,8 @@ function UsageChart({
       : totalTokens(prevReport.totals)
     : null;
   const shown = hover !== null ? buckets.find((b) => b.at === hover) : undefined;
-  const by = report?.by ?? 'hour';
+  // The period's own bucket until the report is there (VM-2085: '7 days' read 'Cost per hour' while loading).
+  const by = report?.by ?? period.by;
   const unit = by === 'day' ? 'day' : 'hour';
   return (
     <Card>
@@ -786,10 +797,12 @@ const BREAKDOWN_LABEL: Record<UsageBreakdown, string> = {
   task: 'Tasks',
 };
 
-const TH = 'px-3 py-2 text-left text-[12px] font-medium text-tx3';
+const TH = 'px-3 py-2 text-start text-[12px] font-medium text-tx3';
 // Phones: 44 px rows, so each row's link keeps its whole VM-367 hit area (VM-1872).
 const TD = 'px-3 py-2 align-middle max-md:py-3.5';
 const NUM = 'text-right font-mono tabular-nums';
+/** A breakdown row's name: one truncated line on desktop (hover title), wrapped whole on phones (no hover, VM-2063). */
+const NAME = 'truncate max-md:whitespace-normal max-md:[overflow-wrap:anywhere]';
 
 function Breakdown({
   breakdown,
@@ -926,11 +939,11 @@ function Breakdown({
             <thead>
               <tr className="border-b border-bd">
                 <th className={`${TH} w-auto`}>{BREAKDOWN_LABEL[breakdown].slice(0, -1)}</th>
-                <th className={`${TH} w-[64px] text-right`}>Runs</th>
+                <th className={`${TH} w-[64px] text-right max-md:w-[48px] max-md:px-1.5`}>Runs</th>
                 <th className={`${TH} w-[84px] text-right max-md:hidden`}>Succeeded</th>
                 <th className={`${TH} w-[84px] text-right max-md:hidden`}>Tokens</th>
-                <th className={`${TH} w-[84px] text-right`}>Cost</th>
-                <th className={`${TH} w-[72px] text-right`} title={`Cost vs ${vs}`}>
+                <th className={`${TH} w-[84px] text-right max-md:w-[68px] max-md:px-1.5`}>Cost</th>
+                <th className={`${TH} w-[72px] text-right max-md:w-[64px] max-md:px-1.5`} title={`Cost vs ${vs}`}>
                   Change
                 </th>
                 <th className={`${TH} w-[92px] text-right max-md:hidden`}>Avg time</th>
@@ -942,27 +955,31 @@ function Breakdown({
                 return (
                   <tr key={JSON.stringify(g.key)} className="border-b border-bd last:border-b-0">
                     <td className={`${TD} min-w-0`}>
-                      <div className="flex min-w-0 items-center gap-1.5" title={n.key ? `${n.key} ${n.text}` : n.text}>
+                      {/* Phones have no hover title (VM-2063): the name wraps under its key. */}
+                      <div
+                        className="flex min-w-0 items-center gap-1.5 max-md:flex-wrap max-md:gap-x-1.5 max-md:gap-y-0"
+                        title={n.key ? `${n.key} ${n.text}` : n.text}
+                      >
                         {n.color !== undefined ? <AccountDot color={n.color} /> : null}
                         {n.key ? <span className="shrink-0 font-mono text-[12px] text-tx2">{n.key}</span> : null}
                         {n.href ? (
                           <Link
                             to={n.href}
-                            className={`min-w-0 truncate hover:underline ${n.mono ? 'font-mono text-[12px]' : ''}`}
+                            className={`min-w-0 hover:underline ${NAME} ${n.mono ? 'font-mono text-[12px]' : ''}`}
                           >
                             {n.text}
                           </Link>
                         ) : (
-                          <span className={`min-w-0 truncate ${n.mono ? 'font-mono text-[12px]' : ''}`}>{n.text}</span>
+                          <span className={`min-w-0 ${NAME} ${n.mono ? 'font-mono text-[12px]' : ''}`}>{n.text}</span>
                         )}
                       </div>
                       {n.sub ? <div className="truncate text-[12px] text-tx3">{n.sub}</div> : null}
                     </td>
-                    <td className={`${TD} ${NUM}`}>{g.runs}</td>
+                    <td className={`${TD} ${NUM} max-md:px-1.5`}>{g.runs}</td>
                     <td className={`${TD} ${NUM} max-md:hidden`}>{successRate(g)}</td>
                     <td className={`${TD} ${NUM} max-md:hidden`}>{tokens(totalTokens(g))}</td>
-                    <td className={`${TD} ${NUM}`}>{usd(g.cost_usd)}</td>
-                    <td className={`${TD} ${NUM}`}>
+                    <td className={`${TD} ${NUM} max-md:px-1.5`}>{usd(g.cost_usd)}</td>
+                    <td className={`${TD} ${NUM} max-md:px-1.5`}>
                       <Delta
                         cur={g.cost_usd}
                         prev={prevCost ? (prevCost.get(JSON.stringify(g.key)) ?? 0) : null}

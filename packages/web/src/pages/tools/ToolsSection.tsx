@@ -13,7 +13,7 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
-import { Card, CardHeader, Chip, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
+import { Card, CardHeader, Chip, ErrorLine, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
 import { NoReadyNode } from '../NoReadyNode.js';
 import { Button, INPUT, Segmented, Tag, Toggle } from '../controls.js';
@@ -174,10 +174,10 @@ function ToolsTab({ rows, editing }: { rows: readonly ConfigRow[]; editing: Conf
       {catalog.error ? (
         <Card>
           <CardHeader title="Catalog" />
-          <p className="flex flex-wrap items-center gap-2 px-4 py-3 text-[13px] text-red">
+          <ErrorLine className="flex flex-wrap items-center gap-2 px-4 py-3 text-[13px]">
             {`The catalog did not load: ${errorMessage(catalog.error)}`}
             <Button onClick={() => void catalog.refetch()}>Retry</Button>
-          </p>
+          </ErrorLine>
         </Card>
       ) : !catalog.data ? (
         <CatalogSkeleton />
@@ -370,7 +370,10 @@ function CatalogCard({
         </div>
       ) : null}
       {checked || check.error ? (
-        <p className={`border-b border-bd px-4 py-2 text-[12px] ${check.error ? 'text-red' : 'text-tx2'}`}>
+        <p
+          role={check.error ? 'alert' : 'status'}
+          className={`border-b border-bd px-4 py-2 text-[12px] ${check.error ? 'text-red' : 'text-tx2'}`}
+        >
           {check.error ? errorMessage(check.error) : checked}
         </p>
       ) : null}
@@ -523,7 +526,7 @@ export function ToolRow({
             <button
               type="button"
               onClick={onOpen}
-              className="truncate text-left font-mono text-[13px] font-semibold hover:underline"
+              className="truncate text-start font-mono text-[13px] font-semibold hover:underline"
               title={`Details of ${t.name}`}
             >
               {t.name}
@@ -613,7 +616,7 @@ function VersionMatrix({
     <div className="overflow-x-auto">
       <table className="w-full min-w-[560px] text-[13px]" aria-label="Versions by node">
         <thead>
-          <tr className="border-b border-bd text-left text-[11px] tracking-[.04em] text-tx3 uppercase">
+          <tr className="border-b border-bd text-start text-[11px] tracking-[.04em] text-tx3 uppercase">
             <th className="px-4 py-2 font-semibold">Tool</th>
             {states.refs.map((n) => (
               <th key={n.id} className="px-2 py-2 font-mono font-semibold normal-case">

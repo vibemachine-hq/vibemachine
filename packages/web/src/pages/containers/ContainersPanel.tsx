@@ -13,7 +13,7 @@ import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
 import { SortTh, statusRank, useTableSort } from '../../ui/sort.js';
-import { Card, CardHeader, Chip, EmptyState, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
+import { Card, CardHeader, Chip, EmptyState, ErrorLine, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
 import { Button, Dialog, Toggle } from '../controls.js';
 import { AddNodeDialog } from '../provisions/AddNodeDialog.js';
 import {
@@ -121,8 +121,9 @@ export function ContainersPanel(
   // "reported no containers" empty state — nothing was read.
   if ('error' in all && all.error && empty) {
     const failed = (
-      <div className="flex min-w-0 flex-col items-start gap-2" role="alert">
-        <p className="text-[13px] break-words text-red">{`The node cannot read Docker: ${all.error}`}</p>
+      // The ErrorLine is the alert; the box around it is not one too (VM-2114).
+      <div className="flex min-w-0 flex-col items-start gap-2">
+        <ErrorLine className="text-[13px] break-words">{`The node cannot read Docker: ${all.error}`}</ErrorLine>
         <p className="text-[12px] text-tx2">
           Start Docker on the machine (or let the node user reach its socket); the node reports again within a minute.
           {'receivedAt' in all && all.receivedAt ? (
@@ -350,7 +351,7 @@ function useNarrow<T extends HTMLElement>(px: number): [(el: T | null) => void, 
   return [ref, narrow];
 }
 
-const th = 'px-2 py-1.5 text-left text-[11px] font-semibold tracking-wide text-tx3 uppercase';
+const th = 'px-2 py-1.5 text-start text-[11px] font-semibold tracking-wide text-tx3 uppercase';
 const td = 'px-2 py-2 align-middle';
 
 function ContainerTable({
@@ -422,7 +423,7 @@ function ContainerTable({
                   <tr className="bg-s2">
                     <th
                       colSpan={compact ? cols - 2 : cols}
-                      className="px-4 py-1 text-left text-[12px] font-semibold text-tx2"
+                      className="px-4 py-1 text-start text-[12px] font-semibold text-tx2"
                     >
                       {`${g.label} · ${g.items.length}`}
                     </th>
@@ -712,7 +713,11 @@ function ContainerActions({
           </>
         ) : null}
       </div>
-      {act.error ? <span className="text-[12px] text-red">{errorMessage(act.error)}</span> : null}
+      {act.error ? (
+        <span role="alert" className="text-[12px] text-red">
+          {errorMessage(act.error)}
+        </span>
+      ) : null}
       {confirming && confirm ? (
         <Dialog
           title={confirm.title}
@@ -784,7 +789,7 @@ function MoreMenu({ label, items, disabled }: { label: string; items: MoreItem[]
         <div
           role="menu"
           aria-label={label}
-          className="absolute right-0 z-30 mt-1 w-40 rounded-lg border border-bd bg-s1 py-1 text-left shadow-xl"
+          className="absolute right-0 z-30 mt-1 w-40 rounded-lg border border-bd bg-s1 py-1 text-start shadow-xl"
         >
           {items.map((it) => (
             <button
@@ -896,8 +901,8 @@ function LogsDialog({ container: c, onClose }: { container: CContainer; onClose:
         </>
       }
     >
-      {tail.error && !follow ? <p className="mb-2 text-red">{errorMessage(tail.error)}</p> : null}
-      {streamError ? <p className="mb-2 text-red">{streamError}</p> : null}
+      {tail.error && !follow ? <ErrorLine className="mb-2">{errorMessage(tail.error)}</ErrorLine> : null}
+      {streamError ? <ErrorLine className="mb-2">{streamError}</ErrorLine> : null}
       <pre
         ref={pre}
         aria-label="Container log"
@@ -976,7 +981,11 @@ function ImageRow({ i, scope, current }: { i: CImage; scope: Scope; current: boo
           <Trash2 size={14} aria-hidden="true" />
         </Button>
       ) : null}
-      {rm.error ? <span className="basis-full text-[12px] text-red">{errorMessage(rm.error)}</span> : null}
+      {rm.error ? (
+        <span role="alert" className="basis-full text-[12px] text-red">
+          {errorMessage(rm.error)}
+        </span>
+      ) : null}
       {confirm ? (
         <Dialog
           title={`Delete ${name}?`}
@@ -1045,7 +1054,11 @@ function VolumeRow({ v, scope }: { v: CVolume; scope: Scope }) {
           <Trash2 size={14} aria-hidden="true" />
         </Button>
       ) : null}
-      {rm.error ? <span className="basis-full text-[12px] text-red">{errorMessage(rm.error)}</span> : null}
+      {rm.error ? (
+        <span role="alert" className="basis-full text-[12px] text-red">
+          {errorMessage(rm.error)}
+        </span>
+      ) : null}
       {confirm ? (
         <Dialog
           title={`Delete ${v.name}?`}
@@ -1195,9 +1208,9 @@ function PruneDialog({
             ))}
           </select>
         </fieldset>
-        {start.error ? <p className="text-red">{errorMessage(start.error)}</p> : null}
+        {start.error ? <ErrorLine>{errorMessage(start.error)}</ErrorLine> : null}
         {done && done.status !== 'succeeded' ? (
-          <p className="text-red">{`The job ${done.status}: ${done.error ?? ''}`}</p>
+          <ErrorLine>{`The job ${done.status}: ${done.error ?? ''}`}</ErrorLine>
         ) : null}
         {running && jobId ? <p className="text-tx3">{job.data?.progress.message || 'Waiting for the node…'}</p> : null}
         {preview && !applied ? (

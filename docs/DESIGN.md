@@ -13,7 +13,9 @@ JetBrains Mono for identifiers, numbers, commands, paths, metrics. No gradients,
 
 ## 2. Tokens
 Expose as CSS custom properties on `.vm-dark` / `.vm-light` (root class chosen from user setting → `prefers-color-scheme`
-→ dark) and map them in `tailwind.config` (`colors: { bg: 'var(--bg)', s1: 'var(--s1)', … }`).
+→ dark) and map them in `tailwind.config` (`colors: { bg: 'var(--bg)', s1: 'var(--s1)', … }`). The theme control (sidebar
+footer, phone More) cycles System → Light → Dark; System follows an OS switch live, and `<meta name="theme-color">` takes
+the shown theme's `--bg` (VM-2082).
 
 | Token | Dark | Light | Use |
 |---|---|---|---|
@@ -25,19 +27,20 @@ Expose as CSS custom properties on `.vm-dark` / `.vm-light` (root class chosen f
 | `--tx` | `#E7E9EC` | `#14171C` | primary text |
 | `--tx2` | `#A9B1BD` | `#454D5A` | secondary text |
 | `--tx3` | `#8B94A1` | `#5B6371` | labels, meta (passes 4.5:1 on s1) |
-| `--ac` / `--acTx` | `#FF8C42` / `#1A0F05` | `#C2410C` / `#FFFFFF` | primary button, active tab underline, owner-action badges, blocked, approvals |
-| `--ac2` | `#FFB07A` | `#9A3412` | accent hover / secondary orange (charts, focus ring) |
-| `--blue` | `#6CB6FF` | `#0B5FBF` | in progress, dev mode, info, links |
-| `--yellow` | `#E9C46A` | `#8A6A00` | review, test mode, proposals, warm temperature |
-| `--teal` | `#4FD1C5` | `#08747D` | verified, task-level provenance |
-| `--green` | `#5BD47A` | `#1A7A35` | done, ok, healthy |
-| `--red` | `#FF7B72` | `#C22F28` | urgent, failed, limited, destructive |
+| `--ac` / `--acTx` | `#FF8C42` / `#1A0F05` | `#A5370A` / `#FFFFFF` | primary button, active tab underline, owner-action badges, blocked, approvals |
+| `--ac2` | `#FFB07A` | `#832C0F` | accent hover / secondary orange (charts, focus ring) |
+| `--blue` | `#6CB6FF` | `#0A56AC` | in progress, dev mode, info, links |
+| `--yellow` | `#E9C46A` | `#755A00` | review, test mode, proposals, warm temperature |
+| `--teal` | `#4FD1C5` | `#07636A` | verified, task-level provenance |
+| `--green` | `#5BD47A` | `#16682D` | done, ok, healthy |
+| `--red` | `#FF7B72` | `#A52822` | urgent, failed, limited, destructive |
 | `--gray` | `#8B94A1` | `#5B6371` | backlog, idle, disconnected |
 | `--addBg` / `--delBg` | green/red at 12 % | 10 % | diff lines |
 | `--scrim` | `rgba(5,6,8,.62)` | `rgba(20,23,28,.38)` | dialog / palette backdrop |
 | terminal surface | `#0B0D10` / text `#D7DBE0` | same | terminals and log viewers stay dark in both themes |
 
-Tinted fills: `color-mix(in srgb, <colour> 15%, transparent)` behind text of that colour (pills).
+Tinted fills: `color-mix(in srgb, <colour> 15%, transparent)` behind text of that colour (pills). The light tones are
+dark enough for 4.5:1 on such a tint over s1, bg and s2 (VM-2058); keep that when changing them.
 Colour pairs that must be told apart (done/failed, ok/limited) also differ in lightness or carry an icon/word.
 
 **Type** — Inter 400/500/600/650/700, JetBrains Mono 400/500/600 (both bundled self-hosted as variable woff2, decision 62).

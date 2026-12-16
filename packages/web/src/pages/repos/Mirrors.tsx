@@ -12,7 +12,7 @@ import { useId, useState } from 'react';
 import { Link } from 'react-router';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
-import { Pill } from '../../ui/kit.js';
+import { ErrorLine, Pill } from '../../ui/kit.js';
 import { SecretField } from '../../ui/SecretField.js';
 import { Button, Dialog, INPUT, Toggle } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
@@ -128,7 +128,7 @@ export function MirrorsSection({ repo: r, project, owner }: { repo: Repo; projec
       ) : null}
       {queued ? <p className="mt-1 text-[12px] text-green">{queued}</p> : null}
       {save.error && !editing && !removing ? (
-        <p className="mt-1 text-[12px] text-red">{saveError(save.error)}</p>
+        <ErrorLine className="mt-1 text-[12px]">{saveError(save.error)}</ErrorLine>
       ) : null}
       {editing ? (
         <MirrorDialog
@@ -389,7 +389,7 @@ function MirrorDialog({
           </span>
         </div>
         {invalid && (form.name || form.url) ? <p className="text-[12px] text-tx3">{invalid}</p> : null}
-        {save.error ? <p className="text-red">{saveError(save.error)}</p> : null}
+        {save.error ? <ErrorLine>{saveError(save.error)}</ErrorLine> : null}
       </div>
     </Dialog>
   );
@@ -427,7 +427,7 @@ function RemoveMirrorDialog({
       <p className="[overflow-wrap:anywhere]">
         {`VibeMachine stops pushing ${r.name} to ${mirror.url}. The remote repository and the vault secret are kept.`}
       </p>
-      {save.error ? <p className="mt-2 text-red">{saveError(save.error)}</p> : null}
+      {save.error ? <ErrorLine className="mt-2">{saveError(save.error)}</ErrorLine> : null}
     </Dialog>
   );
 }
@@ -489,7 +489,7 @@ function PushDialog({
         <p className="[overflow-wrap:anywhere]">
           {`A job scans the new commits for secrets, then pushes ${b || 'the branch'} to ${mirror.url} without force.`}
         </p>
-        {push.error ? <p className="text-red">{errorMessage(push.error)}</p> : null}
+        {push.error ? <ErrorLine>{errorMessage(push.error)}</ErrorLine> : null}
       </div>
     </Dialog>
   );

@@ -10,7 +10,7 @@
  * is read once per page load (task VM-47): opening projects from the sidebar never moves its rows.
  */
 import { useQuery } from '@tanstack/react-query';
-import type { InboxItem, Project, Run } from '@vibem/shared';
+import type { Project, Run } from '@vibem/shared';
 import { Pin, PinOff } from 'lucide-react';
 import {
   useCallback,
@@ -23,6 +23,7 @@ import {
 } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api } from '../lib/api.js';
+import { openInboxByProject } from '../lib/inbox.js';
 import { LONG_PRESS_MS, TOUCH_SLOP, usePointerDrag } from '../ui/dnd.js';
 import { recentProjects, usePins, usePreferences } from '../ui/pins.js';
 import { useProjects } from '../ui/projects.js';
@@ -36,7 +37,7 @@ const HEADING_PX = 40;
 
 export function navClass(active: boolean, rail: boolean): string {
   return [
-    'relative flex items-center gap-2.5 rounded-md text-left',
+    'relative flex items-center gap-2.5 rounded-md text-start',
     rail ? 'h-10 w-10 justify-center' : 'h-[34px] w-full px-2.5 max-md:h-11',
     active ? 'bg-s3 font-semibold text-tx' : 'text-tx2 hover:bg-s2 hover:text-tx',
   ].join(' ');
@@ -94,6 +95,14 @@ export interface SidebarProject {
   dot: 'green' | 'yellow' | 'gray';
   /** Mode of the active run, else `paused`, `done` or `idle`. */
   meta: string;
+}
+
+/** Short forms of the modes too long for the row's mode column (VM-2048: 44 px, about 6 mono characters). */
+const SHORT_META: Readonly<Record<string, string>> = { controller: 'ctrl', research: 'rsrch', terminal: 'term' };
+
+/** The row's mode column text: the mode in full when it fits (dev, test, paused…), else its short form. */
+export function sidebarMetaLabel(meta: string): string {
+  return SHORT_META[meta] ?? meta;
 }
 
 type ProjectLike = Pick<Project, 'id' | 'slug' | 'name' | 'status' | 'priority'>;
@@ -162,14 +171,7 @@ export function initials(name: string): string {
 export function useOpenInboxByProject() {
   return useQuery({
     queryKey: ['inbox', 'open-by-project'],
-    queryFn: async () => {
-      const res = (await api.ops.listInbox({
-        query: { status: 'open', limit: 200, fields: 'id,project_id' },
-      })) as { items: Pick<InboxItem, 'id' | 'project_id'>[] };
-      const out: Record<string, number> = {};
-      for (const i of res.items) if (i.project_id) out[i.project_id] = (out[i.project_id] ?? 0) + 1;
-      return out;
-    },
+    queryFn: openInboxByProject,
     staleTime: 30_000,
   });
 }
@@ -460,7 +462,12 @@ export function SidebarProjects({
           />
           <span className="min-w-0 flex-1 truncate">{p.name}</span>
           {counts[p.id] ? <Badge n={counts[p.id]} small /> : null}
-          <span className="w-11 shrink-0 truncate text-right font-mono text-[11px] text-tx3">{p.meta}</span>
+          <span
+            className="w-11 shrink-0 truncate text-right font-mono text-[11px] text-tx3"
+            title={sidebarMetaLabel(p.meta) === p.meta ? undefined : p.meta}
+          >
+            {sidebarMetaLabel(p.meta)}
+          </span>
         </Link>
         <button
           type="button"
@@ -536,7 +543,7 @@ export function SidebarProjects({
               />
               <span className="min-w-0 flex-1 truncate">{dnd.drag.item.name}</span>
               <span className="w-11 shrink-0 truncate text-right font-mono text-[11px] text-tx3">
-                {dnd.drag.item.meta}
+                {sidebarMetaLabel(dnd.drag.item.meta)}
               </span>
             </div>
           </div>
@@ -612,7 +619,7 @@ function ProjectMenu({
             <button
               type="button"
               role="menuitem"
-              className="flex h-8 w-full items-center px-3 text-left text-[13px] text-tx hover:bg-s2 focus:bg-s2 focus:outline-none"
+              className="flex h-8 w-full items-center px-3 text-start text-[13px] text-tx hover:bg-s2 focus:bg-s2 focus:outline-none"
               onClick={() => {
                 onClose();
                 it.run();

@@ -9,7 +9,7 @@ import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { ModePill } from '../../ui/kit.js';
+import { ErrorLine, ModePill } from '../../ui/kit.js';
 import { TaskKeyText } from '../../ui/TaskRef.js';
 import { AREA, Button } from '../controls.js';
 import { shortRun } from '../runs/model.js';
@@ -51,7 +51,7 @@ export function TaskNotes({
     <span className="font-mono normal-case">{notes.length || ''}</span>,
     <div className="flex flex-col gap-2">
       {q.error ? (
-        <p className="text-[13px] text-red">{errorMessage(q.error)}</p>
+        <ErrorLine className="text-[13px]">{errorMessage(q.error)}</ErrorLine>
       ) : notes.length === 0 ? (
         <p className="text-[13px] text-tx3">{q.isPending ? 'Loading…' : 'No notes yet.'}</p>
       ) : (
@@ -94,7 +94,7 @@ export function TaskNotes({
           onChange={(e) => setText(e.target.value)}
           className={AREA}
         />
-        {add.error ? <p className="text-[12px] text-red">{errorMessage(add.error)}</p> : null}
+        {add.error ? <ErrorLine className="text-[12px]">{errorMessage(add.error)}</ErrorLine> : null}
         <div className="flex justify-end">
           <Button kind="primary" type="submit" disabled={!text.trim() || add.isPending}>
             {add.isPending ? 'Adding…' : 'Add note'}

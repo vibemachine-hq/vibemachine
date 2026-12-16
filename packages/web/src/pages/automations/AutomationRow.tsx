@@ -181,7 +181,7 @@ export function RowMenu({ items, label }: { items: readonly RowMenuItem[]; label
                 setOpen(false);
                 it.onSelect();
               }}
-              className={`flex min-h-9 w-full items-center px-3 text-left text-[13px] hover:bg-s2 disabled:opacity-50 max-md:min-h-11 ${
+              className={`flex min-h-9 w-full items-center px-3 text-start text-[13px] hover:bg-s2 disabled:opacity-50 max-md:min-h-11 ${
                 it.danger ? 'text-red' : ''
               }`}
             >

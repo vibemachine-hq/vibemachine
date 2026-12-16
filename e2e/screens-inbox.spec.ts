@@ -813,7 +813,7 @@ test('inbox: grouping, filters, deep links', { tag: ['@smoke', '@both'] }, async
     'inbox: grouped by project and task, filters in the URL, deep links open the card (VM-929)',
     async () => {
       // Task VM-929: the inbox grouped by project, then task, with counts; items without a task in "Not tied to a task",
-      // global items under "Platform". The All / Needs me / FYI view, the type chips and the project select filter the
+      // global items under "Platform". The All / To answer / FYI view, the type chips and the project select filter the
       // list and live in the URL; a deep link (`?item=`) opens the card's groups with the card expanded, and a filter that
       // hides it is lifted with a note. At 1280 px and 390 px (projects desktop/phone).
       // Former inbox-grouping.spec.ts.
@@ -943,7 +943,7 @@ test('inbox: grouping, filters, deep links', { tag: ['@smoke', '@both'] }, async
       // Grouped: project → task → cards, counts on the heads, the no-task group last.
       await page.goto(`${base()}/inbox`);
       const shopGroup = page.getByTestId('inbox-project').filter({ hasText: shop.name });
-      await expect(shopGroup.getByTestId('group-counts')).toContainText('4 need you');
+      await expect(shopGroup.getByTestId('group-counts')).toContainText('4 to answer');
       await expect(shopGroup.getByTestId('group-counts')).not.toContainText('FYI');
       await expect(shopGroup.getByTestId('group-counts')).toContainText('1 urgent');
       await expect(shopGroup.getByTestId('group-counts')).toContainText('1 blocking');
@@ -1010,7 +1010,7 @@ test('inbox: grouping, filters, deep links', { tag: ['@smoke', '@both'] }, async
       await expect(replay.locator('article')).toHaveCount(3);
       await filters.getByRole('combobox', { name: 'Project' }).selectOption(shop.slug);
       await closeFilters(page);
-      await page.getByRole('radio', { name: /^Needs me/ }).click();
+      await page.getByRole('radio', { name: /^To answer/ }).click();
       await expect(page).toHaveURL(/[?&]view=needs/);
       await expect(page).not.toHaveURL(/type=assumption/);
       await expect(shopGroup.locator('article')).toHaveCount(4);
@@ -1050,9 +1050,9 @@ test('inbox: grouping, filters, deep links', { tag: ['@smoke', '@both'] }, async
     await page.setViewportSize({ width: 448, height: 998 });
     await page.goto(`${base()}/inbox`);
     await settle(page);
-    // One row: Needs me · FYI · All with counts and the Filter and sort button; no selects or chip row on the page.
+    // One row: To answer · FYI · All with counts and the Filter and sort button; no selects or chip row on the page.
     const bar = page.getByRole('group', { name: 'Inbox filters' });
-    for (const name of [/^Needs me/, /^FYI/, /^All/]) await expect(bar.getByRole('radio', { name })).toBeVisible();
+    for (const name of [/^To answer/, /^FYI/, /^All/]) await expect(bar.getByRole('radio', { name })).toBeVisible();
     await expect(page.getByRole('combobox', { name: 'Project' })).toHaveCount(0);
     expect((await page.locator('[id^="inbox-item-"]').first().boundingBox())!.y).toBeLessThanOrEqual(200);
     // Group heads are one line: "project · KEY title".

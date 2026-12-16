@@ -16,8 +16,8 @@ const redactor = new Redactor();
 const redact = (t: string) => redactor.redactString(t);
 
 describe('validateAttachments', () => {
-  it('detects images by their bytes, keeps files with their type, names them uniquely under attachments/<date>/', () => {
-    const out = validateAttachments(
+  it('detects images by their bytes, keeps files with their type, names them uniquely under attachments/<date>/', async () => {
+    const out = await validateAttachments(
       [
         { name: 'image.png', mime: 'image/png', data: b64(PNG) },
         { name: 'image.png', mime: 'image/png', data: b64(PNG) },
@@ -41,10 +41,10 @@ describe('validateAttachments', () => {
     ]);
   });
 
-  it('redacts secrets from text files with the redaction rules; binary files stay as they are', () => {
+  it('redacts secrets from text files with the redaction rules; binary files stay as they are', async () => {
     const log =
       'deploy ok\nGITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123\nANTHROPIC sk-ant-api03-secretsecretsecret\n';
-    const [text, bin] = validateAttachments(
+    const [text, bin] = await validateAttachments(
       [
         { name: 'deploy.log', mime: 'text/plain', data: b64(log) },
         { name: 'blob.bin', mime: 'application/octet-stream', data: b64(Buffer.from([0, 1, 2, 0x67, 0x68, 0x70])) },
@@ -54,17 +54,17 @@ describe('validateAttachments', () => {
       NOW,
     );
     expect(text!.redacted).toBe(true);
-    expect(text!.bytes.toString()).toContain('deploy ok');
-    expect(text!.bytes.toString()).not.toMatch(/ghp_abc|sk-ant-api03/);
+    expect(text!.bytes!.toString()).toContain('deploy ok');
+    expect(text!.bytes!.toString()).not.toMatch(/ghp_abc|sk-ant-api03/);
     expect(bin!.redacted).toBe(false);
-    expect([...bin!.bytes]).toEqual([0, 1, 2, 0x67, 0x68, 0x70]);
+    expect([...bin!.bytes!]).toEqual([0, 1, 2, 0x67, 0x68, 0x70]);
   });
 
   // Task 556 (security session 60): redaction trusts the client's claimed type. Browsers type `.ts` as video/mp2t,
   // `.pem` as application/x-x509-ca-cert, `.key` as application/pgp-keys — plain UTF-8 text that is saved unredacted.
-  it('redacts UTF-8 text files whatever type the client claims (task 556)', () => {
+  it('redacts UTF-8 text files whatever type the client claims (task 556)', async () => {
     const src = 'export const token = "ghp_abcdefghijklmnopqrstuvwxyz0123";\n';
-    const out = validateAttachments(
+    const out = await validateAttachments(
       [
         { name: 'config.ts', mime: 'video/mp2t', data: b64(src) },
         { name: 'key.pem', mime: 'application/x-x509-ca-cert', data: b64(src) },
@@ -74,42 +74,44 @@ describe('validateAttachments', () => {
       NOW,
     );
     for (const a of out) {
-      expect(a.bytes.toString()).not.toContain('ghp_abc');
+      expect(a.bytes!.toString()).not.toContain('ghp_abc');
       expect(a).toMatchObject({ mime: 'text/plain', redacted: true });
     }
   });
 
-  it('refuses too many, too large and unaccepted attachments (config attachments)', () => {
+  it('refuses too many, too large and unaccepted attachments (config attachments)', async () => {
     const one = { name: 'a.txt', mime: 'text/plain', data: b64('x') };
-    expect(() => validateAttachments(Array(11).fill(one), limits, redact, NOW)).toThrow(/at most 10 attachments/);
+    await expect(validateAttachments(Array(11).fill(one), limits, redact, NOW)).rejects.toThrow(
+      /at most 10 attachments/,
+    );
     const big = Buffer.alloc(2 * 1024 * 1024 + 1);
     PNG.copy(big);
     const small = { ...limits, image_max_mb: 2, file_max_mb: 1, total_max_mb: 3 };
-    expect(() => validateAttachments([{ name: 'big.png', data: b64(big) }], small, redact, NOW)).toThrow(
+    await expect(validateAttachments([{ name: 'big.png', data: b64(big) }], small, redact, NOW)).rejects.toThrow(
       expect.objectContaining({ statusCode: 413, message: expect.stringMatching(/larger than 2 MB/) }),
     );
-    expect(() =>
+    await expect(
       validateAttachments([{ name: 'big.log', data: b64(Buffer.alloc(1024 * 1024 + 1, 0x61)) }], small, redact, NOW),
-    ).toThrow(/file big.log is larger than 1 MB/);
+    ).rejects.toThrow(/file big.log is larger than 1 MB/);
     const mb = b64(Buffer.alloc(900 * 1024, 0x61));
-    expect(() =>
+    await expect(
       validateAttachments(
         Array.from({ length: 4 }, (_, i) => ({ name: `${i}.txt`, data: mb })),
         small,
         redact,
         NOW,
       ),
-    ).toThrow(/larger than 3 MB together/);
-    expect(() =>
+    ).rejects.toThrow(/larger than 3 MB together/);
+    await expect(
       validateAttachments(
         [{ name: 'a.zip', mime: 'application/zip', data: b64('PK') }],
         { ...limits, file_types: ['text/*', 'application/pdf'] },
         redact,
         NOW,
       ),
-    ).toThrow(expect.objectContaining({ statusCode: 415 }));
+    ).rejects.toThrow(expect.objectContaining({ statusCode: 415 }));
     // An image type the owner turned off goes as a file.
-    const [gif] = validateAttachments(
+    const [gif] = await validateAttachments(
       [{ name: 'a.gif', data: b64('GIF89a......') }],
       { ...limits, image_types: ['image/png'] },
       redact,
@@ -156,7 +158,7 @@ describe('RunService with attachments', () => {
   let stored: string[];
   const store: AttachmentStore = {
     put: (run, a) => {
-      stored.push(`${run.id}:${a.name}:${a.bytes.length}`);
+      stored.push(`${run.id}:${a.name}:${a.bytes!.length}`);
       return Promise.resolve(`01M8A00000000000000000AT${String(stored.length).padStart(2, '0')}`);
     },
   };

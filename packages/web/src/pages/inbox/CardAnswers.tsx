@@ -105,7 +105,7 @@ export function OptionButton({
       disabled={disabled}
       onClick={onClick}
       title={focused ? `Key ${index + 1}` : undefined}
-      className={`inline-flex min-h-8 max-w-full min-w-0 items-center gap-2 rounded-md border px-2 py-1 text-left text-[13px] disabled:opacity-50 max-md:min-h-11 max-md:w-full max-md:text-[14px] ${
+      className={`inline-flex min-h-8 max-w-full min-w-0 items-center gap-2 rounded-md border px-2 py-1 text-start text-[13px] disabled:opacity-50 max-md:min-h-11 max-md:w-full max-md:text-[14px] ${
         rec ? 'border-ac text-tx hover:bg-s3' : 'border-bd bg-s2 text-tx hover:bg-s3'
       } ${control.tone === 'negative' ? 'text-tx2' : ''}`}
       style={rec ? { background: 'color-mix(in srgb, var(--ac) 10%, var(--s1))' } : undefined}

@@ -1,7 +1,8 @@
 /**
  * Scheduler state in the UI (task 530): the "Scheduler is off" banner with Turn on (Dashboard and project pages) and
  * the line under a project's header that says why a run is active, starts next or waits. Both read `GET /scheduler`;
- * `config.changed` events invalidate it (query root `config`), the poll follows runs starting and ending.
+ * `config.changed`, project and run lifecycle events invalidate it (query root `scheduler`, VM-2050); the poll is the
+ * fallback.
  */
 import { plainRefusal } from './runRefusal.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -24,7 +25,7 @@ import { nodeDownText, runsOnDownNodes, useNodesQuery } from './nodeDown.js';
 import { useProjectByRef } from './projects.js';
 import { useRunsOverview } from './slots.js';
 
-export const SCHEDULER_KEY = ['config', 'scheduler'] as const;
+export const SCHEDULER_KEY = ['scheduler'] as const;
 
 export function useSchedulerStatus() {
   return useQuery({
@@ -41,7 +42,10 @@ export function useSetScheduler() {
   return useMutation({
     mutationFn: async (value: 'on' | 'off') =>
       (await api.ops.patchConfig({ body: { cluster: { scheduler: value } } as never })) as ConfigDocument,
-    onSuccess: () => void client.invalidateQueries({ queryKey: ['config'] }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['config'] });
+      void client.invalidateQueries({ queryKey: SCHEDULER_KEY });
+    },
   });
 }
 
@@ -92,7 +96,11 @@ export function SchedulerBanner({ projectSlug }: { projectSlug?: string } = {}) 
             Turn on
           </button>
         )}
-        {set.error ? <span className="w-full text-[12px] text-red">{errorMessage(set.error)}</span> : null}
+        {set.error ? (
+          <span role="alert" className="w-full text-[12px] text-red">
+            {errorMessage(set.error)}
+          </span>
+        ) : null}
       </div>
     </div>
   );
@@ -167,7 +175,7 @@ function DetailLine({
         title={`${head} ${reason}`}
         aria-expanded={wrapped}
         onClick={() => setWrapped((w) => !w)}
-        className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+        className="flex min-w-0 flex-1 items-center gap-1.5 text-start"
       >
         {icon}
         <span className={`min-w-0 ${wrapped ? 'break-words' : 'truncate'}`}>
@@ -242,7 +250,7 @@ export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
         setOpen(!open);
         writeLinesOpen(!open);
       }}
-      className={`inline-flex max-w-full min-w-0 items-center gap-0.5 rounded text-left text-[12px] hover:text-tx max-md:min-h-8 ${
+      className={`inline-flex max-w-full min-w-0 items-center gap-0.5 rounded text-start text-[12px] hover:text-tx max-md:min-h-8 ${
         attention ? 'font-semibold text-tx2' : 'text-tx3'
       }`}
     >

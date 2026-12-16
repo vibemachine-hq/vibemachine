@@ -213,7 +213,9 @@ describe('controller chat (task 406)', () => {
     // Narrow cards drop the scope and let the hint wrap instead of cutting both.
     expect(html).toMatch(/class="[^"]*hidden @xl:inline"[^>]*>controller:sync-music</);
     expect(html).toMatch(/class="min-w-0 text-tx3 @xl:truncate">Your first message starts the session.</);
-    expect(html).toContain('[&amp;_code]:whitespace-nowrap');
+    expect(html).toContain('[&amp;_code:not([data-wrap])]:whitespace-nowrap');
+    // A long slug may wrap (VM-2104).
+    expect(html).toContain('[&amp;_code[data-wrap]]:[overflow-wrap:anywhere]');
   });
 
   it('keeps the session in one sticky status bar: state tooltip, context meter, icon actions (VM-76)', () => {

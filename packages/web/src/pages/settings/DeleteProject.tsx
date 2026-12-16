@@ -10,7 +10,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
-import { Card, CardHeader, EmptyState, Note } from '../../ui/kit.js';
+import { Card, CardHeader, EmptyState, ErrorLine, Note } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 
 /** The typed text confirms when it is the project's slug or name (as the API checks it). */
@@ -98,7 +98,7 @@ function DeleteProjectDialog({ project, onClose }: { project: Project; onClose: 
     >
       <div className="flex max-h-[60vh] flex-col gap-3 overflow-y-auto">
         {plan.error ? (
-          <p className="text-red">{errorMessage(plan.error)}</p>
+          <ErrorLine>{errorMessage(plan.error)}</ErrorLine>
         ) : !p ? (
           <p>Loading the deletion plan…</p>
         ) : (
@@ -165,7 +165,7 @@ function DeleteProjectDialog({ project, onClose }: { project: Project; onClose: 
             </label>
           </>
         )}
-        {del.error ? <p className="text-red">{errorMessage(del.error)}</p> : null}
+        {del.error ? <ErrorLine>{errorMessage(del.error)}</ErrorLine> : null}
       </div>
     </Dialog>
   );
@@ -214,7 +214,7 @@ export function TrashList() {
           </li>
         ))}
       </ul>
-      {restore.error ? <p className="px-4 pb-3 text-[13px] text-red">{errorMessage(restore.error)}</p> : null}
+      {restore.error ? <ErrorLine className="px-4 pb-3 text-[13px]">{errorMessage(restore.error)}</ErrorLine> : null}
       {purging ? (
         <Dialog
           title={`Delete ${purging.name} now?`}
@@ -229,7 +229,7 @@ export function TrashList() {
           }
         >
           <p>It is purged at once and cannot be restored afterwards.</p>
-          {purge.error ? <p className="mt-2 text-red">{errorMessage(purge.error)}</p> : null}
+          {purge.error ? <ErrorLine className="mt-2">{errorMessage(purge.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </Card>

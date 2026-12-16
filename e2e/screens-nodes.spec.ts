@@ -146,8 +146,8 @@ test('nodes: add a machine, provision it and remove one being added', { tag: '@s
         });
       });
       await dialog.getByRole('button', { name: 'Start provisioning' }).click({ timeout: loadMs(10_000) });
-      const alert = dialog.getByRole('alert');
-      await expect(alert).toContainText(refused);
+      const alert = dialog.getByTestId('agent-refused');
+      await expect(alert.getByRole('alert')).toContainText(refused);
       await expect(alert.getByTestId('start-anyway')).toContainText('overcommits the node by 130 MB');
       await check(page, w, info, 'add-node-agent-refused');
       // A plain retry is refused again (the reason stays), Start anyway goes through and opens the session.
@@ -833,14 +833,16 @@ test('nodes: node detail actions (rename, cordon, drain, remove)', { tag: '@smok
     await check(page, w, info, 'node-rename');
     await dialog.getByRole('button', { name: 'Rename' }).click();
     await expect(dialog).toHaveCount(0);
-    await expect(page.getByRole('heading', { level: 1, name: renamed })).toBeVisible();
+    // exact (VM-2109): the Rename dialog's title holds the name too while it closes.
+    await expect(page.getByRole('heading', { level: 2, name: renamed, exact: true })).toBeVisible();
     const old = await api<{ id: string; name: string }>(page, `/nodes/${node.name}`);
     expect(old).toMatchObject({ id: node.id, name: renamed });
     // Back to the seeded name (other screens use it).
     await page.getByRole('button', { name: `Rename ${renamed}` }).click();
     await page.getByRole('dialog').getByRole('textbox', { name: 'New name' }).fill(node.name);
     await page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click();
-    await expect(page.getByRole('heading', { level: 1, name: node.name })).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByRole('heading', { level: 2, name: node.name, exact: true })).toBeVisible();
   });
   await step(
     page,

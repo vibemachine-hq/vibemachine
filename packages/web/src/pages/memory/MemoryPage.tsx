@@ -9,18 +9,19 @@
  */
 import { TaskKeyText } from '../../ui/TaskRef.js';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Memory, MemoryExportResult, Project, ProjectState, SimilarDecision } from '@vibem/shared';
+import type { Memory, MemoryExportResult, Project, ProjectState, Repo, SimilarDecision } from '@vibem/shared';
 import { Check, ChevronLeft, Download, EllipsisVertical, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, Chip, EmptyState, Note, Pill } from '../../ui/kit.js';
+import { Card, Chip, EmptyState, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { SortBar, useTableSort } from '../../ui/sort.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { TaskChip } from '../runs/RunPage.js';
 import { shortRun } from '../runs/model.js';
+import { reposKey } from '../repos/ReposPage.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { Sheet, SHEET_LABEL, SHEET_ROW } from '../../ui/Sheet.js';
@@ -283,7 +284,7 @@ export function MemoryPage({ project }: { project: Project }) {
                 type="button"
                 onClick={() => set('entry', 'state')}
                 aria-current={entryId === 'state' ? 'true' : undefined}
-                className={`flex w-full min-w-0 items-center gap-2 rounded-lg border px-3 py-2 text-left max-md:min-h-11 ${
+                className={`flex w-full min-w-0 items-center gap-2 rounded-lg border px-3 py-2 text-start max-md:min-h-11 ${
                   entryId === 'state' ? 'border-ac bg-s2' : 'border-bd bg-s1 hover:bg-s2'
                 }`}
               >
@@ -379,7 +380,7 @@ function EntryRow({ memory: m, active, onOpen }: { memory: Memory; active: boole
       type="button"
       onClick={onOpen}
       aria-current={active ? 'true' : undefined}
-      className={`flex w-full min-w-0 flex-col gap-1 rounded-lg border px-3 py-2 text-left max-md:gap-0.5 ${
+      className={`flex w-full min-w-0 flex-col gap-1 rounded-lg border px-3 py-2 text-start max-md:gap-0.5 ${
         active ? 'border-ac bg-s2' : 'border-bd bg-s1 hover:bg-s2'
       } ${superseded || stale ? 'opacity-60' : ''}`}
     >
@@ -617,7 +618,7 @@ function EntryView({
             Agents no longer see it. To record that a decision changed, <strong>Supersede</strong> it instead — the old
             entry stays as history.
           </p>
-          {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
+          {del.error ? <ErrorLine className="mt-2">{errorMessage(del.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </Card>
@@ -714,7 +715,7 @@ function EditDialog({ memory: m, onClose }: { memory: Memory; onClose: () => voi
       }
     >
       <FormFields form={form} set={set} withKind={false} />
-      {save.error ? <p className="mt-2 text-red">{conflictText(save.error)}</p> : null}
+      {save.error ? <ErrorLine className="mt-2">{conflictText(save.error)}</ErrorLine> : null}
     </Dialog>
   );
 }
@@ -792,7 +793,7 @@ function EntryDialog({
           }
         />
       ) : null}
-      {create.error ? <p className="mt-2 text-red">{errorMessage(create.error)}</p> : null}
+      {create.error ? <ErrorLine className="mt-2">{errorMessage(create.error)}</ErrorLine> : null}
     </Dialog>
   );
 }
@@ -887,7 +888,7 @@ function SupersededList({ memory: m, project }: { memory: Memory; project: Proje
         <button
           key={old.id}
           type="button"
-          className="flex min-w-0 items-center gap-2 text-left text-[13px] hover:underline"
+          className="flex min-w-0 items-center gap-2 text-start text-[13px] hover:underline"
           onClick={() =>
             setParams(
               (p) => {
@@ -962,7 +963,7 @@ function StateView({ project }: { project: Project }) {
                 Save
               </Button>
             </div>
-            {save.error ? <p className="text-[12px] text-red">{errorMessage(save.error)}</p> : null}
+            {save.error ? <ErrorLine className="text-[12px]">{errorMessage(save.error)}</ErrorLine> : null}
           </>
         ) : q.data.body.trim() ? (
           <Markdown text={q.data.body} className="text-[14px]" />
@@ -987,25 +988,43 @@ function ExportButton({ project }: { project: Project }) {
   );
 }
 
+/** Why an export cannot run (VM-2098: said here instead of a 409 from the master), or null. */
+export function exportBlocked(repos: readonly Pick<Repo, 'role' | 'remote'>[] | undefined): string | null {
+  if (!repos) return null;
+  return repos.some((r) => r.role === 'workspace' && r.remote)
+    ? null
+    : 'Memory export needs a workspace repo with a remote in the git provider.';
+}
+
 /** "Export now" and its result dialog; phones start it from the ⋮ sheet (VM-1633). */
 function useMemoryExport(project: Project): { run: () => void; pending: boolean; dialog: ReactNode } {
   const [result, setResult] = useState<MemoryExportResult | null>(null);
+  const repos = useQuery({
+    queryKey: reposKey(project.id),
+    queryFn: async () =>
+      (await api.ops.listRepos({ params: { id: project.id }, query: { limit: 100 } as never })).items as Repo[],
+  });
+  const blocked = exportBlocked(repos.data);
+  const [explain, setExplain] = useState(false);
   const exp = useMutation({
     mutationFn: () => api.ops.exportMemory({ params: { id: project.id } }) as Promise<MemoryExportResult>,
     onSuccess: setResult,
   });
   const close = () => {
     setResult(null);
+    setExplain(false);
     exp.reset();
   };
   return {
-    run: () => exp.mutate(),
+    run: () => (blocked ? setExplain(true) : exp.mutate()),
     pending: exp.isPending,
     dialog:
-      result || exp.error ? (
+      result || exp.error || explain ? (
         <Dialog title="Memory export" onClose={close} actions={<Button onClick={close}>Close</Button>}>
-          {exp.error ? (
-            <p className="text-red">{errorMessage(exp.error)}</p>
+          {explain && blocked ? (
+            <p>{blocked}</p>
+          ) : exp.error ? (
+            <ErrorLine>{errorMessage(exp.error)}</ErrorLine>
           ) : result ? (
             <>
               <p>

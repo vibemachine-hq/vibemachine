@@ -11,7 +11,7 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ProvenanceBadge } from '../../ui/ConfigEditor.js';
 import { ago } from '../../ui/format.js';
-import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 
 /** The rules sections of a layer: the common rules, then one per mode. */
@@ -219,7 +219,7 @@ function RuleCard({
               className="w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 py-2 text-[13px] text-tx placeholder:text-tx3 max-md:text-[16px]"
             />
           </label>
-          {save.error ? <p className="text-[12px] text-red">{errorMessage(save.error)}</p> : null}
+          {save.error ? <ErrorLine className="text-[12px]">{errorMessage(save.error)}</ErrorLine> : null}
           <div className="flex flex-wrap items-center gap-2">
             {own ? (
               <Button onClick={() => setShowHistory((v) => !v)} label={`Versions of ${section.title}`}>
@@ -242,7 +242,7 @@ function RuleCard({
           </div>
           {showHistory ? (
             history.error ? (
-              <p className="text-[12px] text-red">{errorMessage(history.error)}</p>
+              <ErrorLine className="text-[12px]">{errorMessage(history.error)}</ErrorLine>
             ) : !history.data ? (
               <p className="text-[12px] text-tx3">Loading…</p>
             ) : (
@@ -296,7 +296,7 @@ function RuleCard({
           }
         >
           {`A new version v${own.version + 1} gets the text of v${reverting}; runs started from now on get it. v${own.version} stays in the history.`}
-          {revert.error ? <p className="mt-2 text-red">{errorMessage(revert.error)}</p> : null}
+          {revert.error ? <ErrorLine className="mt-2">{errorMessage(revert.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </Card>

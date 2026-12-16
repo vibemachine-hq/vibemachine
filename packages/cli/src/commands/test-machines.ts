@@ -1,7 +1,8 @@
 // Test machine commands (task VM-534, SPEC §17.43): `vibem test-machine create|ls|exec|rm` — a run's throwaway
 // privileged machines (systemd + their own dockerd) that a node creates and owns.
 import type { TestMachine, TestMachineExecLog } from '@vibem/shared';
-import { basename, posix } from 'node:path';
+import localPath, { basename, posix } from 'node:path';
+import { ApiError } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { line, oneLine } from '../output.js';
@@ -36,10 +37,47 @@ function machinePath(value: string): { id: string; path: string } | null {
   const match = /^([a-z0-9]{4,16}-\d{1,4}):(.*)$/s.exec(value);
   if (!match) return null;
   const path = match[2]!;
-  if (!path.startsWith('/') || path === '/' || path.endsWith('/')) {
-    throw new UsageError('test-machine paths must name an absolute file path, e.g. <id>:/tmp/input.bin');
+  if (!path.startsWith('/')) {
+    throw new UsageError('test-machine paths must be absolute, e.g. <id>:/tmp/input.bin or <id>:/tmp/');
   }
   return { id: match[1]!, path };
+}
+
+/** Where a copy lands (VM-2105): `dir` + `name`, like `cp`/`docker cp`. */
+export interface CopyTarget {
+  dir: string;
+  name: string;
+}
+
+/**
+ * The rules of `vibem test-machine cp` for one destination: one ending in `/` or naming an existing directory gets
+ * the file under its source name; anything else is the file's own path (its parent directory must exist).
+ */
+export function copyTarget(
+  destination: string,
+  sourceName: string,
+  isDirectory: boolean,
+  path: Pick<typeof posix, 'dirname' | 'basename'> = posix,
+): CopyTarget {
+  if (destination.endsWith('/') || isDirectory) {
+    return { dir: destination.replace(/\/+$/, '') || '/', name: sourceName };
+  }
+  return { dir: path.dirname(destination), name: path.basename(destination) };
+}
+
+const EMPTY_TAR = new Uint8Array(1024);
+
+/** Whether a test-machine path is an existing directory: an empty archive extracts there only then (no side effect). */
+async function machineDirectory(ctx: Context, endpoint: (path: string) => string, path: string): Promise<boolean> {
+  try {
+    await raw(ctx, 'PUT', endpoint(path), { body: EMPTY_TAR, type: 'application/x-tar' });
+    return true;
+  } catch (err) {
+    const e = err as ApiError;
+    const reason = (e.details as { reason?: string } | undefined)?.reason;
+    if (e instanceof ApiError && (e.status === 404 || reason === 'not_a_directory')) return false;
+    throw err;
+  }
 }
 
 async function copy(ctx: Context, runId: string, source: string, destination: string): Promise<void> {
@@ -49,33 +87,56 @@ async function copy(ctx: Context, runId: string, source: string, destination: st
     throw new UsageError('one side must be a local file and the other <test-machine-id>:/absolute/path');
   }
   const query = (path: string) => new URLSearchParams({ path }).toString();
-  const endpoint = (id: string, path: string) =>
+  const endpoint = (id: string) => (path: string) =>
     `/runs/${encodeURIComponent(runId)}/test-machines/${encodeURIComponent(id)}/files?${query(path)}`;
   if (toMachine) {
     if (!ctx.io.openRead || !ctx.io.fileSize) throw new UsageError('this CLI build cannot stream local files');
+    if (source.endsWith('/')) throw new UsageError(`${source} is a directory; cp copies one file`);
     const size = await ctx.io.fileSize(source);
-    const name = basename(source);
+    const files = endpoint(toMachine.id);
+    const target = copyTarget(
+      toMachine.path,
+      basename(source),
+      !toMachine.path.endsWith('/') && (await machineDirectory(ctx, files, toMachine.path)),
+    );
+    const at = posix.join(target.dir, target.name);
     const data = await ctx.io.openRead(source);
-    const directory = posix.dirname(toMachine.path);
-    ctx.io.err(`copying ${source} to ${toMachine.id}:${toMachine.path} (${size} bytes)`);
-    await raw(ctx, 'PUT', endpoint(toMachine.id, directory), {
-      body: packFile(name, size, data),
-      type: 'application/x-tar',
-    });
-    ctx.print({ copied: true, bytes: size, source, destination }, () => [
-      `copied ${size} bytes to ${toMachine.id}:${toMachine.path}`,
+    ctx.io.err(`copying ${source} to ${toMachine.id}:${at} (${size} bytes)`);
+    try {
+      await raw(ctx, 'PUT', files(target.dir), { body: packFile(target.name, size, data), type: 'application/x-tar' });
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 404 || err.status === 409)) {
+        throw new ApiError(
+          err.status,
+          err.code,
+          `${toMachine.id}:${target.dir} is not an existing directory; the parent of a destination file must exist`,
+          err.details,
+        );
+      }
+      throw err;
+    }
+    ctx.print({ copied: true, bytes: size, source, destination: `${toMachine.id}:${at}` }, () => [
+      `copied ${size} bytes to ${toMachine.id}:${at}`,
     ]);
     return;
   }
-  if (!ctx.io.writeStream) throw new UsageError('this CLI build cannot stream files to disk');
+  if (!ctx.io.writeStream || !ctx.io.pathKind) throw new UsageError('this CLI build cannot stream files to disk');
   const remote = fromMachine!;
+  if (remote.path.endsWith('/') || remote.path === '/') {
+    throw new UsageError(`${remote.id}:${remote.path} is a directory; cp copies one file`);
+  }
   const name = posix.basename(remote.path);
-  ctx.io.err(`copying ${remote.id}:${remote.path} to ${destination}`);
-  const res = await raw(ctx, 'GET', endpoint(remote.id, remote.path));
+  const target = copyTarget(destination, name, (await ctx.io.pathKind(destination)) === 'directory', localPath);
+  if ((await ctx.io.pathKind(target.dir)) !== 'directory') {
+    throw new UsageError(`${target.dir} is not an existing directory; the parent of a destination file must exist`);
+  }
+  const at = localPath.join(target.dir, target.name);
+  ctx.io.err(`copying ${remote.id}:${remote.path} to ${at}`);
+  const res = await raw(ctx, 'GET', endpoint(remote.id)(remote.path));
   if (!res.body) throw new Error('the master returned an empty file stream');
   const body = res.body as unknown as AsyncIterable<Uint8Array>;
-  await ctx.io.writeStream(destination, unpackFile(body, name), { overwrite: ctx.flag('overwrite') });
-  ctx.print({ copied: true, source, destination }, () => [`copied ${remote.id}:${remote.path} to ${destination}`]);
+  await ctx.io.writeStream(at, unpackFile(body, name), { overwrite: ctx.flag('overwrite') });
+  ctx.print({ copied: true, source, destination: at }, () => [`copied ${remote.id}:${remote.path} to ${at}`]);
 }
 
 /** Long-poll of one follow request (VM-1562): the master answers on new output, the job's end or after this. */
@@ -205,7 +266,16 @@ export const testMachineCommands: readonly Command[] = [
   },
   {
     path: ['test-machine', 'cp'],
-    summary: 'stream one file between this run and its test machine',
+    summary: 'stream one file between this run and its test machine (<id>:/path on either side), like cp',
+    details: () => [
+      'Destination rules (the same both ways, local → <id>:/path and <id>:/path → local):',
+      '  ends in / or names an existing directory: the file goes into it under its source name',
+      '  anything else: the file is written at exactly that path; its parent directory must exist',
+      'Examples:',
+      '  vibem test-machine cp ./a.txt <id>:/root/other.txt   writes /root/other.txt',
+      '  vibem test-machine cp ./a.txt <id>:/root/            writes /root/a.txt',
+      '  vibem test-machine cp <id>:/var/log/syslog ./logs/   writes ./logs/syslog',
+    ],
     args: [
       { name: 'source', required: true },
       { name: 'destination', required: true },

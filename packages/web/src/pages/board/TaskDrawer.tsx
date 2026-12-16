@@ -41,7 +41,7 @@ import { TaskKeyText } from '../../ui/TaskRef.js';
 import { CostMark, TaskCostView, useTaskCosts, useTaskCostIndex } from './TaskCost.js';
 import { api, errorMessage, isNotFound } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { EmptyState, ModePill, Note, Pill, RunStatusPill, StatusPill, type Tone } from '../../ui/kit.js';
+import { EmptyState, ErrorLine, ModePill, Note, Pill, RunStatusPill, StatusPill, type Tone } from '../../ui/kit.js';
 import { ModelPicker } from '../../ui/ModelPicker.js';
 import { RunProfileBadge, RunProfileDialog } from '../../ui/RunProfile.js';
 import { useProjectMap } from '../../ui/projects.js';
@@ -212,13 +212,23 @@ export function TaskDrawer({
   onOpen: (key: string) => void;
   onEdit: (t: Task) => void;
 }) {
+  const client = useQueryClient();
+  // A task deleted elsewhere answers 404 (VM-2076): it is gone, not stale. Then no refetch on every live event or
+  // window focus (the query is disabled for this key), and neither the cached copy nor the board's is shown as live.
+  const gone = isNotFound(client.getQueryState(taskKey(taskRef))?.error);
   const q = useQuery({
     queryKey: taskKey(taskRef),
     queryFn: () => api.ops.getTask({ params: { id: taskRef } }) as Promise<Task>,
     placeholderData: listed,
+    enabled: !gone,
   });
+  const deleted = gone || isNotFound(q.error);
+  // The last copy seen for this ref names what was deleted.
+  const seen = useRef<Task | undefined>(undefined);
   // The board list may be fresher (a move just landed): show whichever version is newer.
-  const task = q.data && listed && listed.version > q.data.version ? listed : (q.data ?? listed);
+  const fresh = q.data && listed && listed.version > q.data.version ? listed : (q.data ?? listed);
+  if (fresh && (fresh.key === taskRef || fresh.id === taskRef)) seen.current = fresh;
+  const task = deleted ? undefined : fresh;
   useEffect(() => {
     // Escape closes the sheet or dialog on top first (the ⋯ sheet, VM-1630), not the drawer under it as well.
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !document.querySelector('[role="dialog"]') && onClose();
@@ -312,11 +322,21 @@ export function TaskDrawer({
             onClose={onClose}
             phone={phone}
           />
-        ) : q.error ? (
+        ) : deleted && seen.current ? (
+          <div className="p-4">
+            <EmptyState title="Task deleted">
+              <span className="font-mono text-[12px]">{seen.current.key}</span> · {seen.current.title} was deleted; it
+              is no longer in {project.name}.{' '}
+              <button type="button" className="text-blue hover:underline" onClick={onClose}>
+                Back to the board
+              </button>
+            </EmptyState>
+          </div>
+        ) : q.error || deleted ? (
           // A missing task is an empty state with a way back to the board, not red error text (VM-413).
           <div className="p-4">
-            <EmptyState title={isNotFound(q.error) ? 'Task not found' : 'Task not loaded'}>
-              {isNotFound(q.error) ? (
+            <EmptyState title={deleted ? 'Task not found' : 'Task not loaded'}>
+              {deleted ? (
                 <>
                   There is no task “<span className="font-mono text-[12px] break-all">{taskRef}</span>” in{' '}
                   {project.name}.
@@ -377,7 +397,7 @@ function PhoneActionBar({
   const close = () => setMore(false);
   return (
     <>
-      {act.error ? <p className="border-t border-bd px-4 py-2 text-[13px] text-red">{act.error}</p> : null}
+      {act.error ? <ErrorLine className="border-t border-bd px-4 py-2 text-[13px]">{act.error}</ErrorLine> : null}
       <div
         role="group"
         aria-label="Task actions"
@@ -1061,7 +1081,7 @@ function TaskLink({ t, onOpen }: { t: Pick<Task, 'key' | 'title' | 'status'>; on
     <button
       type="button"
       onClick={() => onOpen(t.key)}
-      className="flex w-full min-w-0 items-center gap-2 rounded px-1 py-1 text-left text-[13px] hover:bg-s2"
+      className="flex w-full min-w-0 items-center gap-2 rounded px-1 py-1 text-start text-[13px] hover:bg-s2"
     >
       <span className="shrink-0 font-mono text-[12px] text-tx3">{t.key}</span>
       <span className="min-w-0 flex-1 truncate">{t.title}</span>
@@ -1098,7 +1118,7 @@ function RunsAndCommits({ task, project }: { task: Task; project: Project }) {
     <>
       <Section fold title="Runs" right={<span className="font-mono normal-case">{list.length || ''}</span>}>
         {runs.error ? (
-          <p className="text-[13px] text-red">{errorMessage(runs.error)}</p>
+          <ErrorLine className="text-[13px]">{errorMessage(runs.error)}</ErrorLine>
         ) : runs.isPending ? (
           <p className="text-[13px] text-tx3">Loading…</p>
         ) : list.length === 0 ? (
@@ -1188,7 +1208,7 @@ function InboxLinks({ task }: { task: Task }) {
   return (
     <Section fold title="Inbox" right={<span className="font-mono normal-case">{items.length || ''}</span>}>
       {q.error ? (
-        <p className="text-[13px] text-red">{errorMessage(q.error)}</p>
+        <ErrorLine className="text-[13px]">{errorMessage(q.error)}</ErrorLine>
       ) : items.length === 0 ? (
         <p className="text-[13px] text-tx3">{q.isPending ? 'Loading…' : 'No inbox items.'}</p>
       ) : (
@@ -1369,7 +1389,7 @@ function ModelOverrideDialog({ task, onClose }: { task: Task; onClose: () => voi
             />
           </div>
         ))}
-        {save.error ? <p className="text-[13px] text-red">{errorMessage(save.error)}</p> : null}
+        {save.error ? <ErrorLine className="text-[13px]">{errorMessage(save.error)}</ErrorLine> : null}
       </div>
     </Dialog>
   );
@@ -1430,7 +1450,7 @@ function StatusActions({ task }: { task: Task }) {
           </Button>
         ))}
       </div>
-      {act.error ? <p className="mt-2 text-[13px] text-red">{act.error}</p> : null}
+      {act.error ? <ErrorLine className="mt-2 text-[13px]">{act.error}</ErrorLine> : null}
       {act.prompt}
     </div>
   );
@@ -1520,7 +1540,7 @@ function DeleteTaskDialog({ task, onClose, onDeleted }: { task: Task; onClose: (
     >
       The task is removed from other tasks&apos; dependencies and its subtasks are detached. Its key is never reused.
       Cancel the task instead to keep its history.
-      {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
+      {del.error ? <ErrorLine className="mt-2">{errorMessage(del.error)}</ErrorLine> : null}
     </Dialog>
   );
 }

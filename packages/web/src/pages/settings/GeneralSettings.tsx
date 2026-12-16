@@ -16,9 +16,9 @@ import { ParallelismNote } from './WorkCycle.js';
 import { FallbackReadiness, fallbackActive } from './FallbackReadiness.js';
 import { MODEL_TABLE_KEYS, ModelTable } from './ModelTable.js';
 import type { ConfigRow } from '../../ui/config.js';
-import { Card, CardHeader, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, Pill } from '../../ui/kit.js';
 import { useSchedulerStatus } from '../../ui/scheduler.js';
-import { ACCOUNTS_KEYS, poolOrder, stateTone } from '../AccountsPage.js';
+import { ACCOUNTS_KEYS, poolOrder, priorityRanks, rankTitle, stateTone } from '../AccountsPage.js';
 import { AccountLabel } from '../../ui/accountColors.js';
 
 const field =
@@ -233,6 +233,9 @@ export function AccountPriorityCard({
   onRetry: () => void;
 }) {
   const accounts = poolOrder(list ?? []);
+  // Places, not raw priorities: the same numbers as the Accounts pool this card links to (VM-2084).
+  const ranks = priorityRanks(accounts);
+  const sharedPlace = (rank: number | undefined) => accounts.filter((b) => ranks.get(b.id) === rank).length > 1;
   return (
     <div className="min-w-0 rounded-lg">
       <Card>
@@ -245,15 +248,15 @@ export function AccountPriorityCard({
           }
         />
         {!list && error ? (
-          <p
-            className="flex flex-wrap items-center gap-2 px-4 py-3 text-[13px] text-red"
+          <ErrorLine
+            className="flex flex-wrap items-center gap-2 px-4 py-3 text-[13px]"
             data-testid="account-priority-error"
           >
             {`Could not load the accounts: ${errorMessage(error)}`}
             <Button onClick={onRetry} disabled={retrying}>
               {retrying ? 'Retrying…' : 'Retry'}
             </Button>
-          </p>
+          </ErrorLine>
         ) : !list ? (
           <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
         ) : accounts.length === 0 ? (
@@ -268,8 +271,11 @@ export function AccountPriorityCard({
           <ol className="divide-y divide-bd" aria-label="Account priority">
             {accounts.map((a) => (
               <li key={a.id} className="flex min-w-0 items-center gap-2 px-4 py-1.5">
-                <span className="w-8 shrink-0 font-mono text-[12px] text-tx3" title="priority">
-                  {a.priority}
+                <span
+                  className="w-8 shrink-0 font-mono text-[12px] text-tx3"
+                  title={rankTitle(a.priority, sharedPlace(ranks.get(a.id)))}
+                >
+                  {ranks.get(a.id)}
                 </span>
                 <AccountLabel name={a.name} color={a.color} className="min-w-[80px] flex-1 text-[13px] font-semibold" />
                 <span className="max-md:hidden">

@@ -866,7 +866,7 @@ function StepsSection({
                   type="button"
                   aria-expanded={isOpen}
                   onClick={() => toggle(i)}
-                  className="flex min-h-8 min-w-0 flex-1 items-center gap-2 text-left max-md:min-h-11"
+                  className="flex min-h-8 min-w-0 flex-1 items-center gap-2 text-start max-md:min-h-11"
                 >
                   {isOpen ? (
                     <ChevronDown size={14} className="shrink-0 text-tx3" aria-hidden="true" />

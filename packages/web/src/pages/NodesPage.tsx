@@ -31,21 +31,22 @@ import { JoinTokensCard } from './JoinTokensCard.js';
 import { AddNodeDialog } from './provisions/AddNodeDialog.js';
 import { ProvisionDetail, ProvisionsCard } from './provisions/ProvisionPages.js';
 import {
+  allowsFullAccess,
   Card,
   CardHeader,
   EmptyState,
+  ErrorLine,
+  FullAccessPill,
   ModePill,
+  NodeStatePill,
   Note,
   Pill,
   ResourceMeter,
-  StaleMeters,
-  NodeStatePill,
-  allowsFullAccess,
-  FullAccessPill,
   RunStatusPill,
+  SCROLL_FADE,
+  StaleMeters,
   tempTone,
   toneVar,
-  SCROLL_FADE,
 } from '../ui/kit.js';
 import { runHref, useProjectMap, useProjects } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
@@ -445,7 +446,7 @@ function NodeList() {
           }
         />
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-[13px]">
+          <table className="w-full text-start text-[13px]">
             <thead className="text-[12px] text-tx3">
               <tr className="border-b border-bd">
                 <th className="px-4 py-2 font-normal">Node</th>
@@ -908,7 +909,11 @@ function MainProblemFix({ node: n }: { node: Node }) {
       <Button disabled={fix.isPending} label={`${p.fix.label} ${n.name}`} onClick={() => fix.mutate(p.fix!.action)}>
         {p.fix.label}
       </Button>
-      {fix.error ? <span className="text-[11.5px] text-red">{errorMessage(fix.error)}</span> : null}
+      {fix.error ? (
+        <span role="alert" className="text-[11.5px] text-red">
+          {errorMessage(fix.error)}
+        </span>
+      ) : null}
     </span>
   );
 }
@@ -948,7 +953,7 @@ function ProblemsCard({ node: n }: { node: Node }) {
           </li>
         ))}
       </ul>
-      {fix.error ? <p className="px-4 pb-3 text-[12px] text-red">{errorMessage(fix.error)}</p> : null}
+      {fix.error ? <ErrorLine className="px-4 pb-3 text-[12px]">{errorMessage(fix.error)}</ErrorLine> : null}
     </Card>
   );
 }
@@ -1202,9 +1207,9 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
       {/* Phone (VM-704): name, pills and chips, then the facts line, then the actions — never actions inside the facts. */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
-          <h1 className="min-w-0 text-[18px] font-[650] [overflow-wrap:anywhere] md:truncate" title={n.name}>
+          <h2 className="min-w-0 text-[18px] font-[650] [overflow-wrap:anywhere] md:truncate" title={n.name}>
             {n.name}
-          </h1>
+          </h2>
           <RenameNode node={n} />
           <NodeStatePill state={nodeState(n)} />
           {allowsFullAccess(n) ? <FullAccessPill what="node" /> : null}
@@ -1248,7 +1253,9 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
         </div>
         <NodeFacts node={n} />
       </div>
-      {action.error && !confirm ? <p className="mt-2 text-[12px] text-red">{errorMessage(action.error)}</p> : null}
+      {action.error && !confirm ? (
+        <ErrorLine className="mt-2 text-[12px]">{errorMessage(action.error)}</ErrorLine>
+      ) : null}
       {nav}
       {confirm && (
         <Dialog
@@ -1276,7 +1283,7 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
               one and end, instead of working until its time limit.
             </p>
           ) : null}
-          {action.error ? <p className="mt-2 text-red">{errorMessage(action.error)}</p> : null}
+          {action.error ? <ErrorLine className="mt-2">{errorMessage(action.error)}</ErrorLine> : null}
         </Dialog>
       )}
     </Card>
@@ -1509,7 +1516,7 @@ function RemoveNode({ node: n }: { node: Node }) {
                   className="h-8 rounded-md border border-bd bg-bg px-2.5 font-mono text-[13px] max-md:h-11"
                 />
               </label>
-              {remove.error ? <p className="text-red">{errorMessage(remove.error)}</p> : null}
+              {remove.error ? <ErrorLine>{errorMessage(remove.error)}</ErrorLine> : null}
             </div>
           )}
         </Dialog>
@@ -2400,7 +2407,7 @@ function RenameNode({ node }: { node: Node }) {
               Runs, logins, devices and placement keep the node. The machine may keep its old name in its own config: a
               re-join under it re-registers this node.
             </p>
-            {save.error ? <p className="text-[13px] text-red">{errorMessage(save.error)}</p> : null}
+            {save.error ? <ErrorLine className="text-[13px]">{errorMessage(save.error)}</ErrorLine> : null}
             <button type="submit" hidden />
           </form>
         </Dialog>

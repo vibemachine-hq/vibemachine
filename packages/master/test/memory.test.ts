@@ -174,6 +174,16 @@ describe('search', () => {
     expect(await titles('?q=conflict&filter[kind][eq]=decision')).toEqual(['Conflict resolution policy']);
   });
 
+  it('finds a CJK word inside a title or body and emoji (VM-2061), title hits first', async () => {
+    await add({ kind: 'note', title: 'Invoices', body: '发票使用哪种日期格式？ISO 8601。' });
+    await add({ kind: 'decision', title: '日期格式统一 🗓️', body: 'dates', tags: ['i18n'] });
+    await add({ kind: 'fact', title: 'Unrelated', body: 'nothing here' });
+    expect(await titles(`?q=${encodeURIComponent('日期格式')}`)).toEqual(['日期格式统一 🗓️', 'Invoices']);
+    expect(await titles(`?q=${encodeURIComponent('🗓')}`)).toEqual(['日期格式统一 🗓️']);
+    expect(await titles(`?q=${encodeURIComponent('i18n 日期')}`)).toEqual(['日期格式统一 🗓️']);
+    expect(await titles(`?q=${encodeURIComponent('不存在')}`)).toEqual([]);
+  });
+
   it('pages ranked results and newest-first lists with cursors', async () => {
     for (let i = 0; i < 5; i++) await add({ kind: 'note', title: `alpha ${i}`, body: 'alpha '.repeat(i + 1) });
     const seen: string[] = [];

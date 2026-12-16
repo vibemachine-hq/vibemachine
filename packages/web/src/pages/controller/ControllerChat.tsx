@@ -47,7 +47,7 @@ import { OwnerEditProvider, type OwnerEdit } from '../../transcript/ownerEdit.js
 import { reposFetchedOf, wakeBlock, type ReposFetched } from '../workshop/wake.js';
 import { QueuedInputs, queuedOf } from '../../transcript/QueuedInputs.js';
 import { PendingDivider, TranscriptView, useElapsed, useRunTranscript } from '../../transcript/Transcript.js';
-import { Note, Pill, RunStatusPill } from '../../ui/kit.js';
+import { ErrorLine, Note, Pill, RunStatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { LIVE_STATUSES } from '../runs/model.js';
 import { Confirmations } from './Confirmations.js';
@@ -426,7 +426,12 @@ export function ControllerChat({
       ? 'Fresh context — your next message starts a new session with a summary.'
       : closed
         ? 'This chat ended — what it committed merges like a run. Start a new chat to go on.'
-        : sessionHint(run, nodeDown, hadEarlier);
+        : session.data === undefined
+          ? // Not known yet (VM-2087): no "first message" claim before the session state is read.
+            session.isError
+            ? 'Could not read the session state.'
+            : 'Loading the session…'
+          : sessionHint(run, nodeDown, hadEarlier);
   // The status bar's slot for the transcript's filters and stats (task VM-76).
   const [toolbarIn, setToolbarIn] = useState<HTMLDivElement | null>(null);
   const [compactOpen, setCompactOpen] = useState(false);
@@ -807,7 +812,7 @@ export function ControllerChat({
             >
               The session stops. What it committed on its branch is merged into the base branch like a run's work
               (conflicts become merge tasks).
-              {doEnd.error ? <p className="mt-2 text-red">{errorMessage(doEnd.error)}</p> : null}
+              {doEnd.error ? <ErrorLine className="mt-2">{errorMessage(doEnd.error)}</ErrorLine> : null}
             </Dialog>
           ) : null}
           {confirmStop ? (
@@ -825,7 +830,7 @@ export function ControllerChat({
             >
               The session stops now, without a summary. Your next message starts a new session (Fresh context instead
               writes a summary first).
-              {doStop.error ? <p className="mt-2 text-red">{errorMessage(doStop.error)}</p> : null}
+              {doStop.error ? <ErrorLine className="mt-2">{errorMessage(doStop.error)}</ErrorLine> : null}
             </Dialog>
           ) : null}
           {confirmRefresh ? (
@@ -844,7 +849,7 @@ export function ControllerChat({
               This session ends. VibeMachine writes a summary — your last messages, open items and recent decisions —
               and your next message starts a fresh session that reads it. Use it when the conversation got long or off
               track.
-              {doRefresh.error ? <p className="mt-2 text-red">{errorMessage(doRefresh.error)}</p> : null}
+              {doRefresh.error ? <ErrorLine className="mt-2">{errorMessage(doRefresh.error)}</ErrorLine> : null}
             </Dialog>
           ) : null}
           {confirmActor ? <Confirmations actor={confirmActor} /> : null}
@@ -872,8 +877,11 @@ export function ControllerChat({
                   toolbarIn={toolbarIn}
                 />
               ) : refreshedFrom && history ? null : (
-                // Short inline code (a CLI line) never breaks inside a flag (VM-708).
-                <div className="px-4 py-6 text-[13px] text-tx2 [&_code]:whitespace-nowrap">{intro}</div>
+                // Short inline code (a CLI line) never breaks inside a flag (VM-708); a `data-wrap` code (a long slug)
+                // may break anywhere, or it ran past the panel on phones (VM-2104).
+                <div className="px-4 py-6 text-[13px] text-tx2 [&_code:not([data-wrap])]:whitespace-nowrap [&_code[data-wrap]]:[overflow-wrap:anywhere]">
+                  {intro}
+                </div>
               )}
               {/* Fresh context (task VM-77): the summary is written before the session ends; show that it is under way. */}
               {doRefresh.isPending && refreshStarted ? (
@@ -1247,7 +1255,7 @@ function ChatTranscript({
   useEffect(() => onCommands?.(commands), [commands, onCommands]);
   return (
     <div className="px-2 py-2 max-md:pt-1">
-      {blocks.length === 0 && !snap.loading ? (
+      {blocks.length === 0 && !snap.loading && !snap.error ? (
         <p className="px-2 py-4 text-[13px] text-tx3">
           {live ? 'Waiting for the first reply…' : 'Nothing in this session yet.'}
         </p>
@@ -1257,6 +1265,7 @@ function ChatTranscript({
           live={live}
           loading={snap.loading}
           error={snap.error ? errorMessage(snap.error) : null}
+          onRetry={() => void snap.retry()}
           {...(toolbarIn !== undefined ? { toolbarIn } : {})}
         />
       )}
@@ -1412,7 +1421,7 @@ function CompactButton({
               className="resize-y rounded-md border border-bd bg-s2 px-2 py-1.5 text-[13px] text-tx"
             />
           </label>
-          {error ? <p className="text-[12px] text-red">{error}</p> : null}
+          {error ? <ErrorLine className="text-[12px]">{error}</ErrorLine> : null}
           <div className="flex justify-end">
             <Button kind="primary" type="submit" disabled={pending}>
               Compact

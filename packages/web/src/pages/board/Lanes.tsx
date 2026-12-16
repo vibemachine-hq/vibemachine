@@ -10,17 +10,29 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LanePatch, LaneView, MilestoneView, Node, Project, Run, Task, TaskStatus } from '@vibem/shared';
 import { AlertTriangle, ChevronDown, ChevronRight, MoreVertical, Settings, X } from 'lucide-react';
-import { createContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  createContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
-import { Card, ModePill, Note, Pill, RunStatusPill } from '../../ui/kit.js';
+import { Card, ErrorLine, ModePill, Note, Pill, RunStatusPill } from '../../ui/kit.js';
 import { GlossaryTerm } from '../../ui/Glossary.js';
 import { Button, Dialog } from '../controls.js';
 import { EMPTY_PROFILE, profileBody, type RunProfileForm } from '../../ui/runProfile.js';
 import { RunProfileBadge, RunProfileDialog, RunProfileFields, useProfileAccounts } from '../../ui/RunProfile.js';
 import { shortRun } from '../runs/model.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
+import { menuPlacement } from '../../ui/menuPlacement.js';
+import { TAB_BAR_PX } from '../../ui/phoneBars.js';
 import { LaneOrder } from './LaneOrder.js';
 import { boardKey, laneSaved, lanesKey, priorityTone, taskFlags, type Flag } from './model.js';
 
@@ -258,8 +270,15 @@ export function lanesChipStyle(maxLanes: number): { className: string; style?: {
     : { className: 'border-ac', style: { background: 'color-mix(in srgb, var(--ac) 10%, transparent)' } };
 }
 
-/** Where the owner raises `workflow.max_dev_runs`: the project's Models settings. */
-export const maxLanesHref = (project: Pick<Project, 'slug'>) => `/projects/${project.slug}/settings?section=models`;
+/**
+ * Where the owner raises `workflow.max_dev_runs` (VM-2077): the setting itself on the project's Settings › General
+ * (`?setting=` scrolls to it and highlights it), named by {@link MAX_LANES_PLACE}.
+ */
+export const maxLanesHref = (project: Pick<Project, 'slug'>) =>
+  `/projects/${encodeURIComponent(project.slug)}/settings?setting=workflow.max_dev_runs`;
+
+/** The place {@link maxLanesHref} opens, as the settings page names it. */
+export const MAX_LANES_PLACE = 'Settings › General › Work cycle › Max dev runs';
 
 /**
  * The board's chip row (VM-1441): the lanes as one "Lanes: N open ▾" chip that opens the panel (one compact item per
@@ -275,9 +294,12 @@ export function LanesPanel({
   tasks,
   milestones,
   chips,
+  known = true,
 }: {
   project: Project;
   lanes: readonly LaneView[];
+  /** The lanes loaded: else the chip names no count (VM-2087). */
+  known?: boolean;
   maxLanes: number;
   runs: readonly Run[];
   tasks: readonly Task[];
@@ -339,7 +361,7 @@ export function LanesPanel({
             open ? 'border-tx3 bg-s3 text-tx' : 'border-bd text-tx2'
           }`}
         >
-          {`Lanes: ${lanes.length} open`}
+          {known ? `Lanes: ${lanes.length} open` : 'Lanes'}
           {paused.length ? (
             <span
               className={`size-1.5 rounded-full ${stuck ? 'bg-red' : 'bg-yellow'}`}
@@ -518,7 +540,7 @@ function LaneItem({
         onClick={onSelect}
         aria-expanded={selected}
         aria-controls={selected ? `lane-details-${lane.key}` : undefined}
-        className="flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-s2 max-md:min-h-11"
+        className="flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-start hover:bg-s2 max-md:min-h-11"
       >
         <LaneBadge lane={lane} />
         <b className="max-w-[220px] min-w-0 truncate font-semibold max-md:max-w-[160px]" title={lane.name}>
@@ -852,7 +874,7 @@ export function CloseLaneDialog({ project, lane, onClose }: { project: Project; 
         <b className="text-tx">{lane.name}</b>: its {lane.progress.open} open task
         {lane.progress.open === 1 ? '' : 's'} go back to the main stream. A run already working in the lane finishes.
       </p>
-      {close.error ? <p className="mt-2 text-[12px] text-red">{errorMessage(close.error)}</p> : null}
+      {close.error ? <ErrorLine className="mt-2 text-[12px]">{errorMessage(close.error)}</ErrorLine> : null}
     </Dialog>
   );
 }
@@ -1200,6 +1222,36 @@ function LaneMenu({
   const [closing, setClosing] = useState(false);
   const [profiling, setProfiling] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const phone = useMediaQuery(PHONE_QUERY);
+  // Fixed and placed from the button (VM-2097): the lane card clips with overflow-hidden, and the last lane's menu
+  // ran under the phone tab bar; it flips above the button when there is no room below. Follows scrolling.
+  const [place, setPlace] = useState<CSSProperties | null>(null);
+  useLayoutEffect(() => {
+    if (!open) {
+      setPlace(null);
+      return;
+    }
+    const measure = () => {
+      if (!button.current) return;
+      setPlace(
+        menuPlacement(
+          button.current.getBoundingClientRect(),
+          menu.current?.scrollHeight ?? 0,
+          { width: window.innerWidth, height: window.innerHeight },
+          phone ? TAB_BAR_PX : 0,
+        ),
+      );
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    document.addEventListener('scroll', measure, true);
+    return () => {
+      window.removeEventListener('resize', measure);
+      document.removeEventListener('scroll', measure, true);
+    };
+  }, [open, phone]);
   const save = useMutation({
     mutationFn: (body: LanePatch) =>
       api.ops.updateLane({ params: { id: project.id, lane: lane.key }, body }, { ifVersion: lane.version }),
@@ -1216,11 +1268,12 @@ function LaneMenu({
       document.removeEventListener('keydown', esc);
     };
   }, [open]);
-  const item = 'flex min-h-9 w-full items-center px-3 text-left text-[13px] hover:bg-s2 max-md:min-h-11';
+  const item = 'flex min-h-9 w-full items-center px-3 text-start text-[13px] hover:bg-s2 max-md:min-h-11';
   return (
     <div ref={box} className="relative shrink-0">
       <button
         type="button"
+        ref={button}
         aria-label={`Lane ${lane.key} menu`}
         title="Lane menu: run in this order, run profile, close lane"
         aria-haspopup="menu"
@@ -1231,7 +1284,12 @@ function LaneMenu({
         <MoreVertical size={15} aria-hidden="true" />
       </button>
       {open ? (
-        <div role="menu" className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
+        <div
+          ref={menu}
+          role="menu"
+          style={place ?? { position: 'fixed', visibility: 'hidden' }}
+          className="z-30 w-56 rounded-lg border border-bd bg-s1 py-1 shadow-xl"
+        >
           {settingsHref ? (
             <Link to={settingsHref} role="menuitem" className={`${item} md:hidden`} onClick={() => setOpen(false)}>
               Lane settings
@@ -1358,11 +1416,12 @@ function SwimColumns({
                 key={t.id}
                 type="button"
                 onClick={() => onOpen(t)}
-                className={`flex min-w-0 flex-col items-start gap-0.5 rounded-md border bg-s1 px-2 py-1.5 text-left hover:border-tx3 ${phoneFolded ? 'max-md:hidden' : ''}`}
+                className={`flex min-w-0 flex-col items-start gap-0.5 rounded-md border bg-s1 px-2 py-1.5 text-start hover:border-tx3 ${phoneFolded ? 'max-md:hidden' : ''}`}
                 style={{ borderColor: live.has(t.id) ? 'var(--ac)' : 'var(--bd)' }}
               >
-                <span className="line-clamp-2 max-w-full text-[13px] font-medium break-words">
-                  <span className="mr-1.5 font-mono text-[11px] font-normal text-tx3">{t.key}</span>
+                {/* The key never breaks; a title of one long word wraps anywhere after it (VM-2066). */}
+                <span className="line-clamp-2 max-w-full text-[13px] font-medium [overflow-wrap:anywhere]">
+                  <span className="mr-1.5 font-mono text-[11px] font-normal whitespace-nowrap text-tx3">{t.key}</span>
                   {t.title}
                 </span>
                 <span className="flex flex-wrap items-center gap-1">

@@ -43,6 +43,7 @@ import { applyRunProfileEdit, runProfileEdit, runProfileOptions, runProfileText 
 import type { Context } from '../context.js';
 import { clean, detail, line, oneLine } from '../output.js';
 import { readAttachments } from '../attachments.js';
+import { attachmentUploader } from '../raw.js';
 
 /** `--attach <file>` (repeatable) on `task add` (task VM-149). */
 const taskAttachOpt = {
@@ -875,7 +876,7 @@ export const taskCommands: Command[] = [
       };
       // Files are read before the task exists: a missing file creates nothing (task VM-149).
       const files = ctx.strs('attach');
-      const attachments = files.length ? await readAttachments(ctx.io, files) : [];
+      const attachments = files.length ? await readAttachments(ctx.io, files, attachmentUploader(ctx)) : [];
       const t = await ctx.call('createTask', { params: { id: project }, body: body as never });
       // Neither given nor inherited (VM-340: parent, asking task, the run's task): say so, unless `--milestone none`.
       // A subtask is in its parent's lane on its own (VM-1046): say where, so nobody asks a controller to place it.
@@ -909,7 +910,7 @@ export const taskCommands: Command[] = [
       { name: 'file', required: true, rest: true },
     ],
     async run(ctx) {
-      const attachments = await readAttachments(ctx.io, ctx.args.file as string[]);
+      const attachments = await readAttachments(ctx.io, ctx.args.file as string[], attachmentUploader(ctx));
       const res = await ctx.call('addTaskAttachments', {
         params: { id: ctx.arg('key') as string },
         body: { attachments },
@@ -1547,6 +1548,7 @@ export const taskCommands: Command[] = [
             i.action,
             i.entity,
             i.entity_id,
+            i.label ? oneLine(i.label, 60) : undefined,
             pre('to v', i.to_version),
             i.reason ? oneLine(i.reason, 80) : undefined,
             i.applied ? 'applied' : undefined,

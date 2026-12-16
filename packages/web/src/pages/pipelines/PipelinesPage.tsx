@@ -13,7 +13,7 @@ import { api, errorMessage, isNotFound } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { useDocumentTitle } from '../../shell/Shell.js';
 import { ago } from '../../ui/format.js';
-import { EmptyState, Note, Pill } from '../../ui/kit.js';
+import { EmptyState, ErrorLine, LoadError, Note, Pill } from '../../ui/kit.js';
 import { useAllProjects, useProjects } from '../../ui/projects.js';
 import { RowLink } from '../../ui/rowlink.js';
 import { AREA, Button, Dialog, Segmented } from '../controls.js';
@@ -91,7 +91,7 @@ function PipelineList({ project, base }: { project: Project | null; base: string
     <AutomationSection
       id="Pipelines"
       title="Pipelines"
-      count={items.length}
+      count={list.data ? items.length : undefined}
       empty={
         list.isPending || list.error || items.length > 0 ? undefined : (
           <span>
@@ -115,8 +115,13 @@ function PipelineList({ project, base }: { project: Project | null; base: string
         </Button>
       }
     >
-      {list.error ? (
-        <Note tone="red">{errorMessage(list.error)}</Note>
+      {list.error && !list.data ? (
+        <LoadError
+          what="the pipelines"
+          error={list.error}
+          retrying={list.isFetching}
+          onRetry={() => void list.refetch()}
+        />
       ) : list.isPending ? (
         <Note>Loading…</Note>
       ) : items.length === 0 ? null : (
@@ -660,7 +665,7 @@ function DeleteDialog({ pipeline, base, onClose }: { pipeline: Pipeline; base: s
     >
       Its triggers stop at once and runs still waiting or running are cancelled. Its past runs and their step logs stay
       readable.
-      {remove.error ? <p className="mt-2 break-words text-red">{errorMessage(remove.error)}</p> : null}
+      {remove.error ? <ErrorLine className="mt-2 break-words">{errorMessage(remove.error)}</ErrorLine> : null}
     </Dialog>
   );
 }

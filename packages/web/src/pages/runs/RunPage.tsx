@@ -64,6 +64,8 @@ import { STATUS_ORDER } from '../../ui/status.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { BackgroundList, isOpen, LeftoverLine, useNow, useRunActivity, WaitingLine } from '../../ui/activity.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
+import { runHref } from '../../ui/projects.js';
+import { inOtherProject, OwnProjectRedirect } from '../OwnProject.js';
 
 export { runKey, StopButton } from './RunStop.js';
 
@@ -123,6 +125,9 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
   const laneId = q.data?.lane_id ?? null;
   const lane = useLanesById(project.id, !!laneId).get(laneId ?? '');
   const back = `/projects/${encodeURIComponent(project.slug)}/runs`;
+  if (inOtherProject(project, q.data)) {
+    return <OwnProjectRedirect owner={q.data!.project_id} what="This run" hrefOf={(p) => runHref(p, runId)} />;
+  }
   if (q.error) {
     // A malformed id in the URL (400 on the params) is as missing as an unknown one.
     const missing = isNotFound(q.error) || (q.error instanceof ApiError && q.error.status === 400);
@@ -872,7 +877,9 @@ function RunPermissions({ run }: { run: Run }) {
           {q.isPending ? (
             '…'
           ) : q.error ? (
-            <span className="text-red">{errorMessage(q.error)}</span>
+            <span role="alert" className="text-red">
+              {errorMessage(q.error)}
+            </span>
           ) : changed.length === 0 ? (
             'Shipped defaults'
           ) : (

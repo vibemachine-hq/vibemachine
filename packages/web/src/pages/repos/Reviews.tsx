@@ -12,7 +12,7 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, CardHeader, Note, Pill, type Tone } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, Note, Pill, type Tone } from '../../ui/kit.js';
 import { runHref } from '../../ui/projects.js';
 import { useBoardTasks } from '../board/BoardPage.js';
 import { Button } from '../controls.js';
@@ -152,7 +152,7 @@ export function ReviewsCard({ project, repos }: { project: Project; repos: reado
             {sync.data.errors.length ? ` Problems: ${sync.data.errors.join('; ')}` : ''}
           </p>
         ) : null}
-        {sync.error ? <p className="text-[12px] text-red">{errorMessage(sync.error)}</p> : null}
+        {sync.error ? <ErrorLine className="text-[12px]">{errorMessage(sync.error)}</ErrorLine> : null}
         {links.error ? (
           <Note tone="red">{errorMessage(links.error)}</Note>
         ) : !links.data ? (

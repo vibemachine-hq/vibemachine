@@ -26,6 +26,8 @@ export interface TranscriptSnapshot {
   /** The first pages are still loading. */
   loading: boolean;
   error: unknown;
+  /** Reads the transcript again after a failed read (VM-2091: the Retry beside the error). */
+  retry: () => Promise<void>;
 }
 
 /** Normalised entries per page; the API caps `limit` at 5000. */
@@ -64,6 +66,7 @@ export class TranscriptLoader {
       factsVersion: this.factsVersion,
       loading: this.loading,
       error: this.error,
+      retry: this.retry,
     };
   }
 
@@ -81,6 +84,15 @@ export class TranscriptLoader {
   async start(): Promise<void> {
     await Promise.all([this.load('normalized'), this.opts.raw === false ? null : this.load('raw')]);
   }
+
+  /** After a failed read: clears the error and loads again from the cursor (what was read stays). */
+  readonly retry = async (): Promise<void> => {
+    if (this.stopped) return;
+    this.error = null;
+    if (this.items.length === 0) this.loading = true;
+    this.changed();
+    await this.start();
+  };
 
   stop(): void {
     this.stopped = true;

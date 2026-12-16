@@ -20,7 +20,7 @@ import { buildBlocks, withCompactionState, type Block, type Todo } from '../../t
 import { TranscriptView, useRunTranscript } from '../../transcript/Transcript.js';
 import { mergeByTime, ownerBlocks, useOwnerInputs, useRunDelivery } from '../../transcript/owner.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
-import { Card, CardHeader, Note, Pill, ResourceMeter } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, Note, Pill, ResourceMeter } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import {
   elapsed,
@@ -166,6 +166,7 @@ function LiveBody({
             boxed
             loading={snap.loading}
             error={snap.error ? errorMessage(snap.error) : null}
+            onRetry={() => void snap.retry()}
           />
           {steer}
         </div>
@@ -406,7 +407,7 @@ function ControlBar({ run, project, stop }: { run: Run; project: Project; stop: 
         <span className="ml-auto text-[12px] text-tx3">{`ran ${runDuration(run) ?? '0s'}`}</span>
         {stop ? <span className="flex items-center gap-2 max-md:order-1 max-md:w-full">{stop}</span> : null}
       </div>
-      {control.error ? <p className="mt-1 text-[12px] text-red">{errorMessage(control.error)}</p> : null}
+      {control.error ? <ErrorLine className="mt-1 text-[12px]">{errorMessage(control.error)}</ErrorLine> : null}
       {limitsOpen ? <LimitsDialog run={run} onClose={() => setLimitsOpen(false)} /> : null}
     </Card>
   );
@@ -472,7 +473,7 @@ function LimitsDialog({ run, onClose }: { run: Run; onClose: () => void }) {
             className={field}
           />
         </label>
-        {control.error ? <p className="text-red">{errorMessage(control.error)}</p> : null}
+        {control.error ? <ErrorLine>{errorMessage(control.error)}</ErrorLine> : null}
         <button type="submit" hidden />
       </form>
     </Dialog>
@@ -650,7 +651,7 @@ function ProcessCard({ run, list, unavailable }: { run: Run; list: MonitorProces
   return (
     <Card>
       <CardHeader title="Processes" right={<span className="font-mono">{unavailable ? '–' : list.length}</span>} />
-      {control.error ? <p className="px-4 pt-2 text-[12px] text-red">{errorMessage(control.error)}</p> : null}
+      {control.error ? <ErrorLine className="px-4 pt-2 text-[12px]">{errorMessage(control.error)}</ErrorLine> : null}
       {list.length === 0 ? (
         <p className="px-4 py-2.5 text-[12px] text-tx3">{unavailable ? NO_LIVE_DATA : 'No processes reported yet.'}</p>
       ) : null}
@@ -737,7 +738,7 @@ function ChildrenCard({ run, project, m }: { run: Run; project: Project; m: RunM
           <span className="font-mono">{m.error ? '–' : m.children.length}</span>
         }
       />
-      {control.error ? <p className="px-4 pt-2 text-[12px] text-red">{errorMessage(control.error)}</p> : null}
+      {control.error ? <ErrorLine className="px-4 pt-2 text-[12px]">{errorMessage(control.error)}</ErrorLine> : null}
       {m.children.length === 0 ? (
         <p className="px-4 py-2.5 text-[12px] text-tx3">{m.error ? NO_LIVE_DATA : 'None started by this run.'}</p>
       ) : null}
@@ -854,7 +855,7 @@ function BrowserCard({ project }: { project: Project }) {
           ))}
         </ul>
       )}
-      {close.error ? <p className="px-4 pb-2 text-[12px] text-red">{errorMessage(close.error)}</p> : null}
+      {close.error ? <ErrorLine className="px-4 pb-2 text-[12px]">{errorMessage(close.error)}</ErrorLine> : null}
     </Card>
   );
 }

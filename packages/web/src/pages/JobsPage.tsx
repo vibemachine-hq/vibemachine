@@ -14,7 +14,7 @@ import { useEffect } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { ago, fullTime, until } from '../ui/format.js';
-import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, type Tone } from '../ui/kit.js';
+import { Card, Chip, EmptyState, ErrorLine, Note, Pill, SCROLL_FADE, type Tone } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
 import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
 import { SortBar, SortTh, statusRank, useTableSort, type SortColumns } from '../ui/sort.js';
@@ -228,7 +228,7 @@ export function JobsPage() {
             </colgroup>
             <thead>
               {/* Sentence-case headers like the Nodes, Accounts and Usage tables (VM-432). */}
-              <tr className="border-b border-bd text-left text-[12px] text-tx3">
+              <tr className="border-b border-bd text-start text-[12px] text-tx3">
                 <SortTh className="px-4 py-2 font-normal" label="Job" k="job" {...sortProps} />
                 <SortTh className="px-2 py-2 font-normal" label="Scope" k="scope" {...sortProps} />
                 <SortTh className="px-2 py-2 font-normal" label="Status" k="status" {...sortProps} />
@@ -275,7 +275,7 @@ export function JobsPage() {
                 <button
                   type="button"
                   onClick={() => set('job', j.id)}
-                  className="flex w-full min-w-0 flex-col gap-1.5 px-3 pt-3 pb-2 text-left"
+                  className="flex w-full min-w-0 flex-col gap-1.5 px-3 pt-3 pb-2 text-start"
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     {jobTitle(j) ? (
@@ -347,7 +347,11 @@ function JobCardActions({ job, runHref, onLogs }: { job: Job; runHref: string | 
           Retry
         </Button>
       ) : null}
-      {error ? <span className="basis-full text-[12px] text-red">{errorMessage(error)}</span> : null}
+      {error ? (
+        <span role="alert" className="basis-full text-[12px] text-red">
+          {errorMessage(error)}
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -364,7 +368,7 @@ function JobName({ job, runHref, onOpen }: { job: Job; runHref: string | null; o
     return (
       <span className="flex min-w-0 items-center gap-2">
         <RowButton
-          className="min-w-0 truncate text-left font-mono text-[12px] font-semibold hover:underline"
+          className="min-w-0 truncate text-start font-mono text-[12px] font-semibold hover:underline"
           onClick={onOpen}
         >
           {job.kind}
@@ -377,7 +381,7 @@ function JobName({ job, runHref, onOpen }: { job: Job; runHref: string | null; o
     <span className="flex min-w-0 flex-col gap-0.5">
       <span className="flex min-w-0 items-center gap-1">
         <RowButton
-          className="min-w-0 truncate text-left text-[13px] font-semibold hover:underline"
+          className="min-w-0 truncate text-start text-[13px] font-semibold hover:underline"
           title={title}
           onClick={onOpen}
         >
@@ -577,7 +581,7 @@ function JobDrawer({
           )}
         </section>
         {cancel.error || retry.error ? (
-          <p className="text-[12px] text-red">{errorMessage(cancel.error ?? retry.error)}</p>
+          <ErrorLine className="text-[12px]">{errorMessage(cancel.error ?? retry.error)}</ErrorLine>
         ) : null}
       </div>
       <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-bd px-4 py-3">

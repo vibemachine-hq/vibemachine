@@ -142,14 +142,14 @@ export function ProjectPhoneBar({
           <Link to={back.to} aria-label={back.label} title={back.label} className={ICON_BUTTON}>
             <ArrowLeft size={20} strokeWidth={1.8} aria-hidden="true" />
           </Link>
-          <h1 className="sr-only">{project.name}</h1>
+          <h1 className="sr-only">{`${project.name} · ${current.label}`}</h1>
           <button
             type="button"
             aria-haspopup="dialog"
             aria-expanded={sheet === 'sections'}
             aria-label={`${project.name}: ${current.label}${count ? ` ${count.long}` : ''}${state ? `, ${state}` : ''}. Switch section or project`}
             onClick={() => setSheet('sections')}
-            className="flex h-11 min-w-0 flex-1 flex-col justify-center rounded-md px-1 text-left leading-tight hover:bg-s2"
+            className="flex h-11 min-w-0 flex-1 flex-col justify-center rounded-md px-1 text-start leading-tight hover:bg-s2"
           >
             <span className="truncate text-[15px] font-[650]" title={project.name}>
               {project.name}
@@ -327,7 +327,10 @@ export interface MenuRun {
 
 /** Pause / Resume in the project menu: null where there is none. */
 export interface MenuPause {
+  /** Not active: the button turns it active again (paused, archived or done, VM-2099). */
   paused: boolean;
+  /** Resume, Unarchive or Reopen. */
+  resumeLabel?: string;
   disabled: boolean;
   draining: boolean;
   onPause: () => void;
@@ -443,7 +446,7 @@ export function ProjectMenuBody({
             ) : null}
             {pause?.paused ? (
               <button type="button" disabled={pause.disabled} onClick={act(pause.onResume)} className={button}>
-                <Play size={15} aria-hidden="true" /> Resume
+                <Play size={15} aria-hidden="true" /> {pause.resumeLabel ?? 'Resume'}
               </button>
             ) : pause ? (
               <button

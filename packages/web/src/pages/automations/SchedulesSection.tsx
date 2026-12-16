@@ -12,13 +12,15 @@ import {
   type Runbook,
   type Schedule,
   type ScheduleAction,
+  TEXT_LIMITS,
 } from '@vibem/shared';
 import { CalendarClock, Play, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Note, StatusPill } from '../../ui/kit.js';
+import { ErrorLine, LoadError, Note, StatusPill } from '../../ui/kit.js';
+import { cronWeekdayNumbers } from '../../ui/SettingField.js';
 import { AREA, Button, Dialog, INPUT, Toggle } from '../controls.js';
 import { AutomationRow, AutomationRows, AutomationSection, ROW_BUTTON } from './AutomationRow.js';
 
@@ -60,7 +62,8 @@ const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
 
 /** Common expressions in words ("every day at 03:00"); null when it is not one of them. */
 export function cronInWords(expr: string): string | null {
-  const e = expr.trim().toLowerCase();
+  // Weekday names as numbers (VM-2078: the dialog's own example is `0 6 * * mon`).
+  const e = cronWeekdayNumbers(expr);
   const short: Record<string, string> = {
     '@hourly': 'every hour',
     '@daily': 'every day at 00:00',
@@ -78,7 +81,7 @@ export function cronInWords(expr: string): string | null {
   const time = `${h!.padStart(2, '0')}:${mi!.padStart(2, '0')}`;
   if (d === '*' && wd === '*') return `every day at ${time}`;
   if (d === '*' && wd === '1-5') return `every weekday at ${time}`;
-  if (d === '*') return `every ${WEEKDAYS[Number(wd) % 7]} at ${time}`;
+  if (d === '*') return `every ${WEEKDAYS[Number(wd) % 7]} at ${time}`; // 0 and 7 are Sunday
   if (wd === '*') return `on day ${d} of every month at ${time}`;
   return null;
 }
@@ -144,7 +147,7 @@ export function SchedulesSection({ project }: { project: Project | null }) {
     <AutomationSection
       id="Schedules"
       title="Schedules"
-      count={`${items.length} · times in ${tz}`}
+      count={`${list.data ? `${items.length} · ` : ''}times in ${tz}`}
       actions={items.length ? add : undefined}
       empty={
         list.isPending || list.error || items.length > 0 ? undefined : (
@@ -168,8 +171,13 @@ export function SchedulesSection({ project }: { project: Project | null }) {
         ) : null
       }
     >
-      {list.error ? (
-        <Note tone="red">{errorMessage(list.error)}</Note>
+      {list.error && !list.data ? (
+        <LoadError
+          what="the schedules"
+          error={list.error}
+          retrying={list.isFetching}
+          onRetry={() => void list.refetch()}
+        />
       ) : list.isPending ? (
         <Note>Loading…</Note>
       ) : (
@@ -297,7 +305,7 @@ function ScheduleRow({
           }
         >
           The schedule stops firing. What it created stays.
-          {remove.error ? <p className="mt-2 text-red">{errorMessage(remove.error)}</p> : null}
+          {remove.error ? <ErrorLine className="mt-2">{errorMessage(remove.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </AutomationRow>
@@ -413,7 +421,7 @@ function ScheduleDialog({
           Name
           <input
             value={name}
-            maxLength={200}
+            maxLength={TEXT_LIMITS.name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Nightly test"
             className={INPUT}
@@ -536,7 +544,7 @@ function ScheduleDialog({
         {problem ? (
           <p className="text-yellow">{problem}</p>
         ) : save.error ? (
-          <p className="text-red">{errorMessage(save.error)}</p>
+          <ErrorLine>{errorMessage(save.error)}</ErrorLine>
         ) : null}
       </div>
     </Dialog>

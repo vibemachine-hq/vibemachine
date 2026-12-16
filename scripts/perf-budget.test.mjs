@@ -49,6 +49,31 @@ describe('perf budget comparison', () => {
     expect(busyNote(1, 0)).toBeNull();
   });
 
+  it('on a busy node timings over budget are named but not judged; memory still is (VM-2112)', () => {
+    const measured = { cli_cold_ms: 143, cli_warm_median_ms: 161, cli_node_ratio: 2.1, master_rss_idle_gc_mb: 250 };
+    const baseline = {
+      metrics: { cli_cold_ms: 62.8, cli_warm_median_ms: 57.4, cli_node_ratio: 2.06, master_rss_idle_gc_mb: 172 },
+    };
+    const by = Object.fromEntries(compare(measured, baseline, { busy: true }).map((r) => [r.name, r]));
+    expect(by.cli_cold_ms).toMatchObject({ regressed: false, unjudged: true });
+    expect(by.cli_warm_median_ms).toMatchObject({ regressed: false, unjudged: true });
+    expect(by.cli_node_ratio).toMatchObject({ regressed: false, unjudged: false });
+    expect(by.master_rss_idle_gc_mb).toMatchObject({ regressed: true, unjudged: false });
+    const lines = report(Object.values(by));
+    expect(lines.filter((l) => /^(WARN|BUSY)/.test(l))).toEqual([
+      'WARN: master_rss_idle_gc_mb regressed 45 % (> 20 %) vs the baseline',
+      'BUSY: cli_cold_ms +128 % on a busy node, not judged (timings inflated by load)',
+      'BUSY: cli_warm_median_ms +180 % on a busy node, not judged (timings inflated by load)',
+    ]);
+    expect(lines.find((l) => l.startsWith('cli_node_ratio'))).toContain('2.10 x   baseline 2.06 x');
+    // The ratio is judged on a busy node too: a slower CLI start shows there.
+    const slower = compare({ cli_node_ratio: 2.6 }, baseline, { busy: true }).find((r) => r.name === 'cli_node_ratio');
+    expect(slower).toMatchObject({ regressed: true, unjudged: false });
+    // A quiet node judges the timings as before.
+    const quiet = compare(measured, baseline).find((r) => r.name === 'cli_cold_ms');
+    expect(quiet).toMatchObject({ regressed: true, unjudged: false });
+  });
+
   it('info-only metrics (the load peak RSS, VM-761) show their change but never warn', () => {
     const rows = compare(
       { master_rss_load_peak_mb: 370, master_rss_load_gc_mb: 160 },
@@ -98,8 +123,11 @@ describe('perf budget comparison', () => {
     const fast = measureCli(fakeCli('fast', 0), 5);
     const slow = measureCli(fakeCli('slow', 300), 5);
     expect(slow.cli_warm_median_ms - fast.cli_warm_median_ms).toBeGreaterThan(150);
+    // The same delay shows in the load-robust ratio over a bare node start (VM-2112).
+    expect(slow.cli_node_ratio).toBeGreaterThan(fast.cli_node_ratio * 1.5);
     const rows = compare(slow, { metrics: fast });
     expect(rows.find((r) => r.name === 'cli_warm_median_ms')?.regressed).toBe(true);
     expect(report(rows).some((l) => l.startsWith('WARN: cli_warm_median_ms'))).toBe(true);
+    expect(rows.find((r) => r.name === 'cli_node_ratio')?.regressed).toBe(true);
   }, 30_000);
 });

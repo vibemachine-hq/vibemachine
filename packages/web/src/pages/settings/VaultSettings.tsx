@@ -11,7 +11,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { useCopied } from '../../ui/clipboard.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
 import { Button, Dialog } from '../controls.js';
 import { SecretsTransferButtons } from './SecretsTransfer.js';
@@ -23,11 +23,14 @@ export const TOKENS_KEY = ['tokens', 'list'] as const;
 export function SettingsHeader({ section, action }: { section: string; action?: ReactNode }) {
   return (
     <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-2">
-      <h1 className="text-[18px] font-[650]">Settings</h1>
-      <span className="text-tx3" aria-hidden="true">
-        /
-      </span>
-      <span className="min-w-0 truncate text-[15px] text-tx2">{section}</span>
+      {/* h2 under the top bar's h1 'Settings', naming the section (VM-2056). */}
+      <h2 className="flex min-w-0 items-center gap-2">
+        <span className="text-[18px] font-[650]">Settings</span>
+        <span className="text-tx3" aria-hidden="true">
+          /
+        </span>
+        <span className="min-w-0 truncate text-[15px] font-normal text-tx2">{section}</span>
+      </h2>
       <span className="flex-1" />
       {action}
     </div>
@@ -136,7 +139,7 @@ export function Secrets({
           }
         />
         {q.error ? (
-          <p className="px-4 py-3 text-[13px] text-red">{errorMessage(q.error)}</p>
+          <ErrorLine className="px-4 py-3 text-[13px]">{errorMessage(q.error)}</ErrorLine>
         ) : !list ? (
           <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
         ) : list.length === 0 ? (
@@ -147,7 +150,7 @@ export function Secrets({
           </p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[640px] text-left text-[13px] max-md:block max-md:min-w-0">
+            <table className="w-full min-w-[640px] text-start text-[13px] max-md:block max-md:min-w-0">
               <thead className="text-[12px] text-tx3 max-md:hidden">
                 <tr className="border-b border-bd">
                   <th className="px-4 py-2 font-normal">Name</th>
@@ -291,7 +294,7 @@ export function Secrets({
             {GENERATED_SECRETS[removing]?.rotate ??
               'Runs, accounts and repos that use this secret stop working until it is set again.'}
           </p>
-          {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
+          {del.error ? <ErrorLine className="mt-2">{errorMessage(del.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </div>
@@ -393,7 +396,7 @@ function RenameSecretDialog({
           </p>
         ) : null}
         {save.error ? (
-          <p className="text-[12px] [overflow-wrap:anywhere] text-red">{errorMessage(save.error)}</p>
+          <ErrorLine className="text-[12px] [overflow-wrap:anywhere]">{errorMessage(save.error)}</ErrorLine>
         ) : null}
         <button type="submit" hidden />
       </form>
@@ -529,7 +532,7 @@ export function SecretDialog({
           </fieldset>
         )}
         {put.error ? (
-          <p className="text-[12px] text-red">{errorMessage(put.error)}</p>
+          <ErrorLine className="text-[12px]">{errorMessage(put.error)}</ErrorLine>
         ) : reserved ? (
           <p className="text-[12px] text-red">{DEPLOY_KEY_PREFIX}* names are reserved for project deploy keys.</p>
         ) : current && !replacing ? (
@@ -602,14 +605,14 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
           </div>
         ) : null}
         {q.error ? (
-          <p className="px-4 py-3 text-[13px] text-red">{errorMessage(q.error)}</p>
+          <ErrorLine className="px-4 py-3 text-[13px]">{errorMessage(q.error)}</ErrorLine>
         ) : !q.data ? (
           <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
         ) : shown.length === 0 ? (
           <Note>No owner or controller tokens yet. Create one for the vibem CLI on another machine.</Note>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-[13px] max-md:block">
+            <table className="w-full text-start text-[13px] max-md:block">
               <thead className="text-[12px] text-tx3 max-md:hidden">
                 <tr className="border-b border-bd">
                   <th className="px-4 py-2 font-normal">Name</th>
@@ -700,7 +703,7 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
           }
         >
           <p>Clients using this token get 401 at once.</p>
-          {revoke.error ? <p className="mt-2 text-red">{errorMessage(revoke.error)}</p> : null}
+          {revoke.error ? <ErrorLine className="mt-2">{errorMessage(revoke.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </div>
@@ -750,7 +753,7 @@ function RenameTokenDialog({ token, onClose }: { token: ApiToken; onClose: () =>
           />
         </label>
         <p className="text-[12px] text-tx3">Only the label changes; clients keep using the same token and scope.</p>
-        {save.error ? <p className="text-[12px] text-red">{errorMessage(save.error)}</p> : null}
+        {save.error ? <ErrorLine className="text-[12px]">{errorMessage(save.error)}</ErrorLine> : null}
         <button type="submit" hidden />
       </form>
     </Dialog>
@@ -849,7 +852,7 @@ function CreateTokenDialog({ onClose, onCreated }: { onClose: () => void; onCrea
           </label>
         </div>
         <p className="text-[12px] text-tx3">The token is shown once after creating it; store it where you need it.</p>
-        {create.error ? <p className="text-[12px] text-red">{errorMessage(create.error)}</p> : null}
+        {create.error ? <ErrorLine className="text-[12px]">{errorMessage(create.error)}</ErrorLine> : null}
         <button type="submit" hidden />
       </form>
     </Dialog>

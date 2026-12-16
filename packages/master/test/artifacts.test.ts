@@ -387,7 +387,17 @@ describe('task attachments (task VM-147)', () => {
     const svc = new ArtifactService({ repos: db.repos, store, now: () => now });
     const [a] = await svc.attachToTask({
       task: t.task,
-      files: [{ name: 'x.txt', mime: 'text/plain', kind: 'file', bytes: Buffer.from('x') }],
+      files: [
+        {
+          name: 'x.txt',
+          mime: 'text/plain',
+          kind: 'file',
+          size: 1,
+          data: async function* () {
+            yield Buffer.from('x');
+          },
+        },
+      ],
       actor: 'owner',
     });
     expect(a!.run_id).toBeNull();
@@ -395,5 +405,67 @@ describe('task attachments (task VM-147)', () => {
     expect(await svc.gc()).toEqual({ removed: 0, bytes: 0, kept_for_open_tasks: 1 });
     db.repos.tasks.update(t.task.id, { status: 'done' } as never);
     expect((await svc.gc()).removed).toBe(1);
+  });
+});
+
+describe('uploads for large attachments (task VM-2106)', () => {
+  const stage = (body: Buffer, query: string, token = owner, mime = 'application/octet-stream') =>
+    app.inject({
+      method: 'POST',
+      url: `/api/v1/uploads?${query}`,
+      headers: { authorization: `Bearer ${token}`, 'content-type': mime },
+      payload: body,
+    });
+
+  it('a file uploaded raw is attached to a task by its id; only its uploader may use it; the limit is enforced', async () => {
+    const t = fixture();
+    const big = Buffer.alloc(8 * 1024 * 1024, 0x61);
+    big.write('id,name\n', 0);
+    const up = await stage(big, 'name=export.csv&project=demo', owner, 'text/csv');
+    expect(up.statusCode).toBe(201);
+    const staged = up.json() as { id: string; size: number; mime: string; name: string; expires_at: string };
+    expect(staged).toMatchObject({ size: big.length, mime: 'text/csv', name: 'export.csv' });
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/v1/tasks/${t.task.id}/attachments`,
+      headers: { authorization: `Bearer ${owner}`, 'content-type': 'application/json' },
+      payload: { attachments: [{ name: 'export.csv', mime: 'text/csv', upload_id: staged.id }] },
+    });
+    expect(res.statusCode).toBe(201);
+    const [item] = (res.json() as { items: Artifact[] }).items;
+    expect(item).toMatchObject({ kind: 'attachment', size: big.length, mime: 'text/csv' });
+    const content = await get(`/artifacts/${item!.id}/content`);
+    expect(createHash('sha256').update(content.rawPayload).digest('hex')).toBe(
+      createHash('sha256').update(big).digest('hex'),
+    );
+    // A run token cannot attach the owner's upload: to it the id does not exist.
+    const runToken = tokens.create({ scope: `run:${t.run.id}` }).secret;
+    const stolen = await app.inject({
+      method: 'POST',
+      url: `/api/v1/tasks/${t.task.id}/attachments`,
+      headers: { authorization: `Bearer ${runToken}`, 'content-type': 'application/json' },
+      payload: { attachments: [{ name: 'export.csv', upload_id: staged.id }] },
+    });
+    expect(stolen.statusCode).toBe(404);
+    // Neither data nor an upload: refused by the schema.
+    const empty = await app.inject({
+      method: 'POST',
+      url: `/api/v1/tasks/${t.task.id}/attachments`,
+      headers: { authorization: `Bearer ${owner}`, 'content-type': 'application/json' },
+      payload: { attachments: [{ name: 'x.csv' }] },
+    });
+    expect(empty.statusCode).toBe(400);
+    // The project's limit applies to the upload itself: 413 with the limit named.
+    db.repos.projects.create({
+      slug: 'tight',
+      name: 'Tight',
+      config_overrides: { attachments: { file_max_mb: 2, image_max_mb: 1 } },
+    });
+    const over = await stage(Buffer.alloc(3 * 1024 * 1024), 'name=big.bin&project=tight');
+    expect(over.statusCode).toBe(413);
+    expect((over.json() as { error: { message: string } }).error.message).toBe(
+      'big.bin is larger than 2 MB (config attachments.file_max_mb)',
+    );
+    expect(await readdir(join(dir, 'uploads'))).toHaveLength(1);
   });
 });

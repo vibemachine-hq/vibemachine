@@ -3,7 +3,7 @@
 // hands the role to the oldest other active session; with one session at a time nothing changes.
 import { randomBytes } from 'node:crypto';
 import type { Node, Project, Run } from '@vibem/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { AccountService } from '../accounts/index.js';
 import type { MasterDatabase } from '../db/index.js';
@@ -89,7 +89,8 @@ describe('gate session of parallel test sessions (VM-657)', () => {
     const c = running(await startTest());
     nowMs += 10 * 60_000;
     svc.end(mdb.repos.runs.get(a.id) as Run, 'failed', 'the agent crashed', 'system');
-    await Promise.resolve();
+    // The hand-over steer validates its (empty) attachments asynchronously first (VM-2106).
+    await vi.waitFor(() => expect(steered).toHaveLength(1));
     expect(mdb.repos.runs.get(b.id)?.test_role).toBe('gate');
     expect(mdb.repos.runs.get(c.id)?.test_role).toBe('tasks');
     expect(steered).toEqual([{ run: b.id, text: expect.stringContaining('You are the gate session now') }]);

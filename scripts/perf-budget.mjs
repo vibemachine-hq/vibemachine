@@ -10,6 +10,12 @@
 // mark-compact, and when that happens depends on its heap growing heuristics, not on the code; the live heap stays
 // ~57 MB either way.
 //
+// Timings on a busy node (VM-1639, VM-2112): the gate runs perf right after e2e, when the 1-minute load is often
+// several times the CPUs and every start-up takes 2-4x longer. On such a node (load >= half the CPUs) the absolute
+// millisecond metrics are shown but not judged (a `BUSY:` line instead of `WARN:`); the CLI is then judged by
+// `cli_node_ratio`, its warm start over a bare `node -e 0` start measured interleaved with it, which load inflates
+// alike (2.06 idle, 1.85-2.44 with every CPU taken vs 3-4x for the absolute time).
+//
 //   node scripts/perf-budget.mjs [--fast] [--json] [--cli-bin <file>] [--update-baseline]
 //
 // --fast (the gate's form): fewer CLI runs and a 10 s load instead of 60 s. The master and node run from their built
@@ -31,11 +37,14 @@ export const BASELINE_FILE = join(root, 'perf', 'baseline.json');
 export const REGRESSION = 0.2;
 /** … when it is also worse by at least this much (sub-millisecond jitter on a 2 ms endpoint is not a regression). */
 export const MIN_DELTA = { ms: 2, MB: 10 };
+/** Units whose values a busy node inflates: not judged there (VM-2112). */
+export const LOAD_SENSITIVE = new Set(['ms']);
 
 /** Metric metadata: unit and whether smaller is better (all of ours are). */
 export const METRICS = {
   cli_cold_ms: 'ms',
   cli_warm_median_ms: 'ms',
+  cli_node_ratio: 'x',
   api_health_p95_ms: 'ms',
   api_tasks_list_p95_ms: 'ms',
   api_tasks_next_p95_ms: 'ms',
@@ -54,13 +63,17 @@ export const INFO_ONLY = new Set(['master_rss_load_peak_mb']);
 
 /**
  * Compares measured values with the baseline: one row per metric with the change and whether it regressed
- * (> {@link REGRESSION} worse). Metrics missing on either side are reported without a verdict.
+ * (> {@link REGRESSION} worse). Metrics missing on either side are reported without a verdict. With `busy` (the node
+ * was busy, {@link busyNote}) a load-sensitive metric over budget is marked `unjudged` instead of `regressed`.
  */
-export function compare(measured, baseline) {
+export function compare(measured, baseline, { busy = false } = {}) {
   return Object.keys(METRICS).map((name) => {
     const value = measured[name] ?? null;
     const base = baseline?.metrics?.[name] ?? null;
     const change = value !== null && base !== null && base > 0 ? (value - base) / base : null;
+    const over =
+      !INFO_ONLY.has(name) && change !== null && change > REGRESSION && value - base >= (MIN_DELTA[METRICS[name]] ?? 0);
+    const unjudged = over && busy && LOAD_SENSITIVE.has(METRICS[name]);
     return {
       name,
       unit: METRICS[name],
@@ -68,11 +81,8 @@ export function compare(measured, baseline) {
       baseline: base,
       change,
       info: INFO_ONLY.has(name),
-      regressed:
-        !INFO_ONLY.has(name) &&
-        change !== null &&
-        change > REGRESSION &&
-        value - base >= (MIN_DELTA[METRICS[name]] ?? 0),
+      regressed: over && !unjudged,
+      unjudged,
     };
   });
 }
@@ -89,9 +99,17 @@ export function busyNote(load1, cpus) {
   return `node busy at the start (load ${load1.toFixed(1)} on ${cpus} CPUs): timings may be inflated; re-measure on an idle node before blaming the code or updating the baseline`;
 }
 
-/** The report lines (`name value (baseline, change)` and a WARN line per regression). */
+/**
+ * The report lines (`name value (baseline, change)`, a WARN line per regression and a BUSY line per timing over budget
+ * on a busy node, which the gate does not count as a regression).
+ */
 export function report(rows) {
-  const fmt = (v, unit) => (v === null ? 'n/a' : `${Math.round(v * 10) / 10} ${unit}`);
+  const fmt = (v, unit) =>
+    v === null
+      ? 'n/a'
+      : unit === 'x'
+        ? `${(Math.round(v * 100) / 100).toFixed(2)} x`
+        : `${Math.round(v * 10) / 10} ${unit}`;
   const lines = rows.map((r) => {
     const delta = r.change === null ? '' : ` (${r.change >= 0 ? '+' : ''}${Math.round(r.change * 100)} %)`;
     const info = r.info ? '   (info, not budgeted)' : '';
@@ -99,6 +117,11 @@ export function report(rows) {
   });
   for (const r of rows.filter((x) => x.regressed)) {
     lines.push(`WARN: ${r.name} regressed ${Math.round(r.change * 100)} % (> ${REGRESSION * 100} %) vs the baseline`);
+  }
+  for (const r of rows.filter((x) => x.unjudged)) {
+    lines.push(
+      `BUSY: ${r.name} +${Math.round(r.change * 100)} % on a busy node, not judged (timings inflated by load)`,
+    );
   }
   return lines;
 }
@@ -115,7 +138,10 @@ const rssMb = (pid) => {
   }
 };
 
-/** CLI start: the first run with an empty compile cache, then the median of warm runs (`vibem --version`). */
+/**
+ * CLI start: the first run with an empty compile cache, then the median of warm runs (`vibem --version`), and the warm
+ * median over the median of bare `node -e 0` starts interleaved with them (`cli_node_ratio`, robust to load, VM-2112).
+ */
 export function measureCli(bin, runs) {
   const cache = mkdtempSync(join(tmpdir(), 'vibem-perf-cli-'));
   try {
@@ -126,9 +152,20 @@ export function measureCli(bin, runs) {
       if (r.status !== 0) throw new Error(`vibem --version exited ${r.status}: ${r.stderr.trim()}`);
       return Number(process.hrtime.bigint() - t) / 1e6;
     };
+    const bare = () => {
+      const t = process.hrtime.bigint();
+      spawnSync(process.execPath, ['-e', '0'], { env });
+      return Number(process.hrtime.bigint() - t) / 1e6;
+    };
     const cold = once();
-    const warm = Array.from({ length: runs }, once);
-    return { cli_cold_ms: cold, cli_warm_median_ms: median(warm) };
+    const warm = [];
+    const node = [];
+    for (let i = 0; i < runs; i++) {
+      warm.push(once());
+      node.push(bare());
+    }
+    const warmMedian = median(warm);
+    return { cli_cold_ms: cold, cli_warm_median_ms: warmMedian, cli_node_ratio: warmMedian / median(node) };
   } finally {
     rmSync(cache, { recursive: true, force: true });
   }
@@ -387,7 +424,7 @@ async function main() {
   Object.assign(measured, measureImages());
 
   const baseline = existsSync(BASELINE_FILE) ? JSON.parse(readFileSync(BASELINE_FILE, 'utf8')) : null;
-  const rows = compare(measured, baseline);
+  const rows = compare(measured, baseline, { busy: busy !== null });
   if (values.json) console.log(JSON.stringify({ measured, rows, notes }, null, 2));
   else {
     for (const line of report(rows)) console.log(line);
@@ -398,7 +435,7 @@ async function main() {
     const metrics = Object.fromEntries(
       Object.entries(measured)
         .filter(([, v]) => typeof v === 'number')
-        .map(([k, v]) => [k, Math.round(v * 10) / 10]),
+        .map(([k, v]) => [k, METRICS[k] === 'x' ? Math.round(v * 100) / 100 : Math.round(v * 10) / 10]),
     );
     writeFileSync(
       BASELINE_FILE,

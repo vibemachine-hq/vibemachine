@@ -14,7 +14,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { Button, Dialog, Toggle } from '../pages/controls.js';
-import { Card, CardHeader } from './kit.js';
+import { Card, CardHeader, ErrorLine } from './kit.js';
 
 const SWITCHES = [
   {
@@ -241,7 +241,7 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
         </span>
       </div>
       {toggle.error && !turningOn ? (
-        <p className="px-4 pb-3 text-[12px] text-red">{errorMessage(toggle.error)}</p>
+        <ErrorLine className="px-4 pb-3 text-[12px]">{errorMessage(toggle.error)}</ErrorLine>
       ) : null}
       {turningOn ? (
         <TurnOnDialog
@@ -374,7 +374,7 @@ function TurnOnDialog({
             className="h-9 w-full rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx max-md:h-11"
           />
         </label>
-        {error ? <p className="text-red">{error}</p> : null}
+        {error ? <ErrorLine>{error}</ErrorLine> : null}
       </form>
     </Dialog>
   );

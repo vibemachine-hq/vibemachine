@@ -16,6 +16,7 @@ import {
 import { EXPLICIT_NULL } from '@vibem/shared/light';
 import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
+import { ErrorLine } from '../../ui/kit.js';
 
 /** What each role means on a card, as the checkbox label and the line under it. */
 export const ROLE_USE: Readonly<Record<IntegrationRole, { label: string; hint: string }>> = {
@@ -143,7 +144,9 @@ export function UsedFor({
           </label>
         );
       })}
-      {set.error ? <p className="text-[12px] [overflow-wrap:anywhere] text-red">{errorMessage(set.error)}</p> : null}
+      {set.error ? (
+        <ErrorLine className="text-[12px] [overflow-wrap:anywhere]">{errorMessage(set.error)}</ErrorLine>
+      ) : null}
     </fieldset>
   );
 }

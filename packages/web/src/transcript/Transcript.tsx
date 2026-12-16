@@ -68,6 +68,7 @@ import {
 } from './model.js';
 import { VirtualList } from './VirtualList.js';
 import { useOwnerEdit } from './ownerEdit.js';
+import { rovingTabIndex } from '../ui/ariaKeys.js';
 
 // ── data ──────────────────────────────────────────────────────────────────
 
@@ -169,6 +170,7 @@ export function RunTranscript({
       fit={fit}
       loading={snap.loading}
       error={snap.error ? errorMessage(snap.error) : null}
+      onRetry={() => void snap.retry()}
       empty={empty}
     />
   );
@@ -266,12 +268,13 @@ function TranscriptToolbar({
           aria-label="Show"
           className="hidden shrink-0 rounded-md border border-bd bg-s2 p-0.5 @4xl:inline-flex"
         >
-          {FILTERS.map((f) => (
+          {FILTERS.map((f, i) => (
             <button
               key={f.id}
               type="button"
               role="radio"
               aria-checked={filter === f.id}
+              tabIndex={rovingTabIndex(FILTERS, i, (x) => x.id === filter)}
               onClick={() => setFilter(f.id)}
               className={`inline-flex h-6 items-center gap-1 rounded px-2 text-[12px] ${
                 filter === f.id ? 'bg-s3 font-semibold text-tx' : 'text-tx2 hover:text-tx'
@@ -388,6 +391,7 @@ export function TranscriptView({
   offline = false,
   loading = false,
   error = null,
+  onRetry,
   defaultExpanded = [],
   boxed = false,
   fit = false,
@@ -417,6 +421,8 @@ export function TranscriptView({
   fit?: boolean;
   loading?: boolean;
   error?: string | null;
+  /** Reads the transcript again; a Retry beside the error (VM-2091). */
+  onRetry?: () => void;
   /** Keys of tool rows expanded initially (tests, deep links). */
   defaultExpanded?: readonly string[];
 }) {
@@ -466,6 +472,8 @@ export function TranscriptView({
   }, [blocks, live]);
 
   const toolbar = { filter, setFilter, counts, expandAll, setExpandAll, live, offline, stats };
+  // The read failed before anything arrived: nothing is known, so no empty-state sentence and no zero counts.
+  const unknown = !!error && blocks.length === 0;
 
   const items = useMemo(() => withDays(groupTools(shown)), [shown]);
   const isOpen = useCallback(
@@ -511,18 +519,27 @@ export function TranscriptView({
 
   return (
     <section aria-label="Transcript" className="flex min-w-0 flex-col gap-3">
-      {/* No events at all on an ended run (VM-393): only the empty state, no filters and no zero stats. */}
-      {blocks.length === 0 && !live && !loading ? null : toolbarIn === undefined ? (
+      {/* No events at all on an ended run (VM-393): only the empty state, no filters and no zero stats. A failed read
+          with nothing read (VM-2091): only the error — the transcript is unknown, not empty. */}
+      {blocks.length === 0 && ((!live && !loading) || unknown) ? null : toolbarIn === undefined ? (
         <TranscriptToolbar {...toolbar} />
       ) : toolbarIn ? (
         createPortal(<TranscriptToolbar {...toolbar} compact />, toolbarIn)
       ) : null}
       {error ? (
-        <p role="alert" className="rounded-md border border-red/40 px-3 py-2 text-[13px] text-red">
-          {`Transcript could not be loaded: ${error}`}
+        <p
+          role="alert"
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-red/40 px-3 py-2 text-[13px] text-red"
+        >
+          <span className="min-w-0 break-words">{`Transcript could not be loaded: ${error}`}</span>
+          {onRetry ? (
+            <button type="button" className="text-blue hover:underline max-md:min-h-11" onClick={onRetry}>
+              Retry
+            </button>
+          ) : null}
         </p>
       ) : null}
-      {shown.length === 0 ? (
+      {unknown ? null : shown.length === 0 ? (
         <p className="rounded-lg border border-dashed border-bd bg-s1 px-4 py-6 text-center text-[13px] text-tx2">
           {loading
             ? 'Loading the transcript…'
@@ -625,7 +642,7 @@ function ToolGroupRow({
         aria-controls={open ? panel : undefined}
         onClick={() => onToggleGroup(group.key, !open)}
         title={fullTime(group.at)}
-        className="flex min-h-9 w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 py-1.5 text-left hover:bg-s2 max-md:min-h-11"
+        className="flex min-h-9 w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 py-1.5 text-start hover:bg-s2 max-md:min-h-11"
       >
         <ChevronRight
           size={14}
@@ -1122,7 +1139,7 @@ function SupersededAnswer({
         type="button"
         aria-expanded={open}
         onClick={() => onToggle(block.key)}
-        className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-[12px] text-tx2 hover:bg-s2 max-md:min-h-11"
+        className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-start text-[12px] text-tx2 hover:bg-s2 max-md:min-h-11"
       >
         <ChevronRight
           size={13}
@@ -1386,7 +1403,7 @@ function ToolRow({
         aria-controls={open ? panel : undefined}
         onClick={() => onToggle(block.key)}
         title={fullTime(block.at)}
-        className="flex min-h-9 w-full min-w-0 items-center gap-2 px-2.5 py-1.5 text-left hover:bg-s3 max-md:min-h-11"
+        className="flex min-h-9 w-full min-w-0 items-center gap-2 px-2.5 py-1.5 text-start hover:bg-s3 max-md:min-h-11"
       >
         <span className="flex w-4 shrink-0 justify-center">{icon}</span>
         <span className="shrink-0 font-mono text-[12px] font-semibold">{block.label}</span>
@@ -1613,7 +1630,7 @@ function DiffFileView({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="flex min-h-8 w-full min-w-0 items-center gap-2 border-b border-bd px-2 py-1 text-left hover:bg-s2 max-md:min-h-10"
+        className="flex min-h-8 w-full min-w-0 items-center gap-2 border-b border-bd px-2 py-1 text-start hover:bg-s2 max-md:min-h-10"
       >
         <ChevronRight
           size={13}

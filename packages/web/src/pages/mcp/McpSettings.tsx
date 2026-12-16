@@ -10,7 +10,7 @@ import type { McpCheckList, McpServer } from '@vibem/shared';
 import { Check, FileDown, Plus, RefreshCw, X } from 'lucide-react';
 import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
-import { Card, CardHeader, EmptyState, Note, Pill, toneVar } from '../../ui/kit.js';
+import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, toneVar } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
 import { ROW, RowButton, RowLink, rowProps } from '../../ui/rowlink.js';
 import { Button, Toggle } from '../controls.js';
@@ -107,7 +107,7 @@ export function McpSettings({ onAddIntegration }: { onAddIntegration?: () => voi
       <Card>
         <CardHeader title="MCP servers" right={<span className="font-mono">{servers.length || ''}</span>} />
         {catalog.error ? (
-          <p className="px-4 py-3 text-[13px] text-red">{errorMessage(catalog.error)}</p>
+          <ErrorLine className="px-4 py-3 text-[13px]">{errorMessage(catalog.error)}</ErrorLine>
         ) : !catalog.data ? (
           <Note>Loading…</Note>
         ) : servers.length === 0 ? (
@@ -130,7 +130,7 @@ export function McpSettings({ onAddIntegration }: { onAddIntegration?: () => voi
                 const kind = mcpKind(s);
                 const sum = checkSummary(checks[i]?.data?.checks, s.tool_allowlist);
                 const from = generatedFrom(s.source);
-                const rowClass = 'flex min-w-0 flex-1 flex-col items-start gap-0.5 text-left max-md:basis-full';
+                const rowClass = 'flex min-w-0 flex-1 flex-col items-start gap-0.5 text-start max-md:basis-full';
                 const head = (
                   <>
                     <span className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -256,7 +256,7 @@ export function McpSettings({ onAddIntegration }: { onAddIntegration?: () => voi
             </ul>
           </>
         )}
-        {toggle.error ? <p className="px-4 pb-3 text-[13px] text-red">{errorMessage(toggle.error)}</p> : null}
+        {toggle.error ? <ErrorLine className="px-4 pb-3 text-[13px]">{errorMessage(toggle.error)}</ErrorLine> : null}
       </Card>
       {editing ? <McpDrawer server={editing === 'new' ? null : editing} onClose={() => setEditing(null)} /> : null}
     </div>

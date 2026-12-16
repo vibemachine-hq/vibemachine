@@ -24,6 +24,7 @@ import {
   lanesChipStyle,
   laneColor,
   lanesKey,
+  MAX_LANES_PLACE,
   maxLanesHref,
   OpenLaneDialog,
   PausedLine,
@@ -93,7 +94,7 @@ export function LanesTab({ project }: { project: Project }) {
         <span className="text-[12px] text-tx3">
           <code className="font-mono">workflow.max_dev_runs</code> is set by you in{' '}
           <Link to={maxLanesHref(project)} className="text-blue hover:underline">
-            Settings → Models
+            {MAX_LANES_PLACE}
           </Link>
           ; merges are serialized and test sessions run exclusively.
         </span>
@@ -161,7 +162,7 @@ export function ClosedLanes({ project }: { project: Project }) {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-[12px] text-tx2 hover:bg-s2 max-md:min-h-11"
+        className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-start text-[12px] text-tx2 hover:bg-s2 max-md:min-h-11"
       >
         {open ? (
           <ChevronDown size={14} className="shrink-0" aria-hidden="true" />

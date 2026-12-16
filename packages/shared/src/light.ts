@@ -87,6 +87,8 @@ export {
   ATTACHMENT_IMAGE_TYPES,
   ATTACHMENT_MAX_FILES,
   ATTACHMENT_TOTAL_MAX_MB,
+  ATTACHMENT_INLINE_MAX_MB,
+  ATTACHMENT_FILE_MAX_MB,
   attachmentMimeOf,
 } from './schemas/attachment-limits.js';
 export * from './schemas/follow-up-when.js';

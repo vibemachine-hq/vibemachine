@@ -22,6 +22,7 @@ import { SharePage } from './pages/SharePage.js';
 import { UsagePage } from './pages/UsagePage.js';
 import { GlossaryPage } from './ui/Glossary.js';
 import { Shell } from './shell/Shell.js';
+import { ErrorBoundary } from './ui/ErrorBoundary.js';
 
 /**
  * A 401 on any read or write means the session may have ended (signed out elsewhere, a password change; VM-2089): ask
@@ -106,16 +107,19 @@ function AccountsRedirect() {
 export function App({ client = makeQueryClient() }: { client?: QueryClient }) {
   return (
     <QueryClientProvider client={client}>
-      <AuthGate>
-        {(_me, signedOut) => (
-          // Signed out under the overlay: no reconnect loop; signing in again connects at once (VM-2089).
-          <EventsProvider enabled={!signedOut}>
-            <BrowserRouter>
-              <AppRoutes />
-            </BrowserRouter>
-          </EventsProvider>
-        )}
-      </AuthGate>
+      {/* The last line of defence (VM-2095): an error in the shell itself shows a message, never a blank page. */}
+      <ErrorBoundary scope="app">
+        <AuthGate>
+          {(_me, signedOut) => (
+            // Signed out under the overlay: no reconnect loop; signing in again connects at once (VM-2089).
+            <EventsProvider enabled={!signedOut}>
+              <BrowserRouter>
+                <AppRoutes />
+              </BrowserRouter>
+            </EventsProvider>
+          )}
+        </AuthGate>
+      </ErrorBoundary>
     </QueryClientProvider>
   );
 }

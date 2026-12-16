@@ -10,6 +10,7 @@ import {
   overrideAtPath,
 } from '@vibem/shared/light';
 import { readAttachments } from '../attachments.js';
+import { attachmentUploader } from '../raw.js';
 import { UsageError, type Command } from '../command.js';
 import { closest, didYouMean } from '../suggest.js';
 import { rawValue, type Context } from '../context.js';
@@ -538,7 +539,7 @@ export const adminCommands: Command[] = [
       const files = ctx.strs('attach');
       if (files.length && message === undefined) throw new UsageError('--attach needs --chat', ctx.command);
       // Read before anything is created: a missing file must not leave a project behind.
-      const attachments = files.length ? await readAttachments(ctx.io, files) : [];
+      const attachments = files.length ? await readAttachments(ctx.io, files, attachmentUploader(ctx)) : [];
       const name = ctx.arg('name') as string;
       // Quick create is retried after a failed first chat (task 444): reuse the hint instead of piling up `-2` copies.
       if (message !== undefined) {

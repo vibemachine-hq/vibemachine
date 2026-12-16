@@ -4,7 +4,15 @@
  * document's version), so it keeps the rights of an edit: owner-only keys stay owner-only.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { DEFAULT_CONFIG, settingMeta, type ConfigDocument, type HistoryEntry } from '@vibem/shared';
+import {
+  capability,
+  DEFAULT_CONFIG,
+  PERMISSION_ROLES,
+  settingMeta,
+  type ConfigDocument,
+  type HistoryEntry,
+  type PermissionRole,
+} from '@vibem/shared';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
@@ -22,7 +30,7 @@ import {
   type ConfigChangeScope,
 } from './configChanges.js';
 import { ago, fullTime } from './format.js';
-import { Card, CardHeader, Pill } from './kit.js';
+import { Card, CardHeader, ErrorLine, Pill } from './kit.js';
 
 export interface ConfigChanges {
   changes: readonly ConfigChange[];
@@ -81,11 +89,28 @@ export function ConfigChangesProvider({ value, children }: { value: ConfigChange
 /** A key's label: its setting's label, else the words of its path. */
 const labelOf = (path: string) => settingMeta(path)?.label ?? keyLabel(path);
 
-/** Values missing from this layer are explicitly shown as such in history. */
-const valueText = (path: string, v: unknown) => (v === undefined ? 'not set in this layer' : displayValue(path, v));
+/**
+ * A value in history. One wording for a key without a value (VM-2075): missing from this layer and `null` both read
+ * `not set in this layer`, unless the key gives `null` a meaning of its own (`node max (auto)`, not a plain `not set`).
+ */
+export function valueText(path: string, v: unknown): string {
+  const nullLabel = settingMeta(path)?.nullLabel;
+  const unset = v === undefined || (v === null && (!nullLabel || nullLabel === 'not set'));
+  return unset ? 'not set in this layer' : displayValue(path, v);
+}
+
+/** The shipped value of `permissions.<role>.<group>.<action>` (VM-2075: the capability catalogue, not `DEFAULT_CONFIG`). */
+function permissionDefault(path: string): string | null {
+  const [root, role, group, action, ...rest] = path.split('.');
+  if (root !== 'permissions' || !PERMISSION_ROLES.includes(role as PermissionRole) || rest.length) return null;
+  const cap = group && action ? capability(`${group}.${action}`) : undefined;
+  return cap ? cap.defaults[role as PermissionRole] : null;
+}
 
 /** Default value for a config path, used to explain what a global revert inherits when no override exists. */
 export function defaultValueText(path: string): string {
+  const permission = permissionDefault(path);
+  if (permission) return `${permission} (default)`;
   let value: unknown = DEFAULT_CONFIG;
   for (const part of path.split('.')) {
     if (!value || typeof value !== 'object' || !(part in value)) return 'the default';
@@ -151,7 +176,7 @@ function RevertDialog({
           : `Sets it back to ${valueText(change.path, change.before)} (now ${valueText(change.path, change.after)}).`}{' '}
         The revert is saved as a new version; nothing is lost.
       </p>
-      {error ? <p className="mt-2 text-[12px] text-red">{error}</p> : null}
+      {error ? <ErrorLine className="mt-2 text-[12px]">{error}</ErrorLine> : null}
     </Dialog>
   );
 }
@@ -203,7 +228,7 @@ export function RecentChangesPanel() {
         }
       />
       {ctx.error ? (
-        <p className="px-4 py-3 text-[13px] text-red">{errorMessage(ctx.error)}</p>
+        <ErrorLine className="px-4 py-3 text-[13px]">{errorMessage(ctx.error)}</ErrorLine>
       ) : ctx.loading ? (
         <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
       ) : changes.length === 0 ? (

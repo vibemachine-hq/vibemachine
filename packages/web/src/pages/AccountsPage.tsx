@@ -25,7 +25,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { AccountColorPicker, AccountLabel, accountColor } from '../ui/accountColors.js';
 import { tokens } from '../ui/format.js';
-import { Card, CardHeader, EmptyState, Note, Pill, type Tone } from '../ui/kit.js';
+import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, type Tone } from '../ui/kit.js';
 import { useProjectMap } from '../ui/projects.js';
 import { AccountLegend, accountKey, accountSeries } from '../ui/usageAccounts.js';
 import { AddAccountDialog, CredentialDialog } from './AccountAdd.js';
@@ -91,6 +91,21 @@ export function capacityLabel(usd: number): string {
 /** Pool order (SPEC §9, VM-1728): priority (lower first), then name — the order the master lists them in. */
 export function poolOrder<A extends Pick<Account, 'name' | 'priority'>>(accounts: A[]): A[] {
   return [...accounts].sort((a, b) => a.priority - b.priority || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+/**
+ * The place of each account in the pool (VM-2084): 1 for the lowest priority, the next distinct priority 2, and so on.
+ * Equal priorities share a place (of those the pool takes the one with the most headroom), gaps (0, 5) do not show.
+ * The Accounts pool and the Account priority card of Settings › Limits both number accounts by it.
+ */
+export function priorityRanks<A extends Pick<Account, 'id' | 'priority'>>(accounts: A[]): Map<string, number> {
+  const places = [...new Set(accounts.map((a) => a.priority))].sort((a, b) => a - b);
+  return new Map(accounts.map((a) => [a.id, places.indexOf(a.priority) + 1]));
+}
+
+/** The hover text of a place: the stored priority and, for a shared place, how the pool picks. */
+export function rankTitle(priority: number, shared: boolean): string {
+  return `priority ${priority}${shared ? ' · same place as another account: the one with the most headroom goes first' : ''}`;
 }
 
 /**
@@ -344,6 +359,7 @@ export function AccountsPage() {
     now,
     today,
     rename: setRenaming,
+    ranks: priorityRanks(pool),
   };
 
   const providers = new Set(accounts.data.map((a) => a.provider)).size;
@@ -403,7 +419,7 @@ export function AccountsPage() {
           />
           {reorder.error ? <Note tone="red">{patchError(reorder.error)}</Note> : null}
           <div className="max-md:hidden">
-            <table className="w-full table-fixed text-left text-[13px]">
+            <table className="w-full table-fixed text-start text-[13px]">
               <thead className="text-[12px] text-tx3">
                 <tr className="border-b border-bd">
                   {/* Rank + two 28 px arrows + padding (task 416: 84 px let the arrows overflow into Account). */}
@@ -455,13 +471,17 @@ type RowCtx = {
   now: number;
   today: Map<string, number | undefined>;
   rename: (a: Account) => void;
+  /** Place per account id (`priorityRanks`). */
+  ranks: Map<string, number>;
 };
 type RowProps = { a: Account; five: Win; week: Win; index: number; ctx: RowCtx };
 
-function Rank({ index, priority }: { index: number; priority: number }) {
+function Rank({ a, ranks }: { a: Account; ranks: Map<string, number> }) {
+  const rank = ranks.get(a.id) ?? 0;
+  const shared = [...ranks.values()].filter((r) => r === rank).length > 1;
   return (
-    <span className="w-5 shrink-0 font-mono text-[12px] text-tx3" title={`priority ${priority}`}>
-      {index + 1}
+    <span className="w-5 shrink-0 font-mono text-[12px] text-tx3" title={rankTitle(a.priority, shared)}>
+      {rank}
     </span>
   );
 }
@@ -472,7 +492,7 @@ function OrderButtons({ a, index, ctx, rank = true }: Pick<RowProps, 'a' | 'inde
     'inline-flex size-7 items-center justify-center rounded text-tx2 hover:bg-s3 disabled:opacity-30 max-md:size-11 max-md:rounded-md max-md:border max-md:border-bd max-md:bg-s1';
   return (
     <span className="inline-flex shrink-0 items-center gap-0.5 max-md:gap-1.5">
-      {rank ? <Rank index={index} priority={a.priority} /> : null}
+      {rank ? <Rank a={a} ranks={ctx.ranks} /> : null}
       <button
         type="button"
         className={cls}
@@ -849,7 +869,7 @@ function AccountCard({ a, five, week, index, ctx }: RowProps) {
       <div className="flex min-w-0 items-start gap-2">
         {/* As tall as the name row (its 36 px edit button), so the number sits on the name's line (VM-433). */}
         <span className="flex h-9 items-center">
-          <Rank index={index} priority={a.priority} />
+          <Rank a={a} ranks={ctx.ranks} />
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className={offCls(a)}>
@@ -992,7 +1012,7 @@ function OnLimitCard({ doc, loading, error }: { doc: ConfigDocument | undefined;
             />
             {limits.on_limit && <span className="text-tx2">{POLICY_TEXT[limits.on_limit]}</span>}
           </div>
-          {patch.error ? <p className="text-[12px] text-red">{patchError(patch.error)}</p> : null}
+          {patch.error ? <ErrorLine className="text-[12px]">{patchError(patch.error)}</ErrorLine> : null}
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[12px]">
             {/* The fallback is the other provider's cell of the model table (VM-1675): no per-mode list. */}
             <dt className="text-tx3">Fallback</dt>
@@ -1143,7 +1163,7 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
             same priority share the work, the one with the most headroom first.
           </span>
         </label>
-        {save.error ? <p className="text-[13px] text-red">{errorMessage(save.error)}</p> : null}
+        {save.error ? <ErrorLine className="text-[13px]">{errorMessage(save.error)}</ErrorLine> : null}
         <button type="submit" hidden />
       </form>
     </Dialog>

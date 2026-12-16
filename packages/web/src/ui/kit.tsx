@@ -3,6 +3,7 @@
  * theme tokens only (styles.css); pills are text on a 14 % tint of their colour, so they read in both themes.
  */
 import type { ReactNode } from 'react';
+import { errorField, errorMessage } from '../lib/api.js';
 
 export type Tone = 'gray' | 'tx2' | 'tx3' | 'blue' | 'yellow' | 'teal' | 'green' | 'red' | 'ac';
 
@@ -341,6 +342,76 @@ export function Note({ children, tone = 'tx3' }: { children: ReactNode; tone?: T
   return (
     <p className="px-4 py-3 text-[13px]" style={{ color: VAR[tone] }}>
       {children}
+    </p>
+  );
+}
+
+/**
+ * The red line under a form, dialog or panel that says why an action (save, delete, start…) or a read failed
+ * (VM-2103). `role="alert"` makes screen readers announce it when it appears; `id` lets the field at fault point at
+ * it (`aria-describedby`, with `aria-invalid` when `errorField(err)` names that field). Red hints that are not the
+ * result of an action (a warning, an as-you-type check, a stored status) stay plain text: an alert speaks on load.
+ */
+export function ErrorLine({
+  children,
+  id,
+  className = '',
+  title,
+  ...data
+}: {
+  children: ReactNode;
+  id?: string | undefined;
+  className?: string;
+  title?: string | undefined;
+} & { [key: `data-${string}`]: string | boolean | undefined }) {
+  return (
+    <p id={id} role="alert" title={title} className={className ? `${className} text-red` : 'text-red'} {...data}>
+      {children}
+    </p>
+  );
+}
+
+/**
+ * Props for the input `field` (one name or several the server may use for it) when `err` is a refusal that names it
+ * (`errorField`, VM-2103): `aria-invalid` and `aria-describedby` pointing at the `ErrorLine` with `errorId`.
+ */
+export function faultProps(
+  err: unknown,
+  field: string | readonly string[],
+  errorId: string,
+): { 'aria-invalid'?: true; 'aria-describedby'?: string } {
+  const named = errorField(err);
+  if (!named) return {};
+  const fields: readonly string[] = typeof field === 'string' ? [field] : field;
+  return fields.includes(named) ? { 'aria-invalid': true, 'aria-describedby': errorId } : {};
+}
+
+/**
+ * A list that could not be read (VM-2087): what failed, why and Retry, like the Inbox. `what` names the list
+ * ("the projects"); `retrying` disables Retry while the request is out again.
+ */
+export function LoadError({
+  what,
+  error,
+  onRetry,
+  retrying = false,
+}: {
+  what: string;
+  error: unknown;
+  onRetry: () => void;
+  retrying?: boolean;
+}) {
+  return (
+    <p className="px-4 py-3 text-[13px]" style={{ color: VAR.red }} role="alert" data-testid="load-error">
+      {`Could not load ${what}: ${errorMessage(error)}`}{' '}
+      <button
+        type="button"
+        className="font-semibold text-ac hover:underline disabled:opacity-50"
+        disabled={retrying}
+        onClick={onRetry}
+      >
+        {retrying ? 'Retrying…' : 'Retry'}
+      </button>
     </p>
   );
 }

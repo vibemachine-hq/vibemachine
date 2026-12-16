@@ -135,7 +135,7 @@ export class CiLogAttacher {
         try {
           await this.deps.artifacts.attachToTask({
             task,
-            files: [{ name, mime: 'text/plain', kind: 'file', bytes: Buffer.from(redact(`${head}${tail}\n`)) }],
+            files: [fileOf(name, Buffer.from(redact(`${head}${tail}\n`)))],
             actor: 'system',
           });
           attached = true;
@@ -308,4 +308,17 @@ function namesTest(text: string, id: string): boolean {
 /** Does the task already carry this job's log? */
 function carries(task: Task, job: string): boolean {
   return `${task.description}\n${task.handoff ?? ''}`.includes(ciLogHeading(job));
+}
+
+/** A text file in memory as a task attachment. */
+function fileOf(name: string, bytes: Buffer) {
+  return {
+    name,
+    mime: 'text/plain',
+    kind: 'file' as const,
+    size: bytes.length,
+    data: async function* () {
+      yield new Uint8Array(bytes);
+    },
+  };
 }

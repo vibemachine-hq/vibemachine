@@ -130,10 +130,14 @@ if [[ "${VIBEM_GATE_PERF:-1}" != "0" ]] && selected perf; then
   echo "$perf_out"
   endgroup
   warns=$(grep -c '^WARN' <<<"$perf_out" || true)
+  # Timings over budget on a busy node are not regressions (VM-2112): named, not warned.
+  busy=$(grep -c '^BUSY' <<<"$perf_out" || true)
   if grep -q '^perf-budget:' <<<"$perf_out"; then
     results+=("warn  perf: measurement failed ($(( $(date +%s) - start ))s)")
   elif [[ "$warns" -gt 0 ]]; then
     results+=("warn  perf: $warns regression(s) > 20 % ($(( $(date +%s) - start ))s)")
+  elif [[ "$busy" -gt 0 ]]; then
+    results+=("ok    perf: busy node, $busy timing(s) over budget not judged ($(( $(date +%s) - start ))s)")
   else
     results+=("ok    perf ($(( $(date +%s) - start ))s)")
   fi

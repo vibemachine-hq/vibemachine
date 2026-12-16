@@ -5,16 +5,16 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { MilestoneView, Project, Run, RunStats, Task } from '@vibem/shared';
-import { slugify } from '@vibem/shared/light';
+import { slugify, uniqueSlug } from '@vibem/shared/light';
 import { ChevronDown, MoreHorizontal, Pin, Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { isTopModal, useModal } from '../ui/useModal.js';
 import { Link, useNavigate } from 'react-router';
-import { api, errorMessage } from '../lib/api.js';
-import { ago, tokens } from '../ui/format.js';
-import { Card, Chip, EmptyState, ModePill, Note, StatusPill } from '../ui/kit.js';
+import { api, errorField, errorMessage } from '../lib/api.js';
+import { ago, plural, tokens } from '../ui/format.js';
+import { Card, Chip, EmptyState, LoadError, ModePill, Note, StatusPill } from '../ui/kit.js';
 import { PROVIDER_KIND, useGitProviders } from '../ui/git.js';
-import { PROJECTS_KEY, useProjects } from '../ui/projects.js';
+import { PROJECTS_KEY, reactivateLabel, useAllProjects, useProjects } from '../ui/projects.js';
 import { usePins } from '../ui/pins.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { startOfToday } from './DashboardPage.js';
@@ -137,12 +137,15 @@ export function ProjectsPage() {
   const pins = usePins();
   const list = visibleProjects(all, filter, sort, pins.pinned);
   const trash = useTrash();
-  const count = (s: ProjectFilter) =>
+  // Counts only of a loaded list (VM-2087): no zeros while it loads or after a failed read.
+  const count = (s: ProjectFilter): number | undefined =>
     s === 'trash'
-      ? (trash.data?.length ?? 0)
-      : s === 'all'
-        ? all.filter((p) => p.status !== 'archived').length
-        : all.filter((p) => p.status === s).length;
+      ? trash.data?.length
+      : !projects.data
+        ? undefined
+        : s === 'all'
+          ? all.filter((p) => p.status !== 'archived').length
+          : all.filter((p) => p.status === s).length;
   const set = (key: string, value: string | null) => {
     setParams(
       (prev) => {
@@ -158,8 +161,12 @@ export function ProjectsPage() {
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
       <header className="flex flex-wrap items-center gap-3">
-        <p className="text-[13px] text-tx2">
-          {all.length} project{all.length === 1 ? '' : 's'} · {count('active')} active · {count('paused')} paused
+        <p className="text-[13px] text-tx2" data-testid="projects-summary">
+          {projects.data
+            ? `${plural(all.length, 'project')} · ${count('active')} active · ${count('paused')} paused`
+            : projects.error
+              ? 'Could not load the projects'
+              : 'Loading projects…'}
         </p>
         <NewMenu onPick={setCreating} />
       </header>
@@ -187,7 +194,12 @@ export function ProjectsPage() {
       {filter === 'trash' ? (
         <TrashList />
       ) : projects.error ? (
-        <Note tone="red">{errorMessage(projects.error)}</Note>
+        <LoadError
+          what="the projects"
+          error={projects.error}
+          retrying={projects.isFetching}
+          onRetry={() => void projects.refetch()}
+        />
       ) : projects.isPending ? (
         <Note>Loading…</Note>
       ) : list.length === 0 ? (
@@ -256,7 +268,7 @@ function NewMenu({ onPick }: { onPick: (kind: NewKind) => void }) {
         setOpen(false);
         onPick(kind);
       }}
-      className="flex w-full flex-col px-3 py-2 text-left hover:bg-s2"
+      className="flex w-full flex-col px-3 py-2 text-start hover:bg-s2"
     >
       <span className="text-[13px] font-semibold">{title}</span>
       <span className="text-[12px] text-tx3">{hint}</span>
@@ -380,7 +392,7 @@ function ProjectRow({
           'no runs yet'
         )}
       </div>
-      <div className="text-right font-mono text-[12px] text-tx2 max-lg:text-left">
+      <div className="text-right font-mono text-[12px] text-tx2 max-lg:text-start">
         {tokens(today)}
         <span className="text-tx3 lg:hidden"> tok today</span>
       </div>
@@ -388,7 +400,7 @@ function ProjectRow({
   );
 }
 
-/** The row's "⋯" menu (task 539): Pin / Unpin, Open board, Settings. */
+/** The row's "⋯" menu (task 539): Pin / Unpin, Resume / Unarchive / Reopen (VM-2099), Open board, Settings. */
 function RowMenu({ project, pinned, onTogglePin }: { project: Project; pinned: boolean; onTogglePin: () => void }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -405,10 +417,17 @@ function RowMenu({ project, pinned, onTogglePin }: { project: Project; pinned: b
       document.removeEventListener('keydown', esc);
     };
   }, [open]);
+  const qc = useQueryClient();
+  const reactivate = project.kind === 'workshop' ? null : reactivateLabel(project.status);
+  const resume = useMutation({
+    mutationFn: () => api.ops.resumeProject({ params: { id: project.id } }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['projects'] }),
+  });
   const href = `/projects/${encodeURIComponent(project.slug)}`;
   const pinnable = project.status === 'active' || project.status === 'paused' || project.status === 'done';
   const items: { label: string; run: () => void }[] = [
     ...(pinnable || pinned ? [{ label: pinned ? 'Unpin project' : 'Pin project', run: onTogglePin }] : []),
+    ...(reactivate ? [{ label: `${reactivate} project`, run: () => resume.mutate() }] : []),
     { label: 'Open board', run: () => void navigate(`${href}/board`) },
     { label: 'Settings', run: () => void navigate(`${href}/settings`) },
   ];
@@ -435,13 +454,21 @@ function RowMenu({ project, pinned, onTogglePin }: { project: Project; pinned: b
                 setOpen(false);
                 it.run();
               }}
-              className="flex h-9 w-full items-center px-3 text-left text-[13px] text-tx hover:bg-s2 focus:bg-s2 focus:outline-none"
+              className="flex h-9 w-full items-center px-3 text-start text-[13px] text-tx hover:bg-s2 focus:bg-s2 focus:outline-none"
             >
               {it.label}
             </button>
           ))}
         </div>
       )}
+      {resume.isError && !open ? (
+        <p
+          role="alert"
+          className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-bd bg-s1 px-3 py-2 text-[12px] text-red shadow-xl"
+        >
+          {`${reactivate ?? 'Resume'} failed: ${errorMessage(resume.error)}`}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -463,6 +490,60 @@ function MilestoneBar({ m }: { m: MilestoneView }) {
   );
 }
 
+/**
+ * The hint under the new project's name: the folder and repos it will really get. A taken slug gets `-2`, `-3`, … on
+ * the master (`uniqueSlug`, SPEC §4.2), and a project of the same name is named before Create (VM-2070).
+ */
+/** A short slug stays on one line (no `shop-` / `2` split); a long one may break anywhere rather than overflow. */
+const slugWrap = (slug: string) => (slug.length <= 24 ? 'whitespace-nowrap' : 'break-all');
+
+export function NewProjectNameHint({
+  name,
+  source,
+  projects,
+}: {
+  name: string;
+  source: FirstProjectForm['source'];
+  projects: readonly Pick<Project, 'slug' | 'name'>[] | undefined;
+}) {
+  const trimmed = name.trim();
+  if (source === 'existing') {
+    return <p className="mt-1.5 text-[12px] text-tx3">The repository will be attached to this project.</p>;
+  }
+  if (!trimmed) {
+    return <p className="mt-1.5 text-[12px] text-tx3">Folder and repos are created automatically; rename any time.</p>;
+  }
+  const slugs = new Set((projects ?? []).map((p) => p.slug));
+  const base = slugify(trimmed);
+  const slug = uniqueSlug(base, (s) => slugs.has(s));
+  const folded = trimmed.toLocaleLowerCase();
+  const sameName = (projects ?? []).find((p) => p.name.trim().toLocaleLowerCase() === folded);
+  if (!sameName && slug === base) {
+    return (
+      <p className="mt-1.5 text-[12px] text-tx3">
+        Folder and repos: <span className={`${slugWrap(slug)} font-mono text-tx2`}>{slug}</span> · created automatically
+        · rename any time
+      </p>
+    );
+  }
+  return (
+    <p className="mt-1.5 text-[12px] text-yellow" role="status">
+      {sameName ? (
+        <>
+          A project named “{sameName.name}” already exists (
+          <span className={`${slugWrap(sameName.slug)} font-mono`}>{sameName.slug}</span>).{' '}
+        </>
+      ) : (
+        <>
+          <span className={`${slugWrap(base)} font-mono`}>{base}</span> is taken.{' '}
+        </>
+      )}
+      This one gets folder and repos <span className={`${slugWrap(slug)} font-mono`}>{slug}</span>; pick another name to
+      tell them apart.
+    </p>
+  );
+}
+
 export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   const [form, setForm] = useState<FirstProjectForm>({
     source: 'new',
@@ -476,6 +557,8 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   // Git provider (decision 59, task 413): offered when there is a choice; the default is preselected.
   const providers = useGitProviders();
   const choices = (providers.data ?? []).filter((g) => g.kind !== 'none' || g.is_default);
+  // Taken slugs and names (VM-2070): the internal project too, its slug is taken as well.
+  const allProjects = useAllProjects();
   const [provider, setProvider] = useState('');
   const navigate = useNavigate();
   const client = useQueryClient();
@@ -537,24 +620,13 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
           <FirstProjectFields
             form={form}
             setForm={setForm}
+            // The server refused the name (VM-2055): the field is marked and points at the message.
+            nameErrorId={errorField(create.error) === 'name' ? 'new-project-err' : undefined}
             problem={'problem' in projectBody ? projectBody.problem : null}
             intro={false}
             showSample={false}
             autoFocusName
-            nameHint={
-              <p className="mt-1.5 text-[12px] text-tx3">
-                {form.source === 'existing' ? (
-                  'The repository will be attached to this project.'
-                ) : form.name.trim() ? (
-                  <>
-                    Folder and repos: <span className="font-mono text-tx2">{slugify(form.name)}</span> · created
-                    automatically · rename any time
-                  </>
-                ) : (
-                  'Folder and repos are created automatically; rename any time.'
-                )}
-              </p>
-            }
+            nameHint={<NewProjectNameHint name={form.name} source={form.source} projects={allProjects.data} />}
           />
         </div>
         {choices.length > 1 ? (
@@ -580,7 +652,11 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
           </Link>{' '}
           and it plans the project and picks a template for you.
         </p>
-        {create.error ? <p className="mt-3 text-[13px] text-red">{errorMessage(create.error)}</p> : null}
+        {create.error ? (
+          <p id="new-project-err" role="alert" className="mt-3 text-[13px] text-red">
+            {errorMessage(create.error)}
+          </p>
+        ) : null}
         <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"

@@ -12,6 +12,9 @@ const group: ProjectGroup<InboxItem> = {
   tasks: [],
   needs: 1,
   fyi: 2,
+  answered: 0,
+  resolved: 0,
+  expired: 0,
   urgent: 0,
   blocking: 0,
   autoAt: null,
@@ -43,5 +46,20 @@ describe('ProjectGroupView', () => {
     expect(render({ flat: true })).not.toContain('aria-expanded');
     expect(render({ flat: true })).toContain('class="sr-only"');
     expect(render({ bare: true })).not.toContain('aria-expanded');
+  });
+
+  // VM-2072: Answered and Archive count what they show, never 'need you'.
+  it('counts answered, resolved and expired items as such', () => {
+    const closed = { ...group, needs: 0, fyi: 0, answered: 1, resolved: 2, expired: 3 };
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <ProjectGroupView group={closed} name="Shop" open onToggle={() => {}} okAll={null}>
+          <p>card</p>
+        </ProjectGroupView>
+      </MemoryRouter>,
+    );
+    expect(html).not.toContain('need you');
+    expect(html).not.toContain('FYI');
+    for (const text of ['1</span> answered', '2</span> resolved', '3</span> expired']) expect(html).toContain(text);
   });
 });

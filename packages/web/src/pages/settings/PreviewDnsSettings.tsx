@@ -11,7 +11,7 @@ import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
-import { Card, CardHeader, Chip, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
+import { Card, CardHeader, Chip, ErrorLine, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
 import { Button, Segmented } from '../controls.js';
 import { configValue, stageValue } from './GeneralSettings.js';
 
@@ -156,7 +156,7 @@ export function PreviewDnsSettings({ rows, editing }: { rows: readonly ConfigRow
                 : 'Resolves a random name on the master.'}
             </span>
           </div>
-          {check.error ? <p className="text-[12px] text-red">{errorMessage(check.error)}</p> : null}
+          {check.error ? <ErrorLine className="text-[12px]">{errorMessage(check.error)}</ErrorLine> : null}
           {result && !pendingChange && mode !== 'off' ? <CheckResult r={result} /> : null}
           <p className="text-[12px] text-tx3">
             TLS: previews are plain HTTP until public HTTPS is set up (coming later).

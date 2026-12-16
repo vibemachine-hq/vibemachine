@@ -28,7 +28,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, clock, fullTime } from '../../ui/format.js';
-import { Card, EmptyState, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
+import { Card, EmptyState, ErrorLine, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
 import { AllowedProjectsField } from '../../ui/AllowedProjectsField.js';
 import { useProjects } from '../../ui/projects.js';
 import { SecretField } from '../../ui/SecretField.js';
@@ -87,6 +87,7 @@ import {
   cardHealthError,
   sentence,
 } from './model.js';
+import { rovingTabIndex } from '../../ui/ariaKeys.js';
 
 export { INTEGRATIONS_KEY, useIntegrations };
 export const PROVIDERS_KEY = ['integrations', 'providers'] as const;
@@ -424,7 +425,9 @@ function IntegrationCard({
         ) : null}
         <McpForAgents entry={i} />
         <PermissionsList check={result !== null && typeof result !== 'string' ? result : i.last_test} />
-        {healthError ? <p className="text-[12px] [overflow-wrap:anywhere] text-red">{sentence(healthError)}</p> : null}
+        {healthError ? (
+          <ErrorLine className="text-[12px] [overflow-wrap:anywhere]">{sentence(healthError)}</ErrorLine>
+        ) : null}
         {resultText !== null ? (
           <p
             role="status"
@@ -433,7 +436,7 @@ function IntegrationCard({
             {sentence(resultText)}
           </p>
         ) : null}
-        {toggle.error ? <p className="text-[12px] text-red">{errorMessage(toggle.error)}</p> : null}
+        {toggle.error ? <ErrorLine className="text-[12px]">{errorMessage(toggle.error)}</ErrorLine> : null}
         {fixed ? <p className="text-[12px] text-tx3">{fixed}</p> : null}
         {added && routedEvents.length === 0 ? <RouteHint /> : null}
         {needsIntegrationCard(i) ? (
@@ -546,7 +549,7 @@ function RemoveDialog({
           </span>
         </label>
       ) : null}
-      {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
+      {del.error ? <ErrorLine className="mt-2">{errorMessage(del.error)}</ErrorLine> : null}
     </Dialog>
   );
 }
@@ -836,12 +839,13 @@ export function IntegrationDialog({
             <fieldset className="flex flex-col gap-1 text-[12px] text-tx2">
               <legend className="mb-1">Sign-in</legend>
               <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Sign-in">
-                {choice!.auth.map((m) => (
+                {choice!.auth.map((m, i, all) => (
                   <button
                     key={m}
                     type="button"
                     role="radio"
                     aria-checked={method === m}
+                    tabIndex={rovingTabIndex(all, i, (x) => x === method)}
                     onClick={() => setMethod(m)}
                     className={`h-9 rounded-md border px-3 text-[13px] max-md:h-11 ${
                       method === m ? 'border-ac bg-s2 font-[650] text-tx' : 'border-bd bg-s1 text-tx2 hover:border-tx3'
@@ -996,12 +1000,13 @@ export function IntegrationDialog({
             <fieldset className="flex flex-col gap-1 text-[12px] text-tx2">
               <legend className="mb-1">Changes (pushes, issues, pull requests)</legend>
               <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Changes">
-                {INTEGRATION_EVENT_MODES.map((m) => (
+                {INTEGRATION_EVENT_MODES.map((m, i) => (
                   <button
                     key={m}
                     type="button"
                     role="radio"
                     aria-checked={eventMode === m}
+                    tabIndex={rovingTabIndex(INTEGRATION_EVENT_MODES, i, (x) => x === eventMode)}
                     onClick={() => setEventMode(m)}
                     className={`h-9 rounded-md border px-3 text-[13px] max-md:h-11 ${
                       eventMode === m
@@ -1032,9 +1037,9 @@ export function IntegrationDialog({
           ) : null}
           <AllowedProjectsField projects={projects} allowed={allowed} onChange={setAllowed} />
           {saveRest ? (
-            <p data-save-error className="text-[13px] [overflow-wrap:anywhere] text-red">
+            <ErrorLine className="text-[13px] [overflow-wrap:anywhere]" data-save-error>
               {saveRest}
-            </p>
+            </ErrorLine>
           ) : null}
           <button type="submit" hidden />
         </form>

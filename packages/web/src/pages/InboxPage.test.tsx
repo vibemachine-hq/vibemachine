@@ -113,6 +113,23 @@ function render(path: string, items: InboxItem[] | null, extra?: (c: QueryClient
 }
 
 describe('inbox screen (task 67)', () => {
+  it('a list that did not load shows no counts in the header or on any chip (VM-2087)', () => {
+    const loading = render('/inbox', null);
+    expect(loading).toContain('data-testid="count-unknown"');
+    expect(loading).not.toContain('data-testid="count-needs"');
+    expect(loading).not.toMatch(/font-mono text-tx3">0</);
+    const failed = render('/inbox', null, (c) => {
+      // An errored query stays errored on mount (the page's own Retry asks again).
+      c.setQueryDefaults(inboxListKey('open', null, null, 1), { retryOnMount: false });
+      c.getQueryCache()
+        .build(c, { queryKey: inboxListKey('open', null, null, 1) })
+        .setState({ status: 'error', error: new Error('Permission denied.'), fetchStatus: 'idle' });
+    });
+    expect(failed).toContain('Could not load the inbox</span>');
+    expect(failed).toContain('Retry');
+    expect(failed).not.toMatch(/font-mono text-tx3">0</);
+  });
+
   it('recognizes stale and malformed deep links as missing inbox items', () => {
     expect(isMissingInboxItem(new ApiError(404, 'not_found', 'inbox item not found'))).toBe(true);
     expect(isMissingInboxItem(new ApiError(400, 'invalid_id', 'invalid id'))).toBe(true);
@@ -188,7 +205,7 @@ describe('inbox screen (task 67)', () => {
       'Open',
       'Answered',
       'Archive',
-      'Needs me',
+      'To answer',
       'FYI',
       'Owner checks',
       'Limits',
@@ -201,8 +218,13 @@ describe('inbox screen (task 67)', () => {
     expect(html).toContain('<option value="global">Platform</option>');
     expect(html).toContain('<option value="shop">Shop</option>');
     expect(html).toMatch(/aria-checked="true"[^>]*><span[^>]*>All/);
-    expect(html).toMatch(/>2<\/span> need you/);
+    expect(html).toMatch(/>2<\/span> to answer/);
     expect(html).toMatch(/>1<\/span> urgent/);
+    // VM-2080: the count says what it holds, not 'need you' (Needs me also counts health, nodes and agent decisions).
+    expect(html).not.toContain(' need you');
+    expect(html).toContain(
+      'title="Questions, approvals, proposals, blocked tasks, owner checks and limits waiting for',
+    );
   });
 
   it('Needs me / FYI and type filters come from the URL, old ?view=archive links still pick the status', () => {
@@ -759,7 +781,7 @@ describe('lists longer than one page (VM-690)', () => {
     // The oldest item (past the first page) is in the list.
     expect(open.items.some((i) => i.id === 'open-1270')).toBe(true);
     const html = render('/inbox', open.items);
-    expect(html).toContain('1271</span> need you');
+    expect(html).toContain('1271</span> to answer');
     expect(html).toContain(`${open.items.filter((i) => i.urgency === 'urgent').length}</span> urgent`);
     expect(html).not.toContain('Load more');
   });

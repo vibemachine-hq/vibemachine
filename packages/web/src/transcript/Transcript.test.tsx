@@ -193,6 +193,20 @@ describe('transcript view (task 65)', () => {
     );
   });
 
+  it('a failed read with nothing read is only the error with Retry: no empty state, no zero counts (VM-2091)', () => {
+    const html = renderToString(<TranscriptView blocks={[]} live error="Permission denied." onRetry={() => {}} />);
+    expect(html).toContain('Transcript could not be loaded: Permission denied.');
+    expect(html).toContain('>Retry</button>');
+    expect(html).not.toContain('has not said anything');
+    expect(html).not.toContain('0 msg');
+    // Something already read stays shown, with the error and Retry beside it.
+    const some = renderToString(
+      <TranscriptView blocks={buildBlocks(claudeFixture().items)} live error="boom" onRetry={() => {}} />,
+    );
+    expect(some).toContain('>Retry</button>');
+    expect(some).toContain('msg');
+  });
+
   it('only raster base64 images become data URLs', () => {
     expect(imageSrc({ mediaType: 'image/png', data: 'iVBORw0KGgo=' })).toBe('data:image/png;base64,iVBORw0KGgo=');
     expect(imageSrc({ mediaType: 'image/svg+xml', data: 'PHN2Zz4=' })).toBeNull();

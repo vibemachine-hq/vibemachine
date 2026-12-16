@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   ConfigChangesProvider,
   defaultValueText,
+  valueText,
   FieldChangeLine,
   RecentChangesPanel,
   type ConfigChanges,
@@ -198,6 +199,17 @@ describe('RecentChangesPanel and FieldChangeLine (VM-1751)', () => {
   it('explains the default value a global revert inherits', () => {
     expect(defaultValueText('models.dev.claude.effort')).toBe('medium (default)');
     expect(defaultValueText('unknown.path')).toBe('the default');
+  });
+
+  it('names the shipped value of a permission and words a key without a value one way (VM-2075)', () => {
+    expect(defaultValueText('permissions.dev.tasks.read')).toBe('allow (default)');
+    expect(defaultValueText('permissions.dev.tasks.verify')).toBe('deny (default)');
+    // A wildcard has no single shipped value; an unknown capability neither.
+    expect(defaultValueText('permissions.dev.tasks.*')).toBe('the default');
+    expect(defaultValueText('permissions.dev.nosuch.thing')).toBe('the default');
+    expect(valueText('unknown.path', null)).toBe('not set in this layer');
+    expect(valueText('unknown.path', undefined)).toBe('not set in this layer');
+    expect(valueText('integrations.roles.repo_host', null)).toBe('not set in this layer');
   });
 
   it('empty, loading and error states', () => {

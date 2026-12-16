@@ -249,7 +249,7 @@ export function BulkBar({
                     setMenu(false);
                     setResult(null);
                   }}
-                  className="flex min-h-9 items-center justify-between gap-2 px-3 text-left text-[13px] hover:bg-s2 max-md:min-h-11"
+                  className="flex min-h-9 items-center justify-between gap-2 px-3 text-start text-[13px] hover:bg-s2 max-md:min-h-11"
                 >
                   <span className="min-w-0 truncate">{c.label}</span>
                   <span className="shrink-0 font-mono text-[12px] text-tx3">{c.ids.length}</span>
@@ -263,7 +263,7 @@ export function BulkBar({
                     selection.only([]);
                     setMenu(false);
                   }}
-                  className="flex min-h-9 items-center border-t border-bd px-3 text-left text-[13px] text-tx2 hover:bg-s2 max-md:min-h-11"
+                  className="flex min-h-9 items-center border-t border-bd px-3 text-start text-[13px] text-tx2 hover:bg-s2 max-md:min-h-11"
                 >
                   Clear selection
                 </button>

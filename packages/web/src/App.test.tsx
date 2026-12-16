@@ -3,13 +3,21 @@ import { MutationObserver, QueryClient, QueryClientProvider, onlineManager } fro
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { NODE_RUN_MODES, RUN_MODES } from '@vibem/shared';
 import { AppRoutes, makeQueryClient, onUnauthorized } from './App.js';
 import { ApiError, errorMessage } from './lib/api.js';
 import { LoginPage, ME_KEY, SetupPage, gateView, loginError } from './auth/AuthGate.js';
 import { backoffMs, domainTypeOf, domainsOf, eventsUrl } from './lib/events.js';
 import { resolveTheme, storedTheme } from './lib/theme.js';
 import { badgeText, isActive, titleOf } from './shell/nav.js';
-import { defaultRail, healthBadgeLabel, remaining, sidebarLimit, sidebarProjects } from './shell/Shell.js';
+import {
+  defaultRail,
+  healthBadgeLabel,
+  remaining,
+  sidebarLimit,
+  sidebarMetaLabel,
+  sidebarProjects,
+} from './shell/Shell.js';
 
 const render = (path: string, client = new QueryClient()) =>
   renderToString(
@@ -129,6 +137,19 @@ describe('shell (task 60)', () => {
     expect(inbox).not.toMatch(/Global controller/i);
   });
 
+  it("the first Tab stop is 'Skip to content', before the sidebar, and its target #main is focusable (VM-2054)", () => {
+    const html = render('/inbox');
+    const first = html.match(/<(a|button|input|select|textarea)\b[^>]*>/)?.[0] ?? '';
+    expect(first).toContain('href="#main"');
+    expect(html.indexOf('Skip to content')).toBeLessThan(html.indexOf('<nav'));
+    expect(html).toMatch(/<main[^>]*id="main"[^>]*tabindex="-1"|<main[^>]*tabindex="-1"[^>]*id="main"/i);
+  });
+
+  it("one h1 per page: the shell's top bar (VM-2056)", () => {
+    const html = render('/inbox');
+    expect(html.match(/<h1\b/g)).toHaveLength(1);
+  });
+
   it('the phone tab bar: Controller first with its icon, one tap to /controller and active there; Nodes in More (VM-1720)', () => {
     const tabBar = (html: string) => html.slice(html.lastIndexOf('<nav aria-label="Main"'));
     const tabs = (html: string) => [...tabBar(html).matchAll(/<a [^>]*href="(\/[^"?]*)"/g)].map((m) => m[1]);
@@ -218,6 +239,19 @@ describe('shell (task 60)', () => {
     // A paused project whose last run still finishes: paused dot, the run's mode (task 410).
     const paused = sidebarProjects([...projects], [{ project_id: 'B', status: 'running', mode: 'dev' }] as never);
     expect(paused.items[0]).toEqual({ id: 'B', slug: 'b', name: 'Beta', dot: 'yellow', meta: 'dev' });
+  });
+
+  it('sidebar projects: every run mode fits the 6-character mode column (VM-2048)', () => {
+    for (const mode of [...RUN_MODES, ...NODE_RUN_MODES, 'paused', 'done', 'idle']) {
+      expect(sidebarMetaLabel(mode).length, mode).toBeLessThanOrEqual(6);
+    }
+    expect(sidebarMetaLabel('controller')).toBe('ctrl');
+    expect(sidebarMetaLabel('dev')).toBe('dev');
+    // The row keeps the full mode for its labels.
+    const r = sidebarProjects([{ id: 'A', slug: 'a', name: 'Alpha', status: 'active', priority: 1 }], [
+      { project_id: 'A', status: 'running', mode: 'controller' },
+    ] as never);
+    expect(r.items[0]?.meta).toBe('controller');
   });
 
   it('sidebar projects: pinned first in pin order, archived pins left out, recently opened next (task 539)', () => {
@@ -316,13 +350,28 @@ describe('live events (task 60, 179)', () => {
     expect(domainsOf('inbox.answered')).toEqual(['inbox', 'tasks', 'needs-me', 'activity']);
     // The 'Needs me' queue follows chat requests too, not every run event (VM-1752).
     expect(domainsOf('run.chat_request')).toEqual(['runs', 'tasks', 'needs-me', 'activity']);
-    expect(domainsOf('run.started')).toEqual(['runs', 'tasks', 'activity']);
+    // A run's start and end move the header's Running line, phase and cycle chip (VM-2050); its end changes costs and
+    // usage (VM-2049); its transcript lines do neither.
+    expect(domainsOf('run.started')).toEqual(['runs', 'tasks', 'scheduler', 'next-mode', 'cycle', 'activity']);
+    expect(domainsOf('run.ended')).toEqual([
+      'runs',
+      'tasks',
+      'usage',
+      'accounts',
+      'cycle',
+      'scheduler',
+      'next-mode',
+      'activity',
+    ]);
+    expect(domainsOf('run.released')).toEqual(['runs', 'tasks', 'scheduler', 'next-mode', 'cycle', 'activity']);
+    expect(domainsOf('run.event')).toEqual(['runs', 'tasks', 'activity']);
+    expect(domainsOf('config.changed')).toEqual(['config', 'scheduler', 'activity']);
     expect(domainsOf('node.updated')).toEqual(['nodes', 'activity']);
     // Milestone queries are keyed `['milestones', …]`; task changes move milestone progress (task 64).
     expect(domainsOf('milestone.done')).toEqual(['milestones', 'tasks', 'activity']);
     expect(domainsOf('task.updated')).toEqual(['tasks', 'milestones', 'activity']);
     // Project changes can drop a pinned project (task 539); pin changes of another device refetch the pins.
-    expect(domainsOf('project.updated')).toEqual(['projects', 'preferences', 'activity']);
+    expect(domainsOf('project.updated')).toEqual(['projects', 'preferences', 'scheduler', 'next-mode', 'activity']);
     expect(domainsOf('preferences.changed')).toEqual(['preferences', 'activity']);
     // Activity-only types (project.paused) arrive as `activity` envelopes carrying the row (task 502).
     expect(domainTypeOf({ type: 'activity', data: { type: 'project.paused', project_id: 'beta' } })).toBe(
@@ -331,6 +380,8 @@ describe('live events (task 60, 179)', () => {
     expect(domainsOf(domainTypeOf({ type: 'activity', data: { type: 'project.resumed' } }))).toEqual([
       'projects',
       'preferences',
+      'scheduler',
+      'next-mode',
       'activity',
     ]);
     expect(domainTypeOf({ type: 'activity', data: null })).toBe('activity');

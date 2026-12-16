@@ -592,7 +592,10 @@ test(
         await page.goto(`${base()}/projects/shop/runs/${live.id}`);
         await settle(page);
         await page.waitForTimeout(500);
-        await expect(page.getByRole('heading', { name: `run ${live.id.slice(-8).toLowerCase()}` })).toBeInViewport();
+        // exact (VM-2109): the top bar's h1 'Shop · run <id>' contains the run's h2 name too.
+        await expect(
+          page.getByRole('heading', { level: 2, name: `run ${live.id.slice(-8).toLowerCase()}`, exact: true }),
+        ).toBeInViewport();
         await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeInViewport();
         // The transcript follows its end inside its own box, not by scrolling the page.
         const box = page.getByTestId('transcript-box');
@@ -853,7 +856,7 @@ test(
         await page.setViewportSize({ width: 1280, height: 800 });
         await page.goto(`${base()}/projects/kvartyrna-bukhhalteriia/runs/${kvRun.id}`);
         await settle(page);
-        const name = page.getByTestId('project-head').getByRole('heading', { level: 1 });
+        const name = page.getByTestId('project-head').getByRole('heading', { level: 2 });
         const lines = await name.evaluate((el) =>
           Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)),
         );
@@ -1942,7 +1945,11 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await expect(page).toHaveURL(/\/projects\/sync-music\/board\?view=lanes$/);
       const tab = page.getByRole('region', { name: 'Lane controls' });
       await expect(tab.getByTestId('lanes-limit')).toContainText('(owner-set)');
-      await expect(tab.getByRole('link', { name: 'Settings → Models' })).toBeVisible();
+      // VM-2077/VM-2110: the link names the setting's real place and opens it.
+      await expect(tab.getByRole('link', { name: 'Settings › General › Work cycle › Max dev runs' })).toHaveAttribute(
+        'href',
+        '/projects/sync-music/settings?setting=workflow.max_dev_runs',
+      );
       await settle(page);
       await check(page, w, info, 'vm1014-lanes-tab');
       // Each swimlane's Settings opens the LaneDrawer with every setting of that lane (VM-1442).
@@ -2024,11 +2031,11 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await expect(tab.getByRole('button', { name: /\+ Lane/ })).toHaveCount(0);
       await expect(tab.getByRole('link', { name: 'Allow lanes…' })).toHaveAttribute(
         'href',
-        '/projects/kvartyrna-bukhhalteriia/settings?section=models',
+        '/projects/kvartyrna-bukhhalteriia/settings?setting=workflow.max_dev_runs',
       );
       await check(page, w, info, 'vm1259-lanes-off');
       await page.getByRole('region', { name: 'Lane controls' }).getByRole('link', { name: 'Allow lanes…' }).click();
-      await expect(page).toHaveURL(/\/projects\/kvartyrna-bukhhalteriia\/settings\?section=models$/);
+      await expect(page).toHaveURL(/\/projects\/kvartyrna-bukhhalteriia\/settings\?setting=workflow\.max_dev_runs$/);
       expect(w.problems).toEqual([]);
     },
   );

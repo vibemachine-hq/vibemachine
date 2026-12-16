@@ -29,6 +29,7 @@ import type { ConfigRow } from '../../ui/config.js';
 import { Card, CardHeader, Pill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { configValue, stageValue } from './GeneralSettings.js';
+import { rovingTabIndex } from '../../ui/ariaKeys.js';
 
 /** Whether a node has the setting a step needs. */
 export function nodeAllows(n: Pick<Node, 'effective_settings'>, step: RunAccessStep): boolean {
@@ -109,7 +110,7 @@ export function RunAccessLadder({
       <p className="border-b border-bd px-4 py-2 text-[12px] text-tx3">
         <span className="block max-w-[72ch]">{`${intro} Each step adds to the one before; pick one and save.`}</span>
       </p>
-      <div role="radiogroup" aria-label="Run access" className="flex flex-col divide-y divide-bd">
+      <div role="radiogroup" aria-label="Run access" data-arrows="focus" className="flex flex-col divide-y divide-bd">
         {RUN_ACCESS_STEPS.map((step, i) => {
           const info = RUN_ACCESS[step];
           const on = step === current;
@@ -121,8 +122,9 @@ export function RunAccessLadder({
               role="radio"
               aria-checked={on}
               data-step={step}
+              tabIndex={rovingTabIndex(RUN_ACCESS_STEPS, i, (x) => x === current)}
               onClick={() => choose(step)}
-              className={`flex w-full min-w-0 items-start gap-3 px-4 py-2.5 text-left max-md:py-3 ${on ? 'bg-s2' : 'hover:bg-s2'}`}
+              className={`flex w-full min-w-0 items-start gap-3 px-4 py-2.5 text-start max-md:py-3 ${on ? 'bg-s2' : 'hover:bg-s2'}`}
             >
               <span
                 aria-hidden="true"
@@ -161,7 +163,7 @@ export function RunAccessLadder({
           type="button"
           aria-expanded={showDetails}
           onClick={() => setOpen((o) => !o)}
-          className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-[12px] text-tx2 hover:bg-s2 max-md:py-3"
+          className="flex w-full items-center gap-2 px-4 py-2.5 text-start text-[12px] text-tx2 hover:bg-s2 max-md:py-3"
         >
           {showDetails ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
           Details: runtime per mode, container user, memory limit of run containers, host setup scripts

@@ -19,6 +19,7 @@ import {
   inactiveAllowNote,
   keyLabel,
   configFieldErrors,
+  configLabel,
   draftFromJson,
   draftToJson,
   invalidEdits,
@@ -107,7 +108,7 @@ export function SettingsSubNav<K extends string>({
             type="button"
             aria-current={it.key === value ? 'page' : undefined}
             onClick={() => onChange(it.key)}
-            className={`flex h-8 items-center gap-2 rounded-md px-2.5 text-left text-[13px] whitespace-nowrap max-md:h-11 ${
+            className={`flex h-8 items-center gap-2 rounded-md px-2.5 text-start text-[13px] whitespace-nowrap max-md:h-11 ${
               it.key === value ? 'bg-s3 font-semibold text-tx' : 'text-tx2 hover:bg-s2 hover:text-tx'
             }`}
           >
@@ -394,7 +395,10 @@ export function SaveBar({
     >
       <span className="flex-1 text-[13px]">
         {error ? (
-          <span className="text-red">{error}</span>
+          // Announced (VM-2055): a screen reader hears the failed save, not only sees it.
+          <span role="alert" className="text-red">
+            {error}
+          </span>
         ) : (
           <strong className="font-semibold">{`${count} unsaved change${count === 1 ? '' : 's'}`}</strong>
         )}
@@ -442,8 +446,10 @@ function saveError(err: unknown): string {
   }
   const fields = err instanceof ApiError ? configFieldErrors(err.details) : NO_FIELD_ERRORS;
   if (fields.size === 0) return errorMessage(err);
+  // The setting's name and the reason in plain words (VM-2096: "Largest file: at most 24 MB.").
   const [path, message] = [...fields][0]!;
-  return `${path}: ${message}${fields.size > 1 ? ` (+${fields.size - 1} more)` : ''}`;
+  const more = fields.size > 1 ? ` (+${fields.size - 1} more)` : '';
+  return `${configLabel(path)}: ${message.replace(/[.\s]+$/, '')}.${more}`;
 }
 
 /** Where the unsaved edits of a config layer wait (VM-2073): this tab's session storage. */

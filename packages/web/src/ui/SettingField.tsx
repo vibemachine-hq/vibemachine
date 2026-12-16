@@ -36,9 +36,19 @@ import { Link } from 'react-router';
 import { api } from '../lib/api.js';
 import { Button, Segmented, Tag, Toggle } from '../pages/controls.js';
 import { SECRETS_KEY } from '../pages/settings/VaultSettings.js';
-import { displayValue, editText, isReadOnly, keyLabel, showValue, type ConfigLayer, type ConfigRow } from './config.js';
+import {
+  configIssueText,
+  displayValue,
+  editText,
+  isReadOnly,
+  keyLabel,
+  numberRange,
+  showValue,
+  type ConfigLayer,
+  type ConfigRow,
+} from './config.js';
 import { DanglingRefs, useDangling } from './dangling.js';
-import { Pill } from './kit.js';
+import { ErrorLine, Pill } from './kit.js';
 import { GlossaryText } from './Glossary.js';
 import { useProjects } from './projects.js';
 import { useGitProviders } from './git.js';
@@ -128,9 +138,25 @@ function durationLabel(value: number, base: DurationBase): string {
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
+const DAY_NAMES = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
+/**
+ * A cron expression with weekday names in its 5th field as numbers (`0 9 * * mon` → `0 9 * * 1`, `mon-fri` → `1-5`,
+ * VM-2078), lower-cased; anything else as it is. Cron takes the names in any case.
+ */
+export function cronWeekdayNumbers(expr: string): string {
+  const f = expr.trim().toLowerCase().split(/\s+/);
+  if (f.length !== 5) return expr.trim().toLowerCase();
+  f[4] = f[4]!.replace(/[a-z]{3}/g, (name) => {
+    const n = DAY_NAMES.indexOf(name);
+    return n < 0 ? name : String(n);
+  });
+  return f.join(' ');
+}
+
 /** A human line for common 5-field cron expressions; null when it is something else. */
 export function describeCron(expr: string): string | null {
-  const f = expr.trim().split(/\s+/);
+  const f = cronWeekdayNumbers(expr).split(/\s+/);
   if (f.length !== 5) return null;
   const [m, h, dom, mon, dow] = f as [string, string, string, string, string];
   const every = /^\*\/(\d+)$/;
@@ -1436,6 +1462,12 @@ export function SettingInput({
             disabled={disabled}
           />
           {meta.unit ? <span className="text-[12px] text-tx3">{meta.unit}</span> : null}
+          {/* The allowed range before saving (VM-2096): the master refuses anything outside it. */}
+          {numberRange(c.min, c.max) ? (
+            <span className="text-[12px] text-tx3" data-testid="number-range">
+              {`(${numberRange(c.min, c.max)})`}
+            </span>
+          ) : null}
         </span>
       );
       break;
@@ -1732,7 +1764,8 @@ export function SettingField({
   const dflt = valueAtPath(DEFAULT_CONFIG, row.path);
   const change = (v: unknown) => {
     const err = validateSetting(row.path, v);
-    if (err) onEdit({ kind: 'set', value: v, invalid: err });
+    // In plain words with the unit (VM-2096): "at most 100 MB", not "Too big: expected number to be <=100".
+    if (err) onEdit({ kind: 'set', value: v, invalid: configIssueText(row.path, err) });
     else if (JSON.stringify(v) === JSON.stringify(row.value)) onUndo();
     else onEdit({ kind: 'set', value: v });
   };
@@ -1896,7 +1929,7 @@ export function SettingField({
           {`Overridden by the environment (${row.env_override.name}): ${showValue(row.env_override.value)} — the stored value has no effect.`}
         </p>
       ) : null}
-      {shownError ? <p className="text-[12px] text-red">{shownError}</p> : null}
+      {shownError ? <ErrorLine className="text-[12px]">{shownError}</ErrorLine> : null}
       {help ? (
         <section
           aria-label={`About ${meta.label}`}

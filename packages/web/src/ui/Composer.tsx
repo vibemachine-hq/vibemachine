@@ -21,6 +21,7 @@ import {
 import { AttachButtons, AttachmentTray, DropOverlay, type ComposerAttachments } from './Attachments.js';
 import { useComposerKeys } from './composer.js';
 import { filterSlash, pickAction, slashQuery, type SlashCommand } from './slash.js';
+import { ErrorLine } from './kit.js';
 
 export interface ComposerProps {
   value: string;
@@ -309,7 +310,7 @@ export function Composer({
           </button>
         </div>
       </div>
-      {error ? <p className="px-1 text-[12px] text-red">{error}</p> : null}
+      {error ? <ErrorLine className="px-1 text-[12px]">{error}</ErrorLine> : null}
       {closed ? null : oneLineHint ? (
         <p
           data-testid="composer-hint"

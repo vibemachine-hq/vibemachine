@@ -6,6 +6,14 @@ import { api } from '../lib/api.js';
 
 export const PROJECTS_KEY = ['projects', 'all'] as const;
 
+/**
+ * The action that turns a project active again (`POST /projects/:id/resume` accepts paused, archived and done,
+ * VM-2099): Resume a paused one, Unarchive an archived one, Reopen a done one; null for the rest.
+ */
+export function reactivateLabel(status: Project['status']): 'Resume' | 'Unarchive' | 'Reopen' | null {
+  return status === 'paused' ? 'Resume' : status === 'archived' ? 'Unarchive' : status === 'done' ? 'Reopen' : null;
+}
+
 /** Query key of the project behind a route's `:slug` (shared by the project page and the shell, VM-707). */
 export const projectKey = (slug: string) => ['projects', 'one', slug] as const;
 

@@ -14,6 +14,7 @@ import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { SCHEDULER_KEY } from '../../ui/scheduler.js';
 import { Button, Dialog, Segmented } from '../controls.js';
+import { ErrorLine } from '../../ui/kit.js';
 
 export const pausePointsKey = (projectId: string) => ['pause_point', projectId] as const;
 
@@ -115,7 +116,7 @@ export function PauseAfter({ projectId, target }: { projectId: string; target: P
           >
             <X size={13} aria-hidden="true" /> Remove
           </Button>
-          {remove.error ? <p className="text-red">{errorMessage(remove.error)}</p> : null}
+          {remove.error ? <ErrorLine>{errorMessage(remove.error)}</ErrorLine> : null}
         </div>
       ) : (
         <Button onClick={() => setOpen(true)}>
@@ -198,7 +199,7 @@ export function PauseAfterDialog({
           />
           <span>Every time it happens, not just once</span>
         </label>
-        {add.error ? <p className="text-red">{errorMessage(add.error)}</p> : null}
+        {add.error ? <ErrorLine>{errorMessage(add.error)}</ErrorLine> : null}
       </div>
     </Dialog>
   );
@@ -239,7 +240,11 @@ export function PendingPausePoints({ projectId }: { projectId: string }) {
           </li>
         ))}
       </ul>
-      {remove.error ? <span className="w-full text-red">{errorMessage(remove.error)}</span> : null}
+      {remove.error ? (
+        <span role="alert" className="w-full text-red">
+          {errorMessage(remove.error)}
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -290,7 +295,11 @@ export function DrainingLine({ projectId }: { projectId: string }) {
       ) : (
         <span className="w-full text-tx3">Nothing left in flight: pausing.</span>
       )}
-      {cancel.error ? <span className="w-full text-red">{errorMessage(cancel.error)}</span> : null}
+      {cancel.error ? (
+        <span role="alert" className="w-full text-red">
+          {errorMessage(cancel.error)}
+        </span>
+      ) : null}
     </div>
   );
 }

@@ -1,6 +1,11 @@
 import { integrationAlias } from '../deprecation.js';
 import { z } from 'zod';
-import { ATTACHMENT_BODY_LIMIT, TaskAttachmentsRequest } from '../schemas/attachment.js';
+import {
+  ATTACHMENT_BODY_LIMIT,
+  AttachmentUpload,
+  AttachmentUploadQuery,
+  TaskAttachmentsRequest,
+} from '../schemas/attachment.js';
 import { MasterUpdateList } from '../schemas/master-update.js';
 import { MasterUpdateStatus } from '../schemas/master-release.js';
 import { DbQueriesReset, DbStats, DbStatsQuery } from '../schemas/db-stats.js';
@@ -3377,6 +3382,19 @@ const coreRoutes = defineRoutes({
   },
 
   // ── Artifacts (SPEC §17.5) ──────────────────────────────────────────────
+  uploadAttachment: {
+    method: 'POST',
+    path: '/uploads',
+    summary:
+      'Upload a file for a message or task attachment (task VM-2106): the raw body is the content, Content-Type its ' +
+      'mime type; streamed to disk within config `attachments.file_max_mb` (413 past it). Attach it with ' +
+      '`{name, upload_id}` in `attachments` within 6 hours (only the caller who uploaded it)',
+    tags: ['artifacts'],
+    scopes: [O, C, R],
+    query: AttachmentUploadQuery,
+    response: AttachmentUpload,
+    status: 201,
+  },
   uploadArtifact: {
     method: 'POST',
     path: '/runs/:id/artifacts',

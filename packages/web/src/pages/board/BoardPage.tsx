@@ -59,7 +59,7 @@ import { ago, plural } from '../../ui/format.js';
 import { SortCell, statusRank, useTableSort } from '../../ui/sort.js';
 import { runProfileSet } from '@vibem/shared';
 import { RunProfileBadge } from '../../ui/RunProfile.js';
-import { Card, Chip, EmptyState, Note, Pill, StatusPill, statusTone, toneVar } from '../../ui/kit.js';
+import { Card, Chip, EmptyState, LoadError, Note, Pill, StatusPill, statusTone, toneVar } from '../../ui/kit.js';
 import { useFillHeight } from '../../ui/fill.js';
 import { SHEET_LABEL, SHEET_ROW, SHEET_ROW_ON, Sheet } from '../../ui/Sheet.js';
 import { LANDSCAPE_QUERY, PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
@@ -137,6 +137,7 @@ import {
 } from './model.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { useSimple } from '../../ui/uiMode.js';
+import { rovingTabIndex } from '../../ui/ariaKeys.js';
 
 export type BoardView = 'kanban' | 'list' | 'lanes';
 
@@ -216,6 +217,11 @@ function useOwnerWaits(projectId: string, tasks: readonly Task[]): ReadonlyMap<s
 }
 
 /** Move a task with an optimistic update of the board cache (rolled back on error). */
+/** What a screen reader hears after a card moved (VM-2057). */
+export function movedText(key: string, column: string): string {
+  return `${key} moved to ${column}`;
+}
+
 export function useMoveTask(projectId: string) {
   const client = useQueryClient();
   return useMutation({
@@ -273,7 +279,17 @@ export function BoardPage({
   const filter = parseFilter(params);
   const openKey = params.get('task');
   const [form, setForm] = useState<{ task: Task | null } | null>(null);
-  const [pending, setPending] = useState<{ task: Task; to: TaskStatus; action: TaskAction } | null>(null);
+  const [pending, setPending] = useState<{ task: Task; to: TaskStatus; label: string; action: TaskAction } | null>(
+    null,
+  );
+  // A finished move, for screen readers (VM-2057): 'SHO-2 moved to In progress' in a polite live region; refusals and
+  // failures already show (and are announced) as alerts.
+  const [moved, setMoved] = useState('');
+  useEffect(() => {
+    if (!moved) return;
+    const t = setTimeout(() => setMoved(''), 6000);
+    return () => clearTimeout(t);
+  }, [moved]);
   // Start run from a card's ⋮ menu (task VM-499): the confirm dialog, then a note with the new run's link.
   const [startFor, setStartFor] = useState<Task | null>(null);
   const [started, setStarted] = useState<Run | null>(null);
@@ -334,8 +350,15 @@ export function BoardPage({
       return;
     }
     setRefusal(null);
-    if (m.note) setPending({ task, to: zone.target, action: m.action });
-    else move.mutate({ task, to: zone.target });
+    if (m.note) setPending({ task, to: zone.target, label: zone.label, action: m.action });
+    else moveTo(task, zone.target, zone.label);
+  };
+  const moveTo = (task: Task, to: TaskStatus, label: string, note?: string) => {
+    setMoved('');
+    move.mutate(
+      { task, to, ...(note !== undefined ? { note } : {}) },
+      { onSuccess: () => setMoved(movedText(task.key, label)) },
+    );
   };
 
   const clearFilters = () => setParams((prev) => clearedFilters(prev), { replace: true });
@@ -361,6 +384,7 @@ export function BoardPage({
                           <LanesPanel
                             project={project}
                             lanes={openLanes}
+                            known={lanes.data !== undefined}
                             maxLanes={maxLanes}
                             runs={runs.data ?? []}
                             tasks={all}
@@ -376,6 +400,7 @@ export function BoardPage({
                       milestones={ms}
                       labels={allLabels(all)}
                       cycles={allCycles(all)}
+                      known={tasks.data !== undefined}
                       count={shown.length}
                       total={all.filter((t) => filter.showCancelled || t.status !== 'cancelled').length}
                       stuck={all.filter((t) => t.status === 'blocked' || t.status === 'waiting').length}
@@ -406,6 +431,7 @@ export function BoardPage({
                       <LanesPanel
                         project={project}
                         lanes={openLanes}
+                        known={lanes.data !== undefined}
                         maxLanes={maxLanes}
                         runs={runs.data ?? []}
                         tasks={all}
@@ -422,8 +448,18 @@ export function BoardPage({
                         {errorMessage(move.error)}
                       </p>
                     ) : null}
+                    <p role="status" aria-live="polite" className="sr-only" data-testid="board-moved">
+                      {moved}
+                    </p>
                     {started ? <StartedNote project={project} run={started} /> : null}
-                    {tasks.error ? (
+                    {tasks.error && !tasks.data ? (
+                      <LoadError
+                        what="the tasks"
+                        error={tasks.error}
+                        retrying={tasks.isFetching}
+                        onRetry={() => void tasks.refetch()}
+                      />
+                    ) : tasks.error ? (
                       <Note tone="red">{errorMessage(tasks.error)}</Note>
                     ) : tasks.isPending ? (
                       <Note>Loading tasks…</Note>
@@ -528,7 +564,7 @@ export function BoardPage({
                         action={pending.action}
                         onCancel={() => setPending(null)}
                         onConfirm={(note) => {
-                          move.mutate({ task: pending.task, to: pending.to, note });
+                          moveTo(pending.task, pending.to, pending.label, note);
                           setPending(null);
                         }}
                       />
@@ -578,6 +614,7 @@ function Toolbar({
   milestones,
   labels,
   cycles = [],
+  known,
   count,
   total,
   stuck,
@@ -593,6 +630,8 @@ function Toolbar({
   labels: string[];
   /** Work cycles the project's tasks belong to, newest first (VM-1647). */
   cycles?: number[];
+  /** The tasks loaded: else no count shows (VM-2087). */
+  known: boolean;
   count: number;
   total: number;
   /** Blocked + waiting tasks (the chip's count). */
@@ -605,7 +644,8 @@ function Toolbar({
   /** Board › Lanes' lane controls: in the View sheet on phones (VM-1633). */
   viewExtra?: ReactNode;
 }) {
-  const countText = count === total ? `${total} task${total === 1 ? '' : 's'}` : `${count} of ${total}`;
+  // No number before the tasks loaded (VM-2087): the list below says Loading… or why it failed.
+  const countText = !known ? '' : count === total ? `${total} task${total === 1 ? '' : 's'}` : `${count} of ${total}`;
   const views = useBoardViews(view);
   const isPhone = useMediaQuery(PHONE_QUERY);
   // Phones in landscape (VM-1634) get the same one row: the height is what is short there.
@@ -631,7 +671,7 @@ function Toolbar({
             aria-hidden="true"
             title={countText}
           >
-            {count === total ? total : `${count}/${total}`}
+            {!known ? '' : count === total ? total : `${count}/${total}`}
           </span>
           <span className="sr-only">{countText}</span>
         </label>
@@ -759,13 +799,14 @@ function FiltersButton({
         <span className="max-md:sr-only">Filters</span>
         {active ? <span className="font-mono text-tx3">{active}</span> : null}
       </button>
+      {/* z-[45]: above the task drawer (z-40, VM-2097), which hid half of the filters while a task was open. */}
       {open ? (
         <div
           id="board-filters"
           role="dialog"
           aria-label="Filters"
           style={sheet}
-          className={`z-30 flex flex-col gap-3 rounded-lg border border-bd bg-s1 p-3 shadow-xl ${
+          className={`z-[45] flex flex-col gap-3 rounded-lg border border-bd bg-s1 p-3 shadow-xl ${
             isPhone ? 'fixed inset-x-3 overflow-y-auto overscroll-contain' : 'absolute left-0 mt-1 w-72'
           }`}
         >
@@ -1048,13 +1089,14 @@ function ViewSheetButton({
       </button>
       {open ? (
         <Sheet title="View" label="View" onClose={() => setOpen(false)}>
-          <div role="radiogroup" aria-label="View">
-            {views.map((v) => (
+          <div role="radiogroup" aria-label="View" data-arrows="focus">
+            {views.map((v, i) => (
               <button
                 key={v}
                 type="button"
                 role="radio"
                 aria-checked={v === view}
+                tabIndex={rovingTabIndex(views, i, (x) => x === view)}
                 onClick={() => {
                   setOpen(false);
                   set('view', v === 'kanban' ? null : v);
@@ -1137,7 +1179,7 @@ function BoardSettings({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (p: B
           role="dialog"
           aria-label="Board settings"
           style={sheet}
-          className={`z-30 flex flex-col gap-3 rounded-lg border border-bd bg-s1 p-3 shadow-xl ${
+          className={`z-[45] flex flex-col gap-3 rounded-lg border border-bd bg-s1 p-3 shadow-xl ${
             isPhone ? 'fixed inset-x-3 overflow-y-auto overscroll-contain' : 'absolute right-0 mt-1 w-72'
           }`}
         >
@@ -1302,12 +1344,13 @@ function Kanban({
         // padding) while the cards scroll.
         className="flex shrink-0 gap-0.5 overflow-x-auto rounded-md border border-bd bg-s2 p-0.5 max-md:sticky max-md:border-0 max-md:p-0 max-md:-top-3 max-md:z-10 md:hidden"
       >
-        {views.map((v) => (
+        {views.map((v, i) => (
           <button
             key={v.column.id}
             type="button"
             role="tab"
             aria-selected={v.column.id === (inView ?? active)}
+            tabIndex={rovingTabIndex(views, i, (x) => x.column.id === (inView ?? active))}
             onClick={() => {
               setChosen(v.column.id);
               if (v.column.target === 'done' && phoneDone === 'folded') setPhoneDone('latest');
@@ -1811,7 +1854,7 @@ export function TaskCard({
       data-live={live ? (live.down ? 'node-down' : '') : undefined}
       data-phone-card={phoneCard ? '' : undefined}
       // A run works on the task (VM-397): the accent border, as on the Lanes view.
-      className={`group relative cursor-pointer rounded-md border text-left select-none [-webkit-touch-callout:none] hover:border-tx3 focus-visible:border-ac focus-visible:outline-none ${
+      className={`group relative cursor-pointer rounded-md border text-start select-none [-webkit-touch-callout:none] hover:border-tx3 focus-visible:border-ac focus-visible:outline-none ${
         wait
           ? 'border-yellow/50 border-l-[3px] border-l-yellow bg-yellow/10'
           : live && !phoneCard
@@ -2013,7 +2056,7 @@ function OwnerWaitNote({ wait, compact = false }: { wait: OwnerWait; compact?: b
  * only) and Start run… / the run holding the task (task VM-499); keyboard and touch friendly.
  */
 const MENU_ITEM =
-  'flex h-8 w-full items-center gap-2 px-3 text-left text-[13px] hover:bg-s2 focus-visible:bg-s2 focus-visible:outline-none max-md:h-11';
+  'flex h-8 w-full items-center gap-2 px-3 text-start text-[13px] hover:bg-s2 focus-visible:bg-s2 focus-visible:outline-none max-md:h-11';
 
 function MoveMenu({
   task,
@@ -2312,7 +2355,7 @@ function TaskList({
                 <button
                   type="button"
                   onClick={() => onOpen(t)}
-                  className={`${grid} min-w-0 flex-1 py-2.5 pl-4 text-left text-[13px] max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-1`}
+                  className={`${grid} min-w-0 flex-1 py-2.5 pl-4 text-start text-[13px] max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-1`}
                 >
                   <span className="font-mono text-[12px] text-tx3 max-lg:order-1">{t.key}</span>
                   <span className="min-w-0 max-lg:order-3 max-lg:col-span-2">

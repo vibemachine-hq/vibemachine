@@ -10,7 +10,7 @@ import type { ActivityEvent, Automation, HistoryEntry, HistoryUndoResult, Milest
 import { useState } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { ago, fullTime } from '../ui/format.js';
-import { Card, CardHeader, EmptyState, Note, Pill, type Tone } from '../ui/kit.js';
+import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, type Tone } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
 import { SortBar, useTableSort, type SortColumns } from '../ui/sort.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
@@ -375,7 +375,7 @@ function Versions({
                   type="button"
                   aria-current={on ? 'true' : undefined}
                   onClick={() => onSelect(String(h.version))}
-                  className={`flex w-full min-w-0 flex-col gap-0.5 rounded-md border px-2.5 py-2 text-left max-md:min-h-11 ${
+                  className={`flex w-full min-w-0 flex-col gap-0.5 rounded-md border px-2.5 py-2 text-start max-md:min-h-11 ${
                     on ? 'border-bd bg-s2' : 'border-transparent hover:bg-s2'
                   }`}
                 >
@@ -430,7 +430,7 @@ function Versions({
         {latest.op === 'delete' ? (
           <p className="border-t border-bd px-3 py-2 text-[12px] text-tx3">Deleted — it cannot be reverted here.</p>
         ) : null}
-        {revert.error ? <p className="px-3 pb-2 text-[12px] text-red">{errorMessage(revert.error)}</p> : null}
+        {revert.error ? <ErrorLine className="px-3 pb-2 text-[12px]">{errorMessage(revert.error)}</ErrorLine> : null}
       </Card>
       {confirm && previous ? (
         <Dialog
@@ -454,19 +454,24 @@ function Versions({
   );
 }
 
-/** The undone item by name: task key + title, project name, config scope (task 401); the raw id as its title. */
-function UndoTarget({ entity, id }: { entity: string; id: string }) {
+/**
+ * The undone item by name: the plan's own label (VM-2074: from the history, so milestones, skills and deleted tasks
+ * are named too); a master without labels: task key + title, project name, config scope (task 401). The raw id as
+ * its title.
+ */
+export function UndoTarget({ entity, id, label }: { entity: string; id: string; label?: string | undefined }) {
   const projects = useProjects();
   const task = useQuery({
     queryKey: ['tasks', 'one', id],
     queryFn: () => api.ops.getTask({ params: { id } }) as Promise<Task>,
-    enabled: entity === 'task',
+    enabled: entity === 'task' && !label,
     retry: false,
     staleTime: 60_000,
   });
   const project = (projects.data ?? []).find((p) => p.id === id);
   let text = id;
-  if (entity === 'task' && task.data) text = `${task.data.key} · ${task.data.title}`;
+  if (label) text = label;
+  else if (entity === 'task' && task.data) text = `${task.data.key} · ${task.data.title}`;
   else if ((entity === 'project' || entity === 'config') && project) text = project.name;
   return (
     <span className={`min-w-0 truncate text-[12px] ${text === id ? 'font-mono' : ''}`} title={id}>
@@ -560,7 +565,7 @@ function UndoCard() {
           Preview
         </Button>
       </div>
-      {run.error ? <p className="px-4 pb-3 text-[12px] text-red">{errorMessage(run.error)}</p> : null}
+      {run.error ? <ErrorLine className="px-4 pb-3 text-[12px]">{errorMessage(run.error)}</ErrorLine> : null}
       {plan ? (
         <div className="border-t border-bd">
           <p className="px-4 pt-3 pb-1.5 text-[13px] font-semibold">
@@ -579,7 +584,7 @@ function UndoCard() {
                 >
                   <Pill tone={ACTION_TONE[i.action] ?? 'gray'}>{i.action}</Pill>
                   <span className="font-mono text-[12px] text-tx2">{i.entity}</span>
-                  <UndoTarget entity={i.entity} id={i.entity_id} />
+                  <UndoTarget entity={i.entity} id={i.entity_id} label={i.label} />
                   {i.to_version ? <span className="font-mono text-[12px] text-tx3">{`→ v${i.to_version}`}</span> : null}
                   {i.reason ? <span className="w-full text-[12px] text-tx3">{i.reason}</span> : null}
                   {!plan.dry_run && i.applied ? <Pill tone="green">applied</Pill> : null}
