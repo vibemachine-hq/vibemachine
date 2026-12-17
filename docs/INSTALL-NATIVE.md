@@ -1,8 +1,10 @@
-# Native install (without Docker)
+# Standalone install (native, systemd services)
 
-VibeMachine also installs as plain systemd services (SPEC §3.4): the master, a node, or both on one machine. Runs on
-such a node use the `host` runtime (systemd transient units, weaker isolation than Docker) unless Docker is present
-too. Requirements: Linux `amd64` or `arm64` with systemd and glibc 2.36 or newer (Debian 12, Ubuntu 22.04 or newer).
+The recommended install: VibeMachine as plain systemd services from the release's bundle (SPEC §3.4), the master, a
+node, or both on one machine; the Docker Compose install is in [`INSTALL.md`](INSTALL.md). Runs go into Docker
+containers when Docker is there (the one line below installs it on Debian and Ubuntu); without Docker they use the
+`host` runtime (systemd transient units, weaker isolation). Requirements: Linux `amd64` or `arm64` with systemd and
+glibc 2.36 or newer, that of the Debian 12 image the bundle is cut from (Debian 12, Ubuntu 24.04 or newer).
 The release bundle carries its own Node.js 22 and the image's gitleaks (`<prefix>/current/bin/gitleaks`: the master
 unit sets `VIBEM_GITLEAKS` to it for the mirror pre-push scan, VM-906; a `VIBEM_GITLEAKS` in `vibemachine.env` wins);
 the units also set `VIBEM_RUN_IMAGE` to the release's run image (`ghcr.io/vibemachine-hq/vibemachine-run:vX.Y.Z`, a
@@ -91,8 +93,10 @@ runtime as it was. To move it to the system user, run the newer bundle's `instal
 chowned to it, the units get `User=vibemachine`. Docker runs need the `docker` group (added when Docker is there);
 host-runtime runs stop, as a service user cannot start them.
 
-The installer prints the master's address and its one-time setup code; later: `journalctl -u vibemachine-master | grep 'Setup code:'`. Change a setting in the
-`.env` file, then `systemctl restart vibemachine-master` (or `vibemachine-node`).
+The installer prints the master's address and its one-time setup code; later: `journalctl -u vibemachine-master | grep
+'Setup code:'`. Then go on with [First-run setup](INSTALL.md#5-first-run-setup). Change a setting in the settings
+file (`/etc/vibemachine/vibemachine.env` or `vibemachine-node.env`), then `systemctl restart vibemachine-master` (or
+`vibemachine-node`).
 
 ## Upgrade
 

@@ -2,7 +2,8 @@
 
 A node is a machine that runs agent sessions for the master: another Pi, an x86 PC, a server on the LAN or behind a
 VPN. It runs the same `vibemachine` image in the `node` role and keeps one outgoing connection to the master (no ports
-to open on the node). This page covers the Docker install; without Docker see [`INSTALL-NATIVE.md`](INSTALL-NATIVE.md).
+to open on the node). This page covers the Docker install; the standalone install (systemd services, runs in Docker
+containers) is the same line with `--native` (below, and [`INSTALL-NATIVE.md`](INSTALL-NATIVE.md)).
 
 ## One line
 
@@ -19,7 +20,7 @@ that is one line with the master's own version:
 
 ```sh
 curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | \
-  sh -s -- --role node --version v0.5.0 --master https://192.0.2.10:3100 --token <token> --ca-sha256 sha256:3f…
+  sh -s -- --role node --version v0.5.2 --master https://192.0.2.10:3100 --token <token> --ca-sha256 sha256:3f…
 ```
 
 On the node (Docker 23+ with Compose 2.24+, `amd64` or `arm64`) it installs into `/opt/vibemachine-node`: the release's
@@ -37,7 +38,7 @@ service `vibemachine-node` (runs in Docker containers; Docker Engine is installe
 
 ```sh
 curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | \
-  sudo sh -s -- --native --role node --version v0.5.1 --master https://192.0.2.10:3100 --token <token> --ca-sha256 sha256:3f…
+  sudo sh -s -- --native --role node --version v0.5.2 --master https://192.0.2.10:3100 --token <token> --ca-sha256 sha256:3f…
 ```
 
 A master built from source (no published image) prints the `vibem-node join` line and the compose command for a

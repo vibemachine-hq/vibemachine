@@ -84,7 +84,7 @@ check, not for daily use.
 
 ## Troubleshooting
 
-`vibem preview host --check-dns` (Settings → Previews → *Check DNS* in the UI) says what is wrong:
+`vibem preview host --check-dns` (Settings › Preview DNS › *Check DNS* in the UI) says what is wrong:
 
 - *does not resolve*: the wildcard record is missing, or the device's DNS server is not the one with the record;
 - *resolves to …, not the master*: the record points at another address (old IP, the router itself);

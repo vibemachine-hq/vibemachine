@@ -50,7 +50,7 @@ An owner check asks you to confirm something that an agent cannot verify itself.
 <a id="diagnosis"></a>
 ## diagnosis
 
-A diagnosis gathers checks about the master, nodes and project setup. It helps explain why a run cannot start or finish.
+A diagnosis is a failed run or merge problem handed to the controller with its facts. The controller finds the cause, acts on it and reports the outcome in one line.
 
 <a id="controller"></a>
 ## controller
@@ -70,7 +70,7 @@ An account is a provider login that an agent can use for coding work. Its availa
 <a id="integration"></a>
 ## integration
 
-An integration connects VibeMachine to an external service. Examples include git hosting, notifications and identity providers.
+An integration connects VibeMachine to an external service. Examples include git hosting, a container registry, notifications, AI accounts and issue trackers.
 
 <a id="pre-merge-gate"></a>
 ## pre-merge gate

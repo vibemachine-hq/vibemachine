@@ -2,16 +2,16 @@
 
 VibeMachine can keep a public copy of a repo on GitHub (or GitLab, Codeberg, another Gitea) while your own git
 server stays the primary remote. The copy is a **push-only mirror** (SPEC §17.33): VibeMachine pushes the repo's
-`merge_to` branch there after its merges. It never fetches from the mirror, never forces a push and never reads the
-mirror's issues, pull requests or discussions.
+`merge_to` branch there after its merges. It never fetches from the mirror, never forces a push on its own (only
+on your word or for a one-way mirror, §5) and never reads the mirror's issues, pull requests or discussions.
 
 ## 1. Create the GitHub repo
 
 - Create an empty repo (no README, licence or `.gitignore`, so the first push is a fast-forward) and set its default
   branch to `main` (or whatever the repo's `merge_to` is).
 - Turn on Issues and Discussions if you want feedback there. VibeMachine does not read them: they are for people.
-  Leave the project's `issue_sync` off for this repo. It only works for a repo hosted by the project's git
-  provider, never for a mirror.
+  Leave the repo's `issue_sync` off (`vibem repo set <repo> --no-issue-sync`). It only works for a repo hosted by the
+  project's git provider, never for a mirror.
 
 ## 2. Create a token that can only push this repo
 
@@ -45,7 +45,8 @@ vibem repo push-mirror code github          # first push: the whole history of m
 `--mirror` replaces the repo's mirror list (repeat it for several mirrors; `--no-mirrors` removes them). To change one mirror without retyping the list (e.g. turn auto pushes off), use `vibem repo mirror set code github --no-auto` (`repo mirror ls|add|set|rm`) or the repo's Mirrors section on the Repos page. Only the
 owner can change mirrors. The project's Repos page shows and edits them too.
 
-With `auto`, every merge VibeMachine makes into `merge_to` queues a push:
+With `auto`, every merge VibeMachine makes into `merge_to` queues a push (a mirror marked `private`, a backup
+mirror, skips the `push_public` approval below; `vibem repo mirror set code github --private|--public`):
 
 - If `push_public` is in the project's `gates` (the default), each push waits for an approval item in the inbox,
   "Push <repo> <branch> to mirror <name>". There is one open item per mirror and branch, and approving it pushes the
@@ -84,7 +85,7 @@ git's message, with a hint for the usual causes:
 | --- | --- |
 | `Authentication failed`, `could not read Username`, 401 | The token was refused: it expired, was revoked or the secret is wrong. Store a new one under the same secret name. |
 | `Permission … denied`, 403 | The token cannot write to this repo: select the repo and give it Contents: read and write. |
-| `[rejected] … (fetch first)`, non-fast-forward | Someone pushed to the mirror. VibeMachine never forces: make the mirror branch an ancestor of yours again, or reset it to yours by hand. |
+| `[rejected] … (fetch first)`, non-fast-forward | Someone pushed to the mirror. VibeMachine does not force on its own: the inbox item "Mirror diverged: <repo> <branch> on <mirror>" lists the commits a reset would drop, **Reset mirror to source** force-pushes while the mirror is still at that head (`vibem repo push-mirror <repo> <mirror> --reset <mirror sha>`), **Leave diverged** does nothing. A one-way mirror always overwrites a diverged branch (`vibem repo mirror set <repo> <mirror> --force`, VM-1561). |
 | `GH006`, `GH013` rule violations, `protected branch` | A branch protection rule or ruleset blocks the token: add its owner to the rule's bypass list. |
 | `GITHUB PUSH PROTECTION`, `Push cannot contain secrets` | GitHub found something that looks like a secret. Remove a real one from the history. A fake test value can be allowed with the unblock link in the message (then push again), and the fixture changed to an obviously fake format. |
 

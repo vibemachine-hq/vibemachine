@@ -3,8 +3,8 @@
 # from the published images.
 #
 #   curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | sh
-#   curl -fsSL …/install.sh | sh -s -- --version v0.5.0 --port 3100
-#   curl -fsSL …/install.sh | sh -s -- --role node --version v0.5.0 --master https://<master>:3100 --token <join token>
+#   curl -fsSL …/install.sh | sh -s -- --version v0.5.2 --port 3100
+#   curl -fsSL …/install.sh | sh -s -- --role node --version v0.5.2 --master https://<master>:3100 --token <join token>
 #
 # Options:
 #   --role master|node  what to install (default master); the master's Nodes › Add node prints the node line
@@ -46,7 +46,7 @@
 # What it does: checks the machine (Linux, amd64/arm64, Docker 23+ with Compose 2.24+, the port, free disk), puts
 # docker-compose.yml + docker-compose.release.yml of the release and a .env into --dir, pulls the images, starts the
 # master (it is also the first node) and prints its URL and the one-time setup code; a node joins the master instead. It never installs Docker or other
-# packages itself. Re-running it is safe: .env and data are kept; --version moves the install to another release.
+# packages itself (--native installs Docker Engine for the runs, see above). Re-running it is safe: .env and data are kept; --version moves the install to another release.
 # Afterwards: cd <dir> && docker compose ps|logs|pull|up -d. Documentation: docs/INSTALL.md in the repo.
 set -eu
 

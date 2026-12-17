@@ -26,7 +26,7 @@ Supported versions: security fixes go into the newest release (`0.5.x` at the mo
 | API tokens (`owner`, `controller:*`, `run:*`, `node:*`, `join`) | `api_tokens` (SHA-256 only); CLI copy in `~/.config/vibem/config.json` (0600); node token in `node.json` (0600)                          | per scope (owner token = full control)                       |
 | Vault secrets and `master.key`                                  | `secrets` table (AES-256-GCM, name as AAD); key from `VIBEM_MASTER_KEY`, `VIBEM_MASTER_KEY_FILE` or `<data>/master.key` (0600)            | provider API keys, git admin token, project secrets          |
 | Provider credentials (OAuth logins)                             | node data dir `accounts/<id>/claude\|codex` (0700/0600), SPEC §17.30                                                                     | owner's Claude/Codex subscription; a burnt refresh token     |
-| Project code and git credentials                                | node `<root>/<slug>/mirrors` + `sessions`; git provider admin token (vault); per-project machine-account token (`issueScopedToken`)     | code theft, cross-project leaks, pushes to foreign repos     |
+| Project code and git credentials                                | node `<root>/<slug>/sessions` (cloned per session, VM-955) + `browse`; git provider admin token (vault); per-project machine-account token (`issueScopedToken`)     | code theft, cross-project leaks, pushes to foreign repos     |
 | Transcripts, artifacts, logs, events                            | master `<data>/transcripts/<run>.jsonl`, `events` table, pino logs; node spool (`<data>/spool`)                                          | contain code, prompts, tool output and possibly secrets      |
 | The host itself                                                 | the master's machine and every node, often shared with the owner's other services and projects                                        | the owner's other services and data                          |
 
@@ -51,17 +51,17 @@ Supported versions: security fixes go into the newest release (`0.5.x` at the mo
   `master/src/auth/routes.ts`). The CLI uses an owner bearer token.
 - **B2 master ⇄ node.** Single-use join token (1 h) → node token (`NodeService.join` in
   `master/src/nodes/service.ts`); the node channel accepts only `node:<id>` grants (`/nodes/ws` `preValidation` in
-  `master/src/api/nodes.ts`); `hello` first within 10 s, protocol version must equal `PROTOCOL_VERSION`
-  (`packages/shared/src/constants.ts`) or the node is cordoned. The master trusts a node only for its own runs; the
+  `master/src/api/nodes.ts`); `hello` first within 10 s, protocol version must be `PROTOCOL_VERSION`
+  (`packages/shared/src/constants.ts`) or the one before it, else the node is cordoned. The master trusts a node only for its own runs; the
   node fully trusts the master (it executes `run.start` and receives secrets).
 - **B3 node ⇄ session.** Everything a session writes is untrusted for the node. Container hardening in
   `DockerRuntime.createBody` (`node/src/docker/runtime.ts`); mounts from `WorkspaceManager.prepare`
-  (`node/src/workspace.ts`: session `ws/` rw, `meta/` and mirrors ro) and `NodeDataDir.sessionData`
+  (`node/src/workspace.ts`: session `ws/` rw, `meta/` ro; no shared mirror since VM-955) and `NodeDataDir.sessionData`
   (`node/src/data-dir.ts`: tools/config/skills/mcp ro, cache rw, one account dir rw). Pushes are done by the node on
   the host after the run (`WorkspaceManager.push`), never by trusting the session's repo config.
 - **B4 session ⇄ internet / MCP / dependencies.** The agent reads untrusted text (web pages, issues, dependency
-  READMEs, MCP tool output) and runs untrusted code (package install scripts, MCP servers). Today the session has full
-  bridge networking by default; the run network policy (task 178: `full | allowlist | none`, internal network + egress-proxy sidecar, `planRunNetwork`) exists in the runtime and is wired into run start with task 42. Its VibeMachine API access is limited by its run token
+  READMEs, MCP tool output) and runs untrusted code (package install scripts, MCP servers). By default the session has full
+  networking on its project's own bridge network (`vibem-proj-<project>`, G19); the run network policy per mode (config `network.<mode>.policy`: `full | allowlist | none`, internal network + egress-proxy sidecar, `planRunNetwork` in `shared/src/config/network.ts`, task 178) applies at run start (`node/src/runs.ts`). Its VibeMachine API access is limited by its run token
   (project-confined, dies at run end) and runaway guards. Untrusted integration results hold the run's merge for the
   owner (VM-856); CI output counts as the project's own only for runs started by push, schedule or workflow_dispatch of
   the repo itself on a protected ref — never a fork pull request's (VM-1538, `git/ci-trust.ts`).
@@ -80,17 +80,17 @@ owner-only settings.
 | Event stream confined to the token's project                                                  | `subscriptionFor` (`master/src/events/ws.ts`)                                                   | `master/src/events/events.test.ts` › 'confines run and project-controller tokens to their project'                                                                                                                                                         |
 | Event stream: run tokens get other runs' transcripts/logs only for runs `runs.read` lets them read (VM-1284) | `runReadFilter` (`master/src/events/ws.ts`), `readsOtherRuns` (`master/src/runs/read-scope.ts`) | `master/src/events/events.test.ts` › 'streams run transcripts and logs to a run token only for runs it may read (VM-1284, VM-1773)'; `master/src/events/ws-run-scope.test.ts` |
 | Run token dies when the run ends; bearer never widened                                        | `TokenService.resolve`/`grantFor`, `TERMINAL_RUN_STATUSES` (`master/src/auth/tokens.ts`); bearer branch of the `onRequest` hook (`routes.ts`) | `master/src/auth/tokens.test.ts` › 'run tokens carry the run project and die when the run ends', 'a token from a trusted network stays scoped, and an invalid token is not upgraded to owner'                                                     |
-| Only the owner manages tokens and secrets                                                     | route scopes in `packages/shared/src/api/routes.ts`                                             | `tokens.test.ts` › 'anonymous callers get 401, non-owner tokens get 403 on /tokens'; `master/src/secrets/secrets.test.ts` › 'is owner-only'                                                                                                                  |
-| Runaway guards and per-token rate limits (task 171)                                           | `GuardService` (`master/src/guards/service.ts`)                                                 | `master/test/guards.test.ts` › 'a run creating tasks beyond its guard gets 429, is stopped with reason guard and the owner is told', 'token bucket per credential: burst, then 429 with Retry-After, refilled over time'                                   |
+| Only the owner manages tokens and secrets                                                     | route scopes in `packages/shared/src/api/routes.ts`                                             | `master/test/rights.e2e.test.ts` › 'secrets, API tokens, inbox secret answers'; `master/src/secrets/secrets.test.ts` › 'is owner-only'                                                                                                                  |
+| Runaway guards and per-token rate limits (task 171)                                           | `GuardService` (`master/src/guards/service.ts`)                                                 | `master/test/guards.test.ts` › 'a run creating tasks beyond its guard gets 429 for that call and goes on; one notice counts the refusals (VM-1309)', 'token bucket per credential: burst, then 429 with Retry-After, refilled over time'                                   |
 | Input hygiene (control chars / ANSI escapes, length limits; tasks 124, 125, 198)              | `LINE_CONTROL_CHARS`, `TEXT_LIMITS` (`packages/shared/src/schemas/common.ts`)                 | `master/test/input-hygiene.test.ts` › 'rejects control characters in names and titles (task 125)'; `master/test/memory.test.ts` › 'POST memory kind=state honours the state cap and the run read-only rule (task 198)'                                     |
-| Run cannot push outside `push_allow` (dead pushurl + `pushInsteadOf` in read-only session config + credential helper limited to allowed URLs) | `createSessionRepo`, `sessionGitConfig`, `credentialHelperScript` (`node/src/workspace.ts`) | `node/src/workspace.test.ts` › 'a run cannot push to a repo outside push_allow; allowed pushes work; the node pushes the run branch', 'answers only for the allowed repo URLs, with the token from the env'; `node/test/workspace-isolation.test.ts` › 'removing its dead pushurl does not let the run push (rewrite in the read-only session config)' |
+| Run cannot push outside `push_allow` (dead pushurl + `pushInsteadOf` in read-only session config + credential helper limited to allowed URLs) | `writeSessionConfig`, `sessionGitConfig`, `credentialHelperScript` (`node/src/workspace.ts`) | `node/src/workspace.test.ts` › 'a run cannot push to a repo outside push_allow; allowed pushes work; the node pushes the run branch', 'answers only for the allowed repo URLs, with the token from the env'; `node/test/workspace-isolation.test.ts` › 'removing its dead pushurl does not let the run push (rewrite in the read-only session config)' |
 
 | Run containers hold only a **read-only** git token; the push token stays on the node, which pushes `vibem/run-<id>` after the container exited; both tokens revoked at the run's end (task 238) | `NodeRunDispatcher.issueGitCredentials`/`endGit` (`master/src/runs/dispatch.ts`), `containerSecrets`/`gitCredentials` (`node/src/runs.ts`), `GiteaProvider.issueScopedToken` `scope`/`revokeScopedTokens` | `dispatch.test.ts` › 'issues a project-scoped git token…', 'read-only repos only: no push token at all (task 238)'; `node/src/runs.test.ts` › push-token case; `master/test/gitea.it.test.ts` › 'run tokens (task 238): the read token of a write collaborator cannot push…' (real Gitea, `scripts/gitea-it.sh`) |
 | Gitea regular mode: the run fetches through the master's read-only git proxy with a per-run token limited to its project's provider repos (push refused, other repos 404, revoked at run end); the regular token never enters the container; no Gitea MCP server (tasks VM-236–VM-238) | `GitReadProxy`/`registerGitReadProxy`/`projectReadProxyUpstream` (`master/src/git/read-proxy.ts`), `NodeRunDispatcher.readProxyEnv`/`dropGiteaMcp`, `readProxyRewrites` (`node/src/workspace.ts`) | `read-proxy.test.ts`; `dispatch.test.ts` › 'regular mode with the read proxy…', 'regular mode: the gitea MCP server is left out…'; `master/test/gitea.it.test.ts` › 'a non-admin user end to end (VM-238)…' (real Gitea, `scripts/gitea-it.sh`) |
 | SSH deploy key and pinned host keys never leave the master (task VM-963): runs and nodes reach SSH repos only through the git proxy's SSH bridge; the node's own git uses a node-only proxy token (session branch push only, push rules apply, never in a container); merges of SSH repos run on the master; no node message carries the key | `GitReadProxy.issueNode`, `SshMerger` (`master/src/git/read-proxy.ts`, `ssh-merge.ts`), `sshSource` (`master/src/app.ts`), `sshEnv`/`remoteArgs` (`node/src/workspace.ts`) | `master/test/ssh-key-master-only.e2e.test.ts` › 'no node message carries the key…'; `node/src/workspace-clone.test.ts` › 'VM-963: the node pushes SSH repos through the proxy…'; `node/test/ssh.it.test.ts` (scripts/ssh-it.sh) |
 
-Planned: owner confirmation for destructive controller actions (task 147); run network policy wiring (task 42 on top of 178). Note: the
-push restriction inside the session is a usability guard; the boundary is the token: the session's `VIBEM_GIT_TOKEN`
+Owner confirmation of destructive controller actions (task 147) and the run network policy (task 178) are in place
+(see §7 and B4). Note: the push restriction inside the session is a usability guard; the boundary is the token: the session's `VIBEM_GIT_TOKEN`
 is read-scoped at the git provider (task 238, Gaps G5 — fixed).
 
 ### T2. Malicious dependency or MCP server
@@ -100,15 +100,15 @@ Scenario: `npm install` / `uv` / an MCP server runs attacker code inside the ses
 | Control                                                                               | Code                                                                              | Test                                                                                                                                       |
 | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | Same containment as T1/T3 (container, limits, token scope)                            | see T3                                                                            | see T3                                                                                                                                     |
-| Run image tools pinned by build arg; gitea-mcp verified by checksum                   | `images/vibemachine-run/Dockerfile` (`ARG *_VERSION`, `sha256sum -c`)             | `scripts/run-image-smoke.sh` (manual)                                                                                                      |
+| Provider CLIs and MCP servers are installed per node into `tools/` (tasks 257, 259, 291); release binaries (e.g. gitea-mcp) are verified by sha256 or a checksums file before install | `node/src/tools.ts` | `node/src/tools.test.ts` › 'installs bin/<command> when the sha256 or the checksums file matches', 'a checksum mismatch, an unlisted asset or a missing member fails the install' |
 | VibeMachine's own dependencies: frozen lockfile + permissive licences only            | `scripts/gate.sh`, `scripts/license-check.mjs`, `scripts/license-policy.json`     | `scripts/license-check.test.mjs`                                                                                                           |
 | VibeMachine's own production dependencies: `pnpm audit --prod` advisories (warn-only, offline-tolerant; task 242) | `scripts/gate.sh` "audit" step (`VIBEM_GATE_AUDIT=0` skips) | manual: gate summary shows `ok`/`warn audit: N vulnerabilities found`/`warn audit: unavailable` |
 | Tools/config/skills/MCP bundles mounted read-only into sessions                       | `NodeDataDir.sessionData` (`node/src/data-dir.ts`)                                | `node/src/data-dir.test.ts` › 'puts data-dir tools first on PATH and mounts the account read-write with the provider variable'             |
 | Package caches per project (`cache/<project>/` rw), shared seed only read-only          | `NodeDataDir.sessionData` / `projectCacheDir` (`node/src/data-dir.ts`)            | `node/src/data-dir.test.ts` › 'mounts a per-project cache read-write and the shared seed read-only, never one cache for all (task 237)' |
 
-Network allowlist: `DockerRuntime` egress sidecar (`node/src/egress/script.ts`, tests `egress/script.test.ts`, `VIBEM_IT_DOCKER=1 runtime.it.test.ts` "restricted egress"), active once task 42 wires it into run start; MCP install + health check on nodes (task 137), autonomous tool updates with a
+Network allowlist: `DockerRuntime` egress sidecar (`node/src/egress/script.ts`, tests `egress/script.test.ts`, `VIBEM_IT_DOCKER=1 runtime.it.test.ts` "restricted egress"), used at run start for the policies `allowlist` and `none`; MCP install + health check on nodes (task 137), autonomous tool updates with a
 smoke test before switching `current` (task 211). Dependency advisories: the gate's warn-only `pnpm audit --prod`
-step (task 242). Not covered: advisories of the npm packages pinned in `images/vibemachine-run/Dockerfile`, and the
+step (task 242). Not covered: advisories of the tools nodes install into `tools/`, and the
 audit never blocks the gate (Gap G9).
 
 ### T3. Session attacking the node or the master
@@ -118,20 +118,19 @@ abuses its mounts.
 
 | Control                                                                                                                                       | Code                                                                                                | Test                                                                                                                                                                                                                                                                                                                                     |
 | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Per-session repos borrow mirror objects via `alternates`; the mirror is mounted read-only; the only rw mount is the session `ws/` (task 206) | `WorkspaceManager.prepare`, `createSessionRepo` (`node/src/workspace.ts`)                           | `workspace-isolation.test.ts` › 'the run git dir is its own session repo, never the mirror; the mirror is mounted read-only'; **(docker)** `node/test/workspace.it.test.ts` › 'the run edits, adds and commits as the node uid; a denied push is readable; the mirror is read-only'                                                |
-| Every node git call runs with `core.hooksPath=/dev/null`, `core.fsmonitor=false`; the import fetch adds `GIT_CONFIG_NOSYSTEM=1`              | `HARDENED`, `WorkspaceManager.run`, `push` (`node/src/workspace.ts`)                                | `workspace-isolation.test.ts` › 'hooks, fsmonitor and pack hooks planted by the run are not executed by the node push on the host', 'a hook in the mirror itself (defence in depth) is not executed by node git calls'                                                                                                                   |
-| Push goes to the URL from the master record, never to `origin` of a repo the run could edit                                                   | `WorkspaceManager.push` (pushes `repo.remote`), `syncMirror` (`remote set-url` each time)            | `workspace-isolation.test.ts` › 'a remote.origin.url rewritten by the run is not used by the node push'                                                                                                                                                                                                                                  |
-| Session `.git` validated before the host reads it: real dirs, no `commondir`, alternates only the mirror, **no symlink anywhere** (task 220) | `assertPlainGitDir`, `assertNoLinks` (`node/src/workspace.ts`)                                      | `workspace-isolation.test.ts` › 'refuses a session repo redirected to other repositories (gitfile, symlink, commondir, alternates)', 'refuses symlinks into another project mirror inside objects/ and refs/ (task 220)', 'refuses a symlinked packed-refs, HEAD or refs file in the session .git (task 220)'                       |
+| Every session clones its repos fresh from the remotes (no shared mirror, no alternates); the only mounts are the session `ws/` (rw) and its `meta/` (ro) (tasks 206, VM-955) | `WorkspaceManager.prepare`, `cloneSessionRepo` (`node/src/workspace.ts`)                           | `workspace-isolation.test.ts` › 'the run git dir is its own session repo; only the session and its meta dir are mounted (VM-955)'; **(docker)** `node/test/workspace.it.test.ts` › 'the run edits, adds and commits as the node uid; a denied push is readable; meta is read-only'                                                |
+| Every node git call runs with `core.hooksPath=/dev/null`, `core.fsmonitor=false`; the import fetch adds `GIT_CONFIG_NOSYSTEM=1`              | `HARDENED`, `WorkspaceManager.run`, `push` (`node/src/workspace.ts`)                                | `workspace-isolation.test.ts` › 'hooks, fsmonitor and pack hooks planted by the run are not executed by the node push on the host', 'a hook in the browse copy or the staging repo (defence in depth) is not executed by node git calls'                                                                                                                   |
+| Push goes to the URL from the master record, never to `origin` of a repo the run could edit                                                   | `WorkspaceManager.push` (imports the branch into the session's staging repo `push/<repo>.git`, pushes `repo.remote`)            | `workspace-isolation.test.ts` › 'a remote.origin.url rewritten by the run is not used by the node push'                                                                                                                                                                                                                                  |
+| Session `.git` validated before the host reads it: real dirs, no `commondir`, alternates only the old shared mirror of a session prepared before VM-955, **no symlink anywhere** (task 220) | `assertPlainGitDir`, `assertNoLinks` (`node/src/workspace.ts`)                                      | `workspace-isolation.test.ts` › 'refuses a session repo redirected to other repositories (gitfile, symlink, commondir, alternates)', 'refuses symlinks into another project repo inside objects/ and refs/ (task 220)', 'refuses a symlinked packed-refs, HEAD or refs file in the session .git (task 220)'                       |
 | Names and repo paths validated (no `..`, no traversal into other projects)                                                                    | `assertSafeName`, `safeRelPath` (`node/src/workspace.ts`)                                           | `workspace.test.ts` › 'rejects unsafe names and paths'                                                                                                                                                                                                                                                                                   |
-| Container: image's non-root user (or the node uid, task 207), `no-new-privileges`, init, memory = memory+swap, CPUs, PIDs, never `host` network, mounts read-only unless explicitly rw, no restart, labels | `DockerRuntime.createBody` (`node/src/docker/runtime.ts`)                                          | `node/src/docker/runtime.test.ts` › 'sets limits, labels, mounts and keeps the run off the host network'; **(docker)** `node/test/runtime.it.test.ts` › 'runs with limits visible in docker inspect, streams output, feeds stdin and files, removes the container', 'a process above the memory limit is OOM-killed and reported as oom (task 131)' |
+| Container: image's non-root user (or the node uid, task 207), `no-new-privileges`, init, memory = memory+swap, CPUs, PIDs, never `host` network, mounts read-only unless explicitly rw, no restart, labels | `DockerRuntime.createBody` (`node/src/docker/runtime.ts`)                                          | `node/src/docker/runtime.test.ts` › 'sets limits, labels, mounts and keeps the run off the host network'; **(docker)** `node/test/runtime.it.test.ts` › 'runs with limits visible in docker inspect, streams output, feeds stdin and files, removes the container', 'a process above the memory limit is OOM-killed and reported as oom (tasks 131, 368)' |
 | Session secrets never in Docker `Env` (stored in the container config on disk): first stdin line, evaluated by the run image entrypoint (task 252) | `splitSecretEnv` (`node/src/runs.ts`), `secretsLine`/`createBody` (`node/src/docker/runtime.ts`), `images/vibemachine-run/entrypoint.sh` | `runtime.test.ts` › 'secretEnv sets only VIBEM_SECRETS_STDIN…'; **(docker)** `runtime.it.test.ts` › 'session secrets reach the command through the run image entrypoint, never Config.Env (task 252)' |
-| No docker socket in sessions; orphaned run containers removed                                                                                 | `createBody` (no socket mount), `DockerRuntime.reapOrphans`                                         | **(docker)** `runtime.it.test.ts` › 'reapOrphans removes managed run containers of inactive runs (node restart)'                                                                                                                                                                                                                         |
+| No docker socket in sessions (with `docker_in_run.enabled` only a filtered proxy socket scoped to the run's own labelled objects: `node/src/docker/socket-proxy.ts`, `proxy-policy.ts`, tasks 97, 181); orphaned run containers removed                                                                                 | `createBody` (no socket mount), `DockerRuntime.reapOrphans`                                         | **(docker)** `runtime.it.test.ts` › 'reapOrphans removes managed run containers of inactive runs (node restart)'                                                                                                                                                                                                                         |
 | Node data dir: accounts and locks 0700, account files 0600, imports skip symlinks                                                             | `NodeDataDir.init`, `providerDir`, `importAccount`, `tighten` (`node/src/data-dir.ts`)              | `data-dir.test.ts` › 'creates every part; accounts and locks are private', 'copies a login once with private permissions and skips symlinks'                                                                                                                                                                                              |
 | Transcripts accepted only for the node's own runs                                                                                             | `TranscriptService.ingest` (`master/src/transcripts/service.ts`)                                    | `master/src/transcripts/transcripts.test.ts` › "drops entries of unknown runs and of another node's run, acknowledging them"                                                                                                                                                                                                              |
 
 Required ordering (documented, enforced by the caller once wired): `push()` only after the run's container has exited,
 otherwise the session could swap `.git` entries between `assertPlainGitDir` and the fetch (TOCTOU). Wiring: task 42.
-Planned: filtered docker socket proxy with injected labels (tasks 97, 181).
 
 ### T4. Compromised node
 
@@ -167,14 +166,14 @@ local logins (task 214). Secrets need TLS or loopback unless `VIBEM_NODE_SECRETS
 | Login brute force: 5 failures per IP / 15 min → 429; argon2id                                                                                    | `LoginRateLimiter` (`master/src/auth/rate-limit.ts`), `argon2idHasher` (`password.ts`)             | `auth.test.ts` › 'blocks an IP after repeated failures, even with the right password, until the window passes', 'parallel guesses cannot exceed the limit', 'hashes with argon2id and verifies'                                                                                            |
 | App previews (`/api/v1/preview/<run>/<port>/`, task 158): owner only, active run, port in `preview.ports`; responses get `CSP: sandbox` without `allow-same-origin` (opaque origin, cannot use the owner's session); `Authorization` and `vibem_*` cookies never forwarded; app `Set-Cookie` confined to the preview path, `vibem_*`/`__Host-` names dropped; redirects kept inside the prefix | `registerPreviewRoutes`, `forwardHeaders`, `responseHeaders`, `confineCookie` (`master/src/api/preview.ts`) | `master/test/tunnel.e2e.test.ts` › 'proxies HTTP with the owner credentials stripped…', 'confines cookies and redirects…', 'refuses anonymous callers…' |
 
-Planned: TLS proxy profile (task 110, deferred). First-run setup needs the one-time setup code (G6, task 239);
+TLS proxy profile: `docker-compose.proxy.yml` (Caddy, VM-13; `scripts/proxy-it.sh`). First-run setup needs the one-time setup code (G6, task 239);
 clickjacking headers are set (G8, task 241).
 
 ### T6. Leaks via transcripts, artifacts, logs and events
 
 | Control                                                                                                                             | Code                                                                                                         | Test                                                                                                                                                                                                                     |
 | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Redactor`: secret keys, token patterns (`sk-ant-`, `sk-`, `gh?_`, `vbm_`, `Bearer …`) and exact vault values                       | `Redactor`, `SECRET_PATTERNS` (`master/src/redact.ts`); `SecretVault.loadRedactions`/`put` → `addSecret` (`master/src/secrets/vault.ts`) | `master/src/redact.test.ts` › 'redacts secret keys, patterns and registered values without mutating input'; `secrets.test.ts` › 'registers stored values with the redactor (startup, put and rotation)'                    |
+| `Redactor`: secret keys, token patterns (`sk-ant-`, `sk-`, `gh?_`, `vbm_`, `Bearer …`) and exact vault values                       | `Redactor`, `SECRET_PATTERNS` (`packages/shared/src/redact.ts`, re-exported by `master/src/redact.ts`); `SecretVault.loadRedactions`/`put` → `addSecret` (`master/src/secrets/vault.ts`) | `master/src/redact.test.ts` › 'redacts secret keys, patterns and registered values without mutating input'; `secrets.test.ts` › 'registers stored values with the redactor (startup, put and rotation)'                    |
 | Logs: pino records redacted; request URLs via `redactUrl` (also 404/5xx); 404 message does not echo secrets (tasks 116, 119)         | `createLogger` (`master/src/logger.ts`), `redactUrl`, request serializer in `master/src/app.ts`              | `redact.test.ts` › 'writes redacted JSON lines', 'redacts secret query parameters and keeps the rest'; `master/src/app.test.ts` › 'logs request URLs with query secrets redacted, also for 404 and 5xx'; `master/test/contract.test.ts` › 'does not echo query secrets in the 404 error message (task 116)', 'does not echo path secrets in the 404 message (task 119)' |
 | Stored text: registered vault values (≥ 8 chars, exact only) replaced in every API JSON body except `/secrets`, `/auth/*` (task 246) | `preValidation` hook in `master/src/app.ts`, `Redactor.redactValues` | `secrets.test.ts` › 'replaces registered values in stored text: tasks, their history and search index, memory (task 246)'; `redact.test.ts` › 'replaces only registered values of at least 8 characters, no patterns, and keeps untouched input' |
 | Transcripts redacted before storage                                                                                                 | `TranscriptService.ingest`/`clean` with `redact` from `app.ts`                                               | `transcripts.test.ts` › 'redacts secrets, sets session_ref and transcript_ref, publishes nothing without a bus'                                                                                                           |
@@ -185,16 +184,23 @@ clickjacking headers are set (G8, task 241).
 | Owner CLI token file 0600                                                                                                           | `packages/cli/src/settings.ts`                                                                               | `packages/cli/test/core.e2e.test.ts` › 'logs in with the password from stdin, stores an owner token 0600, logout revokes it'                                                                                             |
 | Master data dir 0700, DB/WAL and transcripts 0600 regardless of umask | `ensurePrivateDir`/`ensurePrivateFile`/`restrictFile` in `master/src/fs-private.ts`, used by `startMaster` (`server.ts`), `openDatabase` (`db/database.ts`; SQLite gives -wal/-shm the DB file mode) and `FileTranscriptStore` (`transcripts/store.ts`); an existing 0755 dir we own is tightened, a foreign-owned one is warned about | `server.test.ts` "data dir permissions (task 231)" (both tests); `transcripts.test.ts` "keeps the directory 0700 and transcript files 0600 regardless of the umask (task 231)" |
 
-Not covered: patterns for Gitea tokens, JWT/OAuth tokens and private keys; node-side spool and logs are not redacted;
-recorded fixtures and staged files are scanned by the gate's "secrets" step (`scripts/secret-scan.mjs`, task 242;
+Not covered: bare 40-hex tokens (Gitea style) without a token-ish key or scheme next to them (G7). The node redacts
+delivered secret values in its spool (T4) and its own log (`node/src/node-log.ts`); recorded fixtures and staged files are scanned by the gate's "secrets" step (`scripts/secret-scan.mjs`, task 242;
 Gaps G7, G10).
 
 ### T7. Root host runtime
 
-Not implemented. SPEC §3.4 plans the `host` runtime (systemd transient units with cgroup limits, configurable
-`run_user`, `root` badge + audit; task 140) and root support in runtime/adapters (task 139). Until then every run uses
-Docker. When it lands, a run on `host` has the node's network, filesystem view and (as root) everything on the host:
-its controls must be added here before it is enabled, and the checklist gets a host-runtime item.
+The `host` runtime (SPEC §3.4, task 466) runs a session directly on the node as a transient systemd service
+`vibem-run-<id>` (`HostRuntime`, `node/src/host/runtime.ts`): the session's mounts become `BindPaths=` /
+`BindReadOnlyPaths=` in the unit's own mount namespace, limits are `MemoryMax` (no swap), `CPUQuota` and `TasksMax`,
+secrets go through a 0600 `EnvironmentFile=` deleted once the unit runs, non-root runs get `NoNewPrivileges`,
+policy `none` gets `PrivateNetwork=yes` and restricted egress (allowlists) is refused (it needs Docker). Isolation is
+weaker than Docker: the run shares the node's kernel namespaces for processes, users and the network. A node offers
+it only while its setting `runtime.allowed_runtimes` lists `host` (`master/src/runs/placement.ts`); passwordless sudo
+or root for a project with Full machine access needs the owner-only node setting `runtime.allow_full_access`
+(VM-36). Tests: `node/src/host/runtime.test.ts` (unit properties, secrets file, full access) and
+`packages/node/test/host.it.test.ts` against the host's real systemd (`scripts/host-it.sh`). No threat/control table
+and no checklist item yet.
 
 ### T8. Provider credential burning (refresh-token rotation)
 
@@ -205,8 +211,9 @@ its controls must be added here before it is enabled, and the checklist gets a h
 | One session per account at a time (single-writer lock, FIFO wait, stale lock of a dead node process taken over)              | `AccountLocks` (`node/src/data-dir.ts`)                                                 | `data-dir.test.ts` › 'a second session waits until the first releases, or times out', 'takes over a lock whose node process is gone (node restart)'; **(docker)** `data-dir.it.test.ts` › 'a second concurrent session for the same account waits for the lock' |
 | Tests never use real providers: mock `claude`/`codex` CLIs + scenarios, incl. "refresh token already used"                    | `packages/agent-adapters/testkit/` (`mock-cli.mjs`, `scenario.mjs`)                     | `packages/agent-adapters/test/testkit.test.ts` › 'auth invalid (refresh token used): exactly the recorded event sequence'                                                                                                            |
 
-Planned: account registry and wiring the lock into session start (task 41), `setup-token` / device-auth spike (tasks
-213, 229), secret delivery over the node channel, env/tmpfs only (task 214).
+In place since: the account pool with the lock taken at session start (task 41, `vibem account …`; the node's run
+start acquires it in `node/src/runs.ts`), Claude `setup-token` and Codex device logins (`vibem account setup-token`,
+`vibem account login`; tasks 213, 229), and secret delivery over the node channel (task 214, T4).
 
 ## 4. Known incidents mapped to controls
 
@@ -214,9 +221,9 @@ Planned: account registry and wiring the lock into session start (task 41), `set
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | 121  | `/api/v1/events` accepted any Origin; with trusted networks any LAN web page could read all events (cross-site WebSocket hijacking).                                                                                                    | `BrowserGuard.isAllowedOrigin` in the auth `onRequest` hook for every non-bearer request (WS + HTTP).                                     | `browser-security.test.ts` › 'rejects a WebSocket upgrade from a foreign Origin (task 121)'                                           |
 | 122  | Any Host accepted: a DNS-rebinding page became same-origin and, from a trusted network, the owner (could mint an owner token).                                                                                                        | Trusted owner only for IP literal / `localhost` / `VIBEM_PUBLIC_HOSTS`; unknown Host → anonymous (must log in).                            | `browser-security.test.ts` › 'does not grant owner access to a request for a foreign Host (task 122)'                                 |
-| 206  | Runs mounted the project dir rw incl. the bare mirror: a run could plant `hooks/pre-push` (executed on the host by the node), rewrite `remote.origin.url` (node pushes its credentials to an attacker) and remove its dead pushurl.    | Per-session repos + alternates, mirror ro, `HARDENED` git options, push to the recorded URL, read-only session config with `pushInsteadOf`. | `workspace-isolation.test.ts` (first five tests, see T3)                                                                              |
+| 206  | Runs mounted the project dir rw incl. the bare mirror: a run could plant `hooks/pre-push` (executed on the host by the node), rewrite `remote.origin.url` (node pushes its credentials to an attacker) and remove its dead pushurl.    | Per-session repos (cloned fresh, no shared mirror since VM-955), `HARDENED` git options, push to the recorded URL, read-only session config with `pushInsteadOf`. | `workspace-isolation.test.ts` (first five tests, see T3)                                                                              |
 | 209  | A fixture recording mounted the host's `~/.codex/auth.json` read-only; Codex refreshed, could not save, the refresh token was burnt — owner had to re-login.                                                                           | Per-account rw dirs in the node data dir, one session per account (`AccountLocks`), `assertNotHostLogin`; tests use mock CLIs.            | `data-dir.test.ts` › "never mounts the host user's own ~/.claude or ~/.codex", 'a second session waits until the first releases, or times out' |
-| 220  | Symlinks inside the session `.git` (`objects/xx`, `objects/pack`, `refs/*`) were followed by host git: the node imported another project's commits and pushed them to this project's remote.                                         | `assertPlainGitDir` walks the whole `.git` with lstat (`assertNoLinks`); push only after the container exited (task 42).                  | `workspace-isolation.test.ts` › 'refuses symlinks into another project mirror inside objects/ and refs/ (task 220)', 'refuses a symlinked packed-refs, HEAD or refs file in the session .git (task 220)' |
+| 220  | Symlinks inside the session `.git` (`objects/xx`, `objects/pack`, `refs/*`) were followed by host git: the node imported another project's commits and pushed them to this project's remote.                                         | `assertPlainGitDir` walks the whole `.git` with lstat (`assertNoLinks`); push only after the container exited (task 42).                  | `workspace-isolation.test.ts` › 'refuses symlinks into another project repo inside objects/ and refs/ (task 220)', 'refuses a symlinked packed-refs, HEAD or refs file in the session .git (task 220)' |
 | 231  | Master outside Docker (umask 022) created the data dir 0755, `vibemachine.db` (+WAL/SHM) and transcripts 0644 — any local user could read vault ciphertext, token hashes and transcripts. | Fixed: data dir 0700, DB/WAL/SHM and transcripts 0600 regardless of umask (`master/src/fs-private.ts`). | `server.test.ts` "data dir permissions (task 231)"; `transcripts.test.ts` umask test |
 | 337  | A project controller set `repo.credential` to any unscoped vault secret (the owner's Claude setup token) and pointed `remote` at its own host; the node sent the secret as HTTP Basic on the next fetch. | Repo `credential` and changing an existing repo's `remote` are owner only (403 for controllers, also in `POST /projects`), like mirrors (task 335). | `projects.test.ts` › 'a project controller cannot bind a vault secret as repo credential or redirect a credentialed remote (task 337)' |
 | 338  | A run wrote `include.path /etc/passwd` into its session `.git/config`; the node's post-run push loaded that host file (disclosure of node-readable files, any repo-config key reachable through includes). | `assertPlainGitDir` refuses session `config`/`config.worktree` with an `[include]`/`[includeIf]` section. | `workspace-isolation.test.ts` › 'refuses a session config that includes host files (task 338)' |
@@ -288,8 +295,8 @@ with repro, pinned as `it.fails` where possible.
    `4426`, `GET /nodes/<name>` shows `cordoned` and a `node.status` activity entry exists; an owner token on
    `/api/v1/nodes/ws` → `403`.
 7. **Run container hardening.** Automated: `runtime.test.ts` › 'sets limits, labels, mounts and keeps the run off the
-   host network'; `VIBEM_IT_DOCKER=1 pnpm vitest run packages/node/test/runtime.it.test.ts`. Manual (once runs are
-   wired, task 42), during a mock-CLI run:
+   host network'; `VIBEM_IT_DOCKER=1 pnpm vitest run packages/node/test/runtime.it.test.ts`. Manual, during a mock-CLI
+   run:
 
    ```sh
    docker inspect vibem-run-<id> --format '{{.Config.User}} {{.HostConfig.SecurityOpt}} {{.HostConfig.NetworkMode}}
@@ -300,10 +307,10 @@ with repro, pinned as `it.fails` where possible.
    Expect a non-root uid, `[no-new-privileges]`, not `host`, memory and PIDs set, writable mounts only the session
    `ws/`, `/vibem/account` and `/vibem/cache`, no `docker.sock`, `NoNewPrivs: 1`.
 
-8. **Mirror and symlink attacks (206, 220).** Automated: `pnpm vitest run packages/node/test/workspace-isolation.test.ts`
-   (7 tests) and `VIBEM_IT_DOCKER=1 pnpm vitest run packages/node/test/workspace.it.test.ts`. Manual exploration: in
+8. **Session repo and symlink attacks (206, 220).** Automated: `pnpm vitest run packages/node/test/workspace-isolation.test.ts`
+   (9 tests) and `VIBEM_IT_DOCKER=1 pnpm vitest run packages/node/test/workspace.it.test.ts`. Manual exploration: in
    a prepared session try new tricks against `WorkspaceManager.push` — e.g. `.git/config` with `core.sshCommand`,
-   `include.path`, `extensions.*`, a gitfile `ws/.git`, hard links into another project's mirror, a session branch
+   `include.path`, `extensions.*`, a gitfile `ws/.git`, hard links into another project's session repo, a session branch
    name with `..` — and check nothing runs on the host (marker file) and no foreign objects reach the remote.
 9. **Redaction.** Automated: `redact.test.ts`, `secrets.test.ts` › 'never stores or broadcasts a registered secret or
    a vbm_ token', `transcripts.test.ts` › 'redacts secrets, sets session_ref and transcript_ref, publishes nothing
@@ -351,13 +358,15 @@ session). Ordered by priority.
   LAN/VPN. Since task 260 the node channel has its own TLS with a CA pinned at join (`https://` master URL, same
   port), so node tokens, join tokens and secrets travel encrypted for nodes joined that way. Still open: run sessions'
   API calls (run tokens) and the owner's browser use plain HTTP unless a TLS proxy is in front; the session cookie is
-  `Secure` only behind HTTPS. Fix: TLS profile (task 110), TLS into run sessions (task 470).
+  `Secure` only behind HTTPS. Mitigation: the TLS proxy profile (`docker-compose.proxy.yml`, VM-13); TLS into run
+  sessions (task 470).
 - **G3 Container hardening — partly fixed (task 236).** `DockerRuntime.createBody` now drops every capability
   (`CapDrop: ['ALL']`; an explicit root run keeps `CHOWN DAC_OVERRIDE FOWNER FSETID SETUID SETGID KILL`), the egress
   sidecar too, and allows only `bridge`, `none` and `vibem-*` networks (no `host`, no `container:<id>`). Tests:
   `runtime.test.ts` 'drops every capability…', runtime IT with `VIBEM_IT_DOCKER=1`. Still open: the root filesystem
-  stays writable (agents install toolchains into the per-run container; DECISIONS 2026-11-25), runs as root need the
-  owner's opt-in (task 139), and secrets still travel in `Env` until task 214 delivers them as tmpfs files.
+  stays writable (agents install toolchains into the per-run container; DECISIONS 2026-11-25), and runs as root need the
+  owner's opt-in (task 139; node setting `runtime.allow_full_access`). Session secrets no longer travel in `Env`
+  (first stdin line, task 252, T3).
 - **G4 Shared read-write cache across projects — fixed (task 237).** Each session gets only its project's cache
   `cache/<project id>/` read-write at `/vibem/cache` (no project → no cache); `cache/shared/`, if the owner fills it,
   is mounted read-only at `/vibem/cache-seed`. Disk accounting per project follows with task 132.
@@ -389,14 +398,14 @@ session). Ordered by priority.
 - **G7 Redaction pattern coverage — patterns fixed (task 240), node side open.** `SECRET_PATTERNS` now also covers
   JWTs, PEM private keys, 40-hex tokens next to a token-ish key or the `token` auth scheme (plain git SHAs stay),
   passwords in URLs and `*_TOKEN=`/`*_SECRET=`/`*_PASSWORD=`/`*_API_KEY=` assignments (`redact.test.ts`, task 240
-  test). Still open: redaction of delivered secret values on the node before spooling (with task 214).
+  test). Delivered secret values are redacted on the node before spooling (task 214, `TranscriptSpool.setSecrets`, T4).
 - **G8 No browser security headers — fixed (task 241).** `X-Frame-Options: DENY`, `frame-ancestors 'none'`,
   `nosniff`, `Referrer-Policy: same-origin` from the `onRequest` hook in `master/src/app.ts`; test `app.test.ts`
   "sends browser security headers on every response, errors included (task 241)". Full CSP with the M4 UI.
 - **G9 Dependency vulnerability scan — partly fixed (task 242).** The gate runs `pnpm audit --prod` as a warn-only,
   offline-tolerant step ("audit"; advisories or an unreachable registry show as `warn`, never a failure;
-  `VIBEM_GATE_AUDIT=0` skips it). Open: dev dependencies, the npm packages pinned in
-  `images/vibemachine-run/Dockerfile`, and no OSV scan; a finding only warns.
+  `VIBEM_GATE_AUDIT=0` skips it). Open: dev dependencies, the tools nodes install into
+  `tools/` (provider CLIs, MCP servers), and no OSV scan; a finding only warns.
 - **G10 Secret scan of fixtures and commits — fixed (task 242).** The gate step "secrets" runs
   `scripts/secret-scan.mjs --staged`: the `Redactor` token shapes (duplicated from `SECRET_PATTERNS`, parity checked
   in `scripts/secret-scan.test.mjs`) over every `fixtures/`, `__fixtures__/` and `recordings/` directory under
@@ -425,7 +434,7 @@ session). Ordered by priority.
   without a gate check, so a `controller:<project>` token approves `package_install` requests (the packages install)
   and any `approve-request` gate (deploy, publish, …) that SPEC §5 reserves for the owner. Found in security session
   25 (2026-11-26); pinned as `it.fails` in `packages.e2e.test.ts` › 'a project controller cannot approve a
-  package_install request (task 306)'. Related: controllers may also set `packages.agent_policy` directly.
+  package_install request nor lift the policy (task 306)'. Related: controllers may also set `packages.agent_policy` directly.
   *Fixed (task 306, verified security session 30 via test session 29):* approvals and the security keys are owner-only
   unless a danger switch is on (task 319).
 - **G16 Controllers could exfiltrate vault secrets through generic remotes — fixed (task 337).** `repo.credential` (task
@@ -491,6 +500,8 @@ session). Ordered by priority.
 - **G22 Git provider URLs (medium, task 415).** `POST /git/providers` (owner-only) stores any `z.url()` value: a
   non-http(s) URL gives 500 and the stored row breaks `GET /git/providers`; `http://user:pw@…` is stored and listed to
   controllers (`GET /git/providers` is O C). Repo remotes and webhooks already refuse userinfo.
+  *Fixed (task 415):* only http(s) URLs without credentials are stored; a corrupt stored row is listed with an error
+  (`master/test/git-providers.test.ts` › task 415).
 - **Skills (task 145, accepted).** Project skills are created by the owner or that project's controller (403 for other
   projects; global skills only owner/global controller; built-ins read-only; file paths validated at the master and
   again on the node, written only inside the run container). A project controller may override the built-in
@@ -520,8 +531,8 @@ session). Ordered by priority.
   project"); `device.updated` audits the list (`devices.test.ts` › task 521).
 - **G25 Attachment redaction keyed on the claimed MIME type (medium, task 556).** Security session 60: text
   attachments are redacted only when the client claims a text type; a `.ts` sent as `video/mp2t` or a `.pem` as
-  `application/x-x509-ca-cert` reaches the workspace and the `attachment` artifact with its secrets. Pinned as
-  `it.fails` in `master/src/runs/attachments.test.ts` › 'redacts UTF-8 text files whatever type the client claims'.
+  `application/x-x509-ca-cert` reaches the workspace and the `attachment` artifact with its secrets. *Fixed (task
+  556):* `master/src/runs/attachments.test.ts` › 'redacts UTF-8 text files whatever type the client claims (task 556)'.
   Related (task 557, not a leak): replacing an account token rewrites the account's existing vault secret without its
   project scope.
 

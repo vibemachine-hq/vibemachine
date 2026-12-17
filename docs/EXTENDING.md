@@ -7,14 +7,14 @@ implementation by name or capability; concrete implementations are registered at
 | Kind (`registry` key) | Interface | Built-ins | Fake for tests |
 |---|---|---|---|
 | `provider` | `ProviderAdapter` — run spec → CLI command; output line → normalised `AgentEvent`s | `claude`, `codex` (M2, node) | `FakeProviderAdapter` |
-| `runtime` | `Runtime` — start/stop/list a run's process | `docker`, `host` (M2, node) | `FakeRuntime` |
-| `git` | `GitProvider` — repos, seeding, repo-scoped credentials | `none`, `builtin`, `gitea`; added at runtime: `github`, `gitlab` (master, VM-16) | `FakeGitProvider` (master `git/fake.ts`) |
-| `notification` | `NotificationChannel` — deliver a message | `webpush` (M6) | `FakeNotificationChannel` |
+| `runtime` | `Runtime` — start/stop/list a run's process | `docker`, `host` (node: `docker/runtime.ts`, `host/runtime.ts`) | `FakeRuntime` |
+| `git` | `GitProvider` — repos, seeding, repo-scoped credentials | `none`, `builtin` (the master's built-in server), `gitea` (when `VIBEM_GITEA_URL` is set); hosts added at runtime are built through the git facet of their integration adapter (`gitea`, `forgejo`, `github`, `gitlab`) | `FakeGitProvider` (master `git/fake.ts`) |
+| `notification` | `NotificationChannel` — deliver a message | the notify facets of the `webpush`, `ntfy`, `telegram`, `discord`, `slack`, `matrix`, `smtp` and `webhook` adapters (master `integrations/notify-*.ts`) | `FakeNotificationChannel` |
 | `trigger` | `TriggerSource` — fires automations | `cron`, `webhook` (later) | `FakeTriggerSource` |
-| `artifacts` | `ArtifactStore` — put/get/delete run outputs | `local` (later) | `MemoryArtifactStore` |
-| `context` | `ContextProvider` — prompt snippets within a token budget | memory search, repo map, code search (later) | `FakeContextProvider` |
+| `artifacts` | `ArtifactStore` — put/get/delete run outputs | `local` (master `artifacts/local-store.ts`) | `MemoryArtifactStore` |
+| `context` | `ContextProvider` — prompt snippets within a token budget | `repo_map`, `code_search` (node `context.ts`) | `FakeContextProvider` |
 | `integration` | `IntegrationStrategy` — branch → `merge_to` (merge or PR) | `direct`, `pull_request` (repo field `integration`, task VM-21: the merge service and `ProviderSync` over the provider's optional `openPullRequest`/`getPullRequest`/`listComments`/`listIssues`/`commentIssue`) | `FakeIntegrationStrategy`; `FakeGitProvider` pulls/issues |
-| `adapter` | `IntegrationAdapter` — one provider of the integration model (SPEC §17.44.3, task VM-817): `detect`/`test`/`health` with resolved credentials, settings schema, kind facets reusing `GitProvider`, `NotificationChannel`, `ProviderAdapter` | none yet (provider work M14–M20); a provider without one can be recorded but not tested | `FakeIntegrationAdapter` (scripted capabilities, missing scopes, health answers) |
+| `adapter` | `IntegrationAdapter` — one provider of the integration model (SPEC §17.44.3, task VM-817): `detect`/`test`/`health` with resolved credentials, settings schema, kind facets reusing `GitProvider`, `NotificationChannel`, `ProviderAdapter` | registered in `registerMasterBuiltins`: git (`gitea`, `forgejo`, `github`, `gitlab`, `bitbucket`, `vibemachine` with the built-in server), registries (`oci`, `harbor`, `ghcr`, `dockerhub`), notifications (`ntfy`, `telegram`, `discord`, `slack`, `matrix`, `smtp`, `webhook`, `webpush`), secrets (`vault`), trackers (`jira`, `plane`); a provider without one can be recorded but not tested | `FakeIntegrationAdapter` (scripted capabilities, missing scopes, health answers) |
 
 Fakes (except the git one) are exported from `@vibem/shared/testing`; they never touch Docker, the network or
 provider limits.

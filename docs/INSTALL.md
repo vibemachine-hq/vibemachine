@@ -15,7 +15,7 @@ skips it: runs then use the host runtime, systemd units with weaker isolation) a
 code (later: `journalctl -u vibemachine-master | grep 'Setup code:'`). Options, paths, upgrades and `vibem self-update`:
 [`INSTALL-NATIVE.md`](INSTALL-NATIVE.md). Releases carry bundles since v0.5.1.
 
-**With Docker Compose:** the master and its node as containers.
+**With Docker Compose:** the master and its node as containers, from the published images.
 
 ```sh
 curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | sh
@@ -24,29 +24,30 @@ curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/downloa
 The one line installs the latest release on a Linux machine with Docker (amd64 or arm64): it checks the machine
 (Docker 23+ with Compose 2.24+, the port, free disk), puts the release's compose files and a `.env` into
 `/opt/vibemachine`, pulls the images from GHCR, starts the master and prints its URL and the one-time setup code. It
-never installs Docker itself; without it, it prints how. [`install.sh`](../install.sh) is short and commented: read it
-first if you like. Options (after `sh -s --`): `--version vX.Y.Z` (or `main`), `--dir`, `--port`, `--host` (the
-address browsers and run containers use), `--from-source` (clone the tag and build the images here), `--no-start`
-(write the files only), `--digest sha256:<hex>` (pin the image to that digest of `--version`; refused when the tag
-points elsewhere now; `--update` pins it by itself), `--uninstall` (data stays) and `--uninstall --purge`; `--role node` installs a node instead
-([`INSTALL-NODE.md`](INSTALL-NODE.md): the master prints that line). Re-running it is safe: `.env` (lines
-below its marker are yours) and the data are kept, so it also repairs or moves an install to another `--version`.
-Afterwards manage it with `cd /opt/vibemachine && docker compose ps|logs|pull|up -d`, then go on with
-[5. First-run setup](#5-first-run-setup). The master tells you about a newer release (Settings › Updates & backups and
-the Updates inbox item, checked on GHCR every 6 hours) with the line to run: `install.sh --update --version <tag>`
-backs the master up, installs the release and rolls back if the new version does not become healthy, for either kind
-of install ([Updating](#updating)). The master never updates itself ([`OPERATIONS.md`](OPERATIONS.md) "Knowing when to
-upgrade").
+never installs Docker itself; without it, it prints how (or points at the standalone install).
+[`install.sh`](../install.sh) is short and commented: read it first if you like (`--help` lists its options). Options
+(after `sh -s --`):
+`--version vX.Y.Z` (also `X.Y.Z-nightly.YYYYMMDD[.N]`, `nightly` or `main`), `--dir`, `--port`, `--host` (the address
+browsers and run containers use), `--from-source` (clone the tag and build the images here), `--no-start` (write the
+files only), `--digest sha256:<hex>` (pin the image to that digest of `--version`; refused when the tag points
+elsewhere now; `--update` pins it by itself), `--uninstall` (data stays) and `--uninstall --purge`; `--role node`
+installs a node instead ([`INSTALL-NODE.md`](INSTALL-NODE.md): the master prints that line). Re-running it is safe:
+`.env` (lines below its marker are yours) and the data are kept, so it also repairs or moves an install to another
+`--version`. Afterwards manage it with `cd /opt/vibemachine && docker compose ps|logs|pull|up -d`.
 
-The rest of this page does the same by hand, with every setting explained.
+Either way, go on with [5. First-run setup](#5-first-run-setup). The master tells you about a newer release (Settings ›
+Updates & backups and the Updates inbox item, checked on GHCR every 6 hours) with the line to run:
+`install.sh --update --version <tag>` backs the master up, installs the release and rolls back if the new version does
+not become healthy, for either kind of install ([Updating](#updating)). The master never updates itself
+([`OPERATIONS.md`](OPERATIONS.md) "Knowing when to upgrade").
 
-This page installs a VibeMachine master with Docker Compose on one Linux machine. The master runs in the
-`master+node` role: it is also the first node, so agent runs start on the same machine. More machines join later as
-nodes ([`INSTALL-NODE.md`](INSTALL-NODE.md)). Without Docker, use the native bundle
-([`INSTALL-NATIVE.md`](INSTALL-NATIVE.md)). Day-two topics — upgrades, backups, troubleshooting — are in
-[`OPERATIONS.md`](OPERATIONS.md); every setting is in [`CONFIG.md`](https://github.com/vibemachine-hq/vibemachine/releases/latest/download/CONFIG.md).
+The numbered sections below install the master with Docker Compose by hand, with every setting explained; sections 5
+and 6 apply to both kinds of install. The master runs in the `master+node` role: it is also the first node, so agent
+runs start on the same machine. More machines join later as nodes ([`INSTALL-NODE.md`](INSTALL-NODE.md)). Day-two
+topics — upgrades, backups, troubleshooting — are in [`OPERATIONS.md`](OPERATIONS.md); every setting is in
+[`CONFIG.md`](https://github.com/vibemachine-hq/vibemachine/releases/latest/download/CONFIG.md).
 
-## Requirements
+## Requirements (Docker Compose)
 
 - Linux on `amd64` or `arm64` (a Raspberry Pi 5 with 8 GB works) with Docker Engine and the Compose v2 plugin
   (`docker compose version`, 2.24 or newer). Building from source also needs git and BuildKit: Docker 23 or newer
@@ -70,16 +71,16 @@ as `docker.io` first), then re-run it. Or install the standalone bundle with `--
 
 ## 1. Released images or the source
 
-There are two ways to run VibeMachine with Compose; the rest of this page shows both where they differ.
+There are two ways to run VibeMachine with Compose; the sections below show both where they differ.
 
-**Released images** (recommended): the published multi-arch images `ghcr.io/vibemachine-hq/vibemachine` and
+**Released images** (recommended for Compose; what `install.sh` does): the published multi-arch images `ghcr.io/vibemachine-hq/vibemachine` and
 `ghcr.io/vibemachine-hq/vibemachine-run` of a release, nothing to build. You need only the two compose files of that
 release: `docker-compose.yml` and the overlay `docker-compose.release.yml`, which swaps the images for the published
 ones (and pulls the run image runs start on):
 
 ```sh
 mkdir -p vibemachine && cd vibemachine
-VIBEM_TAG=v0.5.0   # a release (see the GitHub releases); also latest, nightly, X.Y.Z-nightly.YYYYMMDD[.N] or sha-<short>
+VIBEM_TAG=v0.5.2   # a release (see the GitHub releases); also latest, main, nightly, X.Y.Z-nightly.YYYYMMDD[.N] or sha-<short>
 for f in docker-compose.yml docker-compose.release.yml; do
   curl -fsSLO "https://raw.githubusercontent.com/vibemachine-hq/vibemachine/$VIBEM_TAG/$f"
 done
@@ -93,10 +94,10 @@ To run exactly the image you checked, pin it by digest: `VIBEM_IMAGE` (and `VIBE
 a whole image reference and replace `VIBEM_TAG`'s, e.g.
 
 ```sh
-docker pull ghcr.io/vibemachine-hq/vibemachine:v0.5.0
-docker image inspect ghcr.io/vibemachine-hq/vibemachine:v0.5.0 --format '{{index .RepoDigests 0}}'
+docker pull ghcr.io/vibemachine-hq/vibemachine:v0.5.2
+docker image inspect ghcr.io/vibemachine-hq/vibemachine:v0.5.2 --format '{{index .RepoDigests 0}}'
 # → ghcr.io/vibemachine-hq/vibemachine@sha256:…; in .env:
-# VIBEM_IMAGE=ghcr.io/vibemachine-hq/vibemachine:v0.5.0@sha256:…
+# VIBEM_IMAGE=ghcr.io/vibemachine-hq/vibemachine:v0.5.2@sha256:…
 ```
 
 The tag stays readable (Settings › About, node updates), the digest decides what runs. Upgrading means changing the
@@ -192,15 +193,17 @@ Open `http://<this machine>:3100` in a browser (a phone on the same network work
    **Finish later** goes to the dashboard, whose checklist shows the same steps and ready check until the first run
    reaches review.
 
-The `vibem` CLI is in the image: `docker exec -it vibem-master-1 vibem login` (reads the owner password), then for
-example `docker exec vibem-master-1 vibem node ls`. On another machine, install the CLI from a checkout
+The `vibem` CLI comes with the master. Standalone it is `/usr/local/bin/vibem`: `vibem login` (reads the owner
+password; it talks to `localhost:3100` by default), then for example `vibem node ls`. With Docker it is in the image:
+`docker exec -it vibem-master-1 vibem login`, then for example `docker exec vibem-master-1 vibem node ls`. On another machine, install the CLI from a checkout
 (`pnpm install && pnpm build`, then `node packages/cli/dist/bundle/vibem.mjs`) and point it at the master with
 `VIBEM_API=http://<master>:3100 vibem login`.
 
 ## 6. Check the install
 
 ```sh
-docker exec vibem-master-1 vibem doctor     # self-test of the master and its node: each check ok/warn/fail with a fix
+vibem doctor                                # standalone: self-test of the master and its node (ok/warn/fail + fix)
+docker exec vibem-master-1 vibem doctor     # the same with Docker
 ```
 
 Settings › Diagnostics shows the same report. The node `master` should be `ready` (`vibem node ls`, or Nodes in the
@@ -208,16 +211,21 @@ UI) with the run image present.
 
 ## 7. HTTPS (optional)
 
-The master speaks plain HTTP on `VIBEM_PORT` (fine on a LAN or behind a VPN). For HTTPS, start the bundled Caddy proxy
-with the override file `docker-compose.proxy.yml` (task VM-13):
+The master speaks plain HTTP on `VIBEM_PORT` (fine on a LAN or behind a VPN). For HTTPS with Docker Compose, start
+the bundled Caddy proxy with the override file `docker-compose.proxy.yml` (task VM-13) in the same compose project
+(`-p vibem`; without it compose takes the file's own project name):
 
 ```sh
-VIBEM_PROXY_DOMAIN=192.0.2.10 docker compose -f docker-compose.yml -f docker-compose.proxy.yml --profile master up -d
+VIBEM_PROXY_DOMAIN=192.0.2.10 docker compose -p vibem -f docker-compose.yml -f docker-compose.proxy.yml --profile master up -d
 ```
+
+The proxy mounts `images/proxy/Caddyfile` from the compose directory, so this works in a checkout. With released
+images put `docker-compose.proxy.yml` and `images/proxy/Caddyfile` of the same tag next to the compose files and add
+`-f docker-compose.release.yml` before the proxy file (`-f` replaces `COMPOSE_FILE` of `.env`).
 
 - `VIBEM_PROXY_DOMAIN` — the host name or IP browsers use (several: comma-separated; default `localhost`).
 - `VIBEM_PROXY_TLS` — `internal` (default): Caddy's own CA, for LAN/VPN names and IPs. Install its root certificate
-  once per device: `docker compose -f docker-compose.yml -f docker-compose.proxy.yml cp
+  once per device: `docker compose -p vibem -f docker-compose.yml -f docker-compose.proxy.yml cp
   proxy:/data/caddy/pki/authorities/local/root.crt .`. An e-mail address instead gets Let's Encrypt certificates for a
   public name (ports 80 and 443 must be reachable from the internet).
 - `VIBEM_PROXY_HTTPS_PORT` / `VIBEM_PROXY_HTTP_PORT` — host ports (`443` / `80`; HTTP only redirects to HTTPS).
@@ -249,8 +257,10 @@ the master before that says so and asks to share again. Shared content waits in 
 
 ## Environment variables
 
-Set in the shell or `.env` before `docker compose up`; the compose file passes them to the containers. Settings that
-can change at runtime live in the configuration instead ([`CONFIG.md`](https://github.com/vibemachine-hq/vibemachine/releases/latest/download/CONFIG.md)).
+Set in the shell or `.env` before `docker compose up`; the compose file passes them to the containers. A standalone
+install reads the master's variables (`VIBEM_PORT`, `VIBEM_PUBLIC_HOSTS`, `VIBEM_TRUSTED_CIDRS`, …) from
+`/etc/vibemachine/vibemachine.env` instead ([`INSTALL-NATIVE.md`](INSTALL-NATIVE.md)); the image, user and container
+settings below are Docker only. Settings that can change at runtime live in the configuration instead ([`CONFIG.md`](https://github.com/vibemachine-hq/vibemachine/releases/latest/download/CONFIG.md)).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -272,12 +282,12 @@ can change at runtime live in the configuration instead ([`CONFIG.md`](https://g
 | `VIBEM_MASTER_KEY_FILE` | `/data/master.key` | Secrets vault key file (generated on first start); keep a copy when you supply your own. |
 | `VIBEM_SETUP_TOOLS` | `recommended` | Tools every node preinstalls, unless the setup chooses: `recommended`, `none` or a list such as `codex,playwright`. |
 | `VIBEM_SCHEDULER` | `1` | `0` starts a fresh install with the scheduler off (Settings wins afterwards); `VIBEM_SCHEDULER_LOCK=off` keeps it off. |
-| `VIBEM_DB_TIMING` | `1` | `0` turns off the master's database query timing (write/read latency, slow statements in `vibem admin db stats`). |
+| `VIBEM_DB_TIMING` | `1` | `0` turns off the master's database query timing (write/read latency, slow statements in `vibem admin db stats`). Not passed by `docker-compose.yml`: set it in the master's `environment` (an override file) or in a standalone install's `vibemachine.env`. |
 | `VIBEM_GITEA_URL`, `VIBEM_GITEA_OWNER` | — | An existing Gitea for project repos and the owner of the repos; its admin token is the vault secret `GITEA_ADMIN_TOKEN` (`vibem secret set GITEA_ADMIN_TOKEN`). |
 | `VIBEM_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
-| `VIBEM_TAG` | `dev`; required with `docker-compose.release.yml` | Tag of the `vibemachine` image the compose file builds and runs; with the release overlay the published tag to pull (`vX.Y.Z`, `latest`, `main`, `sha-<short>`), for the run image too. |
+| `VIBEM_TAG` | `dev`; required with `docker-compose.release.yml` | Tag of the `vibemachine` image the compose file builds and runs; with the release overlay the published tag to pull (`vX.Y.Z`, `latest`, `main`, `nightly`, `X.Y.Z-nightly.YYYYMMDD[.N]`, `sha-<short>`), for the run image too. |
 | `VIBEM_REGISTRY` | `ghcr.io/vibemachine-hq` | Release overlay only: where the `vibemachine` and `vibemachine-run` images are pulled from (a mirror). |
-| `VIBEM_IMAGE` | `<VIBEM_REGISTRY>/vibemachine:<VIBEM_TAG>` | Release overlay only: the whole master/node image reference, e.g. pinned by digest (`…/vibemachine:v0.5.0@sha256:…`). |
+| `VIBEM_IMAGE` | `<VIBEM_REGISTRY>/vibemachine:<VIBEM_TAG>` | Release overlay only: the whole master/node image reference, e.g. pinned by digest (`…/vibemachine:v0.5.2@sha256:…`). |
 
 Node containers ([`INSTALL-NODE.md`](INSTALL-NODE.md)) take `VIBEM_MASTER_URL`, `VIBEM_JOIN_TOKEN`,
 `VIBEM_JOIN_CA_SHA256`, `VIBEM_NODE_NAME`, `VIBEM_NODE_DATA_DIR` and `VIBEM_NODE_MEM_LIMIT` (`512m`).
