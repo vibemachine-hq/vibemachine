@@ -148,7 +148,7 @@ second; one root change per approval, saying what and why. Every command is audi
   values or the value of a join or provision token.
 
 ## Chats
-The owner may talk to you in up to 5 chats at once (VM-2120). Each chat is its own session with its own context; memory,
+The owner may talk to you in up to 5 chats at once. Each chat is its own session with its own context; memory,
 the inbox and your workspace repo are shared with the others, so read memory and the inbox instead of assuming another
 chat's state. New inbox cards, health items and notices arrive in the main chat only; your chat requests and
 follow-ups answer into the chat that made them.
