@@ -39,12 +39,16 @@ export function sessionEndLabel(run: Pick<Run, 'status' | 'reason'>): string {
   }
 }
 
-/** The project's ended controller sessions before `currentId`, newest first. */
-export function earlierSessions(runs: readonly Run[], currentId: string | null): Run[] {
+/**
+ * The project's ended controller sessions before `currentId`, newest first. `chat` (VM-2117): only one global controller
+ * chat's (null = the main chat); undefined = every session.
+ */
+export function earlierSessions(runs: readonly Run[], currentId: string | null, chat?: string | null): Run[] {
   // A refreshed session whose stop the node has not confirmed yet is over too (master `refreshPending`).
   const over = (r: Run) => ENDED.has(r.status) || /^refreshed\b/i.test(r.reason ?? '');
+  const ofChat = (r: Run) => chat === undefined || (r.chat_id ?? null) === chat;
   return runs
-    .filter((r) => r.id !== currentId && r.mode === 'controller' && over(r) && r.started_at !== null)
+    .filter((r) => r.id !== currentId && r.mode === 'controller' && over(r) && r.started_at !== null && ofChat(r))
     .sort((a, b) => (b.started_at ?? '').localeCompare(a.started_at ?? ''));
 }
 
@@ -76,7 +80,7 @@ export function earlierLabel(more: number, waiting: number): string {
  * The project's ended controller sessions before `currentId`, newest first (empty while loading or without a project).
  * The chat's hint asks it too (task VM-613): a page with earlier sessions has no "first message" any more.
  */
-export function useEarlierSessions(projectId: string | null, currentId: string | null): Run[] {
+export function useEarlierSessions(projectId: string | null, currentId: string | null, chat?: string | null): Run[] {
   const runs = useQuery({
     queryKey: ['runs', 'controller-history', projectId],
     queryFn: async () =>
@@ -85,7 +89,7 @@ export function useEarlierSessions(projectId: string | null, currentId: string |
     enabled: projectId !== null,
     staleTime: 30_000,
   });
-  return earlierSessions(runs.data ?? [], currentId);
+  return earlierSessions(runs.data ?? [], currentId, chat);
 }
 
 const when = (iso: string | null) =>
@@ -96,9 +100,12 @@ export function EarlierSessions({
   currentId,
   Transcript,
   reveal = null,
+  chat,
 }: {
   projectId: string;
   currentId: string | null;
+  /** One global controller chat's sessions only (VM-2117; null = the main chat); undefined = all. */
+  chat?: string | null | undefined;
   /** The chat's read-only transcript of one run. */
   Transcript: (p: { run: Run }) => ReactNode;
   /** A session just ended by Fresh context here (task VM-77): shown at once, newest, without a click. */
@@ -110,7 +117,7 @@ export function EarlierSessions({
   useEffect(() => {
     if (shown > 0) requestAnimationFrame(() => revealed.current?.scrollIntoView({ block: 'start' }));
   }, [shown]);
-  const earlier = useEarlierSessions(projectId, currentId);
+  const earlier = useEarlierSessions(projectId, currentId, chat);
   // A controller session's list holds the pending requests of the ended ones (VM-1265); without a current session the
   // newest ended one's list does.
   const requests = useChatRequests(currentId ?? earlier[0]?.id ?? null);

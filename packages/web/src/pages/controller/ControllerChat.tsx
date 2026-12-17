@@ -121,6 +121,11 @@ export interface ControllerChatProps {
    * divider saying why it ended. Manual chats are separate sessions and leave it off.
    */
   history?: boolean;
+  /**
+   * One global controller chat (VM-2117; null = the main chat): its earlier sessions only. Undefined = every controller
+   * session of the project.
+   */
+  chat?: string | null | undefined;
   /** Shown while there is no session yet. */
   intro: ReactNode;
   placeholder: string;
@@ -177,6 +182,7 @@ export function ControllerChat({
   confirmActor,
   projectId,
   history = false,
+  chat: chatOf,
   intro,
   placeholder,
 }: ControllerChatProps) {
@@ -206,7 +212,7 @@ export function ControllerChat({
     if (!sessionProject && run?.project_id) setSessionProject(run.project_id);
   }, [sessionProject, run?.project_id]);
   const historyProject = projectId ?? sessionProject;
-  const hadEarlier = useEarlierSessions(history ? historyProject : null, run?.id ?? null).length > 0;
+  const hadEarlier = useEarlierSessions(history ? historyProject : null, run?.id ?? null, chatOf).length > 0;
   // The session's node (task 430): a running session on an unreachable node takes no message.
   const sessionOpen = run?.status === 'running' || run?.status === 'idle';
   const node = useQuery({
@@ -865,6 +871,7 @@ export function ControllerChat({
                   currentId={run?.id ?? null}
                   Transcript={ChatTranscript}
                   reveal={refreshedFrom}
+                  chat={chatOf}
                 />
               ) : null}
               {run ? (
