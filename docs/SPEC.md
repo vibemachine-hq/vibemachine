@@ -3257,7 +3257,16 @@ event's `data.placement`.
   addressed (inbox cards, health items, notices, Telegram) go to the main chat; a session's chat requests, follow-ups
   and their answers return to its chat (to the main chat once it is closed). An idle chat sleeps like any controller
   session and resumes on its next message; messages held for a usage limit wait per chat. A chat is closed with
-  `DELETE /controller/chats/:chat` (its session ends after its refresh summary); the main chat cannot be closed. All
+  `DELETE /controller/chats/:chat` (its session ends after its refresh summary); the main chat cannot be closed.
+  `PATCH /controller/chats/:chat` (VM-2117) renames a chat (the main one too: its title lives in its own `main` row)
+  or makes it the main chat: its sessions and held messages swap with the main chat's in one transaction, so the
+  history follows the title, the id `main` stays the main chat's and the former main chat can be closed; a refresh
+  summary belongs to the chat of the session it summarises. The Controller page (VM-2117) lists the chats beside the
+  conversation (title, state working / active / sleeping, last activity, an unread dot kept per browser, the main
+  chat marked as where inbox cards, health items and notices land), switches between them with `?chat=<id>` (each
+  chat its own history, request windows and follow-up cards) and opens, renames, closes and promotes them; New chat
+  is disabled with the reason at 5. CLI: `vibem controller chat ls|new|rename|main|close`, `--chat` on the
+  controller commands, `vibem run ls --mode controller` names each session's chat. All
   chats share one worker container on their node (VM-2121): the master sends the internal project's controller
   sessions (not host runs) with `run.start.share_key` (`controller-<project id>`) and prefers a live sibling chat's
   node; the node's Docker runtime starts one holder container `vibem-run-shared-<key>` (the run image on

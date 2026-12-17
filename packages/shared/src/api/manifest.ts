@@ -238,6 +238,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   sayGlobalController: { operationId: 'sayGlobalController', method: 'POST', path: '/controller', body: true },
   getControllerChats: { operationId: 'getControllerChats', method: 'GET', path: '/controller/chats', body: false },
   createControllerChat: { operationId: 'createControllerChat', method: 'POST', path: '/controller/chats', body: true },
+  patchControllerChat: { operationId: 'patchControllerChat', method: 'PATCH', path: '/controller/chats/:chat', body: true },
   closeControllerChat: { operationId: 'closeControllerChat', method: 'DELETE', path: '/controller/chats/:chat', body: false },
   startChat: { operationId: 'startChat', method: 'POST', path: '/projects/:id/chats', body: true },
   refreshProjectController: { operationId: 'refreshProjectController', method: 'POST', path: '/projects/:id/controller/refresh', body: false },

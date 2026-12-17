@@ -1051,6 +1051,13 @@
       "when": 1797525116626,
       "tag": "0149_controller_chats",
       "breakpoints": true
+    },
+    {
+      "idx": 150,
+      "version": "6",
+      "when": 1797541844447,
+      "tag": "0150_controller_chat_main",
+      "breakpoints": true
     }
   ]
 }

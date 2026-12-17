@@ -1124,6 +1124,11 @@ export const controllerChats = sqliteTable(
     created_by: text('created_by').notNull(),
     created_at: text('created_at').notNull(),
     closed_at: text('closed_at'),
+    /**
+     * The main chat's own row (VM-2117): only its title (the main chat's sessions are the runs without a chat); at most
+     * one per project, never listed among the other chats and never closed.
+     */
+    main: bool('main').notNull().default(false),
   },
   (t) => [index('controller_chats_project_idx').on(t.project_id)],
 );

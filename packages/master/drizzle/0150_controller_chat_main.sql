@@ -1,0 +1,1 @@
+ALTER TABLE `controller_chats` ADD `main` integer DEFAULT false NOT NULL;

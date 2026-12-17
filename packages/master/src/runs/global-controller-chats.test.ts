@@ -227,6 +227,73 @@ describe('global controller chats (VM-2120)', () => {
   });
 });
 
+describe('rename, make main, state and activity (VM-2117)', () => {
+  it('renames a chat and the main chat', async () => {
+    const chat = await gc.openChat({ title: 'side' }, 'owner');
+    expect(gc.patchChat(chat.id, { title: 'Node pi' }, 'owner')).toMatchObject({ id: chat.id, title: 'Node pi' });
+    expect(gc.patchChat('main', { title: 'Inbox and releases' }, 'owner')).toMatchObject({
+      id: 'main',
+      main: true,
+      title: 'Inbox and releases',
+    });
+    // The main chat's title row is not one of the open chats: it takes no slot of the limit.
+    expect(gc.chats().items.map((c) => [c.id, c.title])).toEqual([
+      ['main', 'Inbox and releases'],
+      [chat.id, 'Node pi'],
+    ]);
+    expect(() => gc.patchChat('01UNKNOWN', { title: 'x' }, 'owner')).toThrow(/no open chat/);
+  });
+
+  it('making a chat main swaps its sessions with the main chat; events land in it; the old main can be closed', async () => {
+    const main = running(await gc.say('hello', 'owner'));
+    const chat = await gc.openChat({ text: 'side topic' }, 'owner');
+    const side = running(stored({ id: chat.run_id! } as Run));
+    gc.patchChat('main', { title: 'Releases' }, 'owner');
+
+    const now = gc.patchChat(chat.id, { main: true }, 'owner');
+    expect(now).toMatchObject({ id: 'main', main: true, title: 'side topic', run_id: side.id });
+    expect(gc.chats().items.map((c) => [c.id, c.title, c.run_id])).toEqual([
+      ['main', 'side topic', side.id],
+      [chat.id, 'Releases', main.id],
+    ]);
+    expect(stored(side).chat_id ?? null).toBeNull();
+    expect(stored(main).chat_id).toBe(chat.id);
+
+    // An inbox card now lands in the new main chat's session.
+    sent = [];
+    await gc.say('[inbox] New card', 'system', [], { hold_if_unavailable: true });
+    expect(sent).toEqual([{ kind: 'input', run: side.id, text: '[inbox] New card' }]);
+    // The former main chat is an ordinary chat now: it can be closed.
+    await expect(gc.closeChat(chat.id, 'owner')).resolves.toMatchObject({ id: chat.id, title: 'Releases' });
+    expect(gc.chats().items.map((c) => c.id)).toEqual(['main']);
+    // Making the main chat main is a no-op.
+    expect(gc.patchChat('main', { main: true }, 'owner')).toMatchObject({ id: 'main', run_id: side.id });
+  });
+
+  it('a summary follows its session when the main chat moves', () => {
+    const side = { mode: 'controller' as const, chat_id: 'C1' };
+    const main = { mode: 'controller' as const, chat_id: null };
+    // R1 was summarised in chat C1, which became the main chat since: its session's chat decides.
+    const chatOf = (id: string) => (id === 'R1' ? null : undefined);
+    expect(sameControllerChat(main, ['run:r1', 'controller', 'chat:C1'], chatOf)).toBe(true);
+    expect(sameControllerChat(side, ['run:r1', 'controller', 'chat:C1'], chatOf)).toBe(false);
+    // An unknown session: the tag decides.
+    expect(sameControllerChat(side, ['run:r2', 'controller', 'chat:C1'], chatOf)).toBe(true);
+  });
+
+  it('lists each chat as working while its session is in a turn, with its latest activity', async () => {
+    const main = await gc.say('hello', 'owner');
+    expect(gc.chats().items[0]).toMatchObject({ status: 'queued', working: false });
+    running(main);
+    nowMs += 60_000;
+    await gc.say('next question', 'owner');
+    const item = gc.chats().items[0]!;
+    expect(item).toMatchObject({ status: 'running', working: true });
+    expect(item.last_activity_at! >= stored(main).created_at).toBe(true);
+    expect(gc.chats().items[0]!.last_activity_at).toBe(mdb.repos.events.list({ run_id: main.id, limit: 1 })[0]!.ts);
+  });
+});
+
 describe('a chat starts from its own refresh summary (VM-2120)', () => {
   it('matches the chat tag; the main chat takes only summaries without one', () => {
     const side = { mode: 'controller' as const, chat_id: 'C1' };

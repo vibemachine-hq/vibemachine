@@ -25,6 +25,9 @@ import { HttpError } from '../errors.js';
 import type { ProjectService } from '../projects/service.js';
 import { ENDED_RUN_STATUSES, type RunService } from './service.js';
 
+/** The main chat's title until the owner renames it (VM-2117). */
+const MAIN_CHAT_TITLE = 'Main chat';
+
 /** Name of the internal project (slug `global-controller`, with a suffix when an owner project has it already). */
 export const GLOBAL_CONTROLLER_PROJECT = { name: 'Global controller' } as const;
 
@@ -198,10 +201,10 @@ follow-ups answer into the chat that made them.
 export interface GlobalControllerOptions {
   /** `controllerChats` (VM-2120): without it the global controller has only its main chat. */
   repos: Pick<Repositories, 'projects' | 'repos'> &
-    Partial<Pick<Repositories, 'controllerChats' | 'controllerPending'>>;
+    Partial<Pick<Repositories, 'controllerChats' | 'controllerPending' | 'events'>>;
   projects: Pick<ProjectService, 'create'> & Partial<Pick<ProjectService, 'rehomeInternal'>>;
   runs: Pick<RunService, 'controllerOf' | 'controllerSay' | 'controllerRefresh' | 'controllerCompact'> &
-    Partial<Pick<RunService, 'lastController' | 'stop'>>;
+    Partial<Pick<RunService, 'lastController' | 'stop' | 'inputs'>>;
   /**
    * The git provider of the internal project (task VM-178): the master's built-in git, else none — never the default
    * provider, whose outage would take the global controller down. Gets the existing project's provider (undefined
@@ -285,24 +288,76 @@ export class GlobalController {
     return project ? this.opts.runs.controllerOf(project, this.chatOf(chat)) : null;
   }
 
-  /** `GET /controller/chats` (VM-2120): the open chats, the main chat first, then oldest first. */
+  /**
+   * `GET /controller/chats` (VM-2120): the open chats, the main chat first, then oldest first. Each with its state
+   * (`working` while its session is in a turn) and when something last happened in it (VM-2117).
+   */
   chats(): ControllerChatList {
     const project = this.project();
-    const rows = project ? (this.opts.repos.controllerChats?.listOpen(project.id) ?? []) : [];
-    const view = (id: string | null, base: Omit<ControllerChat, 'run_id' | 'status' | 'last_run_id'>) => {
+    const store = this.opts.repos.controllerChats;
+    const rows = project ? (store?.listOpen(project.id) ?? []) : [];
+    const view = (
+      id: string | null,
+      base: Omit<ControllerChat, 'run_id' | 'status' | 'last_run_id'>,
+    ): ControllerChat => {
       const run = project ? this.opts.runs.controllerOf(project, id) : null;
       const last = run ?? (project ? (this.opts.runs.lastController?.(project, id) ?? null) : null);
-      return { ...base, run_id: run?.id ?? null, status: run?.status ?? null, last_run_id: last?.id ?? null };
+      const working = run?.status === 'running' && (this.opts.runs.inputs?.(run).busy ?? false);
+      return {
+        ...base,
+        run_id: run?.id ?? null,
+        status: run?.status ?? null,
+        last_run_id: last?.id ?? null,
+        working,
+        last_activity_at: last ? this.lastActivity(last) : null,
+      };
     };
+    const main = project ? store?.main(project.id) : undefined;
     return {
       limit: CONTROLLER_CHAT_LIMIT,
       items: [
-        view(null, { id: MAIN_CONTROLLER_CHAT, title: 'Main chat', main: true, created_at: null, created_by: null }),
+        view(null, {
+          id: MAIN_CONTROLLER_CHAT,
+          title: main?.title ?? MAIN_CHAT_TITLE,
+          main: true,
+          created_at: null,
+          created_by: null,
+        }),
         ...rows.map((r) =>
           view(r.id, { id: r.id, title: r.title, main: false, created_at: r.created_at, created_by: r.created_by }),
         ),
       ],
     };
+  }
+
+  /** A session's latest activity event (a message, a turn's report, a request), else its start (VM-2117). */
+  private lastActivity(run: Run): string {
+    const ev = this.opts.repos.events?.list({ run_id: run.id, limit: 1 })[0];
+    const start = run.started_at ?? run.created_at;
+    return ev && ev.ts > start ? ev.ts : start;
+  }
+
+  /**
+   * `PATCH /controller/chats/:chat` (VM-2117): renames a chat (the main one too) and/or makes it the main chat. Making
+   * it main swaps its sessions with the main chat's (the history follows the title; `main` stays the main chat's id),
+   * so events nobody addressed land in it from now on and the former main chat can be closed.
+   */
+  patchChat(
+    chat: string,
+    body: { title?: string | undefined; main?: true | undefined },
+    actor: string,
+  ): ControllerChat {
+    const store = this.opts.repos.controllerChats;
+    const project = this.project();
+    const id = this.chatOf(chat);
+    if (!store || !project) throw HttpError.notFound(`the global controller has no open chat ${chat}`);
+    if (body.title) store.rename(project.id, id, body.title, actor);
+    if (body.main && id) {
+      const mainTitle = store.main(project.id)?.title ?? MAIN_CHAT_TITLE;
+      store.swapMain(project.id, id, mainTitle, actor);
+      return this.chats().items.find((c) => c.main)!;
+    }
+    return this.chats().items.find((c) => c.id === (id ?? MAIN_CONTROLLER_CHAT))!;
   }
 
   /**

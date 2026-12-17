@@ -340,6 +340,7 @@ import {
   ControllerChat,
   ControllerChatCreate,
   ControllerChatList,
+  ControllerChatPatch,
   ControllerChatQuery,
   RunInputList,
   RunInputPatch,
@@ -2959,6 +2960,19 @@ const coreRoutes = defineRoutes({
     tags: ['runs'],
     scopes: [O],
     body: ControllerChatCreate,
+    response: ControllerChat,
+  },
+  patchControllerChat: {
+    method: 'PATCH',
+    path: '/controller/chats/:chat',
+    summary:
+      'Rename a chat with the global controller (VM-2117; `main` for the main chat), or make it the main chat ' +
+      '(`main: true`): its sessions become the main chat (id `main`, where events nobody addressed land) and the ' +
+      "former main chat's take its id; a closed or unknown chat → 404",
+    tags: ['runs'],
+    scopes: [O],
+    params: z.object({ chat: z.string().min(1).max(40) }),
+    body: ControllerChatPatch,
     response: ControllerChat,
   },
   closeControllerChat: {

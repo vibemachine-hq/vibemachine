@@ -335,6 +335,9 @@ export function registerRunRoutes(
       registerRoute(api, routes.createControllerChat, deps, ({ body, principal }) =>
         globalController.openChat(body, actorOf(principal)),
       );
+      registerRoute(api, routes.patchControllerChat, deps, ({ params, body, principal }) =>
+        globalController.patchChat(params.chat, body, actorOf(principal)),
+      );
       registerRoute(api, routes.closeControllerChat, deps, ({ params, principal }) =>
         globalController.closeChat(params.chat, actorOf(principal)),
       );

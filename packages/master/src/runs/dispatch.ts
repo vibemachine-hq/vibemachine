@@ -1951,7 +1951,7 @@ export class NodeRunDispatcher implements RunDispatcher {
                 m.kind === 'run_summary' &&
                 m.tags.includes(run.mode) &&
                 !m.tags.includes(runTag(run.id)) &&
-                sameControllerChat(run, m.tags),
+                sameControllerChat(run, m.tags, (id) => repos.runs.get(id)?.chat_id),
             ) ?? null),
       // Workshop chats start with the last few chats' summaries (task 440).
       ...(run.mode === 'chat' && project.kind === 'workshop'
@@ -1969,10 +1969,19 @@ export class NodeRunDispatcher implements RunDispatcher {
 
 /**
  * Whether a controller summary belongs to the run's own global controller chat (VM-2120): a chat's session starts from
- * its chat's summary (`chat:<id>`), the main chat's from one without a chat tag. Other modes: always.
+ * its chat's summary, the main chat's from the main chat's. The summarised session (`run:<id>`, through `chatOfRun`)
+ * decides — its chat moves when the owner makes another chat the main one (VM-2117) —, else the summary's tag
+ * (`chat:<id>`; none for the main chat). Other modes: always.
  */
-export function sameControllerChat(run: Pick<Run, 'mode' | 'chat_id'>, tags: readonly string[]): boolean {
+export function sameControllerChat(
+  run: Pick<Run, 'mode' | 'chat_id'>,
+  tags: readonly string[],
+  chatOfRun?: (runId: string) => string | null | undefined,
+): boolean {
   if (run.mode !== 'controller') return true;
+  const summarised = tags.find((t) => t.startsWith('run:'))?.slice(4);
+  const chat = summarised && chatOfRun ? chatOfRun(summarised.toUpperCase()) : undefined;
+  if (chat !== undefined) return (chat ?? null) === (run.chat_id ?? null);
   return run.chat_id ? tags.includes(controllerChatTag(run.chat_id)) : !tags.some((t) => t.startsWith('chat:'));
 }
 

@@ -803,6 +803,13 @@ export const ControllerChat = named(
     status: RunStatus.nullable(),
     /** Its newest session in any state (the history to show), else null. */
     last_run_id: z.string().nullable(),
+    /** Its current session is in a turn (VM-2117: the list's "working" state; `running` and not in a turn = active). */
+    working: z.boolean().optional(),
+    /**
+     * When something last happened in it (VM-2117): its newest session's latest activity event — a message in, a turn
+     * reported, a request — else that session's start; null without a session. The UI marks a chat unread by it.
+     */
+    last_activity_at: Timestamp.nullable().optional(),
   }),
 );
 export type ControllerChat = z.infer<typeof ControllerChat>;
@@ -828,6 +835,18 @@ export const ControllerChatCreate = named(
   }),
 );
 export type ControllerChatCreate = z.infer<typeof ControllerChatCreate>;
+
+/**
+ * `PATCH /controller/chats/:chat` (VM-2117): rename a chat (the main one too), and/or make it the main chat (`main:
+ * true`; the former main chat stays open as an ordinary chat and can be closed then).
+ */
+export const ControllerChatPatch = named(
+  'ControllerChatPatch',
+  z
+    .object({ title: z.string().trim().min(1).max(120).optional(), main: z.literal(true).optional() })
+    .refine((b) => b.title !== undefined || b.main !== undefined, { message: 'nothing to change', path: ['title'] }),
+);
+export type ControllerChatPatch = z.infer<typeof ControllerChatPatch>;
 
 /** `PATCH /runs/:id/inputs/:input_id` (task VM-172): new text of a message that is still queued. */
 export const RunInputPatch = named('RunInputPatch', z.object({ text: z.string().trim().min(1).max(20_000) }));
