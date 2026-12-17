@@ -759,6 +759,12 @@ const shopController = controllerSession(
   transcripts.append(shopController.id, [{ seq, at, line, events: new ClaudeCodeAdapter().parse(line).slice(0, 64) }]);
 }
 controllerSession(internal, 'running', 'I want a small app that tracks my daily habits, with reminders on the phone.');
+// A second chat with the global controller (VM-2117): its own sleeping session beside the main chat's.
+{
+  const side = r.controllerChats.create({ project_id: internal.id, title: 'Node pi is slow', created_by: 'owner' });
+  const session = controllerSession(internal, 'idle', 'Why is node pi slow since this morning?');
+  r.runs.update(session.id, { chat_id: side.id });
+}
 // Manual chats (task 80): one idle, one ended, in Shop. The idle one is long (several screens) so a chat that opens
 // at its newest message is checked against measured row heights (task 538).
 const reloadChat = controllerSession(

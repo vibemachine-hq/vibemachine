@@ -145,6 +145,75 @@ test('chat: controller chat', { tag: ['@smoke', '@both'] }, async ({ page }, inf
       await check(page, w, info, 'controller-after-first-message');
     },
   );
+  await part(
+    page,
+    'two chats with the global controller side by side: list, switch, rename, new and close (VM-2117)',
+    async () => {
+      const w = watch(page);
+      const phone = info.project.name === 'phone';
+      const mainText = 'I want a small app that tracks my daily habits';
+      const sideText = 'Why is node pi slow since this morning?';
+      await page.goto(`${base()}/controller`);
+      await settle(page);
+      const transcript = page.getByRole('region', { name: 'Transcript' }).last();
+      await expect(transcript).toContainText(mainText);
+      // Desktop: the list beside the conversation; phones: a switcher above it.
+      const list = page.getByRole('navigation', { name: 'Controller chats' });
+      const switcher = page.getByRole('combobox', { name: 'Chat' });
+      if (phone) {
+        await expect(switcher.locator('option')).toHaveCount(2);
+        await expect(switcher).toContainText('Node pi is slow');
+      } else {
+        await expect(list.locator('li')).toHaveCount(2);
+        await expect(list.locator('li').first()).toContainText('Main · inbox and notices');
+        await expect(list.locator('li').nth(1)).toContainText('Node pi is slow');
+        await expect(list.locator('li').nth(1)).toContainText('sleeping');
+      }
+      await check(page, w, info, 'controller-chats');
+      // Switch: the other chat shows its own history only; back again keeps the main chat's.
+      if (phone) {
+        const value = await switcher.locator('option', { hasText: 'Node pi is slow' }).getAttribute('value');
+        await switcher.selectOption(value!);
+      } else await list.getByRole('link', { name: /Node pi is slow/ }).click();
+      await expect(page).toHaveURL(/\/controller\?chat=/);
+      await settle(page);
+      await expect(transcript).toContainText(sideText);
+      await expect(transcript).not.toContainText(mainText);
+      const title = page.getByTestId('chat-title');
+      await expect(title).toContainText('Node pi is slow');
+      await expect(title.getByRole('button', { name: 'Close chat' })).toBeVisible();
+      // Rename it.
+      await title.getByRole('button', { name: 'Rename chat' }).click();
+      const rename = page.getByRole('dialog', { name: 'Rename chat' });
+      await rename.getByRole('textbox', { name: 'Title' }).fill('Node pi — swap and load');
+      await rename.getByRole('button', { name: 'Rename' }).click();
+      await expect(rename).toBeHidden();
+      await expect(title).toContainText('Node pi — swap and load');
+      // A third chat opens empty, then closes; the main chat cannot be closed (no Close in its bar).
+      await page.getByRole('button', { name: 'New chat' }).first().click();
+      const create = page.getByRole('dialog', { name: 'New chat with the Controller' });
+      await create.getByRole('textbox', { name: /Title/ }).fill('Release notes');
+      await create.getByRole('button', { name: 'Open chat' }).click();
+      await expect(create).toBeHidden();
+      await expect(title).toContainText('Release notes');
+      await expect(page.getByText('Your first message starts the session.')).toBeVisible();
+      await title.getByRole('button', { name: 'Close chat' }).click();
+      const close = page.getByRole('dialog', { name: 'Close chat' });
+      await close.getByRole('button', { name: 'Close chat' }).click();
+      await expect(page).toHaveURL(/\/controller$/);
+      await settle(page);
+      await expect(transcript).toContainText(mainText);
+      await expect(title.getByRole('button', { name: 'Close chat' })).toHaveCount(0);
+      // Leave the seed as it was for the other tests of this worker.
+      const chats = await api<{ items: { id: string; title: string }[] }>(page, '/controller/chats');
+      const side = chats.items.find((c) => c.title === 'Node pi — swap and load')!;
+      const reset = await page.request.patch(`${base()}/api/v1/controller/chats/${side.id}`, {
+        data: { title: 'Node pi is slow' },
+      });
+      expect(reset.ok()).toBe(true);
+      expect(w.problems).toEqual([]);
+    },
+  );
 });
 
 // The controller chat flow's second half: a test of its own so the two run in parallel workers (VM-1467).
