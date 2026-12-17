@@ -108,6 +108,13 @@ export const MasterUpdateStatus = named(
     latest: MasterRelease.nullable(),
     /** `latest` is newer than the running build. */
     available: z.boolean(),
+    /**
+     * The version the owner skipped (config `updates.skipped_version`, task VM-2125); null when none, or when the
+     * running build reached it (an update clears the skip).
+     */
+    skipped_version: z.string().nullable(),
+    /** `latest` is available but skipped (not newer than `skipped_version`): no notice and no Updates inbox item. */
+    skipped: z.boolean(),
     checked_at: Timestamp.nullable(),
     /** When the next scheduled check is due (null with the check off). */
     next_check_at: Timestamp.nullable(),

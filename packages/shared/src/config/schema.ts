@@ -1243,6 +1243,15 @@ function build() {
       channel: z.enum(['stable', 'prerelease']),
       interval_hours: z.number().int().min(1).max(168),
       command: z.string().max(500).nullable(),
+      /**
+       * A master release the owner skipped (task VM-2125): while the newest release is this version (or older) the
+       * update notice and the Updates inbox item stay away; a newer one brings them back. Updating to it or past it
+       * clears it.
+       */
+      skipped_version: z
+        .string()
+        .regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?$/, 'expected a version such as 0.5.3')
+        .nullable(),
     }),
     /** The self-test (SPEC §17.37, task VM-126): hours between scheduled runs (it also runs after each upgrade). */
     /**
@@ -1795,7 +1804,7 @@ export const DEFAULT_CONFIG: Config = {
   transcripts: { keep_per_mode: 100 },
   backups: { interval_hours: 24, keep: 7, path: null, transcripts: true, registry: false, parts: null },
   whats_new: { smoke_check: false },
-  updates: { check: true, channel: 'stable', interval_hours: 6, command: null },
+  updates: { check: true, channel: 'stable', interval_hours: 6, command: null, skipped_version: null },
   db_health: { growth_mb_per_day: 200, wal_mb: 512, write_p95_ms: 100, lock_failures: 0, samples: 5 },
   doctor: { interval_hours: 24, watch: { tick_minutes: 2, fail_after: 2, recover_after: 3 } },
   terminal: { merge: 'auto', network: 'full' },

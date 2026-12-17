@@ -1,6 +1,7 @@
 // The master's own health for the owner and the global controller (task VM-892): its memory, event-loop and handle
 // history (`GET /system/history`) and its recent log (`GET /system/logs`), instead of sampling /proc over node exec.
-// Its own updates (task VM-1334): `system update check` (VM-1582: no apply, the owner runs the update command).
+// Its own updates (task VM-1334): `system update check` (VM-1582: no apply, the owner runs the update command),
+// `system update skip|unskip` (VM-2125).
 import type { MasterHistory, MasterLogs, MasterUpdateStatus, NodeLogLine } from '@vibem/shared';
 import { formatNodeLogLine, MASTER_LOG_KEEP_LINES, NODE_LOG_LEVELS } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
@@ -89,10 +90,18 @@ export function masterUpdateLines(s: MasterUpdateStatus, notes = true): string[]
   else if (!s.available) lines.push(`up to date (newest: ${s.latest.version}, tag ${s.latest.tag})`);
   else {
     lines.push(
-      `available: ${s.latest.version} (tag ${s.latest.tag}${s.latest.nightly ? `, nightly of ${s.latest.nightly}` : s.latest.published_at ? `, ${s.latest.published_at.slice(0, 10)}` : ''})`,
+      `available: ${s.latest.version} (tag ${s.latest.tag}${s.latest.nightly ? `, nightly of ${s.latest.nightly}` : s.latest.published_at ? `, ${s.latest.published_at.slice(0, 10)}` : ''})${s.skipped ? ' (skipped)' : ''}`,
     );
     if (s.latest.url) lines.push(s.latest.url);
     if (notes && s.latest.notes) lines.push('', ...s.latest.notes.split('\n').slice(0, 40), '');
+  }
+  // VM-2125: a skipped release shows no notice and no inbox item until a newer one comes.
+  if (s.skipped_version) {
+    lines.push(
+      s.skipped
+        ? `skipped: ${s.skipped_version} (no notice until a newer release; vibem system update unskip undoes it)`
+        : `skipped: ${s.skipped_version} (a newer release is available, so it notifies again)`,
+    );
   }
   if (s.available) {
     // VM-1582: the master never updates itself; the owner runs the command on the host.
@@ -119,6 +128,34 @@ export const systemCommands: readonly Command[] = [
         ctx.flag('cached') ? await ctx.call('getMasterUpdate', {}) : await ctx.call('checkMasterUpdate', {})
       ) as MasterUpdateStatus;
       ctx.print(s, () => masterUpdateLines(s, !ctx.flag('no-notes')));
+    },
+  },
+  {
+    path: ['system', 'update', 'skip'],
+    summary:
+      'skip a VibeMachine release (default: the available one): no update notice and no Updates inbox item for it or older ones; a newer release notifies again (config updates.skipped_version, task VM-2125)',
+    args: [{ name: 'version' }],
+    async run(ctx) {
+      let version = (ctx.arg('version') as string | undefined)?.replace(/^v(?=\d)/, '');
+      if (!version) {
+        const s = (await ctx.call('getMasterUpdate', {})) as MasterUpdateStatus;
+        if (!s.available || !s.latest) {
+          throw new UsageError('no release is available to skip; name the version to skip', ctx.command);
+        }
+        version = s.latest.version;
+      }
+      await ctx.call('patchConfig', { body: { updates: { skipped_version: version } } } as never);
+      const s = (await ctx.call('getMasterUpdate', {})) as MasterUpdateStatus;
+      ctx.print(s, () => [`skipped ${version}`, ...masterUpdateLines(s, false)]);
+    },
+  },
+  {
+    path: ['system', 'update', 'unskip'],
+    summary: 'undo a skipped VibeMachine release: its update notice and Updates inbox item come back (task VM-2125)',
+    async run(ctx) {
+      await ctx.call('patchConfig', { body: { updates: { skipped_version: null } } } as never);
+      const s = (await ctx.call('getMasterUpdate', {})) as MasterUpdateStatus;
+      ctx.print(s, () => ['no version skipped', ...masterUpdateLines(s, false)]);
     },
   },
   {

@@ -49,6 +49,8 @@ export interface UpdatesConfig {
   interval_hours: number;
   /** The update command shown with an available release (`{tag}`), null: the install.sh line or none (VM-1582). */
   command: string | null;
+  /** The release the owner skipped (VM-2125); optional for configs of tests. */
+  skipped_version?: string | null;
 }
 
 export interface RunningBuild {
@@ -349,6 +351,21 @@ export function isNewer(latest: MasterRelease | null, _ahead: boolean | null, bu
   return compareVersions(semver(latest.version), semver(build.version)) > 0;
 }
 
+/**
+ * The skip still counts (VM-2125): a skipped version the running build has not reached yet. Once the master runs it
+ * (or a newer build) the skip is spent.
+ */
+export function activeSkip(skipped: string | null | undefined, build: RunningBuild): string | null {
+  if (!skipped) return null;
+  return compareVersions(semver(build.version), semver(skipped)) >= 0 ? null : skipped;
+}
+
+/** `latest` is skipped: not newer than the version the owner skipped (VM-2125: a newer release notifies again). */
+export function isSkipped(latest: Pick<MasterRelease, 'version'> | null, skipped: string | null): boolean {
+  if (!latest || !skipped) return false;
+  return compareVersions(semver(latest.version), semver(skipped)) <= 0;
+}
+
 /** A nightly's release notes: the subjects of the commits since the running build, newest first. */
 function nightlyNotes(commits: readonly SourceCommit[]): string | null {
   if (commits.length === 0) return null;
@@ -388,17 +405,28 @@ export class MasterReleaseCheck {
     return this.deps.store.read() ?? EMPTY;
   }
 
-  /** The newest release of the configured channel when it is newer than the running build; else null. */
   /** The digest the last check found for `tag` (VM-62), null when it found another tag or no digest. */
   digestOf(tag: string): string | null {
     const latest = this.state().latest;
     return latest?.tag === tag ? (latest.digest ?? null) : null;
   }
 
+  /** The newest release of the configured channel when it is newer than the running build; else null. */
   available(): MasterRelease | null {
     const s = this.state();
     if (!s.latest || s.channel !== this.channel()) return null;
     return isNewer(s.latest, s.ahead, this.deps.build) ? s.latest : null;
+  }
+
+  /** The skipped version that still counts (VM-2125), null when none or the running build reached it. */
+  skipped(): string | null {
+    return activeSkip(this.deps.config().skipped_version, this.deps.build);
+  }
+
+  /** {@link available} unless the owner skipped it (VM-2125): what the notice and the Updates inbox item offer. */
+  notify(): MasterRelease | null {
+    const release = this.available();
+    return release && !isSkipped(release, this.skipped()) ? release : null;
   }
 
   /** When the next scheduled check is due (null with the check off). */

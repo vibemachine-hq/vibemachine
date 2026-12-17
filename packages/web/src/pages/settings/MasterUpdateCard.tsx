@@ -3,11 +3,13 @@
  * GHCR (`GET /system/update`) — "vX.Y.Z available" with its release notes — Check now (`POST /system/update/check`)
  * and the command that installs an available release (VM-1582: the master never updates itself; config
  * `updates.command`, else the install.sh --update line of an install.sh install). The schedule, channel and command are
- * the `updates.*` rows of the settings card below.
+ * the `updates.*` rows of the settings card below. Skip this version (VM-2125) stores the release in config
+ * `updates.skipped_version`: no notice and no Updates inbox item until a newer release; the card still shows it calmly
+ * with its install command and Undo skip.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { MasterRelease, MasterUpdateStatus } from '@vibem/shared';
-import { ArrowUpCircle, LoaderCircle, RefreshCw } from 'lucide-react';
+import { ArrowUpCircle, EyeOff, LoaderCircle, RefreshCw, Undo2 } from 'lucide-react';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { ago, fullTime } from '../../ui/format.js';
@@ -55,6 +57,55 @@ export function useMasterUpdate() {
   });
 }
 
+/**
+ * Skip this version / Undo skip (VM-2125): `updates.skipped_version` in the global config (saved at once). The Updates
+ * inbox item follows on the server; the card, the inbox and the config refetch.
+ */
+export function useSkipMasterRelease() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (version: string | null) =>
+      api.ops.patchConfig({ body: { updates: { skipped_version: version } } } as never),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: MASTER_UPDATE_KEY });
+      void qc.invalidateQueries({ queryKey: ['inbox'] });
+      void qc.invalidateQueries({ queryKey: ['config'] });
+    },
+  });
+}
+
+/**
+ * Skip this version on the Updates inbox item (VM-2125): shown while the master's newest release is available and not
+ * skipped; nothing for users who may not read the update status.
+ */
+export function SkipMasterRelease() {
+  const q = useMasterUpdate();
+  const skip = useSkipMasterRelease();
+  const s = q.data;
+  if (!s?.available || !s.latest || (s.skipped && !skip.isPending)) return null;
+  const label = releaseLabel(s.latest);
+  return (
+    <div className="flex flex-col gap-1.5" data-testid="master-update-skip">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <Button
+          disabled={skip.isPending}
+          onClick={() => skip.mutate(s.latest!.version)}
+          label={`Skip VibeMachine ${label}`}
+          className="max-md:flex-1"
+        >
+          <EyeOff size={14} aria-hidden="true" /> Skip this version
+        </Button>
+        <span className="text-[12px] text-tx3">{`No notice for ${label}; a newer release shows again.`}</span>
+      </div>
+      {skip.error ? (
+        <p role="alert" className="text-[12px] break-words text-red">
+          {errorMessage(skip.error)}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function MasterUpdateCard() {
   const q = useMasterUpdate();
   const qc = useQueryClient();
@@ -62,6 +113,7 @@ export function MasterUpdateCard() {
     mutationFn: () => api.ops.checkMasterUpdate({}) as Promise<MasterUpdateStatus>,
     onSuccess: (s) => qc.setQueryData(MASTER_UPDATE_KEY, s),
   });
+  const skip = useSkipMasterRelease();
   const s = q.data;
   const forbidden = q.error instanceof ApiError && q.error.status === 403;
   return (
@@ -94,9 +146,9 @@ export function MasterUpdateCard() {
             <span className="text-tx">{channelLabel(s.channel)}</span> ·{' '}
             <span title={s.checked_at ? fullTime(s.checked_at) : undefined}>{checkText(s)}</span>
           </p>
-          {check.error ? (
+          {check.error || skip.error ? (
             <p role="alert" className="border-b border-bd px-4 py-2 text-[12px] break-words text-red">
-              {errorMessage(check.error)}
+              {errorMessage(check.error ?? skip.error)}
             </p>
           ) : null}
           {s.error ? (
@@ -105,7 +157,37 @@ export function MasterUpdateCard() {
               {s.latest ? ' (showing what the check before found)' : ''}
             </p>
           ) : null}
-          {s.available && s.latest ? (
+          {s.available && s.latest && s.skipped ? (
+            // VM-2125: a skipped release, calm: no notes, its install command and Undo skip.
+            <div className="border-b border-bd px-4 py-3" data-testid="master-update-skipped">
+              <div className="flex flex-wrap items-center gap-2">
+                <EyeOff size={15} className="text-tx3" aria-hidden="true" />
+                <span className="text-[13px] text-tx2">{releaseLabel(s.latest)} available (skipped)</span>
+                {s.latest.url ? (
+                  <a
+                    href={s.latest.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-[12px] text-blue hover:underline"
+                  >
+                    {s.latest.kind === 'nightly' ? 'Changes on GitHub' : 'Release page'}
+                  </a>
+                ) : null}
+                <Button
+                  disabled={skip.isPending}
+                  onClick={() => skip.mutate(null)}
+                  label={`Undo skip of ${releaseLabel(s.latest)}`}
+                  className="ml-auto max-md:ml-0 max-md:w-full"
+                >
+                  <Undo2 size={14} aria-hidden="true" /> Undo skip
+                </Button>
+              </div>
+              <p className="mt-1 text-[12px] text-tx3">
+                No update notice and no inbox item for it; a newer release shows again.
+              </p>
+              <HowLine status={s} />
+            </div>
+          ) : s.available && s.latest ? (
             <div className="border-b border-bd px-4 py-3" data-testid="master-update-available">
               <div className="flex flex-wrap items-center gap-2">
                 <ArrowUpCircle size={16} className="text-green" aria-hidden="true" />
@@ -129,6 +211,14 @@ export function MasterUpdateCard() {
                     {s.latest.kind === 'nightly' ? 'Changes on GitHub' : 'Release page'}
                   </a>
                 ) : null}
+                <Button
+                  disabled={skip.isPending}
+                  onClick={() => skip.mutate(s.latest!.version)}
+                  label={`Skip VibeMachine ${releaseLabel(s.latest)}`}
+                  className="ml-auto max-md:ml-0 max-md:w-full"
+                >
+                  <EyeOff size={14} aria-hidden="true" /> Skip this version
+                </Button>
               </div>
               <HowLine status={s} />
               {s.latest.notes ? (

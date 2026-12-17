@@ -2227,6 +2227,16 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       nullLabel: 'install.sh line',
     },
+    'updates.skipped_version': {
+      subgroup: 'updates',
+      label: 'Skipped version',
+      description:
+        'A VibeMachine release you skipped (Skip this version on the update notice or the Updates inbox item): it ' +
+        'shows no notice and no inbox item; a newer release does again. Updating to it clears it. Empty: none skipped.',
+      control: text,
+      effect: 'immediate',
+      nullLabel: 'none',
+    },
     'workshop.sleep_after_days': {
       subgroup: 'retention',
       label: 'Workshop sleeps after',

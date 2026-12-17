@@ -63,6 +63,7 @@ import { HeldItems, useLiveList } from '../ui/liveList.js';
 import { CredentialDialog } from './AccountAdd.js';
 import { DeviceLoginDialog } from './AccountLogins.js';
 import { Button, Segmented } from './controls.js';
+import { SkipMasterRelease } from './settings/MasterUpdateCard.js';
 import { OwnerCheckAnswer, OwnerChecklist, ownerCheckParts } from './OwnerCheck.js';
 import { CommandBlock } from './provisions/AddNodeDialog.js';
 import { DesignScreens, DesignVariants, isDesignReview, isVariantsReview, VARIANT_PICK } from './DesignScreens.js';
@@ -601,6 +602,19 @@ export function isUpdateDigest(item: Pick<InboxItem, 'type' | 'status' | 'dedup_
     item.status === 'open' &&
     item.dedup_key === 'updates' &&
     item.context.includes('`vibem tool update ')
+  );
+}
+
+/**
+ * The open updates digest with a newer master release (VM-2125: Skip this version): the digest's line
+ * "VibeMachine v0.4.0 → v0.5.0 (channel …)".
+ */
+export function isMasterUpdateItem(item: Pick<InboxItem, 'type' | 'status' | 'dedup_key' | 'context'>): boolean {
+  return (
+    item.type === 'update' &&
+    item.status === 'open' &&
+    item.dedup_key === 'updates' &&
+    /^VibeMachine \S+ → .+\(channel /m.test(item.context)
   );
 }
 
@@ -1971,6 +1985,11 @@ function InboxCard({
             <UpdateAll />
           </div>
         ) : null}
+        {isMasterUpdateItem(item) ? (
+          <div className="px-3 pb-2.5">
+            <SkipMasterRelease />
+          </div>
+        ) : null}
         {item.type === 'health' && item.status === 'open' ? (
           <div className="px-3 pb-2.5" data-testid="got-it">
             <GotIt item={item} similar={similar} mutations={mutations} />
@@ -2547,6 +2566,11 @@ function DetailCard({
             Installs the offered tool versions on their nodes (smoke-tested; running sessions keep theirs). OS updates
             and node agents are applied with the commands above.
           </p>
+        </Section>
+      ) : null}
+      {isMasterUpdateItem(item) ? (
+        <Section label="VibeMachine release">
+          <SkipMasterRelease />
         </Section>
       ) : null}
       {open && item.type === 'health' ? (

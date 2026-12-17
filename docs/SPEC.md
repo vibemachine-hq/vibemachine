@@ -8630,6 +8630,13 @@ release's image tag (e.g. `deploy.sh --tag {tag}`, source `config`), else on an 
 Settings offers it in a field with a copy button, `vibem system update check` prints it. The check records the tag's
 manifest digest (VM-62) with the release. Nothing installs by itself; a stored `updates.auto_apply` (older builds) is
 dropped when the config is read. Scenario: `packages/master/test/master-update.test.ts`.
+*Skip this version (VM-2125):* Skip this version on Settings › Updates & backups and on the Updates inbox item (or
+`vibem system update skip [<version>]`) stores the release's version in config `updates.skipped_version` (global,
+null = none). While the newest release is not newer than it, `GET /system/update` reports `skipped: true` and the
+Updates item has no master line (resolved when nothing else is due); Settings still shows it calmly as
+"vX.Y.Z available (skipped)" with its install command and Undo skip (`vibem system update unskip`). A newer release
+(a higher version on either channel) notifies again. A master started on the skipped version or a newer one clears the
+key (it no longer counts once the running build reached it).
 
 #### 17.45.10 Agent steps (VM-1190)
 An `agent` step starts a run of the pipeline's project (`RunService.start`, actor `pipeline`): a `test` step a test

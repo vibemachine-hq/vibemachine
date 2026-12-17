@@ -10,7 +10,14 @@ import {
   type MasterRelease,
   type MasterUpdateStatus,
 } from '@vibem/shared';
-import { isNewer, type MasterReleaseCheck, type RunningBuild, type UpdatesConfig } from './release-check.js';
+import {
+  activeSkip,
+  isNewer,
+  isSkipped,
+  type MasterReleaseCheck,
+  type RunningBuild,
+  type UpdatesConfig,
+} from './release-check.js';
 
 /** `GET /system/update` (pure assembly). */
 export function masterUpdateStatus(input: {
@@ -25,6 +32,7 @@ export function masterUpdateStatus(input: {
   const latest: MasterRelease | null = s.channel === channel ? s.latest : null;
   const image = input.build.image;
   const available = isNewer(latest, s.ahead, input.build);
+  const skippedVersion = activeSkip(input.config.skipped_version, input.build);
   return {
     check: input.config.check,
     channel,
@@ -37,6 +45,8 @@ export function masterUpdateStatus(input: {
     },
     latest,
     available,
+    skipped_version: skippedVersion,
+    skipped: available && isSkipped(latest, skippedVersion),
     checked_at: s.checked_at,
     next_check_at: input.check.nextCheckAt(),
     error: s.error,
