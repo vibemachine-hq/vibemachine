@@ -1335,6 +1335,15 @@ export const NodeRunStartMessage = z.object({
      */
     resume_from_account: z.object({ id: Ulid, name: z.string().min(1).max(200) }).optional(),
     /**
+     * Shared session container (VM-2121): sessions with the same key run as processes in one worker container of the
+     * node (the global controller's chats) instead of a container each. Older nodes ignore it (a container each); the
+     * node falls back to a container of its own when the session does not fit the shared one (other mounts or network).
+     */
+    share_key: z
+      .string()
+      .regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
+      .optional(),
+    /**
      * A long-lived controller/chat session (protocol 16, task 359): stdin stays open across turns, user messages come
      * as `run.input`, and after `idle_minutes` without input the CLI is let go — outcome `idle`, the session dir and
      * worktree are kept for a resume (`resume_session`).
