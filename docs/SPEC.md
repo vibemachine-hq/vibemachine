@@ -2782,7 +2782,7 @@ dev|test|merge] [--global]`.
   note under `warn` and a block under `block` (fail closed). Pull requests (integration `pull_request`) are not scanned.
 - **Merges held for untrusted input (task VM-856):** a run that worked on an untrusted task (§17.13 "Untrusted external
   content", VM-844: one in its `task_ids` or one it acted on, by its events) or read an untrusted integration result
-  (`integration.called` with `untrusted: true`, e.g. `vibem forge issue show`) is not merged on its own. Before the
+  (`integration.called` with `untrusted: true`, e.g. `vibem issue show`) is not merged on its own. Before the
   secret scan, its branches stay unmerged (merge status `held` with `sources`, event `run.merge_held`, run log `warn`),
   one **hold task** (type `merge`, priority 0, `backlog`, untrusted, labels `merge`, `untrusted`; no run picks it) names
   them and the run's review tasks depend on it (no test run verifies unmerged work), and one owner-only approval
@@ -6009,8 +6009,7 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   `tools/<name>/<pinned>/bin` on the session PATH; the run's `stamps.cli_version` is the pinned version. Updates keep
   every version pinned by the global config or a non-archived project (`tools.update {keep}`).
 - **Accounts**: `vibem account login <name> [--node]` runs the provider's login (device-code flow where available) in
-  a throwaway container writing into `accounts/<id>/`; or `vibem account import <name> --from <dir>` copies an
-  existing login once. Account state (ok/limited/invalid) is detected from adapter errors (e.g. "refresh token already
+  a throwaway container writing into `accounts/<id>/`. Account state (ok/limited/invalid) is detected from adapter errors (e.g. "refresh token already
   used" → `invalid` + inbox item "re-login account X").
 - **No provider CLI in any image** (decision 45, task 259): `vibemachine-run` carries no claude/codex. A run whose
   provider has no `tools/<provider>/current` on its node first installs the registry's latest version (smoke-tested,
