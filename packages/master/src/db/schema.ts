@@ -598,6 +598,11 @@ export const runs = sqliteTable(
      * summaries stay memory `run_summary`.
      */
     summary: text('summary'),
+    /**
+     * The global controller's chat of a controller run (VM-2120): each chat is its own chain of controller sessions;
+     * null = the main chat (and every project controller's run).
+     */
+    chat_id: text('chat_id'),
   },
   (t) => [
     index('runs_project_idx').on(t.project_id, t.created_at),
@@ -1098,8 +1103,29 @@ export const controllerPending = sqliteTable(
     redelivery: bool('redelivery').notNull().default(false),
     owner_noted: bool('owner_noted').notNull().default(false),
     created_at: text('created_at').notNull(),
+    /** The global controller chat the message goes to (VM-2120); null = the main chat. */
+    chat_id: text('chat_id'),
   },
   (t) => [index('controller_pending_project_idx').on(t.project_id)],
+);
+
+/**
+ * The global controller's extra chats (VM-2120): up to `CONTROLLER_CHAT_LIMIT` open chats with the main chat (which has
+ * no row: its runs have `chat_id` null). Each is its own chain of controller sessions; closing one ends its session.
+ */
+export const controllerChats = sqliteTable(
+  'controller_chats',
+  {
+    id: text('id').primaryKey(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    created_by: text('created_by').notNull(),
+    created_at: text('created_at').notNull(),
+    closed_at: text('closed_at'),
+  },
+  (t) => [index('controller_chats_project_idx').on(t.project_id)],
 );
 
 /** Chat requests (task VM-994): structured requests a session sends into its chat, answered by the owner inline. */

@@ -1,6 +1,6 @@
 /** Messages held for a controller at its usage limit (task VM-645). */
 import type { ControllerPendingMessage } from '@vibem/shared';
-import { asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { controllerPending } from '../schema.js';
 import type { RepoContext } from './context.js';
 
@@ -14,6 +14,8 @@ export interface ControllerPendingInput {
   redelivery?: boolean;
   /** Keeps the order of messages taken back from a failed turn (they are older than what came in meanwhile). */
   created_at?: string;
+  /** The global controller chat it goes to (VM-2120); null/absent = the main chat. */
+  chat_id?: string | null;
 }
 
 export type ControllerPendingRow = ControllerPendingMessage & { owner_noted: boolean };
@@ -34,17 +36,27 @@ export function controllerPendingRepository({ db, newId, now }: RepoContext) {
           redelivery: input.redelivery ?? false,
           owner_noted: false,
           created_at: input.created_at ?? now(),
+          chat_id: input.chat_id ?? null,
         })
         .returning()
         .get();
     },
 
-    /** Oldest first. */
-    list(projectId?: string): ControllerPendingRow[] {
+    /**
+     * Oldest first. `chat` (VM-2120): only the messages of one global controller chat (null = the main chat); absent =
+     * every chat's.
+     */
+    list(projectId?: string, chat?: string | null): ControllerPendingRow[] {
       const q = db.select().from(controllerPending);
-      return (projectId ? q.where(eq(controllerPending.project_id, projectId)) : q)
-        .orderBy(asc(controllerPending.created_at), asc(controllerPending.id))
-        .all();
+      const where = and(
+        projectId ? eq(controllerPending.project_id, projectId) : undefined,
+        chat === undefined
+          ? undefined
+          : chat === null
+            ? isNull(controllerPending.chat_id)
+            : eq(controllerPending.chat_id, chat),
+      );
+      return (where ? q.where(where) : q).orderBy(asc(controllerPending.created_at), asc(controllerPending.id)).all();
     },
 
     /** A newer limit state for every held message of the project. */

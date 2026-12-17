@@ -310,23 +310,33 @@ export function registerRunRoutes(
       runs.compact(runs.load(params.id), actorOf(principal), body.instructions),
     );
     if (globalController) {
-      registerRoute(api, routes.refreshGlobalController, deps, ({ principal }) =>
-        globalController.refresh(actorOf(principal)),
+      registerRoute(api, routes.refreshGlobalController, deps, ({ query, principal }) =>
+        globalController.refresh(actorOf(principal), query.chat),
       );
-      registerRoute(api, routes.getGlobalController, deps, () => {
-        const run = globalController.current();
+      registerRoute(api, routes.getGlobalController, deps, ({ query }) => {
+        const run = globalController.current(query.chat);
         if (!run) throw HttpError.notFound('the global controller has no session');
         return run;
       });
-      registerRoute(api, routes.compactGlobalController, deps, ({ body, principal }) =>
-        globalController.compact(actorOf(principal), body.instructions),
+      registerRoute(api, routes.compactGlobalController, deps, ({ query, body, principal }) =>
+        globalController.compact(actorOf(principal), body.instructions, query.chat),
       );
-      registerRoute(api, routes.getGlobalControllerPending, deps, () => {
+      registerRoute(api, routes.getGlobalControllerPending, deps, ({ query }) => {
         const project = globalController.project();
-        return project ? runs.controllerPending(project) : { limited_until: null, items: [] };
+        return project
+          ? runs.controllerPending(project, globalController.chatOf(query.chat))
+          : { limited_until: null, items: [] };
       });
-      registerRoute(api, routes.sayGlobalController, deps, ({ body, principal }) =>
-        globalController.say(body.text, actorOf(principal), body.attachments ?? []),
+      registerRoute(api, routes.sayGlobalController, deps, ({ query, body, principal }) =>
+        globalController.say(body.text, actorOf(principal), body.attachments ?? [], { chat: query.chat ?? null }),
+      );
+      // The global controller's chats (VM-2120).
+      registerRoute(api, routes.getControllerChats, deps, () => globalController.chats());
+      registerRoute(api, routes.createControllerChat, deps, ({ body, principal }) =>
+        globalController.openChat(body, actorOf(principal)),
+      );
+      registerRoute(api, routes.closeControllerChat, deps, ({ params, principal }) =>
+        globalController.closeChat(params.chat, actorOf(principal)),
       );
     }
     registerRoute(api, routes.inputRun, deps, ({ params, body, principal }) =>

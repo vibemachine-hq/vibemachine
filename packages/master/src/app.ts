@@ -6029,8 +6029,9 @@ export async function buildApp({
             // them now (starting, no node) gets them once a session runs; the owner's get the 409 and send again.
             const held = actor === 'system' ? { ...opts, hold_if_unavailable: true } : opts;
             if (run.mode === 'controller') {
+              // Back to the chat that made the request (VM-2120); a chat closed meanwhile: the main chat.
               return project.internal && global
-                ? global.say(text, actor, attachments, held)
+                ? global.say(text, actor, attachments, { ...held, chat: run.chat_id ?? null, orMain: true })
                 : runs.controllerSay(project, text, actor, attachments, held);
             }
             throw HttpError.conflict(`the chat ${run.id} ended; its requests can no longer be answered`, {

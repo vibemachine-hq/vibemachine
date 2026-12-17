@@ -65,6 +65,8 @@ export interface RunInput {
   stamps?: Partial<RunStamps>;
   resources?: RunResources | null;
   pipeline_step?: RunPipelineStep | null;
+  /** The global controller chat of a controller run (VM-2120); null = the main chat. */
+  chat_id?: string | null;
 }
 
 export type RunUpdate = Partial<Omit<RunRecord, 'id' | 'project_id' | 'created_at' | 'stamps'>> & {
@@ -141,6 +143,7 @@ export function runRepository({ db, newId, now }: RepoContext) {
             stamps: { ...EMPTY_RUN_STAMPS, ...input.stamps },
             resources: input.resources ?? null,
             pipeline_step: input.pipeline_step ?? null,
+            chat_id: input.chat_id ?? null,
           })
           .returning()
           .get(),

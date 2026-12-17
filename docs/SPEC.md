@@ -3249,6 +3249,16 @@ event's `data.placement`.
   OK → setup**: it proposes (name, goal, milestones, first tasks, repos, questions) in chat or as a `proposal` inbox
   item, waits for the owner's agreement, then creates the project, milestones, tasks and decision memory through
   `vibem`. Its UI page (chat) comes with the controller chat component (task 406).
+  **Chats** (owner decision 2026-12-17, VM-2116/VM-2120): the owner holds up to 5 chats with the global controller at
+  once (the main chat included; another is refused, 409 `chat_limit`). Each chat is its own chain of controller
+  sessions (`Run.chat_id`, null = the main chat) with its own provider session, context, transcript, run branch and
+  refresh summaries (tag `chat:<id>`; a chat's next session starts from its own chat's summary); memory, the inbox and
+  the workspace repo are shared, and every chat's branch is merged when its session ends, as before. Events nobody
+  addressed (inbox cards, health items, notices, Telegram) go to the main chat; a session's chat requests, follow-ups
+  and their answers return to its chat (to the main chat once it is closed). An idle chat sleeps like any controller
+  session and resumes on its next message; messages held for a usage limit wait per chat. A chat is closed with
+  `DELETE /controller/chats/:chat` (its session ends after its refresh summary); the main chat cannot be closed. All
+  chats share one worker container on their node: VM-2121 (until then each chat session is its own container).
 - **Controllers can change every setting** the UI can (config at every layer, prompt builder options and free-text
   blocks, MCP entries, skills, repos, nodes/accounts for the global controller), always through the API with audit
   events; destructive changes (delete project/repo, remove node, secrets) ask the owner for confirmation in chat.

@@ -755,6 +755,8 @@ export const ControllerPendingMessage = named(
     /** The controller got it already in a turn that failed on the limit; it goes in again. */
     redelivery: z.boolean(),
     created_at: Timestamp,
+    /** The global controller chat it goes to (VM-2120); null/absent = the main chat. */
+    chat_id: z.string().nullable().optional(),
   }),
 );
 export type ControllerPendingMessage = z.infer<typeof ControllerPendingMessage>;
@@ -770,6 +772,62 @@ export const ControllerPendingList = named(
   }),
 );
 export type ControllerPendingList = z.infer<typeof ControllerPendingList>;
+
+/** At most this many chats with the global controller are open at once, the main chat included (VM-2120). */
+export const CONTROLLER_CHAT_LIMIT = 5;
+/** The main chat's id in the chat list and the `chat` query (VM-2120); its runs store `chat_id` null. */
+export const MAIN_CONTROLLER_CHAT = 'main';
+
+/** `?chat=` of the global controller's routes (VM-2120): one of its chats; absent or `main` = the main chat. */
+export const ControllerChatQuery = named(
+  'ControllerChatQuery',
+  z.object({ chat: z.string().trim().min(1).max(40).optional() }),
+);
+export type ControllerChatQuery = z.infer<typeof ControllerChatQuery>;
+
+/** One chat with the global controller (VM-2120): its own chain of controller sessions. */
+export const ControllerChat = named(
+  'ControllerChat',
+  z.object({
+    /** `main` for the main chat, else the chat's id. */
+    id: z.string(),
+    title: z.string(),
+    /** The main chat gets the events nobody addressed (inbox cards, health items, notices); it cannot be closed. */
+    main: z.boolean(),
+    /** Null for the main chat (it always exists). */
+    created_at: Timestamp.nullable(),
+    created_by: z.string().nullable(),
+    /** Its current session (not ended), else null: the next message starts one. */
+    run_id: z.string().nullable(),
+    /** That session's status (`running` = working or waiting for input, `idle` = sleeping); null without one. */
+    status: RunStatus.nullable(),
+    /** Its newest session in any state (the history to show), else null. */
+    last_run_id: z.string().nullable(),
+  }),
+);
+export type ControllerChat = z.infer<typeof ControllerChat>;
+
+/** `GET /controller/chats` (VM-2120): the open chats, the main chat first, then oldest first. */
+export const ControllerChatList = named(
+  'ControllerChatList',
+  z.object({
+    items: z.array(ControllerChat),
+    /** {@link CONTROLLER_CHAT_LIMIT}. */
+    limit: z.number().int().positive(),
+  }),
+);
+export type ControllerChatList = z.infer<typeof ControllerChatList>;
+
+/** `POST /controller/chats` (VM-2120): a new chat, optionally opened with its first message. */
+export const ControllerChatCreate = named(
+  'ControllerChatCreate',
+  z.object({
+    title: z.string().trim().min(1).max(120).optional(),
+    /** The first message: starts the chat's session at once. */
+    text: z.string().trim().min(1).max(20_000).optional(),
+  }),
+);
+export type ControllerChatCreate = z.infer<typeof ControllerChatCreate>;
 
 /** `PATCH /runs/:id/inputs/:input_id` (task VM-172): new text of a message that is still queued. */
 export const RunInputPatch = named('RunInputPatch', z.object({ text: z.string().trim().min(1).max(20_000) }));
@@ -921,6 +979,11 @@ export const Run = named(
     summary: z.string().nullable().optional(),
     /** GET /runs/:id only. Guarded work defers integration until the run ends (VM-2002). */
     work_kind: z.enum(['dev', 'research', 'design']).optional(),
+    /**
+     * The global controller chat of a controller run (VM-2120): each chat is its own chain of controller sessions;
+     * null/absent = the main chat (and every project controller's run).
+     */
+    chat_id: z.string().nullable().optional(),
   }),
   'One agent session in a container (SPEC §4.6)',
 );
