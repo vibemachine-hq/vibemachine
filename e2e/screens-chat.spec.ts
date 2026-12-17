@@ -196,7 +196,7 @@ test('chat: controller chat', { tag: ['@smoke', '@both'] }, async ({ page }, inf
       await create.getByRole('button', { name: 'Open chat' }).click();
       await expect(create).toBeHidden();
       await expect(title).toContainText('Release notes');
-      await expect(page.getByText('Your first message starts the session.')).toBeVisible();
+      await expect(page.getByText('Your first message starts the session.').first()).toBeVisible();
       await title.getByRole('button', { name: 'Close chat' }).click();
       const close = page.getByRole('dialog', { name: 'Close chat' });
       await close.getByRole('button', { name: 'Close chat' }).click();
