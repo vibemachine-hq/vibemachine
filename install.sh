@@ -398,7 +398,9 @@ fi
 docker_hint() {
   id=""
   [ -r /etc/os-release ] && id="$(sed -n 's/^ID=//p' /etc/os-release | tr -d '"')"
+  # Each "or" follows a real first option (VM-2115: the example line had gone missing after "e.g.:").
   say "Install Docker Engine with the Compose plugin first, e.g.:" >&2
+  say "  curl -fsSL https://get.docker.com | sh   # Docker's convenience script" >&2
   [ -n "$id" ] && say "  or follow https://docs.docker.com/engine/install/$id/" >&2
   say "  or use the standalone install: curl -fsSL https://github.com/$REPO/releases/latest/download/install.sh | sudo sh -s -- --native" >&2
   say "then add your user to the docker group (sudo usermod -aG docker \$USER, log in again) and re-run." >&2
