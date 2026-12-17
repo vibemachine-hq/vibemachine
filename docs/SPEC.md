@@ -3258,7 +3258,19 @@ event's `data.placement`.
   and their answers return to its chat (to the main chat once it is closed). An idle chat sleeps like any controller
   session and resumes on its next message; messages held for a usage limit wait per chat. A chat is closed with
   `DELETE /controller/chats/:chat` (its session ends after its refresh summary); the main chat cannot be closed. All
-  chats share one worker container on their node: VM-2121 (until then each chat session is its own container).
+  chats share one worker container on their node (VM-2121): the master sends the internal project's controller
+  sessions (not host runs) with `run.start.share_key` (`controller-<project id>`) and prefers a live sibling chat's
+  node; the node's Docker runtime starts one holder container `vibem-run-shared-<key>` (the run image on
+  `sleep infinity`, label `vibem.share`) with one read-write mount of the project's sessions dir and the shared node
+  mounts, and runs each session as a `docker exec` of the run entrypoint in it (own worktree cwd, own session dir,
+  secrets on stdin as before). The holder's memory and pids limits are the sum of its live sessions' (container
+  update); a stop sends INT to the session's process and then KILL to every process of that run id in the holder;
+  the exit code comes from the exec; the holder is removed when its last session ends. A session falls back to a
+  container of its own when its mounts, devices, egress rules, root shell, Docker-in-run or session files do not fit
+  the live holder. Known limits: run control (pause, live limit changes), run-monitor stats, terminals and tunnels
+  address `vibem-run-<id>` and do not reach a shared session; the entrypoint's pids figure is holder-wide; a node
+  restart reaps the holder (interactive sessions are never adopted) and each chat resumes its kept provider session
+  on its next message.
 - **Controllers can change every setting** the UI can (config at every layer, prompt builder options and free-text
   blocks, MCP entries, skills, repos, nodes/accounts for the global controller), always through the API with audit
   events; destructive changes (delete project/repo, remove node, secrets) ask the owner for confirmation in chat.

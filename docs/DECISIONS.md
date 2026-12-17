@@ -5975,3 +5975,12 @@ back to it. The master keeps one controller per project and adds a chat key to t
 run branch per session, merged when the session ends as before, so two chats never commit onto one branch. Held
 messages (VM-645) carry the chat too. Hosting all chats in one worker container is a node runtime change of its own
 (VM-2121, chats as sessions exec'd into one holder container); until it lands each chat session is its own container.
+
+### 2026-12-17 — One holder container for the global controller's chats (VM-2121)
+
+The node hosts the global controller's chat sessions as `docker exec` sessions in one holder container per share key
+(`run.start.share_key`, optional, no protocol bump: an older node ignores it and starts a container per session). A
+session whose mounts or devices differ from the live holder's falls back to its own container instead of restarting
+the holder under live chats. The holder is not adopted after a node restart: interactive sessions were never adopted,
+and the chats resume their provider sessions on the next message. SPEC §10 (Chats) lists what does not reach a shared session
+yet (run control, monitor stats, terminals, tunnels).

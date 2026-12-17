@@ -22,6 +22,7 @@ import { DeviceService } from '../nodes/devices.js';
 import { TaskService } from '../tasks/service.js';
 import { isLimitKept } from './limit-resume.js';
 import {
+  controllerShareKey,
   dockerInRunBudget,
   LIMIT_KEEP_AFTER_S,
   NodeRunDispatcher,
@@ -2156,6 +2157,25 @@ describe('permissions snapshot (task VM-900)', () => {
     const ctl = mkRun({ mode: 'controller' } as never);
     await dispatcher.start(ctl, { message: 'Status?' });
     expect(mdb.repos.runs.get(ctl.id)!.stamps.permissions).toBeUndefined();
+  });
+});
+
+describe('global controller chats share one container (VM-2121)', () => {
+  it('the internal project controller gets share_key; host runs, project controllers and work runs do not', async () => {
+    const internal = mdb.repos.projects.create({ slug: 'vibem-internal', name: 'Internal', internal: true } as never);
+    const inInternal = (extra: Partial<Run> = {}) =>
+      mkRun({ project_id: internal.id, mode: 'controller', ...extra } as never);
+    await dispatcher.start(inInternal(), { message: 'Status?' });
+    expect(sent.at(-1)!.run.share_key).toBe(controllerShareKey(internal.id));
+    await dispatcher.start(inInternal({ chat_id: 'C1' } as never), { message: 'Side chat' });
+    expect(sent.at(-1)!.run.share_key).toBe(controllerShareKey(internal.id));
+    await dispatcher.start(inInternal({ runtime: 'host' } as never), { message: 'On the host' });
+    expect(sent.at(-1)!.run.share_key).toBeUndefined();
+    await dispatcher.start(mkRun({ mode: 'controller' } as never), { message: 'Project controller' });
+    expect(sent.at(-1)!.run.share_key).toBeUndefined();
+    await dispatcher.start(mkRun());
+    expect(sent.at(-1)!.run.share_key).toBeUndefined();
+    expect(controllerShareKey('01ABC')).toBe('controller-01abc');
   });
 });
 
