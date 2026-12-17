@@ -5984,3 +5984,13 @@ session whose mounts or devices differ from the live holder's falls back to its 
 the holder under live chats. The holder is not adopted after a node restart: interactive sessions were never adopted,
 and the chats resume their provider sessions on the next message. SPEC §10 (Chats) lists what does not reach a shared session
 yet (run control, monitor stats, terminals, tunnels).
+
+### 2026-12-17 — Making another chat the main one swaps sessions, not the routing (VM-2117)
+
+The owner may make any open chat the main one (then close the former main chat). The master keeps "null chat = main
+chat" for routing and swaps the two chats' sessions instead (`runs.chat_id` and held messages, one transaction): every
+delivery path stays as it was and the id `main` always names the main chat; the history follows the title. A refresh
+summary belongs to the chat of the session it summarises (looked up by its `run:<id>` tag), so a swapped chat still
+starts from its own summary. The main chat's title lives in a `controller_chats` row with `main` set, which never counts
+against the limit and is never closed. Unread markers are kept per browser (localStorage), not on the master: one owner,
+and the list's `last_activity_at` is all the master has to give.

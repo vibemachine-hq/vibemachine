@@ -200,7 +200,7 @@ async function polish(dir) {
   // The global controller's chat shows three chat widgets (VM-1003, VM-996): a chart, a table and a questions window.
   const session = sql
     .prepare(
-      "SELECT r.id, r.project_id FROM runs r JOIN projects p ON p.id = r.project_id WHERE p.slug = 'global-controller' AND r.mode = 'controller' ORDER BY r.created_at DESC",
+      "SELECT r.id, r.project_id FROM runs r JOIN projects p ON p.id = r.project_id WHERE p.slug = 'global-controller' AND r.mode = 'controller' AND r.chat_id IS NULL ORDER BY r.created_at DESC",
     )
     .get();
   if (session) {
