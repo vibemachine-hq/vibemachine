@@ -174,6 +174,14 @@ export function runSummaryText(
  */
 const modeTag = (run: Pick<Run, 'mode' | 'pipeline_step'>) => (run.pipeline_step ? 'pipeline' : run.mode);
 
+/**
+ * The tag of a global controller chat's summaries (VM-2120): `chat:<id>`; none for the main chat. The next session of
+ * that chat starts from its own chat's summary, not another chat's.
+ */
+export const controllerChatTag = (chat: string) => `chat:${chat}`;
+const chatTags = (run: Pick<Run, 'mode' | 'chat_id'>): string[] =>
+  run.mode === 'controller' && run.chat_id ? [controllerChatTag(run.chat_id)] : [];
+
 /** Title prefix of the inbox items the post-run "Needs you" check files (task VM-245). */
 export const NEEDS_YOU_TITLE = 'Needs you (from';
 
@@ -234,9 +242,9 @@ export class RunSummaries {
 
   private extra(run: Run): string[] {
     try {
-      return this.opts.extraTags?.(run) ?? [];
+      return [...chatTags(run), ...(this.opts.extraTags?.(run) ?? [])];
     } catch {
-      return [];
+      return chatTags(run);
     }
   }
 
@@ -520,7 +528,12 @@ export class RunSummaries {
         kind: 'run_summary',
         title: controllerSummaryTitle(run.id, reason, why),
         body: lines.join('\n'),
-        tags: [runTag(run.id), modeTag(run), ...(why === 'refresh' ? ['refresh'] : ['ended', 'generated'])],
+        tags: [
+          runTag(run.id),
+          modeTag(run),
+          ...(why === 'refresh' ? ['refresh'] : ['ended', 'generated']),
+          ...chatTags(run),
+        ],
         task_ids: run.task_ids,
         ...(previous ? { supersedes: previous.id } : {}),
       },

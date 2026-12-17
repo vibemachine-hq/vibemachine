@@ -5964,3 +5964,14 @@ node streams them from the artifact store over node protocol 49 into the workspa
 artifact store's largest object), `total_max_mb` ≤ 1024, `image_max_mb` ≤ 24 (images still travel inline as provider
 image input). A protocol-48 node is refused a large message attachment (409) and gets no large task files.
 
+
+### 2026-12-17 — Parallel chats with the global controller (VM-2116, VM-2120)
+
+Owner decision 2026-12-17: up to 5 chats with the global controller at once, each its own provider session; memory,
+inbox and the workspace repo shared; unaddressed events to one main chat; a chat's own requests, follow-ups and answers
+back to it. The master keeps one controller per project and adds a chat key to the global controller's controller runs
+(`runs.chat_id`, null = the main chat, so every existing run and every project controller stays as it was) and a
+`controller_chats` table for the other chats (the main chat has no row and cannot be closed). Each chat keeps its own
+run branch per session, merged when the session ends as before, so two chats never commit onto one branch. Held
+messages (VM-645) carry the chat too. Hosting all chats in one worker container is a node runtime change of its own
+(VM-2121, chats as sessions exec'd into one holder container); until it lands each chat session is its own container.

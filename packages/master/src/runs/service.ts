@@ -671,6 +671,8 @@ export class RunService {
          * of a lost session).
          */
         preamble?: string;
+        /** The global controller chat a controller session belongs to (VM-2120); null/absent = the main chat. */
+        chat?: string | null;
       };
       /** The scheduler's lane for this dev run (null = the main stream); wins over `body.lane`. */
       lane?: Lane | null;
@@ -1066,6 +1068,7 @@ export class RunService {
         task_ids: taskIds,
         lane_id: lane?.id ?? null,
         ...(opts.pipelineStep ? { pipeline_step: opts.pipelineStep } : {}),
+        ...(interactive?.mode === 'controller' && interactive.chat ? { chat_id: interactive.chat } : {}),
         as_root: asRoot,
         full_access: fullAccess,
         runtime,
@@ -2088,8 +2091,13 @@ export class RunService {
   }
 
   /** `POST /projects/:id/controller/compact` · `/controller/compact` (task VM-79): the controller's own session. */
-  async controllerCompact(project: Project, actor: string, instructions?: string): Promise<Run> {
-    const current = this.controllerOf(project);
+  async controllerCompact(
+    project: Project,
+    actor: string,
+    instructions?: string,
+    chat: string | null = null,
+  ): Promise<Run> {
+    const current = this.controllerOf(project, chat);
     if (!current || refreshPending(current)) throw HttpError.notFound('the controller has no session to compact');
     return this.compact(current, actor, instructions);
   }
@@ -2568,11 +2576,14 @@ export class RunService {
   /**
    * The project's pinned controller session (task 76): its newest controller run that is not over, or null. A session
    * whose refresh its node has not confirmed yet yields to a fresh one started meanwhile (VM-1418: moved mid-turn).
+   * `chat` (VM-2120): the global controller's chat (null = the main chat, the only one of a project controller).
    */
-  controllerOf(project: Project): Run | null {
+  controllerOf(project: Project, chat: string | null = null): Run | null {
     const runs = this.opts.repos.runs
       .list({ project_id: project.id })
-      .filter((r) => r.mode === 'controller' && !ENDED_RUN_STATUSES.has(r.status)) as Run[];
+      .filter(
+        (r) => r.mode === 'controller' && !ENDED_RUN_STATUSES.has(r.status) && (r.chat_id ?? null) === chat,
+      ) as Run[];
     runs.sort((a, b) => b.created_at.localeCompare(a.created_at));
     return runs.find((r) => !refreshPending(r)) ?? runs[0] ?? null;
   }
@@ -2616,11 +2627,27 @@ export class RunService {
    * elevated one at once, mid-turn too (the host runtime removes its sudoers drop-in with the unit). The next message
    * starts a session with the right rights; the chat keeps its history (earlier sessions, refresh summary).
    */
-  async dangerChanged(project: Project): Promise<Run | null> {
-    const current = this.controllerOf(project);
-    if (!current || !this.dangerMismatch(project, current)) return null;
-    const on = dangerActive(this.config(project), 'danger_mode', this.now());
-    return this.refreshSession(current, 'system', on ? 'danger mode started' : 'danger mode ended');
+  async dangerChanged(project: Project, chat?: string | null): Promise<Run | null> {
+    // Every chat of the global controller (VM-2120); `chat` = only that one.
+    const chats = chat === undefined ? this.controllerChatsOf(project) : [chat];
+    let out: Run | null = null;
+    for (const c of chats) {
+      const current = this.controllerOf(project, c);
+      if (!current || !this.dangerMismatch(project, current)) continue;
+      const on = dangerActive(this.config(project), 'danger_mode', this.now());
+      const ended = await this.refreshSession(current, 'system', on ? 'danger mode started' : 'danger mode ended');
+      if (c === null || !out) out = ended;
+    }
+    return out;
+  }
+
+  /** The chats with a live controller session in `project` (VM-2120): null = the main chat. */
+  private controllerChatsOf(project: Project): (string | null)[] {
+    const chats = new Set<string | null>([null]);
+    for (const r of this.opts.repos.runs.list({ project_id: project.id }) as Run[]) {
+      if (r.mode === 'controller' && !ENDED_RUN_STATUSES.has(r.status)) chats.add(r.chat_id ?? null);
+    }
+    return [...chats];
   }
 
   /**
@@ -2632,12 +2659,12 @@ export class RunService {
     text: string,
     actor: string,
     attachments: AttachmentInput[] = [],
-    opts: { meta?: JsonObject; hold_if_unavailable?: boolean } = {},
+    opts: { meta?: JsonObject; hold_if_unavailable?: boolean; chat?: string | null } = {},
   ): Promise<Run> {
     const sent = await this.controllerSend(project, text, actor, attachments, opts);
     if (sent.run) return sent.run;
     // Held for the limit with no session to show (task VM-645): the newest controller session, ended or not.
-    const last = this.lastController(project);
+    const last = this.lastController(project, opts.chat ?? null);
     if (last) return last;
     throw HttpError.conflict(sent.queued!.note, {
       reason: 'controller_queued',
@@ -2665,17 +2692,20 @@ export class RunService {
       accountLimit(this.opts.repos.accounts?.get(run.account_id), this.now()) !== null;
     if (!limited) return this.input(run, text, actor, attachments, undefined, opts.meta);
     const project = this.projectOf(run);
+    const chat = run.chat_id ?? null;
     // Only the project's current controller session: an older one is not where held messages go.
-    if (this.controllerOf(project)?.id !== run.id) {
+    if (this.controllerOf(project, chat)?.id !== run.id) {
       return this.input(run, text, actor, attachments, undefined, opts.meta);
     }
-    const sent = await this.controllerSend(project, text, actor, attachments, opts);
+    const sent = await this.controllerSend(project, text, actor, attachments, { ...opts, chat });
     return sent.run ?? (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
   }
 
-  /** The project's newest controller session in any state, or null. */
-  private lastController(project: Project): Run | null {
-    const runs = this.opts.repos.runs.list({ project_id: project.id }).filter((r) => r.mode === 'controller') as Run[];
+  /** The project's newest controller session in any state, or null; `chat` as in {@link controllerOf}. */
+  lastController(project: Project, chat: string | null = null): Run | null {
+    const runs = this.opts.repos.runs
+      .list({ project_id: project.id })
+      .filter((r) => r.mode === 'controller' && (r.chat_id ?? null) === chat) as Run[];
     return runs.sort((a, b) => b.created_at.localeCompare(a.created_at))[0] ?? null;
   }
 
@@ -2703,8 +2733,11 @@ export class RunService {
       meta?: JsonObject;
       skip_if_limited?: boolean;
       hold_if_unavailable?: boolean;
+      /** The global controller chat (VM-2120); null/absent = the main chat. */
+      chat?: string | null;
     } = {},
   ): Promise<ControllerDelivery> {
+    const chat = opts.chat ?? null;
     // The owner writes: outcomes of the controller's approved calls go in first, as context (VM-1035).
     if (text !== null && actor === 'owner' && this.controllerNotes) {
       const notes = this.controllerNotes(project.internal ? 'controller:global' : `controller:${project.id}`);
@@ -2713,14 +2746,14 @@ export class RunService {
     const store = this.opts.repos.controllerPending;
     if (!store) {
       if (text === null) return { run: null, queued: null };
-      return { run: await this.controllerSayNow(project, text, actor, attachments, opts.meta), queued: null };
+      return { run: await this.controllerSayNow(project, text, actor, attachments, opts.meta, chat), queued: null };
     }
     const at = new Date(this.now()).toISOString();
     const fresh: TurnMessage[] =
       text === null
         ? []
         : [{ text: withDroppedFiles(text, attachments), actor, item_id: opts.item_id ?? null, created_at: at }];
-    let current = this.controllerOf(project);
+    let current = this.controllerOf(project, chat);
     // A session whose refresh the node has not confirmed yet is over: the message starts the fresh one (VM-1418).
     if (current && refreshPending(current)) current = null;
     let limit = current?.account_id
@@ -2730,8 +2763,8 @@ export class RunService {
     // whatever the session's state (asleep, idle or mid-turn); only with none the messages wait for the reset.
     if (limit && current && (await this.moveController(project, current, limit, text ?? 'held messages'))) limit = null;
     if (limit && opts.skip_if_limited) return { run: current, queued: null, skipped: limit };
-    const held = store.list(project.id);
-    if (limit) return this.holdForLimit(project, fresh, limit, current, false);
+    const held = store.list(project.id, chat);
+    if (limit) return this.holdForLimit(project, fresh, limit, current, false, chat);
     if (held.length === 0 && fresh.length === 0) return { run: null, queued: null };
     const message = pendingMessage(held, text === null ? null : { text, actor });
     let run: Run;
@@ -2742,13 +2775,14 @@ export class RunService {
         held.length ? 'system' : actor,
         attachments,
         held.length ? undefined : opts.meta,
+        chat,
       );
     } catch (err) {
       const refused = startLimit(err, this.opts.repos.accounts?.list() ?? [], project.id, this.now());
       if (!refused) {
         const why = unavailable(err);
         if (why && !opts.skip_if_limited && (opts.hold_if_unavailable || text === null)) {
-          return this.holdUnavailable(project, fresh, why, current);
+          return this.holdUnavailable(project, fresh, why, current, chat);
         }
         throw err;
       }
@@ -2756,7 +2790,7 @@ export class RunService {
         // The held messages stay held; only this one is dropped.
         return { run: current, queued: null, skipped: refused };
       }
-      return this.holdForLimit(project, fresh, refused, current, false);
+      return this.holdForLimit(project, fresh, refused, current, false, chat);
     }
     if (held.length) this.pendingDelivered(project, held, run);
     const turn: TurnMessage[] = [
@@ -2768,9 +2802,11 @@ export class RunService {
   }
 
   /** `GET /projects/:id/controller/pending` (task VM-645): the messages held for the controller's limit. */
-  controllerPending(project: Project): ControllerPendingList {
-    const items = (this.opts.repos.controllerPending?.list(project.id) ?? []).map(({ owner_noted: _noted, ...m }) => m);
-    const current = this.controllerOf(project) ?? this.lastController(project);
+  controllerPending(project: Project, chat: string | null = null): ControllerPendingList {
+    const items = (this.opts.repos.controllerPending?.list(project.id, chat) ?? []).map(
+      ({ owner_noted: _noted, ...m }) => m,
+    );
+    const current = this.controllerOf(project, chat) ?? this.lastController(project, chat);
     const live = current?.account_id
       ? accountLimit(this.opts.repos.accounts?.get(current.account_id), this.now())
       : null;
@@ -2813,6 +2849,7 @@ export class RunService {
     limit: ControllerLimit,
     current: Run | null,
     redelivery: boolean,
+    chat: string | null = null,
   ): ControllerDelivery {
     const store = this.opts.repos.controllerPending!;
     const now = this.now();
@@ -2820,6 +2857,7 @@ export class RunService {
     for (const m of messages) {
       store.create({
         project_id: project.id,
+        chat_id: chat,
         text: m.text,
         actor: m.actor,
         inbox_item_id: m.item_id,
@@ -2860,12 +2898,14 @@ export class RunService {
     messages: readonly TurnMessage[],
     reason: string,
     current: Run | null,
+    chat: string | null = null,
   ): ControllerDelivery {
     const store = this.opts.repos.controllerPending!;
     const note = `The controller cannot take messages now (${reason}); queued, it goes in once a controller session runs.`;
     for (const m of messages) {
       store.create({
         project_id: project.id,
+        chat_id: chat,
         text: m.text,
         actor: m.actor,
         inbox_item_id: m.item_id,
@@ -2962,9 +3002,11 @@ export class RunService {
 
   private async moveOnLimit(project: Project, run: Run, messages: TurnMessage[], limit: ControllerLimit) {
     const store = this.opts.repos.controllerPending!;
+    const chat = run.chat_id ?? null;
     const kept = messages.map((m) =>
       store.create({
         project_id: project.id,
+        chat_id: chat,
         text: m.text,
         actor: m.actor,
         inbox_item_id: m.item_id,
@@ -2977,7 +3019,7 @@ export class RunService {
     let moved: boolean;
     try {
       moved = await this.moveController(project, run, limit, 'held messages');
-      if (moved) moved = !(await this.controllerSend(project, null, 'system')).queued;
+      if (moved) moved = !(await this.controllerSend(project, null, 'system', [], { chat })).queued;
     } catch (err) {
       moved = false;
       this.opts.log?.('moving a limited controller to another account failed', {
@@ -2991,7 +3033,7 @@ export class RunService {
     const again = kept.filter((m) => left.has(m.id));
     store.delete(again.map((m) => m.id));
     const back = messages.filter((_, i) => left.has(kept[i]!.id));
-    this.holdForLimit(project, back, limit, (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run, true);
+    this.holdForLimit(project, back, limit, (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run, true, chat);
   }
 
   /**
@@ -3066,13 +3108,18 @@ export class RunService {
     const store = this.opts.repos.controllerPending;
     if (!store) return 0;
     let sent = 0;
-    const projects = [...new Set(store.list().map((m) => m.project_id))];
-    for (const id of projects) {
+    // One delivery per controller chat (VM-2120: the global controller's chats each get their own).
+    const targets = new Map<string, { id: string; chat: string | null }>();
+    for (const m of store.list()) {
+      const chat = m.chat_id ?? null;
+      targets.set(`${m.project_id}\u0000${chat ?? ''}`, { id: m.project_id, chat });
+    }
+    for (const { id, chat } of targets.values()) {
       const project = this.opts.repos.projects.get(id) as Project | undefined;
       if (!project) continue;
-      const before = store.list(id).length;
+      const before = store.list(id, chat).length;
       try {
-        const out = await this.controllerSend(project, null, 'system');
+        const out = await this.controllerSend(project, null, 'system', [], { chat });
         if (!out.queued) sent += before;
       } catch (err) {
         this.opts.log?.('delivering held controller messages failed', {
@@ -3090,8 +3137,9 @@ export class RunService {
     actor: string,
     attachments: AttachmentInput[] = [],
     meta?: JsonObject,
+    chat: string | null = null,
   ): Promise<Run> {
-    let current = this.controllerOf(project);
+    let current = this.controllerOf(project, chat);
     // A refreshed session whose stop the node has not confirmed yet (it may even report `idle` first) takes no more
     // messages (task VM-99): an idle one ends now, and the message starts the fresh session.
     if (current && refreshPending(current)) {
@@ -3101,7 +3149,7 @@ export class RunService {
     // Danger mode changed since the session started (task VM-473; the event handler missed it, e.g. a restart): that
     // session ends and the message starts one with the right rights.
     if (current && this.dangerMismatch(project, current)) {
-      await this.dangerChanged(project);
+      await this.dangerChanged(project, chat);
       current = null;
     }
     // Automatic refresh (task 78): an idle session past its context warning (`context_limits.controller.warn`,
@@ -3139,7 +3187,13 @@ export class RunService {
       });
     }
     return this.start(project, {}, actor, {
-      interactive: { mode: 'controller', message: text, attachments, ...(meta ? { meta } : {}) },
+      interactive: {
+        mode: 'controller',
+        message: text,
+        attachments,
+        ...(meta ? { meta } : {}),
+        ...(chat ? { chat } : {}),
+      },
     });
   }
 
@@ -3278,8 +3332,8 @@ export class RunService {
    * session after writing its refresh summary; the next message starts a fresh session that gets the summary in its
    * prompt. 404 without a session, 409 while it starts. Returns the old session (ended, or stopping on its node).
    */
-  async controllerRefresh(project: Project, actor: string): Promise<Run> {
-    const current = this.controllerOf(project);
+  async controllerRefresh(project: Project, actor: string, chat: string | null = null): Promise<Run> {
+    const current = this.controllerOf(project, chat);
     if (!current) throw HttpError.notFound('the controller has no session to refresh');
     if (current.status !== 'running' && current.status !== 'idle') {
       throw HttpError.conflict(`the controller session is ${current.status}; refresh it once it runs`, {
@@ -3412,7 +3466,7 @@ export class RunService {
       return;
     }
     if (critical === null || run.context_tokens < critical) return;
-    if (this.controllerOf(project)?.id !== run.id) return;
+    if (this.controllerOf(project, run.chat_id ?? null)?.id !== run.id) return;
     void this.refreshSession(
       run,
       'system',
@@ -3685,7 +3739,7 @@ export class RunService {
     const project = this.projectOf(run);
     const interactive =
       run.mode === 'controller'
-        ? { mode: 'controller' as const, message: pending.text }
+        ? { mode: 'controller' as const, message: pending.text, ...(run.chat_id ? { chat: run.chat_id } : {}) }
         : {
             mode: 'chat' as const,
             message: pending.text,
@@ -3835,7 +3889,13 @@ export class RunService {
     const start =
       run.mode === 'controller'
         ? this.start(project, {}, pending.actor, {
-            interactive: { mode: 'controller', message, attachments: pending.attachments, ...resumed },
+            interactive: {
+              mode: 'controller',
+              message,
+              attachments: pending.attachments,
+              ...resumed,
+              ...(run.chat_id ? { chat: run.chat_id } : {}),
+            },
           })
         : this.start(project, {}, pending.actor, {
             interactive: {

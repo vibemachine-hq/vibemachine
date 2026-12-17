@@ -4,12 +4,26 @@
  * `GET /projects`), which gives it a workspace and a transcript like any controller, while its session acts with the
  * scope `controller:global` (every project, nodes, accounts, global config) and the vibem MCP tool set
  * `vibem_mcp.tools.global_controller` (decision 61; since task VM-854 the small structured-write set: the CLI is primary).
+ *
+ * Chats (VM-2120): the owner may hold up to {@link CONTROLLER_CHAT_LIMIT} chats with it at once. Each chat is its own
+ * chain of controller sessions (`runs.chat_id`; the main chat's runs have none) with its own provider session, run
+ * branch and transcript; memory, inbox and the workspace repo are shared. Events nobody addressed go to the main chat;
+ * a session's chat requests and follow-ups answer into that session's chat.
  */
-import type { JsonObject, MessageAttachment, Project, Run } from '@vibem/shared';
+import {
+  CONTROLLER_CHAT_LIMIT,
+  MAIN_CONTROLLER_CHAT,
+  type ControllerChat,
+  type ControllerChatList,
+  type JsonObject,
+  type MessageAttachment,
+  type Project,
+  type Run,
+} from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { ProjectService } from '../projects/service.js';
-import type { RunService } from './service.js';
+import { ENDED_RUN_STATUSES, type RunService } from './service.js';
 
 /** Name of the internal project (slug `global-controller`, with a suffix when an owner project has it already). */
 export const GLOBAL_CONTROLLER_PROJECT = { name: 'Global controller' } as const;
@@ -130,6 +144,12 @@ second; one root change per approval, saying what and why. Every command is audi
   \`allow_all\` is on (\`vibem config danger\`); never the danger switches, \`controllers.*\`, API tokens, logins, secret
   values or the value of a join or provision token.
 
+## Chats
+The owner may talk to you in up to 5 chats at once (VM-2120). Each chat is its own session with its own context; memory,
+the inbox and your workspace repo are shared with the others, so read memory and the inbox instead of assuming another
+chat's state. New inbox cards, health items and notices arrive in the main chat only; your chat requests and
+follow-ups answer into the chat that made them.
+
 ## Rules
 - Bring the owner only the decisions that need them; answer from projects' rules, decisions and memory where you can.
 - Questions in this chat: a window, not a list of text questions — \`vibem chat request questions @q.json\` (one
@@ -176,9 +196,12 @@ second; one root change per approval, saying what and why. Every command is audi
 `;
 
 export interface GlobalControllerOptions {
-  repos: Pick<Repositories, 'projects' | 'repos'>;
+  /** `controllerChats` (VM-2120): without it the global controller has only its main chat. */
+  repos: Pick<Repositories, 'projects' | 'repos'> &
+    Partial<Pick<Repositories, 'controllerChats' | 'controllerPending'>>;
   projects: Pick<ProjectService, 'create'> & Partial<Pick<ProjectService, 'rehomeInternal'>>;
-  runs: Pick<RunService, 'controllerOf' | 'controllerSay' | 'controllerRefresh' | 'controllerCompact'>;
+  runs: Pick<RunService, 'controllerOf' | 'controllerSay' | 'controllerRefresh' | 'controllerCompact'> &
+    Partial<Pick<RunService, 'lastController' | 'stop'>>;
   /**
    * The git provider of the internal project (task VM-178): the master's built-in git, else none — never the default
    * provider, whose outage would take the global controller down. Gets the existing project's provider (undefined
@@ -240,33 +263,136 @@ export class GlobalController {
     return this.creating;
   }
 
-  /** The global controller's current session (not ended), or null. */
-  current(): Run | null {
+  /**
+   * A chat reference of the API (`?chat=`, VM-2120) as stored: absent or `main` = the main chat (null), else the id of
+   * an open chat. A closed or unknown chat → 404, or the main chat with `orMain` (the master's own deliveries: a
+   * follow-up or answer whose chat was closed meanwhile still reaches the controller).
+   */
+  chatOf(chat?: string | null, opts: { orMain?: boolean } = {}): string | null {
+    if (!chat || chat === MAIN_CONTROLLER_CHAT) return null;
     const project = this.project();
-    return project ? this.opts.runs.controllerOf(project) : null;
+    const row = this.opts.repos.controllerChats?.get(chat);
+    if (row && project && row.project_id === project.id && !row.closed_at) return row.id;
+    if (opts.orMain) return null;
+    throw new HttpError(404, 'not_found', `the global controller has no open chat ${chat}`, {
+      reason: 'chat_not_found',
+    });
+  }
+
+  /** The global controller's current session (not ended) of a chat (VM-2120; default the main chat), or null. */
+  current(chat?: string | null): Run | null {
+    const project = this.project();
+    return project ? this.opts.runs.controllerOf(project, this.chatOf(chat)) : null;
+  }
+
+  /** `GET /controller/chats` (VM-2120): the open chats, the main chat first, then oldest first. */
+  chats(): ControllerChatList {
+    const project = this.project();
+    const rows = project ? (this.opts.repos.controllerChats?.listOpen(project.id) ?? []) : [];
+    const view = (id: string | null, base: Omit<ControllerChat, 'run_id' | 'status' | 'last_run_id'>) => {
+      const run = project ? this.opts.runs.controllerOf(project, id) : null;
+      const last = run ?? (project ? (this.opts.runs.lastController?.(project, id) ?? null) : null);
+      return { ...base, run_id: run?.id ?? null, status: run?.status ?? null, last_run_id: last?.id ?? null };
+    };
+    return {
+      limit: CONTROLLER_CHAT_LIMIT,
+      items: [
+        view(null, { id: MAIN_CONTROLLER_CHAT, title: 'Main chat', main: true, created_at: null, created_by: null }),
+        ...rows.map((r) =>
+          view(r.id, { id: r.id, title: r.title, main: false, created_at: r.created_at, created_by: r.created_by }),
+        ),
+      ],
+    };
+  }
+
+  /**
+   * `POST /controller/chats` (VM-2120): a new chat — its own provider session, started with `text` when given. At most
+   * {@link CONTROLLER_CHAT_LIMIT} open chats, the main one included: another is refused (409 `chat_limit`).
+   */
+  async openChat(
+    body: { title?: string | undefined; text?: string | undefined },
+    actor: string,
+  ): Promise<ControllerChat> {
+    const store = this.opts.repos.controllerChats;
+    if (!store) throw new HttpError(503, 'unavailable', 'this master has no chat store for the global controller');
+    const project = await this.ensure();
+    const open = store.listOpen(project.id);
+    if (open.length + 1 >= CONTROLLER_CHAT_LIMIT) {
+      throw HttpError.conflict(
+        `The global controller already has ${CONTROLLER_CHAT_LIMIT} open chats (the limit, the main chat included). ` +
+          'Close one of them before you start another.',
+        { reason: 'chat_limit', limit: CONTROLLER_CHAT_LIMIT, open: open.length + 1 },
+      );
+    }
+    const title = body.title?.trim() || chatTitle(body.text) || `Chat ${open.length + 2}`;
+    const row = store.create({ project_id: project.id, title, created_by: actor });
+    if (body.text) await this.say(body.text, actor, [], { chat: row.id });
+    return this.chats().items.find((c) => c.id === row.id)!;
+  }
+
+  /**
+   * `DELETE /controller/chats/:chat` (VM-2120): closes a chat — its session ends (a live one after its refresh summary;
+   * what its branch has is merged as at every session end), messages held for it are dropped, and it leaves the list.
+   * The main chat cannot be closed.
+   */
+  async closeChat(chat: string, actor: string): Promise<ControllerChat> {
+    if (chat === MAIN_CONTROLLER_CHAT) {
+      throw HttpError.conflict('the main chat cannot be closed', { reason: 'main_chat' });
+    }
+    const id = this.chatOf(chat);
+    const project = this.project()!;
+    const before = this.chats().items.find((c) => c.id === id)!;
+    const current = this.opts.runs.controllerOf(project, id);
+    if (current && !ENDED_RUN_STATUSES.has(current.status)) {
+      if (current.status === 'running' || current.status === 'idle') {
+        await this.opts.runs.controllerRefresh(project, actor, id);
+      } else {
+        await this.opts.runs.stop?.(current, actor, 'its chat was closed');
+      }
+    }
+    const pending = this.opts.repos.controllerPending;
+    pending?.delete(pending.list(project.id, id).map((m) => m.id));
+    this.opts.repos.controllerChats?.close(id!);
+    return { ...before, run_id: null, status: null };
   }
 
   /** `POST /controller/refresh` (task 78): ends the session after its refresh summary; 404 without one. */
-  async refresh(actor: string): Promise<Run> {
+  async refresh(actor: string, chat?: string | null): Promise<Run> {
     const project = this.project();
     if (!project) throw HttpError.notFound('the global controller has no session to refresh');
-    return this.opts.runs.controllerRefresh(project, actor);
+    return this.opts.runs.controllerRefresh(project, actor, this.chatOf(chat));
   }
 
   /** `POST /controller/compact` (task VM-79): compacts the global controller's session in place. */
-  async compact(actor: string, instructions?: string): Promise<Run> {
+  async compact(actor: string, instructions?: string, chat?: string | null): Promise<Run> {
     const project = this.project();
     if (!project) throw HttpError.notFound('the global controller has no session to compact');
-    return this.opts.runs.controllerCompact(project, actor, instructions);
+    return this.opts.runs.controllerCompact(project, actor, instructions, this.chatOf(chat));
   }
 
-  /** `POST /controller`: a message to the global controller — delivered, resuming an idle session or starting one. */
+  /**
+   * `POST /controller`: a message to the global controller — delivered, resuming an idle session or starting one.
+   * `chat` (VM-2120): one of its chats (default the main chat, where every event nobody addressed goes); `orMain`: a
+   * closed chat's message goes to the main chat instead of a 404.
+   */
   async say(
     text: string,
     actor: string,
     attachments: MessageAttachment[] = [],
-    opts: { meta?: JsonObject; hold_if_unavailable?: boolean } = {},
+    opts: { meta?: JsonObject; hold_if_unavailable?: boolean; chat?: string | null; orMain?: boolean } = {},
   ): Promise<Run> {
-    return this.opts.runs.controllerSay(await this.ensure(), text, actor, attachments, opts);
+    const { chat, orMain, ...rest } = opts;
+    const id = this.chatOf(chat, { orMain: orMain ?? false });
+    return this.opts.runs.controllerSay(await this.ensure(), text, actor, attachments, {
+      ...rest,
+      ...(id ? { chat: id } : {}),
+    });
   }
+}
+
+/** A chat's default title (VM-2120): the first line of its opening message, at most 60 characters. */
+function chatTitle(text: string | undefined): string | null {
+  const line = text?.trim().split('\n')[0]?.trim();
+  if (!line) return null;
+  return line.length > 60 ? `${line.slice(0, 59)}…` : line;
 }

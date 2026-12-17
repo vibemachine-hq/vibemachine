@@ -1,0 +1,242 @@
+// Chats with the global controller (VM-2120): up to 5 at once, each its own chain of controller sessions; events nobody
+// addressed go to the main chat, a chat's own deliveries go back to it, a 6th chat is refused, an idle chat resumes its
+// own session, held messages wait per chat.
+import { randomBytes } from 'node:crypto';
+import { CONTROLLER_CHAT_LIMIT, type Node, type Project, type Run } from '@vibem/shared';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { memoryDb } from '../../test/db.js';
+import { AccountService } from '../accounts/index.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { SecretVault } from '../secrets/vault.js';
+import { sameControllerChat } from './dispatch.js';
+import { GlobalController } from './global-controller.js';
+import { controllerChatTag } from './summary.js';
+import { RunService, type RunDispatcher } from './service.js';
+
+let mdb: MasterDatabase;
+let svc: RunService;
+let gc: GlobalController;
+let internal: Project;
+let sent: { kind: 'start' | 'input' | 'resume' | 'stop'; run: string; text: string }[];
+let nowMs: number;
+
+beforeEach(() => {
+  nowMs = Date.parse('2026-12-17T16:00:00.000Z');
+  mdb = memoryDb();
+  const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+  const vault = new SecretVault({ repos: mdb.repos, key: randomBytes(32) });
+  vault.put({ name: 'CLAUDE_A', value: 'sk-ant-oat01-abcdef' }); // secret-scan: allow (fake)
+  const accounts = new AccountService({ db: mdb, repos: mdb.repos, vault, events, now: () => nowMs });
+  accounts.create({ provider: 'claude', name: 'claude-a', kind: 'subscription', secret: 'CLAUDE_A' }, 'owner');
+  const n: Node = mdb.repos.nodes.create({ name: 'pi', url: 'http://pi', arch: 'arm64' } as never);
+  mdb.repos.nodes.recordHeartbeat(n.id, { runtimes: ['docker'] });
+  mdb.repos.nodes.update(n.id, { status: 'ready' } as never);
+  internal = mdb.repos.projects.create({
+    slug: 'global-controller',
+    name: 'Global controller',
+    internal: true,
+  } as never) as Project;
+  sent = [];
+  svc = new RunService({ db: mdb, repos: mdb.repos, accounts, events, now: () => nowMs });
+  svc.setDispatcher({
+    start: (r: Run, opts?: { message?: string }) => {
+      sent.push({ kind: 'start', run: r.id, text: opts?.message ?? '' });
+      return Promise.resolve();
+    },
+    stop: (r: Run) => {
+      sent.push({ kind: 'stop', run: r.id, text: '' });
+      return Promise.resolve(true);
+    },
+    input: (r: Run, text: string) => {
+      sent.push({ kind: 'input', run: r.id, text });
+      return Promise.resolve();
+    },
+    resume: (r: Run, text: string) => {
+      sent.push({ kind: 'resume', run: r.id, text });
+      return Promise.resolve();
+    },
+  } as unknown as RunDispatcher);
+  gc = new GlobalController({
+    repos: mdb.repos,
+    projects: { create: () => Promise.reject(new Error('the internal project exists')) },
+    runs: svc,
+  });
+});
+afterEach(() => {
+  svc.stopPendingDelivery();
+  mdb.close();
+});
+
+/** The node confirms the session runs and its first turn ended (what dispatch would do): it takes live input. */
+const running = (run: Run) => {
+  const out = mdb.repos.runs.update(run.id, { status: 'running', session_ref: 'S1' } as never) as Run;
+  svc.onRunEvents(run.id, [{ kind: 'result' }] as never);
+  return out;
+};
+const idle = (run: Run) => mdb.repos.runs.update(run.id, { status: 'idle', session_ref: 'S1' } as never) as Run;
+const stored = (run: Run) => mdb.repos.runs.get(run.id) as Run;
+
+describe('global controller chats (VM-2120)', () => {
+  it('two chats hold their own sessions at once; each message goes to its own chat', async () => {
+    const main = running(await gc.say('plan the release', 'owner'));
+    const chat = await gc.openChat({ text: 'why is node pi slow?' }, 'owner');
+    expect(chat).toMatchObject({ main: false, title: 'why is node pi slow?', status: 'queued' });
+    const second = running(stored({ id: chat.run_id! } as Run));
+    expect(second.id).not.toBe(main.id);
+    expect(main.chat_id ?? null).toBeNull();
+    expect(second.chat_id).toBe(chat.id);
+
+    // While one works the other takes its message in its own session.
+    await gc.say('and the changelog?', 'owner');
+    await gc.say('check its swap too', 'owner', [], { chat: chat.id });
+    expect(sent.filter((s) => s.kind === 'input')).toEqual([
+      { kind: 'input', run: main.id, text: 'and the changelog?' },
+      { kind: 'input', run: second.id, text: 'check its swap too' },
+    ]);
+    expect(gc.current()?.id).toBe(main.id);
+    expect(gc.current(chat.id)?.id).toBe(second.id);
+    expect(gc.current('main')?.id).toBe(main.id);
+
+    const list = gc.chats();
+    expect(list.limit).toBe(CONTROLLER_CHAT_LIMIT);
+    expect(list.items.map((c) => [c.id, c.main, c.run_id, c.status])).toEqual([
+      ['main', true, main.id, 'running'],
+      [chat.id, false, second.id, 'running'],
+    ]);
+  });
+
+  it('a 6th chat is refused with a clear message', async () => {
+    for (let i = 0; i < CONTROLLER_CHAT_LIMIT - 1; i++) await gc.openChat({ title: `topic ${i}` }, 'owner');
+    await expect(gc.openChat({ title: 'one more' }, 'owner')).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringMatching(/already has 5 open chats.*Close one of them/),
+      details: { reason: 'chat_limit', limit: 5, open: 5 },
+    });
+    expect(gc.chats().items).toHaveLength(5);
+    // Nothing started for the empty chats: their first message starts them.
+    expect(sent).toEqual([]);
+
+    // Closing one makes room again.
+    await gc.closeChat(gc.chats().items[1]!.id, 'owner');
+    await expect(gc.openChat({ title: 'one more' }, 'owner')).resolves.toMatchObject({ title: 'one more' });
+  });
+
+  it('events without an addressee go to the main chat; a chat’s deliveries go back to that chat', async () => {
+    const main = running(await gc.say('hello', 'owner'));
+    const chat = await gc.openChat({ text: 'side topic' }, 'owner');
+    const side = running(stored({ id: chat.run_id! } as Run));
+    sent = [];
+
+    // An inbox card / health item / notice: no chat named.
+    await gc.say('[inbox] New card: approve the node update', 'system', [], { hold_if_unavailable: true });
+    // A chat request's answer or a fired follow-up of the side chat's session: through its run.
+    await svc.controllerInput(side, 'Answer to your questions: a', 'owner');
+    expect(sent).toEqual([
+      { kind: 'input', run: main.id, text: '[inbox] New card: approve the node update' },
+      { kind: 'input', run: side.id, text: 'Answer to your questions: a' },
+    ]);
+
+    // The side session ended meanwhile (refreshed): the follow-up starts that chat's next session, not the main one.
+    svc.end(side, 'stopped', 'refreshed (by owner)', 'owner');
+    const next = await gc.say('Follow-up: the job finished', 'system', [], {
+      chat: chat.id,
+      orMain: true,
+      hold_if_unavailable: true,
+    });
+    expect(next.id).not.toBe(main.id);
+    expect(next.chat_id).toBe(chat.id);
+  });
+
+  it('a closed chat ends its session; its late deliveries go to the main chat; the owner gets 404', async () => {
+    const main = running(await gc.say('hello', 'owner'));
+    const chat = await gc.openChat({ text: 'side topic' }, 'owner');
+    const side = running(stored({ id: chat.run_id! } as Run));
+    await expect(gc.closeChat('main', 'owner')).rejects.toMatchObject({
+      statusCode: 409,
+      details: { reason: 'main_chat' },
+    });
+
+    const closed = await gc.closeChat(chat.id, 'owner');
+    expect(closed).toMatchObject({ id: chat.id, run_id: null });
+    expect(stored(side).reason).toMatch(/^refreshed \(by owner\)/);
+    expect(gc.chats().items.map((c) => c.id)).toEqual(['main']);
+
+    await expect(gc.say('more', 'owner', [], { chat: chat.id })).rejects.toMatchObject({
+      statusCode: 404,
+      details: { reason: 'chat_not_found' },
+    });
+    sent = [];
+    const to = await gc.say('Follow-up fired', 'system', [], { chat: chat.id, orMain: true });
+    expect(to.id).toBe(main.id);
+    expect(sent).toEqual([{ kind: 'input', run: main.id, text: 'Follow-up fired' }]);
+  });
+
+  it('an idle chat sleeps and resumes its own session on the next message', async () => {
+    running(await gc.say('hello', 'owner'));
+    const chat = await gc.openChat({ text: 'side topic' }, 'owner');
+    const side = idle(stored({ id: chat.run_id! } as Run));
+    sent = [];
+    const out = await gc.say('back to it', 'owner', [], { chat: chat.id });
+    expect(out.id).toBe(side.id);
+    expect(sent).toEqual([{ kind: 'resume', run: side.id, text: 'back to it' }]);
+  });
+
+  it('messages held for the usage limit wait per chat and go back to their own chat', async () => {
+    const main = running(await gc.say('hello', 'owner'));
+    const chat = await gc.openChat({ text: 'side topic' }, 'owner');
+    const side = running(stored({ id: chat.run_id! } as Run));
+    const a = mdb.repos.accounts.getByName('claude-a')!;
+    mdb.repos.accounts.update(a.id, { state: 'limited', limited_until: '2026-12-17T17:00:00.000Z' } as never);
+
+    await gc.say('main question', 'owner');
+    await gc.say('side question', 'owner', [], { chat: chat.id });
+    expect(svc.controllerPending(internal).items.map((m) => m.text)).toEqual(['main question']);
+    expect(svc.controllerPending(internal, chat.id).items.map((m) => m.text)).toEqual(['side question']);
+
+    mdb.repos.accounts.update(a.id, { state: 'ok', limited_until: null } as never);
+    sent = [];
+    expect(await svc.deliverPending()).toBe(2);
+    // Each chat's held message goes into its own session, not the other's.
+    const to = (run: Run) =>
+      sent
+        .filter((m) => m.run === run.id)
+        .map((m) => m.text)
+        .join('\n');
+    expect(to(main)).toMatch(/main question$/);
+    expect(to(main)).not.toMatch(/side question/);
+    expect(to(side)).toMatch(/side question$/);
+    expect(to(side)).not.toMatch(/main question/);
+    expect(mdb.repos.controllerPending.list(internal.id)).toEqual([]);
+  });
+
+  it('refresh and compact act on one chat', async () => {
+    const main = running(await gc.say('hello', 'owner'));
+    const chat = await gc.openChat({ text: 'side topic' }, 'owner');
+    const side = running(stored({ id: chat.run_id! } as Run));
+    await gc.refresh('owner', chat.id);
+    expect(stored(side).reason).toMatch(/^refreshed/);
+    expect(stored(main).reason).toBeNull();
+    // Its node confirms the stop: the chat has no session until its next message.
+    svc.end(stored(side), 'stopped', stored(side).reason!, 'system');
+    expect(gc.current(chat.id)).toBeNull();
+    expect(gc.chats().items[1]).toMatchObject({ id: chat.id, run_id: null, last_run_id: side.id });
+    await expect(gc.compact('owner', undefined, chat.id)).rejects.toMatchObject({ statusCode: 404 });
+    await gc.compact('owner');
+    expect(sent.at(-1)).toEqual({ kind: 'input', run: main.id, text: '/compact' });
+  });
+});
+
+describe('a chat starts from its own refresh summary (VM-2120)', () => {
+  it('matches the chat tag; the main chat takes only summaries without one', () => {
+    const side = { mode: 'controller' as const, chat_id: 'C1' };
+    const main = { mode: 'controller' as const, chat_id: null };
+    expect(controllerChatTag('C1')).toBe('chat:C1');
+    expect(sameControllerChat(side, ['run:R1', 'controller', 'chat:C1'])).toBe(true);
+    expect(sameControllerChat(side, ['run:R1', 'controller', 'chat:C2'])).toBe(false);
+    expect(sameControllerChat(side, ['run:R1', 'controller'])).toBe(false);
+    expect(sameControllerChat(main, ['run:R1', 'controller'])).toBe(true);
+    expect(sameControllerChat(main, ['run:R1', 'controller', 'chat:C1'])).toBe(false);
+    expect(sameControllerChat({ mode: 'dev', chat_id: null }, ['chat:C1'])).toBe(true);
+  });
+});

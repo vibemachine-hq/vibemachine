@@ -66,7 +66,7 @@ import { closedDevPhase } from '../tasks/review-gate.js';
 const REVIEW_OR_DONE: ReadonlySet<string> = new Set(['done', 'review']);
 import { stampHash } from './stamps.js';
 import { sizeLabel } from './attachments.js';
-import { lastRunSummary, runTag, summaryOnRun } from './summary.js';
+import { controllerChatTag, lastRunSummary, runTag, summaryOnRun } from './summary.js';
 import { effectiveHarness } from '../prompts/preview.js';
 import { GLOBAL_CONTROLLER_HARNESS } from './global-controller.js';
 import { HARNESS_DEFAULTS } from '../prompts/harness.js';
@@ -1943,7 +1943,11 @@ export class NodeRunDispatcher implements RunDispatcher {
         : summaryOnRun(run)
           ? lastRunSummary(repos, run)
           : (memory.find(
-              (m) => m.kind === 'run_summary' && m.tags.includes(run.mode) && !m.tags.includes(runTag(run.id)),
+              (m) =>
+                m.kind === 'run_summary' &&
+                m.tags.includes(run.mode) &&
+                !m.tags.includes(runTag(run.id)) &&
+                sameControllerChat(run, m.tags),
             ) ?? null),
       // Workshop chats start with the last few chats' summaries (task 440).
       ...(run.mode === 'chat' && project.kind === 'workshop'
@@ -1957,6 +1961,15 @@ export class NodeRunDispatcher implements RunDispatcher {
     });
     return { ...assembled, task };
   }
+}
+
+/**
+ * Whether a controller summary belongs to the run's own global controller chat (VM-2120): a chat's session starts from
+ * its chat's summary (`chat:<id>`), the main chat's from one without a chat tag. Other modes: always.
+ */
+export function sameControllerChat(run: Pick<Run, 'mode' | 'chat_id'>, tags: readonly string[]): boolean {
+  if (run.mode !== 'controller') return true;
+  return run.chat_id ? tags.includes(controllerChatTag(run.chat_id)) : !tags.some((t) => t.startsWith('chat:'));
 }
 
 /** Task statuses that still need a milestone (VM-340): not settled. */
