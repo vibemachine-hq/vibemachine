@@ -3186,15 +3186,39 @@ export class RunService {
         run_id: current.id,
       });
     }
-    return this.start(project, {}, actor, {
+    const startOpts = {
       interactive: {
-        mode: 'controller',
+        mode: 'controller' as const,
         message: text,
         attachments,
         ...(meta ? { meta } : {}),
         ...(chat ? { chat } : {}),
       },
-    });
+    };
+    // The global controller's chats share one worker container on their node (VM-2121): a new chat session goes to the
+    // node of a live sibling chat when that node can take it, else wherever placement puts it.
+    const sibling = project.internal ? this.siblingChatNode(project, chat) : null;
+    if (sibling) {
+      try {
+        return await this.start(project, { node: sibling }, actor, startOpts);
+      } catch (err) {
+        if (!(err instanceof HttpError) || (err.statusCode !== 409 && err.statusCode !== 503)) throw err;
+      }
+    }
+    return this.start(project, {}, actor, startOpts);
+  }
+
+  /** The node of another live chat of the global controller (VM-2121), for a new chat session to share it. */
+  private siblingChatNode(project: Project, chat: string | null): string | null {
+    const live = (this.opts.repos.runs.list({ project_id: project.id }) as Run[]).filter(
+      (r) =>
+        r.mode === 'controller' &&
+        (r.chat_id ?? null) !== chat &&
+        (r.status === 'running' || r.status === 'starting') &&
+        !!r.node_id &&
+        r.runtime !== 'host',
+    );
+    return live[0]?.node_id ?? null;
   }
 
   /**
