@@ -47,7 +47,11 @@ afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
 });
 
-async function until(cond: () => boolean, ms = 8000): Promise<void> {
+// VM-2124: hang guards, not speed budgets. Each test boots a master and joins a node (~1 s alone) and then waits for
+// several syncs, all CPU-bound: on a busy gate (every CPU taken by test workers) a 4 s test took over 15 s.
+const HANG_MS = 60_000;
+
+async function until(cond: () => boolean, ms = HANG_MS / 2): Promise<void> {
   const end = Date.now() + ms;
   while (!cond()) {
     if (Date.now() > end) throw new Error('timed out');
@@ -213,7 +217,7 @@ type Overview = {
   }[];
 };
 
-describe('Nix packages over the master API (task 298)', () => {
+describe('Nix packages over the master API (task 298)', { timeout: HANG_MS }, () => {
   it('lists converge on the node: shared and project lists, pins, removal; nothing wanted never bootstraps Nix', async () => {
     const t = await setup();
     const empty = (await t.call('GET', '/packages')).body as unknown as Overview;
