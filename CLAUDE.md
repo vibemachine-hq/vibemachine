@@ -62,6 +62,9 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   the step (CI: `VIBEM_QUARANTINE_FILE`; `VIBEM_FLAKY_REGISTRY=0` turns the registry off).
 - Single steps: `pnpm build` · `pnpm test` (vitest via `scripts/test-rerun.mjs`, root `vitest.config.ts`) · `pnpm lint` · `pnpm typecheck` ·
   `pnpm format` / `pnpm format:check` · `pnpm license:check`.
+- Docs screenshots (task VM-2118): `node scripts/docs-screenshots.mjs [screen…]` (after `pnpm build`) seeds a throwaway
+  demo master (seed-ui + docs touches) on a 3101–3119 port and rewrites `docs/images/` (dark at 1440/390 px, the
+  README hero and dashboard also light; `docs/SCREENSHOTS.md` shows them). Look at the images before committing.
 - Image build (task VM-920): `scripts/image-build.sh [-t <tag>]` builds `vibemachine:dev` from this tree with its build
   stamp (check it with `scripts/image-smoke.sh vibemachine <tag> --commit <sha> --version <ident>`). Inside runs
   (~4 min) the run's Docker proxy allows no BuildKit session and no privileged buildx builder and caps a build at

@@ -8,12 +8,20 @@ on your own machines. A **master** keeps projects, tasks, memory, an inbox for y
 services. Agents work on a task backlog in development, testing and controller runs, commit to their own branches,
 ask you only when they cannot continue, and VibeMachine merges and verifies their work.
 
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/board-desktop-light.png">
+  <img src="docs/images/board-desktop.png" alt="A project board: tasks in every state, parallel lanes and a live run">
+</picture>
+
 <p align="center">
-  <img src="docs/images/board.png" alt="A project board: tasks in every state, parallel lanes and a live run" width="49%">
-  <img src="docs/images/run.png" alt="A run: the agent's transcript, its task and the run's resources" width="49%">
-  <img src="docs/images/inbox.png" alt="The inbox: questions, approvals and health items waiting for the owner" width="49%">
-  <img src="docs/images/dashboard.png" alt="The dashboard: live runs, what needs you, nodes and account usage" width="49%">
+  <img src="docs/images/run-desktop.png" alt="A run: the agent's transcript, its task and the run's resources" width="49%">
+  <img src="docs/images/controller-desktop.png" alt="The global controller's chat with a chart, a table and a questions window" width="49%">
+  <img src="docs/images/inbox-desktop.png" alt="The inbox: questions, approvals and health items waiting for the owner" width="49%">
+  <img src="docs/images/dashboard-desktop.png" alt="The dashboard: live runs, what needs you, nodes and account usage" width="49%">
 </p>
+
+Dark is the default theme; the board above follows your GitHub theme, and the UI has a full light theme too. More
+screens, phone width and light: [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
 
 ## Features
 
