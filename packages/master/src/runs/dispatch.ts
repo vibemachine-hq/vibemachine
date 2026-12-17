@@ -1569,6 +1569,11 @@ export class NodeRunDispatcher implements RunDispatcher {
       resume_session: null,
       // Controller and chat sessions stay open across messages and go idle after a quiet spell (tasks 359, 360).
       ...(isInteractive(run) ? { interactive: { idle_minutes: sleepAfterMinutes(run, config) } } : {}),
+      // The global controller's chats share one worker container on their node (VM-2121); host runs keep a unit each.
+      // Off until the node's shared session container is tested (VM-2121 WIP): SHARE_CONTROLLER_CHATS.
+      ...(SHARE_CONTROLLER_CHATS && run.mode === 'controller' && project.internal && run.runtime !== 'host'
+        ? { share_key: controllerShareKey(project.id) }
+        : {}),
       // Work runs keep their session on a usage limit after working a while (VM-1677): resumed, not restarted.
       ...(isInteractive(run) ? {} : { limit_keep: { after_s: this.opts.limitKeepAfterS ?? LIMIT_KEEP_AFTER_S } }),
       // A workshop's chats commit the folder of files after every turn (SPEC §17.34, task 439).
@@ -1970,6 +1975,14 @@ export class NodeRunDispatcher implements RunDispatcher {
 export function sameControllerChat(run: Pick<Run, 'mode' | 'chat_id'>, tags: readonly string[]): boolean {
   if (run.mode !== 'controller') return true;
   return run.chat_id ? tags.includes(controllerChatTag(run.chat_id)) : !tags.some((t) => t.startsWith('chat:'));
+}
+
+/** Whether the master asks nodes to host the global controller's chats in one container (VM-2121; on once tested). */
+const SHARE_CONTROLLER_CHATS = false as boolean;
+
+/** The shared session container key of a project's controller chats (VM-2121; `run.start.share_key`). */
+export function controllerShareKey(projectId: string): string {
+  return `controller-${projectId.toLowerCase()}`;
 }
 
 /** Task statuses that still need a milestone (VM-340): not settled. */

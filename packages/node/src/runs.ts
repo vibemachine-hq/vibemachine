@@ -3693,6 +3693,8 @@ export class RunExecutor {
           // Full machine access (task VM-36): sudo on the host, Docker's default capabilities in a container.
           ...(run.full_access ? { fullAccess: true } : {}),
           ...(plan.egress ? { egress: plan.egress } : plan.network ? { network: plan.network } : {}),
+          // The global controller's chats share one worker container (VM-2121); Docker-in-run keeps a container each.
+          ...(run.share_key && !entry.host && dockerMounts.length === 0 ? { share: { key: run.share_key } } : {}),
         };
         // Host setup scripts (tasks VM-33, VM-35), once per node and script hash before the session: the owner's root
         // setup as root, the owner's host_setup and the repo's .vibemachine/setup.sh as the run user.
