@@ -26,6 +26,14 @@
 # --user <user> on an upgrade moves it to that user (its data is chowned). --user root installs run no host-runtime
 # sessions (VIBEM_HOST_RUNTIME=off in the settings) unless --allow-root-runs: with root services and no Docker, runs
 # would be systemd units started by a root process on this machine.
+#
+# macOS (VM-2168, a darwin bundle): launchd instead of systemd. As root (sudo) the services are LaunchDaemons
+# (/Library/LaunchDaemons/com.vibemachine.{master,node}.plist) running as the hidden system user vibemachine (created
+# with dscl) or --user <existing user>; without root they are LaunchAgents of the user running this script
+# (~/Library/LaunchAgents) and everything lives in ~/Library/VibeMachine-native/{app,data,etc,bin}; logs in
+# <data>/logs. The node's host runtime runs on macOS directly (VM-2167: what macOS cannot isolate is listed on every
+# run). --memory-max does not apply (launchd has no memory cap). git comes from the Xcode Command Line Tools
+# (xcode-select --install).
 set -eu
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -46,6 +54,25 @@ data=/var/lib/vibemachine
 etc=/etc/vibemachine
 bin=/usr/local/bin
 unitdir=/etc/systemd/system
+# The operating system and user id (test hooks VIBEM_INSTALL_OS, VIBEM_INSTALL_UID: the macOS paths are tested on Linux
+# with stand-in commands, scripts/native-macos-check.sh).
+os="${VIBEM_INSTALL_OS:-$(uname -s)}"
+uid="${VIBEM_INSTALL_UID:-$(id -u)}"
+mac=0
+if [ "$os" = Darwin ]; then
+  mac=1
+  if [ "$uid" = 0 ]; then
+    unitdir=/Library/LaunchDaemons
+  else
+    # A LaunchAgent install of this user: no root anywhere.
+    [ -n "${HOME:-}" ] || { echo "install.sh: HOME is not set" >&2; exit 1; }
+    prefix="$HOME/Library/VibeMachine-native/app"
+    data="$HOME/Library/VibeMachine-native/data"
+    etc="$HOME/Library/VibeMachine-native/etc"
+    bin="$HOME/Library/VibeMachine-native/bin"
+    unitdir="$HOME/Library/LaunchAgents"
+  fi
+fi
 
 die() {
   echo "install.sh: $*" >&2
@@ -68,7 +95,7 @@ while [ $# -gt 0 ]; do
     --data) need "$@"; data="$2"; shift 2 ;;
     --etc) need "$@"; etc="$2"; shift 2 ;;
     --bin) need "$@"; bin="$2"; shift 2 ;;
-    --systemd-dir) need "$@"; unitdir="$2"; shift 2 ;;
+    --systemd-dir | --launchd-dir) need "$@"; unitdir="$2"; shift 2 ;;
     --uninstall) uninstall=1; shift ;;
     --purge) purge=1; shift ;;
     --keep-data) shift ;;
@@ -98,22 +125,93 @@ lan_address() {
   printf '%s' "$_la_addr"
 }
 # --- end lan_address ---
+# The Mac's LAN address (VM-2165, as install.sh's): the default route's interface (Wi-Fi or Ethernet), else en0 or en1.
+mac_lan_address() {
+  _ml_if="$(route -n get default 2>/dev/null | awk '/interface:/ { print $2; exit }')"
+  for _ml_i in $_ml_if en0 en1; do
+    _ml_a="$(ipconfig getifaddr "$_ml_i" 2>/dev/null || true)"
+    [ -z "$_ml_a" ] || { printf '%s' "$_ml_a"; return; }
+  done
+}
 systemd_up() { command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; }
 units="vibemachine-master vibemachine-node"
+# ── macOS helpers (VM-2168) ──────────────────────────────────────────────────
+# launchd labels of the two services; their plists are <unitdir>/<label>.plist.
+mac_label() { case "$1" in vibemachine-master) echo com.vibemachine.master ;; *) echo com.vibemachine.node ;; esac; }
+# The launchd domain: system for LaunchDaemons, else the user's GUI session (user/<uid> without one, e.g. over SSH).
+mac_domain() {
+  if [ "$uid" = 0 ]; then
+    echo system
+  elif launchctl print "gui/$uid" >/dev/null 2>&1; then
+    echo "gui/$uid"
+  else
+    echo "user/$uid"
+  fi
+}
+mac_stop() { launchctl bootout "$(mac_domain)/$(mac_label "$1")" >/dev/null 2>&1 || true; }
+# A hidden system user (and a group of the same name and id) for services or host runs, created with dscl: the first
+# free id from 400 down (below 500, so it is no login user).
+mac_create_user() {
+  _mu_id=400
+  while dscl . -list /Users UniqueID 2>/dev/null | awk '{ print $2 }' | grep -qx "$_mu_id" ||
+    dscl . -list /Groups PrimaryGroupID 2>/dev/null | awk '{ print $2 }' | grep -qx "$_mu_id"; do
+    _mu_id=$((_mu_id - 1))
+    [ "$_mu_id" -gt 200 ] || die "no free user id below 400 for $1"
+  done
+  dscl . -create "/Groups/$1"
+  dscl . -create "/Groups/$1" PrimaryGroupID "$_mu_id"
+  dscl . -create "/Groups/$1" RealName "VibeMachine ($1)"
+  dscl . -create "/Users/$1"
+  dscl . -create "/Users/$1" UniqueID "$_mu_id"
+  dscl . -create "/Users/$1" PrimaryGroupID "$_mu_id"
+  dscl . -create "/Users/$1" UserShell /usr/bin/false
+  dscl . -create "/Users/$1" NFSHomeDirectory "$2"
+  dscl . -create "/Users/$1" RealName "VibeMachine ($1)"
+  dscl . -create "/Users/$1" IsHidden 1
+  dscl . -create "/Users/$1" Password '*'
+}
+mac_delete_user() {
+  dscl . -delete "/Users/$1" >/dev/null 2>&1 || return 1
+  dscl . -delete "/Groups/$1" >/dev/null 2>&1 || true
+}
+# Points a symlink at a target in one step where the system can (GNU mv -T), else by replacing it (macOS).
+relink() {
+  if [ "$mac" = 1 ]; then
+    ln -sfn "$1" "$2"
+  else
+    ln -sfn "$1" "$2.new"
+    mv -T "$2.new" "$2"
+  fi
+}
+# Deletes the lines matching a basic regular expression from a file, keeping its owner and mode.
+drop_lines() {
+  _dl_tmp="$(mktemp)"
+  sed -e "/$1/d" "$2" >"$_dl_tmp" && cat "$_dl_tmp" >"$2"
+  rm -f "$_dl_tmp"
+}
 
 if [ "$uninstall" = 1 ]; then
   # A service user this install created goes with --purge (VM-670); a user that existed before is never removed.
   created_user=""
+  created_run_user=""
   if [ -f "$etc/install.conf" ] && [ "$(sed -n 's/^VIBEM_INSTALL_USER_CREATED=//p' "$etc/install.conf" | head -n1)" = 1 ]; then
     created_user="$(sed -n 's/^VIBEM_INSTALL_USER=//p' "$etc/install.conf" | head -n1)"
   fi
+  if [ -f "$etc/install.conf" ]; then
+    created_run_user="$(sed -n 's/^VIBEM_INSTALL_RUN_USER_CREATED=//p' "$etc/install.conf" | head -n1)"
+  fi
   for u in $units; do
+    if [ "$mac" = 1 ]; then
+      mac_stop "$u"
+      rm -f "$unitdir/$(mac_label "$u").plist"
+      continue
+    fi
     if systemd_up && [ -f "$unitdir/$u.service" ]; then
       systemctl disable --now "$u.service" >/dev/null 2>&1 || true
     fi
     rm -f "$unitdir/$u.service"
   done
-  if systemd_up; then systemctl daemon-reload || true; fi
+  if [ "$mac" = 0 ] && systemd_up; then systemctl daemon-reload || true; fi
   for c in vibem vibem-master vibem-node; do
     # Only our own wrappers.
     if [ -f "$bin/$c" ] && grep -q 'VibeMachine native install' "$bin/$c" 2>/dev/null; then rm -f "$bin/$c"; fi
@@ -122,6 +220,18 @@ if [ "$uninstall" = 1 ]; then
   rm -f "$etc/install.conf"
   if [ "$purge" = 1 ]; then
     rm -rf "$data" "$etc"
+    # macOS: the hidden users this install created (the service user, the host-run user vibem).
+    if [ "$mac" = 1 ]; then
+      for cu in $created_user $created_run_user; do
+        { [ "$cu" != root ] && id "$cu" >/dev/null 2>&1; } || continue
+        if mac_delete_user "$cu"; then
+          echo "removed system user $cu"
+        else
+          echo "warning: could not remove the system user $cu (dscl . -delete /Users/$cu)" >&2
+        fi
+      done
+      created_user=""
+    fi
     if [ -n "$created_user" ] && [ "$created_user" != root ] && id "$created_user" >/dev/null 2>&1; then
       if { command -v userdel >/dev/null 2>&1 && userdel "$created_user"; } ||
         { command -v deluser >/dev/null 2>&1 && deluser "$created_user" 2>/dev/null; }; then
@@ -147,19 +257,30 @@ fi
 version="$(cat "$here/VERSION")"
 case "$version" in *[!A-Za-z0-9.+_-]*) die "bad VERSION '$version'" ;; esac
 bundle_arch="$(cat "$here/ARCH" 2>/dev/null || echo unknown)"
-case "$(uname -m)" in
+# Darwin bundles say so in OS (VM-2168); Linux bundles have no such file.
+bundle_os="$(cat "$here/OS" 2>/dev/null || echo linux)"
+if [ "$mac" = 1 ]; then this_os=darwin; else this_os=linux; fi
+[ "$bundle_os" = "$this_os" ] || die "this bundle is for $bundle_os/$bundle_arch, this machine is $this_os: use the $this_os bundle"
+case "${VIBEM_INSTALL_MACHINE:-$(uname -m)}" in
   x86_64 | amd64) arch=amd64 ;;
   aarch64 | arm64) arch=arm64 ;;
   *) arch="$(uname -m)" ;;
 esac
-[ "$bundle_arch" = "$arch" ] || die "this bundle is for linux/$bundle_arch, this machine is linux/$arch"
+[ "$bundle_arch" = "$arch" ] || die "this bundle is for $bundle_os/$bundle_arch, this machine is $this_os/$arch"
 "$here/node/bin/node" --version >/dev/null 2>&1 || die "the bundled Node.js does not run here (glibc too old?)"
+if [ "$mac" = 1 ] && [ -n "$memory_max" ]; then
+  echo "note: --memory-max does not apply on macOS (launchd has no memory cap); ignored"
+  memory_max=""
+fi
+if [ "$mac" = 1 ] && [ "$uid" != 0 ] && [ -n "$user" ] && [ "$user" != "$(id -un)" ]; then
+  die "--user $user needs root on macOS (sudo: LaunchDaemons); without root the services run as $(id -un)"
+fi
 case "$port" in *[!0-9]* | '') die "--port must be a number" ;; esac
 if [ -n "$memory_max" ] && ! printf '%s' "$memory_max" | grep -Eqx '[0-9]+[KMGT]?|[0-9]+%|infinity'; then
   die "--memory-max takes a systemd size (1536M, 2G, 50%) or infinity"
 fi
-if [ "$(id -u)" != 0 ]; then
-  for d in "$prefix" "$data" "$etc" "$bin"; do
+if [ "$uid" != 0 ]; then
+  for d in "$prefix" "$data" "$etc" "$bin" "$unitdir"; do
     p="$d"
     while [ ! -e "$p" ]; do p="$(dirname "$p")"; done
     [ -w "$p" ] || die "run as root (sudo), or give writable --prefix/--data/--etc/--bin"
@@ -185,7 +306,11 @@ fi
 # ── git (VM-1849) ───────────────────────────────────────────────────────────
 # The built-in git provider (master) and every run's clone (node) call git; the bundle does not carry it. Missing:
 # installed with the system's package manager, else the install stops and names the command to run.
-if ! command -v git >/dev/null 2>&1; then
+if [ "$mac" = 1 ]; then
+  # /usr/bin/git is a stub until the Xcode Command Line Tools (or Xcode) are installed.
+  git --version >/dev/null 2>&1 ||
+    die "git is missing: install the Xcode Command Line Tools (xcode-select --install) or Xcode, then run this installer again"
+elif ! command -v git >/dev/null 2>&1; then
   git_cmd=""
   if command -v apt-get >/dev/null 2>&1; then
     git_cmd="apt-get install -y git"
@@ -206,7 +331,7 @@ if ! command -v git >/dev/null 2>&1; then
     git_cmd="pacman -S --noconfirm git"
     git_install() { pacman -S --noconfirm --needed git; }
   fi
-  if [ -n "$git_cmd" ] && [ "$(id -u)" = 0 ]; then
+  if [ -n "$git_cmd" ] && [ "$uid" = 0 ]; then
     echo "git is missing (VibeMachine's git provider and the runs' clones need it): installing it ($git_cmd)"
     git_install >/dev/null 2>&1 || true
   fi
@@ -227,6 +352,8 @@ if [ -f "$etc/install.conf" ]; then
   if [ -z "$memory_max" ]; then memory_max="$(sed -n 's/^VIBEM_INSTALL_MEMORY_MAX=//p' "$etc/install.conf" | head -n1)"; fi
 fi
 if [ -z "$user" ]; then user="$prev_user"; fi
+# macOS without root: the services are this user's LaunchAgents.
+if [ "$mac" = 1 ] && [ "$uid" != 0 ]; then user="$(id -un)"; fi
 if [ -z "$user" ]; then
   case "$role" in node) own=vibemachine-node ;; *) own=vibemachine-master ;; esac
   if [ -f "$unitdir/$own.service" ]; then user="$(sed -n 's/^User=//p' "$unitdir/$own.service" | head -n1)"; fi
@@ -234,7 +361,9 @@ if [ -z "$user" ]; then
   user="${user:-vibemachine}"
 fi
 if [ "$user" != root ] && ! id "$user" >/dev/null 2>&1; then
-  if command -v useradd >/dev/null 2>&1; then
+  if [ "$mac" = 1 ]; then
+    mac_create_user "$user" "$data"
+  elif command -v useradd >/dev/null 2>&1; then
     useradd --system --home-dir "$data" --no-create-home --shell /usr/sbin/nologin "$user"
   elif command -v adduser >/dev/null 2>&1; then
     # BusyBox (Alpine): a system user with a group of its own, no home directory created.
@@ -247,7 +376,7 @@ if [ "$user" != root ] && ! id "$user" >/dev/null 2>&1; then
   user_created=1
 fi
 # Docker runs (VM-1665): a service user that is not root reaches the Docker socket through the docker group.
-if [ "$user" != root ] && grep -q '^docker:' /etc/group 2>/dev/null && ! id -nG "$user" | tr ' ' '\n' | grep -qx docker; then
+if [ "$mac" = 0 ] && [ "$user" != root ] && grep -q '^docker:' /etc/group 2>/dev/null && ! id -nG "$user" | tr ' ' '\n' | grep -qx docker; then
   if command -v usermod >/dev/null 2>&1; then usermod -aG docker "$user"; else addgroup "$user" docker; fi
   echo "added $user to the docker group (runs go into containers)"
 fi
@@ -274,6 +403,7 @@ mkdir -p "$staging"
 cp -a "$here/app/." "$staging/"
 cp -a "$here/node" "$staging/node"
 cp "$here/VERSION" "$here/ARCH" "$staging/"
+if [ -f "$here/OS" ]; then cp "$here/OS" "$staging/"; fi
 cp "$here/install.sh" "$staging/install.sh"
 if [ -d "$release" ] && [ "$previous" != "$release" ]; then rm -rf "$release"; fi
 if [ "$previous" = "$release" ]; then
@@ -285,11 +415,9 @@ if [ "$previous" = "$release" ]; then
 else
   mv "$staging" "$release"
 fi
-ln -sfn "releases/$version" "$prefix/.current.new"
-mv -T "$prefix/.current.new" "$prefix/current"
+relink "releases/$version" "$prefix/current"
 if [ -n "$previous" ] && [ "$previous" != "$release" ] && [ "$previous" != "releases/$version" ]; then
-  ln -sfn "$previous" "$prefix/.previous.new"
-  mv -T "$prefix/.previous.new" "$prefix/previous"
+  relink "$previous" "$prefix/previous"
 fi
 # Keep the current and the previous release only.
 keep_prev="$(basename "$(readlink "$prefix/previous" 2>/dev/null || echo none)")"
@@ -310,6 +438,26 @@ VIBEM_HOST_RUNTIME=off"
 else
   host_runtime_line=""
 fi
+# macOS root services with host runs (VM-2167): the sessions run as the hidden user vibem, created here.
+run_user_created="$(sed -n 's/^VIBEM_INSTALL_RUN_USER_CREATED=//p' "$etc/install.conf" 2>/dev/null | head -n1)"
+if [ "$mac" = 1 ] && [ "$user" = root ] && [ "$allow_root_runs" = 1 ] && ! id vibem >/dev/null 2>&1; then
+  mac_create_user vibem /var/empty
+  echo "created system user vibem (host runs of root services)"
+  run_user_created=vibem
+fi
+# A Mac's Docker (Docker Desktop, OrbStack, Colima) is reached through the docker context's socket when that is not
+# the default /var/run/docker.sock (Colima); the services get it as DOCKER_HOST.
+docker_host=""
+if [ "$mac" = 1 ]; then
+  docker_host="${DOCKER_HOST:-}"
+  if [ -z "$docker_host" ] && command -v docker >/dev/null 2>&1; then
+    docker_host="$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null || true)"
+  fi
+  case "$docker_host" in unix:///var/run/docker.sock | *' '*) docker_host="" ;; unix://*) ;; *) docker_host="" ;; esac
+fi
+# A LaunchAgent keeps the user's HOME (Xcode, simulators and Docker live there); elsewhere the node's data dir is it.
+node_home_line="HOME=$data/node"
+if [ "$mac" = 1 ] && [ "$uid" != 0 ]; then node_home_line="# HOME stays the user's own (LaunchAgent: Xcode, simulators, Docker)"; fi
 mkdir -p "$data" "$etc"
 chmod 0755 "$data"
 master_role=0
@@ -358,7 +506,7 @@ VIBEM_NODE_CONFIG=$data/node/node.json
 VIBEM_NODE_DATA=$data/node/data
 VIBEM_NODE_SPOOL_DIR=$data/node/spool
 VIBEM_CLI_BUNDLE=$app/cli/dist/bundle
-HOME=$data/node
+$node_home_line
 $host_runtime_line
 EOF
     umask 022
@@ -371,7 +519,8 @@ fi
 if [ "$allow_root_runs" = 1 ]; then
   for f in "$etc/vibemachine.env" "$etc/vibemachine-node.env"; do
     if [ -f "$f" ] && grep -qx 'VIBEM_HOST_RUNTIME=off' "$f"; then
-      sed -i -e '/^# Root services start no host-runtime runs/d' -e '/^VIBEM_HOST_RUNTIME=off$/d' "$f"
+      drop_lines '^# Root services start no host-runtime runs' "$f"
+      drop_lines '^VIBEM_HOST_RUNTIME=off$' "$f"
     fi
   done
 fi
@@ -391,6 +540,8 @@ VIBEM_INSTALL_ALLOW_ROOT_RUNS=$allow_root_runs
 VIBEM_INSTALL_MEMORY_MAX=$memory_max
 VIBEM_INSTALL_ARCH=$arch
 VIBEM_INSTALL_VERSION=$version
+VIBEM_INSTALL_OS=$this_os
+VIBEM_INSTALL_RUN_USER_CREATED=$run_user_created
 EOF
 chmod 0644 "$etc/install.conf"
 
@@ -417,8 +568,10 @@ if [ "$node_role" = 1 ] && [ ! -f "$data/node/node.json" ]; then
   set -- join --master "$master_url"
   if [ -n "$ca_sha" ]; then set -- "$@" --ca-sha256 "$ca_sha"; fi
   if [ -n "$node_name" ]; then set -- "$@" --name "$node_name"; fi
-  if [ "$user" = root ]; then
+  if [ "$user" = root ] || [ "$user" = "$(id -un)" ]; then
     VIBEM_JOIN_TOKEN="$join_token" "$bin/vibem-node" "$@"
+  elif [ "$mac" = 1 ]; then
+    sudo -u "$user" VIBEM_JOIN_TOKEN="$join_token" "$bin/vibem-node" "$@"
   else
     command -v runuser >/dev/null 2>&1 || die "no runuser to join as $user"
     VIBEM_JOIN_TOKEN="$join_token" runuser -u "$user" -- "$bin/vibem-node" "$@"
@@ -487,14 +640,84 @@ MemoryMax=$mem
 WantedBy=multi-user.target
 EOF
 }
+# macOS (VM-2168): a launchd job per service, running the command wrapper (which reads the settings file, so it wins
+# over the plist's environment as EnvironmentFile wins over Environment= on Linux). KeepAlive restarts it after a
+# crash, like Restart=on-failure; output goes to <data>/logs/<service>.log.
+xml() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
+plist() {
+  # plist <service> <command> [<arg>] — the environment comes from $plist_env (NAME=value lines)
+  label="$(mac_label "$1")"
+  mkdir -p "$unitdir" "$data/logs"
+  {
+    echo '<?xml version="1.0" encoding="UTF-8"?>'
+    echo '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
+    echo '<!-- VibeMachine native install (task VM-2168); regenerated by install.sh. -->'
+    echo '<plist version="1.0">'
+    echo '<dict>'
+    echo "  <key>Label</key><string>$label</string>"
+    echo '  <key>ProgramArguments</key>'
+    echo '  <array>'
+    echo "    <string>$(xml "$2")</string>"
+    if [ -n "${3:-}" ]; then echo "    <string>$(xml "$3")</string>"; fi
+    echo '  </array>'
+    if [ "$uid" = 0 ]; then
+      echo "  <key>UserName</key><string>$(xml "$user")</string>"
+      echo "  <key>GroupName</key><string>$(xml "$group")</string>"
+    fi
+    echo '  <key>EnvironmentVariables</key>'
+    echo '  <dict>'
+    printf '%s\n' "$plist_env" | while IFS= read -r kv; do
+      [ -n "$kv" ] || continue
+      echo "    <key>$(xml "${kv%%=*}")</key><string>$(xml "${kv#*=}")</string>"
+    done
+    echo '  </dict>'
+    echo "  <key>WorkingDirectory</key><string>$(xml "$data")</string>"
+    echo '  <key>RunAtLoad</key><true/>'
+    echo '  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>'
+    echo '  <key>ThrottleInterval</key><integer>5</integer>'
+    echo '  <!-- Room to close workspace terminals (commit + push) on stop (task 498). -->'
+    echo '  <key>ExitTimeOut</key><integer>45</integer>'
+    echo '  <key>ProcessType</key><string>Standard</string>'
+    echo "  <key>StandardOutPath</key><string>$(xml "$data/logs/$1.log")</string>"
+    echo "  <key>StandardErrorPath</key><string>$(xml "$data/logs/$1.log")</string>"
+    echo '</dict>'
+    echo '</plist>'
+  } >"$unitdir/$label.plist"
+  chmod 0644 "$unitdir/$label.plist"
+  if [ "$uid" = 0 ]; then chown root:wheel "$unitdir/$label.plist" 2>/dev/null || true; fi
+  chown "$user:$group" "$data/logs" 2>/dev/null || true
+}
 installed=""
-if [ "$master_role" = 1 ]; then
-  unit vibemachine-master "VibeMachine master ($role)" "$etc/vibemachine.env" "$app/master/dist/main.js" 1G "$master_env"
-  installed="vibemachine-master"
-fi
-if [ "$node_role" = 1 ]; then
-  unit vibemachine-node "VibeMachine node" "$etc/vibemachine-node.env" "$node_entry run" 512M "$run_env"
-  installed="$installed vibemachine-node"
+if [ "$mac" = 1 ]; then
+  # launchd starts jobs with a bare PATH: Homebrew (both prefixes) and the system's, for git, docker, xcodebuild.
+  plist_env="PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  if [ "$uid" = 0 ]; then plist_env="$plist_env
+HOME=$data"; fi
+  if [ -n "$docker_host" ]; then plist_env="$plist_env
+DOCKER_HOST=$docker_host"; fi
+  if [ -n "$run_image" ]; then plist_env="$plist_env
+VIBEM_RUN_IMAGE=$run_image"; fi
+  base_env="$plist_env"
+  if [ "$master_role" = 1 ]; then
+    if [ -x "$app/bin/gitleaks" ]; then plist_env="$base_env
+VIBEM_GITLEAKS=$app/bin/gitleaks"; fi
+    plist vibemachine-master "$bin/vibem-master"
+    installed="vibemachine-master"
+  fi
+  if [ "$node_role" = 1 ]; then
+    plist_env="$base_env"
+    plist vibemachine-node "$bin/vibem-node" run
+    installed="$installed vibemachine-node"
+  fi
+else
+  if [ "$master_role" = 1 ]; then
+    unit vibemachine-master "VibeMachine master ($role)" "$etc/vibemachine.env" "$app/master/dist/main.js" 1G "$master_env"
+    installed="vibemachine-master"
+  fi
+  if [ "$node_role" = 1 ]; then
+    unit vibemachine-node "VibeMachine node" "$etc/vibemachine-node.env" "$node_entry run" 512M "$run_env"
+    installed="$installed vibemachine-node"
+  fi
 fi
 
 # The run image before the services start (VM-1848): the first tool installs and logins need it at once. Like the
@@ -506,13 +729,26 @@ if [ "$start" = 1 ] && [ -n "$run_image" ] && command -v docker >/dev/null 2>&1 
     echo "note: could not pull $run_image now; pull it later with: docker pull $run_image"
 fi
 
-if [ "$start" = 1 ] && systemd_up; then
-  systemctl daemon-reload
-  for u in $installed; do
-    systemctl enable "$u.service" >/dev/null 2>&1
-    # restart: starts a new install, restarts an upgraded one on the new release.
-    systemctl restart "$u.service"
-  done
+# Whether the services start here: systemd, or launchd on macOS.
+services_up() { if [ "$mac" = 1 ]; then command -v launchctl >/dev/null 2>&1; else systemd_up; fi; }
+if [ "$start" = 1 ] && services_up; then
+  if [ "$mac" = 1 ]; then
+    domain="$(mac_domain)"
+    for u in $installed; do
+      # bootout + bootstrap: starts a new install, restarts an upgraded one on the new release and its new plist.
+      mac_stop "$u"
+      launchctl enable "$domain/$(mac_label "$u")" >/dev/null 2>&1 || true
+      launchctl bootstrap "$domain" "$unitdir/$(mac_label "$u").plist" ||
+        die "launchctl bootstrap $domain $unitdir/$(mac_label "$u").plist failed"
+    done
+  else
+    systemctl daemon-reload
+    for u in $installed; do
+      systemctl enable "$u.service" >/dev/null 2>&1
+      # restart: starts a new install, restarts an upgraded one on the new release.
+      systemctl restart "$u.service"
+    done
+  fi
   if [ "$master_role" = 1 ]; then
     # The port of the settings file: an upgrade keeps the installed one whatever --port says.
     port="$(sed -n 's/^VIBEM_PORT=//p' "$etc/vibemachine.env" | head -n1)"
@@ -525,15 +761,34 @@ if [ "$start" = 1 ] && systemd_up; then
       fi
       sleep 1
     done
-    [ "$ok" = 1 ] || die "the master did not become healthy (journalctl -u vibemachine-master)"
+    if [ "$ok" != 1 ]; then
+      if [ "$mac" = 1 ]; then die "the master did not become healthy (tail $data/logs/vibemachine-master.log)"; fi
+      die "the master did not become healthy (journalctl -u vibemachine-master)"
+    fi
   fi
   echo "VibeMachine $version ($role) installed and running."
+elif [ "$mac" = 1 ]; then
+  echo "VibeMachine $version ($role) installed (--no-start):"
+  for u in $installed; do
+    echo "  start it with: launchctl bootstrap $(mac_domain) $unitdir/$(mac_label "$u").plist"
+  done
 else
   echo "VibeMachine $version ($role) installed. systemd is not running here (or --no-start):"
   for u in $installed; do echo "  start it with: systemctl enable --now $u   (unit in $unitdir/$u.service)"; done
 fi
-# Where runs can go (VM-1665): Docker for a service user, or host runs for root services that allow them.
-if ! command -v docker >/dev/null 2>&1; then
+if [ "$mac" = 1 ] && [ "$uid" != 0 ]; then
+  echo "The commands vibem, vibem-master and vibem-node are in $bin: add it to your PATH."
+fi
+# Where runs can go (VM-1665): Docker for a service user, or host runs for root services that allow them. On macOS
+# the node runs host runs itself (VM-2167) and containers where a Docker VM is reachable.
+if [ "$mac" = 1 ]; then
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    echo "Docker found: runs go into containers by default; runs with runtime host run directly on this Mac."
+  else
+    echo "note: no running Docker here: runs need runtime host (they run directly on this Mac, without container" \
+      "isolation; see docs/INSTALL-NATIVE.md › macOS), or Docker Desktop, OrbStack or Colima for containers."
+  fi
+elif ! command -v docker >/dev/null 2>&1; then
   if [ "$user" != root ]; then
     echo "note: no Docker here: runs need Docker Engine (then re-run install.sh to add $user to the docker group);" \
       "host-runtime runs need --user root --allow-root-runs (weaker isolation)."
@@ -548,13 +803,17 @@ if [ "$master_role" = 1 ] && [ -z "$previous" ]; then
   port="${port:-3100}"
   # How the other machines on the network reach this one: its LAN address (never a container bridge's), else its host
   # name.
-  addr="$(lan_address)"
+  if [ "$mac" = 1 ]; then addr="$(mac_lan_address)"; else addr="$(lan_address)"; fi
   [ -n "$addr" ] || addr="$(hostname 2>/dev/null || echo localhost)"
   code=""
-  if [ "$start" = 1 ] && systemd_up; then
+  if [ "$start" = 1 ] && services_up; then
     # The master logs a fresh setup code on every start until the owner password is set.
     for _ in $(seq 10); do
-      code="$(journalctl -u vibemachine-master --no-pager -n 300 2>/dev/null | sed -n 's/.*Setup code: \([A-Z0-9-]*\).*/\1/p' | tail -n1)"
+      if [ "$mac" = 1 ]; then
+        code="$(tail -n 300 "$data/logs/vibemachine-master.log" 2>/dev/null | sed -n 's/.*Setup code: \([A-Z0-9-]*\).*/\1/p' | tail -n1)"
+      else
+        code="$(journalctl -u vibemachine-master --no-pager -n 300 2>/dev/null | sed -n 's/.*Setup code: \([A-Z0-9-]*\).*/\1/p' | tail -n1)"
+      fi
       [ -n "$code" ] && break
       sleep 1
     done
@@ -562,6 +821,8 @@ if [ "$master_role" = 1 ] && [ -z "$previous" ]; then
   echo "Open http://$addr:$port"
   if [ -n "$code" ]; then
     echo "and enter the setup code $code, then choose the owner password."
+  elif [ "$mac" = 1 ]; then
+    echo "The one-time setup code is in the master log: grep 'Setup code:' $data/logs/vibemachine-master.log"
   else
     echo "The one-time setup code is in the master log: journalctl -u vibemachine-master | grep 'Setup code:'"
   fi
