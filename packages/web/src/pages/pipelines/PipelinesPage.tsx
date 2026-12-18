@@ -15,6 +15,7 @@ import { useDocumentTitle } from '../../shell/Shell.js';
 import { ago } from '../../ui/format.js';
 import { EmptyState, ErrorLine, LoadError, Note, Pill } from '../../ui/kit.js';
 import { useAllProjects, useProjects } from '../../ui/projects.js';
+import { EntityLink } from '../../ui/EntityLink.js';
 import { RowLink } from '../../ui/rowlink.js';
 import { AREA, Button, Dialog, Segmented } from '../controls.js';
 import { AutomationRow, AutomationRows, AutomationSection, ROW_BUTTON } from '../automations/AutomationRow.js';
@@ -133,9 +134,7 @@ function PipelineList({ project, base }: { project: Project | null; base: string
                 ? `${pipelinesBase(owner.slug)}/${p.name}`
                 : null
               : `${pipelinesBase(null)}/${p.name}`;
-            return (
-              <PipelineRow key={p.id} pipeline={p} href={href} owner={project ? undefined : (owner?.name ?? null)} />
-            );
+            return <PipelineRow key={p.id} pipeline={p} href={href} owner={project ? undefined : (owner ?? null)} />;
           })}
         </AutomationRows>
       )}
@@ -152,8 +151,8 @@ function PipelineRow({
   pipeline: Pipeline;
   /** Its page; null when its project is not listed. */
   href: string | null;
-  /** The global list: its project's name (null = a project not listed); undefined on a project's page. */
-  owner?: string | null | undefined;
+  /** The global list: its project (null = a project not listed); undefined on a project's page. */
+  owner?: Pick<Project, 'slug' | 'name'> | null | undefined;
 }) {
   const navigate = useNavigate();
   const [dialog, setDialog] = useState<'test' | 'run' | 'delete' | null>(null);
@@ -179,9 +178,18 @@ function PipelineRow({
           ) : (
             <span className="font-mono">{p.name}</span>
           )}
-          {owner !== undefined ? (
-            <Pill tone={p.project_id ? 'tx2' : 'ac'}>{p.project_id ? (owner ?? 'project') : 'global'}</Pill>
-          ) : null}
+          {owner === undefined ? null : p.project_id ? (
+            // Its project's page (VM-2162); 44 px tall on a phone like the row's other links (VM-1253).
+            <EntityLink
+              quiet
+              to={owner ? { kind: 'project', slug: owner.slug } : null}
+              className="inline-flex items-center max-md:min-h-11"
+            >
+              <Pill tone="tx2">{owner?.name ?? 'project'}</Pill>
+            </EntityLink>
+          ) : (
+            <Pill tone="ac">global</Pill>
+          )}
           {p.enabled ? null : <Pill tone="gray">disabled</Pill>}
         </span>
       }

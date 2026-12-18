@@ -3,6 +3,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { PipelineStep } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
+import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { blankDraft, newStep, type Draft } from './model.js';
 import { PipelineEditor } from './PipelineEditor.js';
@@ -13,12 +14,16 @@ function render(
   draft: Draft,
   typical: { tokens: number; runs: number } | null = null,
   invalid?: ReadonlySet<string>,
+  pickers?: (c: QueryClient) => void,
 ): string {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
+  pickers?.(client);
   client.setQueryData(['pipelines', 'typical-usage', P, 'test'], typical ? { mode: 'test', ...typical } : null);
   return renderToString(
     <QueryClientProvider client={client}>
-      <PipelineEditor draft={draft} onChange={() => undefined} projectId={P} invalid={invalid} />
+      <StaticRouter location="/">
+        <PipelineEditor draft={draft} onChange={() => undefined} projectId={P} invalid={invalid} />
+      </StaticRouter>
     </QueryClientProvider>,
   );
 }
@@ -156,10 +161,28 @@ describe('ci trigger (VM-1845)', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
     const g = renderToString(
       <QueryClientProvider client={client}>
-        <PipelineEditor draft={global} onChange={() => undefined} projectId={null} />
+        <StaticRouter location="/">
+          <PipelineEditor draft={global} onChange={() => undefined} projectId={null} />
+        </StaticRouter>
       </QueryClientProvider>,
     );
     expect(g).toContain('>Webhook</option>');
     expect(g).not.toContain('CI run finished');
+  });
+});
+
+describe('entity links in the editor (VM-2162)', () => {
+  it("links a step's node and the secrets page; a node the pickers do not list gets no link", () => {
+    const d: Draft = {
+      ...blankDraft(false),
+      steps: [{ name: 'build', target: { node: { node: 'pi5' } }, run: 'make' } as PipelineStep],
+    };
+    const html = render(d, null, undefined, (c) => {
+      c.setQueryData(['pipelines', 'pickers', 'nodes'], [{ id: 'N1', name: 'pi5', status: 'ready' }]);
+      c.setQueryData(['pipelines', 'pickers', 'secrets'], []);
+    });
+    expect(html).toContain('href="/nodes/N1"');
+    expect(html).toContain('href="/settings/secrets"');
+    expect(render(d)).not.toContain('href="/nodes/');
   });
 });

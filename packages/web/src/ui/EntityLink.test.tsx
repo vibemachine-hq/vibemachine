@@ -62,7 +62,7 @@ describe('EntityLink (VM-2156)', () => {
  * its values (or the case is added to the baseline with a reason in review); a file that got better lowers its count.
  */
 const ENTITY =
-  /\b(names\.(node|account)\(|node_name|nodeName|account_name|accountName|project_name|projectName)\b|\.(node|account|project)\??\.name\b/;
+  /\b(names\.(node|account)\(|node_name|nodeName|account_name|accountName|project_name|projectName|pipeline_name|pipelineName|rerun_of)\b|\.(node|account|project)\??\.name\b/;
 
 export function bareEntityCount(source: string): number {
   let n = 0;
@@ -89,6 +89,8 @@ describe('bare entity values (VM-2156 guard)', () => {
     expect(bareEntityCount('<EntityLink to={x}>{names.node(run.node_id)}</EntityLink>')).toBe(0);
     expect(bareEntityCount('<option value={p.id}>{p.project?.name}</option>')).toBe(0);
     expect(bareEntityCount('<td title={c.node_name}>x</td>')).toBe(0);
+    expect(bareEntityCount('<span className="font-mono">{run.pipeline_name}</span>')).toBe(1);
+    expect(bareEntityCount('<Link to={x}>\n  {run.rerun_of.slice(-8)}\n</Link>')).toBe(1);
   });
 
   it('no file renders more bare entity values than its baseline', () => {

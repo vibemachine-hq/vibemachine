@@ -11,6 +11,7 @@ import {
   type Integration,
   type Node,
   type PipelineStep,
+  type PipelineTarget,
   type PipelineTrigger,
   type RunStats,
   type Secret,
@@ -20,6 +21,7 @@ import { createContext, Fragment, useContext, useEffect, useId, useState, type R
 import { api, errorMessage } from '../../lib/api.js';
 import { usePointerDrag } from '../../ui/dnd.js';
 import { describeCron } from '../../ui/SettingField.js';
+import { EntityLink } from '../../ui/EntityLink.js';
 import { Pill } from '../../ui/kit.js';
 import { AREA, Button, INPUT, Segmented, Toggle } from '../controls.js';
 import {
@@ -46,11 +48,13 @@ import {
   parseKv,
   parseList,
   stepSummary,
+  targetEntity,
   targetKind,
   targetSettings,
   withTargetKind,
   yamlDoc,
   type Draft,
+  type TargetEntity,
   type TargetKind,
   type TriggerType,
 } from './model.js';
@@ -477,7 +481,9 @@ function SecretRefs({
           <Plus size={13} aria-hidden="true" /> Secret
         </Button>
         {empty ? (
-          <span className="text-[12px] text-tx3">No secret is usable here yet (Settings › Secrets).</span>
+          <span className="text-[12px] text-tx3">
+            No secret is usable here yet (<EntityLink to={{ kind: 'secret' }}>Settings › Secrets</EntityLink>).
+          </span>
         ) : null}
       </div>
     </div>
@@ -1128,6 +1134,22 @@ function StepForm({
   );
 }
 
+/** "Open pi5": the page of the node or integration a target names (VM-2162); 44 px tall on a phone. */
+function OpenEntity({ e }: { e: TargetEntity }) {
+  return (
+    <span className="text-[12px] text-tx3">
+      Open{' '}
+      <EntityLink
+        to={e.ref}
+        className="font-mono text-tx2 max-md:inline-flex max-md:min-h-11 max-md:items-center"
+        title={e.ref.kind === 'node' ? `Node ${e.label}` : `Integration ${e.label}`}
+      >
+        {e.label}
+      </EntityLink>
+    </span>
+  );
+}
+
 function TargetFields({
   kind,
   t,
@@ -1145,7 +1167,15 @@ function TargetFields({
 }) {
   const at = useContext(StepPath);
   const bad = useInvalid();
-  const text = (key: string, label: string, placeholder = '', opts: { list?: string; mono?: boolean } = {}) => (
+  // The node or integration the target names, as a link to its page (VM-2162).
+  const named = targetEntity({ [kind]: t } as PipelineTarget, pickers.nodes, pickers.integrations);
+  const open = named?.exists ? <OpenEntity e={named} /> : null;
+  const text = (
+    key: string,
+    label: string,
+    placeholder = '',
+    opts: { list?: string; mono?: boolean; after?: ReactNode } = {},
+  ) => (
     <Row label={label}>
       <input
         aria-label={label}
@@ -1156,6 +1186,7 @@ function TargetFields({
         onChange={(e) => setT({ [key]: e.target.value })}
         className={`${INPUT} ${BAD} ${opts.mono === false ? '' : 'font-mono'}`}
       />
+      {opts.after}
     </Row>
   );
   const secret = (key: string, label: string) => text(key, label, 'vault secret', { list: listId });
@@ -1183,6 +1214,7 @@ function TargetFields({
             <option value={String(t.integration)}>{String(t.integration)}</option>
           ) : null}
         </select>
+        {open}
       </Row>
     );
   };
@@ -1208,6 +1240,7 @@ function TargetFields({
                 </option>
               ))}
             </select>
+            {open}
           </Row>
           <Row label="Repos" help="Checked out fresh at the trigger's commits; empty = all of the project's.">
             <ListInput
@@ -1403,7 +1436,7 @@ function TargetFields({
             </select>
           </Row>
           {text('repo', 'Repo', "the project's only repo")}
-          {text('integration', 'Integration', 'repo_host')}
+          {text('integration', 'Integration', 'repo_host', { after: open })}
           {fields.map((k) => (
             <Fragment key={k}>{text(k, labels[k]![0], labels[k]![1], { mono: k !== 'message' })}</Fragment>
           ))}
