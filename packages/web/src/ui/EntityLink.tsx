@@ -75,12 +75,16 @@ export function entityHref(ref: EntityRef): string {
 export const ENTITY_LINK =
   'underline decoration-tx3/50 decoration-dotted underline-offset-2 hover:text-tx hover:decoration-solid hover:decoration-current focus-visible:decoration-solid';
 
+/** For a value already drawn as a pill or tag: no underline at rest, one on hover and focus. */
+export const ENTITY_LINK_QUIET = 'hover:underline focus-visible:underline';
+
 export function EntityLink({
   to,
   exists = true,
   children,
   className,
   title,
+  quiet = false,
 }: {
   /** The entity; null (no reference) renders plain text. */
   to: EntityRef | null | undefined;
@@ -89,6 +93,8 @@ export function EntityLink({
   children: ReactNode;
   className?: string;
   title?: string | undefined;
+  /** A pill or tag inside (VM-2158): underline only on hover/focus. */
+  quiet?: boolean;
 }) {
   if (!to || !exists) {
     return (
@@ -100,7 +106,7 @@ export function EntityLink({
   return (
     <Link
       to={entityHref(to)}
-      className={className ? `${ENTITY_LINK} ${className}` : ENTITY_LINK}
+      className={[quiet ? ENTITY_LINK_QUIET : ENTITY_LINK, className].filter(Boolean).join(' ')}
       title={title}
       data-entity={to.kind}
     >

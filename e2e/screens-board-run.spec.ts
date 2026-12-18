@@ -1347,6 +1347,12 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
     const row = page.locator('li', { hasText: task.title }).filter({ visible: true }).first();
     await expect(row.getByTestId('live-run')).toContainText(`run ${short}`);
     await check(page, w, info, 'board397-list');
+    // VM-2158: the live run and its node are links; a click on the row's title still opens the task.
+    const mark = row.getByTestId('live-run');
+    await expect(mark.locator('a[data-entity="run"]')).toHaveAttribute('href', `/projects/sync-music/runs/${live.id}`);
+    await expect(mark.locator('a[data-entity="node"]')).toHaveAttribute('href', /^\/nodes\/[0-9A-Z]{26}$/);
+    await row.getByText(task.title).click();
+    await expect(page).toHaveURL(new RegExp(`[?&]task=${task.key}(&|$)`));
   });
   await step(page, 'board: long columns never overlap cards; only the columns scroll', async () => {
     const projects = await api<{ items: (Item & { slug?: string })[] }>(page, '/projects?limit=100');

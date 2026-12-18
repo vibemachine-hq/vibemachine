@@ -36,6 +36,11 @@ import {
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useModal } from '../../ui/useModal.js';
 import { Link } from 'react-router';
+import { EntityLink } from '../../ui/EntityLink.js';
+import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
+import { shortRun } from '../runs/model.js';
+import { useRunNames } from '../runs/RunsPage.js';
+import { SourceTag } from './SourceTag.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { TaskKeyText } from '../../ui/TaskRef.js';
 import { CostMark, TaskCostView, useTaskCosts, useTaskCostIndex } from './TaskCost.js';
@@ -737,7 +742,7 @@ export function DrawerBody({
             </span>
           </DrawerField>
           <DrawerField label="Source">
-            <Tag>{sourceLabel(task.source, (id) => projects.get(id)?.slug)}</Tag>
+            <SourceTag source={task.source} projectName={(id) => projects.get(id)?.slug} />
           </DrawerField>
           {trust && !phone ? <DrawerField label="Trust">{trust}</DrawerField> : null}
           <DrawerField label="Mode">
@@ -745,9 +750,9 @@ export function DrawerBody({
           </DrawerField>
           <DrawerField label="Milestone">
             {ms ? (
-              <span className="break-words">
+              <EntityLink to={{ kind: 'milestone', project: project.slug, id: ms.id }} className="break-words">
                 <span className="font-mono text-tx3">{ms.key}</span> {ms.title}
-              </span>
+              </EntityLink>
             ) : (
               <span className="text-tx3">none</span>
             )}
@@ -1112,6 +1117,7 @@ function DependencyRow({ id, local, onOpen }: { id: string; local: Task | undefi
 
 function RunsAndCommits({ task, project }: { task: Task; project: Project }) {
   const runs = useTaskRuns(task.id);
+  const names = useRunNames();
   const list = runs.data ?? [];
   const commits = list.flatMap((r) => r.commits.map((c) => ({ ...c, run: r.id })));
   return (
@@ -1126,16 +1132,36 @@ function RunsAndCommits({ task, project }: { task: Task; project: Project }) {
         ) : (
           <ul className="flex flex-col gap-1">
             {list.map((r) => (
-              <li key={r.id}>
-                <Link
+              // The row pattern (VM-2158): the run opens from the row, its node and account are links of their own.
+              <li
+                key={r.id}
+                {...rowProps()}
+                className={`${ROW} flex min-w-0 items-center gap-2 rounded px-1 py-1 text-[13px]`}
+              >
+                <RowLink
                   to={`/projects/${encodeURIComponent(project.slug)}/runs/${r.id}`}
-                  className="flex min-w-0 items-center gap-2 rounded px-1 py-1 text-[13px] hover:bg-s2"
+                  className="flex shrink-0 items-center gap-2"
+                  aria-label={`${r.mode} ${shortRun(r.id)} ${r.status}`}
                 >
                   <ModePill mode={r.mode} />
                   <RunStatusPill status={r.status} />
-                  <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-tx3">{r.model}</span>
-                  <span className="shrink-0 text-[12px] text-tx3">{ago(r.started_at ?? r.created_at)}</span>
-                </Link>
+                </RowLink>
+                <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-tx3">
+                  {r.model}
+                  {r.node_id ? (
+                    <>
+                      {' · '}
+                      <EntityLink {...names.nodeLink(r.node_id)}>{names.node(r.node_id)}</EntityLink>
+                    </>
+                  ) : null}
+                  {r.account_id ? (
+                    <>
+                      {' · '}
+                      <EntityLink {...names.accountLink(r.account_id)}>{names.account(r.account_id)}</EntityLink>
+                    </>
+                  ) : null}
+                </span>
+                <span className="shrink-0 text-[12px] text-tx3">{ago(r.started_at ?? r.created_at)}</span>
               </li>
             ))}
           </ul>
@@ -1149,7 +1175,18 @@ function RunsAndCommits({ task, project }: { task: Task; project: Project }) {
             {commits.map((c) => (
               <li key={`${c.run}-${c.repo}-${c.sha}`} className="flex min-w-0 items-baseline gap-2 text-[13px]">
                 <span className="shrink-0 font-mono text-[12px] text-blue">{c.sha.slice(0, 7)}</span>
-                <span className="shrink-0 font-mono text-[11px] text-tx3">{c.repo}</span>
+                <EntityLink
+                  to={{ kind: 'repo', project: project.slug }}
+                  className="shrink-0 font-mono text-[11px] text-tx3"
+                >
+                  {c.repo}
+                </EntityLink>
+                <EntityLink
+                  to={{ kind: 'run', project: project.slug, id: c.run }}
+                  className="shrink-0 font-mono text-[11px] text-tx3"
+                >
+                  {shortRun(c.run)}
+                </EntityLink>
                 <span className="min-w-0 truncate text-tx2" title={c.message}>
                   {c.message ?? ''}
                 </span>
