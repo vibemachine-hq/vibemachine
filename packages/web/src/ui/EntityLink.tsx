@@ -75,6 +75,24 @@ export function entityHref(ref: EntityRef): string {
   }
 }
 
+/**
+ * The entity an actor string names (VM-2161): `run:<id>` → that run (needs its project's slug; a run of the internal
+ * project is the Controller's), `node:<id>` → that node; null for `owner`, `system`, controllers and the rest.
+ */
+export function actorEntity(
+  actor: string,
+  project?: { slug: string; internal?: boolean | undefined } | null,
+  mode?: string | undefined,
+): EntityRef | null {
+  const at = actor.indexOf(':');
+  const [kind, id] = [actor.slice(0, at), actor.slice(at + 1)];
+  if (at < 0 || !id) return null;
+  if (kind === 'node') return { kind: 'node', id };
+  if (kind !== 'run' || !project) return null;
+  if (project.internal) return { kind: 'project', slug: project.slug, internal: true };
+  return { kind: 'run', project: project.slug, id, mode };
+}
+
 /** Looks like a link without shouting in dense tables: a quiet underline that firms up on hover and focus. */
 export const ENTITY_LINK =
   'underline decoration-tx3/50 decoration-dotted underline-offset-2 hover:text-tx hover:decoration-solid hover:decoration-current focus-visible:decoration-solid';

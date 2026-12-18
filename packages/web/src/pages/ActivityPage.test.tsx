@@ -15,6 +15,7 @@ import {
   activityKey,
   activityLink,
   activityTone,
+  eventEntities,
   groupByDay,
   isDanger,
   type ActivityPages,
@@ -302,5 +303,66 @@ describe('summaries show short ids and readable failures (VM-1243)', () => {
     expect(html).toContain(`chat request <span class="font-mono text-[0.92em]" title="${req}">w4tcqvac</span>`);
     expect(html).toContain(`created for integration <span class="font-mono text-[0.92em]" title="${integ}">`);
     expect(html).not.toContain('integration:');
+  });
+});
+
+describe('entity values link (VM-2161)', () => {
+  const RUN = '01JRXN00000000000000000000';
+  const NODE = '01JN0DE0000000000000000000';
+  const JOB = '01JJ0B0000000000000000000A';
+
+  it('maps the event ids to their entities; a removed or unknown node is not a link', () => {
+    const shop = { slug: 'shop' };
+    const e = eventEntities(
+      { type: 'run.started', project_id: P, run_id: RUN, task_id: null, node_id: NODE, data: { account_id: 'A1' } },
+      shop,
+      new Set([NODE]),
+    );
+    expect(e.get(RUN)).toEqual({ to: { kind: 'run', project: 'shop', id: RUN, mode: undefined }, exists: true });
+    expect(e.get(NODE)).toEqual({ to: { kind: 'node', id: NODE }, exists: true });
+    expect(e.get('A1')?.to).toEqual({ kind: 'account', id: 'A1' });
+    expect(e.get(P)?.to).toEqual({ kind: 'project', slug: 'shop', internal: undefined });
+    const removed = eventEntities({ type: 'node.removed', project_id: null, data: {}, node_id: NODE }, undefined);
+    expect(removed.get(NODE)?.exists).toBe(false);
+    expect(
+      eventEntities({ type: 'node.joined', project_id: null, data: { node_id: NODE } }, undefined, new Set()).get(NODE)
+        ?.exists,
+    ).toBe(false);
+    const job = eventEntities({ type: 'job.failed', project_id: null, data: { job: { id: JOB } } }, undefined);
+    expect(job.get(JOB)?.to).toEqual({ kind: 'job', id: JOB });
+    // A run of the internal project is the Controller's.
+    const internal = eventEntities(
+      { type: 'run.started', project_id: P, run_id: RUN, data: {} },
+      { slug: 'gc', internal: true },
+    );
+    expect(internal.get(RUN)?.to).toEqual({ kind: 'project', slug: 'gc', internal: true });
+  });
+
+  it('the row links its project, its run actor and the ids in its summary', () => {
+    const client = new QueryClient();
+    client.setQueryData(
+      activityKey({ limit: 100, types: [] }),
+      pages([
+        ev({
+          type: 'run.ended',
+          summary: `run ${RUN} ended on node ${NODE}`,
+          run_id: RUN,
+          node_id: NODE,
+          actor: `run:${RUN}`,
+        }),
+        ev({ type: 'chat_request.cancelled', summary: 'chat request 01M99NC3DDKRNXR716W4TCQVAC cancelled' }),
+      ]),
+    );
+    const html = render(<ActivityPage />, client);
+    expect(html).toMatch(/<a (?=[^>]*href="\/projects\/shop")(?=[^>]*data-entity="project")[^>]*>Shop<\/a>/);
+    expect(html).toMatch(
+      new RegExp(`<a (?=[^>]*href="/projects/shop/runs/${RUN}")(?=[^>]*title="run:${RUN}")[^>]*>run 01JRXN0000</a>`),
+    );
+    expect(html).toMatch(
+      new RegExp(`<a (?=[^>]*href="/projects/shop/runs/${RUN}")(?=[^>]*title="${RUN}")[^>]*>00000000</a>`),
+    );
+    expect(html).toMatch(new RegExp(`<a (?=[^>]*href="/nodes/${NODE}")(?=[^>]*title="${NODE}")`));
+    // An id that is none of the event's entities stays text.
+    expect(html).toContain('<span class="font-mono text-[0.92em]" title="01M99NC3DDKRNXR716W4TCQVAC">w4tcqvac</span>');
   });
 });

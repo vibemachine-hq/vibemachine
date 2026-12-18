@@ -11,8 +11,12 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage, isNotFound } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
+import { EntityLink, type EntityRef } from '../../ui/EntityLink.js';
 import { EmptyState, ErrorLine, Note, Pill } from '../../ui/kit.js';
+import { useProjectMap } from '../../ui/projects.js';
+import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { Button, Dialog } from '../controls.js';
+import { usePickers } from './PipelineEditor.js';
 import {
   defaultRerunStep,
   durationText,
@@ -20,9 +24,12 @@ import {
   pipelineRemoved,
   rerunnableSteps,
   runStatusTone,
+  runTriggerTask,
   runTriggerText,
   statusLabel,
   stepDuration,
+  targetEntity,
+  type TargetEntity,
 } from './model.js';
 
 export const runsKey = (pipelineId: string) => ['pipelines', 'runs', pipelineId] as const;
@@ -41,6 +48,8 @@ export function PipelineRunsList({ pipeline, base }: { pipeline: Pipeline; base:
     refetchInterval: (query) => ((query.state.data ?? []).some(isActiveRun) ? 3000 : false),
   });
   const runs = q.data ?? [];
+  const projects = useProjectMap();
+  const slug = pipeline.project_id ? projects.get(pipeline.project_id)?.slug : undefined;
   if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
   if (q.isPending) return <Note>Loading…</Note>;
   if (runs.length === 0) {
@@ -48,25 +57,43 @@ export function PipelineRunsList({ pipeline, base }: { pipeline: Pipeline; base:
   }
   return (
     <ul aria-label="Runs" className="flex min-w-0 flex-col divide-y divide-bd rounded-lg border border-bd bg-s1">
-      {runs.map((r) => (
-        <li key={r.id}>
-          <Link
-            to={`${base}/${pipeline.name}/runs/${r.id}`}
-            className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 hover:bg-s2 max-md:px-3"
+      {runs.map((r) => {
+        const task = runTriggerTask(r);
+        // The row pattern (task 534): the run id opens the run, a click on empty space follows it, and the trigger's
+        // task keeps its own link (VM-2162).
+        return (
+          <li
+            key={r.id}
+            {...rowProps()}
+            className={`${ROW} flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 max-md:px-3`}
           >
             <RunStatus status={r.status} />
-            <span className="font-mono text-[12px] text-tx2">{r.id.slice(-8).toLowerCase()}</span>
+            <RowLink
+              to={`${base}/${pipeline.name}/runs/${r.id}`}
+              aria-label={`Run ${r.id.slice(-8).toLowerCase()}: ${statusLabel(r.status)}`}
+              className="inline-flex items-center font-mono text-[12px] text-blue hover:underline max-md:min-h-11"
+            >
+              {r.id.slice(-8).toLowerCase()}
+            </RowLink>
             <span className="min-w-0 flex-1 truncate text-[12px] text-tx2">
               {runTriggerText(r)}
+              {task ? (
+                <>
+                  {' · '}
+                  <EntityLink to={slug ? { kind: 'task', project: slug, key: task } : null} className="font-mono">
+                    {task}
+                  </EntityLink>
+                </>
+              ) : null}
               {r.rerun_of ? ` · rerun from ${r.from_step ?? 'start'}` : ''}
             </span>
             <StepDots steps={r.steps} />
             <span className="text-[12px] text-tx3" title={fullTime(r.created_at)}>
               {ago(r.created_at)}
             </span>
-          </Link>
-        </li>
-      ))}
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -136,6 +163,8 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
   // Runs outlive their pipeline (VM-2100): a deleted one (or a newer pipeline of the same name) leaves the run as a
   // record, read-only, with the way back to the pipelines list.
   const removed = q.data !== undefined && pipelineRemoved(q.data, pipeline.data, isNotFound(pipeline.error));
+  const projects = useProjectMap();
+  const pickers = usePickers();
   const back = (
     <Link
       to={removed ? base : `${base}/${name}/runs`}
@@ -159,6 +188,19 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
   const main = run.steps.filter((s) => s.phase === 'main');
   const rollback = run.steps.filter((s) => s.phase === 'rollback');
   const error = cancel.error ?? rerun.error;
+  const owner = run.project_id ? projects.get(run.project_id) : undefined;
+  const task = runTriggerTask(run);
+  // The nodes and integrations its steps use (VM-2162): from the definition, while it is the version this run used.
+  const def = !removed && pipeline.data?.version === run.pipeline_version ? pipeline.data : undefined;
+  const entities = new Map<string, TargetEntity>();
+  for (const s of [
+    ...(def?.steps ?? []).map((x) => ['main', x] as const),
+    ...(def?.rollback_steps ?? []).map((x) => ['rollback', x] as const),
+  ]) {
+    const e = targetEntity(s[1].target, pickers.nodes, pickers.integrations);
+    if (e) entities.set(`${s[0]}-${s[1].name}`, e);
+  }
+  const runRef = (id: string): EntityRef => ({ kind: 'pipeline', project: owner?.slug, name, run: id });
   return (
     <section className="flex min-w-0 flex-col gap-3" aria-label={`Pipeline run ${run.id}`}>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -182,13 +224,39 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
           <>
             <dt className="text-tx3">Pipeline</dt>
             <dd className="min-w-0 break-words text-tx2">
-              <span className="font-mono">{run.pipeline_name}</span> was deleted — this run stays as a record and cannot
-              be rerun
+              <EntityLink
+                to={{ kind: 'pipeline', project: owner?.slug, name: run.pipeline_name }}
+                exists={false}
+                className="font-mono"
+              >
+                {run.pipeline_name}
+              </EntityLink>{' '}
+              was deleted — this run stays as a record and cannot be rerun
+            </dd>
+          </>
+        ) : null}
+        {run.project_id && !base.startsWith('/projects/') ? (
+          <>
+            <dt className="text-tx3">Project</dt>
+            <dd className="min-w-0 break-words text-tx2">
+              <EntityLink to={owner ? { kind: 'project', slug: owner.slug, internal: owner.internal } : null}>
+                {owner?.name ?? 'a project not listed'}
+              </EntityLink>
             </dd>
           </>
         ) : null}
         <dt className="text-tx3">Trigger</dt>
-        <dd className="min-w-0 break-words text-tx2">{runTriggerText(run)}</dd>
+        <dd className="min-w-0 break-words text-tx2">
+          {runTriggerText(run)}
+          {task ? (
+            <>
+              {' · '}
+              <EntityLink to={owner ? { kind: 'task', project: owner.slug, key: task } : null} className="font-mono">
+                {task}
+              </EntityLink>
+            </>
+          ) : null}
+        </dd>
         {ownStartApproved(run, pipeline.data) ? (
           <>
             <dt className="text-tx3">Approval</dt>
@@ -218,10 +286,20 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
           <>
             <dt className="text-tx3">Rerun of</dt>
             <dd className="text-tx2">
-              <Link className="font-mono text-blue hover:underline" to={`${base}/${name}/runs/${run.rerun_of}`}>
+              <EntityLink to={runRef(run.rerun_of)} className="font-mono">
                 {run.rerun_of.slice(-8).toLowerCase()}
-              </Link>
+              </EntityLink>
               {run.from_step ? ` from ${run.from_step}` : ''}
+            </dd>
+          </>
+        ) : null}
+        {run.job_id ? (
+          <>
+            <dt className="text-tx3">Job</dt>
+            <dd className="text-tx2">
+              <EntityLink to={{ kind: 'job', id: run.job_id }} className="font-mono">
+                {run.job_id.slice(-8).toLowerCase()}
+              </EntityLink>
             </dd>
           </>
         ) : null}
@@ -244,9 +322,17 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
         active={active}
         rerunnable={allowed}
         onRerun={(s) => setRerunFrom(s)}
+        entities={entities}
       />
       {rollback.length ? (
-        <StepList title="Rollback" steps={rollback} logs={run.logs} active={active} rerunnable={new Set()} />
+        <StepList
+          title="Rollback"
+          steps={rollback}
+          logs={run.logs}
+          active={active}
+          rerunnable={new Set()}
+          entities={entities}
+        />
       ) : null}
       {rerunFrom ? (
         <Dialog
@@ -277,6 +363,7 @@ function StepList({
   active,
   rerunnable,
   onRerun,
+  entities,
 }: {
   title: string;
   steps: PipelineRunStep[];
@@ -284,6 +371,8 @@ function StepList({
   active: boolean;
   rerunnable: Set<string>;
   onRerun?: (step: string) => void;
+  /** `<phase>-<step>` → the node or integration its target names (VM-2162). */
+  entities: ReadonlyMap<string, TargetEntity>;
 }) {
   // Open by default: the running step, else the failed ones.
   const [open, setOpen] = useState<Set<string>>(() => new Set());
@@ -301,47 +390,58 @@ function StepList({
     <section aria-label={title} className="flex min-w-0 flex-col gap-2">
       <h3 className="text-[13px] font-semibold text-tx2">{title}</h3>
       <ol className="flex min-w-0 flex-col gap-2">
-        {steps.map((s, i) => (
-          <li
-            key={`${s.phase}-${s.name}`}
-            aria-label={`Step ${s.name}: ${statusLabel(s.status)}`}
-            className="min-w-0 rounded-lg border border-bd bg-s1"
-          >
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2">
-              <button
-                type="button"
-                aria-expanded={shown.has(s.name)}
-                aria-label={`${shown.has(s.name) ? 'Hide' : 'Show'} log of ${s.name}`}
-                onClick={() => toggle(s.name)}
-                className="flex min-h-8 min-w-0 flex-1 items-center gap-2 text-start max-md:min-h-11 max-md:basis-full"
-              >
-                {shown.has(s.name) ? (
-                  <ChevronDown size={14} className="shrink-0 text-tx3" aria-hidden="true" />
-                ) : (
-                  <ChevronRight size={14} className="shrink-0 text-tx3" aria-hidden="true" />
-                )}
-                <span className="w-5 shrink-0 text-right font-mono text-[11px] text-tx3">{i + 1}.</span>
-                <span className="min-w-0 truncate font-mono text-[13px] font-semibold">{s.name}</span>
-                <Pill mono tone="tx2">
-                  {s.target}
-                </Pill>
-                <RunStatus status={s.status} />
-              </button>
-              <span className="ml-auto flex flex-wrap items-center gap-2 text-[12px] text-tx3">
-                {s.attempts > 1 ? <span>{s.attempts} attempts</span> : null}
-                <StepCode step={s} />
-                <StepTime step={s} />
-                {onRerun && rerunnable.has(s.name) ? (
-                  <Button onClick={() => onRerun(s.name)} label={`Rerun from ${s.name}`}>
-                    <RotateCcw size={12} aria-hidden="true" /> Rerun from here
-                  </Button>
-                ) : null}
-              </span>
-            </div>
-            {s.error ? <p className="px-3 pb-2 text-[12px] break-words text-tx2">{s.error}</p> : null}
-            {shown.has(s.name) ? <StepLog step={s} log={logs[s.name] ?? ''} active={active} /> : null}
-          </li>
-        ))}
+        {steps.map((s, i) => {
+          const on = entities.get(`${s.phase}-${s.name}`);
+          return (
+            <li
+              key={`${s.phase}-${s.name}`}
+              aria-label={`Step ${s.name}: ${statusLabel(s.status)}`}
+              className="min-w-0 rounded-lg border border-bd bg-s1"
+            >
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2">
+                <button
+                  type="button"
+                  aria-expanded={shown.has(s.name)}
+                  aria-label={`${shown.has(s.name) ? 'Hide' : 'Show'} log of ${s.name}`}
+                  onClick={() => toggle(s.name)}
+                  className="flex min-h-8 min-w-0 flex-1 items-center gap-2 text-start max-md:min-h-11 max-md:basis-full"
+                >
+                  {shown.has(s.name) ? (
+                    <ChevronDown size={14} className="shrink-0 text-tx3" aria-hidden="true" />
+                  ) : (
+                    <ChevronRight size={14} className="shrink-0 text-tx3" aria-hidden="true" />
+                  )}
+                  <span className="w-5 shrink-0 text-right font-mono text-[11px] text-tx3">{i + 1}.</span>
+                  <span className="min-w-0 truncate font-mono text-[13px] font-semibold">{s.name}</span>
+                  <Pill mono tone="tx2">
+                    {s.target}
+                  </Pill>
+                  <RunStatus status={s.status} />
+                </button>
+                <span className="ml-auto flex flex-wrap items-center gap-2 text-[12px] text-tx3">
+                  {on ? (
+                    <span className="min-w-0 break-all">
+                      on{' '}
+                      <EntityLink to={on.ref} exists={on.exists} className="font-mono text-tx2">
+                        {on.label}
+                      </EntityLink>
+                    </span>
+                  ) : null}
+                  {s.attempts > 1 ? <span>{s.attempts} attempts</span> : null}
+                  <StepCode step={s} />
+                  <StepTime step={s} />
+                  {onRerun && rerunnable.has(s.name) ? (
+                    <Button onClick={() => onRerun(s.name)} label={`Rerun from ${s.name}`}>
+                      <RotateCcw size={12} aria-hidden="true" /> Rerun from here
+                    </Button>
+                  ) : null}
+                </span>
+              </div>
+              {s.error ? <p className="px-3 pb-2 text-[12px] break-words text-tx2">{s.error}</p> : null}
+              {shown.has(s.name) ? <StepLog step={s} log={logs[s.name] ?? ''} active={active} /> : null}
+            </li>
+          );
+        })}
       </ol>
     </section>
   );
