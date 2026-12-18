@@ -1,10 +1,11 @@
-# Standalone install (native, systemd services)
+# Standalone install (native, systemd or launchd services)
 
 The recommended install: VibeMachine as plain systemd services from the release's bundle (SPEC §3.4), the master, a
 node, or both on one machine; the Docker Compose install is in [`INSTALL.md`](INSTALL.md). Runs go into Docker
 containers when Docker is there (the one line below installs it on Debian and Ubuntu); without Docker they use the
 `host` runtime (systemd transient units, weaker isolation). Requirements: Linux `amd64` or `arm64` with systemd and
-glibc 2.36 or newer, that of the Debian 12 image the bundle is cut from (Debian 12, Ubuntu 24.04 or newer).
+glibc 2.36 or newer, that of the Debian 12 image the bundle is cut from (Debian 12, Ubuntu 24.04 or newer). On macOS
+the services are launchd jobs: see [macOS](#macos).
 The release bundle carries its own Node.js 22 and the image's gitleaks (`<prefix>/current/bin/gitleaks`: the master
 unit sets `VIBEM_GITLEAKS` to it for the mirror pre-push scan, VM-906; a `VIBEM_GITLEAKS` in `vibemachine.env` wins);
 the units also set `VIBEM_RUN_IMAGE` to the release's run image (`ghcr.io/vibemachine-hq/vibemachine-run:vX.Y.Z`, a
@@ -137,6 +138,52 @@ release is not healthy either — restore it with `vibem-master restore`). Paths
 `/etc/vibemachine/install.conf` (written by `install.sh`). `--no-restart` only installs (no restart, health check or
 rollback), `--force` reinstalls the running version, `--no-backup` skips the backup, `--json` prints the result.
 Drain a node with runs first (`vibem node drain <name> --wait 1800`: no new runs, it waits for the active ones to end; add `--finish` to have each running run finish its current task and end instead of working on): the restart ends its sessions.
+
+## macOS
+
+On a Mac (Apple Silicon or Intel, task VM-2168) `--native` installs the release's darwin bundle
+(`vibemachine-<version>-darwin-arm64|amd64.tar.gz`, built on macOS from the same commit, with its own Node.js 22 and
+gitleaks) as launchd services instead of systemd units. Without `--native`, install.sh runs VibeMachine in Docker
+Desktop, OrbStack or Colima ([`INSTALL.md`](INSTALL.md#macos)); that stays the default. Use `--native` when runs
+should work on the Mac itself, e.g. Xcode and iOS builds.
+
+```sh
+curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | sh -s -- --native
+curl -fsSL …/install.sh | sudo sh -s -- --native     # system services running as the hidden user vibemachine
+```
+
+- **Without root (recommended on a Mac you work on):** LaunchAgents of your user. Everything lives in
+  `~/Library/VibeMachine-native` (`app/` with `current` and `previous`, `data/`, `etc/` with the settings and
+  `install.conf`, `bin/` with `vibem`, `vibem-master`, `vibem-node`: add it to your `PATH`), the jobs
+  `com.vibemachine.master` / `com.vibemachine.node` are in `~/Library/LaunchAgents` and run in your login session
+  (`gui/<uid>`; `user/<uid>` over SSH without a login). They start at login, not at boot.
+- **With sudo:** LaunchDaemons in `/Library/LaunchDaemons` (domain `system`, start at boot) running as the hidden
+  system user `vibemachine` (created with `dscl`, id below 500) or `--user <existing user>`; paths as on Linux
+  (`/opt/vibemachine`, `/var/lib/vibemachine`, `/etc/vibemachine`, `/usr/local/bin`). `--user root --allow-root-runs`
+  creates the host-run user `vibem`.
+- **Logs:** `<data>/logs/vibemachine-master.log` and `vibemachine-node.log` (no journal); a new master's one-time
+  setup code is printed by install.sh and stays in that log. `KeepAlive` restarts a service that fails.
+- **Docker for container runs:** Docker Desktop's and OrbStack's sockets belong to the logged-in user, so the
+  LaunchDaemon user `vibemachine` cannot use them: for container runs install without root (LaunchAgents run as you).
+  Colima's socket is found through the docker context and passed as `DOCKER_HOST`. Without a reachable Docker, runs
+  use the `host` runtime: they run directly on the Mac as a process group, and what macOS cannot enforce (memory,
+  CPU and process limits without cgroups, no `NoNewPrivileges`, the shared network, mapped paths) is listed on every
+  run and on the node's System card (VM-2167, [`DECISIONS.md`](DECISIONS.md)). Docker is never installed by install.sh.
+- **git** comes from the Xcode Command Line Tools (`xcode-select --install`); `--memory-max` does not apply (launchd
+  has no memory cap) and is ignored with a note.
+- **Update:** `install.sh --update --native` (with sudo for LaunchDaemons, without for LaunchAgents) downloads the
+  darwin bundle, checks its `.sha256` and runs `vibem self-update --to <bundle>`: backup, switch, a restart with
+  `launchctl kickstart -k`, health check and rollback as on Linux. The master serves Linux bundles only, so
+  `vibem self-update` without `--to` is refused on a Mac.
+- **Uninstall:** `install.sh --uninstall --native [--purge]` (sudo for LaunchDaemons) boots the jobs out and removes
+  the plists, the app and the commands; `--purge` also removes data, settings and the users the install created.
+
+Checked by the `Native bundle darwin` jobs of `.github/workflows/images.yml` on GitHub's `macos-15` (arm64) and
+`macos-15-intel` (amd64) runners: `scripts/native-bundle-darwin.sh` builds the bundle there and
+`scripts/native-macos-it.sh` installs it as LaunchAgents (healthy master, `--update` to a second version through
+`vibem self-update`, `--uninstall --purge`) and as LaunchDaemons running as `vibemachine` (removed with its user).
+On Linux, `scripts/native-macos-check.sh` and `scripts/install-macos-check.sh` cover the macOS paths of both
+installers with stand-ins for `launchctl`, `dscl` and the other macOS commands.
 
 ## Moving to a new install
 

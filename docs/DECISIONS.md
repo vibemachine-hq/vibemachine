@@ -6032,3 +6032,15 @@ not silently skipped". `sandbox-exec` is used only for `network: none` (the node
 sessions it would break Xcode and SwiftPM, which apply sandboxes of their own and cannot nest. Tasks target a Mac with
 the placement labels `os` and `xcode` derived from the node's system facts instead of a new node field (no migration;
 owner labels still win).
+
+### 2026-12-19 — macOS native install: launchd agents or daemons, darwin bundles built from source (VM-2168)
+
+Owner decision 2026-12-18 (VM-2166): `--native` on macOS runs VibeMachine directly on the Mac. There is no macOS image
+to cut a bundle from, so the darwin bundles are built from source on GitHub's macOS runners (arm64 and Intel) with the
+official darwin Node.js of the build's version (the native modules' ABI) and pinned gitleaks, and installed for real
+on the same runners before they are uploaded. Without root the services are LaunchAgents of the user (Docker
+Desktop's and OrbStack's sockets belong to that user, so container runs need this form); with sudo they are
+LaunchDaemons running as a hidden `vibemachine` user. The master keeps serving Linux bundles only (no API change): a
+Mac updates through `install.sh --update --native`, which downloads the darwin bundle and hands it to
+`vibem self-update --to`. Until the darwin jobs have proven themselves the nightly pre-release waits for them but does
+not require them; a missing darwin bundle is a warning on the run.

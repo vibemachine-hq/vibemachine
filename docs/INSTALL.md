@@ -93,7 +93,8 @@ curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/downloa
   does not use it.
 - **Afterwards.** `cd ~/Library/VibeMachine && docker compose ps|logs -f master`; `install.sh --update`,
   `--uninstall [--purge]` and `--dry-run` work as on Linux (`--update` finds the install in `~/Library`).
-- **Not yet.** `--native` (services and runs directly on macOS, without Docker) is refused on macOS for now (VM-2166).
+- **Native.** `--native` installs launchd services from the release's darwin bundle instead, with runs directly on the
+  Mac (e.g. Xcode builds) or in Docker: see [`INSTALL-NATIVE.md`](INSTALL-NATIVE.md#macos) (VM-2168).
 
 The CI job `macOS installer` runs install.sh's macOS paths on Apple Silicon and Intel runners (no Docker there: the
 missing-Docker guide, and with a stand-in docker CLI the dry run and `--no-start` per runtime;

@@ -225,6 +225,12 @@ one project.
   an agent started after the restart, `connected`); on failure the running CLI — the old release — points `current`
   back, removes the failed release and restarts the units. Exit 0 `updated`/`installed`/`up_to_date`, 1
   `rolled_back`/`rollback_failed` or an error before the switch.
+  macOS (task VM-2168): a darwin bundle per arch (`vibemachine-<version>-darwin-<arch>.tar.gz`, `OS` = `darwin`; built
+  from source on macOS runners by `scripts/native-bundle-darwin.sh`, no image) installs launchd jobs
+  `com.vibemachine.master|node`: LaunchDaemons (root, the hidden user `vibemachine` from `dscl`) or, without root,
+  LaunchAgents of the user with everything in `~/Library/VibeMachine-native`; `install.conf` carries
+  `VIBEM_INSTALL_OS`. `vibem self-update` restarts with `launchctl kickstart -k` and needs `--to` there (the master
+  lists Linux bundles only). Guide: `docs/INSTALL-NATIVE.md` (macOS).
   Bundles served by the master (task VM-590): the owner or a release job drops `vibemachine-<version>-linux-<arch>.tar.gz`
   with its `.sha256` into `VIBEM_NATIVE_BUNDLE_DIR` (default `<master data dir>/bundles`); `GET /native-bundles` lists
   those with a valid checksum (newest first: semver of the part before `+`, then file time; `master_build` marks the
