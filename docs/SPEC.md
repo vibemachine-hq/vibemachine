@@ -2987,7 +2987,12 @@ dev|test|merge] [--global]`.
   `Flaky test: <name> (<file name>)`), later ones note it. Before filing, an open flaky-labelled task whose title or
   description names the file and the test is linked instead; a linked task that was closed gets a fresh task when the
   test flakes again (`task_reopened`). At start, open flaky-labelled tasks whose title names a test file are linked as
-  file-level records (name `*`, never reported directly); the first report of a test of that file joins that task. The
+  file-level records (name `*`, never reported directly); the first report of a test of that file joins that task.
+  Group failures (VM-2152): a test whose runs and error signature (first error line, numbers and ids blanked) match a
+  test already linked to an open registry task joins that task instead of filing its own (retitled `Flaky tests: <n>
+  tests failing together (<files>)`, moved from `ready` to `backlog`); a new task starts in `backlog` when 3 or more
+  tests flaked in one of its test's runs; at most 3 new flaky tasks per project in 24 hours, further tests join one
+  open umbrella task (label `flaky-umbrella`, `backlog`). The
   owner quarantines a test (`PATCH /projects/:id/flaky-tests/:fid`, owner only; `vibem test quarantine <file> <name>
   [-m why] [--off]`): the record keeps counting, the linked task gets a note, and the gate runs and reports it without
   failing on it. `vibem test flakes [--quarantined]` lists the records, most recently seen first.

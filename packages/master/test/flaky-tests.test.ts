@@ -10,7 +10,14 @@ import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { FakeGitProvider } from '../src/git/index.js';
-import { FlakyTestService, normalizeFile, testFileOf, WHOLE_FILE } from '../src/tasks/flaky-tests.js';
+import {
+  errorSignature,
+  FlakyTestService,
+  normalizeFile,
+  testFileOf,
+  UMBRELLA_LABEL,
+  WHOLE_FILE,
+} from '../src/tasks/flaky-tests.js';
 import { memoryDb } from './db.js';
 
 let mdb: MasterDatabase;
@@ -216,6 +223,7 @@ describe('flaky-test registry (VM-1669)', () => {
       repos: mdb.repos,
       tasks: {
         create: () => ({}) as never,
+        update: () => ({}) as never,
         addNote: (t, text) =>
           mdb.repos.taskNotes.append({
             task_id: t.id,
@@ -238,7 +246,90 @@ describe('flaky-test registry (VM-1669)', () => {
   });
 });
 
+describe('group failures and the daily cap (VM-2152)', () => {
+  const MEMORY = (free: number) =>
+    `AssertionError: {"error":{"code":"conflict","message":"no node can take the run: pi: not enough free memory now (free ${free} MB − 2048 MB < capacity.min_free_ram_mb 1024 MB)"}}`;
+  const FILE2 = 'packages/master/test/run-lifecycle.e2e.test.ts';
+  /** Every test reports once in each run, as the gate does after a group failure. */
+  async function groupFailure(tests: { name: string; error: string }[], runs = [runToken(), runToken()]) {
+    const results: FlakyTestReportResult[] = [];
+    for (const run of runs) {
+      for (const t of tests) {
+        results.push((await report({ file: FILE2, name: t.name, error: t.error }, run.token)).body);
+      }
+    }
+    return results;
+  }
+
+  it('tests with the same runs and error signature get one task listing all of them, in backlog', async () => {
+    const tests = ['start → running', 'stop', 'host runtime', 'root setup'].map((name, i) => ({
+      name,
+      error: MEMORY(1437 + i * 50),
+    }));
+    await groupFailure(tests);
+    const tasks = flakyTasks();
+    expect(tasks).toHaveLength(1);
+    const [task] = tasks;
+    expect(task!.title).toBe('Flaky tests: 4 tests failing together (run-lifecycle.e2e.test.ts)');
+    expect(task!.status).toBe('backlog');
+    const records = await list();
+    expect(records.map((r) => r.task_key)).toEqual([task!.key, task!.key, task!.key, task!.key]);
+    const notes = notesOf(task!).join('\n');
+    expect(notes).toContain('Same failure (same runs and error)');
+    for (const t of tests.slice(1)) expect(notes).toContain(t.name);
+  });
+
+  it('another error or other runs are their own task', async () => {
+    const [r1, r2, r3] = [runToken(), runToken(), runToken()];
+    await groupFailure([{ name: 'alpha test', error: MEMORY(1500) }], [r1, r2]);
+    await groupFailure([{ name: 'beta test', error: 'TypeError: Cannot read properties of null' }], [r1, r2]);
+    await groupFailure([{ name: 'gamma test', error: MEMORY(1600) }], [r1, r3]);
+    expect(flakyTasks()).toHaveLength(3);
+    // Two tests flaky in one run are no group failure: their tasks start ready; the third in r1 makes it one.
+    expect(flakyTasks().map((t) => t.status)).toEqual(['ready', 'ready', 'backlog']);
+  });
+
+  it('at most 3 new flaky tasks a day per project; the rest join one open umbrella task', async () => {
+    const tests = ['one', 'two', 'three', 'four', 'five'].map((name, i) => ({
+      name,
+      error: `Error: cause ${'x'.repeat(i)}`,
+    }));
+    await groupFailure(tests);
+    const filed = flakyTasks().filter((t) => !t.labels.includes(UMBRELLA_LABEL));
+    expect(filed).toHaveLength(3);
+    // Five tests flaked in the same runs: a group failure, so nothing takes dev workers.
+    expect(filed.every((t) => t.status === 'backlog')).toBe(true);
+    const umbrellas = flakyTasks().filter((t) => t.labels.includes(UMBRELLA_LABEL));
+    expect(umbrellas).toHaveLength(1);
+    expect(umbrellas[0]!.status).toBe('backlog');
+    const notes = notesOf(umbrellas[0]!).join('\n');
+    expect(notes).toContain('four');
+    expect(notes).toContain('five');
+    // Their next report notes the umbrella again.
+    expect((await report({ file: FILE2, name: 'five', error: 'Error: cause xxxx' })).body.test.task_id).toBe(
+      umbrellas[0]!.id,
+    );
+    // A day later the cap is free again.
+    for (const t of filed)
+      mdb.sqlite.prepare('UPDATE tasks SET created_at = ? WHERE id = ?').run('2000-01-01T00:00:00.000Z', t.id);
+    await groupFailure([{ name: 'six', error: 'Error: something else' }]);
+    expect(flakyTasks().filter((t) => !t.labels.includes(UMBRELLA_LABEL))).toHaveLength(4);
+  });
+});
+
 describe('flaky-test helpers', () => {
+  it('error signatures ignore numbers and ids, keep the message', () => {
+    expect(errorSignature('Error: free 1437 MB − 2048 MB\n  at x.ts:12')).toBe(
+      errorSignature('Error: free 2058 MB − 2048 MB'),
+    );
+    expect(errorSignature('run 01MA2GYB9WAR6PEAEEG31MRJTB lost')).toBe(
+      errorSignature('run 01MA34XQ8WP8NYJYAWTC745S73 lost'),
+    );
+    expect(errorSignature('expected 409 to be 201')).not.toBe(errorSignature('Cannot read properties of null'));
+    expect(errorSignature('\n\n')).toBe('');
+    expect(errorSignature(null)).toBe('');
+  });
+
   it('normalizes files and finds a test file in a title', () => {
     expect(normalizeFile('./e2e/a.spec.ts')).toBe('e2e/a.spec.ts');
     expect(normalizeFile('packages\\web\\x.test.tsx')).toBe('packages/web/x.test.tsx');
