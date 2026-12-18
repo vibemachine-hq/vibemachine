@@ -72,9 +72,7 @@ describe('sweepConfigLayers (VM-1601)', () => {
     );
     expect(global.context).toContain('- `runs.background_hold_minutes` 20 dropped: now fixed at 10');
     // The threshold is the review-queue limit again (VM-2126).
-    expect(global.context).toContain(
-      '- `alternation.test_review_threshold` 20 → `workflow.max_review_tasks` 20',
-    );
+    expect(global.context).toContain('- `alternation.test_review_threshold` 20 → `workflow.max_review_tasks` 20');
     const project = notices.find((n) => n.project_id === shop.id)!;
     expect(project.title).toBe('Settings of project Shop were migrated (3 changes)');
     expect(project.context).toContain(

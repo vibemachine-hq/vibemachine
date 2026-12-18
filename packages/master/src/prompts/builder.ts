@@ -260,9 +260,12 @@ function step(n: number, text: string): string {
   return out.join('\n');
 }
 
-/** Dev runs stop taking tasks at a full work cycle (VM-88, VM-1606): `vibem next` answers 409 `cycle_full`. */
+/**
+ * Dev runs stop taking tasks at a full work cycle (VM-88, VM-1606) or review queue (VM-2126): `vibem next` answers 409
+ * `cycle_full` or `review_queue_full`.
+ */
 const REVIEW_GATE =
-  ' If it answers `cycle_full`, take no new task, hand over what you have and end the run: a test pass verifies the cycle first.';
+  ' If it answers `cycle_full` or `review_queue_full`, take no new task, hand over what you have and end the run.';
 
 function devSteps(o: Builder['dev']): HarnessBlock {
   const options: string[] = [];

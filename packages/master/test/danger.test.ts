@@ -331,10 +331,19 @@ describe('danger switches (task 319)', () => {
     expect((await call<DangerState>('GET', '/config/danger')).body.active).toEqual([]);
   });
 
-  it('workflow.* defaults to direct, 8 dev runs, 2 merge/test runs and is owner-only (VM-1723)', async () => {
+  it('workflow.* defaults to direct, 8 dev runs, 2 merge/test runs, 15 in review and is owner-only (VM-1723, VM-2126)', async () => {
     const view = await call<{ effective: { workflow: object } }>('GET', '/projects/shop/config?effective=1');
-    expect(view.body.effective.workflow).toEqual({ mode: 'direct', max_dev_runs: 8, max_merge_test_runs: 2 });
-    for (const patch of [{ workflow: { mode: 'parallel' } }, { workflow: { max_merge_test_runs: 3 } }]) {
+    expect(view.body.effective.workflow).toEqual({
+      mode: 'direct',
+      max_dev_runs: 8,
+      max_merge_test_runs: 2,
+      max_review_tasks: 15,
+    });
+    for (const patch of [
+      { workflow: { mode: 'parallel' } },
+      { workflow: { max_merge_test_runs: 3 } },
+      { workflow: { max_review_tasks: 0 } },
+    ]) {
       expect((await call('PATCH', '/config', patch, globalCtl)).status).toBe(403);
       expect((await call('PATCH', '/projects/shop/config', patch, ctl)).status).toBe(403);
       expect((await call('PATCH', '/projects/shop/config', patch, runSecret)).status).toBe(403);
@@ -347,6 +356,9 @@ describe('danger switches (task 319)', () => {
     // The owner sets it, globally or per project.
     expect((await call('PATCH', '/projects/shop/config', { workflow: { mode: 'parallel' } })).status).toBe(200);
     expect((await call('PATCH', '/config', { workflow: { max_merge_test_runs: 3 } })).status).toBe(200);
+    expect((await call('PATCH', '/projects/shop/config', { workflow: { max_review_tasks: -1 } })).status).toBe(400);
+    expect((await call('PATCH', '/config', { workflow: { max_review_tasks: 20 } })).status).toBe(200);
+    expect((await call('PATCH', '/projects/shop/config', { workflow: { max_review_tasks: 0 } })).status).toBe(200);
   });
 
   it('the sweep turns expired switches off and audits the auto-revert', async () => {

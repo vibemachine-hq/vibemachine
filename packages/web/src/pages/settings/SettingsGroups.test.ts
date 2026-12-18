@@ -59,6 +59,7 @@ describe('groupRows', () => {
       'verification.level',
       'workflow.max_dev_runs',
       'workflow.max_merge_test_runs',
+      'workflow.max_review_tasks',
       'workflow.mode',
     ]);
   });
@@ -157,8 +158,14 @@ describe('Work cycle section (VM-1646)', () => {
       'Review and merge',
       'Stalls and housekeeping',
     ]);
-    // VM-1724: the direct/parallel switch and its two numbers (the dev phase's limit is under Run limits, VM-1739).
-    expect(of('cycle')).toEqual(['workflow.mode', 'workflow.max_dev_runs', 'workflow.max_merge_test_runs']);
+    // VM-1724: the direct/parallel switch and its numbers (the dev phase's limit is under Run limits, VM-1739); the
+    // review-queue limit beside them (VM-2126).
+    expect(of('cycle')).toEqual([
+      'workflow.mode',
+      'workflow.max_dev_runs',
+      'workflow.max_merge_test_runs',
+      'workflow.max_review_tasks',
+    ]);
     // VM-1756: the verification level, then the keys it stands for (shown as its exceptions).
     expect(of('tests')).toEqual([
       'verification.level',
@@ -205,6 +212,7 @@ describe('Work cycle section (VM-1646)', () => {
     for (const k of [
       'workflow.mode',
       'workflow.max_dev_runs',
+      'workflow.max_review_tasks',
       'modes.dev.max_run_minutes',
       'task_types.design.concurrency',
     ]) {

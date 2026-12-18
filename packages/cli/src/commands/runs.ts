@@ -429,6 +429,7 @@ export const runCommands: Command[] = [
                   `  oldest in review: ${i.cycle.oldest_review_at ?? 'none'} (max ${i.cycle.max_hours} h)`,
               ]
             : []),
+          ...reviewQueueLines(r.review_queue),
           // workflow.mode direct (VM-1785): the phase that chose it.
           ...(r.phase
             ? [
@@ -1575,6 +1576,14 @@ function compactedLine(r: { id: string; status: string }): string {
 function overcommitLines(r: { stamps?: { overcommit?: string | null } | null }): string[] {
   const o = r.stamps?.overcommit;
   return o ? [`warning: started anyway, the node is overcommitted — ${o}; the run may be OOM-killed`] : [];
+}
+
+/** The review-queue limit of `run mode` (VM-2126): at it dev is paused and test runs start at once. */
+export function reviewQueueLines(q: { review: number; limit: number; full: boolean } | undefined): string[] {
+  if (!q) return [];
+  return [
+    `review queue: ${q.review} in review, limit ${q.limit}` + (q.full ? '  dev paused: test runs verify first' : ''),
+  ];
 }
 
 /**

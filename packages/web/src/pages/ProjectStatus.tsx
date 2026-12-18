@@ -8,7 +8,7 @@ import { limitsStatusItem, ProjectPaceLine, useProjectSubscriptions } from '../u
 import { usePageStatus } from '../ui/StatusStrip.js';
 import { runsOnDownNodes, useNodesQuery } from '../ui/nodeDown.js';
 import { ProjectSchedulerLine, useSchedulerStatus } from '../ui/scheduler.js';
-import { phaseText, useNextMode } from '../ui/phase.js';
+import { phaseText, reviewQueueText, useNextMode } from '../ui/phase.js';
 import { useRunsOverview } from '../ui/slots.js';
 import { projectStatusItems, schedulerIsOff } from '../ui/status.js';
 import { ProjectBlockerLine, type ProjectBlocker } from './ProjectBlocker.js';
@@ -29,7 +29,8 @@ export function useProjectStatusStrip(
   const missing = needs.data?.missing ?? [];
   // VM-1834: an account of the project limited or near its limit (the page leaves its pace line out in the strip).
   const limits = workshop ? null : limitsStatusItem(useProjectSubscriptions(project.id));
-  const phase = phaseText(useNextMode(project.id).data);
+  const nextMode = useNextMode(project.id).data;
+  const phase = phaseText(nextMode);
   const items = projectStatusItems({
     slug: project.slug,
     entry: workshop ? undefined : scheduler.data?.projects.find((p) => p.project_id === project.id),
@@ -42,6 +43,7 @@ export function useProjectStatusStrip(
     held: missing.length ? heldLine({ missing }) : null,
     pausePoints: (points.data ?? []).filter((p) => isPending(p) && !isDraining(p)).length,
     phase: workshop ? null : phase,
+    reviewQueue: workshop ? null : reviewQueueText(nextMode),
   });
   if (limits) items.push(limits);
   return usePageStatus(`project:${project.id}`, items, {

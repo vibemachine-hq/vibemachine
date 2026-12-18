@@ -50,7 +50,7 @@ import { ProjectMenuBody, ProjectPhoneBar } from './ProjectTopBar.js';
 import { SectionExtraSlot, type SectionExtra } from './sectionExtra.js';
 import { useProjectStatusStrip } from './ProjectStatus.js';
 import { ProjectSchedulerLine } from '../ui/scheduler.js';
-import { ProjectPhaseLine } from '../ui/phase.js';
+import { ProjectPhaseLine, ReviewQueueLine } from '../ui/phase.js';
 import { ProjectPaceLine } from '../ui/limitPace.js';
 import { ProjectBlockerLine, useProjectBlocker } from './ProjectBlocker.js';
 import { SecretNeedsBanner, useSecretNeeds } from './ProjectSecretNeeds.js';
@@ -804,6 +804,8 @@ function ProjectHeader({
       )}
       {/* The work cycle phase in direct mode (VM-1787); left out of the compact run page header like the line above. */}
       {compact && !phone ? null : <ProjectPhaseLine projectId={project.id} />}
+      {/* Dev paused by the review-queue limit (VM-2126): every mode, also in the run page header. */}
+      <ReviewQueueLine projectId={project.id} />
       <DrainingLine projectId={project.id} />
       <PendingPausePoints projectId={project.id} />
     </>

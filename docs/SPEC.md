@@ -2174,6 +2174,21 @@ task the master already started for the run is a no-op. Test runs and the owner 
 filed itself (`created_by` `run:<id>`) counts as its own (VM-881): it may start, review and be handed that task, and
 `tasks/:id/review` of such a task in `ready` starts and reviews it in one step (its fix is already committed). The gate
 has no switch (VM-1601; `alternation.review_gate`, VM-305, is gone).
+**Review-queue limit (task VM-2126, owner 2026-12-17; the VM-88 gate back for every `workflow.mode`):**
+`workflow.max_review_tasks` (global and project, owner-only, default 15, 0 = off; `alternation.test_review_threshold`
+and `cycle.size` migrate to it) caps the dev tasks waiting in review, counted as the cycle counts them
+(`inputs.cycle.review`: not merge/design/research tasks, designs awaiting their review item, tasks behind an owner's
+merge hold or waiting for dev work — so the pause never waits for work only dev or the owner moves). At the limit dev
+is paused: a dev run asking for a task that is not its own (`tasks/next`, `tasks/:id/start`, the dispatch start of a
+queued run's first task) gets 409 `review_queue_full {review, limit}` and its prompt tells it to finish the current
+task, hand it over and end the run (its own tasks and those it filed stay allowed, as above); the scheduler starts no
+dev run in any start path and test runs start at once, up to `workflow.max_merge_test_runs`, without waiting for
+`cycle.max_hours` (parallel: beside the running dev runs; direct: the dev phase closes as at `cycle.max_hours`, the
+test phase follows its last dev run, or starts at once when none is active). The gate is checked before `cycle_full`.
+Below the limit dev work resumes on the next pass. `GET /projects/:id/next-mode` answers `review_queue {review, limit,
+full}` (absent at 0) and its reason names it ("dev paused: 15 in review, limit 15"); `vibem run mode` prints a
+`review queue:` line, the scheduler status waits with the reason, and the project header (every tab, the run page
+too) and the phone status strip show "Dev paused: 15 in review, limit 15".
 **Stored work cycles (task VM-1607, proposal VM-1592 §4.5):** the master numbers the batches in a `cycles` table
 (`seq` per project, `state` filling → full → testing → done, `size`, `opened_at`, `full_at`, `test_started_at`,
 `done_at`, `closed_by`: `max_hours` | `no_dev_work` | `pause` when closed before its size) and `tasks.cycle_seq`. A dev
@@ -6646,6 +6661,9 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   are VM-1785/VM-1786. Migration (stored layers, with a notice per change): `parallel.dev_runs` above 1 → mode
   `parallel` and `max_dev_runs` that number, 1 → mode `direct`; `parallel.test_sessions` → `max_merge_test_runs`;
   `parallel.tests` is dropped (the mode decides); a `workflow.*` key set in the same layer wins.
+  `workflow.max_review_tasks` (0–500, default 15, 0 = off, owner-only; VM-2126) pauses dev in both modes when that many
+  tasks wait in review: no new dev task (409 `review_queue_full`), no dev run starts, test runs start at once (§ the
+  review-queue limit under the test loop above).
 - **Task footprint** (VM-1643, proposal VM-1592 §4.2; `footprint.ts` in `@vibem/shared`): the path globs a task is
   expected to change, from the first source that gives one — the owned paths of its open lane, its `paths` field
   (`vibem task add|set --paths <glob,…>`, `none` clears; the task form and drawer; MCP `create_task`/`update_task`),

@@ -30,8 +30,8 @@ exports[`renderHarness (task 142) > each verification level renders its own step
    A red test: \`vibem search <test file or name>\` first; one whose fix is open, in review or done is
    no new bug: note that task (\`vibem task note\`), else file it with \`--not-duplicate\`.
 6. Then take the next task with \`vibem next --start\` and repeat from step 2; a task whose dependencies are in review
-   is ready too. Finish only when \`vibem next\` has nothing for you. If it answers \`cycle_full\`, take no new task,
-   hand over what you have and end the run: a test pass verifies the cycle first."
+   is ready too. Finish only when \`vibem next\` has nothing for you. If it answers \`cycle_full\` or
+   \`review_queue_full\`, take no new task, hand over what you have and end the run."
 `;
 
 exports[`renderHarness (task 142) > each verification level renders its own steps per mode (VM-1602, snapshots) 2`] = `
@@ -65,8 +65,8 @@ exports[`renderHarness (task 142) > each verification level renders its own step
    A red test: \`vibem search <test file or name>\` first; one whose fix is open, in review or done is
    no new bug: note that task (\`vibem task note\`), else file it with \`--not-duplicate\`.
 6. Then take the next task with \`vibem next --start\` and repeat from step 2; a task whose dependencies are in review
-   is ready too. Finish only when \`vibem next\` has nothing for you. If it answers \`cycle_full\`, take no new task,
-   hand over what you have and end the run: a test pass verifies the cycle first."
+   is ready too. Finish only when \`vibem next\` has nothing for you. If it answers \`cycle_full\` or
+   \`review_queue_full\`, take no new task, hand over what you have and end the run."
 `;
 
 exports[`renderHarness (task 142) > each verification level renders its own steps per mode (VM-1602, snapshots) 3`] = `
@@ -100,8 +100,8 @@ exports[`renderHarness (task 142) > each verification level renders its own step
    A red test: \`vibem search <test file or name>\` first; one whose fix is open, in review or done is
    no new bug: note that task (\`vibem task note\`), else file it with \`--not-duplicate\`.
 6. Then take the next task with \`vibem next --start\` and repeat from step 2; a task whose dependencies are in review
-   is ready too. Finish only when \`vibem next\` has nothing for you. If it answers \`cycle_full\`, take no new task,
-   hand over what you have and end the run: a test pass verifies the cycle first."
+   is ready too. Finish only when \`vibem next\` has nothing for you. If it answers \`cycle_full\` or
+   \`review_queue_full\`, take no new task, hand over what you have and end the run."
 `;
 
 exports[`renderHarness (task 142) > each verification level renders its own steps per mode (VM-1602, snapshots) 4`] = `

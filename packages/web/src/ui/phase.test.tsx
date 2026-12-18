@@ -2,7 +2,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { nextModeKey, phaseText, ProjectPhaseLine } from './phase.js';
+import { nextModeKey, phaseText, ProjectPhaseLine, ReviewQueueLine, reviewQueueText } from './phase.js';
+import { projectStatusItems } from './status.js';
 
 const NOW = Date.parse('2026-12-13T12:00:00Z');
 const view = (current: 'dev' | 'merge' | 'test' | 'idle', reason: string, devSince: string | null = null) => ({
@@ -58,5 +59,59 @@ describe('work cycle phase (VM-1787)', () => {
     );
     expect(html).toContain('data-phase="merge"');
     expect(html.replaceAll('<!-- -->', '')).toContain('Merge phase:</span> a merge task is waiting');
+  });
+});
+
+describe('review-queue limit (VM-2126)', () => {
+  const render = (data: object) => {
+    const client = new QueryClient();
+    client.setQueryData(nextModeKey('p1'), data);
+    return renderToString(
+      <QueryClientProvider client={client}>
+        <ReviewQueueLine projectId="p1" />
+      </QueryClientProvider>,
+    ).replaceAll('<!-- -->', '');
+  };
+
+  it('says dev is paused with count and limit only while the queue is full, in either mode', () => {
+    expect(reviewQueueText({ review_queue: { review: 15, limit: 15, full: true } })).toBe(
+      'Dev paused: 15 in review, limit 15',
+    );
+    expect(reviewQueueText({ review_queue: { review: 3, limit: 15, full: false } })).toBeNull();
+    expect(reviewQueueText({})).toBeNull();
+    expect(reviewQueueText(undefined)).toBeNull();
+    // Parallel mode (no phase) shows it too.
+    const html = render({
+      mode: 'test',
+      reason: 'tasks to verify',
+      review_queue: { review: 16, limit: 15, full: true },
+    });
+    expect(html).toContain('data-testid="project-review-queue-line"');
+    expect(html).toContain('Dev paused: 16 in review, limit 15</span> — test runs verify first');
+    expect(render({ mode: 'dev', reason: 'dev task ready', review_queue: { review: 2, limit: 15, full: false } })).toBe(
+      '',
+    );
+  });
+
+  it('is an item of the phone status strip', () => {
+    const items = projectStatusItems({
+      slug: 'shop',
+      entry: undefined,
+      schedulerOff: false,
+      schedulerReason: null,
+      down: [],
+      liveRuns: 0,
+      draining: false,
+      blocker: null,
+      held: null,
+      pausePoints: 0,
+      phase: null,
+      reviewQueue: 'Dev paused: 15 in review, limit 15',
+    });
+    expect(items.find((i) => i.key === 'review-queue')).toMatchObject({
+      tone: 'yellow',
+      short: 'Dev paused',
+      text: 'Dev paused: 15 in review, limit 15: test runs verify first',
+    });
   });
 });

@@ -5994,3 +5994,17 @@ summary belongs to the chat of the session it summarises (looked up by its `run:
 starts from its own summary. The main chat's title lives in a `controller_chats` row with `main` set, which never counts
 against the limit and is never closed. Unread markers are kept per browser (localStorage), not on the master: one owner,
 and the list's `last_activity_at` is all the master has to give.
+
+### 2026-12-18 — The review-queue limit is back, for both workflow modes (VM-2126)
+
+Owner request 2026-12-17: when 15 tasks wait in review, dev runs get no more tasks and test runs start. The VM-88 gate
+(gone with the cycle size, VM-1786) returns as `workflow.max_review_tasks` (default 15, 0 = off) in the same module as
+the direct-mode `cycle_full` gate (`tasks/review-gate.ts` `devGate`, checked first) with its old error code
+`review_queue_full {review, limit}`: one mechanism for the task API, the dispatch start of a queued run's first task,
+the scheduler's dev starts and the prompt. The old keys `alternation.test_review_threshold` and `cycle.size` migrate to
+it (a stored `alternation.review_gate: false` is only named in the notice, not turned into 0: the threshold was the
+owner's last number). The queue is counted as the cycle counts it: tasks behind an owner's merge hold or waiting for
+dev work do not count, so the pause cannot wait on work that only dev or the owner moves. In direct mode a full queue
+closes the dev phase like `cycle.max_hours` (running dev runs finish their task and end, then the test phase); it does
+not stop them mid-task. Parallel mode already starts test runs beside dev as soon as a task waits in review; the limit
+only stops new dev work there.

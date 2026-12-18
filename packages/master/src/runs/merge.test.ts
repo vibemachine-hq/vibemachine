@@ -426,7 +426,10 @@ describe('merge conflicts and parallel lanes (task 475)', () => {
     const lanes = new LaneService({
       db: mdb,
       events,
-      config: () => ({ ...DEFAULT_CONFIG, workflow: { mode: 'direct', max_dev_runs: 3, max_merge_test_runs: 1 } }),
+      config: () => ({
+        ...DEFAULT_CONFIG,
+        workflow: { mode: 'direct', max_dev_runs: 3, max_merge_test_runs: 1, max_review_tasks: 15 },
+      }),
     });
     const project = mdb.repos.projects.get(projectId)!;
     const t = (title: string) => mdb.repos.tasks.create({ project_id: projectId, title, status: 'ready' } as never);
@@ -478,7 +481,10 @@ describe('paused lanes resume when the merge run lands (VM-480)', () => {
     const lanes = new LaneService({
       db: mdb,
       events,
-      config: () => ({ ...DEFAULT_CONFIG, workflow: { mode: 'direct', max_dev_runs: 3, max_merge_test_runs: 1 } }),
+      config: () => ({
+        ...DEFAULT_CONFIG,
+        workflow: { mode: 'direct', max_dev_runs: 3, max_merge_test_runs: 1, max_review_tasks: 15 },
+      }),
     });
     const project = mdb.repos.projects.get(projectId)!;
     const t = (title: string) => mdb.repos.tasks.create({ project_id: projectId, title, status: 'ready' } as never);
@@ -601,7 +607,10 @@ describe('a lost merge run does not leave its lane paused (VM-632)', () => {
     const lanes = new LaneService({
       db: mdb,
       events,
-      config: () => ({ ...DEFAULT_CONFIG, workflow: { mode: 'direct', max_dev_runs: 3, max_merge_test_runs: 1 } }),
+      config: () => ({
+        ...DEFAULT_CONFIG,
+        workflow: { mode: 'direct', max_dev_runs: 3, max_merge_test_runs: 1, max_review_tasks: 15 },
+      }),
     });
     const project = mdb.repos.projects.get(projectId)!;
     const t = (title: string) => mdb.repos.tasks.create({ project_id: projectId, title, status: 'ready' } as never);

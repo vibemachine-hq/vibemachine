@@ -743,7 +743,12 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       basic: true,
       risk: 'careful',
       effect: 'immediate',
-      related: ['workflow.max_dev_runs', 'workflow.max_merge_test_runs', 'workflow.max_review_tasks', 'cycle.max_hours'],
+      related: [
+        'workflow.max_dev_runs',
+        'workflow.max_merge_test_runs',
+        'workflow.max_review_tasks',
+        'cycle.max_hours',
+      ],
       subgroup: 'cycle',
     },
     'workflow.max_dev_runs': {

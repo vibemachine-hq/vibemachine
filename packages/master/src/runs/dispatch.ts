@@ -61,7 +61,7 @@ import { ENDED_RUN_STATUSES, runLabel, type RunDispatcher, type RunService } fro
 import { assembleContext, taskTerms, type AssembledContext, type ContextInput } from './context.js';
 import { pipelineStepHarness } from '../pipelines/agent-prompt.js';
 import { approvedDesigns, awaitingDesignReview, dependencySatisfied } from '../tasks/design-review.js';
-import { closedDevPhase } from '../tasks/review-gate.js';
+import { devGate } from '../tasks/review-gate.js';
 
 const REVIEW_OR_DONE: ReadonlySet<string> = new Set(['done', 'review']);
 import { stampHash } from './stamps.js';
@@ -1815,13 +1815,13 @@ export class NodeRunDispatcher implements RunDispatcher {
     if (work && this.opts.nextTask) ({ task, answers } = this.opts.nextTask(project.id, work, run.id));
     else if (run.task_ids[0] && !step) task = repos.tasks.get(run.task_ids[0]) ?? null;
     // A merge run's task is started at dispatch (VM-195); so is a dev run's first task (VM-1606) unless the direct-mode
-    // dev phase closed (VM-1786): a queued run holds its task, and parallel runs never take the same one.
+    // dev phase closed (VM-1786) or the review queue is full (VM-2126): a queued run holds its task, and parallel runs never take the same one.
     const startNow =
       task?.status === 'ready' &&
       (run.mode === 'merge' ||
         (run.mode === 'dev' &&
           !step &&
-          (run.task_ids.includes(task.id) || (run.task_ids.length === 0 && closedDevPhase(repos, project) === null))));
+          (run.task_ids.includes(task.id) || (run.task_ids.length === 0 && devGate(repos, project) === null))));
     if (task && startNow && this.opts.startTask) {
       try {
         task = this.opts.startTask(task, run);

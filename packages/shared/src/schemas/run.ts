@@ -1280,6 +1280,12 @@ export const NextModeView = named(
     /** The stored work cycles (VM-1607): the filling one and the one a test pass verifies. */
     cycles: ProjectCycles.optional(),
     /**
+     * The review-queue limit (VM-2126, `workflow.max_review_tasks`; absent at 0 = off): dev tasks in review (counted as
+     * `inputs.cycle.review`), the limit and whether it is reached — then dev is paused (no new dev task, no dev run
+     * starts) and test runs start at once, in every `workflow.mode`.
+     */
+    review_queue: z.object({ review: z.int().min(0), limit: z.int().min(1), full: z.boolean() }).optional(),
+    /**
      * `workflow.mode` direct (VM-1785): the project's current phase — dev, merge and test take turns and never overlap;
      * `idle` = nothing runs and nothing is due. Absent in parallel mode.
      */

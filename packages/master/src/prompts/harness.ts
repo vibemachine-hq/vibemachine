@@ -167,6 +167,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'f0fe1f6639d613b50e6dc56527e7a7d124cad85f220acbb99efbd36d47071134', // VM-1898 (a red test: search first, a fix in review is no new bug)
     'f7093ef623f2ef5dda2b45024da0c1a8c147c4cdc5262efd3c9c86300152d128', // VM-1940 (file and claim: vibem task add --start)
     'b9d900475f2bbf2cdc7927c96884b4ff7786383102487b68c2b93ad01e7dabc2', // VM-1954 (deployed:<KEY> = the running master contains it)
+    'bceb108fa3bd7729bc3a6bfc482a562dcc26b86c383b345aa7eebe37549b4b29', // VM-2126 (review_queue_full ends the run like cycle_full)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',
