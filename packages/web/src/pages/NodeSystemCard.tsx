@@ -219,7 +219,7 @@ export function NodeSystemCard({ node: n }: { node: Node }) {
               {sys.host.isolation_gaps?.length ? (
                 // What the host runtime cannot enforce (task VM-2170, macOS: VM-2167): shown, never silently skipped.
                 <Field label="Not enforced">
-                  <ul className="space-y-0.5 text-[12px] text-yellow" aria-label="Isolation gaps">
+                  <ul className="list-disc space-y-0.5 pl-4 text-[12px] text-yellow" aria-label="Isolation gaps">
                     {sys.host.isolation_gaps.map((g) => (
                       <li key={g} className="break-words">
                         {g}
