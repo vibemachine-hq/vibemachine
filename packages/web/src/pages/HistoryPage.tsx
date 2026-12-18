@@ -12,6 +12,7 @@ import { api, errorMessage } from '../lib/api.js';
 import { ago, fullTime } from '../ui/format.js';
 import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, type Tone } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
+import { EntityLink, actorEntity, type EntityRef } from '../ui/EntityLink.js';
 import { SortBar, useTableSort, type SortColumns } from '../ui/sort.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
 import { boardKey, loadBoard } from './board/model.js';
@@ -275,6 +276,18 @@ export function HistoryPage() {
                 ? `project · ${project?.name ?? ''}`
                 : `${kind} · ${items.find((i) => i.id === entityId)?.label ?? entityId}`
           }
+          link={
+            !project
+              ? null
+              : kind === 'project'
+                ? { kind: 'project', slug: project.slug }
+                : kind === 'task'
+                  ? { kind: 'task', project: project.slug, key: entityId }
+                  : kind === 'milestone'
+                    ? { kind: 'milestone', project: project.slug, id: entityId }
+                    : null
+          }
+          project={kind === 'config' ? null : project}
           selected={params.get('v')}
           onSelect={(v) => set({ v })}
         />
@@ -306,12 +319,18 @@ function Versions({
   kind,
   entityId,
   title,
+  link,
+  project,
   selected,
   onSelect,
 }: {
   kind: HistoryKind;
   entityId: string;
   title: string;
+  /** The page of the entity whose versions these are (VM-2161); null for the global config. */
+  link?: EntityRef | null | undefined;
+  /** Its project: a `run:<id>` actor links to that run. */
+  project?: { slug: string } | null | undefined;
   selected: string | null;
   onSelect: (v: string | null) => void;
 }) {
@@ -360,7 +379,9 @@ function Versions({
         {/* Padding on a wrapper: inside the clamped box it would show part of a third line (task 416). */}
         <span className="block px-1.5 pt-1 pb-1.5">
           <span className="line-clamp-2 text-[13px] font-semibold break-words text-tx2" title={title}>
-            {title}
+            <EntityLink to={link} exists={latest.op !== 'delete'}>
+              {title}
+            </EntityLink>
           </span>
         </span>
         {list.length > 1 ? (
@@ -400,7 +421,10 @@ function Versions({
           {previous ? <span className="text-tx3">→</span> : null}
           <span className="font-mono text-[12px] font-semibold">{`v${current.version}`}</span>
           <Pill tone="gray" title={fullTime(current.at)}>
-            {`${current.actor} · ${ago(current.at)}${current.event_seq ? ` · event #${current.event_seq}` : ''}`}
+            <EntityLink to={actorEntity(current.actor, project)} quiet>
+              {current.actor}
+            </EntityLink>
+            {` · ${ago(current.at)}${current.event_seq ? ` · event #${current.event_seq}` : ''}`}
           </Pill>
           <span className="flex-1" />
           {canRevert ? (
@@ -464,19 +488,27 @@ export function UndoTarget({ entity, id, label }: { entity: string; id: string; 
   const task = useQuery({
     queryKey: ['tasks', 'one', id],
     queryFn: () => api.ops.getTask({ params: { id } }) as Promise<Task>,
-    enabled: entity === 'task' && !label,
+    // Also with a label: the task's project makes it a link (VM-2161); a deleted task stays text.
+    enabled: entity === 'task',
     retry: false,
     staleTime: 60_000,
   });
   const project = (projects.data ?? []).find((p) => p.id === id);
+  const taskProject = task.data && (projects.data ?? []).find((p) => p.id === task.data.project_id);
   let text = id;
   if (label) text = label;
   else if (entity === 'task' && task.data) text = `${task.data.key} · ${task.data.title}`;
   else if ((entity === 'project' || entity === 'config') && project) text = project.name;
+  const to: EntityRef | null =
+    entity === 'task' && task.data && taskProject
+      ? { kind: 'task', project: taskProject.slug, key: task.data.key }
+      : (entity === 'project' || entity === 'config') && project
+        ? { kind: 'project', slug: project.slug }
+        : null;
   return (
-    <span className={`min-w-0 truncate text-[12px] ${text === id ? 'font-mono' : ''}`} title={id}>
+    <EntityLink to={to} className={`min-w-0 truncate text-[12px] ${text === id ? 'font-mono' : ''}`} title={id}>
       {text}
-    </span>
+    </EntityLink>
   );
 }
 

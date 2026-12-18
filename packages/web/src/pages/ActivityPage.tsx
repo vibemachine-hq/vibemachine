@@ -7,13 +7,14 @@ import { TaskKeyText } from '../ui/TaskRef.js';
 import { useInfiniteQuery, type InfiniteData } from '@tanstack/react-query';
 import type { ActivityEvent, Project } from '@vibem/shared';
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { actorLabel, clock, dayLabel, fullTime, readableSummary, shortId, splitIds } from '../ui/format.js';
 import { Card, CardHeader, Chip, EmptyState, Note, Pill, toneVar, type Tone } from '../ui/kit.js';
 import { useProjectMap, useProjects } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { HeldItems, useLiveList } from '../ui/liveList.js';
+import { EntityLink, actorEntity, type EntityRef } from '../ui/EntityLink.js';
+import { useNodeList } from './NodesPage.js';
 import { INTEGRATION_TABS } from './integrations/model.js';
 
 // ── Pure helpers (unit tested) ───────────────────────────────────────────────
@@ -316,17 +317,73 @@ function useActivity(f: ActivityFilter, paged: boolean) {
 
 type ProjectRef = Pick<Project, 'id' | 'slug' | 'name'> & { internal?: boolean };
 
-/** A summary with its task keys linked and its ids short and mono, the full id on hover (VM-1243). */
-export function SummaryText({ text }: { text: string }) {
-  return splitIds(text).map((p, i) =>
-    typeof p === 'string' ? (
-      <TaskKeyText key={i} text={p} />
+/** An entity of an event and whether it still exists (false: plain text, VM-2161). */
+export type EventEntity = { to: EntityRef; exists: boolean };
+
+/**
+ * The entities an event's ids stand for (VM-2161): its run, node, task, job, account and project, by id, so an id in
+ * its summary links to its page. `nodes` are the known node ids (undefined while unknown: then every node counts).
+ * Project-scoped ones need the project's slug; a run of the internal project is the Controller's.
+ */
+export function eventEntities(
+  ev: Pick<ActivityEvent, 'type' | 'data' | 'project_id' | 'run_id' | 'task_id' | 'node_id'>,
+  project?: Pick<ProjectRef, 'slug' | 'internal'> | undefined,
+  nodes?: ReadonlySet<string> | undefined,
+): Map<string, EventEntity> {
+  const out = new Map<string, EventEntity>();
+  const put = (id: string | null | undefined, to: EntityRef, exists = true) => {
+    if (id && !out.has(id)) out.set(id, { to, exists });
+  };
+  const nested = (key: string) => {
+    const v = ev.data[key];
+    return v && typeof v === 'object' ? str((v as Record<string, unknown>)['id']) : undefined;
+  };
+  const slug = project && !project.internal ? project.slug : undefined;
+  if (project && ev.run_id) {
+    put(
+      ev.run_id,
+      project.internal
+        ? { kind: 'project', slug: project.slug, internal: true }
+        : { kind: 'run', project: project.slug, id: ev.run_id, mode: runMode(ev.data) },
+    );
+  }
+  for (const id of [ev.node_id, str(ev.data['node_id'])]) {
+    if (id) put(id, { kind: 'node', id }, ev.type !== 'node.removed' && (!nodes || nodes.has(id)));
+  }
+  const taskId = ev.task_id ?? str(ev.data['task_id']);
+  if (slug && taskId) put(taskId, { kind: 'task', project: slug, key: taskId }, ev.type !== 'task.deleted');
+  const jobId = (activityDomain(ev.type) === 'job' ? nested('job') : undefined) ?? str(ev.data['job_id']);
+  if (jobId) put(jobId, { kind: 'job', id: jobId });
+  const accountId = str(ev.data['account_id']);
+  if (accountId) put(accountId, { kind: 'account', id: accountId });
+  if (project && ev.project_id) {
+    put(
+      ev.project_id,
+      { kind: 'project', slug: project.slug, internal: project.internal },
+      !/^project\.(deleted|purge|purged)$/.test(ev.type),
+    );
+  }
+  return out;
+}
+
+/**
+ * A summary with its task keys linked and its ids short and mono, the full id on hover (VM-1243); an id that names one
+ * of the event's entities links to its page (VM-2161).
+ */
+export function SummaryText({ text, entities }: { text: string; entities?: ReadonlyMap<string, EventEntity> }) {
+  return splitIds(text).map((p, i) => {
+    if (typeof p === 'string') return <TaskKeyText key={i} text={p} />;
+    const e = entities?.get(p.id);
+    return e ? (
+      <EntityLink key={i} to={e.to} exists={e.exists} className="font-mono text-[0.92em]" title={p.id}>
+        {shortId(p.id)}
+      </EntityLink>
     ) : (
       <span key={i} className="font-mono text-[0.92em]" title={p.id}>
         {shortId(p.id)}
       </span>
-    ),
-  );
+    );
+  });
 }
 
 export function ActivityRow({
@@ -334,16 +391,22 @@ export function ActivityRow({
   project,
   showProject = true,
   fresh = false,
+  nodes,
 }: {
   ev: ActivityEvent;
   project?: ProjectRef | undefined;
   showProject?: boolean;
   /** Arrived live: fades in (VM-691). */
   fresh?: boolean;
+  /** Known node ids (VM-2161): a node not among them is plain text; undefined while unknown. */
+  nodes?: ReadonlySet<string> | undefined;
 }) {
   const tone = activityTone(ev);
   const danger = isDanger(ev);
   const link = activityLink(ev, project?.slug, project?.internal === true);
+  const entities = eventEntities(ev, project, nodes);
+  const actor = actorEntity(ev.actor, project, ev.actor === `run:${ev.run_id}` ? runMode(ev.data) : undefined);
+  const actorExists = actor?.kind !== 'node' || !nodes || nodes.has(actor.id);
   // One-line row only from a 1024 px container (VM-383): narrower, the fixed columns left the text ~215 px and a
   // wider screen made rows taller than the stacked layout; at 1024 px the text keeps ~480 px.
   return (
@@ -365,13 +428,14 @@ export function ActivityRow({
         </span>
         {showProject ? (
           project ? (
-            <Link
-              to={project.internal ? '/controller' : `/projects/${encodeURIComponent(project.slug)}`}
+            <EntityLink
+              to={{ kind: 'project', slug: project.slug, internal: project.internal }}
+              quiet
               title={project.name}
-              className="min-w-0 truncate text-[12px] text-tx2 hover:underline @5xl:w-36 @5xl:shrink-0"
+              className="min-w-0 truncate text-[12px] text-tx2 @5xl:w-36 @5xl:shrink-0"
             >
               {project.name}
-            </Link>
+            </EntityLink>
           ) : (
             <span className="text-[12px] text-tx3 @max-5xl:hidden @5xl:w-36 @5xl:shrink-0">global</span>
           )
@@ -381,12 +445,12 @@ export function ActivityRow({
         className="min-w-0 flex-1 [overflow-wrap:anywhere] whitespace-pre-wrap"
         style={danger ? { color: toneVar('red') } : undefined}
       >
-        <SummaryText text={readableSummary(ev.summary)} />
+        <SummaryText text={readableSummary(ev.summary)} entities={entities} />
       </p>
       <div className="flex min-w-0 items-center gap-3 text-[12px] @5xl:w-[160px] @5xl:shrink-0 @5xl:justify-end">
-        <span className="truncate font-mono text-tx3" title={ev.actor}>
+        <EntityLink to={actor} exists={actorExists} className="truncate font-mono text-tx3" title={ev.actor}>
           {actorLabel(ev.actor)}
-        </span>
+        </EntityLink>
         {link ? (
           <RowLink to={link.href} className="shrink-0 font-semibold text-blue hover:underline">
             {link.label} →
@@ -425,6 +489,8 @@ export function ActivityFeed({
   const filter: ActivityFilter = { projectId, types, actor, since, limit: limit ?? (compact ? 8 : 100) };
   const q = useActivity(filter, !compact);
   const projects = useProjectMap();
+  const nodeList = useNodeList();
+  const nodes = useMemo(() => (nodeList.data ? new Set(nodeList.data.map((n) => n.id)) : undefined), [nodeList.data]);
   // An event arriving while the pointer is over the feed waits behind "n new" and fades in (VM-691).
   const live = useLiveList(
     q.data?.pages.flatMap((p) => p.items),
@@ -470,6 +536,7 @@ export function ActivityFeed({
                 project={ev.project_id ? projects.get(ev.project_id) : undefined}
                 showProject={!projectId}
                 fresh={live.fresh(ev.id)}
+                nodes={nodes}
               />
             ))}
           </ul>

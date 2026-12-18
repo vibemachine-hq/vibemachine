@@ -10,7 +10,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { JOB_TERMINAL, type Job, type JobLogLine, type Node, type Project } from '@vibem/shared';
 import { ArrowUpRight, Download, RotateCcw, X } from 'lucide-react';
-import { useEffect } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { ago, fullTime, until } from '../ui/format.js';
@@ -23,6 +23,7 @@ import { pipelinesBase } from './pipelines/model.js';
 import { useNodeList } from './NodesPage.js';
 import { DiagnoseButton } from './settings/DiagnoseButton.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
+import { EntityLink, actorEntity } from '../ui/EntityLink.js';
 
 export const JOBS_KEY = ['jobs', 'list'] as const;
 export const jobLogsKey = (id: string) => ['jobs', 'logs', id] as const;
@@ -68,6 +69,31 @@ function target(job: Job, projects: Project[], nodes: Node[]): string {
   if (job.project_id) parts.push(projects.find((p) => p.id === job.project_id)?.slug ?? job.project_id.slice(-6));
   if (job.node_id) parts.push(nodes.find((n) => n.id === job.node_id)?.name ?? job.node_id.slice(-6));
   return parts.length ? parts.join(' · ') : 'global';
+}
+
+/**
+ * Where the job belongs as links (VM-2161): its project and its node, each to its page; an id whose project or node is
+ * gone stays plain text (its short id); "global" without either.
+ */
+function JobScope({ job, projects, nodes }: { job: Job; projects: Project[]; nodes: Node[] }) {
+  const project = job.project_id ? projects.find((p) => p.id === job.project_id) : undefined;
+  const node = job.node_id ? nodes.find((n) => n.id === job.node_id) : undefined;
+  if (!job.project_id && !job.node_id) return <>global</>;
+  return (
+    <>
+      {job.project_id ? (
+        <EntityLink to={project ? { kind: 'project', slug: project.slug } : null}>
+          {project?.slug ?? job.project_id.slice(-6)}
+        </EntityLink>
+      ) : null}
+      {job.project_id && job.node_id ? ' · ' : null}
+      {job.node_id ? (
+        <EntityLink to={{ kind: 'node', id: job.node_id }} exists={!!node}>
+          {node?.name ?? job.node_id.slice(-6)}
+        </EntityLink>
+      ) : null}
+    </>
+  );
 }
 
 /** A string param of a job, or null. */
@@ -249,7 +275,7 @@ export function JobsPage() {
                     <JobName job={j} runHref={jobRunHref(j, projects)} onOpen={() => set('job', j.id)} />
                   </td>
                   <td className="truncate px-2 py-2 text-tx2" title={target(j, projects, nodes)}>
-                    {target(j, projects, nodes)}
+                    <JobScope job={j} projects={projects} nodes={nodes} />
                   </td>
                   <td className="px-2 py-2">
                     <Pill tone={statusTone(j.status)}>{j.status}</Pill>
@@ -272,27 +298,25 @@ export function JobsPage() {
           <ul className="divide-y divide-bd md:hidden">
             {shown.map((j) => (
               <li key={j.id} data-status={j.status} className="flex flex-col">
-                <button
-                  type="button"
-                  onClick={() => set('job', j.id)}
-                  className="flex w-full min-w-0 flex-col gap-1.5 px-3 pt-3 pb-2 text-start"
+                {/* The row pattern (task 534), not a whole-card button: the scope links keep their own click (VM-2161). */}
+                <div
+                  {...rowProps()}
+                  className={`${ROW} flex w-full min-w-0 flex-col gap-1.5 px-3 pt-3 pb-2 text-start`}
                 >
                   <span className="flex min-w-0 items-center gap-2">
-                    {jobTitle(j) ? (
-                      <>
-                        <KindTag kind={j.kind} />
-                        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold" title={jobTitle(j)!}>
-                          {jobTitle(j)}
-                        </span>
-                      </>
-                    ) : (
-                      <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-semibold">{j.kind}</span>
-                    )}
+                    {jobTitle(j) ? <KindTag kind={j.kind} /> : null}
+                    <RowButton
+                      onClick={() => set('job', j.id)}
+                      title={jobTitle(j) ?? undefined}
+                      className={`min-w-0 flex-1 truncate text-start text-[13px] font-semibold ${jobTitle(j) ? '' : 'font-mono'}`}
+                    >
+                      {jobTitle(j) ?? j.kind}
+                    </RowButton>
                     <Pill tone={statusTone(j.status)}>{j.status}</Pill>
                   </span>
                   <span className="flex min-w-0 items-center gap-2 text-[12px]">
                     <span className="min-w-0 flex-1 truncate text-tx2">
-                      {target(j, projects, nodes)}
+                      <JobScope job={j} projects={projects} nodes={nodes} />
                       <span className="ml-2 font-mono text-[11px] text-tx3">{shortJobId(j)}</span>
                     </span>
                     <span className="shrink-0 text-tx3" title={fullTime(j.started_at ?? j.created_at)}>
@@ -300,7 +324,7 @@ export function JobsPage() {
                     </span>
                   </span>
                   <ProgressCell job={j} />
-                </button>
+                </div>
                 <JobCardActions job={j} runHref={jobRunHref(j, projects)} onLogs={() => set('job', j.id)} />
               </li>
             ))}
@@ -310,7 +334,8 @@ export function JobsPage() {
       {selected ? (
         <JobDrawer
           job={selected}
-          where={target(selected, projects, nodes)}
+          where={<JobScope job={selected} projects={projects} nodes={nodes} />}
+          creator={projects.find((p) => p.id === selected.project_id)}
           runHref={jobRunHref(selected, projects)}
           onClose={() => set('job', null)}
         />
@@ -440,11 +465,15 @@ function ProgressCell({ job }: { job: Job }) {
 function JobDrawer({
   job,
   where,
+  creator,
   runHref,
   onClose,
 }: {
   job: Job;
-  where: string;
+  /** The job's scope, its project and node linked (VM-2161). */
+  where: ReactNode;
+  /** The project a `run:<id>` creator belongs to, so it links to that run. */
+  creator?: Project | undefined;
   runHref: string | null;
   onClose: () => void;
 }) {
@@ -499,7 +528,9 @@ function JobDrawer({
       </header>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
         <p className="font-mono text-[11px] text-tx3">
-          {`${job.id} · by ${job.created_by} · runs on ${job.runs_on}${duration ? ` · ${duration}` : ''}`}
+          {`${job.id} · by `}
+          <EntityLink to={actorEntity(job.created_by, creator)}>{job.created_by}</EntityLink>
+          {` · runs on ${job.runs_on}${duration ? ` · ${duration}` : ''}`}
         </p>
         <div className="flex flex-col gap-1">
           <span className="flex items-center justify-between text-[12px] text-tx2">
