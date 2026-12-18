@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { MetricsCollector } from '@vibem/node';
+import { MetricsCollector, realProbe } from '@vibem/node';
 import { describe, expect, it } from 'vitest';
 import { neutralProbe } from './neutral-probe.js';
 
@@ -24,9 +24,17 @@ describe('neutral probe of in-process test nodes (VM-515)', () => {
   });
 
   it('reports fixed roomy RAM and no memory pressure, so a busy host never refuses a test run for memory (VM-2127)', async () => {
-    const hb = await new MetricsCollector({ probe: neutralProbe, slowEveryMs: 60_000 }).collect();
-    expect(hb.ram).toEqual({ total_mb: 16_384, free_mb: 12_288 });
-    expect(hb.memory_pressure).toBeUndefined();
+    // A busy host: 1 GiB free and memory under pressure (the gate's runs failed at 1437–2058 MB free).
+    const real = { memory: realProbe.memory, memoryPressure: realProbe.memoryPressure };
+    realProbe.memory = () => ({ total: 8 * 1024 ** 3, free: 1024 ** 3 });
+    realProbe.memoryPressure = () => 'some avg10=40.00 avg60=30.00 avg300=10.00 total=1\n';
+    try {
+      const hb = await new MetricsCollector({ probe: neutralProbe, slowEveryMs: 60_000 }).collect();
+      expect(hb.ram).toEqual({ total_mb: 16_384, free_mb: 12_288 });
+      expect(hb.memory_pressure).toBeUndefined();
+    } finally {
+      Object.assign(realProbe, real);
+    }
   });
 
   it('every test that starts an in-process local node passes a probe', () => {
