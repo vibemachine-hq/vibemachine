@@ -117,9 +117,11 @@ export function parseTaint(t: string): { key: string; value: string | null; effe
 export function nodeLabels(
   node: Pick<Node, 'labels' | 'arch' | 'name'> & { last_heartbeat?: Node['last_heartbeat'] },
 ): Record<string, string> {
-  const system = node.last_heartbeat?.system;
+  // Facts may be partial (an older node, a heartbeat without the collector's os block): read every level optionally.
+  const system = node.last_heartbeat?.system as
+    { os?: { platform?: string | null } | null; macos?: { xcode?: string | null } | null } | null | undefined;
   const facts: Record<string, string> = {};
-  if (system?.os.platform) facts.os = system.os.platform;
+  if (system?.os?.platform) facts.os = system.os.platform;
   if (system?.macos?.xcode) facts.xcode = system.macos.xcode;
   return { arch: node.arch, name: node.name, ...facts, ...node.labels };
 }
