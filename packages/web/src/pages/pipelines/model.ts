@@ -11,7 +11,9 @@ import type {
   PipelineTrigger,
   RunGroup,
 } from '@vibem/shared';
+import type { EntityRef } from '../../ui/EntityLink.js';
 import { describeCron } from '../../ui/SettingField.js';
+import { INTEGRATION_TABS } from '../integrations/model.js';
 
 export const TARGET_KINDS = ['node', 'ssh', 'docker', 'portainer', 'kubernetes', 'http', 'git', 'agent'] as const;
 export type TargetKind = (typeof TARGET_KINDS)[number];
@@ -548,6 +550,42 @@ export function runTriggerText(r: Pick<PipelineRun, 'trigger' | 'created_by'>): 
   if (t.type === 'manual') return `manual by ${r.created_by}`;
   const where = [t.ref, t.sha?.slice(0, 7)].filter(Boolean).join(' @ ');
   return `${t.type.replace(/_/g, ' ')}${where ? ` ${where}` : ''}${t.event_seq ? ` (event ${t.event_seq})` : ''}`;
+}
+
+/** The task key a task-triggered run names (`trigger.data.task.key`, VM-2162); null for other triggers. */
+export function runTriggerTask(r: Pick<PipelineRun, 'trigger'>): string | null {
+  const task = r.trigger.data.task as { key?: unknown } | undefined;
+  return task && typeof task.key === 'string' && task.key !== '' ? task.key : null;
+}
+
+/** An entity a step's target names, as a link: `exists` false when the picker lists no such node or integration. */
+export type TargetEntity = { ref: EntityRef; label: string; exists: boolean };
+
+/**
+ * The entity a step's target names (VM-2162): a node target's node; the integration an ssh, docker, Portainer,
+ * Kubernetes or git target uses (on its Integrations tab); null when it names none (any ready node, inline ssh, http,
+ * …). `nodes` and `integrations` are the editor's pickers (names → ids, kinds). A name they do not list (deleted, or a
+ * git target's role like `repo_host`) is plain text.
+ */
+export function targetEntity(
+  t: PipelineTarget | undefined,
+  nodes: readonly { id: string; name: string }[],
+  integrations: readonly { name: string; kinds: readonly string[] }[],
+): TargetEntity | null {
+  if (!t) return null;
+  const kind = targetKind(t);
+  const settings = targetSettings(t);
+  if (kind === 'node') {
+    const name = typeof settings.node === 'string' ? settings.node : '';
+    if (!name) return null;
+    const node = nodes.find((n) => n.name === name);
+    return { ref: { kind: 'node', id: node?.id ?? name }, label: name, exists: node !== undefined };
+  }
+  const name = typeof settings.integration === 'string' ? settings.integration : '';
+  if (!name) return null;
+  const found = integrations.find((i) => i.name === name);
+  const tab = INTEGRATION_TABS.find((x) => found?.kinds.includes(x.kind))?.path ?? (kind === 'git' ? 'git' : 'deploy');
+  return { ref: { kind: 'integration', tab }, label: name, exists: found !== undefined };
 }
 
 /**

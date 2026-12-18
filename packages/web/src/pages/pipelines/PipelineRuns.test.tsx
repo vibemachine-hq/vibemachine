@@ -1,9 +1,13 @@
 // Pipeline run page (VM-1252): an http step shows its status, not a made-up exit code; the owner's own start of an
 // approval pipeline says it counted as the approval.
-import type { PipelineRun } from '@vibem/shared';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Pipeline, PipelineRun, PipelineRunDetail, Project } from '@vibem/shared';
+import type { ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
+import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { StepCode, ownStartApproved } from './PipelineRuns.js';
+import { PROJECTS_KEY } from '../../ui/projects.js';
+import { PipelineRunView, PipelineRunsList, StepCode, ownStartApproved, runKey, runsKey } from './PipelineRuns.js';
 
 describe('pipeline run page (VM-1252)', () => {
   it('http steps show HTTP <status> (or nothing when it failed: the error names it); commands show exit N', () => {
@@ -27,5 +31,102 @@ describe('pipeline run page (VM-1252)', () => {
     expect(ownStartApproved(run('manual', 'controller:shop'), { approval: true })).toBe(false);
     expect(ownStartApproved(run('merge', 'owner'), { approval: true })).toBe(false);
     expect(ownStartApproved(run('manual', 'owner'), undefined)).toBe(false);
+  });
+});
+
+describe('pipeline runs link their entities (VM-2162)', () => {
+  const P = '01JPROJ0000000000000000001';
+  const project = { id: P, slug: 'shop', name: 'Shop', status: 'active' } as unknown as Project;
+  const pipeline = {
+    id: '01JPIPE0000000000000000001',
+    name: 'deploy',
+    project_id: P,
+    version: 2,
+    approval: false,
+    steps: [
+      { name: 'build', target: { node: { node: 'pi5' } }, run: 'make' },
+      { name: 'ship', target: { portainer: { integration: 'prod', stack: 'web' } } },
+      { name: 'ping', target: { http: { method: 'GET', url: 'https://x.example.com' } } },
+    ],
+    rollback_steps: [],
+  } as unknown as Pipeline;
+  const step = (name: string, target: string) => ({
+    name,
+    phase: 'main',
+    target,
+    status: 'succeeded',
+    attempts: 1,
+    exit_code: 0,
+    started_at: null,
+    ended_at: null,
+    duration_ms: 10,
+    outputs: {},
+    error: null,
+  });
+  const run = {
+    id: '01JRUN00000000000000000002',
+    pipeline_id: pipeline.id,
+    pipeline_name: 'deploy',
+    pipeline_version: 2,
+    project_id: P,
+    trigger: { type: 'task', event_seq: 9, ref: null, sha: null, data: { task: { id: 'T', key: 'SHO-7' } } },
+    vars: {},
+    status: 'succeeded',
+    steps: [step('build', 'node'), step('ship', 'portainer'), step('ping', 'http')],
+    rerun_of: '01JRUN000000000000000000AB',
+    from_step: 'ship',
+    job_id: '01JJOB000000000000000000CD',
+    error: null,
+    created_by: 'owner',
+    created_at: new Date().toISOString(),
+    started_at: null,
+    ended_at: null,
+    logs: {},
+  } as unknown as PipelineRunDetail;
+  const render = (el: ReactElement, base: string, pick = true) => {
+    const c = new QueryClient();
+    c.setQueryData(PROJECTS_KEY, [project]);
+    c.setQueryData(runsKey(pipeline.id), [run as PipelineRun]);
+    c.setQueryData(runKey(run.id), run);
+    c.setQueryData(['pipelines', 'one', P, 'deploy'], pipeline);
+    c.setQueryData(['pipelines', 'pickers', 'nodes'], pick ? [{ id: 'N1', name: 'pi5' }] : []);
+    c.setQueryData(['pipelines', 'pickers', 'integrations'], [{ id: 'I1', name: 'prod', kinds: ['deploy'] }]);
+    c.setQueryData(['pipelines', 'pickers', 'secrets'], []);
+    return renderToString(
+      <QueryClientProvider client={c}>
+        <StaticRouter location={base}>{el}</StaticRouter>
+      </QueryClientProvider>,
+    );
+  };
+  const base = '/projects/shop/automation/pipelines';
+
+  it('the runs list: a row whose run id opens the run and whose task keeps its own link', () => {
+    const out = render(<PipelineRunsList pipeline={pipeline} base={base} />, `${base}/deploy/runs`);
+    expect(out).toContain('data-row=""');
+    expect(out).toMatch(
+      /<a [^>]*data-row-link=""[^>]*href="\/projects\/shop\/automation\/pipelines\/deploy\/runs\/01JRUN00000000000000000002"/,
+    );
+    expect(out).toContain('href="/projects/shop/board?task=SHO-7"');
+  });
+
+  it("the run page: task, job, rerun-of run and the steps' node and integration", () => {
+    const out = render(<PipelineRunView base={base} name="deploy" runId={run.id} />, `${base}/deploy/runs/${run.id}`);
+    expect(out).toContain('href="/projects/shop/board?task=SHO-7"');
+    expect(out).toContain('href="/activity/jobs?job=01JJOB000000000000000000CD"');
+    expect(out).toContain(`href="${base}/deploy/runs/01JRUN000000000000000000AB"`);
+    expect(out).toContain('href="/nodes/N1"');
+    expect(out).toContain('href="/integrations/deploy"');
+    // Inside its project the project row is not repeated.
+    expect(out).not.toContain('>Project</dt>');
+  });
+
+  it('a node the pickers do not know is plain text, not a broken link', () => {
+    const out = render(
+      <PipelineRunView base={base} name="deploy" runId={run.id} />,
+      `${base}/deploy/runs/${run.id}`,
+      false,
+    );
+    expect(out).not.toContain('href="/nodes/');
+    expect(out).toContain('data-entity-missing="node"');
   });
 });

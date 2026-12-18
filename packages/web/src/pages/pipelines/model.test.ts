@@ -18,6 +18,8 @@ import {
   kvText,
   moveItem,
   newStep,
+  runTriggerTask,
+  targetEntity,
   parseConditions,
   parseHeaders,
   parseKv,
@@ -371,5 +373,51 @@ describe('a run whose pipeline was deleted (VM-2100)', () => {
     expect(pipelineRemoved(run, { id: 'p2' }, false)).toBe(true);
     expect(pipelineRemoved(run, { id: 'p1' }, false)).toBe(false);
     expect(pipelineRemoved(run, undefined, false)).toBe(false);
+  });
+});
+
+describe('entity values of a run and its steps (VM-2162)', () => {
+  const run = (data: Record<string, unknown>) => ({
+    trigger: { type: 'task', event_seq: 3, ref: null, sha: null, data },
+  });
+
+  it('a task-triggered run names its task; other triggers none', () => {
+    expect(runTriggerTask(run({ event: 'task.updated', task: { id: 'T1', key: 'SHO-7' } }))).toBe('SHO-7');
+    expect(runTriggerTask(run({ by: 'owner' }))).toBeNull();
+    expect(runTriggerTask(run({ task: { key: '' } }))).toBeNull();
+    expect(runTriggerTask(run({ task: 'SHO-7' }))).toBeNull();
+  });
+
+  it("a step's node or integration, by its picker's id and tab; an unknown name is plain text", () => {
+    const nodes = [{ id: 'N1', name: 'pi5' }];
+    const integrations = [
+      { name: 'prod-portainer', kinds: ['deploy'] },
+      { name: 'gitea', kinds: ['git'] },
+    ];
+    expect(targetEntity({ node: { node: 'pi5' } }, nodes, integrations)).toEqual({
+      ref: { kind: 'node', id: 'N1' },
+      label: 'pi5',
+      exists: true,
+    });
+    expect(targetEntity({ node: { node: 'gone' } }, nodes, integrations)?.exists).toBe(false);
+    expect(targetEntity({ node: {} }, nodes, integrations)).toBeNull();
+    expect(
+      targetEntity({ portainer: { integration: 'prod-portainer', stack: 's' } } as never, nodes, integrations),
+    ).toEqual({ ref: { kind: 'integration', tab: 'deploy' }, label: 'prod-portainer', exists: true });
+    expect(targetEntity({ git: { action: 'merge', integration: 'gitea' } } as never, nodes, integrations)).toEqual({
+      ref: { kind: 'integration', tab: 'git' },
+      label: 'gitea',
+      exists: true,
+    });
+    // A role (repo_host) or a deleted integration: no page to open.
+    expect(targetEntity({ git: { action: 'merge', integration: 'repo_host' } } as never, nodes, integrations)).toEqual({
+      ref: { kind: 'integration', tab: 'git' },
+      label: 'repo_host',
+      exists: false,
+    });
+    expect(targetEntity({ http: { method: 'GET', url: 'https://x.example.com' } } as never, nodes, integrations)).toBe(
+      null,
+    );
+    expect(targetEntity(undefined, nodes, integrations)).toBeNull();
   });
 });
