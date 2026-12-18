@@ -1332,9 +1332,9 @@ test('shell: activity, jobs, history and revert', { tag: '@smoke' }, async ({ pa
       const run = (
         await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)
       ).items.find((r) => r.mode === 'dev' || r.mode === 'test')!;
-      const JOB = '01JJ0B0VM2161000000000000A';
-      const ACC = '01JACC0VM2161000000000000A';
-      const TASK = '01JTA5KVM2161000000000000A';
+      const JOB = '01JJ0B0VM216100000000J0B1A';
+      const ACC = '01JACC0VM216100000000ACC2B';
+      const TASK = '01JTA5KVM216100000000TA53C';
       const short = (id: string) => id.slice(-8).toLowerCase();
       await page.route('**/api/v1/activity?**', async (r) => {
         const url = new URL(r.request().url());
