@@ -231,6 +231,11 @@ if [ "$uninstall" = 1 ]; then
         fi
       done
       created_user=""
+      # A LaunchAgent install's own directory (~/Library/VibeMachine-native): its bin/ and itself once empty.
+      if [ "$uid" != 0 ]; then
+        rmdir "$bin" 2>/dev/null || true
+        rmdir "$HOME/Library/VibeMachine-native" 2>/dev/null || true
+      fi
     fi
     if [ -n "$created_user" ] && [ "$created_user" != root ] && id "$created_user" >/dev/null 2>&1; then
       if { command -v userdel >/dev/null 2>&1 && userdel "$created_user"; } ||

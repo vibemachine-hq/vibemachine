@@ -145,7 +145,7 @@ if [ "$rc" = 0 ] && [ ! -e "$p" ] && [ ! -e "$base/app" ] && [ -d "$base/data/ma
   ok "--uninstall boots the job out and keeps the data"
 else bad "--uninstall boots the job out and keeps the data"; fi
 agent "$tmp/b1" --uninstall --purge
-if [ "$rc" = 0 ] && [ ! -e "$base/data" ] && [ ! -e "$base/etc" ]; then ok "--purge removes data and settings"; else bad "--purge removes data and settings"; fi
+if [ "$rc" = 0 ] && [ ! -e "$base/data" ] && [ ! -e "$base/etc" ] && [ ! -e "$base" ]; then ok "--purge removes data, settings and ~/Library/VibeMachine-native"; else bad "--purge removes data and settings"; fi
 
 # ── LaunchDaemon install (root; paths under $tmp) ────────────────────────────
 r="$tmp/root"
