@@ -9,8 +9,9 @@
 # 2. Creates the release (a stable vX.Y.Z is marked latest — install.sh resolves its default version from
 #    releases/latest; vX.Y.Z-rc.N and nightlies are pre-releases, never latest) with the notes and the assets; a
 #    release that already exists (a rerun) gets its notes and assets replaced.
-#    VIBEM_RELEASE_BUNDLES=1: then the native bundles of that run (artifact `native-bundles`, VM-1484) join the assets
-#    and SHA256SUMS. Every file in <dir>/assets is uploaded.
+#    VIBEM_RELEASE_BUNDLES=1: then the native bundles of that run (artifact `native-bundles`, VM-1484, and the darwin
+#    ones `native-bundles-darwin-<arch>` when that run built them, VM-2168) join the assets and SHA256SUMS. Every
+#    file in <dir>/assets is uploaded.
 # DRY_RUN=1 waits for nothing and changes nothing: it prints what it would do. Needs `gh` with GH_TOKEN and GH_REPO.
 set -euo pipefail
 
@@ -42,7 +43,7 @@ case "$TAG" in *-*) kind=(--prerelease --latest=false) ;; esac
 if [ "$DRY_RUN" = "1" ]; then
   echo "github-release: dry run, nothing is published"
   echo "  would wait for $WORKFLOW on $sha ($TAG)"
-  [ "${VIBEM_RELEASE_BUNDLES:-0}" = "1" ] && echo "  would add the native bundles of that run (artifact native-bundles)"
+  [ "${VIBEM_RELEASE_BUNDLES:-0}" = "1" ] && echo "  would add the native bundles of that run (artifacts native-bundles, native-bundles-darwin-*)"
   echo "  would run: gh release create $TAG ${kind[*]} --verify-tag --title \"VibeMachine $TAG\" --notes-file $dir/notes.md ${assets[*]}"
   echo "--- notes.md"
   cat "$dir/notes.md"
@@ -65,6 +66,14 @@ while [ "${VIBEM_RELEASE_IMAGES_DONE:-0}" != "1" ]; do
       echo "github-release: images of $TAG published ($url)"
       if [ "${VIBEM_RELEASE_BUNDLES:-0}" = "1" ]; then
         gh run download "$run_id" -n native-bundles -D "$dir/assets"
+        # The darwin bundles (VM-2168): one artifact per arch, each into a directory of its name; not required.
+        rm -rf "$dir/darwin"
+        if gh run download "$run_id" -p 'native-bundles-darwin-*' -D "$dir/darwin"; then
+          find "$dir/darwin" -type f -name 'vibemachine-*-darwin-*' -exec mv {} "$dir/assets/" \;
+        fi
+        ls "$dir"/assets/vibemachine-*-darwin-*.tar.gz >/dev/null 2>&1 ||
+          echo "github-release: warning: no darwin bundles in run $run_id" >&2
+        rm -rf "$dir/darwin"
         "$(dirname "$0")/release-bundles.sh" sums "$dir/assets"
         list_assets
         echo "github-release: native bundles of run $run_id added"

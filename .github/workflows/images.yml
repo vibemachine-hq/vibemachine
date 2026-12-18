@@ -46,6 +46,9 @@ on:
       - scripts/run-image-smoke.sh
       - scripts/run-image-uid-check.sh
       - scripts/build-info.mjs
+      - images/native/**
+      - scripts/native-bundle-darwin.sh
+      - scripts/native-macos-it.sh
   workflow_dispatch:
 
 permissions:
@@ -423,6 +426,67 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  # macOS native bundles (VM-2168): vibemachine-<version>-darwin-{arm64,amd64}.tar.gz + .sha256, built from the commit
+  # on GitHub's Apple Silicon and Intel runners (scripts/native-bundle-darwin.sh: there is no macOS image to cut them
+  # from), then installed for real on the same runner (scripts/native-macos-it.sh: LaunchAgent and LaunchDaemon
+  # installs through install.sh --native, --update, --uninstall --purge). Pull requests and dispatches build and check
+  # them; a publishing nightly or release uploads them as `native-bundles-darwin-<arch>` for the (pre-)release next to
+  # the Linux ones. Not required by the prerelease job yet (a Linux pre-release goes out without them; the job's
+  # failure shows in the run).
+  darwin-bundles:
+    name: Native bundle darwin (${{ matrix.arch }})
+    needs: meta
+    if: needs.meta.outputs.push != 'true' || needs.meta.outputs.nightly != '' || needs.meta.outputs.release == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: macos-15 }
+          - { arch: amd64, runner: macos-15-intel }
+    env:
+      # A nightly's version, a release's (package.json's), else the build identity of this commit.
+      VERSION: >-
+        ${{ needs.meta.outputs.nightly || (needs.meta.outputs.release == 'true' && needs.meta.outputs.version) ||
+        needs.meta.outputs.ident }}
+      VIBEM_BUILD_COMMIT: ${{ needs.meta.outputs.commit }}
+      VIBEM_BUILD_DIRTY: '0'
+      VIBEM_BUILD_TIME: ${{ needs.meta.outputs.built_at }}
+      VIBEM_BUILD_RELEASE: ${{ needs.meta.outputs.release == 'true' && '1' || '0' }}
+      VIBEM_BUILD_PACKAGE_VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.meta.outputs.commit }}
+          persist-credentials: false
+
+      - name: Node and pnpm
+        uses: ./.github/actions/setup
+
+      - name: Build the bundle
+        run: |
+          echo "$(sw_vers -productVersion) $(uname -m), node $(node -v)"
+          stamp=()
+          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] && stamp=(--release)
+          scripts/native-bundle-darwin.sh --version "$VERSION" "${stamp[@]}" --out bundles
+          ls -l bundles
+
+      - name: Install, update and uninstall it (LaunchAgent and LaunchDaemon)
+        run: scripts/native-macos-it.sh bundles/vibemachine-*-darwin-${{ matrix.arch }}.tar.gz
+
+      - name: Upload the bundle
+        if: needs.meta.outputs.push == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-bundles-darwin-${{ matrix.arch }}
+          path: bundles/*
+          if-no-files-found: error
+          retention-days: 3
+
   # The pre-release of a main push (VM-1386, VM-1476): once both images are published, the commit gets its git tag
   # X.Y.Z-nightly.YYYYMMDD[.N] and a GitHub pre-release (never latest) with the notes since the previous pre-release
   # (VM-1477) and the release files; then nightlies older than the newest 14 are deleted with their tags. The tag is
@@ -433,7 +497,8 @@ jobs:
   # skipped this job on every nightly (VM-1711), hence !cancelled() and the explicit results.
   prerelease:
     name: Nightly pre-release
-    needs: [meta, merge, bundles]
+    # darwin-bundles: waited for, not required (VM-2168, see that job).
+    needs: [meta, merge, bundles, darwin-bundles]
     if: >-
       !cancelled() && needs.meta.outputs.push == 'true' && needs.meta.outputs.nightly != '' &&
       needs.merge.result == 'success' && needs.bundles.result == 'success'
@@ -475,11 +540,22 @@ jobs:
       - name: Notes and release files
         run: node scripts/release.mjs assets --tag "$TAG" --out release --repo "$GITHUB_REPOSITORY"
 
+      # The Linux bundles (native-bundles) and the darwin ones (native-bundles-darwin-<arch>, VM-2168) in one directory.
       - name: Native bundles
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: native-bundles
+          pattern: native-bundles*
+          merge-multiple: true
           path: release/assets
+
+      - name: darwin bundles present
+        run: |
+          for a in arm64 amd64; do
+            ls release/assets/vibemachine-*-darwin-$a.tar.gz >/dev/null 2>&1 ||
+              echo "::warning::no darwin/$a bundle in this pre-release (job Native bundle darwin ($a): $DARWIN)"
+          done
+        env:
+          DARWIN: ${{ needs.darwin-bundles.result }}
 
       - name: Checksums of the bundles
         run: scripts/release-bundles.sh sums release/assets

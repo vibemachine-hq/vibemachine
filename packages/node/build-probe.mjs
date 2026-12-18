@@ -5,7 +5,8 @@
 //
 //   node build-probe.mjs [outdir] [--arch arm64,amd64]
 //
-// The host's architecture uses this `node` binary; another architecture uses the official Node release of the same
+// The host's architecture uses this `node` binary on Linux; another architecture (or any on another OS: the darwin
+// bundle of VM-2168 is built on macOS, the probe still runs on Linux) uses the official Node release of the same
 // version, downloaded from nodejs.org and checked against its SHASUMS256.txt (cached outside the output, in
 // $VIBEM_PROBE_NODE_CACHE or <tmp>/vibem-probe-node). The SEA blob carries no snapshot or code cache, so it is
 // portable across architectures: no emulation needed.
@@ -30,10 +31,10 @@ async function sha256(file) {
   return h.digest('hex');
 }
 
-/** The `node` binary for an arch: this one for the host's, else the official release (downloaded once, verified). */
+/** The Linux `node` binary for an arch: this one for the host's on Linux, else the official release (downloaded once, verified). */
 async function nodeBinary(arch, cache) {
   const nodeArch = ARCHES[arch];
-  if (nodeArch === hostArch()) return process.execPath;
+  if (nodeArch === hostArch() && process.platform === 'linux') return process.execPath;
   const version = process.version;
   const name = `node-${version}-linux-${nodeArch}`;
   const bin = join(cache, name, 'bin', 'node');

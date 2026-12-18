@@ -23,7 +23,7 @@ function job(text, name) {
 
 /** The condition of images.yml's prerelease job (VM-1711: a status function, retag is skipped on every main push). */
 const PRERELEASE_IF = [
-  '    needs: [meta, merge, bundles]',
+  '    needs: [meta, merge, bundles, darwin-bundles]',
   '    if: >-',
   "      !cancelled() && needs.meta.outputs.push == 'true' && needs.meta.outputs.nightly != '' &&",
   "      needs.merge.result == 'success' && needs.bundles.result == 'success'",
@@ -248,7 +248,7 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
       .exec(text)[1]
       .split(',')
       .map((s) => s.trim());
-    const arches = [...text.matchAll(/^\s+- \{ arch: (\w+), runner:/gm)].map((m) => m[1]);
+    const arches = [...text.matchAll(/^\s+- \{ arch: (\w+), runner: ubuntu/gm)].map((m) => m[1]);
     expect(images).toEqual(['vibemachine', 'vibemachine-run']);
     expect(arches).toEqual(['amd64', 'arm64']);
     const upload = /^\s+name: (digests.+)$/m.exec(text)[1];
@@ -341,8 +341,17 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
     );
     expect(job).toMatch(/name: native-bundles\n {10}path: bundles\/\*/);
     const pre = text.slice(text.indexOf('\n  prerelease:\n'));
-    expect(pre).toMatch(/^ {4}needs: \[meta, merge, bundles\]$/m);
-    expect(pre.indexOf('name: native-bundles')).toBeLessThan(pre.indexOf('run: scripts/github-release.sh release'));
+    expect(pre).toMatch(/^ {4}needs: \[meta, merge, bundles, darwin-bundles\]$/m);
+    expect(pre.indexOf('pattern: native-bundles*')).toBeLessThan(pre.indexOf('run: scripts/github-release.sh release'));
+    expect(pre).toContain('merge-multiple: true');
+    // macOS bundles (VM-2168): built and installed on both Mac runners, uploaded only when publishing.
+    const darwin = text.slice(text.indexOf('\n  darwin-bundles:\n'), text.indexOf('\n  prerelease:\n'));
+    expect(darwin).toContain('- { arch: arm64, runner: macos-15 }');
+    expect(darwin).toContain('- { arch: amd64, runner: macos-15-intel }');
+    expect(darwin).toContain('scripts/native-bundle-darwin.sh --version "$VERSION"');
+    expect(darwin).toContain('run: scripts/native-macos-it.sh bundles/vibemachine-*-darwin-${{ matrix.arch }}.tar.gz');
+    expect(darwin).toMatch(/if: needs.meta.outputs.push == 'true'\n\s+uses: actions\/upload-artifact/);
+    expect(darwin).toContain('name: native-bundles-darwin-${{ matrix.arch }}');
     expect(pre).toContain('run: scripts/release-bundles.sh sums release/assets');
     expect(read('release.yml')).toContain("VIBEM_RELEASE_BUNDLES: '1'");
   });

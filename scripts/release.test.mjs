@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -434,7 +434,7 @@ describe('github-release.sh', () => {
     const log = join(bin, 'calls.log');
     writeFileSync(
       join(bin, 'gh'),
-      `#!/bin/sh\necho "gh $*" >>"${log}"\ncase "$1 $2" in\n  "run list") echo "$GH_RUN" ;;\n  "release view") exit "\${GH_VIEW:-1}" ;;\n  "run download") for a in amd64 arm64; do echo "bundle $a" >"$7/vibemachine-0.5.0-linux-$a.tar.gz"; echo "x" >"$7/vibemachine-0.5.0-linux-$a.tar.gz.sha256"; done ;;\nesac\n`,
+      `#!/bin/sh\necho "gh $*" >>"${log}"\ncase "$1 $2" in\n  "run list") echo "$GH_RUN" ;;\n  "release view") exit "\${GH_VIEW:-1}" ;;\n  "run download") if [ "$4" = -p ]; then for a in amd64 arm64; do mkdir -p "$7/native-bundles-darwin-$a"; echo "darwin $a" >"$7/native-bundles-darwin-$a/vibemachine-0.5.0-darwin-$a.tar.gz"; echo "x" >"$7/native-bundles-darwin-$a/vibemachine-0.5.0-darwin-$a.tar.gz.sha256"; done; else for a in amd64 arm64; do echo "bundle $a" >"$7/vibemachine-0.5.0-linux-$a.tar.gz"; echo "x" >"$7/vibemachine-0.5.0-linux-$a.tar.gz.sha256"; done; fi ;;\nesac\n`,
     );
     chmodSync(join(bin, 'gh'), 0o755);
     const run = (env) =>
@@ -505,23 +505,30 @@ describe('github-release.sh', () => {
     expect(r.stderr).toContain('is not vX.Y.Z');
   });
 
-  it('adds the native bundles of the Images run it waited for to the assets and SHA256SUMS (VM-1484)', () => {
+  it('adds the native bundles (linux and darwin) of the Images run it waited for to the assets and SHA256SUMS (VM-1484, VM-2168)', () => {
     const { run, calls, out } = setup();
     const r = run({ GH_RUN: 'completed success https://github.example.com/run/7 4242', VIBEM_RELEASE_BUNDLES: '1' });
     expect(r.stderr).toBe('');
     expect(r.status).toBe(0);
     expect(calls()).toContain(`gh run download 4242 -n native-bundles -D ${out}/assets`);
+    expect(calls()).toContain(`gh run download 4242 -p native-bundles-darwin-* -D ${out}/darwin`);
     const create = calls().find((c) => c.startsWith('gh release create'));
     for (const a of ['amd64', 'arm64']) {
-      expect(create).toContain(`${out}/assets/vibemachine-0.5.0-linux-${a}.tar.gz `);
-      expect(create).toContain(`${out}/assets/vibemachine-0.5.0-linux-${a}.tar.gz.sha256`);
+      for (const os of ['linux', 'darwin']) {
+        expect(create).toContain(`${out}/assets/vibemachine-0.5.0-${os}-${a}.tar.gz `);
+        expect(create).toContain(`${out}/assets/vibemachine-0.5.0-${os}-${a}.tar.gz.sha256`);
+      }
     }
+    expect(existsSync(join(out, 'darwin'))).toBe(false);
     const sums = readFileSync(join(out, 'assets', 'SHA256SUMS'), 'utf8')
       .trim()
       .split('\n');
-    expect(sums).toHaveLength(RELEASE_FILES.length + 3); // + CONFIG.md and the two bundles
-    expect(sums.at(-1)).toBe(
+    expect(sums).toHaveLength(RELEASE_FILES.length + 5); // + CONFIG.md, two linux and two darwin bundles
+    expect(sums.at(-3)).toBe(
       `${createHash('sha256').update('bundle arm64\n').digest('hex')}  vibemachine-0.5.0-linux-arm64.tar.gz`,
+    );
+    expect(sums.at(-1)).toBe(
+      `${createHash('sha256').update('darwin arm64\n').digest('hex')}  vibemachine-0.5.0-darwin-arm64.tar.gz`,
     );
     // sums again (a rerun) adds nothing.
     execFileSync(join(ROOT, 'scripts/release-bundles.sh'), ['sums', join(out, 'assets')]);
