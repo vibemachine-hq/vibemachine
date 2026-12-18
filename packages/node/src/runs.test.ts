@@ -205,6 +205,36 @@ describe('RunExecutor', () => {
     expect(exitReport()).toMatchObject({ outcome: 'stopped' });
   });
 
+  it('a host runtime with isolation gaps (VM-2167: macOS) stamps them on run.status and logs them', async () => {
+    const host = Object.assign(new FakeRuntime(), {
+      isolationGaps: (spec: { limits?: { memoryMb?: number } }) => [
+        `memory limit ${spec.limits?.memoryMb} MB not enforced (no cgroups on macOS)`,
+        'NoNewPrivileges not available on macOS',
+      ],
+    });
+    const ex = new RunExecutor({ ...(executor as unknown as { opts: RunExecutorOptions }).opts, hostRuntime: host });
+    ex.attach(channel);
+    host.script({ output: codexFixture('recorded-tool-call'), exitCode: 0 });
+    await ex.start(run({ runtime: 'host' }));
+    await until(() => reports.some((r) => r.type === 'run.status'));
+    const memory = host.started[0]!.limits?.memoryMb;
+    expect(reports.find((r) => r.type === 'run.status')).toMatchObject({
+      image: 'host',
+      isolation_gaps: [
+        `memory limit ${memory} MB not enforced (no cgroups on macOS)`,
+        'NoNewPrivileges not available on macOS',
+      ],
+    });
+    await until(() => exitReport() !== undefined);
+    // A Docker run has none.
+    reports.length = 0;
+    runtime.script({ output: codexFixture('recorded-tool-call'), exitCode: 0 });
+    await executor.start(run());
+    await until(() => reports.some((r) => r.type === 'run.status'));
+    expect(reports.find((r) => r.type === 'run.status')).not.toHaveProperty('isolation_gaps');
+    await until(() => exitReport() !== undefined);
+  });
+
   it('GPUs (task VM-272): docker runs pass them to the runtime; the host runtime fails such a run', async () => {
     const devices = [
       {

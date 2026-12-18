@@ -270,6 +270,25 @@ one project.
   policy `full` (allowlists/`none` need the egress sidecar → 409 `runtime_network`) and no GPU request (no GPU
   passthrough → 409 `runtime_gpu`, task VM-272), have no manual control (pause,
   live limits, kill) yet, report image `host`, and the UI marks them with a `host` badge (`root` for root runs).
+  macOS host runtime (task VM-2167, part of VM-2166): a native node on macOS offers `host` without systemd
+  (`DarwinHostRuntime`, `packages/node/src/host/darwin.ts`; `VIBEM_HOST_RUNTIME` `auto`/`off`). A session is a process
+  group in a per-run directory under `<data>/runtime/host/runs/vibem-run-<id>` (`HOME` = its `home/`, `TMPDIR` = its
+  `tmp/`, `/vibem/bin` = its `bin/`), started as the run user `VIBEM_HOST_RUN_USER` (default `vibem`, created by the
+  macOS native install; the run dir and read-write mounts are handed to it) by a root node (a LaunchDaemon), as the
+  node's own user by one that is not (a LaunchAgent). macOS has no mount namespaces: container paths of mounts and
+  files are mapped to their host paths in argv, env and the working directory (whole path components, longest first),
+  mounts under the run's home are symlinks there. Secrets go into the child's environment only. `network: none` (the
+  node's own commit jobs) runs under `sandbox-exec` with the network denied except loopback and Unix sockets; agent
+  sessions are not sandboxed (Xcode and SwiftPM sandbox themselves, which cannot nest). Full machine access gets the
+  sudoers drop-in as on Linux (root nodes only); restricted egress is refused. What macOS cannot enforce is listed,
+  never skipped silently: per run as `Run.stamps.isolation_gaps` (from `run.status.isolation_gaps`; also on the run
+  log's `container` step: memory/CPU/process limits without cgroups, no NoNewPrivileges, read-only mounts and `/tmp`
+  not private, the shared network), per node as `system.host.isolation_gaps`. A Mac with Docker keeps container runs
+  as the default and runs `host` only where the project's or task's runtime asks for it. The node reports
+  `system.os.platform` (`darwin`) and `system.macos` (`NodeMacos`: macOS version, `xcodebuild -version`, `xcrun`, the
+  SDKs, available simulators; probed every 10 min); placement adds the labels `os=<platform>` and `xcode=<version>` from
+  them (owner labels win), so a task targets a Mac with `requirements.labels {os: darwin}`. Provider CLIs for macOS
+  host runs (darwin builds next to the Linux tools) are VM-2169; the darwin bundles and launchd install VM-2168.
   Run user and files (task 468): a root node runs host sessions as `VIBEM_HOST_RUN_USER` (default the dedicated
   system user `vibem`, created by the install — never the host's login user, whose home a run could read; `root`
   when the owner chooses; root runs stay `0:0`); without that user the host runtime stays off and the node log says
@@ -495,6 +514,9 @@ one project.
   credentials, VibeMachine version/protocol and data dir. No environment, tokens or keys. Shown on the node page
   ("System" card) and by `vibem node show` (summary lines; `--json` the whole node with `last_heartbeat.system`); the
   live metrics, devices, disk usage, Docker inventory, resources and runs keep their own cards.
+  *macOS (task VM-2167):* `system.os.platform` (`process.platform`), on a Mac `system.macos` (`NodeMacos {version,
+  xcode, xcode_build, xcrun, sdks[], simulators}`) and `system.host.isolation_gaps[]` (what the macOS host runtime
+  cannot enforce); the OS name is `macOS <version>` there.
   *Container platforms (task VM-509):* `system.platforms` (`NodePlatforms`): `native` (`linux/<docker arch>`),
   `emulated` (foreign platforms the host runs under QEMU user binfmt, e.g. `["linux/amd64"]`), `source` (`binfmt` = the
   node's own `/proc/sys/fs/binfmt_misc`, `VIBEM_BINFMT_DIR` overrides; `host-inspect` = the host's, read through a

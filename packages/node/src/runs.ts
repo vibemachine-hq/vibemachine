@@ -3745,7 +3745,16 @@ export class RunExecutor {
             return;
           }
         }
-        begin('container', entry.host ? 'host runtime (systemd unit)' : `image ${image}`);
+        // What the host runtime cannot enforce for this run (VM-2167: macOS), stamped and logged, never skipped silently.
+        const isolationGaps = entry.host ? (runtime.isolationGaps?.(spec) ?? []) : [];
+        begin(
+          'container',
+          entry.host
+            ? `host runtime (${runtime.isolationGaps ? 'macOS process' : 'systemd unit'})${
+                isolationGaps.length ? `; not enforced: ${isolationGaps.join('; ')}` : ''
+              }`.slice(0, 500)
+            : `image ${image}`,
+        );
         entry.handle = await runtime.start(spec);
         handle = entry.handle;
         done('ok');
@@ -3764,6 +3773,7 @@ export class RunExecutor {
           image: entry.host ? 'host' : image,
           ...(await stamps),
           vibem_cli: session.cli ?? null,
+          ...(isolationGaps.length ? { isolation_gaps: isolationGaps.slice(0, 20) } : {}),
           ...(contextSections ? { context: contextSections } : {}),
         });
         // A stop that raced the start.

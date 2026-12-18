@@ -6008,3 +6008,17 @@ dev work do not count, so the pause cannot wait on work that only dev or the own
 closes the dev phase like `cycle.max_hours` (running dev runs finish their task and end, then the test phase); it does
 not stop them mid-task. Parallel mode already starts test runs beside dev as soon as a task waits in review; the limit
 only stops new dev work there.
+
+### 2026-12-18 — The macOS host runtime maps paths and lists what it cannot enforce (VM-2167)
+
+Owner request 2026-12-18 (VM-2166): runs directly on macOS behind `--native`, for Xcode/iOS builds. macOS has no
+systemd, cgroups, mount or network namespaces, so the Linux host runtime's model (a transient unit with binds at the
+container paths) cannot be copied. The macOS runtime runs a session as a process group in a per-run directory as the
+run user and maps the container paths (`/vibem/tools`, `/home/vibem`, …) to host paths in argv, env and the working
+directory, the way the test process runtime already did; mounts in the home become symlinks. Limits and isolation that
+cannot be had are not emulated with half-measures (per-user `RLIMIT_NPROC`, polling RSS) but listed per run
+(`Run.stamps.isolation_gaps`, the run log) and per node (`system.host.isolation_gaps`), as the owner asked: "reported,
+not silently skipped". `sandbox-exec` is used only for `network: none` (the node's own commit jobs): applied to agent
+sessions it would break Xcode and SwiftPM, which apply sandboxes of their own and cannot nest. Tasks target a Mac with
+the placement labels `os` and `xcode` derived from the node's system facts instead of a new node field (no migration;
+owner labels still win).

@@ -628,6 +628,7 @@ export class NodeRunDispatcher implements RunDispatcher {
           ...(msg.cli_version !== undefined ? { cli_version: msg.cli_version } : {}),
           ...(msg.cli_source !== undefined ? { cli_source: msg.cli_source } : {}),
           ...(msg.vibem_cli !== undefined ? { vibem_cli: msg.vibem_cli } : {}),
+          ...(msg.isolation_gaps?.length ? { isolation_gaps: msg.isolation_gaps } : {}),
         },
       }) as Run;
       // The run's limit and deadline from its start (task VM-171).

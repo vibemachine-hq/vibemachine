@@ -48,6 +48,29 @@ describe('placement engine (task 91)', () => {
     expect(placeRun(base([x86, pi])).chosen?.node.name).toBe('pi');
   });
 
+  it('a Mac node (VM-2167): os and xcode labels come from its system facts; owner labels win', () => {
+    const system = (platform: string, xcode?: string) => ({
+      system: {
+        os: { name: null, kernel: '24.2.0', arch: 'arm64', platform },
+        ...(xcode
+          ? { macos: { version: '15.2', xcode, xcode_build: null, xcrun: true, sdks: [], simulators: 3 } }
+          : {}),
+      },
+    });
+    const pi = node('pi', {}, system('linux'));
+    const mac = node('mac', {}, system('darwin', '16.2'));
+    const old = node('old');
+    const r = placeRun(base([pi, mac, old], { require: { os: 'darwin', xcode: '16.2' } }));
+    expect(r.chosen?.node.name).toBe('mac');
+    expect(explainPlacement(r)).toEqual([
+      'pi: labels: needs os=darwin, xcode=16.2',
+      'mac: chosen, score 0',
+      'old: labels: needs os=darwin, xcode=16.2',
+    ]);
+    const owner = node('mac2', { labels: { os: 'macos' } }, system('darwin'));
+    expect(placeRun(base([owner], { require: { os: 'macos' } })).chosen?.node.name).toBe('mac2');
+  });
+
   it('overload (VM-1042): load over cores × max_load_per_core and a stale heartbeat refuse; 0 turns the load check off', () => {
     const now = Date.parse('2026-12-06T18:33:00Z');
     const at = (sAgo: number) => new Date(now - sAgo * 1000).toISOString();

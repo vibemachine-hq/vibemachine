@@ -9,8 +9,7 @@ import {
   MetricsCollector,
   cachedPlatforms,
   collectSystemInfo,
-  describeHostRuntimeMode,
-  hostRuntimeMode,
+  hostSystemSources,
   DockerEngine,
   realProbe,
   discoverDevices,
@@ -124,6 +123,8 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
   const join = opts.nodes.createJoinToken({ name: `local node ${name}`, expires_in_s: 60 });
   const hello = nodeHello();
   const joined = opts.nodes.join({ token: join.secret, name, hello });
+  // The host runtime's facts: on macOS also its isolation gaps and the Xcode tools (VM-2167), cached.
+  const hostFacts = hostSystemSources(opts.env ?? process.env, (opts.probe ?? realProbe).exec);
   const platforms = cachedPlatforms(opts.hostPlatforms ? { inspectHost: (msg) => caps.inspectHost(msg) } : {});
   const metrics = new MetricsCollector({
     // The agent lives in the master's process and container: its memory is the master's too (task VM-600).
@@ -147,7 +148,7 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
           dockerInfo: () => new DockerEngine().json<Record<string, unknown>>('GET', '/info'),
           masterUrl: opts.url,
           dataDir: opts.dataDir.root,
-          hostRuntime: describeHostRuntimeMode(hostRuntimeMode(opts.env ?? process.env)),
+          ...hostFacts,
           // Container platforms, native + QEMU-emulated (task VM-509), cached for 10 min.
           platforms,
         })),

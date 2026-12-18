@@ -214,6 +214,11 @@ export const RunStamps = named(
      */
     vibem_cli: z.string().nullable().optional(),
     /**
+     * What the node's host runtime could not enforce for this run (VM-2167: the macOS host runtime has no cgroup
+     * limits, NoNewPrivileges, mount or network namespace). Absent when everything was enforced.
+     */
+    isolation_gaps: z.array(z.string()).optional(),
+    /**
      * The owner started the run anyway although its node's allocatable resources were taken (task VM-177): what was
      * short (`memory: 4096 MB requested by 2 active runs + 2048 MB > 6014 MB`). Absent when it fitted.
      */

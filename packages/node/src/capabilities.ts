@@ -48,6 +48,7 @@ import { SETUP_TOKEN_TTL_MS, SetupTokenLogins } from './setup-token.js';
 import { DockerRuntime } from './docker/runtime.js';
 import { hostRuntimeMode } from './host/detect.js';
 import { HostRuntime, hostCommands } from './host/runtime.js';
+import { DarwinHostRuntime } from './host/darwin.js';
 import { RunMonitor, type MonitorEngine } from './run-monitor.js';
 import { DockerCli, ProjectImages, RUN_BASE_IMAGE } from './images.js';
 import { HostInspector } from './host-inspect.js';
@@ -245,13 +246,19 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
   }
   const hostRuntime =
     input.hostRuntime ??
-    (hostMode?.enabled
-      ? new HostRuntime({
+    (hostMode?.enabled && hostMode.darwin
+      ? // macOS (VM-2167): a process group in a per-run directory, no systemd.
+        new DarwinHostRuntime({
           stateDir: join(input.dataDir.path('runtime'), 'host'),
-          commands: hostCommands({ sudo: hostMode.sudo }),
-          chownRw: !hostMode.sudo,
+          ...(input.log ? { log: input.log } : {}),
         })
-      : undefined);
+      : hostMode?.enabled
+        ? new HostRuntime({
+            stateDir: join(input.dataDir.path('runtime'), 'host'),
+            commands: hostCommands({ sudo: hostMode.sudo }),
+            chownRw: !hostMode.sudo,
+          })
+        : undefined);
   const hostRunUser = hostMode?.enabled ? hostMode.user : undefined;
   const dockerRuntime = input.runtime === undefined || input.runtime instanceof DockerRuntime;
   // Deploy targets (task VM-231): the owner's file in the data dir; the instance the node runs in is never one.

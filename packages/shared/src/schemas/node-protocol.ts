@@ -1770,6 +1770,11 @@ export const NodeRunStatusMessage = z.object({
   cli_source: z.enum(['tools', 'image']).nullable().optional(),
   /** Hash of the node's vibem CLI bundle on the session PATH; null = the image's own `vibem` (task 302). */
   vibem_cli: z.string().max(100).nullable().optional(),
+  /**
+   * What the host runtime could not enforce for this run (VM-2167: macOS has no cgroups, NoNewPrivileges or mount
+   * namespace); absent = everything enforced (Docker, systemd) or an older node.
+   */
+  isolation_gaps: z.array(z.string().max(300)).max(20).optional(),
   /** What the worktree context providers added to the prompt (task 164); none when the master asked for nothing. */
   context: z.array(RunWorktreeContextSection).max(10).optional(),
 });
