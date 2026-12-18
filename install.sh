@@ -30,7 +30,10 @@
 #                     (then runs need the host runtime: systemd units started by root services, weaker isolation,
 #                     only with --user root --allow-root-runs). The services run as the system user vibemachine
 #                     (VM-1665); --memory-max <size>, --user <user> and --allow-root-runs go to the bundle's installer;
-#                     --uninstall [--purge] removes a native install
+#                     --uninstall [--purge] removes a native install. macOS (VM-2168): the darwin bundle
+#                     (vibemachine-<version>-darwin-<arch>.tar.gz) as launchd services: without root LaunchAgents of
+#                     your user (everything in ~/Library/VibeMachine-native), with sudo LaunchDaemons running as the
+#                     hidden user vibemachine; Docker is never installed there (docs/INSTALL-NATIVE.md › macOS)
 #   --update          update the install on this machine in place (VM-1485), Docker or native, master or node: found
 #                     from what is installed (--dir or --native pick one). To --version, else the newest release of
 #                     --channel stable (default) or prerelease (nightlies and release candidates too). Docker: the
@@ -46,7 +49,8 @@
 #
 # macOS (VM-2165): the same container install on Apple Silicon and Intel Macs with Docker Desktop, OrbStack or Colima
 # (detected from the docker context; never installed by this script), as your user, no root: the linux/arm64 or
-# linux/amd64 images run in that runtime's Linux VM. Docs: docs/INSTALL.md › macOS.
+# linux/amd64 images run in that runtime's Linux VM. Docs: docs/INSTALL.md › macOS. --native installs launchd services
+# from the darwin bundle instead (see --native).
 #
 # What it does: checks the machine (Linux or macOS, amd64/arm64, Docker 23+ with Compose 2.24+, the port, free disk), puts
 # docker-compose.yml + docker-compose.release.yml of the release and a .env into --dir, pulls the images, starts the
@@ -95,6 +99,11 @@ dry_run=0
 os="${VIBEM_INSTALL_OS:-$(uname -s)}"
 mac=0
 [ "$os" != Darwin ] || mac=1
+# This user's id (test hook VIBEM_INSTALL_UID: a macOS LaunchDaemon install is tested on Linux without root).
+my_uid="${VIBEM_INSTALL_UID:-$(id -u)}"
+# A native macOS install without root is one of LaunchAgents in the user's Library (VM-2168).
+mac_agent=0
+[ "$mac" = 0 ] || [ "$my_uid" = 0 ] || mac_agent=1
 
 say() { printf '%s\n' "$*"; }
 step() { printf '\n==> %s\n' "$*"; }
@@ -151,7 +160,6 @@ if [ "$dry_run" = 1 ] && { [ "$uninstall" = 1 ] || [ "$update" = 1 ]; }; then
   die "--dry-run goes without --uninstall and --update"
 fi
 if [ "$mac" = 1 ]; then
-  [ "$native" = 0 ] || die "--native is Linux only for now: on macOS install.sh runs VibeMachine in containers (Docker Desktop, OrbStack or Colima); drop --native"
   case "$dir" in *' '*) die "--dir must not contain spaces on macOS (Docker bind mounts of the node's data dir): $dir" ;; esac
 fi
 [ "$purge" = 0 ] || [ "$uninstall" = 1 ] || die "--purge goes with --uninstall"
@@ -275,7 +283,12 @@ get_bundle() {
     die "could not download $name.tar.gz of $version (releases before 0.5.1 have no bundles: pass --version)"
   fetch "$RELEASES_URL/download/$version/$name.tar.gz.sha256" "$work/$name.tar.gz.sha256" ||
     die "could not download $name.tar.gz.sha256 of $version"
-  (cd "$work" && sha256sum -c "$name.tar.gz.sha256" >/dev/null) || die "$name.tar.gz does not match its checksum: refused"
+  if command -v sha256sum >/dev/null 2>&1; then
+    (cd "$work" && sha256sum -c "$name.tar.gz.sha256" >/dev/null) || die "$name.tar.gz does not match its checksum: refused"
+  else
+    # macOS before 15 has no sha256sum.
+    (cd "$work" && shasum -a 256 -c "$name.tar.gz.sha256" >/dev/null) || die "$name.tar.gz does not match its checksum: refused"
+  fi
   say "checksum ok"
 }
 
@@ -283,7 +296,15 @@ get_bundle() {
 # Which install: --native, --dir, or what this machine has (a native install.conf, a Docker install's .env).
 kind=""
 if [ "$update" = 1 ]; then
-  conf="${VIBEM_INSTALL_CONF:-/etc/vibemachine/install.conf}"
+  # A macOS LaunchAgent install keeps its settings in the user's Library (images/native/install.sh).
+  if [ "$mac_agent" = 1 ]; then
+    conf="${VIBEM_INSTALL_CONF:-$HOME/Library/VibeMachine-native/etc/install.conf}"
+    if [ "$native" = 1 ] && [ ! -f "$conf" ] && [ -f /etc/vibemachine/install.conf ]; then
+      die "the native install here runs as LaunchDaemons: update it with sudo (curl … | sudo sh -s -- --update --native)"
+    fi
+  else
+    conf="${VIBEM_INSTALL_CONF:-/etc/vibemachine/install.conf}"
+  fi
   if [ "$native" = 1 ]; then
     kind=native
   elif [ -n "$dir_given" ]; then
@@ -308,9 +329,11 @@ if [ "$update" = 1 ]; then
   fi
 fi
 if [ "$kind" = native ]; then
-  [ "$(id -u)" = 0 ] || die "a native install updates as root (curl … | sudo sh -s -- --update)"
+  [ "$my_uid" = 0 ] || [ "$mac_agent" = 1 ] || die "a native install updates as root (curl … | sudo sh -s -- --update)"
   [ -f "$conf" ] || die "no native VibeMachine install here ($conf is missing)"
   cv() { sed -n "s/^$1=//p" "$conf" | head -n1; }
+  nos="$(cv VIBEM_INSTALL_OS)"
+  nos="${nos:-linux}"
   prefix="$(cv VIBEM_INSTALL_PREFIX)"
   current="$(cv VIBEM_INSTALL_VERSION)"
   nrole="$(cv VIBEM_INSTALL_ROLE)"
@@ -321,7 +344,7 @@ if [ "$kind" = native ]; then
     v[0-9]*.[0-9]*.[0-9]* | [0-9]*.[0-9]*.[0-9]*-nightly.[0-9]*) ;;
     *) die "a native install updates to a release or a nightly (vX.Y.Z, X.Y.Z-nightly.YYYYMMDD[.N]), not $version" ;;
   esac
-  say "VibeMachine $nrole (native, linux/$arch): ${current:-?} → ${version#v}"
+  say "VibeMachine $nrole (native, $nos/$arch): ${current:-?} → ${version#v}"
   if [ "${current#v}" = "${version#v}" ] && [ "$force" = 0 ]; then
     say "Already on ${version#v}: nothing to do."
     exit 0
@@ -332,7 +355,7 @@ if [ "$kind" = native ]; then
     [ -n "$murl" ] || die "no master URL in ${ndata:-/var/lib/vibemachine}/node/node.json"
     check_master "$murl" "$prefix/current/node/bin/node"
   fi
-  name="vibemachine-${version#v}-linux-$arch"
+  name="vibemachine-${version#v}-$nos-$arch"
   get_bundle "$prefix"
   sum="$(awk '{ print $1; exit }' "$work/$name.tar.gz.sha256")"
   step "Updating (vibem self-update: backup, switch, restart, health check, rollback on a failure)"
@@ -353,23 +376,45 @@ fi
 # The release's standalone bundle with its own installer (images/native/install.sh, docs/INSTALL-NATIVE.md).
 if [ "$native" = 1 ]; then
   [ "$from_source" = 0 ] && [ -z "$digest" ] || die "--native installs a release bundle: not with --from-source or --digest"
-  [ "$(id -u)" = 0 ] || die "--native installs system services: run it as root (curl … | sudo sh -s -- --native …)"
-  prefix="${VIBEM_INSTALL_NATIVE_PREFIX:-/opt/vibemachine}"
+  # The bundle installer's default prefix: /opt/vibemachine, a macOS LaunchAgent install's in the user's Library.
+  if [ "$mac_agent" = 1 ]; then
+    [ -n "${HOME:-}" ] || die "HOME is not set"
+    default_prefix="$HOME/Library/VibeMachine-native/app"
+  else
+    [ "$my_uid" = 0 ] || die "--native installs system services: run it as root (curl … | sudo sh -s -- --native …)"
+    default_prefix=/opt/vibemachine
+  fi
+  prefix="${VIBEM_INSTALL_NATIVE_PREFIX:-$default_prefix}"
   if [ "$uninstall" = 1 ]; then
+    if [ ! -x "$prefix/current/install.sh" ] && [ "$mac_agent" = 1 ] && [ -x /opt/vibemachine/current/install.sh ]; then
+      die "the native install here runs as LaunchDaemons: uninstall it with sudo"
+    fi
     [ -x "$prefix/current/install.sh" ] || die "no native VibeMachine install in $prefix"
     set -- --uninstall
     [ "$purge" = 0 ] || set -- "$@" --purge
-    [ "$prefix" = /opt/vibemachine ] || set -- "$@" --prefix "$prefix"
+    [ "$prefix" = "$default_prefix" ] || set -- "$@" --prefix "$prefix"
     exec "$prefix/current/install.sh" "$@"
   fi
   step "Checking this machine"
-  [ "$(uname -s)" = Linux ] || die "VibeMachine runs on Linux (this is $(uname -s))"
-  case "$(uname -m)" in
+  case "$os" in
+    Linux) nos=linux ;;
+    Darwin) nos=darwin ;;
+    *) die "VibeMachine runs on Linux and macOS (this is $os)" ;;
+  esac
+  case "${VIBEM_INSTALL_MACHINE:-$(uname -m)}" in
     x86_64 | amd64) arch=amd64 ;;
     aarch64 | arm64) arch=arm64 ;;
     *) die "unsupported architecture $(uname -m): the bundles are built for amd64 and arm64" ;;
   esac
-  command -v systemctl >/dev/null 2>&1 || say "warning: no systemd here: the services are installed but not started"
+  if [ "$mac" = 1 ]; then
+    if [ "$mac_agent" = 1 ]; then
+      say "No root: launchd services of your user (LaunchAgents, everything in ~/Library/VibeMachine-native)."
+    else
+      say "Root: system launchd services (LaunchDaemons) running as ${svc_user:-the hidden user vibemachine}."
+    fi
+  else
+    command -v systemctl >/dev/null 2>&1 || say "warning: no systemd here: the services are installed but not started"
+  fi
   if [ -z "$version" ] || [ "$version" = nightly ]; then
     want="${version:-latest}"
     version="$(release_tag "$want")"
@@ -379,11 +424,14 @@ if [ "$native" = 1 ]; then
     v[0-9]*.[0-9]*.[0-9]* | [0-9]*.[0-9]*.[0-9]*-nightly.[0-9]*) ;;
     *) die "--native installs a release or a nightly (vX.Y.Z, X.Y.Z-nightly.YYYYMMDD[.N]), not $version" ;;
   esac
-  name="vibemachine-${version#v}-linux-$arch"
-  say "VibeMachine $version (native, linux/$arch)"
+  name="vibemachine-${version#v}-$nos-$arch"
+  say "VibeMachine $version (native, $nos/$arch)"
 
-  # Docker for the runs (isolation): there already, installed now, or the host runtime.
-  if command -v docker >/dev/null 2>&1; then
+  # Docker for the runs (isolation): there already, installed now, or the host runtime. On macOS it is never installed
+  # here (the bundle's installer tells what runs can use).
+  if [ "$mac" = 1 ]; then
+    :
+  elif command -v docker >/dev/null 2>&1; then
     say "Docker found: runs go into containers."
   elif [ "$no_docker" = 1 ]; then
     say "No Docker (--no-docker): runs need the host runtime (--user root --allow-root-runs; weaker isolation)."
@@ -415,7 +463,7 @@ if [ "$native" = 1 ]; then
   [ -z "$ca_sha" ] || set -- "$@" --ca-sha256 "$ca_sha"
   [ -z "$node_name" ] || set -- "$@" --name "$node_name"
   [ "$no_start" = 0 ] || set -- "$@" --no-start
-  [ "$prefix" = /opt/vibemachine ] || set -- "$@" --prefix "$prefix"
+  [ "$prefix" = "$default_prefix" ] || set -- "$@" --prefix "$prefix"
   step "Installing ($nrole)"
   sh "$work/$name/install.sh" "$@"
   exit 0

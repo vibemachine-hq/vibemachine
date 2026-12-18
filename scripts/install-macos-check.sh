@@ -8,7 +8,10 @@
 # Checks: without Docker nothing is installed, exit != 0, the three runtimes and the Colima brew line are named; a
 # stopped Docker VM is told apart; --dry-run with Docker Desktop / OrbStack / Colima (a stand-in docker CLI) names the
 # runtime, the VM's memory and CPUs, the default ~/Library directory and writes nothing; --no-start writes the files
-# for the user (no root); a node dry-run; --native and a directory with spaces are refused.
+# for the user (no root); a node dry-run; a directory with spaces is refused. --native (VM-2168, a stub darwin bundle in
+# a file:// release): without root a LaunchAgent install, as root (VIBEM_INSTALL_UID=0) a LaunchDaemon one, a wrong
+# checksum refused; --update --native finds the LaunchAgent install's install.conf and hands the darwin bundle to
+# vibem self-update; --uninstall --purge --native runs the installed bundle's installer.
 set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -122,9 +125,68 @@ if [ "$rc" = 0 ] && has "directory:  $HOME/Library/VibeMachine-node (new)" && ha
   ok "node dry run: ~/Library/VibeMachine-node, joins the master"
 else bad "node dry run (exit $rc)"; fi
 
-# 6. Refused: --native, a directory with spaces.
+# 6. --native: the darwin bundle (a stub whose install.sh records its arguments) from a file:// release.
+NV="${VERSION#v}"
+BN="vibemachine-$NV-darwin-arm64"
+mkdir -p "$tmp/rel/download/$VERSION" "$tmp/bundle/$BN"
+cat >"$tmp/bundle/$BN/install.sh" <<'EOF'
+#!/bin/sh
+echo "bundle install.sh $*" >>"$STUB_CALLS"
+EOF
+(cd "$tmp/bundle" && tar -czf "$tmp/rel/download/$VERSION/$BN.tar.gz" "$BN")
+sha_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{ print $1 }'; }
+echo "$(sha_of "$tmp/rel/download/$VERSION/$BN.tar.gz")  $BN.tar.gz" >"$tmp/rel/download/$VERSION/$BN.tar.gz.sha256"
+export VIBEM_INSTALL_RELEASES_URL="file://$tmp/rel" VIBEM_INSTALL_MACHINE=arm64 STUB_CALLS="$tmp/calls"
+: >"$tmp/calls"
 run "$WITH" --version "$VERSION" --native
-if [ "$rc" != 0 ] && has "--native is Linux only" && nothing_installed; then ok "--native refused on macOS"; else bad "--native (exit $rc)"; fi
+if [ "$rc" = 0 ] && has "native, darwin/arm64" && has "LaunchAgents" && has "checksum ok" &&
+  grep -qx "bundle install.sh --role master+node --port 3100" "$tmp/calls" && [ -d "$HOME/Library/VibeMachine-native" ] &&
+  [ -z "$(find "$HOME/Library/VibeMachine-native" -name '.vibemachine-install.*')" ] && nothing_installed; then
+  ok "--native without root: the darwin bundle, its installer as LaunchAgents, no --prefix"
+else bad "--native without root (exit $rc)"; fi
+: >"$tmp/calls"
+VIBEM_INSTALL_UID=0 VIBEM_INSTALL_NATIVE_PREFIX="$tmp/opt/vibemachine" run "$WITH" --version "$VERSION" --native --role node \
+  --master https://192.0.2.10:3100 --token tok-fake # secret-scan: allow (fake)
+if [ "$rc" = 0 ] && has "LaunchDaemons" && has "the hidden user vibemachine" &&
+  grep -qx "bundle install.sh --role node --master https://192.0.2.10:3100 --token tok-fake --prefix $tmp/opt/vibemachine" "$tmp/calls"; then # secret-scan: allow (fake)
+  ok "--native as root: LaunchDaemons, a node joining, the prefix passed on"
+else bad "--native as root (exit $rc)"; fi
+cp "$tmp/rel/download/$VERSION/$BN.tar.gz.sha256" "$tmp/sha.keep"
+echo "0000000000000000000000000000000000000000000000000000000000000000  $BN.tar.gz" >"$tmp/rel/download/$VERSION/$BN.tar.gz.sha256"
+: >"$tmp/calls"
+run "$WITH" --version "$VERSION" --native
+if [ "$rc" != 0 ] && has "does not match its checksum" && [ ! -s "$tmp/calls" ]; then ok "--native: a wrong checksum is refused"
+else bad "--native wrong checksum (exit $rc)"; fi
+cp "$tmp/sha.keep" "$tmp/rel/download/$VERSION/$BN.tar.gz.sha256"
+# --update --native of a LaunchAgent install: its install.conf in ~/Library, the darwin bundle to vibem self-update.
+NAT="$HOME/Library/VibeMachine-native"
+mkdir -p "$NAT/etc" "$NAT/bin" "$NAT/app/current"
+printf '%s\n' "VIBEM_INSTALL_PREFIX=$NAT/app" "VIBEM_INSTALL_DATA=$NAT/data" "VIBEM_INSTALL_BIN=$NAT/bin" \
+  VIBEM_INSTALL_ROLE=master+node VIBEM_INSTALL_ARCH=arm64 VIBEM_INSTALL_VERSION=0.0.0-old VIBEM_INSTALL_OS=darwin \
+  >"$NAT/etc/install.conf"
+# shellcheck disable=SC2016 # expands in the stand-ins
+printf '#!/bin/sh\necho "vibem $*" >>"$STUB_CALLS"\n' >"$NAT/bin/vibem"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\necho "installed install.sh $*" >>"$STUB_CALLS"\n' >"$NAT/app/current/install.sh"
+chmod +x "$NAT/bin/vibem" "$NAT/app/current/install.sh"
+: >"$tmp/calls"
+run "$WITH" --update --native --version "$VERSION"
+if [ "$rc" = 0 ] && has "(native, darwin/arm64): 0.0.0-old → $NV" &&
+  grep -q "^vibem self-update --to $NAT/\.vibemachine-install\.[^/]*/$BN\.tar\.gz --sha256 [0-9a-f]\{64\}$" "$tmp/calls"; then
+  ok "--update --native: the LaunchAgent install's conf, the darwin bundle to vibem self-update (no root)"
+else
+  bad "--update --native (exit $rc)"
+  sed 's/^/     calls| /' "$tmp/calls"
+fi
+: >"$tmp/calls"
+run "$WITH" --uninstall --purge --native
+if [ "$rc" = 0 ] && grep -qx "installed install.sh --uninstall --purge" "$tmp/calls"; then
+  ok "--uninstall --purge --native: the installed bundle's installer, no --prefix"
+else bad "--uninstall --native (exit $rc)"; fi
+rm -rf "$NAT"
+unset VIBEM_INSTALL_RELEASES_URL VIBEM_INSTALL_MACHINE
+
+# 6b. Refused: a directory with spaces.
 run "$WITH" --version "$VERSION" --dir "$HOME/Library/Application Support/VibeMachine"
 if [ "$rc" != 0 ] && has "must not contain spaces"; then ok "a directory with spaces refused"; else bad "directory with spaces (exit $rc)"; fi
 
