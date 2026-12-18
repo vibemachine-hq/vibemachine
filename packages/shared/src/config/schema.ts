@@ -1332,12 +1332,16 @@ function build() {
     /**
      * The work cycle (VM-1723, replaces `parallel.dev_runs|tests|test_sessions`): `mode` direct (default) = one dev
      * run, or one per open lane, then merge, then test, then dev again; parallel = dev runs up to `max_dev_runs` with
-     * merge and test runs beside them. `max_merge_test_runs` = merge runs and test runs at once (each). Owner-only.
+     * merge and test runs beside them. `max_merge_test_runs` = merge runs and test runs at once (each).
+     * `max_review_tasks` (VM-2126, the review-queue gate of VM-88 back for both modes): at this many tasks waiting in
+     * review dev runs take no new task (409 `review_queue_full`), no dev run starts and test runs start at once; 0 =
+     * off. Owner-only.
      */
     workflow: obj({
       mode: z.enum(WORKFLOW_MODES),
       max_dev_runs: z.number().int().min(1).max(8),
       max_merge_test_runs: z.number().int().min(1).max(8),
+      max_review_tasks: z.number().int().min(0).max(500),
     }),
     cluster: obj({
       max_parallel_runs: z.number().int().positive(),
@@ -1829,7 +1833,7 @@ export const DEFAULT_CONFIG: Config = {
     project_controller: {},
     global_controller: {},
   },
-  workflow: { mode: 'direct', max_dev_runs: 8, max_merge_test_runs: 2 },
+  workflow: { mode: 'direct', max_dev_runs: 8, max_merge_test_runs: 2, max_review_tasks: 15 },
   cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on', placement_wait_minutes: 15 },
   pipelines: { max_parallel: 2, agent: { max_token_cap: 2_000_000 } },
   guards: {

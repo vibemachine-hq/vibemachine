@@ -678,7 +678,8 @@ export const CONFIG_SHAPE: ConfigShape = {
   "workflow": {
     "mode": true,
     "max_dev_runs": true,
-    "max_merge_test_runs": true
+    "max_merge_test_runs": true,
+    "max_review_tasks": true
   },
   "cluster": {
     "max_parallel_runs": true,

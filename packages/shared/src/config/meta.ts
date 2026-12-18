@@ -219,7 +219,7 @@ export const SETTING_SUBGROUPS: Partial<
     {
       id: 'cycle',
       title: 'Cycle',
-      first: ['workflow.mode', 'workflow.max_dev_runs', 'workflow.max_merge_test_runs'],
+      first: ['workflow.mode', 'workflow.max_dev_runs', 'workflow.max_merge_test_runs', 'workflow.max_review_tasks'],
     },
     // VM-1756: the verification level leads; the verification keys below it show only as its exceptions.
     {
@@ -743,7 +743,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       basic: true,
       risk: 'careful',
       effect: 'immediate',
-      related: ['workflow.max_dev_runs', 'workflow.max_merge_test_runs', 'cycle.max_hours'],
+      related: ['workflow.max_dev_runs', 'workflow.max_merge_test_runs', 'workflow.max_review_tasks', 'cycle.max_hours'],
       subgroup: 'cycle',
     },
     'workflow.max_dev_runs': {
@@ -763,6 +763,19 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'How many merge runs and how many test runs of one project may work at once (each). More test runs split ' +
         'the review tasks between them; each takes a run slot, node resources and an account.',
       control: { kind: 'slider', min: 1, max: 8, step: 1 },
+      basic: true,
+      risk: 'careful',
+      effect: 'immediate',
+      subgroup: 'cycle',
+    },
+    'workflow.max_review_tasks': {
+      label: 'Review queue limit',
+      description:
+        'When this many tasks wait in review, dev pauses: dev runs take no new task (they finish the current one, ' +
+        'hand it over and end), no dev run starts and test runs start at once, up to the max merge and test runs. ' +
+        'Dev resumes when the queue drops below it. Both modes; 0 = no limit.',
+      control: num(0, 500),
+      unit: 'tasks',
       basic: true,
       risk: 'careful',
       effect: 'immediate',
