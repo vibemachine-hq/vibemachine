@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { errorLine, failedTests, flakyFailures, flakyTests, githubReport } from './e2e-select.mjs';
-import { classify, failedFiles, rerunOptions, slowFiles, splitQuarantined } from './test-rerun.mjs';
+import {
+  classify,
+  failedFiles,
+  loadFactor,
+  overBudget,
+  rerunOptions,
+  slowFiles,
+  slowNote,
+  splitQuarantined,
+} from './test-rerun.mjs';
 
 const report = (files, success = false) => ({
   success,
@@ -65,6 +74,32 @@ describe('vitest rerun of failed files (VM-530)', () => {
       { file: 'slow.test.ts', seconds: 31 },
       { file: 'fast.test.ts', seconds: 3 },
     ]);
+  });
+  it('stretches the per-file budget by the load per CPU, 1–4 (VM-2154)', () => {
+    expect(loadFactor(2, 8)).toBe(1);
+    expect(loadFactor(12, 8)).toBe(1.5);
+    expect(loadFactor(80, 8)).toBe(4);
+    expect(loadFactor(NaN, 8)).toBe(1);
+    expect(loadFactor(5, 0)).toBe(1);
+  });
+  it('holds known slow files to a wider budget and names the load in the note (VM-2154)', () => {
+    const slow = [
+      { file: 'scenarios.e2e.test.ts', seconds: 93 },
+      { file: 'service.test.ts', seconds: 67 },
+      { file: 'other.test.ts', seconds: 31 },
+    ];
+    const known = ['scenarios.e2e.test.ts'];
+    expect(overBudget(slow, 1, known).map((f) => f.file)).toEqual(['service.test.ts', 'other.test.ts']);
+    // The gate of VM-2154: 4 CPUs busy with e2e prep → only the file far over its budget is left.
+    const over = overBudget(slow, 2, known);
+    expect(over).toEqual([{ file: 'service.test.ts', seconds: 67, budget: 60 }]);
+    expect(slowNote(over, 2)).toBe(
+      "unit test files over budget (budgets ×2.0 for the node's load): service.test.ts (67.0s)",
+    );
+    expect(slowNote(overBudget(slow, 1, known), 1)).toBe(
+      'unit test files over budget: service.test.ts (67.0s), other.test.ts (31.0s)',
+    );
+    expect(slowNote([], 1)).toBeNull();
   });
 });
 
