@@ -4,6 +4,7 @@
  * `{{secret:NAME}}` (plain secrets are refused by the master), tool allowlist, default modes, enable; Check per node
  * with tools and tokens, Install for node-installable servers, Delete for custom ones. Built-ins keep their command.
  */
+import { EntityLink } from '../../ui/EntityLink.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { McpCheckList, McpServer, Secret, SecretInput } from '@vibem/shared';
 import { KeyRound, Trash2, X } from 'lucide-react';
@@ -429,7 +430,9 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
                     <li key={c.node_id} className="flex flex-col gap-0.5 text-[12px]">
                       <span className="flex flex-wrap items-center gap-2">
                         <Pill tone={c.ok ? 'green' : 'red'}>{c.ok ? 'ok' : 'failed'}</Pill>
-                        <span className="font-mono">{c.node_name}</span>
+                        <EntityLink to={{ kind: 'node', id: c.node_id }} className="font-mono">
+                          {c.node_name}
+                        </EntityLink>
                         {c.ok ? (
                           <span style={{ color: toneVar(tokenTone(c.schema_tokens)) }} className="font-mono">
                             {`${c.tools.length} tools · ~${tokensShort(c.schema_tokens)} tokens`}

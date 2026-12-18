@@ -859,6 +859,44 @@ test('sweep: nodes, accounts and usage screens', { tag: '@both' }, async ({ page
       },
     );
   }
+  await step(page, 'dashboard and usage link their entity values (VM-2163)', async () => {
+    await page.goto(`${base()}/`);
+    await settle(page);
+    const card = (name: string) =>
+      page.locator('section', { has: page.getByRole('heading', { name, exact: true }) }).first();
+    const live = card('Live runs');
+    // A live run card opens its run; its project, task, node and account are links of their own.
+    await expect(live.locator('a[data-row-link]').first()).toHaveAttribute('href', /\/runs\/|^\/controller$/);
+    await expect(live.locator('a[data-entity="project"]').first()).toHaveAttribute(
+      'href',
+      /^\/(projects\/[^/?]+|controller)$/,
+    );
+    await expect(live.locator('a[data-entity="node"]').first()).toHaveAttribute('href', /^\/nodes\/[^/?]+$/);
+    await expect(live.locator('a[data-entity="account"]').first()).toHaveAttribute(
+      'href',
+      /^\/integrations\/ai\?account=/,
+    );
+    await expect(card('Needs you').locator('a[data-entity="project"]').first()).toHaveAttribute(
+      'href',
+      /^\/projects\/[^/?]+$/,
+    );
+    const task = live.locator('a[data-entity="task"]').first();
+    const key = new URL((await task.getAttribute('href'))!, base()).searchParams.get('task');
+    expect(key).toBeTruthy();
+    await task.click();
+    await expect(page).toHaveURL((u) => u.pathname.endsWith('/board') && u.searchParams.get('task') === key);
+    // Usage: the account and node blocks name their pages.
+    await page.goto(`${base()}/usage`);
+    await settle(page);
+    await expect(page.getByTestId('usage-account').first().locator('a[data-entity="account"]')).toHaveAttribute(
+      'href',
+      /^\/integrations\/ai\?account=/,
+    );
+    const node = page.getByTestId('usage-node').first().locator('a[data-entity="node"]').first();
+    await expect(node).toHaveAttribute('href', /^\/nodes\/[^/?]+$/);
+    await node.click();
+    await expect(page).toHaveURL(/\/nodes\/[^/?]+$/);
+  });
   expect(w.problems).toEqual([]);
 });
 

@@ -50,16 +50,23 @@ describe('healthStatuses / statusFacts (VM-1760)', () => {
   it('renders one link per cause with the project; nothing without an open cause', () => {
     const html = renderToString(
       <StaticRouter location="/">
-        <HealthStrip items={[limit, stuck]} projectName={(id) => (id === 'P1' ? 'Shop' : undefined)} now={NOW} />
+        <HealthStrip
+          items={[limit, stuck]}
+          projectRef={(id) => (id === 'P1' ? { slug: 'shop', name: 'Shop' } : undefined)}
+          now={NOW}
+        />
       </StaticRouter>,
     );
     expect(html).toContain('Status · 2 open causes');
     expect(html).toContain('href="/inbox?item=01M9AAAAAAAAAAAAAAAAAAAAA2"');
-    expect(html).toContain('Shop · for 30 min');
+    // The project is a link of its own beside the cause's row link (VM-2163).
+    expect(html).toMatch(
+      /<a [^>]*data-entity="project" href="\/projects\/shop"[^>]*>Shop<\/a> · <!-- -->for 30 min|>Shop<\/a> · for 30 min/,
+    );
     expect(html).not.toContain('(3×)');
     const none = renderToString(
       <StaticRouter location="/">
-        <HealthStrip items={[item({ type: 'question' })]} projectName={() => undefined} now={NOW} />
+        <HealthStrip items={[item({ type: 'question' })]} projectRef={() => undefined} now={NOW} />
       </StaticRouter>,
     );
     expect(none).toBe('');

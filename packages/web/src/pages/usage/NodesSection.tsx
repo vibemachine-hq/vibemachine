@@ -4,6 +4,7 @@
  * running at once. One crosshair per node: hovering (or touching) any of its charts shows the bucket's values in all
  * four and lists the runs that were active in it.
  */
+import { EntityLink } from '../../ui/EntityLink.js';
 import { useQuery } from '@tanstack/react-query';
 import type { NodeUsage, NodeUsageQuery, NodeUsageReport, NodeUsageRun, NodeUsageSample } from '@vibem/shared';
 import { useState, type PointerEvent, type ReactNode } from 'react';
@@ -290,12 +291,20 @@ function RunList({ runs, nodeName }: { runs: readonly NodeUsageRun[]; nodeName: 
               <span className="font-mono text-tx2">{r.id.slice(-6).toLowerCase()}</span>
             )}
             {r.task_key && base ? (
-              <Link to={`${base}/board?task=${encodeURIComponent(r.task_key)}`} className={`font-mono ${RUN_LINK}`}>
+              <EntityLink
+                to={p && !p.internal ? { kind: 'task', project: p.slug, key: r.task_key } : null}
+                className={`font-mono ${RUN_LINK}`}
+              >
                 {r.task_key}
                 {r.task_count > 1 ? ` +${r.task_count - 1}` : ''}
-              </Link>
+              </EntityLink>
             ) : null}
-            <span className="min-w-0 truncate text-tx3">{p?.name ?? 'deleted project'}</span>
+            <EntityLink
+              to={p ? { kind: 'project', slug: p.slug, internal: p.internal } : null}
+              className={`min-w-0 truncate text-tx3 ${RUN_LINK}`}
+            >
+              {p?.name ?? 'deleted project'}
+            </EntityLink>
             <span className="ml-auto font-mono text-tx3">{r.memory_mb !== null ? mb(r.memory_mb) : 'no request'}</span>
           </li>
         );
@@ -374,9 +383,13 @@ function NodeBlock({ n, report }: { n: NodeUsage; report: NodeUsageReport }) {
       className="relative flex min-w-0 flex-col gap-2.5 rounded-md border border-bd bg-s1 p-3"
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="min-w-0 truncate text-[13px] font-semibold" title={n.name}>
+        <EntityLink
+          to={{ kind: 'node', id: n.id }}
+          className="min-w-0 truncate text-[13px] font-semibold"
+          title={n.name}
+        >
           {n.name}
-        </span>
+        </EntityLink>
         {n.status !== 'ready' ? <Pill tone={n.status === 'unreachable' ? 'red' : 'yellow'}>{n.status}</Pill> : null}
         <span className="ml-auto text-[11px] text-tx3" aria-live="polite">
           {cur ? atLabel(cur.at, stepS) : empty ? '' : 'hover a chart for a moment and its runs'}

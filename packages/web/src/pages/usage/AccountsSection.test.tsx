@@ -3,6 +3,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { AccountUsage, AccountUsageReport, AccountUsageWindow } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import {
   accountUsageKey,
@@ -58,9 +59,11 @@ function render(report: AccountUsageReport | undefined) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   if (report) qc.setQueryData(accountUsageKey({ range: '24h' }), report);
   return renderToString(
-    <QueryClientProvider client={qc}>
-      <AccountsSection query={{ range: '24h' }} />
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={qc}>
+        <AccountsSection query={{ range: '24h' }} />
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
 }
 
@@ -169,21 +172,23 @@ describe('the chart spans the selected range (VM-1821)', () => {
     expect(axisX(axis, H0 + 20 * HOUR)).toBe(600);
     expect(axisX(axis, H0 - HOUR)).toBe(0);
     const html = renderToString(
-      <QueryClientProvider
-        client={(() => {
-          const qc = new QueryClient();
-          qc.setQueryData(accountUsageKey({ range: '24h' }), {
-            range: 'custom',
-            since: iso(H0),
-            until: iso(H0 + 16 * HOUR),
-            step_s: 900,
-            accounts: [account({ history: [{ at: at(15.75), five_hour: 0.16, weekly: 0.74, limited_min: 0 }] })],
-          } satisfies AccountUsageReport);
-          return qc;
-        })()}
-      >
-        <AccountsSection query={{ range: '24h' }} />
-      </QueryClientProvider>,
+      <MemoryRouter>
+        <QueryClientProvider
+          client={(() => {
+            const qc = new QueryClient();
+            qc.setQueryData(accountUsageKey({ range: '24h' }), {
+              range: 'custom',
+              since: iso(H0),
+              until: iso(H0 + 16 * HOUR),
+              step_s: 900,
+              accounts: [account({ history: [{ at: at(15.75), five_hour: 0.16, weekly: 0.74, limited_min: 0 }] })],
+            } satisfies AccountUsageReport);
+            return qc;
+          })()}
+        >
+          <AccountsSection query={{ range: '24h' }} />
+        </QueryClientProvider>
+      </MemoryRouter>,
     );
     const labels = [...html.matchAll(/<span>([^<]*\d\d:\d\d)<\/span>/g)].map((m) => m[1]);
     expect(labels).toHaveLength(2);

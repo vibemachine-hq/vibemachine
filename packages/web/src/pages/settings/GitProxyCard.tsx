@@ -3,9 +3,9 @@
  * and pushes of runs running and waiting for a slot, the limits (config `git.proxy_*`) and counters since the master
  * started. Refreshes every 5 s while open.
  */
+import { EntityLink } from '../../ui/EntityLink.js';
 import { useQuery } from '@tanstack/react-query';
 import type { GitProxyStats } from '@vibem/shared';
-import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
@@ -87,11 +87,19 @@ export function GitProxyCard() {
                   <Pill tone={o.state === 'active' ? 'blue' : 'yellow'}>
                     {o.state === 'active' ? 'running' : 'waiting'}
                   </Pill>
-                  <span className="min-w-0 break-all font-mono">{`${o.project}/${o.repo}`}</span>
+                  {/* The project and the run are links of their own (VM-2163; the old `/runs/<id>` had no page). */}
+                  <span className="min-w-0 font-mono break-all">
+                    <EntityLink to={{ kind: 'project', slug: o.project }}>{o.project}</EntityLink>
+                    {`/${o.repo}`}
+                  </span>
                   <span className="text-tx3">{o.service === 'receive-pack' ? 'push' : 'clone/fetch'}</span>
-                  <Link className="font-mono text-[12px] text-blue hover:underline" to={`/runs/${o.run_id}`}>
+                  <EntityLink
+                    to={{ kind: 'run', project: o.project, id: o.run_id }}
+                    className="font-mono text-[12px] text-blue"
+                    title={o.run_id}
+                  >
                     {o.run_id.slice(-8)}
-                  </Link>
+                  </EntityLink>
                   <span className="ml-auto font-mono text-[12px] text-tx3" title={fullTime(o.since)}>
                     {`${seconds(o.seconds)}${o.state === 'active' ? ` · ${byteSize(o.bytes_down + o.bytes_up)}` : ''}`}
                   </span>

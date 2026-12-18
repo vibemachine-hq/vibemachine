@@ -4,6 +4,7 @@
  * when the window runs out at the current pace (or that it resets first), and a chart of both windows' use over the
  * range with the periods the account was at its limit.
  */
+import { EntityLink } from '../../ui/EntityLink.js';
 import { useQuery } from '@tanstack/react-query';
 import {
   planLabel,
@@ -372,9 +373,13 @@ function AccountBlock({ a, stepS, axis, now }: { a: AccountUsage; stepS: number;
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <AccountDot color={a.color} />
-        <span className="min-w-0 truncate text-[13px] font-semibold" title={a.name}>
+        <EntityLink
+          to={{ kind: 'account', id: a.id }}
+          className="min-w-0 truncate text-[13px] font-semibold"
+          title={a.name}
+        >
           {a.name}
-        </span>
+        </EntityLink>
         <span className="text-[12px] text-tx3">{a.provider}</span>
         {a.plan ? (
           <Pill title={a.plan_source === 'owner' ? 'Plan set by you' : 'Plan read from the provider'}>

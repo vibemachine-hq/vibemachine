@@ -74,6 +74,8 @@ export function bareEntityCount(source: string): number {
     const prev = before.at(-1);
     // A JSX child: right after a tag's `>`, or on its own line after another child.
     if (prev !== '>' && !((prev === '}' || prev === ')') && /\n\s*$/.test(head))) continue;
+    // An arrow function's body (`=> {`) is code, not a JSX child (VM-2163).
+    if (before.endsWith('=>')) continue;
     if (!ENTITY.test(m[1]!) || /^\s*\/\*/.test(m[1]!)) continue;
     const tag = before.slice(before.lastIndexOf('<'));
     if (/^<(option|EntityLink)\b/.test(tag)) continue;
@@ -89,6 +91,7 @@ describe('bare entity values (VM-2156 guard)', () => {
     expect(bareEntityCount('<EntityLink to={x}>{names.node(run.node_id)}</EntityLink>')).toBe(0);
     expect(bareEntityCount('<option value={p.id}>{p.project?.name}</option>')).toBe(0);
     expect(bareEntityCount('<td title={c.node_name}>x</td>')).toBe(0);
+    expect(bareEntityCount('rows={() => [1].map((g) => {\n  return [g.account?.name];\n})}')).toBe(0);
     // A run id shown as text (VM-2160).
     expect(bareEntityCount('<span>\n  {item.run_id.slice(0, 10)}\n</span>')).toBe(1);
   });

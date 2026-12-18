@@ -1,12 +1,8 @@
 {
   "//": "VM-2156: bare entity names per file (ui/EntityLink.test.tsx). Only goes down; the area tasks of VM-2156 link them.",
   "files": {
-    "pages/mcp/McpDrawer.tsx": 1,
     "pages/provisions/ProvisionPages.tsx": 1,
     "pages/runs/RunPage.tsx": 1,
-    "pages/settings/GitProxyCard.tsx": 1,
-    "pages/tools/AdvancedNix.tsx": 1,
-    "pages/usage/SpendSection.tsx": 2,
-    "ui/HealthStrip.tsx": 1
+    "pages/tools/AdvancedNix.tsx": 1
   }
 }

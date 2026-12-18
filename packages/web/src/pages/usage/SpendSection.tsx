@@ -4,6 +4,7 @@
  * and runs of the range with links to the task, run, lane and account — all from `GET /usage/breakdown`, which counts
  * the cost spent inside the range (a run's earlier usage is not). Group and kind live in the URL (`spend`, `kind`).
  */
+import { EntityLink } from '../../ui/EntityLink.js';
 import { useQuery } from '@tanstack/react-query';
 import type { UsageBreakdown, UsageGroup } from '@vibem/shared';
 import type { ReactNode } from 'react';
@@ -552,13 +553,13 @@ function TopRuns({ win, slug, project }: PeriodProps) {
                   </span>
                   <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-[12px] text-tx3 max-md:min-h-11 max-md:gap-x-4">
                     {c?.task && base ? (
-                      <Link
-                        to={`${base}/board?task=${encodeURIComponent(c.task.key)}`}
+                      <EntityLink
+                        to={p && !p.internal ? { kind: 'task', project: p.slug, key: c.task.key } : null}
                         className={`font-mono ${META_LINK}`}
                       >
                         {c.task.key}
                         {c.tasks && c.tasks > 1 ? ` +${c.tasks - 1}` : ''}
-                      </Link>
+                      </EntityLink>
                     ) : null}
                     {c?.lane && base ? (
                       <Link
@@ -569,9 +570,9 @@ function TopRuns({ win, slug, project }: PeriodProps) {
                       </Link>
                     ) : null}
                     {c?.account ? (
-                      <Link to="/integrations/ai" className={META_LINK}>
+                      <EntityLink to={{ kind: 'account', id: c.account.id }} className={META_LINK}>
                         {c.account.name}
-                      </Link>
+                      </EntityLink>
                     ) : null}
                   </span>
                 </span>

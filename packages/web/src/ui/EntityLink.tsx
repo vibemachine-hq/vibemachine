@@ -87,6 +87,14 @@ export const ENTITY_LINK =
 export const ENTITY_HIT =
   "max-md:relative max-md:after:absolute max-md:after:-inset-x-2 max-md:after:-inset-y-[14px] max-md:after:content-['']";
 
+/**
+ * One cut-off line (VM-2163) that keeps an `ENTITY_HIT` inside it on phones: `truncate` clips with `overflow: hidden`,
+ * which also cuts a link's 44 px `::after`; `overflow: clip` with a 14 px clip margin on phones lets it reach out while
+ * the text still ends in an ellipsis at the box edge.
+ */
+export const ENTITY_TRUNCATE =
+  'min-w-0 overflow-clip text-ellipsis whitespace-nowrap max-md:[overflow-clip-margin:14px]';
+
 /** For a value already drawn as a pill or tag: no underline at rest, one on hover and focus. */
 export const ENTITY_LINK_QUIET = 'hover:underline focus-visible:underline';
 

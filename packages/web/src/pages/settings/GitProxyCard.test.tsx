@@ -82,11 +82,12 @@ describe('GitProxyCard (VM-857)', () => {
     );
     expect(html).toContain('2 waiting');
     expect(html).toContain('4 / 4');
-    expect(html).toContain('vibe-machine/workspace');
+    expect(html).toMatch(/data-entity="project" href="\/projects\/vibe-machine"[^>]*>vibe-machine<\/a>\/workspace/);
     expect(html).toContain('running');
     expect(html).toContain('waiting');
     expect(html).toContain('clone/fetch');
-    expect(html).toContain('/runs/01RUN0000000000000000001ABCD');
+    // The run opens its page in its project (VM-2163).
+    expect(html).toContain('href="/projects/vibe-machine/runs/01RUN0000000000000000001ABCD"');
     expect(html).toContain('1 min 15 s · 5.0 MiB');
     expect(html).toContain('longest wait 1 min 4 s');
   });
