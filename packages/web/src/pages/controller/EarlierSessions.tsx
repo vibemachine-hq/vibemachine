@@ -40,7 +40,7 @@ export function sessionEndLabel(run: Pick<Run, 'status' | 'reason'>): string {
 }
 
 /**
- * The project's ended controller sessions before `currentId`, newest first. `chat` (VM-2117): only one global controller
+ * The project's ended controller sessions before `currentId`, newest first. `chat` (VM-2117): only one Controller
  * chat's (null = the main chat); undefined = every session.
  */
 export function earlierSessions(runs: readonly Run[], currentId: string | null, chat?: string | null): Run[] {
@@ -104,7 +104,7 @@ export function EarlierSessions({
 }: {
   projectId: string;
   currentId: string | null;
-  /** One global controller chat's sessions only (VM-2117; null = the main chat); undefined = all. */
+  /** One Controller chat's sessions only (VM-2117; null = the main chat); undefined = all. */
   chat?: string | null | undefined;
   /** The chat's read-only transcript of one run. */
   Transcript: (p: { run: Run }) => ReactNode;

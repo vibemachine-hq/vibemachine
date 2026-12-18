@@ -122,7 +122,7 @@ export interface ControllerChatProps {
    */
   history?: boolean;
   /**
-   * One global controller chat (VM-2117; null = the main chat): its earlier sessions only. Undefined = every controller
+   * One Controller chat (VM-2117; null = the main chat): its earlier sessions only. Undefined = every controller
    * session of the project.
    */
   chat?: string | null | undefined;

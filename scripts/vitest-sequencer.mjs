@@ -4,25 +4,9 @@
 // result for any file of the run vitest's order stays; else the checked-in KNOWN_SLOW files start first (in list
 // order), then the other `*.e2e.test.*` files, then vitest's size order.
 import { BaseSequencer } from 'vitest/node';
+import { KNOWN_SLOW } from './known-slow.mjs';
 
-/**
- * Files measured slowest alone (VM-1490, re-measured after the VM-1932 splits; 8-CPU node), slowest first. Keep it
- * short; order matters, not precision.
- */
-export const KNOWN_SLOW = [
-  'packages/master/test/scenarios.e2e.test.ts',
-  'packages/master/test/scenarios-lanes-conflict.e2e.test.ts',
-  'packages/master/test/scenarios-batching.e2e.test.ts',
-  'packages/master/test/scenarios-lanes.e2e.test.ts',
-  'packages/master/test/run-lifecycle.e2e.test.ts',
-  'packages/master/test/scenarios-limits.e2e.test.ts',
-  'packages/master/test/scenarios-m5.e2e.test.ts',
-  'packages/master/test/run-control.e2e.test.ts',
-  'packages/master/test/scenarios-pipeline-agent.e2e.test.ts',
-  'packages/master/test/pipeline-kubernetes-timeout.test.ts',
-  'packages/master/test/integrations-migration.test.ts',
-  'packages/master/test/provisions.test.ts',
-];
+export { KNOWN_SLOW };
 
 const E2E = /\.e2e\.test\.[cm]?[jt]sx?$/;
 

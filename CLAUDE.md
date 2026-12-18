@@ -49,7 +49,8 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   New unit tests use the shared `memoryDb` template and fake clocks; build `buildApp()` once per file unless a test
   changes the clock or global config. Use a real master + node or scenario world only for behavior that crosses the
   node channel or starts real processes. Add rights checks as rows in `rights.e2e` / `scope-matrix`; never use fixed
-  sleeps. A test file taking over 20 s by itself is a finding to investigate. Keep files needing a fresh process in
+  sleeps. A test file taking over 20 s by itself is a finding to investigate (`pnpm test` notes files over 30 s,
+  `KNOWN_SLOW` in `scripts/known-slow.mjs` over 120 s, both stretched by the node's load per CPU up to ×4, VM-2154). Keep files needing a fresh process in
   `ISOLATED` and document why.
   Each e2e worker seeds its own throwaway master on a free 3101–3119 port (`e2e/fixtures.ts`; specs import `test` from
   there), workers are capped by the free test ports. e2e timeouts (test, expect, `test.setTimeout`) are budgets for a

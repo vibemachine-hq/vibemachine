@@ -1,5 +1,5 @@
 /**
- * The global controller's chats (VM-2117, master VM-2120): up to 5 conversations with the Controller at once, each its
+ * The Controller's chats (VM-2117, master VM-2120): up to 5 conversations with the Controller at once, each its
  * own session and history; memory, inbox and workspace are shared. Desktop: a 248 px list beside the open conversation
  * (`?chat=<id>`, none = the main chat) — title, state (working / active / sleeping), last activity and an unread dot;
  * the main chat is marked as the one where inbox cards, health items and notices land. Phones: a switcher and New above

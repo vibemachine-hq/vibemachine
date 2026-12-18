@@ -6,9 +6,10 @@
 // failed twice are all quarantined by the owner is reported as `quarantined: failed` and does not fail the run.
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { KNOWN_SLOW } from './known-slow.mjs';
 import { isQuarantined, quarantinedTests, reportFlaky } from './flaky-registry.mjs';
 import { testWorkers } from './test-workers.mjs';
 
@@ -68,16 +69,55 @@ export function slowFiles(report, cwd = root) {
     .sort((a, b) => b.seconds - a.seconds);
 }
 
-function reportSlowFiles(report, cwd = root) {
+/** Budget of one unit test file on an idle node (AGENTS.md: over 20 s alone is a finding; the report allows 30 s). */
+export const SLOW_FILE_S = 30;
+/** Budget of a file in KNOWN_SLOW (scripts/known-slow.mjs): the scenario suites take ~1 min alone by design. */
+export const KNOWN_SLOW_FILE_S = 120;
+/** The budget stretches with the node's load (load average per CPU), at most this much (VM-2154). */
+export const MAX_LOAD_FACTOR = 4;
+
+/**
+ * How much a busy node stretches the per-file budget (VM-2154): the 1-minute load average per CPU, 1–4. Per-file
+ * times are wall clock: the gate runs the suite with a worker per CPU next to the e2e build, and a node with other
+ * runs triples them (scheduler/service.test: ~28 s alone, 67 s in such a gate).
+ */
+export function loadFactor(load1, cpus) {
+  if (!(cpus > 0) || !Number.isFinite(load1)) return 1;
+  return Math.min(MAX_LOAD_FACTOR, Math.max(1, load1 / cpus));
+}
+
+/**
+ * Files over their budget: {@link SLOW_FILE_S}, {@link KNOWN_SLOW_FILE_S} for the known slow ones, both stretched by
+ * `factor` ({@link loadFactor}).
+ */
+export function overBudget(slow, factor = 1, known = KNOWN_SLOW) {
+  return slow
+    .map((f) => ({ ...f, budget: (known.includes(f.file) ? KNOWN_SLOW_FILE_S : SLOW_FILE_S) * factor }))
+    .filter((f) => f.seconds > f.budget);
+}
+
+/** The summary note on files over budget, or null. */
+export function slowNote(over, factor) {
+  if (!over.length) return null;
+  const names = over.map((f) => `${f.file} (${f.seconds.toFixed(1)}s)`);
+  const busy = factor > 1 ? ` (budgets ×${factor.toFixed(1)} for the node's load)` : '';
+  return `unit test files over budget${busy}: ${names.join(', ')}`;
+}
+
+/** Prints the slowest files; returns the note for the files over budget (null = none). */
+function reportSlowFiles(report, cwd, factor) {
   const slow = slowFiles(report, cwd);
-  if (!slow.length) return;
+  if (!slow.length) return null;
   console.log('\ntest: 10 slowest files (per-file test time; imports excluded):');
   for (const { file, seconds } of slow.slice(0, 10)) console.log(`  ${seconds.toFixed(1)}s  ${file}`);
-  const overBudget = slow.filter((f) => f.seconds > 30);
-  if (overBudget.length) {
-    const names = overBudget.map((f) => `${f.file} (${f.seconds.toFixed(1)}s)`);
-    note(`unit test files over 30 s: ${names.join(', ')}`);
+  const over = overBudget(slow, factor);
+  if (over.length) {
+    console.log(
+      `test: over budget (${SLOW_FILE_S} s, known slow files ${KNOWN_SLOW_FILE_S} s; ×${factor.toFixed(1)} for the load):`,
+    );
+    for (const f of over) console.log(`  ${f.seconds.toFixed(1)}s > ${f.budget.toFixed(0)}s  ${f.file}`);
   }
+  return slowNote(over, factor);
 }
 
 // vitest options that take the next argument as their value (anything else not starting with `-` is a file filter).
@@ -158,9 +198,13 @@ function main(args) {
   const { workers, source } = testWorkers();
   console.log(`test: ${workers} vitest worker(s) (${source})`);
   const tmp = mkdtempSync(join(tmpdir(), 'vibem-test-rerun-'));
+  // The gate summary shows the step's first note: failures go first, the slow files last (VM-2154).
+  let slow = null;
+  const loadAtStart = loadavg()[0];
   try {
     const run1 = vitest(args, join(tmp, 'run1.json'));
-    reportSlowFiles(run1.report, process.cwd());
+    const factor = loadFactor(Math.max(loadAtStart, loadavg()[0]), availableParallelism());
+    slow = reportSlowFiles(run1.report, process.cwd(), factor);
     if (run1.status === 0) return 0;
     const first = failedFiles(run1.report, process.cwd());
     if (!first || first.unattributed || !first.files.length) {
@@ -205,6 +249,7 @@ function main(args) {
     }
     return 0;
   } finally {
+    if (slow) note(slow);
     rmSync(tmp, { recursive: true, force: true });
   }
 }
