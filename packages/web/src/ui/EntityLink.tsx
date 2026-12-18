@@ -14,7 +14,7 @@ export type EntityRef =
   | {
       kind: 'project';
       slug: string;
-      /** The global controller's own project: it lives on /controller. */ internal?: boolean | undefined;
+      /** The Controller's own (internal) project: it lives on /controller. */ internal?: boolean | undefined;
     }
   | { kind: 'task'; project: string; key: string }
   | { kind: 'run'; project: string; id: string; mode?: string | undefined }

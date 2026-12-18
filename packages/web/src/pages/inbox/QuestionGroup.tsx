@@ -67,7 +67,7 @@ export function QuestionGroup({
   projectName: string;
   /** The project's slug for its link (VM-2160); none = plain text. */
   slug?: string | undefined;
-  /** The global controller's own project: links to /controller. */
+  /** The Controller's own (internal) project: links to /controller. */
   internal?: boolean;
   /** False for a deleted project: its name stays plain text. */
   projectExists?: boolean;

@@ -2257,7 +2257,7 @@ function questionGroupProject(info: ProjectInfo | null) {
   return info ? { slug: info.slug, internal: info.internal, projectExists: info.exists } : {};
 }
 
-/** A run of the item's project; the internal project's runs are the global controller's sessions (→ /controller). */
+/** A run of the item's project; the internal project's runs are the Controller's sessions (→ /controller). */
 function runRef(info: ProjectInfo | null, id: string): EntityRef | null {
   if (!info) return null;
   return { kind: 'run', project: info.slug, id, ...(info.internal ? { mode: 'controller' } : {}) };
