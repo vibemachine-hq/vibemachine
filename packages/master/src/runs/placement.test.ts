@@ -1,7 +1,7 @@
 // Placement engine (SPEC §8, task 91): filters with a reason per node, scoring, explanation.
 import type { Node, Run } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { explainPlacement, parseTaint, placeRun, throttledNow, type PlacementInput } from './placement.js';
+import { explainPlacement, nodeLabels, parseTaint, placeRun, throttledNow, type PlacementInput } from './placement.js';
 
 function node(name: string, extra: Partial<Node> = {}, hb: Record<string, unknown> = {}): Node {
   return {
@@ -291,5 +291,21 @@ describe('full machine access (task VM-36)', () => {
     expect(placeRun(base([pi], { fullAccess: true })).chosen).toBeNull();
     expect(placeRun(base([pi, box])).chosen?.node.name).toBe('box');
     expect(placeRun(base([pi])).chosen?.node.name).toBe('pi');
+  });
+});
+
+describe('nodeLabels with partial system facts (VM-2171)', () => {
+  const base = { labels: {}, arch: 'arm64', name: 'n1' };
+  it('tolerates a heartbeat whose system facts lack os or macos', () => {
+    const hb = (system: unknown) => ({ ...base, last_heartbeat: { system } as unknown as Node['last_heartbeat'] });
+    expect(nodeLabels(hb({ swap: null }))).toEqual({ arch: 'arm64', name: 'n1' });
+    expect(nodeLabels(hb(null))).toEqual({ arch: 'arm64', name: 'n1' });
+    expect(nodeLabels(hb({ os: null, macos: null }))).toEqual({ arch: 'arm64', name: 'n1' });
+    expect(nodeLabels(hb({ os: { platform: 'darwin' }, macos: { xcode: '16.2' } }))).toEqual({
+      arch: 'arm64',
+      name: 'n1',
+      os: 'darwin',
+      xcode: '16.2',
+    });
   });
 });
