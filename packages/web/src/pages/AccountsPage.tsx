@@ -21,7 +21,9 @@ import {
   type UsageWindow,
 } from '@vibem/shared';
 import { ArrowDown, ArrowUp, KeyRound, Pencil, Plus, RefreshCw } from 'lucide-react';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { EntityLink } from '../ui/EntityLink.js';
+import { holdInView } from '../ui/scroll.js';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { AccountColorPicker, AccountLabel, accountColor } from '../ui/accountColors.js';
 import { tokens } from '../ui/format.js';
@@ -314,6 +316,21 @@ export function AccountsPage() {
   const reorder = useReorder();
   const today = useTodayTokens(accounts.data);
   const now = useLimitResetNow(accounts.data);
+  // `?account=<id>` (VM-2159, where entity links point): that account is marked and scrolled into view.
+  const focus = view === 'limits' ? params.get('account') : null;
+  const loaded = accounts.data !== undefined;
+  useEffect(() => {
+    if (!focus || !loaded) return;
+    const els = document.querySelectorAll<HTMLElement>(`[data-account-id="${CSS.escape(focus)}"]`);
+    const el = [...els].find((e) => e.offsetParent !== null);
+    if (!el) return;
+    // As a settings deep link (VM-1374): held in view while the cards below load, and a short flash.
+    const release = holdInView(el, { block: 'center' });
+    el.classList.remove('vm-flash');
+    void el.offsetWidth;
+    el.classList.add('vm-flash');
+    return release;
+  }, [focus, loaded]);
   const [adding, setAdding] = useState(false);
   const [renaming, setRenaming] = useState<Account | null>(null);
   const addDialog = adding ? <AddAccountDialog onClose={() => setAdding(false)} /> : null;
@@ -351,6 +368,7 @@ export function AccountsPage() {
     if (moves.length) reorder.mutate(moves);
   };
   const ctx: RowCtx = {
+    focus,
     nodeNames,
     projects,
     canMove,
@@ -463,6 +481,8 @@ export function AccountsPage() {
 
 type Win = ReturnType<typeof windowUsage>;
 type RowCtx = {
+  /** The account `?account=` points at (VM-2159). */
+  focus: string | null;
   nodeNames: Map<string, string>;
   projects: ReturnType<typeof useProjectMap>;
   canMove: boolean;
@@ -671,14 +691,12 @@ function NodeList({ a, ctx }: { a: Account; ctx: RowCtx }) {
       {a.nodes.map((id) => {
         const invalid = a.node_states[id]?.state === 'invalid';
         return (
-          <Pill
-            key={id}
-            tone={invalid ? 'red' : 'tx2'}
-            title={invalid ? (a.node_states[id]?.reason ?? 'invalid') : undefined}
-          >
-            {ctx.nodeNames.get(id) ?? id.slice(-6)}
-            {invalid ? ' ✕' : ''}
-          </Pill>
+          <EntityLink key={id} to={{ kind: 'node', id }} exists={ctx.nodeNames.has(id)} quiet>
+            <Pill tone={invalid ? 'red' : 'tx2'} title={invalid ? (a.node_states[id]?.reason ?? 'invalid') : undefined}>
+              {ctx.nodeNames.get(id) ?? id.slice(-6)}
+              {invalid ? ' ✕' : ''}
+            </Pill>
+          </EntityLink>
         );
       })}
     </span>
@@ -689,7 +707,15 @@ function ProjectList({ a, ctx }: { a: Account; ctx: RowCtx }) {
   if (a.allowed_projects.length === 0) return <span className="text-[12px] text-tx3">all</span>;
   return (
     <span className="line-clamp-2 text-[12px] text-tx2">
-      {a.allowed_projects.map((id) => ctx.projects.get(id)?.name ?? id.slice(-6)).join(', ')}
+      {a.allowed_projects.map((id, i) => {
+        const p = ctx.projects.get(id);
+        return (
+          <span key={id}>
+            {i ? ', ' : ''}
+            <EntityLink to={p ? { kind: 'project', slug: p.slug } : null}>{p?.name ?? id.slice(-6)}</EntityLink>
+          </span>
+        );
+      })}
     </span>
   );
 }
@@ -811,8 +837,9 @@ function RefreshLimits({ a, now }: { a: Account; now: number }) {
 }
 
 function AccountRow({ a, five, week, index, ctx }: RowProps) {
+  const focused = ctx.focus === a.id;
   return (
-    <tr className="align-top">
+    <tr className="align-top" data-account-id={a.id} aria-current={focused ? 'true' : undefined}>
       <td className="py-2.5 pr-2 pl-4">
         <OrderButtons a={a} index={index} ctx={ctx} />
       </td>
@@ -863,8 +890,9 @@ function AccountCard({ a, five, week, index, ctx }: RowProps) {
       <div className="min-w-0 flex-1">{v}</div>
     </div>
   );
+  const focused = ctx.focus === a.id;
   return (
-    <li className="flex flex-col gap-2 px-4 py-3">
+    <li className="flex flex-col gap-2 px-4 py-3" data-account-id={a.id} aria-current={focused ? 'true' : undefined}>
       {/* Rank, name and the order arrows share the top row (task 349); the state sits under the name. */}
       <div className="flex min-w-0 items-start gap-2">
         {/* As tall as the name row (its 36 px edit button), so the number sits on the name's line (VM-433). */}

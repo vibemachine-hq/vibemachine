@@ -35,6 +35,7 @@ describe('EntityLink (VM-2156)', () => {
       [{ kind: 'skill' }, '/settings/skills'],
       [{ kind: 'template' }, '/settings/templates'],
       [{ kind: 'project', slug: 'a b/c' }, '/projects/a%20b%2Fc'],
+      [{ kind: 'project', slug: 'global-controller', internal: true }, '/controller'],
     ];
     for (const [ref, href] of cases) expect(entityHref(ref), ref.kind).toBe(href);
   });

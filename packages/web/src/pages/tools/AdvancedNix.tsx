@@ -4,6 +4,7 @@
  * and sync per node (Sync, Sync all nodes, Collect garbage…), pinned packages (Unpin), the agent allowlist
  * (`packages.catalog`, staged) and the recent Nix jobs.
  */
+import { EntityLink } from '../../ui/EntityLink.js';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import type { Job, ToolMigration } from '@vibem/shared';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
@@ -327,7 +328,7 @@ function StoresCard() {
             return (
               <li key={n.node_id} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-[13px]">
                 <span className="w-[140px] min-w-0 truncate font-mono font-semibold max-md:w-auto max-md:flex-1">
-                  {n.node_name}
+                  <EntityLink to={{ kind: 'node', id: n.node_id }}>{n.node_name}</EntityLink>
                 </span>
                 <span className="w-[110px] font-mono text-[12px] text-tx2 max-md:order-3 max-md:w-auto">
                   {mb === undefined ? 'store —' : `store ${(mb / 1024).toFixed(1)} GB`}

@@ -6,6 +6,7 @@
  * sync, Nix pins and removing a custom entry act at once. VM-1268: a `tool` entry's Versions end with the registry's
  * newest version, when it was checked and Check now (`GET|POST /tools/catalog/:name/latest`).
  */
+import { EntityLink } from '../../ui/EntityLink.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { PackagesOverview, ToolCatalog, ToolLatest } from '@vibem/shared';
 import { Pin, RefreshCw, Trash2, X } from 'lucide-react';
@@ -367,7 +368,7 @@ export function ToolDrawer({
               {usedBy.map((l) => (
                 <li key={l.project.id} className="flex min-w-0 items-center gap-2 text-[12px]">
                   <span className="min-w-0 flex-1 truncate" title={l.project.name}>
-                    {l.project.name}
+                    <EntityLink to={{ kind: 'project', slug: l.project.slug }}>{l.project.name}</EntityLink>
                   </span>
                   <Link
                     className="shrink-0 text-blue hover:underline"

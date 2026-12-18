@@ -64,6 +64,7 @@ import { NodeToolsTab } from './tools/NodeToolsTab.js';
 import { NodeUpdateBanner, NodeUpdateCard, UpdatePill } from './NodeUpdateCard.js';
 import { Button, Dialog, Segmented, Tag, Toggle } from './controls.js';
 import { shortRun } from './runs/model.js';
+import { EntityLink } from '../ui/EntityLink.js';
 
 export const NODES_KEYS = {
   list: ['nodes', 'list'] as const,
@@ -1901,21 +1902,38 @@ function RunsCard({ node }: { node: Node }) {
             const name = p?.name ?? 'Project';
             return (
               <li key={r.run_id} {...(href ? rowProps() : {})} className={`${href ? ROW : ''} px-4 py-2.5 text-[13px]`}>
+                {/* The run id opens the run (the row's target); the project and task are links of their own (VM-2159). */}
                 <div className="flex min-w-0 items-center gap-2">
-                  {href ? (
-                    <RowLink to={href} className="min-w-0 truncate font-[650] hover:underline">
-                      {name}
-                    </RowLink>
-                  ) : (
-                    <span className="min-w-0 truncate font-[650]">{name}</span>
-                  )}
+                  <EntityLink
+                    to={p ? { kind: 'project', slug: p.slug, internal: p.internal } : null}
+                    className="min-w-0 truncate font-[650]"
+                  >
+                    {name}
+                  </EntityLink>
                   {r.mode ? <ModePill mode={r.mode} /> : null}
-                  {r.task_key ? <span className="shrink-0 font-mono text-[12px] text-tx2">{r.task_key}</span> : null}
+                  {r.task_key ? (
+                    <EntityLink
+                      to={p && !p.internal ? { kind: 'task', project: p.slug, key: r.task_key } : null}
+                      className="shrink-0 font-mono text-[12px] text-tx2"
+                    >
+                      {r.task_key}
+                    </EntityLink>
+                  ) : null}
                   <RunStatusPill status={r.status} />
                   {/* The runs list's short id (VM-704): "run 1a2b3c4d", not the uppercase tail. */}
-                  <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3" title={r.run_id}>
-                    {shortRun(r.run_id)}
-                  </span>
+                  {href ? (
+                    <RowLink
+                      to={href}
+                      className="ml-auto shrink-0 font-mono text-[11px] text-tx3 hover:underline"
+                      title={r.run_id}
+                    >
+                      {shortRun(r.run_id)}
+                    </RowLink>
+                  ) : (
+                    <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3" title={r.run_id}>
+                      {shortRun(r.run_id)}
+                    </span>
+                  )}
                 </div>
                 <div className="mt-1 flex flex-wrap gap-x-3 font-mono text-[11px] text-tx3">
                   <span>

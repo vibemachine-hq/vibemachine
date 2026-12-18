@@ -11,7 +11,11 @@ import { Link } from 'react-router';
 export type EntityRef =
   | { kind: 'node'; id: string }
   | { kind: 'account'; id: string }
-  | { kind: 'project'; slug: string }
+  | {
+      kind: 'project';
+      slug: string;
+      /** The global controller's own project: it lives on /controller. */ internal?: boolean | undefined;
+    }
   | { kind: 'task'; project: string; key: string }
   | { kind: 'run'; project: string; id: string; mode?: string | undefined }
   | { kind: 'chat'; project: string; id: string }
@@ -37,7 +41,7 @@ export function entityHref(ref: EntityRef): string {
     case 'account':
       return `/integrations/ai?account=${enc(ref.id)}`;
     case 'project':
-      return `/projects/${enc(ref.slug)}`;
+      return ref.internal ? '/controller' : `/projects/${enc(ref.slug)}`;
     case 'task':
       return `/projects/${enc(ref.project)}/board?task=${enc(ref.key)}`;
     case 'run':

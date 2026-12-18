@@ -1300,6 +1300,33 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
     await expect.poll(() => cancelled).toBe(1);
     await page.request.delete(`${base()}/api/v1/accounts/${name}`);
   });
+  await step(
+    page,
+    'entity links: an account deep link marks it; node pills and node runs link on (VM-2159)',
+    async () => {
+      const accounts = (await api<{ items: (Item & { name: string })[] }>(page, '/accounts?limit=100')).items;
+      const codex = accounts.find((a) => a.name === 'codex-pi')!;
+      await page.goto(`${base()}/integrations/ai?account=${codex.id}`);
+      await settle(page);
+      const focused = page.locator(`[data-account-id="${codex.id}"]`).locator('visible=true');
+      await expect(focused).toHaveAttribute('aria-current', 'true');
+      await expect(focused).toBeInViewport();
+      const pill = focused.locator('a[data-entity="node"]').first();
+      await expect(pill).toHaveAttribute('href', /^\/nodes\/[0-9A-Z]{26}$/);
+      await check(page, w, info, 'entity-links-account');
+      await pill.click();
+      await expect(page).toHaveURL(/\/nodes\/[0-9A-Z]{26}$/);
+      await settle(page);
+      // The node's runs: the project and task link to their pages, the run id opens the run.
+      const project = page.locator('#main a[data-entity="project"]').locator('visible=true').first();
+      await expect(project).toHaveAttribute('href', /^\/(projects\/[^/]+|controller)$/);
+      await expect(page.locator('#main a[data-entity="task"]').locator('visible=true').first()).toHaveAttribute(
+        'href',
+        /^\/projects\/[^/]+\/board\?task=[A-Z]+-\d+$/,
+      );
+      await check(page, w, info, 'entity-links-node-runs');
+    },
+  );
   expect(w.problems).toEqual([]);
 });
 
