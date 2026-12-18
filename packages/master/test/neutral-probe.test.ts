@@ -23,6 +23,12 @@ describe('neutral probe of in-process test nodes (VM-515)', () => {
     expect(hb.load).toEqual([0, 0, 0]);
   });
 
+  it('reports fixed roomy RAM and no memory pressure, so a busy host never refuses a test run for memory (VM-2127)', async () => {
+    const hb = await new MetricsCollector({ probe: neutralProbe, slowEveryMs: 60_000 }).collect();
+    expect(hb.ram).toEqual({ total_mb: 16_384, free_mb: 12_288 });
+    expect(hb.memory_pressure).toBeUndefined();
+  });
+
   it('every test that starts an in-process local node passes a probe', () => {
     const root = join(import.meta.dirname, '..');
     const files: string[] = [];
