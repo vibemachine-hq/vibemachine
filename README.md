@@ -55,8 +55,9 @@ See [`docs/ROADMAP.md`](docs/ROADMAP.md) for milestones and [`CHANGELOG.md`](CHA
 
 ## Quick start
 
-Requirements: Linux (`amd64` or `arm64`), 2 GB free memory, and a Claude or Codex subscription or API key for the
-agents. Install the master with one line, either way:
+Requirements: Linux (`amd64` or `arm64`) or a Mac (Apple Silicon or Intel, with Docker Desktop, OrbStack or Colima:
+[`docs/INSTALL.md` › macOS](docs/INSTALL.md#macos)), 2 GB free memory, and a Claude or Codex subscription or API key
+for the agents. Install the master with one line, either way:
 
 **Standalone** (recommended): systemd services from the release's checksummed bundle; runs go into Docker containers
 (Docker Engine is installed for that on Debian and Ubuntu when it is missing):
@@ -65,7 +66,7 @@ agents. Install the master with one line, either way:
 curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | sudo sh -s -- --native
 ```
 
-**Docker Compose** (Docker 23+ with Compose 2.24+ installed): the published images from GHCR:
+**Docker Compose** (Docker 23+ with Compose 2.24+ installed; on a Mac the only way): the published images from GHCR:
 
 ```sh
 curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | sh

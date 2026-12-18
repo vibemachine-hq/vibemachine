@@ -1,6 +1,7 @@
 # Installing the master
 
-Two ways, both one line on Linux (amd64 or arm64):
+Two ways, both one line on Linux (amd64 or arm64). On a Mac (Apple Silicon or Intel) the Docker Compose line works
+with Docker Desktop, OrbStack or Colima: see [macOS](#macos).
 
 **Standalone (recommended, VM-1484):** the master as systemd services, runs in Docker containers.
 
@@ -29,7 +30,8 @@ never installs Docker itself; without it, it prints how (or points at the standa
 (after `sh -s --`):
 `--version vX.Y.Z` (also `X.Y.Z-nightly.YYYYMMDD[.N]`, `nightly` or `main`), `--dir`, `--port`, `--host` (the address
 browsers and run containers use), `--from-source` (clone the tag and build the images here), `--no-start` (write the
-files only), `--digest sha256:<hex>` (pin the image to that digest of `--version`; refused when the tag points
+files only), `--dry-run` (check the machine and print what would be installed where; writes nothing),
+`--digest sha256:<hex>` (pin the image to that digest of `--version`; refused when the tag points
 elsewhere now; `--update` pins it by itself), `--uninstall` (data stays) and `--uninstall --purge`; `--role node`
 installs a node instead ([`INSTALL-NODE.md`](INSTALL-NODE.md): the master prints that line). Re-running it is safe:
 `.env` (lines below its marker are yours) and the data are kept, so it also repairs or moves an install to another
@@ -46,6 +48,56 @@ and 6 apply to both kinds of install. The master runs in the `master+node` role:
 runs start on the same machine. More machines join later as nodes ([`INSTALL-NODE.md`](INSTALL-NODE.md)). Day-two
 topics — upgrades, backups, troubleshooting — are in [`OPERATIONS.md`](OPERATIONS.md); every setting is in
 [`CONFIG.md`](https://github.com/vibemachine-hq/vibemachine/releases/latest/download/CONFIG.md).
+
+## macOS
+
+The Docker Compose line installs the master (or with `--role node … --master … --token …` a node) on a Mac too, Apple
+Silicon or Intel (VM-2165), as your user without `sudo`:
+
+```sh
+curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | sh
+```
+
+- **A Docker runtime first.** VibeMachine runs in the Linux VM of Docker Desktop, OrbStack or Colima. install.sh finds
+  the one that answers (the docker context and the daemon) and names it; it never installs one. Without Docker, or with
+  its VM stopped, it installs nothing, exits 1 and prints the three choices:
+  - Docker Desktop: <https://docs.docker.com/desktop/setup/install/mac-install/>
+  - OrbStack: <https://orbstack.dev> (or `brew install orbstack`)
+  - Colima: `brew install colima docker docker-compose && colima start --memory 6 --cpu 4`; Homebrew's Compose plugin
+    also needs `"cliPluginsExtraDirs": ["/opt/homebrew/lib/docker/cli-plugins"]` (Intel: `/usr/local/lib/…`) in
+    `~/.docker/config.json`, install.sh prints the line when `docker compose` is missing.
+- **Images.** The same published images as on Linux: `linux/arm64` on Apple Silicon, `linux/amd64` on Intel. The
+  Docker VM's architecture decides, so a terminal under Rosetta changes nothing.
+- **Where.** `~/Library/VibeMachine` (a node `~/Library/VibeMachine-node`): compose files, `.env` and the node's data
+  dir `node/`. It is inside your home directory, which all three runtimes share with their VM by default, and has no
+  space in its path (`Application Support` would break the bind mounts). Another `--dir` must be shared with the VM too
+  (Docker Desktop: Settings → Resources → File sharing; Colima: `colima start --mount <path>:w`; OrbStack shares the
+  whole Mac) and must not contain spaces.
+- **Bind mounts.** The node's data dir is bind-mounted at the same path into the master (or node) container and from
+  there into each run container, through the runtime's file sharing. The Docker socket the containers get is the VM's
+  `/var/run/docker.sock`; install.sh reads its group inside the VM (the Mac cannot) and writes it to `.env`.
+- **Start on login.** The containers restart with the Docker VM (`restart: unless-stopped`), so the runtime must start
+  when you sign in: Docker Desktop: Settings → General → "Start Docker Desktop when you sign in"; OrbStack: Settings →
+  "Start at login"; Colima: `brew services start colima`.
+- **Sleep.** A sleeping Mac pauses the VM and every run in it, and the master drops the node after a while. Keep it
+  awake while runs work, like the Linux nosleep step: System Settings → Energy (a laptop: Battery → Options) →
+  "Prevent automatic sleeping when the display is off", or `caffeinate -s` in a terminal (on power, as long as it runs).
+- **Memory and CPUs.** The node's capacity (the Nodes page and run placement) is the Docker VM's memory and CPUs, not
+  the Mac's: the node reads them inside its container. install.sh prints them and warns below about 4 GB. Raise them
+  in Docker Desktop: Settings → Resources; OrbStack: Settings → System → Memory limit; Colima:
+  `colima stop && colima start --memory 8 --cpu 4`.
+- **Address.** The master's URL uses the Mac's LAN address (the default route's interface, Wi-Fi or Ethernet); run
+  containers and other nodes reach the master there. A laptop that moves between networks gets another address: pass a
+  stable one with `--host` (a DHCP reservation, a VPN address) and re-run install.sh after it changes.
+  `host.docker.internal` reaches the Mac only from containers on it, not from browsers or other nodes, so install.sh
+  does not use it.
+- **Afterwards.** `cd ~/Library/VibeMachine && docker compose ps|logs -f master`; `install.sh --update`,
+  `--uninstall [--purge]` and `--dry-run` work as on Linux (`--update` finds the install in `~/Library`).
+- **Not yet.** `--native` (services and runs directly on macOS, without Docker) is refused on macOS for now (VM-2166).
+
+The CI job `macOS installer` runs install.sh's macOS paths on Apple Silicon and Intel runners (no Docker there: the
+missing-Docker guide, and with a stand-in docker CLI the dry run and `--no-start` per runtime;
+`scripts/install-macos-check.sh`).
 
 ## Requirements (Docker Compose)
 
