@@ -5,8 +5,9 @@
  */
 import { healthEpisode, type InboxItem } from '@vibem/shared';
 import { HeartPulse } from 'lucide-react';
-import { Link } from 'react-router';
+import { ENTITY_HIT, EntityLink } from './EntityLink.js';
 import { ago } from './format.js';
+import { ROW, RowLink, rowProps } from './rowlink.js';
 
 export interface HealthStatus {
   id: string;
@@ -60,11 +61,12 @@ const DOT: Record<InboxItem['urgency'], string> = { urgent: 'bg-red', normal: 'b
 
 export function HealthStrip({
   items,
-  projectName,
+  projectRef,
   now = Date.now(),
 }: {
   items: readonly InboxItem[];
-  projectName: (id: string) => string | undefined;
+  /** A cause's project (its link, VM-2163); undefined = unknown or deleted: no project shown. */
+  projectRef: (id: string) => { slug: string; name: string; internal?: boolean | undefined } | undefined;
   now?: number;
 }) {
   const causes = healthStatuses(items);
@@ -76,28 +78,41 @@ export function HealthStrip({
         {`Status · ${causes.length} open cause${causes.length === 1 ? '' : 's'}`}
       </h2>
       <ul className="divide-y divide-bd">
-        {causes.map((c) => (
-          <li key={c.id}>
-            <Link
-              to={`/inbox?item=${c.id}`}
-              className="flex min-w-0 items-start gap-2 px-4 py-2 hover:bg-s2 max-md:py-2.5"
-            >
+        {causes.map((c) => {
+          const project = c.project_id ? projectRef(c.project_id) : undefined;
+          return (
+            // The cause opens in the Inbox; its project is a link of its own (row pattern, VM-2163).
+            <li key={c.id} {...rowProps()} className={`${ROW} flex min-w-0 items-start gap-2 px-4 py-2 max-md:py-2.5`}>
               <span
                 aria-label={c.urgency}
                 className={`mt-[6px] inline-block size-2 shrink-0 rounded-full ${DOT[c.urgency]}`}
               />
               {/* Desktop: title and facts on one line; phones: the facts below the title, both beside the dot. */}
               <span className="flex min-w-0 flex-1 items-baseline gap-2 max-md:flex-col max-md:gap-0.5">
-                <span className="min-w-0 text-[13px] break-words md:truncate">{c.title}</span>
+                <RowLink
+                  to={`/inbox?item=${c.id}`}
+                  className={`min-w-0 text-[13px] break-words hover:underline md:truncate ${ENTITY_HIT}`}
+                >
+                  {c.title}
+                </RowLink>
                 <span className="shrink-0 text-[12px] text-tx3">
-                  {[c.project_id ? (projectName(c.project_id) ?? '') : '', statusFacts(c, now)]
-                    .filter(Boolean)
-                    .join(' · ')}
+                  {project ? (
+                    <>
+                      <EntityLink
+                        to={{ kind: 'project', slug: project.slug, internal: project.internal }}
+                        className={ENTITY_HIT}
+                      >
+                        {project.name}
+                      </EntityLink>
+                      {' · '}
+                    </>
+                  ) : null}
+                  {statusFacts(c, now)}
                 </span>
               </span>
-            </Link>
-          </li>
-        ))}
+            </li>
+          );
+        })}
       </ul>
     </section>
   );

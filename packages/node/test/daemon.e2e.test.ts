@@ -33,20 +33,35 @@ describe('vibem-node run daemon (task 30)', () => {
           stdio: ['ignore', 'pipe', 'pipe'],
         });
         let output = '';
-        child.stdout.on('data', (d: Buffer) => (output += d.toString()));
-        child.stderr.on('data', (d: Buffer) => (output += d.toString()));
+        // Wait for the retry itself (connect → waiting → connecting again, ~1 s backoff), not a fixed window: on a
+        // loaded node the bin may need seconds to start (VM-2164). The ceiling only bounds a daemon that never retries.
+        const connects = () => output.match(/state connecting/g)?.length ?? 0;
+        let retried: () => void = () => undefined;
+        const twice = new Promise<'retried'>((resolve) => (retried = () => resolve('retried')));
+        const collect = (d: Buffer) => {
+          output += d.toString();
+          if (connects() >= 2) retried();
+        };
+        child.stdout.on('data', collect);
+        child.stderr.on('data', collect);
         const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
-        const result = await Promise.race([exited, new Promise<'alive'>((r) => setTimeout(() => r('alive'), 4000))]);
+        let ceiling: NodeJS.Timeout | undefined;
+        const result = await Promise.race([
+          exited,
+          twice,
+          new Promise<'no retry'>((r) => (ceiling = setTimeout(() => r('no retry'), 25_000))),
+        ]);
+        clearTimeout(ceiling);
         child.kill('SIGTERM');
         const code = await exited;
-        expect(result, output).toBe('alive');
-        // It retried (connect → waiting → connecting again) and stops cleanly on SIGTERM.
-        expect(output.match(/state connecting/g)?.length ?? 0, output).toBeGreaterThanOrEqual(2);
+        // It retried while alive (an exit first resolves with the exit code) and stops cleanly on SIGTERM.
+        expect(result, output).toBe('retried');
+        expect(connects(), output).toBeGreaterThanOrEqual(2);
         expect(code, output).toBe(0);
       } finally {
         await rm(dir, { recursive: true, force: true });
       }
     },
-    15_000,
+    40_000,
   );
 });

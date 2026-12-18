@@ -52,7 +52,10 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { Link } from 'react-router';
+import { Link, useParams } from 'react-router';
+import { EntityLink } from '../../ui/EntityLink.js';
+import { SourceTag } from './SourceTag.js';
+import { ROW, RowButton, rowProps } from '../../ui/rowlink.js';
 import { api, errorMessage } from '../../lib/api.js';
 import { usePointerDrag, type DropHit } from '../../ui/dnd.js';
 import { ago, plural } from '../../ui/format.js';
@@ -66,7 +69,7 @@ import { LANDSCAPE_QUERY, PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { TAB_BAR_PX } from '../../ui/phoneBars.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { useSchedulerStatus } from '../../ui/scheduler.js';
-import { Segmented, Tag } from '../controls.js';
+import { Segmented } from '../controls.js';
 import { milestonesKey } from '../ProjectsPage.js';
 import { NotePrompt, TaskDrawer } from './TaskDrawer.js';
 import { AttachmentCounts, useTaskAttachmentCounts } from './TaskAttachments.js';
@@ -1809,6 +1812,7 @@ export function TaskCard({
   // The task's own run profile (VM-1913); a lane's shows on its header.
   const profile = runProfileSet(task.run_profile) ? task.run_profile : null;
   const ms = task.milestone_id ? msKey.get(task.milestone_id) : undefined;
+  const slug = useParams<{ slug: string }>().slug;
   const lane = useContext(LaneContext).get(task.id);
   const files = useContext(AttachmentCounts).get(task.id) ?? 0;
   const cost = useContext(TaskCostIndex).get(task.id);
@@ -1905,7 +1909,8 @@ export function TaskCard({
                 <RunProfileBadge profile={profile} />
               </span>
             ) : null}
-            {live ? <LiveMark live={live} /> : null}
+            {/* Phones: the card is the 44 px target (VM-2158), its meta line stays plain text. */}
+            {live ? <LiveMark live={live} links={false} /> : null}
           </div>
           {wait ? <OwnerWaitNote wait={wait} compact /> : null}
           {nowhere && task.status === 'ready' ? <ModeNowhereNote text={nowhere} compact /> : null}
@@ -1935,7 +1940,7 @@ export function TaskCard({
               <span className="ml-auto" />
             ) : (
               <span className="ml-auto min-w-0 truncate">
-                <Tag>{sourceLabel(task.source, projectName)}</Tag>
+                <SourceTag source={task.source} projectName={projectName} />
               </span>
             )}
             {onMove ? <MoveMenu task={task} onMove={onMove} className={compact ? 'ml-auto' : ''} /> : null}
@@ -1959,8 +1964,18 @@ export function TaskCard({
             <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-tx3">
               {live ? <LiveMark live={live} /> : null}
               {profile ? <RunProfileBadge profile={profile} /> : null}
-              {lane ? <span data-testid="card-source">{sourceLabel(task.source, projectName)}</span> : null}
-              {ms ? <span>{ms}</span> : null}
+              {lane ? (
+                <span data-testid="card-source">
+                  <SourceTag source={task.source} projectName={projectName} tag={false} />
+                </span>
+              ) : null}
+              {ms ? (
+                <EntityLink
+                  to={slug && task.milestone_id ? { kind: 'milestone', project: slug, id: task.milestone_id } : null}
+                >
+                  {ms}
+                </EntityLink>
+              ) : null}
               {task.mode !== 'any' ? <GlossaryTerm term="run mode">{task.mode}</GlossaryTerm> : null}
               {task.type !== 'feature' ? <span>{task.type}</span> : null}
               {task.depends_on.length ? <span>{`deps ${task.depends_on.length}`}</span> : null}
@@ -1988,8 +2003,20 @@ export function TaskCard({
 }
 
 /** "● dev run 1a2b3c4d · pi5-master": the run working on a task and its node (VM-397, DESIGN §4 TaskCard meta). */
-export function LiveMark({ live }: { live: LiveRun }) {
+export function LiveMark({
+  live,
+  links = true,
+}: {
+  live: LiveRun;
+  /** The run and node as links (VM-2158). */ links?: boolean;
+}) {
   const { run, node, down } = live;
+  const slug = useParams<{ slug: string }>().slug;
+  const runLink = (
+    <EntityLink to={links && slug ? { kind: 'run', project: slug, id: run.id, mode: run.mode } : null}>
+      {`${run.mode} ${shortRun(run.id)}`}
+    </EntityLink>
+  );
   // Its node stopped reporting (VM-683): red text, a still grey dot and "offline", as the chat's 'node offline' pill.
   return (
     <span
@@ -2008,7 +2035,18 @@ export function LiveMark({ live }: { live: LiveRun }) {
       />
       {/* The warning first (its node is named in the tooltip and the header): a narrow card cuts the end of the line. */}
       <span className="min-w-0 truncate">
-        {down ? `node offline · ${run.mode} ${shortRun(run.id)}` : `${run.mode} ${shortRun(run.id)} · ${node}`}
+        {down ? (
+          <>
+            {'node offline · '}
+            {runLink}
+          </>
+        ) : (
+          <>
+            {runLink}
+            {' · '}
+            <EntityLink to={links && run.node_id ? { kind: 'node', id: run.node_id } : null}>{node}</EntityLink>
+          </>
+        )}
       </span>
     </span>
   );
@@ -2316,6 +2354,7 @@ function TaskList({
   const grid = withMs
     ? 'grid grid-cols-[72px_minmax(0,1fr)_96px_40px_76px_minmax(0,140px)_80px] items-center gap-3'
     : 'grid grid-cols-[72px_minmax(0,1fr)_96px_40px_minmax(0,140px)_80px] items-center gap-3';
+  const slug = useParams<{ slug: string }>().slug;
   const laneOf = useContext(LaneContext);
   const waits = useContext(OwnerWaits);
   const lives = useContext(LiveRuns);
@@ -2351,13 +2390,19 @@ function TaskList({
           const live = lives.get(t.id);
           return (
             <li key={t.id} className={wait ? 'relative border-l-[3px] border-l-yellow bg-yellow/10' : 'relative'}>
-              <div className="flex min-w-0 items-center hover:bg-s2">
-                <button
-                  type="button"
-                  onClick={() => onOpen(t)}
+              {/* The row pattern (task 534, VM-2158): the key opens the task, a click on the row's plain text forwards to
+                  it, and the milestone, source and live run inside are links of their own. */}
+              <div {...rowProps()} className={`${ROW} flex min-w-0 items-center`}>
+                <div
                   className={`${grid} min-w-0 flex-1 py-2.5 pl-4 text-start text-[13px] max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-1`}
                 >
-                  <span className="font-mono text-[12px] text-tx3 max-lg:order-1">{t.key}</span>
+                  <RowButton
+                    onClick={() => onOpen(t)}
+                    aria-label={`${t.key} ${t.title}`}
+                    className="justify-self-start text-start font-mono text-[12px] text-tx3 max-lg:order-1"
+                  >
+                    {t.key}
+                  </RowButton>
                   <span className="min-w-0 max-lg:order-3 max-lg:col-span-2">
                     <span className="line-clamp-2 break-words">{t.title}</span>
                     {flags.length || lane || live ? (
@@ -2382,16 +2427,22 @@ function TaskList({
                   </span>
                   {withMs ? (
                     <span className="truncate font-mono text-[12px] text-tx3 max-lg:hidden">
-                      {(t.milestone_id && msKey.get(t.milestone_id)) || '—'}
+                      {t.milestone_id && msKey.get(t.milestone_id) ? (
+                        <EntityLink to={slug ? { kind: 'milestone', project: slug, id: t.milestone_id } : null}>
+                          {msKey.get(t.milestone_id)}
+                        </EntityLink>
+                      ) : (
+                        '—'
+                      )}
                     </span>
                   ) : null}
                   <span className="min-w-0 truncate max-lg:hidden">
-                    <Tag>{sourceLabel(t.source, projectName)}</Tag>
+                    <SourceTag source={t.source} projectName={projectName} />
                   </span>
                   <span className="text-right text-[12px] text-tx3 max-lg:order-5 max-lg:text-right">
                     {ago(t.updated_at)}
                   </span>
-                </button>
+                </div>
                 <span className="flex w-12 shrink-0 justify-center">
                   <MoveMenu task={t} className="" />
                 </span>

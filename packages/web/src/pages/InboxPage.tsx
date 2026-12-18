@@ -57,12 +57,14 @@ import { ago, clock, fullTime, messageFullTime, messageTime, sameDay } from '../
 import { DayDivider } from '../ui/DayDivider.js';
 import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, toneVar, type Tone } from '../ui/kit.js';
 import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
+import { ENTITY_HIT, EntityLink, type EntityRef } from '../ui/EntityLink.js';
 import { useAllProjects, useProjects } from '../ui/projects.js';
 import { useComposerKeys } from '../ui/composer.js';
 import { HeldItems, useLiveList } from '../ui/liveList.js';
 import { CredentialDialog } from './AccountAdd.js';
 import { DeviceLoginDialog } from './AccountLogins.js';
 import { Button, Segmented } from './controls.js';
+import { SkipMasterRelease } from './settings/MasterUpdateCard.js';
 import { OwnerCheckAnswer, OwnerChecklist, ownerCheckParts } from './OwnerCheck.js';
 import { CommandBlock } from './provisions/AddNodeDialog.js';
 import { DesignScreens, DesignVariants, isDesignReview, isVariantsReview, VARIANT_PICK } from './DesignScreens.js';
@@ -604,6 +606,19 @@ export function isUpdateDigest(item: Pick<InboxItem, 'type' | 'status' | 'dedup_
   );
 }
 
+/**
+ * The open updates digest with a newer master release (VM-2125: Skip this version): the digest's line
+ * "VibeMachine v0.4.0 → v0.5.0 (channel …)".
+ */
+export function isMasterUpdateItem(item: Pick<InboxItem, 'type' | 'status' | 'dedup_key' | 'context'>): boolean {
+  return (
+    item.type === 'update' &&
+    item.status === 'open' &&
+    item.dedup_key === 'updates' &&
+    /^VibeMachine \S+ → .+\(channel /m.test(item.context)
+  );
+}
+
 /** "Update all" (task VM-486): queues the tool update jobs with the offered versions; the digest follows them. */
 function UpdateAll() {
   const qc = useQueryClient();
@@ -776,6 +791,14 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
     }
     return p.status === 'archived' ? `${p.name} (archived)` : p.name;
   };
+  // The project of an item as a link (VM-2160): slug, the internal project (→ /controller), deleted = plain text.
+  const projectInfo = (id: string | null, ref?: InboxItem['project']): ProjectInfo | null => {
+    if (!id) return null;
+    const p = projectMap.get(id);
+    const slug = p?.slug ?? ref?.slug;
+    if (!slug) return null;
+    return { slug, internal: !!p?.internal, exists: !!p || !allProjects.data };
+  };
   const mutations = useInboxMutations();
   // One-click answers (task VM-930): held for the undo window, then sent.
   const answers = useHeldAnswers();
@@ -930,7 +953,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
         key={item.id}
         item={item}
         projectName={projectName}
-        projectSlug={(id) => (id ? (projectMap.get(id)?.slug ?? item.project?.slug) : undefined)}
+        projectInfo={(id) => projectInfo(id, item.project)}
         onClose={() => set('item', null)}
         mutations={mutations}
         similar={(i) => similarOpen(loaded, i)}
@@ -998,6 +1021,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
           group={row.group}
           project={first.project_id}
           projectName={projectName(first.project_id, first.project)}
+          {...questionGroupProject(projectInfo(first.project_id, first.project))}
           items={row.items}
         >
           {row.items.map(pickable)}
@@ -1709,7 +1733,7 @@ export function typeChipLabel(t: InboxType): string {
 function ExpandedCard({
   item,
   projectName,
-  projectSlug,
+  projectInfo,
   onClose,
   mutations,
   similar,
@@ -1717,7 +1741,7 @@ function ExpandedCard({
 }: {
   item: InboxItem;
   projectName: (id: string | null, ref?: InboxItem['project']) => string;
-  projectSlug: (id: string | null) => string | undefined;
+  projectInfo: (id: string | null) => ProjectInfo | null;
   onClose: () => void;
   mutations: Mutations;
   similar: (item: InboxItem) => InboxItem[];
@@ -1734,7 +1758,7 @@ function ExpandedCard({
         id={item.id}
         fallback={item}
         projectName={(id) => projectName(id, item.project)}
-        projectSlug={projectSlug}
+        projectInfo={projectInfo}
         onBack={onClose}
         mutations={mutations}
         similar={similar}
@@ -1746,7 +1770,16 @@ function ExpandedCard({
 
 // ── List card ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-function Pills({ item, project }: { item: InboxItem; project?: string }) {
+function Pills({
+  item,
+  project,
+  projectLink = null,
+}: {
+  item: InboxItem;
+  project?: string;
+  /** The project's page (VM-2160): the expanded card only; a list card's pills sit inside its open button. */
+  projectLink?: ProjectInfo | null;
+}) {
   const outcome = healthOutcome(item);
   return (
     <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-tx3">
@@ -1808,9 +1841,20 @@ function Pills({ item, project }: { item: InboxItem; project?: string }) {
       <span className="flex min-w-0 flex-1 basis-32 items-center gap-1 md:justify-end">
         {project ? (
           <>
-            <span className="min-w-0 truncate" title={project}>
-              {project}
-            </span>
+            {projectLink ? (
+              <EntityLink
+                to={{ kind: 'project', slug: projectLink.slug, internal: projectLink.internal }}
+                exists={projectLink.exists}
+                className={`min-w-0 break-words [overflow-wrap:anywhere] ${ENTITY_HIT}`}
+                title={project}
+              >
+                {project}
+              </EntityLink>
+            ) : (
+              <span className="min-w-0 truncate" title={project}>
+                {project}
+              </span>
+            )}
             <span aria-hidden>·</span>
           </>
         ) : null}
@@ -1969,6 +2013,11 @@ function InboxCard({
         {isUpdateDigest(item) ? (
           <div className="px-3 pb-2.5">
             <UpdateAll />
+          </div>
+        ) : null}
+        {isMasterUpdateItem(item) ? (
+          <div className="px-3 pb-2.5">
+            <SkipMasterRelease />
           </div>
         ) : null}
         {item.type === 'health' && item.status === 'open' ? (
@@ -2144,7 +2193,7 @@ function InboxDetail({
   id,
   fallback,
   projectName,
-  projectSlug,
+  projectInfo,
   onBack,
   mutations,
   similar,
@@ -2153,7 +2202,7 @@ function InboxDetail({
   id: string;
   fallback: InboxItem | undefined;
   projectName: (id: string | null) => string;
-  projectSlug: (id: string | null) => string | undefined;
+  projectInfo: (id: string | null) => ProjectInfo | null;
   onBack: () => void;
   onDiscuss?: () => void;
   mutations: Mutations;
@@ -2191,12 +2240,41 @@ function InboxDetail({
         key={item.id}
         item={item}
         project={projectName(item.project_id)}
-        slug={projectSlug(item.project_id)}
+        info={projectInfo(item.project_id)}
         mutations={mutations}
         similar={similar(item)}
         {...(onDiscuss ? { onDiscuss } : {})}
       />
     </div>
+  );
+}
+
+/** An item's project as a link target (VM-2160): slug, the internal project, deleted = `exists: false`. */
+type ProjectInfo = { slug: string; internal: boolean; exists: boolean };
+
+/** QuestionGroup's project link props (VM-2160). */
+function questionGroupProject(info: ProjectInfo | null) {
+  return info ? { slug: info.slug, internal: info.internal, projectExists: info.exists } : {};
+}
+
+/** A run of the item's project; the internal project's runs are the Controller's sessions (→ /controller). */
+function runRef(info: ProjectInfo | null, id: string): EntityRef | null {
+  if (!info) return null;
+  return { kind: 'run', project: info.slug, id, ...(info.internal ? { mode: 'controller' } : {}) };
+}
+
+/** `created_by` with a run id (`run:<id>`) as a link to that run (VM-2160); anything else as text. */
+function CreatedBy({ by, info }: { by: string; info: ProjectInfo | null }) {
+  const m = /^run:([0-9A-HJKMNP-TV-Z]{26})$/i.exec(by);
+  const ref = m ? runRef(info, m[1]!) : null;
+  if (!ref) return <>{by}</>;
+  return (
+    <>
+      run{' '}
+      <EntityLink to={ref} exists={info?.exists ?? true} className={`font-mono ${ENTITY_HIT}`} title={m![1]}>
+        {m![1]!.slice(0, 10)}
+      </EntityLink>
+    </>
   );
 }
 
@@ -2239,11 +2317,31 @@ function ReloginAction({ accountId, nodeId }: { accountId: string; nodeId: strin
         Re-login
       </Button>
       <span className="min-w-0 text-[12px] break-words text-tx3">
-        {!a
-          ? 'Loading the account…'
-          : kind === 'device'
-            ? `Device login of ${a.name} on ${node.data?.name ?? 'the node'}`
-            : `Store a fresh credential for ${a.name}`}
+        {!a ? (
+          'Loading the account…'
+        ) : kind === 'device' ? (
+          <>
+            Device login of{' '}
+            <EntityLink to={{ kind: 'account', id: a.id }} className={ENTITY_HIT}>
+              {a.name}
+            </EntityLink>{' '}
+            on{' '}
+            {node.data ? (
+              <EntityLink to={{ kind: 'node', id: node.data.id }} className={ENTITY_HIT}>
+                {node.data.name}
+              </EntityLink>
+            ) : (
+              'the node'
+            )}
+          </>
+        ) : (
+          <>
+            Store a fresh credential for{' '}
+            <EntityLink to={{ kind: 'account', id: a.id }} className={ENTITY_HIT}>
+              {a.name}
+            </EntityLink>
+          </>
+        )}
       </span>
       {open && a && kind === 'device' && node.data ? (
         <DeviceLoginDialog account={a} node={node.data} onClose={() => setOpen(false)} />
@@ -2304,14 +2402,15 @@ function ProvisionSection({ itemId }: { itemId: string }) {
 function DetailCard({
   item,
   project,
-  slug,
+  info,
   mutations,
   similar = [],
   onDiscuss,
 }: {
   item: InboxItem;
   project: string;
-  slug: string | undefined;
+  /** The project's link (VM-2160); null = a global item. */
+  info: ProjectInfo | null;
   mutations: Mutations;
   /** Open health items of the same check family (task VM-447). */
   similar?: InboxItem[];
@@ -2385,6 +2484,7 @@ function DetailCard({
   const approval = item.type === 'approval' && !textFirst;
   // Answer stays for what an option click cannot send: a free-text answer and an option that needs a text.
   const showAnswer = showsAnswerButton(item, option, text);
+  const slug = info?.slug;
   const controllerPath = slug ? `/projects/${slug}/controller` : '/controller';
   // Action errors show right under the buttons (on a phone the card bottom is below the fold, task 430).
   const actionError = [answer, resolve, discuss, take].find((m) => m.isError)?.error;
@@ -2414,7 +2514,7 @@ function DetailCard({
         className="flex flex-col gap-2 border-l-[3px] py-3 pr-12 pl-4 max-md:pr-14"
         style={{ borderLeftColor: toneVar(edgeTone(item.type, item.urgency)) }}
       >
-        <Pills item={item} project={project} />
+        <Pills item={item} project={project} projectLink={info} />
         <h2 className="text-[16px] leading-snug font-[650] break-words">
           <TaskKeyText text={item.title} />
         </h2>
@@ -2442,15 +2542,42 @@ function DetailCard({
               cause <span className="text-tx2">{CONTROLLER_REQUEST_CAUSE_LABELS[item.cause]}</span>
             </Link>
           ) : null}
-          {item.task_ids.length ? (
+          {item.tasks?.length && slug ? (
+            <span className="min-w-0 break-words" data-testid="linked-tasks">
+              {item.tasks.length === 1 ? 'task' : 'tasks'}{' '}
+              {item.tasks.map((t, i) => (
+                <Fragment key={t.id}>
+                  {i > 0 ? ', ' : null}
+                  <EntityLink
+                    to={{ kind: 'task', project: slug, key: t.key }}
+                    exists={info?.exists ?? true}
+                    className={`font-mono text-tx2 ${ENTITY_HIT}`}
+                    title={t.title}
+                  >
+                    {t.key}
+                  </EntityLink>
+                </Fragment>
+              ))}
+            </span>
+          ) : item.task_ids.length ? (
             <span>{item.task_ids.length === 1 ? '1 linked task' : `${item.task_ids.length} linked tasks`}</span>
           ) : null}
-          {item.run_id ? (
+          {/* The asking run shows once: in "by run:…" when it made the item (VM-2160). */}
+          {item.run_id && item.created_by !== `run:${item.run_id}` ? (
             <span>
-              run <span className="font-mono text-tx2">{item.run_id.slice(0, 10)}</span>
+              run{' '}
+              <EntityLink
+                to={runRef(info, item.run_id)}
+                exists={info?.exists ?? true}
+                className={`font-mono text-tx2 ${ENTITY_HIT}`}
+              >
+                {item.run_id.slice(0, 10)}
+              </EntityLink>
             </span>
           ) : null}
-          <span className="min-w-0 break-words">by {item.created_by}</span>
+          <span className="min-w-0 break-words">
+            by <CreatedBy by={item.created_by} info={info} />
+          </span>
           {open && item.auto_resolve_at ? (
             <span title={fullTime(item.auto_resolve_at)}>
               {autoResolveLead(item.type, item.auto_resolve_at)}
@@ -2547,6 +2674,11 @@ function DetailCard({
             Installs the offered tool versions on their nodes (smoke-tested; running sessions keep theirs). OS updates
             and node agents are applied with the commands above.
           </p>
+        </Section>
+      ) : null}
+      {isMasterUpdateItem(item) ? (
+        <Section label="VibeMachine release">
+          <SkipMasterRelease />
         </Section>
       ) : null}
       {open && item.type === 'health' ? (

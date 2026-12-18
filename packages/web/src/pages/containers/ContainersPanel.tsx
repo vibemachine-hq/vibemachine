@@ -5,6 +5,7 @@
  * delete) and volumes (kind, driver, delete). The node variant adds an "Unmanaged" read-only group (no actions).
  * Terminals into containers come with task 169.
  */
+import { EntityLink } from '../../ui/EntityLink.js';
 import type { Job, JobAccepted, Node, NodeInventoryView, Project, ProjectContainers } from '@vibem/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileText, MoreHorizontal, Plus, RotateCw, Square, SquareTerminal, Trash2 } from 'lucide-react';
@@ -557,7 +558,11 @@ function ContainerRow({
       <td className={`${td} pl-4`}>
         <ContainerName c={c} scope={scope} />
       </td>
-      {scope.project ? <td className={`${td} truncate text-tx2`}>{c.node_name}</td> : null}
+      {scope.project ? (
+        <td className={`${td} truncate text-tx2`}>
+          <EntityLink to={{ kind: 'node', id: c.node_id }}>{c.node_name}</EntityLink>
+        </td>
+      ) : null}
       {compact ? (
         <td className={td}>
           <span className="flex min-w-0 flex-col gap-0.5">
@@ -620,7 +625,7 @@ function ContainerCard({ c, scope, onLogs }: { c: CContainer; scope: Scope; onLo
       </p>
       <p className="flex flex-wrap gap-x-3 text-[12px] text-tx2">
         <span>{c.status}</span>
-        {scope.project ? <span>{c.node_name}</span> : null}
+        {scope.project ? <EntityLink to={{ kind: 'node', id: c.node_id }}>{c.node_name}</EntityLink> : null}
         {ports.length ? (
           <span className="font-mono text-[11px]">
             <Ports ports={c.ports} />
@@ -970,7 +975,12 @@ function ImageRow({ i, scope, current }: { i: CImage; scope: Scope; current: boo
         {!i.managed ? <Pill tone="gray">unmanaged</Pill> : i.kind ? <Pill tone="tx3">{kindLabel(i.kind)}</Pill> : null}
       </span>
       {scope.project ? (
-        <span className="w-[90px] truncate text-[12px] text-tx2 max-md:w-auto">{i.node_name}</span>
+        <EntityLink
+          to={{ kind: 'node', id: i.node_id }}
+          className="inline-block w-[90px] truncate text-[12px] text-tx2 max-md:w-auto"
+        >
+          {i.node_name}
+        </EntityLink>
       ) : null}
       <span className="w-[64px] text-right font-mono text-[12px] text-tx2 max-md:w-auto">{bytes(i.size_bytes)}</span>
       <span className="w-[190px] text-[12px] text-tx3 max-md:w-auto" title={fullTime(i.created_at)}>
@@ -1039,7 +1049,11 @@ function VolumeRow({ v, scope }: { v: CVolume; scope: Scope }) {
         {v.name}
       </span>
       {!v.managed ? <Pill tone="gray">unmanaged</Pill> : v.kind ? <Pill tone="tx3">{kindLabel(v.kind)}</Pill> : null}
-      {scope.project ? <span className="text-[12px] text-tx2">{v.node_name}</span> : null}
+      {scope.project ? (
+        <EntityLink to={{ kind: 'node', id: v.node_id }} className="text-[12px] text-tx2">
+          {v.node_name}
+        </EntityLink>
+      ) : null}
       <span className="text-[12px] text-tx3">{v.driver}</span>
       {v.created_at ? (
         <span className="text-[12px] text-tx3" title={fullTime(v.created_at)}>{`created ${ago(v.created_at)}`}</span>

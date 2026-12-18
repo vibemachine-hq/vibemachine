@@ -35,11 +35,13 @@ const source: ReleaseSource = {
   digest: async (tag) => (tag === 'v0.5.0' ? DIGEST : null),
 };
 
-/** A master; `install` = installed with install.sh into that dir. */
-async function boot(opts: { install?: string } = {}): Promise<void> {
+/** A master; `install` = installed with install.sh into that dir; `version` = its build; `keep` = the same database. */
+async function boot(opts: { install?: string; version?: string; keep?: boolean } = {}): Promise<void> {
   await app?.close();
-  db?.close();
-  db = memoryDb();
+  if (!opts.keep) {
+    db?.close();
+    db = memoryDb();
+  }
   const tokens = new TokenService({ repos: db.repos });
   owner = tokens.create({ scope: 'owner' }).secret;
   global = tokens.create({ scope: 'controller:global' }).secret;
@@ -52,11 +54,11 @@ async function boot(opts: { install?: string } = {}): Promise<void> {
     db,
     tokens,
     buildInfo: {
-      version: '0.4.0',
+      version: opts.version ?? '0.4.0',
       commit: null,
       dirty: null,
       built_at: null,
-      image: 'ghcr.io/vibemachine-hq/vibemachine:v0.4.0',
+      image: `ghcr.io/vibemachine-hq/vibemachine:v${opts.version ?? '0.4.0'}`,
       release: true,
     },
     releaseSource: source,
@@ -182,5 +184,58 @@ describe('master update check (VM-1334)', () => {
     const ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
     expect((await call('GET', '/system/update', ctl)).status).toBe(200);
     expect((await call('POST', '/system/update/check', ctl)).status).toBe(403);
+  });
+
+  describe('skip this version (VM-2125)', () => {
+    const status = async () => (await call('GET', '/system/update', owner)).body as unknown as MasterUpdateStatus;
+    const skip = (version: string | null) => call('PATCH', '/config', owner, { updates: { skipped_version: version } });
+
+    it('skipping the available release resolves its Updates item; Settings still shows it as skipped', async () => {
+      await call('POST', '/system/update/check', owner);
+      expect(updateItems()).toHaveLength(1);
+      const patched = await skip('0.5.0');
+      expect(patched.status, JSON.stringify(patched.body)).toBe(200);
+      expect(updateItems()).toHaveLength(0);
+      const s = await status();
+      expect(s).toMatchObject({ available: true, skipped: true, skipped_version: '0.5.0' });
+      expect(s.latest?.tag).toBe('v0.5.0');
+      // The command to install it anyway stays.
+      expect(s.how.source).toBe('none');
+      // A later check of the same release brings nothing back.
+      await call('POST', '/system/update/check', owner);
+      expect(updateItems()).toHaveLength(0);
+      // Undo skip: the item is back.
+      expect((await skip(null)).status).toBe(200);
+      expect(updateItems()).toHaveLength(1);
+      expect(await status()).toMatchObject({ skipped: false, skipped_version: null });
+    });
+
+    it('a newer release than the skipped one notifies again', async () => {
+      await call('POST', '/system/update/check', owner);
+      await skip('0.5.0');
+      expect(updateItems()).toHaveLength(0);
+      tags = [...tags, 'v0.5.1'];
+      await call('POST', '/system/update/check', owner);
+      const items = updateItems();
+      expect(items).toHaveLength(1);
+      expect(items[0]!.title).toContain('VibeMachine v0.5.1');
+      expect(await status()).toMatchObject({ available: true, skipped: false, skipped_version: '0.5.0' });
+    });
+
+    it('a master that runs the skipped release or a newer one clears the skip', async () => {
+      await skip('0.5.0');
+      // Still older: the skip stays.
+      await boot({ version: '0.4.1', keep: true });
+      expect((await status()).skipped_version).toBe('0.5.0');
+      await boot({ version: '0.5.0', keep: true });
+      expect((await status()).skipped_version).toBeNull();
+      expect(
+        (db.repos.config.get()?.data as { updates?: { skipped_version?: unknown } }).updates?.skipped_version,
+      ).toBeUndefined();
+    });
+
+    it('a version that is no version is refused', async () => {
+      expect((await skip('latest')).status).toBe(400);
+    });
   });
 });

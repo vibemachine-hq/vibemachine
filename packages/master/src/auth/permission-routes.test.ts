@@ -117,6 +117,9 @@ describe('route capabilities (VM-898)', () => {
       // VM-1344: the master update status is a read for every controller (API.md: O C); no controller-wide system read
       // capability exists (system.read is the global controller's only), so its scope decides.
       'getMasterUpdate',
+      // VM-2122: the global controller's own chats (O CG): no project controller or run reaches it, and no capability
+      // is the global controller's alone for a read of its own sessions, so its scope decides.
+      'getControllerChats',
     ]);
     const unmapped = Object.entries(routes as Record<string, { scopes: readonly string[] }>)
       .filter(([, r]) => r.scopes.some((s) => s === 'run' || s === 'controller' || s === 'global_controller'))

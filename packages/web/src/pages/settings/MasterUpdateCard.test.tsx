@@ -31,6 +31,8 @@ const status = (over: Partial<MasterUpdateStatus> = {}): MasterUpdateStatus => (
     url: 'https://github.com/vibemachine-hq/vibemachine/releases/tag/v0.5.0',
   },
   available: true,
+  skipped_version: null,
+  skipped: false,
   checked_at: hourAgo,
   next_check_at: hourAgo,
   error: null,
@@ -67,6 +69,8 @@ describe('VibeMachine updates card (VM-1334)', () => {
     expect(html).toContain('aria-label="Copy Update command"');
     expect(html).not.toContain('Update now');
     expect(html).toContain('Check now');
+    expect(html).toContain('aria-label="Skip VibeMachine v0.5.0"');
+    expect(html).not.toContain('Undo skip');
     expect(html).not.toMatch(/undefined|NaN/);
   });
 
@@ -91,6 +95,22 @@ describe('VibeMachine updates card (VM-1334)', () => {
     expect(html).toContain('Changes on GitHub');
     expect(html).toContain('pre-release');
     expect(html).not.toMatch(/undefined|NaN/);
+  });
+
+  it('a skipped release (VM-2125): calm, no notes, its command and Undo skip', () => {
+    const html = render(status({ skipped: true, skipped_version: '0.5.0' }));
+    expect(html).toContain('data-testid="master-update-skipped"');
+    expect(html).toContain('v0.5.0<!-- --> available (skipped)');
+    expect(html).toContain('Undo skip');
+    expect(html).toContain('--update --version v0.5.0 --dir /srv/vibem');
+    expect(html).not.toContain('One-click update of the master');
+    expect(html).not.toContain('data-testid="master-update-available"');
+    expect(html).not.toContain('Skip VibeMachine');
+    expect(html).not.toMatch(/undefined|NaN/);
+    // A newer release than the skipped one: the notice is back with its Skip button.
+    const newer = render(status({ skipped: false, skipped_version: '0.4.5' }));
+    expect(newer).toContain('data-testid="master-update-available"');
+    expect(newer).toContain('aria-label="Skip VibeMachine v0.5.0"');
   });
 
   it('up to date: no command', () => {

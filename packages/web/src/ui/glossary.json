@@ -37,7 +37,7 @@
   },
   "diagnosis": {
     "label": "diagnosis",
-    "description": "A diagnosis gathers checks about the master, nodes and project setup. It helps explain why a run cannot start or finish."
+    "description": "A diagnosis is a failed run or merge problem handed to the controller with its facts. The controller finds the cause, acts on it and reports the outcome in one line."
   },
   "controller": {
     "label": "controller",
@@ -53,7 +53,7 @@
   },
   "integration": {
     "label": "integration",
-    "description": "An integration connects VibeMachine to an external service. Examples include git hosting, notifications and identity providers."
+    "description": "An integration connects VibeMachine to an external service. Examples include git hosting, a container registry, notifications, AI accounts and issue trackers."
   },
   "pre-merge gate": {
     "label": "pre-merge gate",

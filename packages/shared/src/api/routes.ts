@@ -337,6 +337,11 @@ import {
   RunMonitor,
   RunCompactRequest,
   ControllerPendingList,
+  ControllerChat,
+  ControllerChatCreate,
+  ControllerChatList,
+  ControllerChatPatch,
+  ControllerChatQuery,
   RunInputList,
   RunInputPatch,
   RunInputRecord,
@@ -2903,17 +2908,23 @@ const coreRoutes = defineRoutes({
   getGlobalController: {
     method: 'GET',
     path: '/controller',
-    summary: "The global controller's session (task 77): its current controller run (404 when there is none)",
+    summary:
+      "The global controller's session (task 77): its current controller run (404 when there is none). " +
+      'Without `?chat=` (or `chat=main`) the main chat; `?chat=<id>` one of its other chats (VM-2120)',
     tags: ['runs'],
     scopes: [O],
+    query: ControllerChatQuery,
     response: Run,
   },
   getGlobalControllerPending: {
     method: 'GET',
     path: '/controller/pending',
-    summary: 'Messages held for the global controller while it is at its usage limit (task VM-645), oldest first',
+    summary:
+      'Messages held for the global controller while it is at its usage limit (task VM-645), oldest first. ' +
+      'Without `?chat=` (or `chat=main`) the main chat; `?chat=<id>` one of its other chats (VM-2120)',
     tags: ['runs'],
     scopes: [O],
+    query: ControllerChatQuery,
     response: ControllerPendingList,
   },
   sayGlobalController: {
@@ -2921,12 +2932,59 @@ const coreRoutes = defineRoutes({
     path: '/controller',
     summary:
       'A message to the global controller (task 77): delivered to its session, resuming an idle one, or starting a new ' +
-      'interactive controller run (scope `controller:global`) in the internal project',
+      'interactive controller run (scope `controller:global`) in the internal project. Without `?chat=` (or `chat=main`) the main chat; `?chat=<id>` one of its other chats (VM-2120); a ' +
+      'closed or unknown chat → 404',
     tags: ['runs'],
     scopes: [O],
+    query: ControllerChatQuery,
     body: RunInputRequest,
     response: Run,
     bodyLimit: ATTACHMENT_BODY_LIMIT,
+  },
+  getControllerChats: {
+    method: 'GET',
+    path: '/controller/chats',
+    summary:
+      "The global controller's open chats (VM-2120), the main chat first: each its own provider session and " +
+      'history; memory, inbox and the workspace repo are shared',
+    tags: ['runs'],
+    scopes: [O, CG],
+    response: ControllerChatList,
+  },
+  createControllerChat: {
+    method: 'POST',
+    path: '/controller/chats',
+    summary:
+      'A new chat with the global controller (VM-2120), started with `text` when given; at most 5 open chats (the ' +
+      'main one included): another → 409 `chat_limit`',
+    tags: ['runs'],
+    scopes: [O],
+    body: ControllerChatCreate,
+    response: ControllerChat,
+  },
+  patchControllerChat: {
+    method: 'PATCH',
+    path: '/controller/chats/:chat',
+    summary:
+      'Rename a chat with the global controller (VM-2117; `main` for the main chat), or make it the main chat ' +
+      '(`main: true`): its sessions become the main chat (id `main`, where events nobody addressed land) and the ' +
+      "former main chat's take its id; a closed or unknown chat → 404",
+    tags: ['runs'],
+    scopes: [O],
+    params: z.object({ chat: z.string().min(1).max(40) }),
+    body: ControllerChatPatch,
+    response: ControllerChat,
+  },
+  closeControllerChat: {
+    method: 'DELETE',
+    path: '/controller/chats/:chat',
+    summary:
+      'Close a chat with the global controller (VM-2120): its session ends (refresh summary, its branch merged) and ' +
+      'the chat leaves the list; the main chat → 409 `main_chat`, an unknown one → 404',
+    tags: ['runs'],
+    scopes: [O],
+    params: z.object({ chat: z.string().min(1).max(40) }),
+    response: ControllerChat,
   },
   startChat: {
     method: 'POST',
@@ -2959,9 +3017,10 @@ const coreRoutes = defineRoutes({
     path: '/controller/refresh',
     summary:
       'Refresh the global controller (task 78): end its session after writing a summary; the next message starts ' +
-      'a fresh session with it',
+      'a fresh session with it. Without `?chat=` (or `chat=main`) the main chat; `?chat=<id>` one of its other chats (VM-2120)',
     tags: ['runs'],
     scopes: [O],
+    query: ControllerChatQuery,
     response: Run,
   },
   compactRun: {
@@ -2993,9 +3052,11 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/controller/compact',
     summary:
-      'Compact the global controller session in place (task VM-79); the global controller may compact its own session',
+      'Compact the global controller session in place (task VM-79); the global controller may compact its own session. ' +
+      'Without `?chat=` (or `chat=main`) the main chat; `?chat=<id>` one of its other chats (VM-2120)',
     tags: ['runs'],
     scopes: [O, CG],
+    query: ControllerChatQuery,
     body: RunCompactRequest,
     response: Run,
   },

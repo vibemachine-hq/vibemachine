@@ -108,8 +108,8 @@ export interface SchedulerOptions {
     whyIdle?(projectId: string, lane: string | null): string | null;
   };
   /**
-   * Why a new dev run could take no task now (VM-1873): the work cycle gate of `vibem next` (`closedDevPhase`, 409
-   * `cycle_full`), else null. While it is set no start path starts a dev run — it would end empty — and the streams
+   * Why a new dev run could take no task now (VM-1873, VM-2126): the dev gate of `vibem next` (`devGate`: 409
+   * `review_queue_full` at `workflow.max_review_tasks`, `cycle_full` after a closed direct-mode dev phase), else null. While it is set no start path starts a dev run — it would end empty — and the streams
    * show it as their waiting reason. Active runs keep their own tasks.
    */
   cycleFull?: (project: Project) => string | null;
@@ -904,7 +904,10 @@ export class Scheduler {
       if (choice.mode === null) {
         // Not "no work" when work waits on a mode no node can run (VM-770).
         const blocked = [this.blockedText(project), ...this.sideBlocked(project)].filter((b): b is string => !!b);
+        // Dev work held by a full review queue (VM-2126) waits, it is not idle.
+        const gate = choice.inputs?.dev_work ? this.cycleGate(project) : null;
         if (blocked.length) entry('waiting', blocked.join('; '));
+        else if (gate) entry('waiting', gate);
         else entry('idle', choice.reason);
         this.addStreams(projects[projects.length - 1]!, project, config, choice, [], full);
         continue;

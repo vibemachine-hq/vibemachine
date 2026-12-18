@@ -1638,6 +1638,10 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await expect(limits.locator('[data-setting="modes.test.finish_timeout_minutes"]')).toHaveCount(0);
       await expect(section.getByTestId('cycle-live-line')).toHaveText(/^(Cycle \d+|No cycle yet)/);
       await expect(section.locator('[data-setting="workflow.max_dev_runs"]')).toHaveCount(1);
+      // VM-2126: the review-queue limit beside the run limits of the cycle.
+      await expect(section.locator('[data-subgroup="cycle"] [data-setting="workflow.max_review_tasks"]')).toHaveCount(
+        1,
+      );
       await expect(section.locator('[data-setting="modes.dev.max_run_minutes"]')).toContainText(
         /No new task in the last \d+ min, time warning \d+ min before the end/,
       );

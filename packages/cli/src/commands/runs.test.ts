@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Run } from '@vibem/shared';
-import { controlDetail, memoryUsed, monitorLines, pauseLines, pidsUsed, runState } from './runs.js';
+import { controlDetail, memoryUsed, monitorLines, pauseLines, pidsUsed, reviewQueueLines, runState } from './runs.js';
 import { drainLines } from './admin.js';
 
 describe('vibem run show memory (task VM-441)', () => {
@@ -388,6 +388,16 @@ describe('waiting state and background tasks (task VM-241)', () => {
     expect(lines).toContain(
       'background [running 8m00s] Run the full quality gate — scripts/gate.sh > /tmp/gate.log 2>&1',
     );
+  });
+});
+
+describe('review queue in run mode (VM-2126)', () => {
+  it('names the count and the limit, and that dev is paused at it', () => {
+    expect(reviewQueueLines(undefined)).toEqual([]);
+    expect(reviewQueueLines({ review: 3, limit: 15, full: false })).toEqual(['review queue: 3 in review, limit 15']);
+    expect(reviewQueueLines({ review: 15, limit: 15, full: true })).toEqual([
+      'review queue: 15 in review, limit 15  dev paused: test runs verify first',
+    ]);
   });
 });
 

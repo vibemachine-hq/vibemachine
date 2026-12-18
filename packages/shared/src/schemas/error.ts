@@ -44,7 +44,11 @@ export const ERROR_CODES = [
    * VM-1607): `details {context_tokens, context_window, share}`; finish the current task, hand it over, end the run.
    */
   'context_full',
-  /** The name of `cycle_full` before VM-1606 (kept for one release; the master answers `cycle_full`). */
+  /**
+   * A dev run asked for a task that is not its own while `workflow.max_review_tasks` tasks wait in review (409, tasks
+   * VM-88, VM-2126; every `workflow.mode`): `details {review, limit}`; finish the current task, hand it over and end the
+   * run — test runs verify the queue first.
+   */
   'review_queue_full',
   /**
    * A work run with less than `modes.<mode>.min_minutes_for_new_task` left asked for a task it has not claimed (409,

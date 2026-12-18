@@ -13,6 +13,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { ChatRequestCard } from '../transcript/ChatRequestCard.js';
 import { Markdown } from '../transcript/markdown.js';
+import { ENTITY_HIT, EntityLink } from '../ui/EntityLink.js';
 import { ago, plural } from '../ui/format.js';
 import { Chip, EmptyState, ErrorLine, LoadError, Pill, type Tone } from '../ui/kit.js';
 import { Button, INPUT } from './controls.js';
@@ -211,7 +212,16 @@ function NeedsMeCard({ item, onDone }: { item: NeedsMeItem; onDone: () => void }
           <Pill tone={kindTone(item)}>{needsMeKindLabel(item.kind)}</Pill>
           {item.blocking ? <Pill tone="ac">blocking</Pill> : null}
           {item.urgency === 'urgent' ? <Pill tone="red">urgent</Pill> : null}
-          <span className="min-w-0 truncate">{item.project ? item.project.name : 'Global'}</span>
+          {item.project ? (
+            <EntityLink
+              to={{ kind: 'project', slug: item.project.slug, internal: item.project.internal }}
+              className={`min-w-0 break-words [overflow-wrap:anywhere] ${ENTITY_HIT}`}
+            >
+              {item.project.name}
+            </EntityLink>
+          ) : (
+            <span>Global</span>
+          )}
           <span aria-hidden>·</span>
           <span className="shrink-0">{ago(item.created_at)}</span>
           <span className="flex-1" />

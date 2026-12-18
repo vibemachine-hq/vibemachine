@@ -1,9 +1,11 @@
 /**
- * The work cycle gate for dev runs (task VM-1606, before: the review-queue gate of VM-88; the cycle size went with
- * VM-1786). Only `workflow.mode` direct has one: once its dev phase (the first dev run started after the last merge or
+ * The gates for dev runs. The review-queue limit (VM-2126, the VM-88 gate back for every `workflow.mode`): at
+ * `workflow.max_review_tasks` dev tasks in review a dev run asking for another task gets 409 `review_queue_full`, no dev
+ * run starts and test runs start at once. The work cycle gate (task VM-1606; the cycle size went with VM-1786): only
+ * `workflow.mode` direct has one: once its dev phase (the first dev run started after the last merge or
  * test run) is `cycle.max_hours` old and a following phase has work (dev tasks in review, a ready merge task), a dev
  * run asking for another task gets 409 `cycle_full` and its prompt tells it to finish, hand over and end, so the merge
- * and test phases follow. Parallel mode has no gate: test runs start beside dev as soon as a task waits in review.
+ * and test phases follow. Parallel mode has no phase gate: test runs start beside dev as soon as a task waits in review.
  * A run's own tasks and those it filed itself (`created_by` `run:<id>`, VM-881) stay allowed. Merge, design and
  * research tasks are not counted; neither are designs waiting for their review item (VM-218) and tasks behind an
  * owner's merge hold (VM-856).
@@ -130,22 +132,82 @@ export function closedDevPhase(
   return next ? { hours, max_hours: config.cycle.max_hours } : null;
 }
 
+/** The review queue at its limit (VM-2126): dev tasks in review ({@link CycleState.review}) and `max_review_tasks`. */
+export interface ReviewQueue {
+  review: number;
+  limit: number;
+}
+
+/** "15 in review, limit 15": how the pause is named everywhere (CLI, UI, scheduler, 409). */
+export const reviewQueueText = (q: ReviewQueue) => `${q.review} in review, limit ${q.limit}`;
+
+/** Whether `review` tasks reach `limit` (`workflow.max_review_tasks`, 0 = off). */
+export const isReviewQueueFull = (review: number, limit: number) => limit > 0 && review >= limit;
+
 /**
- * The scheduler's side of the gate (VM-1873): why a new dev run could take no task now, else null. A dev run started
- * while the dev phase is closed would get `cycle_full` and end empty, so no start path starts one.
+ * The review-queue limit (VM-2126, the VM-88 gate for every `workflow.mode`): the project's dev tasks waiting in review
+ * when they reach `workflow.max_review_tasks`, else null (also at 0 = off). Counted like {@link cycleState}: tasks no
+ * test run can take now (behind an owner's merge hold, waiting for dev work) do not count, so the pause never waits
+ * for work only dev or the owner can move.
  */
-export function cycleFullReason(repos: CycleRepos, project: Project, now = Date.now()): string | null {
+export function reviewQueueFull(repos: CycleRepos, project: Project): ReviewQueue | null {
+  const config = cycleConfig(repos, project);
+  const limit = config?.workflow.max_review_tasks ?? 0;
+  if (!config || limit <= 0) return null;
+  const review = cycleState(repos, project.id, config.cycle).review;
+  return isReviewQueueFull(review, limit) ? { review, limit } : null;
+}
+
+/** Why a dev run may take no new task now (VM-1873, VM-2126): the 409 a run gets and the reason the scheduler shows. */
+export interface DevGate {
+  code: 'review_queue_full' | 'cycle_full';
+  /** The 409 message to the run. */
+  message: string;
+  /** Why no dev run starts (scheduler, stream status). */
+  reason: string;
+  details: Record<string, number>;
+}
+
+/** The dev gate of a project: a full review queue first, then a closed direct-mode dev phase; else null. */
+export function devGate(repos: CycleRepos, project: Project, now = Date.now()): DevGate | null {
+  const queue = reviewQueueFull(repos, project);
+  if (queue) {
+    return {
+      code: 'review_queue_full',
+      message:
+        `the review queue is full (${reviewQueueText(queue)}, workflow.max_review_tasks): take no new task — finish ` +
+        'the current one, hand it over and end the run, so test runs verify the queue first',
+      reason: `dev paused: ${reviewQueueText(queue)} (workflow.max_review_tasks), test runs verify first`,
+      details: { review: queue.review, limit: queue.limit },
+    };
+  }
   const closed = closedDevPhase(repos, project, now);
-  return closed
-    ? `work cycle full: the dev phase is over (${Math.floor(closed.hours)} h, cycle.max_hours ${closed.max_hours}), ` +
-        'waits for the merge and test pass'
-    : null;
+  if (!closed) return null;
+  return {
+    code: 'cycle_full',
+    message:
+      `the dev phase is over (${Math.floor(closed.hours)} h, cycle.max_hours ${closed.max_hours}): take no new task — ` +
+      'finish the current one, hand it over and end the run, so the merge and test phases follow',
+    reason:
+      `work cycle full: the dev phase is over (${Math.floor(closed.hours)} h, cycle.max_hours ${closed.max_hours}), ` +
+      'waits for the merge and test pass',
+    details: { hours: Math.floor(closed.hours), max_hours: closed.max_hours },
+  };
 }
 
 /**
- * 409 `cycle_full` when a dev run asks for a task that is not its own (`taskId` = the task it wants; null = `task
- * next` found none of its own) after the direct-mode dev phase closed ({@link closedDevPhase}). Its own tasks stay
- * allowed, so the one in progress is finished.
+ * The scheduler's side of the gate (VM-1873, VM-2126): why a new dev run could take no task now, else null. A dev run
+ * started while the review queue is full or the dev phase closed would get a 409 and end empty, so no start path
+ * starts one.
+ */
+export function cycleFullReason(repos: CycleRepos, project: Project, now = Date.now()): string | null {
+  return devGate(repos, project, now)?.reason ?? null;
+}
+
+/**
+ * 409 `review_queue_full` (VM-2126) or `cycle_full` when a dev run asks for a task that is not its own (`taskId` = the
+ * task it wants; null = `task next` found none of its own) while {@link devGate} is set. Its own tasks stay allowed,
+ * so the one in progress is finished.
  */
 export function checkReviewGate(
   repos: CycleRepos,
@@ -156,15 +218,9 @@ export function checkReviewGate(
 ): void {
   if (!run || run.mode !== 'dev') return;
   if (taskId !== null && isRunsOwnTask(repos, run, taskId)) return;
-  const closed = closedDevPhase(repos, project, now);
-  if (!closed) return;
-  throw new HttpError(
-    409,
-    'cycle_full',
-    `the dev phase is over (${Math.floor(closed.hours)} h, cycle.max_hours ${closed.max_hours}): take no new task — ` +
-      'finish the current one, hand it over and end the run, so the merge and test phases follow',
-    { hours: Math.floor(closed.hours), max_hours: closed.max_hours },
-  );
+  const gate = devGate(repos, project, now);
+  if (!gate) return;
+  throw new HttpError(409, gate.code, gate.message, gate.details);
 }
 
 /** The run claimed the task, or filed it itself (`created_by` `run:<id>`, VM-881). */

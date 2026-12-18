@@ -859,6 +859,44 @@ test('sweep: nodes, accounts and usage screens', { tag: '@both' }, async ({ page
       },
     );
   }
+  await step(page, 'dashboard and usage link their entity values (VM-2163)', async () => {
+    await page.goto(`${base()}/`);
+    await settle(page);
+    const card = (name: string) =>
+      page.locator('section', { has: page.getByRole('heading', { name, exact: true }) }).first();
+    const live = card('Live runs');
+    // A live run card opens its run; its project, task, node and account are links of their own.
+    await expect(live.locator('a[data-row-link]').first()).toHaveAttribute('href', /\/runs\/|^\/controller$/);
+    await expect(live.locator('a[data-entity="project"]').first()).toHaveAttribute(
+      'href',
+      /^\/(projects\/[^/?]+|controller)$/,
+    );
+    await expect(live.locator('a[data-entity="node"]').first()).toHaveAttribute('href', /^\/nodes\/[^/?]+$/);
+    await expect(live.locator('a[data-entity="account"]').first()).toHaveAttribute(
+      'href',
+      /^\/integrations\/ai\?account=/,
+    );
+    await expect(card('Needs you').locator('a[data-entity="project"]').first()).toHaveAttribute(
+      'href',
+      /^\/projects\/[^/?]+$/,
+    );
+    const task = live.locator('a[data-entity="task"]').first();
+    const key = new URL((await task.getAttribute('href'))!, base()).searchParams.get('task');
+    expect(key).toBeTruthy();
+    await task.click();
+    await expect(page).toHaveURL((u) => u.pathname.endsWith('/board') && u.searchParams.get('task') === key);
+    // Usage: the account and node blocks name their pages.
+    await page.goto(`${base()}/usage`);
+    await settle(page);
+    await expect(page.getByTestId('usage-account').first().locator('a[data-entity="account"]')).toHaveAttribute(
+      'href',
+      /^\/integrations\/ai\?account=/,
+    );
+    const node = page.getByTestId('usage-node').first().locator('a[data-entity="node"]').first();
+    await expect(node).toHaveAttribute('href', /^\/nodes\/[^/?]+$/);
+    await node.click();
+    await expect(page).toHaveURL(/\/nodes\/[^/?]+$/);
+  });
   expect(w.problems).toEqual([]);
 });
 
@@ -1284,6 +1322,89 @@ test('shell: activity, jobs, history and revert', { tag: '@smoke' }, async ({ pa
 
   await step(
     page,
+    'entity links: activity rows link project, run, node, job, account and task; jobs their scope; history its entity (VM-2161)',
+    async () => {
+      await page.unroute('**/api/v1/activity?**');
+      const shop = await api<Item>(page, '/projects/shop');
+      const nodes = (await api<{ items: { id: string; name: string }[] }>(page, '/nodes')).items;
+      // The node of the seeded image_build job of shop.
+      const node = nodes.find((n) => n.name === 'pi5-master') ?? nodes[0]!;
+      const run = (
+        await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)
+      ).items.find((r) => r.mode === 'dev' || r.mode === 'test')!;
+      const JOB = '01JJ0B0VM216100000000J0B1A';
+      const ACC = '01JACC0VM216100000000ACC2B';
+      const TASK = '01JTA5KVM216100000000TA53C';
+      const short = (id: string) => id.slice(-8).toLowerCase();
+      await page.route('**/api/v1/activity?**', async (r) => {
+        const url = new URL(r.request().url());
+        const res = await r.fetch();
+        if (url.searchParams.get('cursor') || url.searchParams.get('type') || url.searchParams.get('project')) {
+          return r.fulfill({ response: res });
+        }
+        const body = (await res.json()) as { items: object[]; next_cursor: string | null };
+        const added = {
+          id: '01JDVM2161EV0000000000000A',
+          seq: 2_000_000,
+          ts: new Date().toISOString(),
+          type: 'run.ended',
+          actor: `run:${run.id}`,
+          project_id: shop.id,
+          summary: `run ${run.id} ended on ${node.id}: job ${JOB}, account ${ACC}, task ${TASK}`,
+          data: { job_id: JOB, account_id: ACC, task_id: TASK },
+          run_id: run.id,
+          task_id: null,
+          node_id: node.id,
+          schema_version: 1,
+          request_id: null,
+          trace_id: null,
+        };
+        return r.fulfill({ json: { ...body, items: [added, ...body.items] } });
+      });
+      try {
+        await page.goto(`${base()}/activity`);
+        await settle(page);
+        const row = page
+          .getByRole('listitem')
+          .filter({ hasText: `job ${short(JOB)}` })
+          .first();
+        const href = (name: string, exact = true) => row.getByRole('link', { name, exact });
+        await expect(href('Shop')).toHaveAttribute('href', '/projects/shop');
+        await expect(href(`run ${run.id.slice(0, 10)}`)).toHaveAttribute('href', `/projects/shop/runs/${run.id}`);
+        await expect(href(short(run.id))).toHaveAttribute('href', `/projects/shop/runs/${run.id}`);
+        await expect(href(short(node.id))).toHaveAttribute('href', `/nodes/${node.id}`);
+        await expect(href(short(JOB))).toHaveAttribute('href', `/activity/jobs?job=${JOB}`);
+        await expect(href(short(ACC))).toHaveAttribute('href', `/integrations/ai?account=${ACC}`);
+        await expect(href(short(TASK))).toHaveAttribute('href', `/projects/shop/board?task=${TASK}`);
+        await check(page, w, info, 'vm2161-activity-entity-links');
+        // An entity link inside the clickable row opens its own page, not the row's.
+        await href(short(node.id)).click();
+        await expect(page).toHaveURL(new RegExp(`/nodes/${node.id}$`));
+      } finally {
+        await page.unroute('**/api/v1/activity?**');
+      }
+
+      await page.goto(`${base()}/activity/jobs`);
+      await settle(page);
+      const job = page.locator('[data-status]:visible').filter({ hasText: 'image_build' }).first();
+      await expect(job.getByRole('link', { name: 'shop', exact: true })).toHaveAttribute('href', '/projects/shop');
+      await expect(job.getByRole('link', { name: node.name, exact: true })).toHaveAttribute(
+        'href',
+        `/nodes/${node.id}`,
+      );
+      await check(page, w, info, 'vm2161-jobs-scope-links');
+      await job.getByRole('link', { name: 'shop', exact: true }).click();
+      await expect(page).toHaveURL(/\/projects\/shop$/);
+      await expect(page.getByRole('complementary', { name: 'Job details' })).toHaveCount(0);
+
+      await page.goto(`${base()}/activity/history?entity=project&project=shop`);
+      await settle(page);
+      await expect(page.getByRole('link', { name: /^project · / })).toHaveAttribute('href', '/projects/shop');
+    },
+  );
+
+  await step(
+    page,
     'navigation: Activity, Jobs and History are one sidebar entry opening one page with three tabs; old links open the right tab (VM-1006)',
     async () => {
       await page.goto(`${base()}/`);
@@ -1328,7 +1449,7 @@ test('shell: activity, jobs, history and revert', { tag: '@smoke' }, async ({ pa
     await settle(page);
     // The row of the table, not the kind filter chip of the same name.
     await page
-      .locator('tbody button:visible, li > button:visible')
+      .locator('[data-row-link]:visible')
       .filter({ hasText: /^prune/ })
       .first()
       .click();
@@ -1796,6 +1917,79 @@ test('shell: pins and sidebar order', { tag: '@smoke' }, async ({ page, browser 
       const prefs = await api<{ pinned_projects: string[] }>(page, '/preferences');
       expect(prefs.pinned_projects).not.toContain(project.id);
     });
+
+    await step(
+      page,
+      'All projects expands to the 10 most recently active, More opens Projects, only that list scrolls (VM-2155)',
+      async () => {
+        const probes: { id: string; slug: string }[] = [];
+        try {
+          for (let i = 1; i <= 9; i++) {
+            const r = await page.request.post(`${base()}/api/v1/projects`, { data: { name: `All list probe ${i}` } });
+            expect(r.ok(), `create project: ${r.status()} ${await r.text()}`).toBe(true);
+            probes.push((await r.json()) as { id: string; slug: string });
+          }
+          await setPins(page, ['sync-music']);
+          // 1280 × 860: ten nav entries, a pinned project and the expanded list do not fit; only the projects scroll.
+          await page.setViewportSize(DESKTOP);
+          await page.goto(`${base()}/`);
+          await settle(page);
+          const nav = page.getByRole('navigation', { name: 'Main' });
+          const toggle = nav.getByRole('button', { name: /^All projects \(\d+\)$/ });
+          await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+          await toggle.click();
+          await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+          const list = nav.locator('#sidebar-all-projects-list');
+          const rows = list.locator('[data-all-project]');
+          await expect(rows).toHaveCount(10);
+          // The probes are the newest (created now, no runs): they lead; the Recent group is replaced by the list.
+          const slugs = await rows.evaluateAll((els) => els.map((e) => e.getAttribute('data-all-project')));
+          // (The seeded runs end in the future, so a few seeded projects can outrank the probes: most probes lead.)
+          const lead = new Set(slugs.slice(0, 9));
+          expect(probes.filter((p) => lead.has(p.slug)).length).toBeGreaterThanOrEqual(6);
+          await expect(
+            nav.locator('[data-sidebar-project]:not([data-pinned] *):not([data-all-project] *)'),
+          ).toHaveCount(0);
+          const total = Number(/\((\d+)\)/.exec((await toggle.textContent()) ?? '')![1]);
+          const more = nav.getByTestId('sidebar-all-more');
+          await expect(more).toHaveText(`More (${total - 10})`);
+
+          // Only the projects scroll (pinned and the list, one area): the nav list around them fits, the entries,
+          // the footer and More stay put.
+          const scroller = nav.getByTestId('sidebar-projects-scroll');
+          await expect(scroller.locator('[data-pinned="sync-music"]')).toBeInViewport();
+          const sizes = await scroller.evaluate((el) => {
+            const outer = el.closest('nav > div > ul')!;
+            return { list: el.scrollHeight - el.clientHeight, outer: outer.scrollHeight - outer.clientHeight };
+          });
+          expect(sizes.list, 'the projects overflow and scroll').toBeGreaterThan(0);
+          expect(sizes.outer, 'the rest of the sidebar does not scroll').toBeLessThanOrEqual(1);
+          const dashboard = nav.getByRole('link', { name: 'Dashboard', exact: true });
+          const y = (await dashboard.boundingBox())!.y;
+          await scroller.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+          await expect(rows.last()).toBeInViewport();
+          expect((await dashboard.boundingBox())!.y).toBe(y);
+          await expect(toggle, 'the toggle sticks to the top of the scrolling part').toBeInViewport();
+          await expect(nav.getByRole('button', { name: 'Collapse sidebar' })).toBeInViewport();
+          await expect(more).toBeInViewport();
+          await check(page, w, info, 'sidebar-all-projects-1280', { keepLayout: true });
+
+          await more.click();
+          await expect(page).toHaveURL(`${base()}/projects`);
+          await settle(page);
+          // At 390 px the shell has no sidebar: the Projects tab is the way to every project.
+          await page.setViewportSize(PHONE);
+          await expect(page.locator('#sidebar-all-projects-list')).toBeHidden();
+          await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Projects' }).click();
+          await expect(page).toHaveURL(`${base()}/projects`);
+          await check(page, w, info, 'sidebar-all-projects-390');
+        } finally {
+          await page.setViewportSize(DESKTOP);
+          for (const p of probes) await page.request.post(`${base()}/api/v1/projects/${p.id}/archive`);
+          await setPins(page, before.pinned_projects);
+        }
+      },
+    );
 
     await step(page, 'at 390 px: the Projects list shows pinned projects first (task 539)', async () => {
       await setPins(page, ['tcl-tv-cleanup', 'sync-music']);

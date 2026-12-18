@@ -1,7 +1,7 @@
 # Release overlay (task VM-1331): run the published images from GHCR instead of building them. Used on top of
 # docker-compose.yml, which keeps every setting, profile and volume; this file only swaps the images:
 #
-#   VIBEM_TAG=v0.5.0 docker compose -f docker-compose.yml -f docker-compose.release.yml --profile master up -d
+#   VIBEM_TAG=v0.5.2 docker compose -f docker-compose.yml -f docker-compose.release.yml --profile master up -d
 #
 # VIBEM_TAG is a published tag of .github/workflows/images.yml: vX.Y.Z (a release), latest (the newest stable
 # release), main (the default branch) or sha-<short>. VIBEM_REGISTRY points at a mirror of the images
@@ -10,13 +10,13 @@
 # --build` without this file (docs/INSTALL.md).
 #
 # VIBEM_IMAGE (task VM-62) replaces the whole master/node image reference, e.g. a release pinned by digest
-# (ghcr.io/vibemachine-hq/vibemachine:v0.5.0@sha256:<digest>: the tag stays readable, the digest decides what runs);
+# (ghcr.io/vibemachine-hq/vibemachine:v0.5.2@sha256:<digest>: the tag stays readable, the digest decides what runs);
 # VIBEM_RUN_IMAGE does the same for the run image. VIBEM_TAG is not needed when both are set.
 name: vibem
 
 services:
   master:
-    image: ${VIBEM_IMAGE:-${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine:${VIBEM_TAG:?set VIBEM_TAG to a published tag, e.g. v0.5.0}}
+    image: ${VIBEM_IMAGE:-${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine:${VIBEM_TAG:?set VIBEM_TAG to a published tag, e.g. v0.5.2}}
     build: !reset null
     pull_policy: missing
     environment:
@@ -25,7 +25,7 @@ services:
       VIBEM_RUN_IMAGE: ${VIBEM_RUN_IMAGE:-${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine-run:${VIBEM_TAG}}
 
   node:
-    image: ${VIBEM_IMAGE:-${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine:${VIBEM_TAG:?set VIBEM_TAG to a published tag, e.g. v0.5.0}}
+    image: ${VIBEM_IMAGE:-${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine:${VIBEM_TAG:?set VIBEM_TAG to a published tag, e.g. v0.5.2}}
     build: !reset null
     pull_policy: missing
     environment:
@@ -34,7 +34,7 @@ services:
   run-image:
     # Pulls the run image with the master/node image and exits at once: the node starts run containers from local
     # images only. The stopped container also keeps the image referenced, so an image prune does not drop it.
-    image: ${VIBEM_RUN_IMAGE:-${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine-run:${VIBEM_TAG:?set VIBEM_TAG to a published tag, e.g. v0.5.0}}
+    image: ${VIBEM_RUN_IMAGE:-${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine-run:${VIBEM_TAG:?set VIBEM_TAG to a published tag, e.g. v0.5.2}}
     profiles: [master, node]
     pull_policy: missing
     entrypoint: ['true']

@@ -134,6 +134,9 @@ optional, step 3), then start the release pipeline and approve it (step 5). The 
    ```
 
    A hand-written section is used as it is.
+
+   **Screenshots (optional).** When the UI changed visibly, refresh the README and docs screenshots from a seeded demo
+   master (VM-2118): `pnpm build && node scripts/docs-screenshots.mjs`, look at the images and commit `docs/images/`.
 4. **Check the release files locally.** This fails on a tag that is not the package version, exactly as the
    workflow does, and shows the notes it would publish:
 

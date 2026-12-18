@@ -1,7 +1,7 @@
 // Work cycle gate (tasks VM-88, VM-1606; the cycle size went with VM-1786): in workflow.mode direct, once the dev phase
 // is cycle.max_hours old and a following phase has work, a dev run gets 409 cycle_full for new tasks from `task next`
-// and `task start`, keeps finishing its own, and the next run is a test pass. Parallel mode has no gate; other modes
-// and the owner are never gated.
+// and `task start`, keeps finishing its own, and the next run is a test pass. Parallel mode has no phase gate; other
+// modes and the owner are never gated. The review-queue limit (VM-2126) gates both modes: 409 review_queue_full.
 import type { NextModeView, Project, Task, TaskNext } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
@@ -124,7 +124,7 @@ describe('the work cycle gate for dev runs (VM-88, VM-1606, VM-1786)', () => {
     expect((await call<Err>('GET', '/projects/gate/tasks/next', undefined, dev.token)).status).toBe(409);
   });
 
-  it('parallel: no gate however old the dev runs and however many tasks wait in review', async () => {
+  it('parallel: no phase gate however old the dev runs (12 in review: below the review-queue limit)', async () => {
     mdb.repos.projects.update(project.id, {
       config_overrides: { workflow: { mode: 'parallel' }, cycle: { max_hours: 2 } },
     } as never);
@@ -135,7 +135,8 @@ describe('the work cycle gate for dev runs (VM-88, VM-1606, VM-1786)', () => {
   });
 
   it('the dev prompt tells the run to end at a full cycle', () => {
-    const rule = 'If it answers `cycle_full`, take no new task, hand over what you have and end the run';
+    const rule =
+      'If it answers `cycle_full` or `review_queue_full`, take no new task, hand over what you have and end the run';
     // Steps are wrapped at 120 columns: compare with single spaces.
     const flat = (t: string) => t.replace(/\s+/g, ' ');
     expect(flat(defaultHarness('dev'))).toContain(rule);
@@ -143,8 +144,91 @@ describe('the work cycle gate for dev runs (VM-88, VM-1606, VM-1786)', () => {
   });
 });
 
-describe('old gate settings migrate (VM-1601, VM-1606, VM-1786)', () => {
-  it('a stored review_gate, review threshold and cycle size are dropped; the dev prompt keeps the cycle_full rule', async () => {
+describe('the review-queue limit (VM-2126: workflow.max_review_tasks, every workflow.mode)', () => {
+  type Err = { error: { code: string; details: unknown; message: string } };
+  const setWorkflow = (workflow: object) =>
+    mdb.repos.projects.update(project.id, { config_overrides: { workflow, cycle: { max_hours: 2 } } } as never);
+  const reviewMany = async (n: number) => {
+    const out: Task[] = [];
+    for (let i = 0; i < n; i += 1) {
+      const t = await create(`R${i}`);
+      toReview(t);
+      out.push(t);
+    }
+    return out;
+  };
+
+  for (const mode of ['parallel', 'direct'] as const) {
+    it(`${mode}: at the limit a dev run gets 409 review_queue_full, finishes its own task; below it dev resumes`, async () => {
+      setWorkflow({ mode, max_review_tasks: 3 });
+      const [a, b] = [await create('A'), await create('B')];
+      const review = await reviewMany(2);
+      // A young dev phase: only the queue can close it.
+      const dev = runToken('dev');
+      expect((await call('POST', `/tasks/${a.id}/start`, {}, dev.token)).status).toBe(200);
+      // A third task in review: 3 in review, limit 3.
+      toReview(await create('R2'));
+      const refused = await call<Err>('POST', `/tasks/${b.id}/start`, {}, dev.token);
+      expect(refused.status).toBe(409);
+      expect(refused.body.error).toMatchObject({ code: 'review_queue_full', details: { review: 3, limit: 3 } });
+      expect(refused.body.error.message).toMatch(/3 in review, limit 3.*end the run/);
+      // Its own task stays its next task and goes to review; then nothing new.
+      expect((await call<TaskNext>('GET', '/projects/gate/tasks/next', undefined, dev.token)).body.task?.id).toBe(a.id);
+      expect((await call('POST', `/tasks/${a.id}/review`, {}, dev.token)).status).toBe(200);
+      const none = await call<Err>('GET', '/projects/gate/tasks/next', undefined, dev.token);
+      expect(none.status).toBe(409);
+      expect(none.body.error).toMatchObject({ code: 'review_queue_full', details: { review: 4, limit: 3 } });
+      expect(mdb.repos.tasks.get(b.id)?.status).toBe('ready');
+      // The next start is a test run, the view names count and limit.
+      mdb.repos.runs.update(dev.id, { status: 'succeeded', ended_at: new Date().toISOString() } as never);
+      const view = (await call<NextModeView>('GET', '/projects/gate/next-mode')).body;
+      expect(view.mode).toBe('test');
+      expect(view.reason).toContain('4 in review, limit 3');
+      expect(view.review_queue).toEqual({ review: 4, limit: 3, full: true });
+      // Test runs and the owner are not gated.
+      const test = runToken('test');
+      expect((await call<TaskNext>('GET', '/projects/gate/tasks/next', undefined, test.token)).status).toBe(200);
+      // Verified below the limit: dev work resumes.
+      for (const t of review) mdb.repos.tasks.update(t.id, { status: 'done' });
+      mdb.repos.runs.update(test.id, { status: 'succeeded', ended_at: new Date().toISOString() } as never);
+      const dev2 = runToken('dev');
+      expect((await call<TaskNext>('GET', '/projects/gate/tasks/next', undefined, dev2.token)).body.task?.id).toBe(
+        b.id,
+      );
+      expect((await call<NextModeView>('GET', '/projects/gate/next-mode')).body.review_queue).toEqual({
+        review: 2,
+        limit: 3,
+        full: false,
+      });
+    });
+  }
+
+  it('default 15; 0 turns it off; the view has no review_queue then', async () => {
+    setWorkflow({ mode: 'parallel' });
+    const a = await create('A');
+    await reviewMany(15);
+    const dev = runToken('dev');
+    const refused = await call<Err>('POST', `/tasks/${a.id}/start`, {}, dev.token);
+    expect(refused.body.error).toMatchObject({ code: 'review_queue_full', details: { review: 15, limit: 15 } });
+    setWorkflow({ mode: 'parallel', max_review_tasks: 0 });
+    expect((await call('POST', `/tasks/${a.id}/start`, {}, dev.token)).status).toBe(200);
+    expect((await call<NextModeView>('GET', '/projects/gate/next-mode')).body).not.toHaveProperty('review_queue');
+  });
+
+  it('tasks no test run can take now do not count (waiting for dev work)', async () => {
+    setWorkflow({ mode: 'parallel', max_review_tasks: 2 });
+    const [a, dep] = [await create('A'), await create('Dep')];
+    const [r1, r2] = await reviewMany(2);
+    // r2 waits for a ready dependency: only dev work moves it.
+    mdb.repos.tasks.update(r2!.id, { depends_on: [dep.id] } as never);
+    expect(r1).toBeDefined();
+    const dev = runToken('dev');
+    expect((await call('POST', `/tasks/${a.id}/start`, {}, dev.token)).status).toBe(200);
+  });
+});
+
+describe('old gate settings migrate (VM-1601, VM-1606, VM-1786, VM-2126)', () => {
+  it('a stored review threshold becomes the review-queue limit, review_gate is dropped; the dev prompt names both 409s', async () => {
     mdb.repos.projects.update(project.id, {
       config_overrides: {
         workflow: { mode: 'direct' },
@@ -157,9 +241,20 @@ describe('old gate settings migrate (VM-1601, VM-1606, VM-1786)', () => {
     const dev = runToken('dev', 3);
     mdb.repos.runs.update(dev.id, { task_ids: [a.id] });
     mdb.repos.tasks.update(a.id, { status: 'review' });
-    // test_max_hours became cycle.max_hours (2 h): the 3 h old dev phase is over.
-    expect((await call('GET', '/projects/gate/tasks/next', undefined, dev.token)).status).toBe(409);
-    expect((await call('POST', `/tasks/${b.id}/start`, {}, dev.token)).status).toBe(409);
+    // cycle.size 2 became workflow.max_review_tasks 2 (the threshold, set in the same layer, is dropped): 2 in review.
+    const full = await call<{ error: { code: string } }>('GET', '/projects/gate/tasks/next', undefined, dev.token);
+    expect(full.status).toBe(409);
+    expect(full.body.error.code).toBe('review_queue_full');
+    // Off: test_max_hours became cycle.max_hours (2 h), the 3 h old dev phase is over.
+    mdb.repos.projects.update(project.id, {
+      config_overrides: {
+        workflow: { mode: 'direct', max_review_tasks: 0 },
+        alternation: { test_review_threshold: 2, review_gate: false, test_max_hours: 2 },
+      },
+    } as never);
+    const closed = await call<{ error: { code: string } }>('POST', `/tasks/${b.id}/start`, {}, dev.token);
+    expect(closed.status).toBe(409);
+    expect(closed.body.error.code).toBe('cycle_full');
     const mode = await call<NextModeView>('GET', '/projects/gate/next-mode');
     expect(mode.body.inputs?.cycle).toEqual({
       max_hours: 2,
@@ -171,7 +266,7 @@ describe('old gate settings migrate (VM-1601, VM-1606, VM-1786)', () => {
       'GET',
       `/projects/${project.id}/harness?mode=dev`,
     );
-    expect(preview.body.text.replace(/\s+/g, ' ')).toContain('If it answers `cycle_full`');
+    expect(preview.body.text.replace(/\s+/g, ' ')).toContain('If it answers `cycle_full` or `review_queue_full`');
     expect(preview.body.blocks.flatMap((b) => b.sources.map((s) => s.path))).not.toContain('alternation.review_gate');
   });
 });

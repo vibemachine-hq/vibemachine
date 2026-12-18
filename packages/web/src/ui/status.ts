@@ -48,8 +48,10 @@ export const STATUS_ORDER = {
   running: 10,
   pause: 11,
   limits: 12,
+  /** Dev paused by the review-queue limit (VM-2126): before the phase line it explains. */
+  reviewQueue: 13,
   /** Information only (VM-1787): after what may need the owner. */
-  phase: 13,
+  phase: 14,
 } as const;
 
 export function schedulerIsOff(s: Pick<SchedulerStatus, 'setting' | 'locked_by'> | undefined): boolean {
@@ -152,6 +154,8 @@ export function projectStatusItems(input: {
   pausePoints: number;
   /** The work cycle phase of `workflow.mode` direct (VM-1787; `phaseText`), null in parallel mode or while loading. */
   phase?: { phase: 'dev' | 'merge' | 'test' | 'idle'; head: string; reason: string } | null;
+  /** "Dev paused: 15 in review, limit 15" (VM-2126, `reviewQueueText`) while the review queue is full; else null. */
+  reviewQueue?: string | null;
   now?: number;
 }): StatusItem[] {
   const base = `/projects/${encodeURIComponent(input.slug)}`;
@@ -238,6 +242,15 @@ export function projectStatusItems(input: {
       text: `Waiting: ${entry.reason}`,
       order: STATUS_ORDER.waiting,
       detail: 'scheduler',
+    });
+  }
+  if (input.reviewQueue) {
+    out.push({
+      key: 'review-queue',
+      tone: 'yellow',
+      short: 'Dev paused',
+      text: `${input.reviewQueue}: test runs verify first`,
+      order: STATUS_ORDER.reviewQueue,
     });
   }
   // Idle says nothing the waiting item does not; a running phase is the work cycle's place (dev → merge → test).

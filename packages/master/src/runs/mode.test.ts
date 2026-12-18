@@ -18,7 +18,7 @@ import {
 import { taskMode } from './service.js';
 
 const NOW = Date.parse('2026-11-26T12:00:00.000Z');
-const PARALLEL = { mode: 'parallel', max_dev_runs: 1, max_merge_test_runs: 1 } as const;
+const PARALLEL = { mode: 'parallel', max_dev_runs: 1, max_merge_test_runs: 1, max_review_tasks: 15 } as const;
 const hoursAgo = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
 /** The filling cycle with `in_progress` + `review` filled. */
 const cyc = (c: Partial<CycleState> = {}): CycleState => ({
@@ -409,7 +409,7 @@ describe('workflow.mode direct: dev -> merge -> test phases never overlap (VM-17
     const tasks = new TaskService({ db });
     db.repos.tasks.create({ project_id: project.id, title: 'Build', status: 'ready' } as never);
     const cycle = { max_hours: 4 };
-    const workflow = { mode: 'direct' as const, max_dev_runs: 8, max_merge_test_runs: 2 };
+    const workflow = { mode: 'direct' as const, max_dev_runs: 8, max_merge_test_runs: 2, max_review_tasks: 15 };
     expect(selectMode({ repos: db.repos, tasks }, project.id, { cycle, workflow }, null, NOW)).toMatchObject({
       mode: null,
       phase: { current: 'merge' },
@@ -424,6 +424,70 @@ describe('workflow.mode direct: dev -> merge -> test phases never overlap (VM-17
       ),
     ).not.toHaveProperty('phase');
     db.close();
+  });
+});
+
+describe('the review-queue limit (VM-2126): dev paused, test at once, in both modes', () => {
+  const full = { review: 15, limit: 15 };
+  it('direct: a full queue closes a young dev phase and makes test due at once', () => {
+    const idle: DirectRuns = { active: { dev: 0, merge: 0, test: 0 }, last: null, devSince: null };
+    const work = { forced: null, merge: false, dev: true, test: true, now: NOW, reviewFull: full };
+    expect(directChoice(work, { ...idle, last: 'test' }, 4)).toMatchObject({
+      mode: 'test',
+      reason: 'test phase: 15 in review, limit 15 (workflow.max_review_tasks)',
+      phase: { current: 'test' },
+    });
+    // Dev runs active (30 min into the phase): no more, they finish and the test phase follows.
+    expect(
+      directChoice(work, { active: { dev: 2, merge: 0, test: 0 }, last: 'dev', devSince: hoursAgo(0.5) }, 4),
+    ).toMatchObject({
+      mode: null,
+      reason:
+        'dev phase closed: 15 in review, limit 15 (workflow.max_review_tasks): waits for 2 dev runs, then merge and test',
+    });
+    // A merge goes first; with nothing testable dev waits, it does not start.
+    expect(directChoice({ ...work, merge: true }, idle, 4).mode).toBe('merge');
+    expect(directChoice({ ...work, test: false, testHeld: 'held' }, idle, 4)).toMatchObject({
+      mode: null,
+      reason: 'dev paused: 15 in review, limit 15 (workflow.max_review_tasks); test waits: held',
+    });
+    // Below the limit: the dev phase as usual.
+    expect(directChoice({ ...work, reviewFull: null }, { ...idle, last: 'test' }, 4).mode).toBe('dev');
+  });
+
+  it('parallel: test first with the reason, never dev', () => {
+    expect(parallelChoice({ ...base, test: true, reviewFull: full })).toEqual({
+      mode: 'test',
+      reason: 'tasks to verify; dev paused: 15 in review, limit 15 (workflow.max_review_tasks)',
+    });
+    expect(parallelChoice({ ...base, reviewFull: full })).toEqual({
+      mode: null,
+      reason: 'dev paused: 15 in review, limit 15 (workflow.max_review_tasks)',
+    });
+    expect(parallelChoice({ ...base, reviewFull: null }).mode).toBe('dev');
+  });
+
+  it('selectMode reads workflow.max_review_tasks over the counted review queue; 0 = off', () => {
+    const mdb = memoryDb();
+    const p = mdb.repos.projects.create({ slug: 'q', name: 'q' } as never);
+    mdb.repos.tasks.create({ project_id: p.id, title: 'dev', status: 'ready' } as never);
+    for (const t of ['a', 'b']) mdb.repos.tasks.create({ project_id: p.id, title: t, status: 'review' } as never);
+    // Merge tasks in review do not count.
+    mdb.repos.tasks.create({ project_id: p.id, title: 'm', type: 'merge', status: 'review' } as never);
+    const deps = { repos: mdb.repos, tasks: new TaskService({ db: mdb }) };
+    const choose = (limit: number) =>
+      selectMode(
+        deps,
+        p.id,
+        { cycle: { max_hours: 4 }, workflow: { ...PARALLEL, max_review_tasks: limit } },
+        null,
+        NOW,
+      );
+    expect(choose(2)).toMatchObject({ mode: 'test', review_queue: { review: 2, limit: 2, full: true } });
+    expect(choose(3)).toMatchObject({ review_queue: { review: 2, limit: 3, full: false } });
+    expect(choose(3).reason).toBe('tasks to verify');
+    expect(choose(0)).not.toHaveProperty('review_queue');
+    mdb.close();
   });
 });
 

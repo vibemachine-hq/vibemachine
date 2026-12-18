@@ -47,6 +47,8 @@ import {
 import { nodeReports, runNodeDown } from '../ui/nodeDown.js';
 import { runHref, useProjectMap } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
+import { ENTITY_HIT, ENTITY_TRUNCATE, EntityLink } from '../ui/EntityLink.js';
+import { shortRun } from './runs/model.js';
 import {
   ACTIVE_RUN,
   GLOBAL_EFFECTIVE_KEY,
@@ -364,7 +366,7 @@ export function DashboardPage() {
       {/* One line per open health cause (VM-1760); nothing while all is well. A failed inbox read says the status is
           unknown instead of looking like "all is well" (VM-2086). */}
       {inboxKnown ? (
-        <HealthStrip items={openItems} projectName={(id) => projects.get(id)?.name} />
+        <HealthStrip items={openItems} projectRef={(id) => projects.get(id)} />
       ) : d.inbox.error ? (
         <HealthUnknown error={d.inbox.error} />
       ) : null}
@@ -530,20 +532,40 @@ function RunCard({
   const lastTool = monitor.data?.agent?.last_tool;
   const href = runHref(project, run.id) ?? '/activity';
   return (
-    <li className="px-4 py-3">
-      <Link to={href} className="group block min-w-0">
+    // The run is the card's target; its project, task, node and account are links of their own (VM-2163).
+    <li {...rowProps()} className={`${ROW} min-w-0 px-4 py-3`}>
+      <div className="min-w-0">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="min-w-0 truncate font-[650] group-hover:underline" title={project?.name}>
+          <EntityLink
+            to={project ? { kind: 'project', slug: project.slug, internal: project.internal } : null}
+            className={`font-[650] ${ENTITY_TRUNCATE} ${ENTITY_HIT}`}
+            title={project?.name}
+          >
             {project?.name ?? 'Project'}
-          </span>
-          <ModePill mode={run.mode} />
+          </EntityLink>
+          <RowLink
+            to={href}
+            className={`flex shrink-0 items-center gap-1.5 hover:underline ${ENTITY_HIT}`}
+            title={run.id}
+            aria-label={`Open the ${run.mode} run ${shortRun(run.id)}`}
+          >
+            <ModePill mode={run.mode} />
+            {/* Phones: the mode pill alone opens the run, the project name keeps the room. */}
+            <span className="font-mono text-[12px] text-tx3 max-md:hidden">{shortRun(run.id)}</span>
+          </RowLink>
           {run.status !== 'running' && <RunStatusPill status={run.status} />}
           <span className="ml-auto shrink-0 font-mono text-[12px] text-tx3">{prog.minutes} min</span>
         </div>
-        <div className="mt-1 truncate text-[13px] text-tx2">
+        <div className={`mt-1 text-[13px] text-tx2 ${ENTITY_TRUNCATE}`}>
           {task.data ? (
             <>
-              <span className="font-mono text-tx3">{task.data.key}</span> {task.data.title}
+              <EntityLink
+                to={project && !project.internal ? { kind: 'task', project: project.slug, key: task.data.key } : null}
+                className={`font-mono text-tx3 ${ENTITY_HIT}`}
+              >
+                {task.data.key}
+              </EntityLink>{' '}
+              {task.data.title}
             </>
           ) : run.task_ids.length ? (
             '…'
@@ -563,12 +585,20 @@ function RunCard({
         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-tx3">
           <span className="inline-flex items-center gap-1">
             <Cpu size={12} aria-hidden="true" />
-            {node?.name ?? 'unplaced'}
+            {node ? (
+              <EntityLink to={{ kind: 'node', id: node.id }} className={ENTITY_HIT}>
+                {node.name}
+              </EntityLink>
+            ) : (
+              'unplaced'
+            )}
           </span>
           <span className="inline-flex min-w-0 items-center gap-1">
             {account ? (
               <>
-                <AccountLabel name={account.name} color={account.color} />
+                <EntityLink to={{ kind: 'account', id: account.id }} className={`inline-flex min-w-0 ${ENTITY_HIT}`}>
+                  <AccountLabel name={account.name} color={account.color} />
+                </EntityLink>
                 <span aria-hidden="true">·</span>
               </>
             ) : null}
@@ -603,7 +633,11 @@ function RunCard({
         )}
         {nodeDown ? (
           <div role="note" aria-label="node unreachable" className="mt-1.5 text-[12px] break-words text-red">
-            {`Node ${node!.name} unreachable · last seen ${ago(node!.last_heartbeat?.at)} — the run is lost if it does not come back.`}
+            Node{' '}
+            <EntityLink to={{ kind: 'node', id: node!.id }} className={ENTITY_HIT}>
+              {node!.name}
+            </EntityLink>
+            {` unreachable · last seen ${ago(node!.last_heartbeat?.at)} — the run is lost if it does not come back.`}
           </div>
         ) : null}
         {lastTool && (
@@ -614,7 +648,7 @@ function RunCard({
             </span>
           </div>
         )}
-      </Link>
+      </div>
     </li>
   );
 }
@@ -665,11 +699,12 @@ function NeedsYou({
         ) : (
           <ul className="divide-y divide-bd">
             {top.map((i) => (
-              <li key={i.id} className="relative">
+              // The item opens in the Inbox; its project is a link of its own under it (VM-2163).
+              <li key={i.id} {...rowProps()} className={`${ROW} relative`}>
                 {i.type === 'health' ? <GotItButton id={i.id} /> : null}
-                <Link
+                <RowLink
                   to={`/inbox?item=${i.id}`}
-                  className={`block px-4 py-2.5 hover:bg-s2 ${i.type === 'health' ? 'pr-20 max-md:pr-24' : ''}`}
+                  className={`block px-4 pt-2.5 pb-1 ${i.type === 'health' ? 'pr-20 max-md:pr-24' : ''}`}
                 >
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Pill tone={inboxTone(i)}>
@@ -680,18 +715,35 @@ function NeedsYou({
                       {i.urgency === 'urgent' ? `urgent ${typeLabel(i.type)}` : typeLabel(i.type)}
                     </Pill>
                     {i.blocking && <Pill tone="ac">blocking</Pill>}
-                    <span className="truncate text-[12px] text-tx3">
-                      {i.project_id ? (projects.get(i.project_id)?.name ?? '') : 'global'} · {ago(i.created_at)}
-                    </span>
                   </div>
                   <div className="mt-1 line-clamp-2 text-[13px] break-words">{i.title}</div>
-                </Link>
+                </RowLink>
+                <div className="flex min-w-0 items-center gap-x-1 px-4 pb-2.5 text-[12px] text-tx3">
+                  <ProjectOf id={i.project_id} projects={projects} />
+                  <span aria-hidden="true">·</span>
+                  <span className="shrink-0">{ago(i.created_at)}</span>
+                </div>
               </li>
             ))}
           </ul>
         )}
       </Loading>
     </Card>
+  );
+}
+
+/** An item's project as a link; a deleted one as its last known name, a global item as 'global' (VM-2163). */
+function ProjectOf({ id, projects }: { id: string | null; projects: ProjectMap }) {
+  if (!id) return <span className="shrink-0">global</span>;
+  const p = projects.get(id);
+  return (
+    <EntityLink
+      to={p ? { kind: 'project', slug: p.slug, internal: p.internal } : null}
+      className={`${ENTITY_TRUNCATE} ${ENTITY_HIT}`}
+      title={p?.name}
+    >
+      {p?.name ?? 'deleted project'}
+    </EntityLink>
   );
 }
 
@@ -847,7 +899,9 @@ function AccountsCard({
               .map(({ a, state, five }) => (
                 <li key={a.id} className="min-w-0">
                   <div className="mb-1 flex min-w-0 items-center gap-2 text-[13px]">
-                    <AccountLabel name={a.name} color={a.color} />
+                    <EntityLink to={{ kind: 'account', id: a.id }} className={`inline-flex min-w-0 ${ENTITY_HIT}`}>
+                      <AccountLabel name={a.name} color={a.color} />
+                    </EntityLink>
                     <span className="shrink-0 font-mono text-[11px] text-tx3">{a.provider}</span>
                     {state !== 'ok' && <StatusPill status={state} />}
                     <span className="ml-auto shrink-0 font-mono text-[12px] text-tx2">

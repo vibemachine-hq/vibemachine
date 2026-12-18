@@ -1243,6 +1243,15 @@ function build() {
       channel: z.enum(['stable', 'prerelease']),
       interval_hours: z.number().int().min(1).max(168),
       command: z.string().max(500).nullable(),
+      /**
+       * A master release the owner skipped (task VM-2125): while the newest release is this version (or older) the
+       * update notice and the Updates inbox item stay away; a newer one brings them back. Updating to it or past it
+       * clears it.
+       */
+      skipped_version: z
+        .string()
+        .regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?$/, 'expected a version such as 0.5.3')
+        .nullable(),
     }),
     /** The self-test (SPEC §17.37, task VM-126): hours between scheduled runs (it also runs after each upgrade). */
     /**
@@ -1323,12 +1332,16 @@ function build() {
     /**
      * The work cycle (VM-1723, replaces `parallel.dev_runs|tests|test_sessions`): `mode` direct (default) = one dev
      * run, or one per open lane, then merge, then test, then dev again; parallel = dev runs up to `max_dev_runs` with
-     * merge and test runs beside them. `max_merge_test_runs` = merge runs and test runs at once (each). Owner-only.
+     * merge and test runs beside them. `max_merge_test_runs` = merge runs and test runs at once (each).
+     * `max_review_tasks` (VM-2126, the review-queue gate of VM-88 back for both modes): at this many tasks waiting in
+     * review dev runs take no new task (409 `review_queue_full`), no dev run starts and test runs start at once; 0 =
+     * off. Owner-only.
      */
     workflow: obj({
       mode: z.enum(WORKFLOW_MODES),
       max_dev_runs: z.number().int().min(1).max(8),
       max_merge_test_runs: z.number().int().min(1).max(8),
+      max_review_tasks: z.number().int().min(0).max(500),
     }),
     cluster: obj({
       max_parallel_runs: z.number().int().positive(),
@@ -1795,7 +1808,7 @@ export const DEFAULT_CONFIG: Config = {
   transcripts: { keep_per_mode: 100 },
   backups: { interval_hours: 24, keep: 7, path: null, transcripts: true, registry: false, parts: null },
   whats_new: { smoke_check: false },
-  updates: { check: true, channel: 'stable', interval_hours: 6, command: null },
+  updates: { check: true, channel: 'stable', interval_hours: 6, command: null, skipped_version: null },
   db_health: { growth_mb_per_day: 200, wal_mb: 512, write_p95_ms: 100, lock_failures: 0, samples: 5 },
   doctor: { interval_hours: 24, watch: { tick_minutes: 2, fail_after: 2, recover_after: 3 } },
   terminal: { merge: 'auto', network: 'full' },
@@ -1820,7 +1833,7 @@ export const DEFAULT_CONFIG: Config = {
     project_controller: {},
     global_controller: {},
   },
-  workflow: { mode: 'direct', max_dev_runs: 8, max_merge_test_runs: 2 },
+  workflow: { mode: 'direct', max_dev_runs: 8, max_merge_test_runs: 2, max_review_tasks: 15 },
   cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on', placement_wait_minutes: 15 },
   pipelines: { max_parallel: 2, agent: { max_token_cap: 2_000_000 } },
   guards: {

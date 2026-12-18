@@ -197,6 +197,32 @@ test(
         await check(page, w, info, 'run-lost');
       },
     );
+    await step(
+      page,
+      'runs list and run page: node and account are links, the row still opens the run (VM-2157)',
+      async () => {
+        await page.goto(`${base()}/projects/shop/runs`);
+        await settle(page);
+        const node = page.locator('#main [data-entity="node"]:visible').first();
+        await expect(node).toHaveAttribute('href', /^\/nodes\/[0-9A-Z]{26}$/);
+        await expect(page.locator('#main [data-entity="account"]:visible').first()).toHaveAttribute(
+          'href',
+          /^\/integrations\/ai\?account=[0-9A-Z]{26}$/,
+        );
+        await check(page, w, info, 'runs-entity-links');
+        await node.click();
+        await expect(page).toHaveURL(/\/nodes\/[0-9A-Z]{26}$/);
+        await page.goBack();
+        await settle(page);
+        // A click on the row's plain text (its start time, top right) opens the run, not the node.
+        const row = page.locator('#main [data-row]:visible').first();
+        const box = (await row.boundingBox())!;
+        await page.mouse.click(box.x + box.width - 16, box.y + 10);
+        await expect(page).toHaveURL(/\/projects\/shop\/runs\/[0-9A-Z]{26}$/);
+        await settle(page);
+        await expect(page.locator('#main [data-entity="node"]:visible').first()).toHaveAttribute('href', /^\/nodes\//);
+      },
+    );
     await step(page, 'screen run artifacts: test report, table, screenshot compare (task 377)', async () => {
       const music = await api<Item>(page, '/projects/sync-music');
       const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${music.id}&limit=50`))
@@ -838,7 +864,7 @@ test(
             (el) => getComputedStyle(el).maskImage || getComputedStyle(el).webkitMaskImage,
           );
           expect(fade).toContain('linear-gradient');
-          const chips = await page.getByRole('button', { name: /^All/ }).first().boundingBox();
+          const chips = await main.getByRole('button', { name: /^All/ }).first().boundingBox();
           expect(chips!.y + chips!.height, 'filter chips above the box').toBeLessThanOrEqual(b!.y);
           // The page scrolled to its end: the composer is still the last thing in view.
           await main.evaluate((el) => (el.scrollTop = el.scrollHeight));
@@ -1274,6 +1300,33 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
     await expect.poll(() => cancelled).toBe(1);
     await page.request.delete(`${base()}/api/v1/accounts/${name}`);
   });
+  await step(
+    page,
+    'entity links: an account deep link marks it; node pills and node runs link on (VM-2159)',
+    async () => {
+      const accounts = (await api<{ items: (Item & { name: string })[] }>(page, '/accounts?limit=100')).items;
+      const codex = accounts.find((a) => a.name === 'codex-pi')!;
+      await page.goto(`${base()}/integrations/ai?account=${codex.id}`);
+      await settle(page);
+      const focused = page.locator(`[data-account-id="${codex.id}"]`).locator('visible=true');
+      await expect(focused).toHaveAttribute('aria-current', 'true');
+      await expect(focused).toBeInViewport();
+      const pill = focused.locator('a[data-entity="node"]').first();
+      await expect(pill).toHaveAttribute('href', /^\/nodes\/[0-9A-Z]{26}$/);
+      await check(page, w, info, 'entity-links-account');
+      await pill.click();
+      await expect(page).toHaveURL(/\/nodes\/[0-9A-Z]{26}$/);
+      await settle(page);
+      // The node's runs: the project and task link to their pages, the run id opens the run.
+      const project = page.locator('#main a[data-entity="project"]').locator('visible=true').first();
+      await expect(project).toHaveAttribute('href', /^\/(projects\/[^/]+|controller)$/);
+      await expect(page.locator('#main a[data-entity="task"]').locator('visible=true').first()).toHaveAttribute(
+        'href',
+        /^\/projects\/[^/]+\/board\?task=[A-Z]+-\d+$/,
+      );
+      await check(page, w, info, 'entity-links-node-runs');
+    },
+  );
   expect(w.problems).toEqual([]);
 });
 
@@ -1321,6 +1374,12 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
     const row = page.locator('li', { hasText: task.title }).filter({ visible: true }).first();
     await expect(row.getByTestId('live-run')).toContainText(`run ${short}`);
     await check(page, w, info, 'board397-list');
+    // VM-2158: the live run and its node are links; a click on the row's title still opens the task.
+    const mark = row.getByTestId('live-run');
+    await expect(mark.locator('a[data-entity="run"]')).toHaveAttribute('href', `/projects/sync-music/runs/${live.id}`);
+    await expect(mark.locator('a[data-entity="node"]')).toHaveAttribute('href', /^\/nodes\/[0-9A-Z]{26}$/);
+    await row.getByText(task.title).click();
+    await expect(page).toHaveURL(new RegExp(`[?&]task=${task.key}(&|$)`));
   });
   await step(page, 'board: long columns never overlap cards; only the columns scroll', async () => {
     const projects = await api<{ items: (Item & { slug?: string })[] }>(page, '/projects?limit=100');

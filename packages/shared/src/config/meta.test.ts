@@ -194,6 +194,13 @@ describe('setting metadata (task 546)', () => {
       expect(settingMeta(key)).toMatchObject({ group: 'cadence', control: { kind: 'slider', min: 1, max: 8 } });
     }
     expect(settingsIndex().some((e) => e.path.startsWith('parallel.'))).toBe(false);
+    // VM-2126: the review-queue limit beside them, 0 = off.
+    expect(settingsIndex().find((e) => e.path === 'workflow.max_review_tasks')).toMatchObject({ default: 15 });
+    expect(settingMeta('workflow.max_review_tasks')).toMatchObject({
+      group: 'cadence',
+      basic: true,
+      control: { kind: 'number', min: 0, max: 500 },
+    });
   });
 
   it('prefers exact patterns and fills placeholders', () => {

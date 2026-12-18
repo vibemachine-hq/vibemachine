@@ -140,7 +140,10 @@ describe('DashboardPage (task 61)', () => {
     };
     const html = render(fill(down));
     expect(html).toContain('aria-label="node unreachable"');
-    expect(html).toContain('Node pi5-master unreachable · last seen 7 min ago');
+    // The node's name links to its page (VM-2163).
+    expect(html).toMatch(
+      /Node(<!-- -->)? <a [^>]*data-entity="node" href="\/nodes\/[^"]+"[^>]*>pi5-master<\/a> unreachable · last seen 7 min ago/,
+    );
     expect(html).toContain('background:var(--tx3)');
     const healthy = render(fill(pi5()));
     expect(healthy).not.toContain('aria-label="node unreachable"');

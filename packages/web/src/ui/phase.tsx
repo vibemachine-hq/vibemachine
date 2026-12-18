@@ -6,7 +6,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import type { NextModeView } from '@vibem/shared';
-import { Repeat } from 'lucide-react';
+import { PauseCircle, Repeat } from 'lucide-react';
 import { api } from '../lib/api.js';
 
 export const nextModeKey = (projectId: string) => ['next-mode', projectId] as const;
@@ -63,6 +63,34 @@ export function ProjectPhaseLine({ projectId }: { projectId: string }) {
       <Repeat size={13} className="shrink-0" aria-hidden="true" />
       <span className="min-w-0 break-words">
         <span className="font-semibold text-tx2">{text.head}:</span> {text.reason}
+      </span>
+    </p>
+  );
+}
+
+/**
+ * The review-queue limit (VM-2126, `workflow.max_review_tasks`): "Dev paused: 15 in review, limit 15" while the queue is
+ * at it (every workflow mode), else null.
+ */
+export function reviewQueueText(view: Pick<NextModeView, 'review_queue'> | null | undefined): string | null {
+  const q = view?.review_queue;
+  if (!q?.full) return null;
+  return `Dev paused: ${q.review} in review, limit ${q.limit}`;
+}
+
+/** "Dev paused: 15 in review, limit 15 — test runs verify first" while the review queue is full; else nothing. */
+export function ReviewQueueLine({ projectId }: { projectId: string }) {
+  const text = reviewQueueText(useNextMode(projectId).data);
+  if (!text) return null;
+  return (
+    <p
+      className="flex min-w-0 items-center gap-1.5 text-[12px] text-tx3"
+      data-testid="project-review-queue-line"
+      title="Review queue limit (Settings › Work cycle): dev runs take no new task and test runs start until the queue drops below it"
+    >
+      <PauseCircle size={13} className="shrink-0 text-yellow" aria-hidden="true" />
+      <span className="min-w-0 break-words">
+        <span className="font-semibold text-tx2">{text}</span> — test runs verify first
       </span>
     </p>
   );

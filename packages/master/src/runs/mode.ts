@@ -13,7 +13,15 @@ import { type Config, type NextModeView, type Run, type ScheduledMode, type Work
 import type { Repositories } from '../db/index.js';
 import type { TaskService } from '../tasks/service.js';
 import { reviewCount } from '../tasks/design-review.js';
-import { cycleState, devPhaseStart, isMergeHold, type CycleState } from '../tasks/review-gate.js';
+import {
+  cycleState,
+  devPhaseStart,
+  isMergeHold,
+  isReviewQueueFull,
+  reviewQueueText,
+  type CycleState,
+  type ReviewQueue,
+} from '../tasks/review-gate.js';
 import { projectCycles } from '../tasks/cycles.js';
 import { gateHoldRun } from './merge.js';
 
@@ -45,6 +53,11 @@ export interface ModeInput {
   now: number;
   /** The filling work cycle (VM-1606), shown by the next-mode view. */
   cycle: CycleState;
+  /**
+   * The review queue at `workflow.max_review_tasks` (VM-2126); null/absent below it or with the limit off. Dev is paused:
+   * no dev run is chosen, and test runs start at once (direct: the dev phase closes as at `cycle.max_hours`).
+   */
+  reviewFull?: ReviewQueue | null;
 }
 
 /** A direct-mode phase (VM-1785). */
@@ -57,6 +70,8 @@ export interface ModeChoice<M extends ScheduledMode = WorkMode> {
   reason: string;
   /** The inputs of the choice (`GET /projects/:id/next-mode`). */
   inputs?: NextModeView['inputs'];
+  /** The review-queue limit (VM-2126), when on. */
+  review_queue?: NextModeView['review_queue'];
   /** `workflow.mode` direct (VM-1785): the current phase. */
   phase?: DirectPhase;
 }
@@ -81,7 +96,7 @@ export interface DirectRuns {
  *   dev, else test when only verification is left. A test phase is one batch of test runs: the next dev phase follows.
  */
 export function directChoice(
-  i: Pick<ModeInput, 'forced' | 'merge' | 'dev' | 'test' | 'preGates' | 'testHeld' | 'now'>,
+  i: Pick<ModeInput, 'forced' | 'merge' | 'dev' | 'test' | 'preGates' | 'testHeld' | 'now' | 'reviewFull'>,
   runs: DirectRuns,
   maxHours: number,
 ): ModeChoice {
@@ -94,6 +109,8 @@ export function directChoice(
   const forced = i.forced ? chooseMode({ ...emptyInput(i.now), ...i, cycle: EMPTY_CYCLE }) : null;
   const hours = runs.devSince ? (i.now - Date.parse(runs.devSince)) / 3_600_000 : 0;
   const expired = runs.devSince !== null && hours >= maxHours;
+  // A full review queue (VM-2126) closes the dev phase at once: no further dev run, test follows.
+  const full = i.reviewFull ? reviewQueueText(i.reviewFull) : null;
   const { active } = runs;
   if (active.test > 0) {
     const phase = at('test');
@@ -108,6 +125,13 @@ export function directChoice(
   if (active.dev > 0) {
     const phase = at('dev', runs.devSince);
     if (forced) return { ...forced, phase };
+    if (full) {
+      return choice(
+        null,
+        `dev phase closed: ${full} (workflow.max_review_tasks): waits for ${plural(active.dev, 'dev run')}, then merge and test`,
+        phase,
+      );
+    }
     if (expired) {
       return choice(
         null,
@@ -125,11 +149,13 @@ export function directChoice(
   if ((i.preGates ?? 0) > 0) {
     return choice('test', `test phase: ${plural(i.preGates!, 'pre-merge gate')} waiting (held merges)`, at('test'));
   }
+  if (testOk && full) return choice('test', `test phase: ${full} (workflow.max_review_tasks)`, at('test'));
   if (testOk && runs.last === 'merge') return choice('test', 'test phase: after the merge phase', at('test'));
   if (testOk && runs.last === 'dev' && (!i.dev || expired)) {
     const why = i.dev ? `the dev phase reached ${maxHours} h` : 'no dev task left';
     return choice('test', `test phase: ${why}`, at('test'));
   }
+  if (i.dev && full) return choice(null, `dev paused: ${full} (workflow.max_review_tasks)${held}`, at('idle'));
   if (i.dev) {
     const continues = runs.last === 'dev' && runs.devSince !== null;
     return choice(
@@ -198,8 +224,11 @@ export function parallelChoice(i: Omit<ModeInput, 'cycle'>): ModeChoice {
   if (i.merge) return { mode: 'merge', reason: 'a merge task is waiting' };
   const gates = i.preGates ?? 0;
   if (gates > 0) return { mode: 'test', reason: `${plural(gates, 'pre-merge gate')} waiting (held merges)` };
-  if (i.test && !i.testHeld) return { mode: 'test', reason: 'tasks to verify' };
+  const full = i.reviewFull ? `dev paused: ${reviewQueueText(i.reviewFull)} (workflow.max_review_tasks)` : null;
+  if (i.test && !i.testHeld) return { mode: 'test', reason: full ? `tasks to verify; ${full}` : 'tasks to verify' };
   const held = i.testHeld ? `; test waits: ${i.testHeld}` : '';
+  // A full review queue (VM-2126): no dev run starts, whatever dev work is ready.
+  if (i.dev && full) return { mode: null, reason: `${full}${held}` };
   if (i.dev) return { mode: 'dev', reason: `dev task ready${held}` };
   return { mode: null, reason: `no work in any mode${held}` };
 }
@@ -261,6 +290,9 @@ export function selectMode(
     now,
     cycle: cycleState(deps.repos, projectId, config.cycle),
   };
+  const limit = config.workflow?.max_review_tasks ?? 0;
+  const full = isReviewQueueFull(input.cycle.review, limit);
+  if (full) input.reviewFull = { review: input.cycle.review, limit };
   const preGates = deps.repos.tasks.list(projectId, { status: 'backlog' }).filter((t) => gateHoldRun(t)).length;
   if (preGates) input.preGates = preGates;
   if (input.review > 0 && !input.test && !preGates) input.testHeld = heldReview(deps, projectId);
@@ -279,6 +311,7 @@ export function selectMode(
   return {
     ...choice,
     ...(cycles.filling || cycles.testing ? { cycles } : {}),
+    ...(limit > 0 ? { review_queue: { review: input.cycle.review, limit, full } } : {}),
     inputs: {
       merge_work: input.merge,
       dev_work: input.dev,

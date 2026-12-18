@@ -1981,6 +1981,21 @@ test('inbox: agent decisions, bulk acknowledge and discuss', { tag: ['@smoke', '
       await expect(checkCard).toContainText('Pay with a real card');
       await check(page, w, info, 'needs-me');
 
+      // Entity links (VM-2160): the card's project; in the Inbox the item's project and linked task, each a real link.
+      const projectHref = `/projects/${project.slug}`;
+      await expect(first.locator('a[data-entity="project"]')).toHaveAttribute('href', projectHref);
+      await first.locator('a[data-entity="project"]').click();
+      await expect(page).toHaveURL(new RegExp(`${projectHref}(/|$)`));
+      await page.goto(`${base()}/inbox?item=${question.id}`);
+      const expanded = page.getByTestId('inbox-expanded');
+      await expect(expanded.locator('a[data-entity="project"]')).toHaveAttribute('href', projectHref);
+      const taskLink = expanded.locator('a[data-entity="task"]');
+      await expect(taskLink).toHaveAttribute('href', `${projectHref}/board?task=${task.key}`);
+      await taskLink.click();
+      await expect(page).toHaveURL(new RegExp(`/board\\?task=${task.key}`));
+      await page.goto(`${base()}/needs-me?project=${encodeURIComponent(project.slug)}`);
+      await settle(page);
+
       // Answer in place: the decision's option sends at once and the card leaves the queue.
       const decisionCard = cards.filter({ hasText: 'Keep the old webhook path' });
       await decisionCard.locator('[data-answer-key="b"]').click();

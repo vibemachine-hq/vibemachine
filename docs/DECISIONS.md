@@ -5964,3 +5964,47 @@ node streams them from the artifact store over node protocol 49 into the workspa
 artifact store's largest object), `total_max_mb` ≤ 1024, `image_max_mb` ≤ 24 (images still travel inline as provider
 image input). A protocol-48 node is refused a large message attachment (409) and gets no large task files.
 
+
+### 2026-12-17 — Parallel chats with the global controller (VM-2116, VM-2120)
+
+Owner decision 2026-12-17: up to 5 chats with the global controller at once, each its own provider session; memory,
+inbox and the workspace repo shared; unaddressed events to one main chat; a chat's own requests, follow-ups and answers
+back to it. The master keeps one controller per project and adds a chat key to the global controller's controller runs
+(`runs.chat_id`, null = the main chat, so every existing run and every project controller stays as it was) and a
+`controller_chats` table for the other chats (the main chat has no row and cannot be closed). Each chat keeps its own
+run branch per session, merged when the session ends as before, so two chats never commit onto one branch. Held
+messages (VM-645) carry the chat too. Hosting all chats in one worker container is a node runtime change of its own
+(VM-2121, chats as sessions exec'd into one holder container); until it lands each chat session is its own container.
+
+### 2026-12-17 — One holder container for the global controller's chats (VM-2121)
+
+The node hosts the global controller's chat sessions as `docker exec` sessions in one holder container per share key
+(`run.start.share_key`, optional, no protocol bump: an older node ignores it and starts a container per session). A
+session whose mounts or devices differ from the live holder's falls back to its own container instead of restarting
+the holder under live chats. The holder is not adopted after a node restart: interactive sessions were never adopted,
+and the chats resume their provider sessions on the next message. SPEC §10 (Chats) lists what does not reach a shared session
+yet (run control, monitor stats, terminals, tunnels).
+
+### 2026-12-17 — Making another chat the main one swaps sessions, not the routing (VM-2117)
+
+The owner may make any open chat the main one (then close the former main chat). The master keeps "null chat = main
+chat" for routing and swaps the two chats' sessions instead (`runs.chat_id` and held messages, one transaction): every
+delivery path stays as it was and the id `main` always names the main chat; the history follows the title. A refresh
+summary belongs to the chat of the session it summarises (looked up by its `run:<id>` tag), so a swapped chat still
+starts from its own summary. The main chat's title lives in a `controller_chats` row with `main` set, which never counts
+against the limit and is never closed. Unread markers are kept per browser (localStorage), not on the master: one owner,
+and the list's `last_activity_at` is all the master has to give.
+
+### 2026-12-18 — The review-queue limit is back, for both workflow modes (VM-2126)
+
+Owner request 2026-12-17: when 15 tasks wait in review, dev runs get no more tasks and test runs start. The VM-88 gate
+(gone with the cycle size, VM-1786) returns as `workflow.max_review_tasks` (default 15, 0 = off) in the same module as
+the direct-mode `cycle_full` gate (`tasks/review-gate.ts` `devGate`, checked first) with its old error code
+`review_queue_full {review, limit}`: one mechanism for the task API, the dispatch start of a queued run's first task,
+the scheduler's dev starts and the prompt. The old keys `alternation.test_review_threshold` and `cycle.size` migrate to
+it (a stored `alternation.review_gate: false` is only named in the notice, not turned into 0: the threshold was the
+owner's last number). The queue is counted as the cycle counts it: tasks behind an owner's merge hold or waiting for
+dev work do not count, so the pause cannot wait on work that only dev or the owner moves. In direct mode a full queue
+closes the dev phase like `cycle.max_hours` (running dev runs finish their task and end, then the test phase); it does
+not stop them mid-task. Parallel mode already starts test runs beside dev as soon as a task waits in review; the limit
+only stops new dev work there.

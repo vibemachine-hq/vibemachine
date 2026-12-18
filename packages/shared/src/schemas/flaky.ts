@@ -16,6 +16,13 @@ export const FLAKY_SEEN_KEPT = 100;
 export const FLAKY_TREND_DAYS = 30;
 /** The occurrence that files the test's task (the first one could be a real failure that got fixed). */
 export const FLAKY_TASK_AT = 2;
+/**
+ * New flaky tasks the registry files per project in 24 hours (VM-2152); tests past it join one open umbrella task
+ * (label `flaky-umbrella`) instead.
+ */
+export const FLAKY_TASKS_PER_DAY = 3;
+/** Tests flaky in one run that make it a group failure (VM-2152): their new tasks start in `backlog`. */
+export const FLAKY_GROUP_AT = 3;
 
 export const FlakyTest = named(
   'FlakyTest',

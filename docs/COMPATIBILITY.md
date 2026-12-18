@@ -80,8 +80,8 @@ commands keep working and are translated to integrations (writes through `/integ
 their answers also carry `Link: </api/v1/integrations…>; rel="successor-version"`. Kind-specific actions stay
 first-class and are not deprecated: `vibem account ls|show|set|login|setup-token|refresh` (`GET|PATCH /accounts…`:
 state, usage, plan, priority and colour stay in the account table), `vibem git provider test`, `vibem registry
-test|usage|cleanup`, the ntfy/Telegram test routes (until their providers get integration adapters, M15–M17),
-`vibem mcp check|install|import` and `vibem git account|webhooks`.
+test|usage|cleanup`, the ntfy/Telegram test routes (`POST /notifications/ntfy/test`,
+`POST /notifications/telegram/test`), `vibem mcp check|install|import` and `vibem git account|webhooks`.
 
 Not deprecations (kept on purpose, no removal planned):
 

@@ -1,6 +1,8 @@
 // Run commands (API.md "Runs"). Task 39: `vibem run log` prints a run's transcript; task 183: `vibem run top`;
 // task 267: `vibem run start|ls|show|stop`.
 import type {
+  ControllerChat,
+  ControllerChatList,
   MessageAttachment,
   PauseState,
   Run,
@@ -39,6 +41,78 @@ import { detail, line, oneLine } from '../output.js';
 import { taskKeys } from './slugs.js';
 
 const globalControllerOpt = { type: 'boolean', description: 'the global controller' } as const;
+/** VM-2117: one of the global controller's chats (implies --global). */
+const chatOpt = {
+  type: 'string',
+  value: '<chat>',
+  description: "the global controller's chat: its id, main, or its title (implies --global; default the main chat)",
+} as const;
+
+/**
+ * The `?chat=` of a global controller call (VM-2117): `--chat` as an id, `main`, or a chat's exact title (any case);
+ * undefined without it (the main chat).
+ */
+export async function chatQuery(ctx: Context): Promise<{ chat: string } | undefined> {
+  const want = ctx.str('chat')?.trim();
+  return want ? chatOf(ctx, want) : undefined;
+}
+
+/** A chat named by its id, `main` or its exact title (any case) or the end of its id (6+ characters). */
+async function chatOf(ctx: Context, name: string): Promise<{ chat: string }> {
+  const want = name.trim();
+  if (want === 'main') return { chat: want };
+  const list = await ctx.call('getControllerChats', {});
+  const hit =
+    list.items.find((c) => c.id === want) ??
+    list.items.find((c) => c.title.toLowerCase() === want.toLowerCase()) ??
+    list.items.find((c) => c.id.toLowerCase().endsWith(want.toLowerCase()) && want.length >= 6);
+  if (!hit) {
+    throw new UsageError(
+      `the global controller has no open chat ${want} (vibem controller chat ls lists them)`,
+      ctx.command,
+    );
+  }
+  return { chat: hit.id };
+}
+
+/** The global controller is meant: `--global`, or `--chat` (one of its chats, VM-2117). */
+const globalOf = (ctx: Context) => ctx.flag('global') || Boolean(ctx.str('chat'));
+
+/** A chat's state in the list (VM-2117): working (a turn runs), active, sleeping, starting, or no session. */
+export function chatState(c: Pick<ControllerChat, 'status' | 'working'>): string {
+  if (c.working) return 'working';
+  switch (c.status) {
+    case 'running':
+      return 'active';
+    case 'idle':
+      return 'sleeping';
+    case 'queued':
+    case 'starting':
+      return 'starting';
+    case null:
+      return 'no session';
+    default:
+      return c.status;
+  }
+}
+
+/** One row of `vibem controller chat ls`: id, main mark, state, last activity, title. */
+export function chatLine(c: ControllerChat): string {
+  return line(c.id, c.main ? 'main' : '-', chatState(c), c.last_activity_at ?? '-', c.title);
+}
+
+/** The global controller's chats by id (VM-2117), for labels; empty when the caller may not list them. */
+async function chatTitles(ctx: Context): Promise<{ internal: string | null; titles: Map<string | null, string> }> {
+  const titles = new Map<string | null, string>();
+  const list: ControllerChatList | null = await ctx.call('getControllerChats', {}).catch(() => null);
+  if (!Array.isArray(list?.items)) return { internal: null, titles };
+  for (const c of list.items) titles.set(c.main ? null : c.id, c.title);
+  const internal = await ctx
+    .call('listProjects', { query: { limit: 200, internal: 'true' } as never })
+    .then((p) => p.items.find((x) => x.internal)?.id ?? null)
+    .catch(() => null);
+  return { internal, titles };
+}
 /** Task VM-177: start although the node's allocatable resources are taken (owner; other placement rules still apply). */
 const forceOpt = {
   type: 'boolean',
@@ -355,6 +429,7 @@ export const runCommands: Command[] = [
                   `  oldest in review: ${i.cycle.oldest_review_at ?? 'none'} (max ${i.cycle.max_hours} h)`,
               ]
             : []),
+          ...reviewQueueLines(r.review_queue),
           // workflow.mode direct (VM-1785): the phase that chose it.
           ...(r.phase
             ? [
@@ -418,9 +493,19 @@ export const runCommands: Command[] = [
       }
       // Running runs show when they wait for a wake-up or background task (task VM-241; text output only).
       const waiting = new Map<string, string>();
+      // The global controller's sessions name their chat (VM-2117; text output only): the chats are read once a page
+      // holds a controller session.
+      let chats: Awaited<ReturnType<typeof chatTitles>> | null = null;
+      const modeOf = (r: Run) => {
+        if (r.mode !== 'controller' || !chats || (!r.chat_id && r.project_id !== chats.internal)) return r.mode;
+        const title = chats.titles.get(r.chat_id ?? null);
+        const name = title ? cutLine(title, 40) : `chat ${r.chat_id ?? 'main'} (closed)`;
+        return `controller · ${r.chat_id ? '' : 'main: '}${name}`;
+      };
       await ctx.list(
         async (query) => {
           const page = await ctx.call('listRuns', { query: query as never });
+          if (!ctx.json && !chats && page.items.some((r) => r.mode === 'controller')) chats = await chatTitles(ctx);
           if (!ctx.json) {
             await Promise.all(
               page.items
@@ -442,7 +527,7 @@ export const runCommands: Command[] = [
         (r) =>
           line(
             r.id,
-            r.mode,
+            modeOf(r),
             waiting.has(r.id) ? `${runState(r)}, ${waiting.get(r.id)}` : runState(r),
             `${r.provider} ${r.model}`,
             r.task_ids.length === 1 ? '1 task' : `${r.task_ids.length} tasks`,
@@ -773,15 +858,15 @@ export const runCommands: Command[] = [
   },
   {
     path: ['controller', 'say'],
-    options: { project: projectOpt, global: globalControllerOpt, attach: attachOpt },
+    options: { project: projectOpt, global: globalControllerOpt, chat: chatOpt, attach: attachOpt },
     summary:
-      "message the project's pinned controller, or the global controller with --global (starts or resumes its session)",
+      "message the project's pinned controller, or the global controller with --global / one of its chats with --chat (starts or resumes its session)",
     args: [{ name: 'text', required: true }],
     write: true,
     async run(ctx) {
       const body = await messageOf(ctx, ctx.arg('text'));
-      const r = ctx.flag('global')
-        ? await ctx.call('sayGlobalController', { body })
+      const r = globalOf(ctx)
+        ? await ctx.call('sayGlobalController', { body, query: (await chatQuery(ctx)) ?? {} })
         : await ctx.call('sayProjectController', { params: { id: ctx.project() }, body });
       ctx.print(r, () => [
         `${r.id} ${r.status === 'running' ? 'message delivered' : 'controller session starting'} (vibem run log ${r.id})`,
@@ -849,11 +934,11 @@ export const runCommands: Command[] = [
   },
   {
     path: ['controller', 'show'],
-    options: { project: projectOpt, global: globalControllerOpt },
-    summary: "the project's controller session, or the global controller's with --global",
+    options: { project: projectOpt, global: globalControllerOpt, chat: chatOpt },
+    summary: "the project's controller session, or the global controller's with --global (one chat's with --chat)",
     async run(ctx) {
-      const r = ctx.flag('global')
-        ? await ctx.call('getGlobalController', {})
+      const r = globalOf(ctx)
+        ? await ctx.call('getGlobalController', { query: (await chatQuery(ctx)) ?? {} })
         : await ctx.call('getProjectController', { params: { id: ctx.project() } });
       ctx.print(r, () => [`${r.id} ${r.status} ${r.provider} ${r.model}${r.reason ? ` — ${r.reason}` : ''}`]);
     },
@@ -900,27 +985,98 @@ export const runCommands: Command[] = [
     },
   },
   {
+    path: ['controller', 'chat', 'ls'],
+    summary:
+      "the global controller's open chats (VM-2117): id, main, state (working / active / sleeping), last activity, title",
+    list: true,
+    async run(ctx) {
+      const r = await ctx.call('getControllerChats', {});
+      ctx.print(r, () => [
+        ...r.items.map(chatLine),
+        `${r.items.length} of ${r.limit} chats open — vibem controller say --chat <id> "…"`,
+      ]);
+    },
+  },
+  {
+    path: ['controller', 'chat', 'new'],
+    summary: `a new chat with the global controller (at most 5 open, the main one included); the text starts it`,
+    options: {
+      title: { type: 'string', value: '<title>', description: 'its title (default: the first line of the text)' },
+    },
+    args: [{ name: 'text', required: false }],
+    write: true,
+    async run(ctx) {
+      const text = ctx.arg('text') ? await textArg(ctx, ctx.arg('text')) : undefined;
+      const title = ctx.str('title');
+      const c = await ctx.call('createControllerChat', {
+        body: { ...(title ? { title } : {}), ...(text?.trim() ? { text } : {}) },
+      });
+      ctx.print(c, () => [`${c.id} chat "${c.title}" open — vibem controller say --chat ${c.id} "…"`]);
+    },
+  },
+  {
+    path: ['controller', 'chat', 'rename'],
+    summary: "rename one of the global controller's chats (main for the main chat)",
+    args: [
+      { name: 'chat', required: true },
+      { name: 'title', required: true },
+    ],
+    write: true,
+    async run(ctx) {
+      const chat = (await chatOf(ctx, ctx.arg('chat') as string)).chat;
+      const c = await ctx.call('patchControllerChat', {
+        params: { chat },
+        body: { title: ctx.arg('title') as string },
+      });
+      ctx.print(c, () => [`${c.id} renamed to "${c.title}"`]);
+    },
+  },
+  {
+    path: ['controller', 'chat', 'main'],
+    summary:
+      'make one of the chats the main chat (inbox cards, health items and notices land there); the former main chat stays open and can be closed then',
+    args: [{ name: 'chat', required: true }],
+    write: true,
+    async run(ctx) {
+      const chat = (await chatOf(ctx, ctx.arg('chat') as string)).chat;
+      const c = await ctx.call('patchControllerChat', { params: { chat }, body: { main: true } });
+      ctx.print(c, () => [`"${c.title}" is the main chat now (id main)`]);
+    },
+  },
+  {
+    path: ['controller', 'chat', 'close'],
+    summary:
+      "close one of the global controller's chats: its session ends after a summary; the main chat cannot be closed",
+    args: [{ name: 'chat', required: true }],
+    write: true,
+    async run(ctx) {
+      const chat = (await chatOf(ctx, ctx.arg('chat') as string)).chat;
+      const c = await ctx.call('closeControllerChat', { params: { chat } });
+      ctx.print(c, () => [`${c.id} chat "${c.title}" closed`]);
+    },
+  },
+  {
     path: ['controller', 'refresh'],
-    options: { project: projectOpt, global: globalControllerOpt },
+    options: { project: projectOpt, global: globalControllerOpt, chat: chatOpt },
     summary:
       "end the controller's session after a summary (open items, decisions, last messages); the next message starts a fresh one",
     write: true,
     async run(ctx) {
-      const r = ctx.flag('global')
-        ? await ctx.call('refreshGlobalController', {})
+      const r = globalOf(ctx)
+        ? await ctx.call('refreshGlobalController', { query: (await chatQuery(ctx)) ?? {} })
         : await ctx.call('refreshProjectController', { params: { id: ctx.project() } });
       ctx.print(r, () => [`${r.id} refreshed — the next message starts a fresh controller session`]);
     },
   },
   {
     path: ['controller', 'sleep'],
-    options: { project: projectOpt, global: globalControllerOpt },
+    options: { project: projectOpt, global: globalControllerOpt, chat: chatOpt },
     summary:
       "put the controller's session to sleep after its current turn (task VM-957): its container goes and frees the node, the session is kept and the next message wakes it",
     write: true,
     async run(ctx) {
-      const current = ctx.flag('global')
-        ? await ctx.call('getGlobalController', {})
+      const current = globalOf(ctx)
+        ? await ctx.call('getGlobalController', { query: (await chatQuery(ctx)) ?? {} })
         : await ctx.call('getProjectController', { params: { id: ctx.project() } });
       if (current.status === 'idle') {
         ctx.print(current, () => [`${current.id} is asleep already — the next message wakes it`]);
@@ -932,15 +1088,15 @@ export const runCommands: Command[] = [
   },
   {
     path: ['controller', 'compact'],
-    options: { project: projectOpt, global: globalControllerOpt, instructions: instructionsOpt },
+    options: { project: projectOpt, global: globalControllerOpt, chat: chatOpt, instructions: instructionsOpt },
     summary:
       "compact the controller's session in place (same session, shorter context); unlike refresh it does not start a new one",
     write: true,
     async run(ctx) {
       const instructions = ctx.str('instructions');
       const body = instructions ? { instructions } : {};
-      const r = ctx.flag('global')
-        ? await ctx.call('compactGlobalController', { body })
+      const r = globalOf(ctx)
+        ? await ctx.call('compactGlobalController', { body, query: (await chatQuery(ctx)) ?? {} })
         : await ctx.call('compactProjectController', { params: { id: ctx.project() }, body });
       ctx.print(r, () => [compactedLine(r)]);
     },
@@ -1420,6 +1576,14 @@ function compactedLine(r: { id: string; status: string }): string {
 function overcommitLines(r: { stamps?: { overcommit?: string | null } | null }): string[] {
   const o = r.stamps?.overcommit;
   return o ? [`warning: started anyway, the node is overcommitted — ${o}; the run may be OOM-killed`] : [];
+}
+
+/** The review-queue limit of `run mode` (VM-2126): at it dev is paused and test runs start at once. */
+export function reviewQueueLines(q: { review: number; limit: number; full: boolean } | undefined): string[] {
+  if (!q) return [];
+  return [
+    `review queue: ${q.review} in review, limit ${q.limit}` + (q.full ? '  dev paused: test runs verify first' : ''),
+  ];
 }
 
 /**

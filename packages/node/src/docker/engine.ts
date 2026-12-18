@@ -402,6 +402,58 @@ export class DockerEngine {
     return { execId: created.Id, socket };
   }
 
+  /**
+   * Starts a long command in a running container with stdin and multiplexed stdout/stderr frames (VM-2121: a session
+   * in a shared session container): `POST /containers/{id}/exec` (no TTY), then a hijacked `/exec/{id}/start`. The
+   * stream ends when the command exits; {@link execInspect} has its exit code then.
+   */
+  async execAttach(
+    id: string,
+    cmd: readonly string[],
+    opts: { user?: string; env?: readonly string[]; workingDir?: string },
+  ): Promise<{ execId: string; stream: Duplex }> {
+    const created = await this.json<{ Id: string }>('POST', `/containers/${encodeURIComponent(id)}/exec`, {
+      AttachStdin: true,
+      AttachStdout: true,
+      AttachStderr: true,
+      Tty: false,
+      Cmd: cmd,
+      ...(opts.env ? { Env: opts.env } : {}),
+      ...(opts.user ? { User: opts.user } : {}),
+      ...(opts.workingDir ? { WorkingDir: opts.workingDir } : {}),
+    });
+    const body = JSON.stringify({ Detach: false, Tty: false });
+    const stream = await new Promise<Duplex>((resolve, reject) => {
+      const req = request({
+        socketPath: this.socketPath,
+        method: 'POST',
+        path: `/exec/${created.Id}/start`,
+        headers: {
+          Connection: 'Upgrade',
+          Upgrade: 'tcp',
+          'content-type': 'application/json',
+          'content-length': Buffer.byteLength(body),
+        },
+      });
+      req.on('upgrade', (_res, sock) => resolve(sock));
+      req.on('response', (res: IncomingMessage) => {
+        void readAll(res).then((t) => reject(new DockerApiError(res.statusCode ?? 500, `exec start: ${t.trim()}`)));
+      });
+      req.on('error', reject);
+      req.end(body);
+    });
+    return { execId: created.Id, stream };
+  }
+
+  /** An exec's state (`GET /exec/{id}/json`): running, and its exit code once it ended. */
+  async execInspect(execId: string): Promise<{ running: boolean; exitCode: number | null }> {
+    const info = await this.json<{ Running?: boolean; ExitCode?: number | null }>(
+      'GET',
+      `/exec/${encodeURIComponent(execId)}/json`,
+    );
+    return { running: info.Running === true, exitCode: typeof info.ExitCode === 'number' ? info.ExitCode : null };
+  }
+
   /** Resizes the TTY of an exec started with {@link execTty}. */
   async resizeExec(execId: string, cols: number, rows: number): Promise<void> {
     await this.json('POST', `/exec/${encodeURIComponent(execId)}/resize?h=${rows}&w=${cols}`);

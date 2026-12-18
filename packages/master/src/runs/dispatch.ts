@@ -61,12 +61,12 @@ import { ENDED_RUN_STATUSES, runLabel, type RunDispatcher, type RunService } fro
 import { assembleContext, taskTerms, type AssembledContext, type ContextInput } from './context.js';
 import { pipelineStepHarness } from '../pipelines/agent-prompt.js';
 import { approvedDesigns, awaitingDesignReview, dependencySatisfied } from '../tasks/design-review.js';
-import { closedDevPhase } from '../tasks/review-gate.js';
+import { devGate } from '../tasks/review-gate.js';
 
 const REVIEW_OR_DONE: ReadonlySet<string> = new Set(['done', 'review']);
 import { stampHash } from './stamps.js';
 import { sizeLabel } from './attachments.js';
-import { lastRunSummary, runTag, summaryOnRun } from './summary.js';
+import { controllerChatTag, lastRunSummary, runTag, summaryOnRun } from './summary.js';
 import { effectiveHarness } from '../prompts/preview.js';
 import { GLOBAL_CONTROLLER_HARNESS } from './global-controller.js';
 import { HARNESS_DEFAULTS } from '../prompts/harness.js';
@@ -1569,6 +1569,10 @@ export class NodeRunDispatcher implements RunDispatcher {
       resume_session: null,
       // Controller and chat sessions stay open across messages and go idle after a quiet spell (tasks 359, 360).
       ...(isInteractive(run) ? { interactive: { idle_minutes: sleepAfterMinutes(run, config) } } : {}),
+      // The global controller's chats share one worker container on their node (VM-2121); host runs keep a unit each.
+      ...(run.mode === 'controller' && project.internal && run.runtime !== 'host'
+        ? { share_key: controllerShareKey(project.id) }
+        : {}),
       // Work runs keep their session on a usage limit after working a while (VM-1677): resumed, not restarted.
       ...(isInteractive(run) ? {} : { limit_keep: { after_s: this.opts.limitKeepAfterS ?? LIMIT_KEEP_AFTER_S } }),
       // A workshop's chats commit the folder of files after every turn (SPEC §17.34, task 439).
@@ -1811,13 +1815,13 @@ export class NodeRunDispatcher implements RunDispatcher {
     if (work && this.opts.nextTask) ({ task, answers } = this.opts.nextTask(project.id, work, run.id));
     else if (run.task_ids[0] && !step) task = repos.tasks.get(run.task_ids[0]) ?? null;
     // A merge run's task is started at dispatch (VM-195); so is a dev run's first task (VM-1606) unless the direct-mode
-    // dev phase closed (VM-1786): a queued run holds its task, and parallel runs never take the same one.
+    // dev phase closed (VM-1786) or the review queue is full (VM-2126): a queued run holds its task, and parallel runs never take the same one.
     const startNow =
       task?.status === 'ready' &&
       (run.mode === 'merge' ||
         (run.mode === 'dev' &&
           !step &&
-          (run.task_ids.includes(task.id) || (run.task_ids.length === 0 && closedDevPhase(repos, project) === null))));
+          (run.task_ids.includes(task.id) || (run.task_ids.length === 0 && devGate(repos, project) === null))));
     if (task && startNow && this.opts.startTask) {
       try {
         task = this.opts.startTask(task, run);
@@ -1943,7 +1947,11 @@ export class NodeRunDispatcher implements RunDispatcher {
         : summaryOnRun(run)
           ? lastRunSummary(repos, run)
           : (memory.find(
-              (m) => m.kind === 'run_summary' && m.tags.includes(run.mode) && !m.tags.includes(runTag(run.id)),
+              (m) =>
+                m.kind === 'run_summary' &&
+                m.tags.includes(run.mode) &&
+                !m.tags.includes(runTag(run.id)) &&
+                sameControllerChat(run, m.tags, (id) => repos.runs.get(id)?.chat_id),
             ) ?? null),
       // Workshop chats start with the last few chats' summaries (task 440).
       ...(run.mode === 'chat' && project.kind === 'workshop'
@@ -1957,6 +1965,29 @@ export class NodeRunDispatcher implements RunDispatcher {
     });
     return { ...assembled, task };
   }
+}
+
+/**
+ * Whether a controller summary belongs to the run's own global controller chat (VM-2120): a chat's session starts from
+ * its chat's summary, the main chat's from the main chat's. The summarised session (`run:<id>`, through `chatOfRun`)
+ * decides — its chat moves when the owner makes another chat the main one (VM-2117) —, else the summary's tag
+ * (`chat:<id>`; none for the main chat). Other modes: always.
+ */
+export function sameControllerChat(
+  run: Pick<Run, 'mode' | 'chat_id'>,
+  tags: readonly string[],
+  chatOfRun?: (runId: string) => string | null | undefined,
+): boolean {
+  if (run.mode !== 'controller') return true;
+  const summarised = tags.find((t) => t.startsWith('run:'))?.slice(4);
+  const chat = summarised && chatOfRun ? chatOfRun(summarised.toUpperCase()) : undefined;
+  if (chat !== undefined) return (chat ?? null) === (run.chat_id ?? null);
+  return run.chat_id ? tags.includes(controllerChatTag(run.chat_id)) : !tags.some((t) => t.startsWith('chat:'));
+}
+
+/** The shared session container key of a project's controller chats (VM-2121; `run.start.share_key`). */
+export function controllerShareKey(projectId: string): string {
+  return `controller-${projectId.toLowerCase()}`;
 }
 
 /** Task statuses that still need a milestone (VM-340): not settled. */

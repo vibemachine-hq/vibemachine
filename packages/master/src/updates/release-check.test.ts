@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  activeSkip,
+  isSkipped,
   fileStateStore,
   githubReleaseSource,
   isNewer,
@@ -112,6 +114,31 @@ describe('newestStable / isNewer', () => {
     expect(isNewer(later, null, { version: '0.5.1-nightly.20261210+dddddddd', commit: SHA('d') })).toBe(false);
     const tenth = { ...nightly, version: '0.5.1-nightly.20261209.10', tag: '0.5.1-nightly.20261209.10' };
     expect(isNewer(tenth, null, { version: '0.5.1-nightly.20261209.9+eeeeeeee', commit: SHA('e') })).toBe(true);
+  });
+});
+
+describe('skip this version (VM-2125)', () => {
+  const build = { version: '0.5.0', commit: null };
+  const rel = (version: string) => ({ version });
+  it('a release up to the skipped version is skipped; a newer one is not', () => {
+    expect(isSkipped(rel('0.5.1'), '0.5.1')).toBe(true);
+    expect(isSkipped(rel('0.5.1'), '0.5.2')).toBe(true);
+    expect(isSkipped(rel('0.5.2'), '0.5.1')).toBe(false);
+    expect(isSkipped(rel('0.5.1'), null)).toBe(false);
+    expect(isSkipped(null, '0.5.1')).toBe(false);
+    // Nightlies: a later day (or a later build of the same day) is newer.
+    expect(isSkipped(rel('0.5.1-nightly.20261210'), '0.5.1-nightly.20261209')).toBe(false);
+    expect(isSkipped(rel('0.5.1-nightly.20261209.1'), '0.5.1-nightly.20261209')).toBe(false);
+    expect(isSkipped(rel('0.5.1-nightly.20261209'), '0.5.1-nightly.20261209')).toBe(true);
+  });
+  it('the running build reaching the skipped version spends the skip', () => {
+    expect(activeSkip('0.5.1', build)).toBe('0.5.1');
+    expect(activeSkip('0.5.0', build)).toBeNull();
+    expect(activeSkip('0.4.9', build)).toBeNull();
+    expect(activeSkip(null, build)).toBeNull();
+    expect(
+      activeSkip('0.5.1-nightly.20261209', { version: '0.5.1-nightly.20261209+1a2b3c4d', commit: null }),
+    ).toBeNull();
   });
 });
 

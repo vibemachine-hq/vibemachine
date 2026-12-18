@@ -9,7 +9,7 @@
 import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
-import { PassThrough, type Readable } from 'node:stream';
+import { PassThrough, type Duplex, type Readable } from 'node:stream';
 import type {
   Runtime,
   RuntimeCapabilities,
@@ -17,6 +17,7 @@ import type {
   RuntimeHandle,
   RuntimeInstance,
   RuntimeGpu,
+  RuntimeMount,
   RuntimeSpec,
 } from '@vibem/shared';
 import { egressHost, projectNetworkName, VIBEM_LABELS } from '@vibem/shared/node';
@@ -76,6 +77,11 @@ export interface DockerRuntimeOptions {
   oomRetryMs?: readonly number[];
   /** Writes cgroup files of run containers (`memory.high`, task VM-130; fake in tests). Default: the host's cgroupfs. */
   cgroup?: CgroupWriter;
+  /**
+   * How a session fits a shared session container (VM-2121), default {@link sharePlan}. Tests inside runs, whose Docker
+   * proxy allows no bind mounts, give the sessions dir as a named volume.
+   */
+  sharePlan?: (spec: RuntimeSpec) => SharePlan | string;
   log?: (msg: string) => void;
 }
 
@@ -247,6 +253,17 @@ export class DockerRuntime implements Runtime {
   }
 
   async start(input: RuntimeSpec): Promise<RuntimeHandle> {
+    // A session of a shared session container (VM-2121): a process in it; a container of its own when it does not fit.
+    if (input.share) {
+      const shared = await this.startShared(input).catch((err: unknown) => {
+        this.opts.log?.(
+          `run ${input.runId}: the shared session container failed (${err instanceof Error ? err.message : String(err)}); ` +
+            'it gets a container of its own',
+        );
+        return null;
+      });
+      if (shared) return shared;
+    }
     // GPU device nodes (AMD `/dev/kfd`, task VM-272) join the devices first, so their host groups are looked up too.
     const spec = await this.withDeviceGids(withGpuDevices(input));
     const name = runContainerName(spec.runId);
@@ -777,6 +794,254 @@ export class DockerRuntime implements Runtime {
     }));
   }
 
+  /** Shared session containers this process hosts sessions in (VM-2121), by share key. */
+  private readonly holders = new Map<string, SharedHolder>();
+  /** One holder change at a time per share key (two chats starting at once share one container). */
+  private readonly holderLocks = new Map<string, Promise<unknown>>();
+
+  private liveHolder(key: string | undefined): boolean {
+    return !!key && (this.holders.get(key)?.sessions.size ?? 0) > 0;
+  }
+
+  /**
+   * A session in the shared session container of `spec.share.key` (VM-2121): created with the first session (the run
+   * image idling on `sleep infinity`, the sessions dir mounted instead of one session's dirs), each session a
+   * `docker exec` of the image's entrypoint with the session's command, env, user and cwd (secrets over stdin as for a
+   * container). Its memory and pids limits are the sum of the live sessions'; it is removed with the last one. Null when
+   * the session does not fit it (see {@link sharePlan}, other files while sessions live): it gets a container of its own.
+   */
+  private async startShared(spec: RuntimeSpec): Promise<RuntimeHandle | null> {
+    const plan = (this.opts.sharePlan ?? sharePlan)(spec);
+    if (typeof plan === 'string') {
+      this.opts.log?.(`run ${spec.runId}: not in the shared session container (${plan})`);
+      return null;
+    }
+    const key = spec.share!.key;
+    const prev = this.holderLocks.get(key) ?? Promise.resolve();
+    const step = prev.catch(() => undefined).then(() => this.joinHolder(key, spec, plan));
+    this.holderLocks.set(key, step);
+    const holder = await step;
+    if (!holder) return null;
+    return this.execSession(holder, spec);
+  }
+
+  private async joinHolder(key: string, spec: RuntimeSpec, plan: SharePlan): Promise<SharedHolder | null> {
+    let holder = this.holders.get(key);
+    if (holder && holder.compat !== plan.compat) {
+      if (holder.sessions.size > 0) {
+        this.opts.log?.(`run ${spec.runId}: the shared session container runs with other mounts or network now`);
+        return null;
+      }
+      await this.removeHolder(holder);
+      holder = undefined;
+    }
+    const files = Object.entries(spec.files ?? {});
+    if (
+      holder &&
+      holder.sessions.size > 0 &&
+      files.some(([p, c]) => holder!.files.has(p) && holder!.files.get(p) !== c)
+    ) {
+      this.opts.log?.(`run ${spec.runId}: its session files differ from the shared session container's`);
+      return null;
+    }
+    holder ??= await this.createHolder(key, spec, plan);
+    holder.sessions.set(spec.runId, {
+      memoryMb: spec.limits?.memoryMb ?? this.opts.defaultLimits?.memoryMb ?? 2048,
+      pids: spec.limits?.pids ?? this.opts.defaultLimits?.pids ?? 1024,
+    });
+    try {
+      await this.resizeHolder(holder);
+      if (files.length) {
+        await this.engine.putArchive(holder.id, '/', tarFiles(spec.files!, this.opts.filesOwner ?? {}));
+        for (const [p, c] of files) holder.files.set(p, c);
+      }
+    } catch (err) {
+      await this.leaveHolder(holder, spec.runId);
+      throw err;
+    }
+    return holder;
+  }
+
+  private async createHolder(key: string, spec: RuntimeSpec, plan: SharePlan): Promise<SharedHolder> {
+    const holderId = sharedHolderId(key);
+    const name = runContainerName(holderId);
+    await this.engine.json('DELETE', `/containers/${name}?force=1`).catch(ignoreNotFound);
+    const holderSpec: RuntimeSpec = {
+      runId: holderId,
+      image: spec.image!,
+      argv: ['sleep', 'infinity'],
+      env: { VIBEM_SHARED_SESSIONS: key },
+      cwd: '/',
+      mounts: plan.mounts,
+      ...(spec.limits ? { limits: { ...spec.limits } } : {}),
+      ...(spec.dns ? { dns: spec.dns } : {}),
+      ...(spec.extraHosts ? { extraHosts: spec.extraHosts } : {}),
+      labels: { ...spec.labels, [RUN_LABELS.run]: holderId, [SHARE_LABEL]: key },
+      ...(spec.user !== undefined ? { user: spec.user } : {}),
+      ...(spec.fullAccess ? { fullAccess: true } : {}),
+      ...(spec.network ? { network: spec.network } : {}),
+    };
+    const projectNet = this.projectNetOf(holderSpec);
+    if (projectNet) await this.acquireProjectNetwork(projectNet, holderSpec.labels);
+    try {
+      const created = await this.engine.json<{ Id: string }>(
+        'POST',
+        `/containers/create?name=${encodeURIComponent(name)}`,
+        this.createBody(holderSpec),
+      );
+      await this.engine.json('POST', `/containers/${created.Id}/start`);
+      const image = await this.engine
+        .json<{ Config?: { Entrypoint?: string[] | null } }>('GET', `/images/${encodeURIComponent(spec.image!)}/json`)
+        .catch(() => undefined);
+      const holder: SharedHolder = {
+        key,
+        id: created.Id,
+        compat: plan.compat,
+        entrypoint: execEntrypoint(image?.Config?.Entrypoint ?? []),
+        files: new Map(),
+        sessions: new Map(),
+        ...(projectNet ? { projectNet } : {}),
+        swapMb: spec.limits?.swapMb ?? 0,
+      };
+      this.holders.set(key, holder);
+      this.opts.log?.(`shared session container ${name} started for ${key}`);
+      return holder;
+    } catch (err) {
+      await this.engine.json('DELETE', `/containers/${name}?force=1`).catch(() => undefined);
+      if (projectNet) await this.releaseProjectNetwork(projectNet).catch(() => undefined);
+      throw err;
+    }
+  }
+
+  /** The holder's memory and pids limits: the sum of its live sessions' (best effort when lowering). */
+  private async resizeHolder(holder: SharedHolder): Promise<void> {
+    const sessions = [...holder.sessions.values()];
+    if (!sessions.length) return;
+    const memory = Math.round(sessions.reduce((a, s) => a + s.memoryMb, 0) * MB);
+    const pids = sessions.reduce((a, s) => a + s.pids, 0);
+    await this.engine.json('POST', `/containers/${holder.id}/update`, {
+      Memory: memory,
+      MemorySwap: memory + Math.max(0, Math.round(holder.swapMb)) * MB,
+      PidsLimit: pids,
+    });
+  }
+
+  /** A session left the holder: its limits shrink, the last one removes it. */
+  private async leaveHolder(holder: SharedHolder, runId: string): Promise<void> {
+    holder.sessions.delete(runId);
+    if (holder.sessions.size === 0) {
+      if (this.holders.get(holder.key) === holder) await this.removeHolder(holder);
+      return;
+    }
+    await this.resizeHolder(holder).catch(() => undefined);
+  }
+
+  private async removeHolder(holder: SharedHolder): Promise<void> {
+    if (this.holders.get(holder.key) === holder) this.holders.delete(holder.key);
+    await this.engine.json('DELETE', `/containers/${holder.id}?force=1`).catch(() => undefined);
+    if (holder.projectNet) await this.releaseProjectNetwork(holder.projectNet).catch(() => undefined);
+    this.opts.log?.(`shared session container of ${holder.key} removed (no session left)`);
+  }
+
+  /** One session in the holder: the entrypoint and command as an exec, its stop by the session's processes. */
+  private async execSession(holder: SharedHolder, spec: RuntimeSpec): Promise<RuntimeHandle> {
+    const secrets = hasSecrets(spec);
+    const env = Object.entries({
+      TINI_SUBREAPER: '1',
+      ...spec.env,
+      ...(secrets ? { VIBEM_SECRETS_STDIN: '1' } : {}),
+    }).map(([k, v]) => `${k}=${v}`);
+    let exec: { execId: string; stream: Duplex };
+    try {
+      exec = await this.engine.execAttach(
+        holder.id,
+        [...SESSION_EXEC_WRAPPER, spec.runId, ...holder.entrypoint, ...spec.argv],
+        {
+          env,
+          ...(spec.user !== undefined ? { user: spec.user } : {}),
+          workingDir: spec.cwd,
+        },
+      );
+    } catch (err) {
+      await this.leaveHolder(holder, spec.runId);
+      throw err;
+    }
+    const { stream } = exec;
+    const { lines, oomReported, tail } = wireOutput(stream);
+    if (secrets) stream.write(secretsLine(spec.secretEnv!));
+    if (spec.stdinOpen) {
+      if (spec.stdin) stream.write(spec.stdin);
+    } else stream.end(spec.stdin ?? '');
+    const engine = this.engine;
+    const user = spec.user;
+    const run = (argv: readonly string[]) =>
+      engine.exec(holder.id, argv, user !== undefined ? { user } : {}).catch(() => '');
+    let killedByUs = false;
+    let signal: string | undefined;
+    const startedAt = Math.floor(Date.now() / 1000) - 1;
+    const ended = new Promise<void>((resolve) => {
+      stream.on('end', () => resolve());
+      stream.on('close', () => resolve());
+      stream.on('error', () => resolve());
+    });
+    const done = (async (): Promise<RuntimeExit> => {
+      await ended;
+      let state = await engine.execInspect(exec.execId).catch(() => ({ running: false, exitCode: null }));
+      for (let i = 0; state.running && i < 20; i++) {
+        await new Promise((r) => setTimeout(r, 100));
+        state = await engine.execInspect(exec.execId).catch(() => ({ running: false, exitCode: null }));
+      }
+      const exitCode = state.exitCode;
+      const reported = () => exitCode !== 0 && oomReported();
+      let oom = reported();
+      if (!oom && exitCode === 137 && !killedByUs) oom = await this.oomEvent(holder.id, startedAt);
+      const { pids, rest } = splitStderrTail(tail());
+      await run(['rm', '-f', `${SESSION_PID_DIR}/${spec.runId}.pid`]);
+      await this.leaveHolder(holder, spec.runId);
+      return {
+        exitCode,
+        killed: killedByUs,
+        ...(signal ? { signal } : {}),
+        ...(oom ? { oom: true } : {}),
+        ...(pids ? { pids } : {}),
+        ...(rest ? { stderrTail: rest } : {}),
+      };
+    })();
+    let open = true;
+    return {
+      id: holder.id,
+      async *output() {
+        yield* streamLines(lines);
+      },
+      wait: () => done,
+      exec: (argv: readonly string[]) => engine.exec(holder.id, argv, user !== undefined ? { user } : {}),
+      async stop(graceMs: number) {
+        signal = 'SIGINT';
+        await run(['sh', '-c', SESSION_SIGNAL_SCRIPT, 'sh', spec.runId, 'INT']);
+        const graceful = await Promise.race([
+          done.then(() => true),
+          new Promise<false>((r) => setTimeout(() => r(false), graceMs).unref()),
+        ]);
+        if (!graceful) {
+          killedByUs = true;
+          signal = 'SIGKILL';
+          await run(['sh', '-c', SESSION_SIGNAL_SCRIPT, 'sh', spec.runId, 'KILL']);
+        }
+        return done;
+      },
+      ...(spec.stdinOpen
+        ? {
+            write: (data: string) => open && !stream.destroyed && stream.write(data) !== undefined,
+            endInput: () => {
+              if (!open) return;
+              open = false;
+              (stream as { end: () => void }).end();
+            },
+          }
+        : {}),
+    };
+  }
+
   /**
    * Removes managed run containers whose run is not active (after a node restart nothing is attached to them any
    * more). With `nodeId` only containers and networks labelled `vibem.node=<nodeId>` are candidates: other nodes or
@@ -789,7 +1054,11 @@ export class DockerRuntime implements Runtime {
     // this node's (labelled) ones — another node on the same daemon may be running its own.
     const orphans = (await this.list()).filter(
       (c) =>
-        (c.labels[RUN_LABELS.kind] === 'run' && mine(c.labels) && (!c.runId || !activeRunIds.has(c.runId))) ||
+        (c.labels[RUN_LABELS.kind] === 'run' &&
+          mine(c.labels) &&
+          (!c.runId || !activeRunIds.has(c.runId)) &&
+          // A shared session container this process hosts sessions in (VM-2121) is no orphan.
+          !this.liveHolder(c.labels[SHARE_LABEL])) ||
         (c.labels[RUN_LABELS.kind] === 'job' && nodeId !== undefined && c.labels[RUN_LABELS.node] === nodeId) ||
         // Browser sessions (task 165) live as long as the node process that started them.
         (c.labels[RUN_LABELS.kind] === 'browser' && nodeId !== undefined && c.labels[RUN_LABELS.node] === nodeId) ||
@@ -979,4 +1248,120 @@ function wireOutput(stream: Readable): {
   stream.on('close', () => lines.end());
   stream.on('error', () => lines.end());
   return { lines, oomReported: () => stderrTail.includes(OOM_MARKER), tail: () => stderrTail };
+}
+
+/** Label of a shared session container (VM-2121): its share key. */
+export const SHARE_LABEL = 'vibem.share';
+
+/** The runtime id of the shared session container of a share key (its container: `vibem-run-shared-<key>`). */
+export const sharedHolderId = (key: string) => `shared-${key}`;
+
+/** Where each session of a shared session container notes its entrypoint's pid (inside the container). */
+const SESSION_PID_DIR = '/tmp/vibem-sessions';
+
+/**
+ * The exec of a session in a shared session container (VM-2121): notes its pid (for the stop), then execs the image's
+ * entrypoint with the command. `$0` = the run id.
+ */
+const SESSION_EXEC_WRAPPER = [
+  '/bin/sh',
+  '-c',
+  `mkdir -p ${SESSION_PID_DIR} && echo $$ > "${SESSION_PID_DIR}/$0.pid" && exec "$@"`,
+] as const;
+
+/**
+ * Signals one session of a shared session container (`$1` run id, `$2` signal): its entrypoint (tini forwards INT to
+ * its process group); KILL also every process of the session (its env names the run), which a killed tini would leave.
+ */
+export const SESSION_SIGNAL_SCRIPT = [
+  'id="$1"; sig="$2"',
+  `p=$(cat "${SESSION_PID_DIR}/$id.pid" 2>/dev/null)`,
+  '[ -n "$p" ] && kill -s "$sig" "$p" 2>/dev/null',
+  'if [ "$sig" = KILL ]; then',
+  '  for d in /proc/[0-9]*; do',
+  '    tr "\\000" "\\n" <"$d/environ" 2>/dev/null | grep -qx "VIBEM_RUN_ID=$id" && kill -KILL "${d#/proc/}" 2>/dev/null',
+  '  done',
+  'fi',
+  'true',
+].join('\n');
+
+/**
+ * The image's entrypoint as a session exec runs it (VM-2121): tini is not PID 1 there, so it runs as a subreaper
+ * (`-s`). An image without an entrypoint runs the command directly.
+ */
+export function execEntrypoint(entrypoint: readonly string[]): string[] {
+  if (entrypoint[0] && /(?:^|\/)tini(?:-static)?$/.test(entrypoint[0]) && !entrypoint.includes('-s')) {
+    return [entrypoint[0], '-s', ...entrypoint.slice(1)];
+  }
+  return [...entrypoint];
+}
+
+interface SharedHolder {
+  key: string;
+  /** Container id. */
+  id: string;
+  compat: string;
+  /** The image's entrypoint for a session exec. */
+  entrypoint: string[];
+  /** Files written into it (path → content): a session with other content at a path gets its own container. */
+  files: Map<string, string>;
+  /** Live sessions (run id → limits). */
+  sessions: Map<string, { memoryMb: number; pids: number }>;
+  projectNet?: string;
+  swapMb: number;
+}
+
+export interface SharePlan {
+  /** The holder's mounts: the session's own ones replaced by the sessions dir that holds them. */
+  mounts: RuntimeMount[];
+  /** What must match for a session to join a holder: image, user, the other mounts, network and the rest. */
+  compat: string;
+}
+
+/**
+ * Whether and how a session runs in a shared session container (VM-2121). Its own dirs (worktree, CLI config, meta: the
+ * mounts whose target lies under `…/sessions/<run id>`) are covered by one mount of the sessions dir that holds them, at
+ * the same place; every other mount must be the same for all sessions of the holder (`compat`). A string = why not:
+ * restricted egress (its proxy env names the run's own sidecar), devices or GPUs, a root shell, a session mount
+ * elsewhere (a Docker-in-run socket dir) or session dirs in more than one sessions dir.
+ */
+export function sharePlan(spec: RuntimeSpec): SharePlan | string {
+  if (!spec.image) return 'no image';
+  if (spec.egress) return 'restricted egress';
+  if (spec.devices?.length || spec.gpus?.length) return 'devices';
+  if (spec.rootShell) return 'a root shell';
+  const marker = `/sessions/${spec.runId}`;
+  const fixed: RuntimeMount[] = [];
+  let root: { source: string; target: string } | null = null;
+  for (const m of spec.mounts ?? []) {
+    const at = m.target.indexOf(marker);
+    const inTarget = at >= 0 && (m.target.length === at + marker.length || m.target[at + marker.length] === '/');
+    if (!inTarget) {
+      if (m.source.includes(marker)) return `its session mount ${m.target} lies outside the sessions dir`;
+      fixed.push(m);
+      continue;
+    }
+    const rest = m.target.slice(at + '/sessions'.length);
+    if (!m.source.endsWith(rest)) return `its session mount ${m.target} has another layout on the host`;
+    const dir = {
+      source: m.source.slice(0, m.source.length - rest.length),
+      target: m.target.slice(0, at + '/sessions'.length),
+    };
+    if (root && (root.source !== dir.source || root.target !== dir.target)) return 'session dirs in two sessions dirs';
+    root = dir;
+  }
+  if (!root) return 'no session dir';
+  const key = (m: RuntimeMount) => `${m.type ?? 'bind'}:${m.source}:${m.target}:${m.readonly ?? true}`;
+  const compat = JSON.stringify({
+    image: spec.image,
+    user: spec.user ?? null,
+    mounts: fixed.map(key).sort(),
+    root,
+    network: spec.network ?? 'bridge',
+    dns: spec.dns ?? [],
+    hosts: spec.extraHosts ?? [],
+    full: !!spec.fullAccess,
+    cpus: spec.limits?.cpus ?? null,
+  });
+  return { mounts: [...fixed, { source: root.source, target: root.target, readonly: false }], compat };
 }

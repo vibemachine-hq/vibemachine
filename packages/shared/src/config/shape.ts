@@ -596,7 +596,8 @@ export const CONFIG_SHAPE: ConfigShape = {
     "check": true,
     "channel": true,
     "interval_hours": true,
-    "command": true
+    "command": true,
+    "skipped_version": true
   },
   "db_health": {
     "growth_mb_per_day": true,
@@ -677,7 +678,8 @@ export const CONFIG_SHAPE: ConfigShape = {
   "workflow": {
     "mode": true,
     "max_dev_runs": true,
-    "max_merge_test_runs": true
+    "max_merge_test_runs": true,
+    "max_review_tasks": true
   },
   "cluster": {
     "max_parallel_runs": true,

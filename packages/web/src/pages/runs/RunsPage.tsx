@@ -45,7 +45,8 @@ import {
 } from './model.js';
 import { nodeDownText, runNodeDown } from '../../ui/nodeDown.js';
 import { LaneBadge, useLanesById } from '../board/Lanes.js';
-import { AccountDot, AccountLabel } from '../../ui/accountColors.js';
+import { AccountDot } from '../../ui/accountColors.js';
+import { EntityLink, type EntityRef } from '../../ui/EntityLink.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { Sheet, SHEET_LABEL, SHEET_ROW, SHEET_ROW_ON } from '../../ui/Sheet.js';
@@ -77,6 +78,9 @@ export interface RunNames {
   account: (id: string | null) => string;
   /** The account's palette index (task VM-348); null while unknown (no account, loading, deleted). */
   accountColor: (id: string | null) => number | null;
+  /** A link to the run's node (VM-2156): null without one; plain text (`exists` false) once it is deleted. */
+  nodeLink: (id: string | null) => { to: EntityRef | null; exists: boolean };
+  accountLink: (id: string | null) => { to: EntityRef | null; exists: boolean };
   /** The node of an active run when it stopped reporting (VM-683), else null (ended, unplaced, healthy, loading). */
   nodeDown: (run: Pick<Run, 'status' | 'node_id'>) => Node | null;
 }
@@ -97,6 +101,9 @@ export function useRunNames(): RunNames {
     node: (id) => name(n, nodes.isPending, id),
     account: (id) => name(a, accounts.isPending, id),
     accountColor: (id) => (id ? (colors.get(id) ?? null) : null),
+    // While a list loads the link is assumed (no flicker to plain text); a loaded list without the id = deleted.
+    nodeLink: (id) => ({ to: id ? { kind: 'node', id } : null, exists: nodes.isPending || n.has(id ?? '') }),
+    accountLink: (id) => ({ to: id ? { kind: 'account', id } : null, exists: accounts.isPending || a.has(id ?? '') }),
     nodeDown: (run) => {
       const node = run.node_id ? nodeById.get(run.node_id) : undefined;
       return node && runNodeDown(run, node) ? node : null;
@@ -468,12 +475,16 @@ function RunRow({
           className="max-w-[150px] px-2 py-2 text-tx2"
           title={`${names.node(run.node_id)} · ${names.account(run.account_id)}`}
         >
-          <span className="block truncate">{names.node(run.node_id)}</span>
+          <span className="block truncate">
+            <EntityLink {...names.nodeLink(run.node_id)}>{names.node(run.node_id)}</EntityLink>
+          </span>
           <span className="flex min-w-0 items-center gap-1 text-[12px] text-tx3">
             {names.accountColor(run.account_id) !== null ? (
               <AccountDot color={names.accountColor(run.account_id)} />
             ) : null}
-            <span className="min-w-0 truncate">{names.account(run.account_id)}</span>
+            <EntityLink {...names.accountLink(run.account_id)} className="min-w-0 truncate">
+              {names.account(run.account_id)}
+            </EntityLink>
           </span>
         </td>
         <td className="max-w-[170px] px-2 py-2 font-mono text-[12px] text-tx2" title={`${run.model} · ${run.effort}`}>
@@ -571,11 +582,14 @@ function RunCard({
   const dur = runDuration(run);
   return (
     <li className={`overflow-hidden rounded-lg border border-bd bg-s1 ${fresh ? 'vm-fade-in' : ''}`}>
-      <Link to={href} className="flex flex-col gap-1 px-3 py-2 hover:bg-s2">
+      {/* The whole card opens the run (task 534's row pattern), so the node and account inside can be links (VM-2156). */}
+      <div {...rowProps()} className={`${ROW} flex flex-col gap-1 px-3 py-2`}>
         <span className="flex flex-wrap items-center gap-2">
-          <ModePill mode={run.mode} />
-          {lane ? <LaneBadge lane={lane} /> : null}
-          <span className="font-mono text-[12px]">{shortRun(run.id)}</span>
+          <RowLink to={href} className="flex items-center gap-2" title={run.id}>
+            <ModePill mode={run.mode} />
+            {lane ? <LaneBadge lane={lane} /> : null}
+            <span className="font-mono text-[12px]">{shortRun(run.id)}</span>
+          </RowLink>
           <RunStatusPill status={run.status} />
           <NodeDownPill node={names.nodeDown(run)} />
           <FinishingPill run={run} />
@@ -585,7 +599,11 @@ function RunCard({
           <span className="ml-auto text-[12px] text-tx3">{startText(run)}</span>
         </span>
         <span className="flex min-w-0 items-center gap-1 font-mono text-[11px] text-tx3">
-          <span className="min-w-0 shrink truncate">{`${run.model} · ${names.node(run.node_id)} ·`}</span>
+          <span className="min-w-0 shrink truncate">
+            {`${run.model} · `}
+            <EntityLink {...names.nodeLink(run.node_id)}>{names.node(run.node_id)}</EntityLink>
+            {' ·'}
+          </span>
           <RunAccount run={run} names={names} />
         </span>
         {/* Whole items wrap to the next line, never the words inside one (VM-2081: '1 / task', 'of 3 / GB'). */}
@@ -597,7 +615,7 @@ function RunCard({
           {run.usage.cost_usd > 0 ? <span title={liveTitle(run)}>{costText(run)}</span> : null}
           {run.commits.length ? <span>{plural(run.commits.length, 'commit')}</span> : null}
         </span>
-      </Link>
+      </div>
       {isFailedLike(run.status) ? (
         // Inside the card, its last line (VM-623): a full-width 44 px row, not loose between two cards.
         <details className="group border-t border-bd">
@@ -617,6 +635,22 @@ function RunCard({
 /** The run's account with its colour dot (task VM-348); "–" without one. */
 export function RunAccount({ run, names }: { run: Pick<Run, 'account_id'>; names: RunNames }) {
   const color = names.accountColor(run.account_id);
-  if (color === null) return <span className="min-w-0 truncate">{names.account(run.account_id)}</span>;
-  return <AccountLabel name={names.account(run.account_id)} color={color} />;
+  const link = names.accountLink(run.account_id);
+  if (color === null) {
+    return (
+      <EntityLink {...link} className="min-w-0 truncate">
+        {names.account(run.account_id)}
+      </EntityLink>
+    );
+  }
+  const name = names.account(run.account_id);
+  // AccountLabel's layout with the name as the link (VM-2156).
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1.5">
+      <AccountDot color={color} />
+      <EntityLink {...link} className="min-w-0 truncate" title={name}>
+        {name}
+      </EntityLink>
+    </span>
+  );
 }

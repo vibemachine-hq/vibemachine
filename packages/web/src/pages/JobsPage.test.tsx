@@ -254,4 +254,22 @@ describe('pipeline run jobs show the pipeline and link to the run (VM-1240)', ()
       'href="/projects/shop/automation/pipelines/deploy-web-production-eu-west-with-a-long-name/runs/01RUNDEPLOY1"',
     );
   });
+
+  it('the scope links its project and node; a gone node is text; the drawer links a run creator (VM-2161)', () => {
+    const P = '01JPROJECT0000000000000000';
+    const mixed = [
+      { ...jobs[0]!, project_id: P, created_by: 'run:01JRUN00000000000000000000' },
+      { ...jobs[1]!, node_id: '01JGONE0000000000000000000' },
+    ] as Job[];
+    const html = render('/activity/jobs?job=01JJOB000000000000000BUILD', mixed, [
+      { id: P, slug: 'shop', name: 'Shop' },
+    ]);
+    expect(html).toMatch(/<a (?=[^>]*href="\/projects\/shop")(?=[^>]*data-entity="project")[^>]*>shop<\/a>/);
+    expect(html).toMatch(/<a [^>]*href="\/nodes\/N1"[^>]*>pi5-master<\/a>/);
+    expect(html).toContain('data-entity-missing="node"');
+    expect(html).not.toContain('href="/nodes/01JGONE0000000000000000000"');
+    expect(html).toContain('href="/projects/shop/runs/01JRUN00000000000000000000"');
+    // Phone cards are rows (task 534): no link inside a button.
+    expect(html).not.toMatch(/<button[^>]*>(?:(?!<\/button>).)*<a /s);
+  });
 });

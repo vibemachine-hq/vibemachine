@@ -139,8 +139,8 @@ const DROPPED: readonly {
   },
   {
     path: ['alternation', 'review_gate'],
-    use: null,
-    why: () => 'the review gate is gone; `workflow.mode` decides when test runs start',
+    use: 'workflow.max_review_tasks',
+    why: () => 'the review gate is `workflow.max_review_tasks` now (0 = off)',
   },
   ...(['dev', 'test'] as const).map((m) => ({
     path: ['prompt_builder', m, 'max_tasks'],
@@ -308,29 +308,46 @@ function migrateVerification(out: Record<string, unknown>, changes: ConfigLayerC
   return next === pb ? out : { ...out, prompt_builder: next };
 }
 
-/** Why `cycle.size` (and `alternation.test_review_threshold`, which became it) went (VM-1786). */
-const CYCLE_SIZE_GONE =
-  'the cycle size is gone: `workflow.mode` decides when test runs start (direct: after the dev phase, which ends ' +
-  'without dev work or at `cycle.max_hours`; parallel: as soon as a task waits in review)';
+/**
+ * `cycle.size` (and `alternation.test_review_threshold`, which became it) is the review-queue limit again (VM-2126):
+ * `workflow.max_review_tasks`, unless that is set in the same layer. A value that is not a valid limit is dropped.
+ */
+function moveReviewLimit(
+  out: Record<string, unknown>,
+  key: string,
+  value: unknown,
+  changes: ConfigLayerChange[],
+): Record<string, unknown> {
+  const use = 'workflow.max_review_tasks';
+  const workflow: Record<string, unknown> = isPlainObject(out.workflow) ? { ...out.workflow } : {};
+  const valid = typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 500;
+  const kept = valid && !('max_review_tasks' in workflow);
+  changes.push({
+    key,
+    value,
+    use,
+    note: kept
+      ? `\`${key}\` ${shown(value)} → \`${use}\` ${shown(value)} (at this many tasks in review dev pauses and test runs start)`
+      : `\`${key}\` ${shown(value)} dropped: ${valid ? `\`${use}\` is set in the same layer` : `not a valid \`${use}\``}`,
+  });
+  if (!kept) return out;
+  return { ...out, workflow: { ...workflow, max_review_tasks: value } };
+}
 
 /**
  * `alternation` became `cycle` (VM-1606, proposal VM-1592 §4.5): `test_max_hours` → `cycle.max_hours` (a `cycle.*`
- * set in the same layer wins); any other `alternation` key goes. `cycle.size` goes too (VM-1786), and with it
- * `test_review_threshold`, which had become it.
+ * set in the same layer wins); any other `alternation` key goes. `cycle.size` (VM-1786), and
+ * `test_review_threshold`, which had become it, move to `workflow.max_review_tasks` (VM-2126).
  */
 function migrateCycle(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
   if (isPlainObject(out.cycle) && 'size' in out.cycle) {
     const { size, ...cycle } = out.cycle;
-    changes.push({
-      key: 'cycle.size',
-      value: size,
-      use: 'workflow.mode',
-      note: `\`cycle.size\` ${shown(size)} dropped: ${CYCLE_SIZE_GONE}`,
-    });
     out = Object.keys(cycle).length > 0 ? { ...out, cycle } : (({ cycle: _, ...rest }) => rest)(out);
+    out = moveReviewLimit(out, 'cycle.size', size, changes);
   }
   if (!('alternation' in out)) return out;
-  const { alternation, ...rest } = out;
+  const { alternation, ...others } = out;
+  let rest = others;
   const cycle: Record<string, unknown> = isPlainObject(rest.cycle) ? { ...rest.cycle } : {};
   const renames = { test_max_hours: 'max_hours' } as const;
   if (isPlainObject(alternation)) {
@@ -338,12 +355,7 @@ function migrateCycle(out: Record<string, unknown>, changes: ConfigLayerChange[]
       const key = `alternation.${k}`;
       const target = renames[k as keyof typeof renames];
       if (k === 'test_review_threshold') {
-        changes.push({
-          key,
-          value: v,
-          use: 'workflow.mode',
-          note: `\`${key}\` ${shown(v)} dropped: ${CYCLE_SIZE_GONE}`,
-        });
+        rest = moveReviewLimit(rest, key, v, changes);
         continue;
       }
       if (!target) {

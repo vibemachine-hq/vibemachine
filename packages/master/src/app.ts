@@ -844,7 +844,7 @@ export async function buildApp({
         masterCommit: masterBuildInfo.commit,
         setupAt: () => db.repos.owner.firstRun()?.setup_at ?? null,
         master: () => {
-          const release = releaseCheck?.available();
+          const release = releaseCheck?.notify();
           if (!release) return null;
           const how = masterUpdateHowTo({
             command: updatesConfig().command,
@@ -2069,6 +2069,17 @@ export async function buildApp({
     const cluster = (db.repos.config.get()?.data ?? {}).cluster as { scheduler?: unknown } | undefined;
     if (cluster?.scheduler === undefined && env.schedulerSeed !== DEFAULT_CONFIG.cluster.scheduler) {
       configService.patchGlobal({ cluster: { scheduler: env.schedulerSeed } }, 'system');
+    }
+  }
+  // A master that runs the skipped release or a newer one (VM-2125): the skip is spent, a later release notifies again.
+  if (configService && releaseCheck) {
+    try {
+      const skipped = updatesConfig().skipped_version;
+      if (skipped && !releaseCheck.skipped()) {
+        configService.patchGlobal({ updates: { skipped_version: null } }, 'system');
+      }
+    } catch (err) {
+      app.log.warn({ err }, 'updates: could not clear the skipped version');
     }
   }
   if (configService) {
@@ -6029,8 +6040,9 @@ export async function buildApp({
             // them now (starting, no node) gets them once a session runs; the owner's get the 409 and send again.
             const held = actor === 'system' ? { ...opts, hold_if_unavailable: true } : opts;
             if (run.mode === 'controller') {
+              // Back to the chat that made the request (VM-2120); a chat closed meanwhile: the main chat.
               return project.internal && global
-                ? global.say(text, actor, attachments, held)
+                ? global.say(text, actor, attachments, { ...held, chat: run.chat_id ?? null, orMain: true })
                 : runs.controllerSay(project, text, actor, attachments, held);
             }
             throw HttpError.conflict(`the chat ${run.id} ended; its requests can no longer be answered`, {

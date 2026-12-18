@@ -22,6 +22,7 @@ import {
   isMissingInboxItem,
   inboxListKey,
   isPrimaryOption,
+  isMasterUpdateItem,
   isUpdateDigest,
   optionClick,
   optionLetter,
@@ -368,6 +369,14 @@ describe('inbox helpers (task 67)', () => {
     expect(isUpdateDigest({ ...digest, context: 'Nodes:\n- pi: 3 OS updates' })).toBe(false); // nothing to apply
     expect(isUpdateDigest({ ...digest, status: 'resolved' })).toBe(false);
     expect(isUpdateDigest({ ...digest, dedup_key: 'updates-applied:2026-12-02' })).toBe(false);
+    // A newer master release in the digest (VM-2125: Skip this version).
+    const master = {
+      ...digest,
+      context: 'VibeMachine v0.4.0 → v0.5.0 (channel stable, published 2026-12-08).\nInstall it …',
+    };
+    expect(isMasterUpdateItem(master)).toBe(true);
+    expect(isMasterUpdateItem(digest)).toBe(false);
+    expect(isMasterUpdateItem({ ...master, status: 'resolved' })).toBe(false);
   });
 
   it('primary option; answer note', () => {
@@ -447,7 +456,11 @@ describe('re-login items (task 555)', () => {
     });
     expect(html).toContain('>Account<');
     expect(html).toContain('Re-login');
-    expect(html).toContain('Store a fresh credential for claude-main');
+    expect(html).toMatch(/Store a fresh credential for(<!-- -->)? <a /);
+    // The account is a link to its page (VM-2160).
+    expect(html).toMatch(
+      /<a [^>]*data-entity="account" href="\/integrations\/ai\?account=[^"]+"[^>]*>claude-main<\/a>/,
+    );
   });
 
   it('an item with an owner-only value (VM-437) offers "Show the line" while open, never the value itself', () => {

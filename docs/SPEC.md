@@ -2174,6 +2174,21 @@ task the master already started for the run is a no-op. Test runs and the owner 
 filed itself (`created_by` `run:<id>`) counts as its own (VM-881): it may start, review and be handed that task, and
 `tasks/:id/review` of such a task in `ready` starts and reviews it in one step (its fix is already committed). The gate
 has no switch (VM-1601; `alternation.review_gate`, VM-305, is gone).
+**Review-queue limit (task VM-2126, owner 2026-12-17; the VM-88 gate back for every `workflow.mode`):**
+`workflow.max_review_tasks` (global and project, owner-only, default 15, 0 = off; `alternation.test_review_threshold`
+and `cycle.size` migrate to it) caps the dev tasks waiting in review, counted as the cycle counts them
+(`inputs.cycle.review`: not merge/design/research tasks, designs awaiting their review item, tasks behind an owner's
+merge hold or waiting for dev work — so the pause never waits for work only dev or the owner moves). At the limit dev
+is paused: a dev run asking for a task that is not its own (`tasks/next`, `tasks/:id/start`, the dispatch start of a
+queued run's first task) gets 409 `review_queue_full {review, limit}` and its prompt tells it to finish the current
+task, hand it over and end the run (its own tasks and those it filed stay allowed, as above); the scheduler starts no
+dev run in any start path and test runs start at once, up to `workflow.max_merge_test_runs`, without waiting for
+`cycle.max_hours` (parallel: beside the running dev runs; direct: the dev phase closes as at `cycle.max_hours`, the
+test phase follows its last dev run, or starts at once when none is active). The gate is checked before `cycle_full`.
+Below the limit dev work resumes on the next pass. `GET /projects/:id/next-mode` answers `review_queue {review, limit,
+full}` (absent at 0) and its reason names it ("dev paused: 15 in review, limit 15"); `vibem run mode` prints a
+`review queue:` line, the scheduler status waits with the reason, and the project header (every tab, the run page
+too) and the phone status strip show "Dev paused: 15 in review, limit 15".
 **Stored work cycles (task VM-1607, proposal VM-1592 §4.5):** the master numbers the batches in a `cycles` table
 (`seq` per project, `state` filling → full → testing → done, `size`, `opened_at`, `full_at`, `test_started_at`,
 `done_at`, `closed_by`: `max_hours` | `no_dev_work` | `pause` when closed before its size) and `tasks.cycle_seq`. A dev
@@ -2782,7 +2797,7 @@ dev|test|merge] [--global]`.
   note under `warn` and a block under `block` (fail closed). Pull requests (integration `pull_request`) are not scanned.
 - **Merges held for untrusted input (task VM-856):** a run that worked on an untrusted task (§17.13 "Untrusted external
   content", VM-844: one in its `task_ids` or one it acted on, by its events) or read an untrusted integration result
-  (`integration.called` with `untrusted: true`, e.g. `vibem forge issue show`) is not merged on its own. Before the
+  (`integration.called` with `untrusted: true`, e.g. `vibem issue show`) is not merged on its own. Before the
   secret scan, its branches stay unmerged (merge status `held` with `sources`, event `run.merge_held`, run log `warn`),
   one **hold task** (type `merge`, priority 0, `backlog`, untrusted, labels `merge`, `untrusted`; no run picks it) names
   them and the run's review tasks depend on it (no test run verifies unmerged work), and one owner-only approval
@@ -2987,7 +3002,12 @@ dev|test|merge] [--global]`.
   `Flaky test: <name> (<file name>)`), later ones note it. Before filing, an open flaky-labelled task whose title or
   description names the file and the test is linked instead; a linked task that was closed gets a fresh task when the
   test flakes again (`task_reopened`). At start, open flaky-labelled tasks whose title names a test file are linked as
-  file-level records (name `*`, never reported directly); the first report of a test of that file joins that task. The
+  file-level records (name `*`, never reported directly); the first report of a test of that file joins that task.
+  Group failures (VM-2152): a test whose runs and error signature (first error line, numbers and ids blanked) match a
+  test already linked to an open registry task joins that task instead of filing its own (retitled `Flaky tests: <n>
+  tests failing together (<files>)`, moved from `ready` to `backlog`); a new task starts in `backlog` when 3 or more
+  tests flaked in one of its test's runs; at most 3 new flaky tasks per project in 24 hours, further tests join one
+  open umbrella task (label `flaky-umbrella`, `backlog`). The
   owner quarantines a test (`PATCH /projects/:id/flaky-tests/:fid`, owner only; `vibem test quarantine <file> <name>
   [-m why] [--off]`): the record keeps counting, the linked task gets a note, and the gate runs and reports it without
   failing on it. `vibem test flakes [--quarantined]` lists the records, most recently seen first.
@@ -3249,6 +3269,37 @@ event's `data.placement`.
   OK → setup**: it proposes (name, goal, milestones, first tasks, repos, questions) in chat or as a `proposal` inbox
   item, waits for the owner's agreement, then creates the project, milestones, tasks and decision memory through
   `vibem`. Its UI page (chat) comes with the controller chat component (task 406).
+  **Chats** (owner decision 2026-12-17, VM-2116/VM-2120): the owner holds up to 5 chats with the global controller at
+  once (the main chat included; another is refused, 409 `chat_limit`). Each chat is its own chain of controller
+  sessions (`Run.chat_id`, null = the main chat) with its own provider session, context, transcript, run branch and
+  refresh summaries (tag `chat:<id>`; a chat's next session starts from its own chat's summary); memory, the inbox and
+  the workspace repo are shared, and every chat's branch is merged when its session ends, as before. Events nobody
+  addressed (inbox cards, health items, notices, Telegram) go to the main chat; a session's chat requests, follow-ups
+  and their answers return to its chat (to the main chat once it is closed). An idle chat sleeps like any controller
+  session and resumes on its next message; messages held for a usage limit wait per chat. A chat is closed with
+  `DELETE /controller/chats/:chat` (its session ends after its refresh summary); the main chat cannot be closed.
+  `PATCH /controller/chats/:chat` (VM-2117) renames a chat (the main one too: its title lives in its own `main` row)
+  or makes it the main chat: its sessions and held messages swap with the main chat's in one transaction, so the
+  history follows the title, the id `main` stays the main chat's and the former main chat can be closed; a refresh
+  summary belongs to the chat of the session it summarises. The Controller page (VM-2117) lists the chats beside the
+  conversation (title, state working / active / sleeping, last activity, an unread dot kept per browser, the main
+  chat marked as where inbox cards, health items and notices land), switches between them with `?chat=<id>` (each
+  chat its own history, request windows and follow-up cards) and opens, renames, closes and promotes them; New chat
+  is disabled with the reason at 5. CLI: `vibem controller chat ls|new|rename|main|close`, `--chat` on the
+  controller commands, `vibem run ls --mode controller` names each session's chat. All
+  chats share one worker container on their node (VM-2121): the master sends the internal project's controller
+  sessions (not host runs) with `run.start.share_key` (`controller-<project id>`) and prefers a live sibling chat's
+  node; the node's Docker runtime starts one holder container `vibem-run-shared-<key>` (the run image on
+  `sleep infinity`, label `vibem.share`) with one read-write mount of the project's sessions dir and the shared node
+  mounts, and runs each session as a `docker exec` of the run entrypoint in it (own worktree cwd, own session dir,
+  secrets on stdin as before). The holder's memory and pids limits are the sum of its live sessions' (container
+  update); a stop sends INT to the session's process and then KILL to every process of that run id in the holder;
+  the exit code comes from the exec; the holder is removed when its last session ends. A session falls back to a
+  container of its own when its mounts, devices, egress rules, root shell, Docker-in-run or session files do not fit
+  the live holder. Known limits: run control (pause, live limit changes), run-monitor stats, terminals and tunnels
+  address `vibem-run-<id>` and do not reach a shared session; the entrypoint's pids figure is holder-wide; a node
+  restart reaps the holder (interactive sessions are never adopted) and each chat resumes its kept provider session
+  on its next message.
 - **Controllers can change every setting** the UI can (config at every layer, prompt builder options and free-text
   blocks, MCP entries, skills, repos, nodes/accounts for the global controller), always through the API with audit
   events; destructive changes (delete project/repo, remove node, secrets) ask the owner for confirmation in chat.
@@ -5999,8 +6050,7 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   `tools/<name>/<pinned>/bin` on the session PATH; the run's `stamps.cli_version` is the pinned version. Updates keep
   every version pinned by the global config or a non-archived project (`tools.update {keep}`).
 - **Accounts**: `vibem account login <name> [--node]` runs the provider's login (device-code flow where available) in
-  a throwaway container writing into `accounts/<id>/`; or `vibem account import <name> --from <dir>` copies an
-  existing login once. Account state (ok/limited/invalid) is detected from adapter errors (e.g. "refresh token already
+  a throwaway container writing into `accounts/<id>/`. Account state (ok/limited/invalid) is detected from adapter errors (e.g. "refresh token already
   used" → `invalid` + inbox item "re-login account X").
 - **No provider CLI in any image** (decision 45, task 259): `vibemachine-run` carries no claude/codex. A run whose
   provider has no `tools/<provider>/current` on its node first installs the registry's latest version (smoke-tested,
@@ -6616,6 +6666,9 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   are VM-1785/VM-1786. Migration (stored layers, with a notice per change): `parallel.dev_runs` above 1 → mode
   `parallel` and `max_dev_runs` that number, 1 → mode `direct`; `parallel.test_sessions` → `max_merge_test_runs`;
   `parallel.tests` is dropped (the mode decides); a `workflow.*` key set in the same layer wins.
+  `workflow.max_review_tasks` (0–500, default 15, 0 = off, owner-only; VM-2126) pauses dev in both modes when that many
+  tasks wait in review: no new dev task (409 `review_queue_full`), no dev run starts, test runs start at once (§ the
+  review-queue limit under the test loop above).
 - **Task footprint** (VM-1643, proposal VM-1592 §4.2; `footprint.ts` in `@vibem/shared`): the path globs a task is
   expected to change, from the first source that gives one — the owned paths of its open lane, its `paths` field
   (`vibem task add|set --paths <glob,…>`, `none` clears; the task form and drawer; MCP `create_task`/`update_task`),
@@ -7161,7 +7214,10 @@ same: **pinned projects** and the **interface mode** (simple / expert, VM-1779).
   long-press on touch, the board's drag & drop) or Alt+↑/↓ / the context menu's Move up/down — each row with status dot,
   the live run's mode and the open-inbox badge. Below it "Recent": the other active/paused projects, recently opened in
   this browser first (as of the page load: navigating never reorders the sidebar, VM-47), then those with a live run,
-  then by priority, capped to what fits, plus "All projects (N)". Every row pins/unpins from its own button (hover,
+  then by priority, capped to what fits, plus "All projects (N)". That item expands in place (VM-2155) to the 10 most
+  recently active projects (active and paused; the newest time of the project's latest run, else its creation, newest
+  first; it replaces Recent) and, with more, "More (N)" opening the Projects page; expanded, the pinned group and that
+  list are one area that alone scrolls when it does not fit (the entries above, More and the footer stay in place). Every row pins/unpins from its own button (hover,
   keyboard focus, always on touch) or the context menu (right-click, touch long press). The
   collapsed rail shows the pinned projects as initials with the name as tooltip; they reorder there too by dragging with
   a mouse or pen or Alt+↑/↓ (task VM-40; on touch a long press opens the menu with Unpin and Move up/down, the rail has
@@ -8600,6 +8656,13 @@ release's image tag (e.g. `deploy.sh --tag {tag}`, source `config`), else on an 
 Settings offers it in a field with a copy button, `vibem system update check` prints it. The check records the tag's
 manifest digest (VM-62) with the release. Nothing installs by itself; a stored `updates.auto_apply` (older builds) is
 dropped when the config is read. Scenario: `packages/master/test/master-update.test.ts`.
+*Skip this version (VM-2125):* Skip this version on Settings › Updates & backups and on the Updates inbox item (or
+`vibem system update skip [<version>]`) stores the release's version in config `updates.skipped_version` (global,
+null = none). While the newest release is not newer than it, `GET /system/update` reports `skipped: true` and the
+Updates item has no master line (resolved when nothing else is due); Settings still shows it calmly as
+"vX.Y.Z available (skipped)" with its install command and Undo skip (`vibem system update unskip`). A newer release
+(a higher version on either channel) notifies again. A master started on the skipped version or a newer one clears the
+key (it no longer counts once the running build reached it).
 
 #### 17.45.10 Agent steps (VM-1190)
 An `agent` step starts a run of the pipeline's project (`RunService.start`, actor `pipeline`): a `test` step a test

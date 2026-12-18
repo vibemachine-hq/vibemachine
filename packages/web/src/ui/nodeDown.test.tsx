@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Node, Run, SchedulerStatus } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { LiveMark } from '../pages/board/BoardPage.js';
 import { liveRunIndex } from '../pages/board/Lanes.js';
@@ -63,7 +63,22 @@ describe('runs on an unreachable node (VM-683)', () => {
     ).values();
     expect(live!.down).toBe(down);
     const html = render(<LiveMark live={live!} />);
-    expect(html).toContain(`node offline · test ${shortRun(live!.run.id)}`);
+    // The run label is an element of its own (a link on a project's board, VM-2158): compare the text.
+    expect(html.replace(/<[^>]+>/g, '')).toContain(`node offline · test ${shortRun(live!.run.id)}`);
+    const onBoard = renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/projects/shop/board']}>
+          <Routes>
+            <Route path="/projects/:slug/board" element={<LiveMark live={live!} />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(onBoard).toMatch(
+      new RegExp(
+        `node offline · <a [^>]*href="/projects/shop/runs/${live!.run.id}"[^>]*>test ${shortRun(live!.run.id)}</a>`,
+      ),
+    );
     expect(html).toContain('text-red');
     expect(html).toContain('data-node-down');
     expect(html).not.toContain('animate-pulse');

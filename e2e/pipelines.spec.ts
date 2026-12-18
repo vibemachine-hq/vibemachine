@@ -3,7 +3,8 @@
  * seeded master's own health endpoint, reordered), edits it, looks at the YAML view, dry-runs it, runs it, opens a
  * step's log, reruns from the second step and cancels a run that waits for its window. Then the global page lists it.
  * The agent check step, list rows that open their pipeline and project pipelines opened by id on the global route are
- * steps of the same flow test (VM-1433); desktop, with the phone link sizes checked at 390 px.
+ * steps of the same flow test (VM-1433); desktop, with the phone link sizes checked at 390 px. Entity values (the
+ * project, a step's node, the rerun-of run, the job) are links to their pages (VM-2162).
  */
 import { expect, loadMs, quiet, test, type Page, type TestInfo } from './fixtures.js';
 import { mkdirSync } from 'node:fs';
@@ -219,5 +220,52 @@ test('pipelines: create, run, logs', { tag: '@smoke' }, async ({ page }, info) =
     await expect(page).toHaveURL(new RegExp(`/projects/shop/automation/pipelines/${name}/runs$`));
     await shot(page, info, 'vm1370-by-id');
   });
+  await test.step('entity values are links: project, node, rerun-of run, job (VM-2162)', async () => {
+    const name = `e2e-links-${info.project.name}`;
+    const nodes = (await (await page.request.get(`${base()}/api/v1/nodes`)).json()) as {
+      items: { id: string; name: string }[];
+    };
+    const node = nodes.items[0]!;
+    // A node step: the seeded node never connects, so the run fails at once and a rerun of it is allowed.
+    const made = await page.request.post(`${base()}/api/v1/pipelines`, {
+      data: { project: 'shop', name, steps: [{ name: 'build', target: { node: { node: node.name } }, run: 'true' }] },
+    });
+    expect(made.ok(), `POST /pipelines: ${made.status()} ${await made.text()}`).toBe(true);
+    const { id } = (await made.json()) as { id: string };
+    const first = (await (await page.request.post(`${base()}/api/v1/pipelines/${id}/run`, { data: {} })).json()) as {
+      id: string;
+    };
+    const status = async (run: string) =>
+      ((await (await page.request.get(`${base()}/api/v1/pipeline-runs/${run}`)).json()) as { status: string }).status;
+    await expect.poll(() => status(first.id), { timeout: loadMs(30_000) }).toMatch(/^(failed|succeeded|cancelled)$/);
+    const rerun = await page.request.post(`${base()}/api/v1/pipeline-runs/${first.id}/rerun`, { data: {} });
+    expect(rerun.ok(), `rerun: ${rerun.status()} ${await rerun.text()}`).toBe(true);
+    const second = (await rerun.json()) as { id: string };
+    await expect.poll(() => status(second.id), { timeout: loadMs(30_000) }).toMatch(/^(failed|succeeded|cancelled)$/);
+
+    const runPage = `${base()}/projects/shop/automation/pipelines/${name}/runs/${second.id}`;
+    const pipelines = `/projects/shop/automation/pipelines/${name}`;
+    const links: [string, string | RegExp][] = [
+      ['node', `/nodes/${node.id}`],
+      ['pipeline', `${pipelines}/runs/${first.id}`],
+      ['job', /^\/activity\/jobs\?job=[0-9A-Z]{26}$/],
+    ];
+    for (const [kind, href] of links) {
+      await page.goto(runPage);
+      const link = page.locator(`main a[data-entity="${kind}"]`).first();
+      await expect(link).toHaveAttribute('href', href, { timeout: loadMs(15_000) });
+      const to = (await link.getAttribute('href'))!;
+      await link.click();
+      await expect(page).toHaveURL(`${base()}${to}`);
+    }
+    // The global list: a project pipeline's project pill opens its project.
+    await page.goto(`${base()}/pipelines`);
+    const row = page.getByRole('list', { name: 'Pipeline list' }).getByRole('listitem').filter({ hasText: name });
+    const project = row.locator('a[data-entity="project"]');
+    await expect(project).toHaveAttribute('href', '/projects/shop');
+    await project.click();
+    await expect(page).toHaveURL(new RegExp('/projects/shop(/[a-z]+)?$'));
+  });
+
   expect(problems).toEqual([]);
 });

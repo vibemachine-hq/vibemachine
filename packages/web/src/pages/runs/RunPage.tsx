@@ -58,6 +58,7 @@ import { DiagnoseButton } from '../settings/DiagnoseButton.js';
 import { FinishingNote, runKey, StopButton, StopControls, useRunAction } from './RunStop.js';
 import { canTakeover, isTakenOver, ReleaseButton, TakeoverBox, TakeoverButton } from './RunTakeover.js';
 import { NodeDownPill, RunAccount, useRunNames } from './RunsPage.js';
+import { EntityLink } from '../../ui/EntityLink.js';
 import { nodeDownText } from '../../ui/nodeDown.js';
 import { usePageStatus, useStatusStripOn } from '../../ui/StatusStrip.js';
 import { STATUS_ORDER } from '../../ui/status.js';
@@ -456,7 +457,7 @@ function RunMeta({ run, names }: { run: Run; names: ReturnType<typeof useRunName
   const dur = runDuration(run);
   const image = run.stamps?.image ?? null;
   const items: { k: string; v: ReactNode; title?: string | undefined }[] = [
-    { k: 'node', v: names.node(run.node_id) },
+    { k: 'node', v: <EntityLink {...names.nodeLink(run.node_id)}>{names.node(run.node_id)}</EntityLink> },
     { k: 'account', v: <RunAccount run={run} names={names} /> },
     { k: 'model', v: `${run.model} · effort ${run.effort}`, title: run.provider },
   ];

@@ -595,19 +595,24 @@ describe('mock CLIs: the time scale of delay steps (VM-1495)', () => {
     expect(delayMs(3000, { VIBEM_MOCK_TIME_SCALE: '-1' })).toBe(3000);
   });
 
+  // VM-2124: load-independent bounds. The scaled run's delay is 10 min scaled down to 60 ms, so it finishes far below
+  // the 10 min only when the scale applied, however slow the process start is on a busy gate (a 1.5 s delay compared
+  // with a whole mock CLI start failed there); the unscaled run is only bounded from below.
   for (const provider of ['claude', 'codex'] as const) {
-    it(`${provider}: a scaled delay step finishes early, an unscaled one waits`, async () => {
+    it(`${provider}: a scaled delay step finishes early, an unscaled one waits`, { timeout: 60_000 }, async () => {
       const adapter = provider === 'claude' ? claude : codex;
-      const scenario = JSON.stringify({ steps: [{ text: 'before' }, { delay: 1500 }, { text: 'after' }] });
+      const steps = (delay: number) => JSON.stringify({ steps: [{ text: 'before' }, { delay }, { text: 'after' }] });
       let t = Date.now();
-      const fast = await run(adapter, { cwd: workdir() }, scenario, { extraEnv: { VIBEM_MOCK_TIME_SCALE: '0.01' } });
+      const fast = await run(adapter, { cwd: workdir() }, steps(600_000), {
+        extraEnv: { VIBEM_MOCK_TIME_SCALE: '0.0001' },
+      });
       const fastMs = Date.now() - t;
       expect(ofKind(fast.events, 'text').map((e) => e.text)).toEqual(['before', 'after']);
+      expect(fastMs).toBeLessThan(50_000);
       t = Date.now();
-      const real = await run(adapter, { cwd: workdir() }, scenario);
+      const real = await run(adapter, { cwd: workdir() }, steps(1500));
       expect(Date.now() - t).toBeGreaterThanOrEqual(1500);
       expect(ofKind(real.events, 'text').map((e) => e.text)).toEqual(['before', 'after']);
-      expect(fastMs).toBeLessThan(1500);
     });
   }
 });

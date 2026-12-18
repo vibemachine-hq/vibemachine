@@ -2204,6 +2204,35 @@ describe('workflow.mode parallel: dev, merge and test at once up to their limits
     expect([count('dev'), count('merge'), count('test')]).toEqual([2, 2, 2]);
   });
 
+  for (const mode of ['parallel', 'direct'] as const) {
+    it(`${mode}: at workflow.max_review_tasks no dev run starts, test runs start at once; below it dev resumes (VM-2126)`, async () => {
+      mdb.repos.projects.update(p.id, {
+        config_overrides: { workflow: { mode, max_dev_runs: 2, max_merge_test_runs: 2, max_review_tasks: 4 } },
+      } as never);
+      add('dev 1', { paths: ['packages/web/**'] });
+      add('dev 2', { paths: ['packages/cli/**'] });
+      const review = Array.from({ length: 4 }, (_, i) =>
+        mdb.repos.tasks.create({ project_id: p.id, title: `r${i}`, status: 'review' } as never),
+      );
+      const s = scheduler({
+        testBacklog: (id) => unclaimedReview(mdb.repos, id),
+        cycleFull: (pr) => cycleFullReason(mdb.repos, pr, now),
+        lanes: { open: () => [], hasDevWork: (id, lane) => service().next(id, 'dev', { lane }).task !== null },
+      });
+      // A young project (no dev phase, no cycle.max_hours reached): both test sessions at once, no dev run.
+      expect((await s.tick()).started.map((x) => x.mode)).toEqual(['test', 'test']);
+      expect(count('dev')).toBe(0);
+      // Parallel: the status says why no dev run starts beside the tests (direct: the test phase runs alone anyway).
+      if (mode === 'parallel') {
+        expect(JSON.stringify(s.status().projects.find((x) => x.slug === 'par'))).toContain('4 in review, limit 4');
+      }
+      // The test sessions verify; the queue drops below the limit: dev resumes (direct: after the test phase).
+      for (const t of review.slice(0, 3)) mdb.repos.tasks.update(t.id, { status: 'done' } as never);
+      if (mode === 'direct') for (const r of active()) runs.end(r, 'succeeded', 'done', 'test');
+      expect((await s.tick()).started.map((x) => x.mode)).toContain('dev');
+    });
+  }
+
   it('a task in review gets a test session right away beside busy dev runs (no cycle to fill)', async () => {
     add('dev 1', { paths: ['packages/web/**'] });
     const s = sched();

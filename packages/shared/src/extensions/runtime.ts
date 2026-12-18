@@ -100,6 +100,12 @@ export interface RuntimeSpec {
    * way out is an egress proxy that allows these hosts; `network` is ignored. See `RuntimeEgress`.
    */
   egress?: RuntimeEgress;
+  /**
+   * Shared session container (VM-2121, the global controller's chats): sessions with the same key run as processes in
+   * one worker container instead of a container each. Runtimes without it, and a session that does not fit the shared
+   * container (other image, mounts, network or files), start an instance of their own.
+   */
+  share?: { key: string };
 }
 
 export interface RuntimeGpu {

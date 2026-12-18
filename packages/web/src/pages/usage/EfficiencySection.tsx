@@ -3,6 +3,7 @@
  * what caching saved, wasted spend by reason with the runs behind it (linked), the cost per finished task (median,
  * mean, by type) and per day as a trend, and tasks done / verified / merged per day.
  */
+import { EntityLink } from '../../ui/EntityLink.js';
 import { useQuery } from '@tanstack/react-query';
 import type { UsageEfficiency, WasteReason } from '@vibem/shared';
 import { useState } from 'react';
@@ -478,12 +479,12 @@ function Wasted({ e, slug }: { e: UsageEfficiency; slug: string }) {
                       <span className="min-w-0 truncate text-tx3">Deleted run</span>
                     )}
                     {w.task && base ? (
-                      <Link
-                        to={`${base}/board?task=${encodeURIComponent(w.task.key)}`}
-                        className="shrink-0 font-mono text-[12px] text-tx2 hover:underline"
+                      <EntityLink
+                        to={p && !p.internal ? { kind: 'task', project: p.slug, key: w.task.key } : null}
+                        className="shrink-0 font-mono text-[12px] text-tx2"
                       >
                         {w.task.key}
-                      </Link>
+                      </EntityLink>
                     ) : null}
                   </span>
                   <span className="flex shrink-0 items-center gap-3 font-mono text-[12px] tabular-nums">

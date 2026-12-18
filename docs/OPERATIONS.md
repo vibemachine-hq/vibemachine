@@ -17,7 +17,7 @@ By hand with the released images (`docker-compose.release.yml`, [`INSTALL.md`](I
 
 ```sh
 docker exec vibem-master-1 vibem backup --wait          # a backup in /data/backups (see below)
-sed -i 's/^VIBEM_TAG=.*/VIBEM_TAG=v0.5.1/' .env         # the new release; fetch its two compose files too
+sed -i 's/^VIBEM_TAG=.*/VIBEM_TAG=v0.5.2/' .env         # the new release; fetch its two compose files too
 docker compose -p vibem --profile master pull
 docker compose -p vibem --profile master up -d
 docker exec vibem-master-1 vibem doctor
@@ -180,18 +180,21 @@ vibem-master doctor` checks the data volume (disk, permissions, database, TLS) w
 | A node is `unreachable` | No heartbeat for 60 s. Check the node container (`docker logs vibem-node-node-1` on the node), its network path to the master and its clock; it reconnects on its own. Its runs end as `lost` after 10 minutes offline and their tasks go back to the queue. |
 | "Node agent memory high" / heap warnings | The master or node container is near its memory limit: raise `VIBEM_MEM_LIMIT` (master) or `VIBEM_NODE_MEM_LIMIT` (node) and recreate the container when no runs are active. A live heap that keeps rising over hours on the node page is a leak: file a bug with the log. |
 | Runs wait and never start | The scheduler is off (Settings), every node is cordoned or full, or the project is paused. The project page's state line says why. |
-| Disk filling up | Settings › General › Storage and retention (retention of transcripts, artifacts, backups); the node page's Disk card shows what uses the node's disk; old images: `docker image prune`. |
+| Disk filling up | Settings › General › Storage and retention (how long the activity log, history, transcripts and deleted projects are kept; backups); the node page's Disk card shows what uses the node's disk; old images: `docker image prune`. |
 
 Logs: `docker compose -p vibem logs -f master` (the master and the in-process node), a run's transcript on its run
-page, node agent logs on the node page (Logs) or `vibem node logs <node> -f`.
+page, node agent logs on the node page (Node log) or `vibem node logs <node> -f`.
 
 ## Removing VibeMachine
+
+An install.sh install: `curl -fsSL …/install.sh | sh -s -- --uninstall` stops and removes the containers and keeps the
+data; `--uninstall --purge` also removes the data volumes and the install directory. By hand:
 
 ```sh
 docker compose -p vibem --profile master down        # containers and network; data volumes stay
 docker compose -p vibem --profile master down -v     # also the data volumes: projects, tasks, secrets, backups
 rm -rf "$VIBEM_NODE_DATA_DIR"                        # the in-process node's accounts, workspaces and caches
-docker image rm vibemachine:dev vibemachine-run:latest
+docker image rm vibemachine:dev vibemachine-run:latest   # from source; released images: ghcr.io/vibemachine-hq/*
 ```
 
 Run containers left behind (`docker ps -a --filter label=vibem.managed=true`) are removed by the node on its next

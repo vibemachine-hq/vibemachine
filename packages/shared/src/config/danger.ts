@@ -176,6 +176,10 @@ export const ALLOW_ALL_NEVER_OPS: ReadonlySet<string> = new Set([
   'compactRun',
   'compactGlobalController',
   'startChat',
+  // The global controller's chats (VM-2120): the owner opens and closes them.
+  'createControllerChat',
+  'closeControllerChat',
+  'patchControllerChat',
 ]);
 
 /** Whether `allow_all` can open this owner-only route at all (not on the never-list). */

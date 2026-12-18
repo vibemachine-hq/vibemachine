@@ -19,7 +19,8 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
 - Quality gate: `scripts/gate.sh` = install (frozen lockfile) + prettier check + lint + typecheck + unit tests +
   licence check + secret scan + public-tree deny-list check + tree files check (no core dumps, Python bytecode or files > 5 MiB, VM-678/VM-636) + migration journal order (`scripts/migrations-check.mjs`,
   `--fix` re-stamps after a merge) + docs UI paths (`scripts/docs-ui-paths.mjs`: every `A › B` path in README, INSTALL*,
-  OPERATIONS names a navigation entry / settings section, VM-1667) + build (`--fast` skips the build) + performance budgets (`pnpm perf`, warns only on > 20 %
+  OPERATIONS names a navigation entry / settings section, VM-1667; `scripts/docs-links.mjs`: relative links, images
+  and anchors of the docs resolve, VM-2119) + build (`--fast` skips the build) + performance budgets (`pnpm perf`, warns only on > 20 %
   regressions vs `perf/baseline.json`; on a busy node the ms timings are shown as `BUSY`, not judged, and the CLI is
   judged by `cli_node_ratio`, VM-2112; update with `pnpm perf --fast --update-baseline` and give the reason in the
   commit). It runs every step and prints a summary; must be green before a change is merged. `VIBEM_GATE_CI=1` is the
@@ -48,7 +49,8 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   New unit tests use the shared `memoryDb` template and fake clocks; build `buildApp()` once per file unless a test
   changes the clock or global config. Use a real master + node or scenario world only for behavior that crosses the
   node channel or starts real processes. Add rights checks as rows in `rights.e2e` / `scope-matrix`; never use fixed
-  sleeps. A test file taking over 20 s by itself is a finding to investigate. Keep files needing a fresh process in
+  sleeps. A test file taking over 20 s by itself is a finding to investigate (`pnpm test` notes files over 30 s,
+  `KNOWN_SLOW` in `scripts/known-slow.mjs` over 120 s, both stretched by the node's load per CPU up to ×4, VM-2154). Keep files needing a fresh process in
   `ISOLATED` and document why.
   Each e2e worker seeds its own throwaway master on a free 3101–3119 port (`e2e/fixtures.ts`; specs import `test` from
   there), workers are capped by the free test ports. e2e timeouts (test, expect, `test.setTimeout`) are budgets for a
@@ -62,6 +64,9 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   the step (CI: `VIBEM_QUARANTINE_FILE`; `VIBEM_FLAKY_REGISTRY=0` turns the registry off).
 - Single steps: `pnpm build` · `pnpm test` (vitest via `scripts/test-rerun.mjs`, root `vitest.config.ts`) · `pnpm lint` · `pnpm typecheck` ·
   `pnpm format` / `pnpm format:check` · `pnpm license:check`.
+- Docs screenshots (task VM-2118): `node scripts/docs-screenshots.mjs [screen…]` (after `pnpm build`) seeds a throwaway
+  demo master (seed-ui + docs touches) on a 3101–3119 port and rewrites `docs/images/` (dark at 1440/390 px, the
+  README hero and dashboard also light; `docs/SCREENSHOTS.md` shows them). Look at the images before committing.
 - Image build (task VM-920): `scripts/image-build.sh [-t <tag>]` builds `vibemachine:dev` from this tree with its build
   stamp (check it with `scripts/image-smoke.sh vibemachine <tag> --commit <sha> --version <ident>`). Inside runs
   (~4 min) the run's Docker proxy allows no BuildKit session and no privileged buildx builder and caps a build at
