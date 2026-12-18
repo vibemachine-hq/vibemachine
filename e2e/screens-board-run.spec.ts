@@ -838,7 +838,7 @@ test(
             (el) => getComputedStyle(el).maskImage || getComputedStyle(el).webkitMaskImage,
           );
           expect(fade).toContain('linear-gradient');
-          const chips = await page.getByRole('button', { name: /^All/ }).first().boundingBox();
+          const chips = await main.getByRole('button', { name: /^All/ }).first().boundingBox();
           expect(chips!.y + chips!.height, 'filter chips above the box').toBeLessThanOrEqual(b!.y);
           // The page scrolled to its end: the composer is still the last thing in view.
           await main.evaluate((el) => (el.scrollTop = el.scrollHeight));
