@@ -9,7 +9,9 @@ import type { InboxItem } from '@vibem/shared';
 import { ChevronDown, ChevronRight, MessagesSquare } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { listInboxAll } from '../../lib/inbox.js';
+import { ENTITY_HIT, EntityLink } from '../../ui/EntityLink.js';
 import { toneVar } from '../../ui/kit.js';
+import { ROW, RowButton, rowProps } from '../../ui/rowlink.js';
 
 /** A list row: one item, or the shown items of one question group (in asking order). */
 export type InboxRow<T> = { kind: 'item'; item: T } | { kind: 'group'; key: string; group: string; items: T[] };
@@ -54,12 +56,21 @@ export function QuestionGroup({
   group,
   project,
   projectName,
+  slug,
+  internal = false,
+  projectExists = true,
   items,
   children,
 }: {
   group: string;
   project: string | null;
   projectName: string;
+  /** The project's slug for its link (VM-2160); none = plain text. */
+  slug?: string | undefined;
+  /** The global controller's own project: links to /controller. */
+  internal?: boolean;
+  /** False for a deleted project: its name stays plain text. */
+  projectExists?: boolean;
   /** The group's items shown in this list (the cards below the head). */
   items: readonly InboxItem[];
   children: ReactNode;
@@ -81,27 +92,38 @@ export function QuestionGroup({
       data-testid="question-group"
       className="min-w-0 rounded-lg border border-bd bg-s2 max-md:rounded-xl"
     >
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={bodyId}
-        onClick={() => setOpen((o) => !o)}
-        className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-start hover:bg-s2 max-md:min-h-12"
+      {/* The head toggles on a click anywhere (row pattern, task 534); the project is a link of its own (VM-2160). */}
+      <div
+        {...rowProps()}
+        className={`${ROW} flex w-full min-w-0 items-center gap-2 rounded-t-lg px-3 py-2 max-md:min-h-12 max-md:py-0.5`}
       >
-        {open ? (
-          <ChevronDown size={14} aria-hidden className="shrink-0 text-tx2" />
-        ) : (
-          <ChevronRight size={14} aria-hidden className="shrink-0 text-tx2" />
-        )}
-        <MessagesSquare size={14} aria-hidden className="shrink-0" style={{ color: toneVar('ac') }} />
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-[13px] font-semibold" title={group}>
+        <RowButton
+          aria-expanded={open}
+          aria-controls={bodyId}
+          onClick={() => setOpen((o) => !o)}
+          className="flex min-w-0 flex-1 items-center gap-2 text-start max-md:min-h-11"
+        >
+          {open ? (
+            <ChevronDown size={14} aria-hidden className="shrink-0 text-tx2" />
+          ) : (
+            <ChevronRight size={14} aria-hidden className="shrink-0 text-tx2" />
+          )}
+          <MessagesSquare size={14} aria-hidden className="shrink-0" style={{ color: toneVar('ac') }} />
+          <span
+            className="min-w-0 text-[13px] font-semibold break-words [overflow-wrap:anywhere] md:truncate"
+            title={group}
+          >
             {`${label} · ${group}`}
           </span>
-          <span className="truncate text-[12px] text-tx3" title={projectName}>
-            {projectName}
-          </span>
-        </span>
+        </RowButton>
+        <EntityLink
+          to={project && slug ? { kind: 'project', slug, internal } : null}
+          exists={projectExists}
+          className={`min-w-0 max-w-[40%] text-[12px] break-words text-tx3 [overflow-wrap:anywhere] ${ENTITY_HIT}`}
+          title={projectName}
+        >
+          {projectName}
+        </EntityLink>
         <span className="flex shrink-0 flex-col items-end gap-1">
           <span className="font-mono text-[12px] text-tx2" data-testid="group-progress">
             {`${answered} of ${total} answered`}
@@ -116,7 +138,7 @@ export function QuestionGroup({
             ))}
           </span>
         </span>
-      </button>
+      </div>
       {open ? (
         <div id={bodyId} className="flex min-w-0 flex-col gap-2 px-2 pb-2">
           {children}
