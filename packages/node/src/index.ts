@@ -32,6 +32,9 @@ export {
   NodeDataDir,
   SESSION_PATHS,
   nodeDataDirPath,
+  hostToolPlatform,
+  toolsSubdir,
+  type ToolPlatform,
   type AccountLockInfo,
   type SessionData,
   type SessionDataInput,
@@ -157,6 +160,7 @@ export { DockerRunControl, type RunControl } from './docker/run-control.js';
 export {
   compareVersions,
   containerToolInstaller,
+  nativeToolInstaller,
   KEEP_PREVIOUS,
   mcpToolName,
   mcpToolSpec,

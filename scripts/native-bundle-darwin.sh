@@ -7,7 +7,9 @@
 #   pnpm deploy of the master and the CLI (+ prune-deploy.sh: better-sqlite3 keeps the darwin binary), the web dist and
 #   the provisioning probe (Linux executables for the machines a master provisions);
 #   node/bin/node: the official darwin Node.js of the same version as the build's `node` (the native modules were built
-#   for its ABI), from nodejs.org, checked against its SHASUMS256.txt;
+#   for its ABI), from nodejs.org, checked against its SHASUMS256.txt, with its npm (node/lib/node_modules/npm,
+#   node/bin/npm): the node installs the darwin tools of macOS host runs with it (task VM-2169; Linux bundles have none,
+#   their tools install in run-image containers);
 #   app/bin/gitleaks: gitleaks darwin, pinned by sha256 like the image's Linux one (MIT, THIRD_PARTY.md);
 #   images/native/install.sh, VERSION, ARCH and OS (= darwin: the installer refuses a bundle of the other OS).
 #
@@ -82,8 +84,11 @@ want="$(awk -v f="$nname.tar.gz" '$2 == f { print $1 }' "$work/SHASUMS256.txt")"
 [ -n "$want" ] || { echo "native-bundle-darwin: no checksum for $nname.tar.gz" >&2; exit 1; }
 (cd "$work" && echo "$want  $nname.tar.gz" | shasum -a 256 -c - >/dev/null) ||
   { echo "native-bundle-darwin: $nname.tar.gz does not match its checksum" >&2; exit 1; }
-tar -xzf "$work/$nname.tar.gz" -C "$work" "$nname/bin/node"
+tar -xzf "$work/$nname.tar.gz" -C "$work" "$nname/bin/node" "$nname/lib/node_modules/npm"
 mv "$work/$nname/bin/node" "$root/node/bin/node"
+mkdir -p "$root/node/lib/node_modules"
+mv "$work/$nname/lib/node_modules/npm" "$root/node/lib/node_modules/npm"
+ln -s ../lib/node_modules/npm/bin/npm-cli.js "$root/node/bin/npm"
 rm -rf "${work:?}/$nname" "$work/$nname.tar.gz" "$work/SHASUMS256.txt"
 
 # gitleaks darwin, pinned.
@@ -104,6 +109,7 @@ if [ "$release" = 1 ]; then
 fi
 chmod 755 "$root/node/bin/node" "$root/app/master/dist/main.js" "$root/app/bin/gitleaks" "$root/app/cli/dist/bundle/vibem.mjs"
 "$root/node/bin/node" --version >/dev/null
+"$root/node/bin/node" "$root/node/lib/node_modules/npm/bin/npm-cli.js" --version >/dev/null
 "$root/app/bin/gitleaks" version >/dev/null
 cp images/native/install.sh "$root/install.sh"
 chmod 755 "$root/install.sh"

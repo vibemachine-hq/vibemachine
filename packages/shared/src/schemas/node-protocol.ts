@@ -994,6 +994,8 @@ export const NodeMcpInstallSpec = z.object({
       package: z.string().max(500).optional(),
       version: z.string().max(100).optional(),
       arch: z.record(z.string().max(16), z.string().max(40)).optional(),
+      /** `{os}` values (task VM-2169). */
+      os: z.record(z.string().max(16), z.string().max(40)).optional(),
       sha256: z.record(z.string().max(16), z.string().max(64)).optional(),
       checksums: z.string().max(500).optional(),
       member: z.string().max(200).optional(),

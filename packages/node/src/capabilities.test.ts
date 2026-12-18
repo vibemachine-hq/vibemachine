@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { NODE_CAPABILITIES, nodeCapabilities } from './capabilities.js';
 import { NodeDataDir } from './data-dir.js';
+import type { RunExecutorOptions } from './runs.js';
+import type { ToolInstaller } from './tools.js';
 
 let dir: string | undefined;
 afterEach(async () => {
@@ -30,5 +32,43 @@ describe('nodeCapabilities (task 254)', () => {
     const caps = nodeCapabilities({ dataDir, env: {} });
     expect(await caps.wipeAccounts()).toEqual({ removed: ['codex-pi'], busy: [] });
     expect(await readdir(dataDir.path('accounts'))).toEqual([]);
+  });
+
+  it('a macOS host runtime gets its own darwin tool set, installed natively (VM-2169); Linux host runs share tools/', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'vibem-caps-'));
+    const dataDir = new NodeDataDir(join(dir, 'node'));
+    await dataDir.init();
+    const installs: string[] = [];
+    const installer = (tag: string): ToolInstaller => ({
+      install: async (pkg, version, d) => {
+        installs.push(`${tag} ${pkg}@${version} ${d}`);
+        await mkdir(join(d, 'bin'), { recursive: true });
+      },
+      smoke: () => Promise.resolve('1.0.0'),
+    });
+    const hostRuntime = {} as never;
+    const opts = (caps: ReturnType<typeof nodeCapabilities>) =>
+      (caps.runs as unknown as { opts: RunExecutorOptions }).opts;
+    const mac = nodeCapabilities({
+      dataDir,
+      env: {},
+      hostRuntime,
+      hostToolPlatform: 'darwin-arm64',
+      hostToolInstaller: installer('native'),
+      toolInstaller: installer('container'),
+      toolRegistry: { latest: () => Promise.resolve('1.0.0') },
+    });
+    const hostTools = opts(mac).hostTools!;
+    expect(hostTools.platform).toBe('darwin-arm64');
+    expect(await hostTools.ensureProvider!('codex')).toBe('1.0.0');
+    expect(await hostTools.ensureProvider!('fake')).toBeNull(); // not a catalog tool
+    expect(installs).toEqual([
+      `native @openai/codex@1.0.0 ${join(dataDir.root, 'tools-darwin-arm64', 'codex', '1.0.0')}`,
+    ]);
+    expect(await opts(mac).ensureProvider!('codex')).toBe('1.0.0'); // container runs: the Linux set, its installer
+    expect(installs[1]).toBe(`container @openai/codex@1.0.0 ${join(dataDir.root, 'tools', 'codex', '1.0.0')}`);
+
+    const linux = nodeCapabilities({ dataDir, env: {}, hostRuntime, hostToolPlatform: 'linux' });
+    expect(opts(linux).hostTools).toBeUndefined();
   });
 });

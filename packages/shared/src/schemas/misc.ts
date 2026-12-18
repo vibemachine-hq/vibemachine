@@ -362,6 +362,9 @@ export const MCP_TRANSPORTS = ['stdio', 'http', 'sse'] as const;
 export const McpTransport = named('McpTransport', z.enum(MCP_TRANSPORTS));
 export type McpTransport = z.infer<typeof McpTransport>;
 
+/** `arch`/`sha256` keys of a `binary` install: the Linux asset per arch, the darwin one (task VM-2169). */
+const BINARY_ARCH_KEYS = ['arm64', 'amd64', 'darwin-arm64', 'darwin-amd64'] as const;
+
 /** How a stdio server gets onto a node (task 136; installing is task 137). `preinstalled`: in the run image. */
 export const MCP_INSTALL_KINDS = ['npx', 'uvx', 'pip', 'docker', 'binary', 'preinstalled'] as const;
 export const McpInstall = named(
@@ -378,9 +381,13 @@ export const McpInstall = named(
      * is required: `sha256` per architecture (hex) and/or `checksums`, an https URL template of a `sha256sum`-format
      * file listing the asset. `member` is the file inside a `.tar.gz`/`.tgz`/`.zip` asset (default: the command); a
      * plain asset is the binary itself. Installed as `bin/<command>`.
+     * macOS host runs (task VM-2169) install the darwin asset: the template needs `{os}` (`os` maps `linux`/`darwin`
+     * to its value, default the same name), and `arch`/`sha256` take `darwin-arm64`/`darwin-amd64` keys for it (the
+     * plain keys are the Linux asset's); a template without `{os}` is a Linux-only server.
      */
-    arch: z.partialRecord(z.enum(['arm64', 'amd64']), z.string().regex(/^[A-Za-z0-9_.-]{1,40}$/)).optional(),
-    sha256: z.partialRecord(z.enum(['arm64', 'amd64']), z.string().regex(/^[0-9a-f]{64}$/)).optional(),
+    arch: z.partialRecord(z.enum(BINARY_ARCH_KEYS), z.string().regex(/^[A-Za-z0-9_.-]{1,40}$/)).optional(),
+    os: z.partialRecord(z.enum(['linux', 'darwin']), z.string().regex(/^[A-Za-z0-9_.-]{1,40}$/)).optional(),
+    sha256: z.partialRecord(z.enum(BINARY_ARCH_KEYS), z.string().regex(/^[0-9a-f]{64}$/)).optional(),
     checksums: z.string().min(1).max(500).optional(),
     member: z
       .string()

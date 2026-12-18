@@ -300,8 +300,14 @@ one project.
   as the default and runs `host` only where the project's or task's runtime asks for it. The node reports
   `system.os.platform` (`darwin`) and `system.macos` (`NodeMacos`: macOS version, `xcodebuild -version`, `xcrun`, the
   SDKs, available simulators; probed every 10 min); placement adds the labels `os=<platform>` and `xcode=<version>` from
-  them (owner labels win), so a task targets a Mac with `requirements.labels {os: darwin}`. Provider CLIs for macOS
-  host runs (darwin builds next to the Linux tools) are VM-2169; the darwin bundles and launchd install VM-2168.
+  them (owner labels win), so a task targets a Mac with `requirements.labels {os: darwin}`. Provider CLIs and tools
+  for macOS host runs (task VM-2169): darwin builds in their own tool set `<data>/tools-darwin-<arch>/` (same layout as
+  `tools/`, §17.30), installed natively without Docker by a second `ToolManager` (`nativeToolInstaller`: npm of the
+  node's Node.js — the darwin bundle carries npm next to `node/bin/node` —, `uv` from the Mac's PATH, release binaries
+  downloaded and verified in the node); host runs get it mounted (mapped) at `/vibem/tools` with the node's Node.js and
+  the macOS system paths on PATH, container runs of a Mac with Docker keep the Linux `tools/`. Versions in use are
+  counted per set. `tools.list|update|rollback` over the node channel still work on the Linux set. The darwin bundles
+  and launchd install are VM-2168.
   Run user and files (task 468): a root node runs host sessions as `VIBEM_HOST_RUN_USER` (default the dedicated
   system user `vibem`, created by the install — never the host's login user, whose home a run could read; `root`
   when the owner chooses; root runs stay `0:0`); without that user the host runtime stays off and the node log says
@@ -4389,7 +4395,9 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   throwaway `vibemachine-run` container with a memory cap — `npx` → `npm install -g --prefix`, `uvx`/`pip` → `uv tool
   install` on a uv-managed Python 3.12 inside the version dir (mounted at its session path, because uv writes absolute
   paths), `binary` (task 291) → the release asset for the node's arch (`package` = https URL template with
-  `{version}`/`{arch}`, `arch` maps `arm64`/`amd64` to the asset's name), verified against a pinned `sha256` per arch
+  `{version}`/`{arch}`, `arch` maps `arm64`/`amd64` to the asset's name; macOS host runs, task VM-2169, take the darwin
+  asset: the template needs `{os}` — `os` maps `linux`/`darwin` to its value —, `arch`/`sha256` keys
+  `darwin-arm64`/`darwin-amd64`; a template without `{os}` is refused there as Linux-only), verified against a pinned `sha256` per arch
   and/or a `checksums` file (sha256sum format) before `member` is extracted from the `.tar.gz`/`.zip` (or the plain
   asset is taken) as `bin/<command>`; an unverifiable binary is refused. `docker` installs are not supported (they
   would need Docker inside runs, task 97).
@@ -5996,6 +6004,7 @@ volume `vibem-node-data` in compose) that holds everything that must change with
 ```
 <node-data>/
   tools/<name>/<version>/      claude, codex (npm prefix), MCP servers (§13 cache), other CLIs; `current` symlink each
+  tools-darwin-<arch>/…        the same for macOS host runs: darwin builds, installed natively (§3.4, task VM-2169)
   accounts/<account-id>/       provider credentials for one account: claude (~/.claude creds + settings),
                                codex (~/.codex auth.json + config) — owned by VibeMachine, never the host's own dirs
   config/                      shared defaults: claude settings.json base, codex config.toml base, git config, npmrc

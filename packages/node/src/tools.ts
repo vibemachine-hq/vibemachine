@@ -7,11 +7,15 @@
  * the new directory and leaves `current` alone. Sessions run the version they started with: their PATH names the
  * version directory, not `current`, and versions in use are never removed.
  */
-import { lstat, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 import type { Runtime } from '@vibem/shared';
 import { managedLabels, VIBEM_LABELS } from '@vibem/shared/node';
-import type { NodeDataDir } from './data-dir.js';
+import type { NodeDataDir, ToolPlatform } from './data-dir.js';
 import type { ToolConformance } from './conformance.js';
 
 /** One installable tool: an npm (or PyPI via uv) package with its bin, optionally a post-install step and session env. */
@@ -52,7 +56,9 @@ const PLAYWRIGHT_POST_INSTALL = [
   'set -eu',
   'export PLAYWRIGHT_BROWSERS_PATH="$TOOL_DIR/browsers"',
   '"$TOOL_DIR/bin/playwright" install chromium',
-  `chrome=$(find "$TOOL_DIR/browsers" -path '*chrome-linux*/chrome' -type f | head -n1)`,
+  // Linux: chrome-linux*/chrome; macOS (native darwin installs, VM-2169): the main executable of the app bundle.
+  `chrome=$(find "$TOOL_DIR/browsers" \\( -path '*chrome-linux*/chrome' -o -path '*chrome-mac*.app/Contents/MacOS/*' \\) ` +
+    `-type f ! -path '*/Frameworks/*' | head -n1)`,
   'test -x "$chrome" || { echo "no chrome executable under $TOOL_DIR/browsers" >&2; exit 1; }',
   'ln -sfn "../${chrome#"$TOOL_DIR"/}" "$TOOL_DIR/bin/chromium"',
   '"$TOOL_DIR/bin/chromium" --version',
@@ -216,7 +222,12 @@ export class ToolError extends Error {
 }
 
 export interface ToolManagerOptions {
-  dataDir: Pick<NodeDataDir, 'tools' | 'currentTool' | 'toolVersionDir' | 'activateTool' | 'path'>;
+  dataDir: Pick<NodeDataDir, 'tools' | 'currentTool' | 'toolVersionDir' | 'activateTool' | 'toolsPath'>;
+  /**
+   * The tool set this manager installs into (task VM-2169; default `linux` = `tools/`): a macOS node's host runs get a
+   * second manager with `darwin-<arch>` and a {@link nativeToolInstaller}.
+   */
+  platform?: ToolPlatform;
   registry: ToolRegistry;
   installer: ToolInstaller;
   /** Versions used by live sessions, per tool (never removed). */
@@ -245,6 +256,8 @@ export interface McpInstallSpec {
     package?: string | undefined;
     version?: string | undefined;
     arch?: Readonly<Record<string, string>> | undefined;
+    /** `{os}` values per OS (`linux`, `darwin`; default the same name; task VM-2169). */
+    os?: Readonly<Record<string, string>> | undefined;
     sha256?: Readonly<Record<string, string>> | undefined;
     checksums?: string | undefined;
     member?: string | undefined;
@@ -262,6 +275,7 @@ export const mcpToolName = (server: string) => `mcp-${server}`;
 export function mcpToolSpec(
   server: McpInstallSpec,
   arch?: string,
+  platform: ToolPlatform = 'linux',
 ): { tool: string; version: string; spec: ToolSpec } | null {
   const install = server.install;
   if (!install || install.kind === 'preinstalled') return null;
@@ -283,7 +297,8 @@ export function mcpToolSpec(
       'bad_version',
     );
   }
-  const binary = install.kind === 'binary' ? binaryAsset(server.name, server.command, install, arch) : undefined;
+  const binary =
+    install.kind === 'binary' ? binaryAsset(server.name, server.command, install, arch, platform) : undefined;
   return {
     tool: mcpToolName(server.name),
     version: install.version,
@@ -300,30 +315,45 @@ export function mcpToolSpec(
   };
 }
 
-/** The release asset of a `binary` install for this node's architecture (task 291). */
+/**
+ * The release asset of a `binary` install for this node's architecture (task 291). A darwin tool set (task VM-2169)
+ * needs a template with `{os}` (a Linux asset would not run on a Mac) and takes the `darwin-<arch>` keys of `arch` and
+ * `sha256`; the plain `<arch>` keys are the Linux asset's.
+ */
 export function binaryAsset(
   name: string,
   command: string,
   install: NonNullable<McpInstallSpec['install']>,
   archName?: string,
+  platform: ToolPlatform = 'linux',
 ): BinaryAsset {
   const arch = nodeArch(archName);
-  const archValue = install.arch?.[arch] ?? arch;
-  const fill = (t: string) => t.replaceAll('{version}', install.version!).replaceAll('{arch}', archValue);
+  const os = platform === 'linux' ? 'linux' : 'darwin';
+  const key = os === 'linux' ? arch : `darwin-${arch}`;
+  if (os === 'darwin' && !install.package!.includes('{os}')) {
+    throw new ToolError(
+      `MCP ${name}: no darwin asset (the binary URL has no {os}; it is a Linux build)`,
+      'bad_version',
+    );
+  }
+  const archValue = install.arch?.[key] ?? install.arch?.[arch] ?? arch;
+  const osValue = install.os?.[os] ?? os;
+  const fill = (t: string) =>
+    t.replaceAll('{version}', install.version!).replaceAll('{arch}', archValue).replaceAll('{os}', osValue);
   const url = fill(install.package!);
   const checksumsUrl = install.checksums ? fill(install.checksums) : null;
-  const sha256 = install.sha256?.[arch] ?? null;
+  const sha256 = install.sha256?.[key] ?? null;
   const https = /^https:\/\/[^\s'"`$\\]+$/;
   if (!https.test(url)) throw new ToolError(`MCP ${name}: the binary URL must be https (${url})`, 'bad_version');
   if (checksumsUrl && !https.test(checksumsUrl)) {
     throw new ToolError(`MCP ${name}: the checksums URL must be https (${checksumsUrl})`, 'bad_version');
   }
   if (sha256 !== null && !/^[0-9a-f]{64}$/.test(sha256)) {
-    throw new ToolError(`MCP ${name}: sha256 for ${arch} is not a hex digest`, 'bad_version');
+    throw new ToolError(`MCP ${name}: sha256 for ${key} is not a hex digest`, 'bad_version');
   }
   if (!sha256 && !checksumsUrl) {
     throw new ToolError(
-      `MCP ${name}: no sha256 for ${arch} and no checksums URL — refusing an unverified binary`,
+      `MCP ${name}: no sha256 for ${key} and no checksums URL — refusing an unverified binary`,
       'bad_version',
     );
   }
@@ -375,9 +405,14 @@ export class ToolManager {
 
   constructor(private readonly opts: ToolManagerOptions) {}
 
+  /** The tool set this manager works on (`linux` unless a macOS host one). */
+  get platform(): ToolPlatform {
+    return this.opts.platform ?? 'linux';
+  }
+
   /** Every catalog tool and every installed tool with its versions (oldest first) and `current`. */
   async list(): Promise<ToolState[]> {
-    const installed = new Map((await this.opts.dataDir.tools()).map((t) => [t.name, t]));
+    const installed = new Map((await this.opts.dataDir.tools(this.platform)).map((t) => [t.name, t]));
     const names = [...new Set([...TOOL_NAMES, ...installed.keys()])].sort();
     return Promise.all(
       names.map(async (name) => {
@@ -385,7 +420,7 @@ export class ToolManager {
         return {
           name,
           package: name in TOOL_CATALOG ? TOOL_CATALOG[name as ToolName].package : null,
-          current: t?.version ?? (await this.opts.dataDir.currentTool(name)) ?? null,
+          current: t?.version ?? (await this.opts.dataDir.currentTool(name, this.platform)) ?? null,
           versions: sortVersions(t?.versions ?? []),
         };
       }),
@@ -417,11 +452,11 @@ export class ToolManager {
     return this.exclusive(name, async () => {
       const spec = catalogSpec(name, this.dynamic);
       const target = version ?? (await this.opts.registry.latest(spec.package));
-      const previous = (await this.opts.dataDir.currentTool(name)) ?? null;
+      const previous = (await this.opts.dataDir.currentTool(name, this.platform)) ?? null;
       if (previous === target)
         return { name, previous, current: target, action: 'unchanged', smoke: null, removed: [] };
       const { installed, smoke } = await this.installVersion(name, target, true);
-      await this.opts.dataDir.activateTool(name, target);
+      await this.opts.dataDir.activateTool(name, target, this.platform);
       this.opts.log?.(`tool ${name}: ${previous ?? 'none'} → ${target}`);
       const removed = await this.prune(name, target, [...keep, ...(previous ? [previous] : [])]);
       return { name, previous, current: target, action: installed ? 'installed' : 'switched', smoke, removed };
@@ -442,17 +477,17 @@ export class ToolManager {
    */
   async ensureCurrent(name: string): Promise<string | null> {
     catalog(name);
-    if (await this.opts.dataDir.currentTool(name)) return null;
+    if (await this.opts.dataDir.currentTool(name, this.platform)) return null;
     return this.exclusive(
       name,
       async () => {
-        if (await this.opts.dataDir.currentTool(name)) return null; // installed while we waited
+        if (await this.opts.dataDir.currentTool(name, this.platform)) return null; // installed while we waited
         const spec = catalog(name);
         const target = await this.opts.registry.latest(spec.package).catch((err: unknown) => {
           throw new ToolError(`looking up ${spec.package} failed: ${message(err)}`, 'install_failed');
         });
         await this.installVersion(name, target, false);
-        await this.opts.dataDir.activateTool(name, target);
+        await this.opts.dataDir.activateTool(name, target, this.platform);
         this.opts.log?.(`tool ${name}: first use, installed ${target}`);
         return target;
       },
@@ -466,7 +501,7 @@ export class ToolManager {
    * without an install.
    */
   async ensureMcp(server: McpInstallSpec): Promise<{ tool: string; version: string; installed: boolean } | null> {
-    const found = mcpToolSpec(server);
+    const found = mcpToolSpec(server, undefined, this.platform);
     if (!found) return null;
     const { tool, version, spec } = found;
     if (tool in TOOL_CATALOG) throw new ToolError(`MCP tool name ${tool} clashes with the catalog`, 'unknown_tool');
@@ -475,8 +510,8 @@ export class ToolManager {
       tool,
       async () => {
         const { installed } = await this.installVersion(tool, version, false);
-        if ((await this.opts.dataDir.currentTool(tool)) !== version)
-          await this.opts.dataDir.activateTool(tool, version);
+        if ((await this.opts.dataDir.currentTool(tool, this.platform)) !== version)
+          await this.opts.dataDir.activateTool(tool, version, this.platform);
         if (installed) {
           this.opts.log?.(`tool ${tool}: installed ${version}`);
           await this.prune(tool, version, []);
@@ -497,7 +532,7 @@ export class ToolManager {
     if (!SEMVER.test(target)) throw new ToolError(`invalid version ${target} for ${name}`, 'bad_version');
     const present = (await this.versions(name)).includes(target);
     if (present && !smokeExisting) return { installed: false, smoke: null };
-    const dir = await this.opts.dataDir.toolVersionDir(name, target);
+    const dir = await this.opts.dataDir.toolVersionDir(name, target, this.platform);
     if (!present) {
       try {
         const opts: ToolInstallOptions = {
@@ -538,7 +573,7 @@ export class ToolManager {
   /** Makes `version` (default: the newest installed version older than `current`) current again. */
   rollback(name: string, version?: string): Promise<ToolChange> {
     return this.exclusive(name, async () => {
-      const previous = (await this.opts.dataDir.currentTool(name)) ?? null;
+      const previous = (await this.opts.dataDir.currentTool(name, this.platform)) ?? null;
       const versions = await this.versions(name);
       const target =
         version ?? [...versions].reverse().find((v) => previous !== null && compareVersions(v, previous) < 0);
@@ -548,7 +583,7 @@ export class ToolManager {
           'not_installed',
         );
       }
-      if (target !== previous) await this.opts.dataDir.activateTool(name, target);
+      if (target !== previous) await this.opts.dataDir.activateTool(name, target, this.platform);
       this.opts.log?.(`tool ${name}: rolled back ${previous ?? 'none'} → ${target}`);
       return {
         name,
@@ -577,14 +612,14 @@ export class ToolManager {
     const removed: string[] = [];
     for (const v of older) {
       if (kept.has(v) || inUse.has(v)) continue;
-      await rm(join(this.opts.dataDir.path('tools'), name, v), { recursive: true, force: true });
+      await rm(join(this.opts.dataDir.toolsPath(this.platform), name, v), { recursive: true, force: true });
       removed.push(v);
     }
     return removed;
   }
 
   private async versions(name: string): Promise<string[]> {
-    return sortVersions((await this.opts.dataDir.tools()).find((t) => t.name === name)?.versions ?? []);
+    return sortVersions((await this.opts.dataDir.tools(this.platform)).find((t) => t.name === name)?.versions ?? []);
   }
 
   /** One change per tool at a time; `wait` queues behind a running one (run starts) instead of failing `busy`. */
@@ -763,4 +798,197 @@ export function containerToolInstaller(opts: {
       return run('smoke', [join(dir, 'bin', bin), '--version'], dir, true);
     },
   };
+}
+
+/** One command of a {@link nativeToolInstaller}: exit code and the combined output. */
+export type NativeExec = (
+  argv: readonly string[],
+  opts: { env: Record<string, string>; cwd: string; timeoutMs: number },
+) => Promise<{ code: number | null; output: string }>;
+
+/** Runs a command as a child process of the node (its own process group, killed as a whole on the timeout). */
+export const nativeExec: NativeExec = (argv, opts) =>
+  new Promise((resolvePromise, reject) => {
+    const child = spawn(argv[0]!, argv.slice(1), {
+      cwd: opts.cwd,
+      env: opts.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true,
+    });
+    const chunks: Buffer[] = [];
+    let size = 0;
+    const keep = (b: Buffer) => {
+      chunks.push(b);
+      size += b.length;
+      while (size > 256 * 1024 && chunks.length > 1) size -= chunks.shift()!.length;
+    };
+    child.stdout.on('data', keep);
+    child.stderr.on('data', keep);
+    const timer = setTimeout(() => {
+      try {
+        process.kill(-child.pid!, 'SIGKILL');
+      } catch {
+        child.kill('SIGKILL');
+      }
+    }, opts.timeoutMs);
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on('close', (code, signal) => {
+      clearTimeout(timer);
+      const output = Buffer.concat(chunks).toString('utf8');
+      resolvePromise({ code: code ?? (signal ? null : 0), output });
+    });
+  });
+
+/** System paths of a native install's commands (macOS; Homebrew's for `uv`). */
+const NATIVE_SYSTEM_PATH = '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin';
+
+/**
+ * Installs tools natively on the node's own OS (task VM-2169: darwin builds for macOS host runs, where a Mac may have
+ * no Docker and the run image's Linux builds would not run): npm of the node's Node.js (the darwin native bundle
+ * carries it next to `node/bin/node`, as the official Node.js archives do), `uv` from the node's PATH for PyPI tools,
+ * and release binaries downloaded and verified in-process. Post-install steps (Playwright's browser download) run in
+ * `sh` with `$TOOL_DIR` = the version dir. The version dir is the real path sessions see: the macOS host runtime maps
+ * `/vibem/tools` to it, so absolute paths uv writes stay valid.
+ */
+export function nativeToolInstaller(
+  opts: {
+    /** The node's Node.js (default `process.execPath`). */
+    node?: string;
+    /** npm's CLI script (default `<node dir>/../lib/node_modules/npm/bin/npm-cli.js`). */
+    npmCli?: string;
+    /** `uv` (default: found on the system PATH). */
+    uv?: string;
+    /** A per-install temporary HOME is made under it (default the OS temp dir). */
+    tmpDir?: string;
+    exec?: NativeExec;
+    fetch?: typeof fetch;
+    timeoutMs?: number;
+  } = {},
+): ToolInstaller {
+  const node = opts.node ?? process.execPath;
+  const nodeBin = dirname(node);
+  const npmCli = opts.npmCli ?? join(nodeBin, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js');
+  const exec = opts.exec ?? nativeExec;
+  const f = opts.fetch ?? fetch;
+  const timeoutMs = opts.timeoutMs ?? 10 * 60_000;
+  const baseEnv = (home: string, extra: Record<string, string> = {}): Record<string, string> => ({
+    PATH: `${nodeBin}:${NATIVE_SYSTEM_PATH}`,
+    HOME: home,
+    TMPDIR: home,
+    LANG: 'C.UTF-8',
+    npm_config_update_notifier: 'false',
+    npm_config_fund: 'false',
+    npm_config_audit: 'false',
+    npm_config_cache: join(home, '.npm'),
+    ...extra,
+  });
+  const run = async (argv: readonly string[], env: Record<string, string>, cwd: string, ms = timeoutMs) => {
+    const { code, output } = await exec(argv, { env, cwd, timeoutMs: ms });
+    if (code !== 0) {
+      const tail = output.trim().split('\n').slice(-5).join(' | ').slice(0, 500);
+      throw new Error(`exit ${code ?? 'killed'}: ${tail}`);
+    }
+    return output;
+  };
+  const withHome = async <T>(fn: (home: string) => Promise<T>): Promise<T> => {
+    const home = await mkdtemp(join(opts.tmpDir ?? tmpdir(), 'vibem-tool-'));
+    try {
+      return await fn(home);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  };
+  const download = async (url: string, to: string) => {
+    const res = await f(url, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+    const body = Buffer.from(await res.arrayBuffer());
+    await writeFile(to, body);
+    return createHash('sha256').update(body).digest('hex');
+  };
+  return {
+    async install(pkg, version, dir, o = {}) {
+      await withHome(async (home) => {
+        if (o.kind === 'binary') {
+          if (!o.binary || !o.bin) throw new Error('binary install without an asset');
+          await installBinary(o.binary, o.bin, dir, home, download, (argv) => run(argv, baseEnv(home), home));
+          return;
+        }
+        if (o.kind === 'uv') {
+          const uv = opts.uv ?? 'uv';
+          const script =
+            'export UV_TOOL_DIR="$TOOL_DIR/uv" UV_TOOL_BIN_DIR="$TOOL_DIR/bin" UV_PYTHON_INSTALL_DIR="$TOOL_DIR/python" ' +
+            'UV_CACHE_DIR="$HOME/uv-cache" UV_LINK_MODE=copy UV_PYTHON_PREFERENCE=only-managed\n' +
+            `command -v "$UV" >/dev/null || { echo "uv is not installed on this node (brew install uv)" >&2; exit 127; }\n` +
+            `"$UV" tool install --python ${UV_TOOL_PYTHON} "$TOOL_PKG"\n` +
+            'chmod -R a+rX "$TOOL_DIR"' +
+            (o.postInstall ? `\n${o.postInstall}` : '');
+          await run(
+            ['/bin/sh', '-euc', script],
+            baseEnv(home, { TOOL_DIR: dir, TOOL_PKG: `${pkg}==${version}`, UV: uv }),
+            home,
+          );
+          return;
+        }
+        if (!existsSync(npmCli)) {
+          throw new Error(`no npm next to this node's Node.js (${npmCli}); a native bundle carries it`);
+        }
+        const script =
+          '"$NODE" "$NPM_CLI" install -g --prefix "$TOOL_DIR" --no-audit --no-fund "$TOOL_PKG"\n' +
+          'chmod -R a+rX "$TOOL_DIR"' +
+          (o.postInstall ? `\n${o.postInstall}` : '');
+        await run(
+          ['/bin/sh', '-euc', script],
+          baseEnv(home, { TOOL_DIR: dir, TOOL_PKG: `${pkg}@${version}`, NODE: node, NPM_CLI: npmCli }),
+          home,
+        );
+      });
+    },
+    smoke(dir, bin) {
+      return withHome((home) => run([join(dir, 'bin', bin), '--version'], baseEnv(home), home, 60_000));
+    },
+  };
+}
+
+/** A release binary on the node itself: download, sha256 (pinned and/or the checksums file), extract, `bin/<bin>`. */
+async function installBinary(
+  asset: BinaryAsset,
+  bin: string,
+  dir: string,
+  work: string,
+  download: (url: string, to: string) => Promise<string>,
+  run: (argv: readonly string[]) => Promise<string>,
+): Promise<void> {
+  const file = basename(asset.url.split('?')[0]!);
+  const path = join(work, file);
+  const actual = await download(asset.url, path);
+  if (asset.sha256 && actual !== asset.sha256) {
+    throw new Error(`checksum mismatch for ${file}: expected ${asset.sha256}, got ${actual}`);
+  }
+  if (asset.checksumsUrl) {
+    const sums = join(work, 'sums');
+    await download(asset.checksumsUrl, sums);
+    const listed = (await readFile(sums, 'utf8'))
+      .split('\n')
+      .map((l) => l.trim().split(/\s+/))
+      .find(([, name]) => name === file || name === `*${file}`)?.[0];
+    if (!listed) throw new Error(`${file} is not listed in ${asset.checksumsUrl}`);
+    if (listed !== actual) throw new Error(`checksum mismatch for ${file}: listed ${listed}, got ${actual}`);
+  }
+  const x = join(work, 'x');
+  await mkdir(x, { recursive: true });
+  let member = asset.member;
+  if (/\.(tar\.gz|tgz)$/.test(file)) await run(['tar', '-xzf', path, '-C', x, member]);
+  else if (file.endsWith('.zip')) await run(['unzip', '-q', path, member, '-d', x]);
+  else {
+    await copyFile(path, join(x, 'bin.tmp'));
+    member = 'bin.tmp';
+  }
+  const from = join(x, member);
+  if (!(await stat(from).catch(() => null))?.isFile()) throw new Error(`${asset.member} not found in ${file}`);
+  await mkdir(join(dir, 'bin'), { recursive: true });
+  await copyFile(from, join(dir, 'bin', bin));
+  await chmod(join(dir, 'bin', bin), 0o755);
 }

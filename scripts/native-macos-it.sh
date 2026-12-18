@@ -74,7 +74,13 @@ healthy 3101 || fail "the master on 3101 is not healthy"
 grep -q 'Setup code\|setup code' "$tmp/out" || fail "no setup code hint"
 "$NAT/bin/vibem" --version || fail "vibem does not run"
 [ "$(cat "$NAT/app/current/VERSION")" = "$version" ] || fail "current is not $version"
-echo "ok: LaunchAgent install healthy"
+# The darwin tools of host runs install with the bundle's npm (VM-2169), as the node's nativeToolInstaller runs it.
+nb="$NAT/app/current/node"
+PATH="$nb/bin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$tmp/npm-home" npm_config_cache="$tmp/npm-home/.npm" \
+  "$nb/bin/node" "$nb/lib/node_modules/npm/bin/npm-cli.js" install -g --prefix "$tmp/tool" --no-audit --no-fund \
+  semver@7.6.3 >/dev/null || fail "the bundle's npm cannot install a package"
+PATH="$nb/bin:/usr/bin:/bin" "$tmp/tool/bin/semver" 1.2.3 >/dev/null || fail "an npm-installed bin does not run"
+echo "ok: LaunchAgent install healthy (its npm installs darwin tools)"
 
 step "2. --update --native to $version.it2"
 sh "$ROOT/install.sh" --update --native --version "v$version.it2" || fail "the update failed"
