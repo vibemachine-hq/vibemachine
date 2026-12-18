@@ -79,6 +79,14 @@ export function entityHref(ref: EntityRef): string {
 export const ENTITY_LINK =
   'underline decoration-tx3/50 decoration-dotted underline-offset-2 hover:text-tx hover:decoration-solid hover:decoration-current focus-visible:decoration-solid';
 
+/**
+ * A 44 px hit area on phones (VM-2160) for an inline link in running text, which the e2e touch-target check counts:
+ * an invisible `::after` 14 px above and below and 8 px to the sides. Do not combine it with `truncate` (its overflow
+ * clips the `::after`); let the value wrap instead.
+ */
+export const ENTITY_HIT =
+  "max-md:relative max-md:after:absolute max-md:after:-inset-x-2 max-md:after:-inset-y-[14px] max-md:after:content-['']";
+
 /** For a value already drawn as a pill or tag: no underline at rest, one on hover and focus. */
 export const ENTITY_LINK_QUIET = 'hover:underline focus-visible:underline';
 

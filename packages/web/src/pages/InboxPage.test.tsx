@@ -456,7 +456,11 @@ describe('re-login items (task 555)', () => {
     });
     expect(html).toContain('>Account<');
     expect(html).toContain('Re-login');
-    expect(html).toContain('Store a fresh credential for claude-main');
+    expect(html).toMatch(/Store a fresh credential for(<!-- -->)? <a /);
+    // The account is a link to its page (VM-2160).
+    expect(html).toMatch(
+      /<a [^>]*data-entity="account" href="\/integrations\/ai\?account=[^"]+"[^>]*>claude-main<\/a>/,
+    );
   });
 
   it('an item with an owner-only value (VM-437) offers "Show the line" while open, never the value itself', () => {
