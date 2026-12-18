@@ -9,6 +9,13 @@
  * filing, an open flaky-labelled task that names the test (file and name) is linked instead, so a task filed by hand
  * is not duplicated.
  *
+ * Group failures (VM-2152): one cause (a busy host, a broken fixture) makes many tests flake in the same runs. A test
+ * whose runs and error signature (the first error line without numbers and ids) match a test already linked to an open
+ * registry task joins that task (retitled `Flaky tests: <n> tests failing together (…)`) instead of filing its own; a
+ * joined task still `ready` moves to `backlog`. A new task starts in `backlog` when {@link FLAKY_GROUP_AT} or more tests
+ * flaked in one of its test's runs, so a group failure does not take dev workers. At most {@link FLAKY_TASKS_PER_DAY}
+ * new tasks per project in 24 hours: further tests join one open umbrella task (label `flaky-umbrella`, `backlog`).
+ *
  * Existing open flaky-labelled tasks whose title names a test file are linked once at start as file-level records
  * (name `*`): a report for a test of that file that has no record yet joins that task.
  *
@@ -16,9 +23,11 @@
  * fail on it (VM-1670).
  */
 import {
+  FLAKY_GROUP_AT,
   FLAKY_RUNS_KEPT,
   FLAKY_SEEN_KEPT,
   FLAKY_TASK_AT,
+  FLAKY_TASKS_PER_DAY,
   type FlakyTest,
   type FlakyTestPatch,
   type FlakyTestReport,
@@ -34,6 +43,9 @@ import type { TaskActor, TaskService } from './service.js';
 /** The file-level record of a flaky task linked at start (the test's name was never recorded). */
 export const WHOLE_FILE = '*';
 export const FLAKY_LABEL = 'flaky';
+/** The open task that collects tests past the daily cap (VM-2152). */
+export const UMBRELLA_LABEL = 'flaky-umbrella';
+const DAY_MS = 24 * 60 * 60 * 1000;
 const OPEN: readonly TaskStatus[] = ['backlog', 'ready', 'in_progress', 'review', 'blocked', 'waiting'];
 const SYSTEM: TaskActor = { kind: 'controller', actor: 'system' };
 const ERROR_MAX = 2_000;
@@ -42,7 +54,7 @@ const TEST_FILE = /(?:[\w.@-]+\/)*[\w.@-]+\.(?:spec|test|e2e\.test|it\.test)\.[c
 
 export interface FlakyTestDeps {
   repos: Pick<Repositories, 'flakyTests' | 'tasks' | 'projects'>;
-  tasks: Pick<TaskService, 'create' | 'addNote'>;
+  tasks: Pick<TaskService, 'create' | 'addNote' | 'update'>;
 }
 
 /** `./e2e/x.spec.ts` → `e2e/x.spec.ts`; backslashes as slashes. */
@@ -60,6 +72,28 @@ export function testFileOf(title: string): string | null {
 
 const basename = (file: string) => file.slice(file.lastIndexOf('/') + 1);
 const isOpen = (t: Task | undefined): t is Task => Boolean(t && OPEN.includes(t.status));
+
+/**
+ * What makes two first-attempt errors the same failure (VM-2152): the first non-empty line, ids (ULIDs, hex) and
+ * numbers blanked, case and spacing folded. Empty without an error.
+ */
+export function errorSignature(error: string | null | undefined): string {
+  const line = (error ?? '')
+    .split('\n')
+    .map((l) => l.trim())
+    .find(Boolean);
+  if (!line) return '';
+  return line
+    .replace(/\b[0-9A-HJKMNP-TV-Z]{26}\b/g, '<id>')
+    .replace(/\b(?=[0-9a-f]*\d)[0-9a-f]{7,}\b/gi, '<id>')
+    .replace(/\d+(?:\.\d+)?/g, '#')
+    .replace(/\s+/g, ' ')
+    .toLowerCase()
+    .slice(0, 200);
+}
+
+const sameRuns = (a: readonly string[], b: readonly string[]) =>
+  a.length > 0 && a.length === b.length && a.every((r) => b.includes(r));
 
 export function flakyTaskTitle(file: string, name: string): string {
   return `Flaky test: ${name} (${basename(file)})`.slice(0, 200);
@@ -147,6 +181,24 @@ export class FlakyTestService {
       this.deps.tasks.addNote(named, line, SYSTEM);
       return { test: this.view(row), action: 'task_noted' };
     }
+    // The same failure as a test that already has its open task (same runs, same error): one task for the group.
+    const group = this.groupTask(row);
+    if (group) {
+      row = flakyTests.update(row.id, { task_id: group.id })!;
+      this.joinGroup(group, row, line);
+      return { test: this.view(row), action: 'task_noted' };
+    }
+    // Past the daily cap: the umbrella task collects the rest.
+    if (this.filedToday(projectId, at) >= FLAKY_TASKS_PER_DAY) {
+      const umbrella = this.umbrella(projectId);
+      row = flakyTests.update(row.id, { task_id: umbrella.id })!;
+      this.deps.tasks.addNote(
+        umbrella,
+        `${line}\n\n(Over the cap of ${FLAKY_TASKS_PER_DAY} new flaky tasks a day.)`,
+        SYSTEM,
+      );
+      return { test: this.view(row), action: 'task_noted' };
+    }
     const task = this.deps.tasks.create(
       projectId,
       {
@@ -155,6 +207,7 @@ export class FlakyTestService {
         priority: 2,
         labels: [FLAKY_LABEL],
         source: 'test',
+        ...(this.groupFailure(row) ? { status: 'backlog' as const } : {}),
         description: this.description(row, linked),
         acceptance: [
           'the cause of the flake is found and fixed (or the owner quarantined the test)',
@@ -220,6 +273,86 @@ export class FlakyTestService {
       }
     }
     return linked;
+  }
+
+  /** The open registry task of another test with the same runs and error signature (VM-2152). */
+  private groupTask(row: FlakyTestRow): Task | undefined {
+    const signature = errorSignature(row.last_error);
+    if (!signature) return undefined;
+    const { flakyTests, tasks } = this.deps.repos;
+    for (const other of flakyTests.list(row.project_id)) {
+      if (other.id === row.id || !other.task_id || other.name === WHOLE_FILE) continue;
+      if (!sameRuns(row.runs ?? [], other.runs ?? []) || errorSignature(other.last_error) !== signature) continue;
+      const task = tasks.get(other.task_id);
+      if (isOpen(task) && task.labels.includes(FLAKY_LABEL) && !task.labels.includes(UMBRELLA_LABEL)) return task;
+    }
+    return undefined;
+  }
+
+  /** Links a test to its group's task: a note, a title naming the group and `backlog` while nobody took it. */
+  private joinGroup(task: Task, row: FlakyTestRow, line: string): void {
+    this.deps.tasks.addNote(task, `Same failure (same runs and error): ${line}`, SYSTEM);
+    if (task.source !== 'test') return; // filed by hand: its title and status are someone's
+    const members = this.deps.repos.flakyTests.byTask(task.id);
+    const files = [...new Set(members.map((m) => basename(m.file)))].join(', ');
+    const patch: Parameters<TaskService['update']>[1] = {
+      title: `Flaky tests: ${members.length} tests failing together (${files})`.slice(0, 200),
+    };
+    if (task.status === 'ready') {
+      Object.assign(patch, {
+        status: 'backlog',
+        reason: `${members.length} flaky tests share runs and error: a group failure goes to backlog for triage (VM-2152)`,
+      });
+    }
+    this.deps.tasks.update(task, patch, SYSTEM);
+  }
+
+  /** {@link FLAKY_GROUP_AT} or more tests flaked in one of this test's runs. */
+  private groupFailure(row: FlakyTestRow): boolean {
+    const runs = row.runs ?? [];
+    if (!runs.length) return false;
+    const others = this.deps.repos.flakyTests.list(row.project_id).filter((o) => o.id !== row.id);
+    return runs.some((r) => others.filter((o) => (o.runs ?? []).includes(r)).length + 1 >= FLAKY_GROUP_AT);
+  }
+
+  /** Tasks the registry filed for the project in the 24 hours before `at` (the umbrella not counted). */
+  private filedToday(projectId: string, at: string): number {
+    const since = Date.parse(at) - DAY_MS;
+    return this.deps.repos.tasks
+      .list(projectId)
+      .filter(
+        (t) =>
+          t.source === 'test' &&
+          t.labels.includes(FLAKY_LABEL) &&
+          !t.labels.includes(UMBRELLA_LABEL) &&
+          Date.parse(t.created_at) > since,
+      ).length;
+  }
+
+  /** The project's open umbrella task, filed (in `backlog`) when there is none. */
+  private umbrella(projectId: string): Task {
+    const open = this.deps.repos.tasks
+      .list(projectId, { status: [...OPEN] })
+      .find((t) => t.labels.includes(UMBRELLA_LABEL));
+    if (open) return open;
+    return this.deps.tasks.create(
+      projectId,
+      {
+        title: 'Flaky tests over the daily cap (flaky-test registry)',
+        type: 'bug',
+        priority: 3,
+        status: 'backlog',
+        labels: [FLAKY_LABEL, UMBRELLA_LABEL],
+        source: 'test',
+        description:
+          `The flaky-test registry files at most ${FLAKY_TASKS_PER_DAY} new flaky tasks per project in 24 hours ` +
+          '(VM-2152). Tests that flaked past that cap are noted here, each with its file, name, run and first-attempt ' +
+          'error. Often they share one cause with the tasks filed just before: look there first, then split what is ' +
+          'left into tasks or fix it here.',
+        acceptance: ['every test noted here is fixed, covered by another task, or quarantined by the owner'],
+      },
+      SYSTEM,
+    );
   }
 
   private openTaskNaming(projectId: string, file: string, name: string): Task | undefined {
