@@ -499,6 +499,11 @@ palette still jumps to Activity, Jobs and History by name.
   opens, Tab and Shift+Tab stay inside, the page behind is `inert`, Escape closes only the top one, and focus returns
   to the control that opened it (the menu's button when the opener was a menu item).
 - Numbers, ids, paths, commands, token counts always mono.
+- Entity values are links (VM-2156): a node, account, project, task, run, milestone, pipeline, job, inbox item, … shown
+  anywhere (cards, detail views, table cells) renders through `EntityLink` (`ui/EntityLink.tsx`): a real href to its
+  page with a quiet dotted underline that firms up on hover; a deleted or unknown one is plain text. Inside a clickable
+  row the link keeps its own click (the row forwards only clicks on its empty space). A guard test counts bare entity
+  names per file (`ui/entity-links-baseline.json`, only goes down).
 - Relative times ("12 min") with absolute time in `title`.
 - Destructive actions (Stop run, Drain, Delete) confirm in a dialog naming the object.
 - Empty states say what will appear and offer the one next action (e.g. Inbox empty: "Agents need nothing from you

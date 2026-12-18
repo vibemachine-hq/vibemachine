@@ -1,0 +1,110 @@
+/**
+ * Entity values as links (VM-2156): every value that names something with its own page — a node, an account, a
+ * project, a task, a run, … — renders through `EntityLink`, a real router link (middle-click and "open in new tab"
+ * work) to that page. A value whose entity is gone or unknown (`exists={false}`, or a reference without a page) is
+ * plain text, never a broken link. Inside a clickable row (`rowProps`, task 534) the link keeps its own click: the row
+ * forwards only clicks on its empty space. `entityHref` is the one map from a reference to its page.
+ */
+import type { ReactNode } from 'react';
+import { Link } from 'react-router';
+
+export type EntityRef =
+  | { kind: 'node'; id: string }
+  | { kind: 'account'; id: string }
+  | { kind: 'project'; slug: string }
+  | { kind: 'task'; project: string; key: string }
+  | { kind: 'run'; project: string; id: string; mode?: string | undefined }
+  | { kind: 'chat'; project: string; id: string }
+  | { kind: 'milestone'; project: string; id: string }
+  | { kind: 'repo'; project: string }
+  | { kind: 'pipeline'; project?: string | null | undefined; name: string; run?: string | undefined }
+  | { kind: 'job'; id: string }
+  | { kind: 'inbox'; id: string }
+  | { kind: 'integration'; tab: string }
+  | { kind: 'secret'; project?: string | null | undefined }
+  | { kind: 'skill' }
+  | { kind: 'template' };
+
+export type EntityKind = EntityRef['kind'];
+
+const enc = encodeURIComponent;
+
+/** The page of an entity reference (`/nodes/<id>`, `/projects/<slug>/runs/<id>`, …). */
+export function entityHref(ref: EntityRef): string {
+  switch (ref.kind) {
+    case 'node':
+      return `/nodes/${enc(ref.id)}`;
+    case 'account':
+      return `/integrations/ai?account=${enc(ref.id)}`;
+    case 'project':
+      return `/projects/${enc(ref.slug)}`;
+    case 'task':
+      return `/projects/${enc(ref.project)}/board?task=${enc(ref.key)}`;
+    case 'run':
+      // Controller sessions open where they are talked to (as the activity links, task 435).
+      if (ref.mode === 'controller') return `/projects/${enc(ref.project)}/controller`;
+      if (ref.mode === 'chat') return `/projects/${enc(ref.project)}/chats/${enc(ref.id)}`;
+      return `/projects/${enc(ref.project)}/runs/${enc(ref.id)}`;
+    case 'chat':
+      return `/projects/${enc(ref.project)}/chats/${enc(ref.id)}`;
+    case 'milestone':
+      return `/projects/${enc(ref.project)}/board?view=milestones&m=${enc(ref.id)}`;
+    case 'repo':
+      return `/projects/${enc(ref.project)}/settings?section=repos`;
+    case 'pipeline': {
+      const base = ref.project ? `/projects/${enc(ref.project)}/automation/pipelines` : '/pipelines';
+      const page = `${base}/${enc(ref.name)}`;
+      return ref.run ? `${page}/runs/${enc(ref.run)}` : page;
+    }
+    case 'job':
+      return `/activity/jobs?job=${enc(ref.id)}`;
+    case 'inbox':
+      return `/inbox?item=${enc(ref.id)}`;
+    case 'integration':
+      return `/integrations/${enc(ref.tab)}`;
+    case 'secret':
+      return ref.project ? `/projects/${enc(ref.project)}/settings?section=secrets` : '/settings/secrets';
+    case 'skill':
+      return '/settings/skills';
+    case 'template':
+      return '/settings/templates';
+  }
+}
+
+/** Looks like a link without shouting in dense tables: a quiet underline that firms up on hover and focus. */
+export const ENTITY_LINK =
+  'underline decoration-tx3/50 decoration-dotted underline-offset-2 hover:text-tx hover:decoration-solid hover:decoration-current focus-visible:decoration-solid';
+
+export function EntityLink({
+  to,
+  exists = true,
+  children,
+  className,
+  title,
+}: {
+  /** The entity; null (no reference) renders plain text. */
+  to: EntityRef | null | undefined;
+  /** False when the entity is deleted or unknown: plain text, not a broken link. */
+  exists?: boolean;
+  children: ReactNode;
+  className?: string;
+  title?: string | undefined;
+}) {
+  if (!to || !exists) {
+    return (
+      <span className={className} title={title} data-entity-missing={to ? to.kind : undefined}>
+        {children}
+      </span>
+    );
+  }
+  return (
+    <Link
+      to={entityHref(to)}
+      className={className ? `${ENTITY_LINK} ${className}` : ENTITY_LINK}
+      title={title}
+      data-entity={to.kind}
+    >
+      {children}
+    </Link>
+  );
+}

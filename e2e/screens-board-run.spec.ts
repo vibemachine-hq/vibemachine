@@ -197,6 +197,32 @@ test(
         await check(page, w, info, 'run-lost');
       },
     );
+    await step(
+      page,
+      'runs list and run page: node and account are links, the row still opens the run (VM-2157)',
+      async () => {
+        await page.goto(`${base()}/projects/shop/runs`);
+        await settle(page);
+        const node = page.locator('#main [data-entity="node"]:visible').first();
+        await expect(node).toHaveAttribute('href', /^\/nodes\/[0-9A-Z]{26}$/);
+        await expect(page.locator('#main [data-entity="account"]:visible').first()).toHaveAttribute(
+          'href',
+          /^\/integrations\/ai\?account=[0-9A-Z]{26}$/,
+        );
+        await check(page, w, info, 'runs-entity-links');
+        await node.click();
+        await expect(page).toHaveURL(/\/nodes\/[0-9A-Z]{26}$/);
+        await page.goBack();
+        await settle(page);
+        // A click on the row's plain text (its start time, top right) opens the run, not the node.
+        const row = page.locator('#main [data-row]:visible').first();
+        const box = (await row.boundingBox())!;
+        await page.mouse.click(box.x + box.width - 16, box.y + 10);
+        await expect(page).toHaveURL(/\/projects\/shop\/runs\/[0-9A-Z]{26}$/);
+        await settle(page);
+        await expect(page.locator('#main [data-entity="node"]:visible').first()).toHaveAttribute('href', /^\/nodes\//);
+      },
+    );
     await step(page, 'screen run artifacts: test report, table, screenshot compare (task 377)', async () => {
       const music = await api<Item>(page, '/projects/sync-music');
       const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${music.id}&limit=50`))
