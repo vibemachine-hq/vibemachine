@@ -291,6 +291,20 @@ export function platformsText(p: NonNullable<NodeSystemInfo['platforms']>): stri
   return `${list}${what}${p.note ? `: ${p.note}` : ''} · checked ${p.checked_at}`;
 }
 
+/**
+ * `16.2 (16C5032a) · xcrun · SDKs iphoneos18.2, macosx15.2 · 12 simulators` (task VM-2170): a Mac node's Xcode for
+ * `vibem node show`; `no Xcode` with only the Command Line Tools.
+ */
+export function macosText(m: NonNullable<NodeSystemInfo['macos']>): string {
+  return [
+    `macOS ${m.version ?? '?'}`,
+    m.xcode ? `Xcode ${m.xcode}${m.xcode_build ? ` (${m.xcode_build})` : ''}` : 'no Xcode',
+    m.xcrun ? 'xcrun' : 'no xcrun',
+    `SDKs ${m.sdks.join(', ') || 'none'}`,
+    `${m.simulators ?? '?'} simulators`,
+  ].join(' · ');
+}
+
 /** `vibem node show` lines from the heartbeat's system facts (task VM-133); none from older nodes. */
 function systemLines(sys: NodeSystemInfo | undefined): [string, string | undefined][] {
   if (!sys) return [];
@@ -314,6 +328,9 @@ function systemLines(sys: NodeSystemInfo | undefined): [string, string | undefin
       'host',
       `systemd ${sys.host.systemd ?? 'none'} · host runtime ${sys.host.host_runtime ?? '?'} · ${sys.host.in_container ? 'in a container' : 'on the host'}`,
     ],
+    // What the host runtime cannot enforce (macOS, VM-2167/2170); absent where it enforces what Docker does.
+    ['not enforced', sys.host.isolation_gaps?.length ? sys.host.isolation_gaps.join('; ') : undefined],
+    ['macos', sys.macos ? macosText(sys.macos) : undefined],
     ['network', sys.network.addresses.map((a) => `${a.address} (${a.iface})`).join(', ') || 'none'],
     ['master', sys.network.master_url ?? undefined],
     ['data dir', sys.vibem.data_dir ?? undefined],

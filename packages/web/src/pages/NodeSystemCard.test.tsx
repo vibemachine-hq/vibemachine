@@ -2,7 +2,7 @@
 import type { Node } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { agentMemoryText, gb, NodeSystemCard, uptimeText } from './NodeSystemCard.js';
+import { agentMemoryText, gb, NodeSystemCard, simulatorsText, uptimeText, xcodeText } from './NodeSystemCard.js';
 
 const system = {
   collected_at: new Date().toISOString(),
@@ -160,6 +160,51 @@ describe('NodeSystemCard (task VM-133)', () => {
         heap_live_mb: 41,
       }),
     ).toBe('90 MB RSS · 100 of 256 MB limit (39%) · peak 120 MB · heap 60 of 163 MB (37%) · 41 MB live');
+  });
+
+  it("a Mac node shows macOS, Xcode, SDKs, simulators and the host runtime's isolation gaps; Linux nodes do not (VM-2170)", () => {
+    const mac = {
+      ...system,
+      hostname: 'mac-mini',
+      os: { name: 'macOS 15.2', kernel: '24.2.0', arch: 'arm64', platform: 'darwin' },
+      docker: null,
+      host: {
+        systemd: null,
+        host_runtime: 'on: process groups (macOS)',
+        in_container: false,
+        isolation_gaps: ['no cgroups: memory, CPU and process limits are not enforced', 'no device or GPU passthrough'],
+      },
+      macos: {
+        version: '15.2',
+        xcode: '16.2',
+        xcode_build: '16C5032a',
+        xcrun: true,
+        sdks: ['iphoneos18.2', 'iphonesimulator18.2', 'macosx15.2'],
+        simulators: 12,
+      },
+    };
+    const html = renderToString(<NodeSystemCard node={node({ system: mac })} />);
+    for (const text of [
+      '>macOS<',
+      '16.2 (build 16C5032a)',
+      'iphoneos18.2, iphonesimulator18.2, macosx15.2',
+      '12 available',
+      'Not enforced',
+      'no cgroups: memory, CPU and process limits are not enforced',
+      'no device or GPU passthrough',
+    ]) {
+      expect(html, text).toContain(text);
+    }
+    expect(html).not.toContain('undefined');
+    const linux = renderToString(<NodeSystemCard node={node({ system })} />);
+    for (const text of ['>macOS<', 'Xcode', 'SDKs', 'Simulators', 'Not enforced'])
+      expect(linux, text).not.toContain(text);
+    const m = mac.macos;
+    expect(xcodeText({ ...m, xcode: null, xcode_build: null })).toBe('not installed · Command Line Tools');
+    expect(xcodeText({ ...m, xcode: null, xcode_build: null, xcrun: false })).toBe('not installed');
+    expect(xcodeText({ ...m, xcode_build: null })).toBe('16.2');
+    expect([0, null].map((simulators) => simulatorsText({ ...m, simulators }))).toEqual(['none', 'unknown']);
+    expect(simulatorsText({ ...m, xcode: null, simulators: null })).toBe('—');
   });
 
   it('older nodes and nodes without a heartbeat get a note', () => {
