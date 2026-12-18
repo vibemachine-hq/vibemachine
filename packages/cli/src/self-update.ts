@@ -17,6 +17,12 @@
  *      the update, so it is parked in the work directory first and put back as `previous` on a rollback or a failed
  *      install (task VM-669): after a rollback a second step back still works.
  *
+ * macOS installs (task VM-2168, `VIBEM_INSTALL_OS=darwin`): the services are launchd jobs `com.vibemachine.master|node`
+ * — LaunchDaemons (domain `system`, run as root) or LaunchAgents of one user (`~/Library/LaunchAgents`, domain
+ * `gui/<uid>`, run as that user without sudo). A restart is `launchctl kickstart -k`, the services' user is entered with
+ * `sudo -H -u`, and the bundle must say `darwin` in its OS file. The master serves Linux bundles only, so a Mac gives
+ * `--to` (install.sh --update downloads the darwin bundle).
+ *
  * Everything outside the process goes through `SelfUpdateSystem`, so the flow is unit-tested with a fake.
  */
 
@@ -38,6 +44,8 @@ export interface InstallConf {
   arch: string;
   /** The services' user (`root` unless install.sh had `--user`). */
   user: string;
+  /** `linux`, or `darwin` for a macOS install (launchd, VM-2168). */
+  os: 'linux' | 'darwin';
 }
 
 /** How a node reaches its master (from `node.json`). */
@@ -86,6 +94,10 @@ export interface SelfUpdateSystem {
   isRoot(): boolean;
   /** systemd runs this machine (`/run/systemd/system` exists and `systemctl` is on PATH). */
   systemdUp(): Promise<boolean>;
+  /** `launchctl` is on PATH (macOS). */
+  launchdUp(): Promise<boolean>;
+  /** This process's user id. */
+  uid(): number;
   now(): number;
   sleep(ms: number): Promise<void>;
 }
@@ -162,6 +174,8 @@ export function parseInstallConf(text: string, path: string): InstallConf {
     return v;
   };
   const role = get('ROLE');
+  const os = e.VIBEM_INSTALL_OS || 'linux';
+  if (os !== 'linux' && os !== 'darwin') throw new SelfUpdateError(`${path}: unknown os ${os}`);
   if (role !== 'master' && role !== 'node' && role !== 'master+node') {
     throw new SelfUpdateError(`${path}: unknown role ${role}`);
   }
@@ -174,12 +188,48 @@ export function parseInstallConf(text: string, path: string): InstallConf {
     role,
     arch: get('ARCH'),
     user: e.VIBEM_INSTALL_USER || 'root',
+    os,
   };
 }
 
 const isUrl = (s: string) => /^https?:\/\//i.test(s);
 const hasMaster = (c: InstallConf) => c.role !== 'node';
 const unitsOf = (c: InstallConf) => (hasMaster(c) ? ['vibemachine-master'] : ['vibemachine-node']);
+/** A macOS install of LaunchAgents: one user's services, updated as that user (VM-2168). */
+const isAgent = (c: InstallConf) => c.os === 'darwin' && /\/LaunchAgents\/?$/.test(c.unitdir);
+/** The launchd label of a unit (images/native/install.sh's mac_label). */
+export const launchdLabel = (unit: string) =>
+  unit === 'vibemachine-master' ? 'com.vibemachine.master' : 'com.vibemachine.node';
+/** The launchd domain of the install's jobs: `system` for LaunchDaemons, else the user's GUI session. */
+const launchdDomain = (c: InstallConf, sys: SelfUpdateSystem) => (isAgent(c) ? `gui/${sys.uid()}` : 'system');
+
+/** Runs a command of the install as its services' user: directly when that is us, else runuser (Linux) or sudo (macOS). */
+function execAs(conf: InstallConf, sys: SelfUpdateSystem, cmd: string, args: string[], opts?: { capture?: boolean }) {
+  if (conf.user === 'root' || isAgent(conf)) return sys.exec(cmd, args, opts);
+  if (conf.os === 'darwin') return sys.exec('sudo', ['-H', '-u', conf.user, '--', cmd, ...args], opts);
+  return sys.exec('runuser', ['-u', conf.user, '--', cmd, ...args], opts);
+}
+
+/** Stops a service (the rollback's restore): systemctl stop, or launchctl bootout (KeepAlive would restart it). */
+async function stopService(conf: InstallConf, sys: SelfUpdateSystem, unit: string) {
+  if (conf.os === 'darwin')
+    return sys.exec('launchctl', ['bootout', `${launchdDomain(conf, sys)}/${launchdLabel(unit)}`]);
+  return sys.exec('systemctl', ['stop', `${unit}.service`]);
+}
+
+/** Restarts a service: systemctl restart, or launchctl kickstart -k (bootstrap from its plist when it is not loaded). */
+async function restartService(conf: InstallConf, sys: SelfUpdateSystem, unit: string, log: Log) {
+  if (conf.os === 'darwin') {
+    const domain = launchdDomain(conf, sys);
+    const label = launchdLabel(unit);
+    let r = await sys.exec('launchctl', ['kickstart', '-k', `${domain}/${label}`]);
+    if (r.code !== 0) r = await sys.exec('launchctl', ['bootstrap', domain, `${conf.unitdir}/${label}.plist`]);
+    if (r.code !== 0) log(`launchctl could not restart ${label} (exit ${r.code})`);
+    return;
+  }
+  const r = await sys.exec('systemctl', ['restart', `${unit}.service`]);
+  if (r.code !== 0) log(`systemctl restart ${unit} failed (exit ${r.code})`);
+}
 
 /** The first word of a `sha256sum` line, lower case; null unless it is 64 hex digits. */
 export const parseSha256 = parseSha256Line;
@@ -195,6 +245,12 @@ export async function findMasterBundle(
   sys: SelfUpdateSystem,
   log: Log,
 ): Promise<BundleSource | null> {
+  if (conf.os === 'darwin') {
+    throw new SelfUpdateError(
+      `the master serves Linux bundles only: give --to vibemachine-<version>-darwin-${conf.arch}.tar.gz ` +
+        '(install.sh --update downloads it from the release)',
+    );
+  }
   if (hasMaster(conf)) {
     const env = parseEnvFile((await sys.readText(`${conf.etc}/vibemachine.env`)) ?? '');
     const dir = env.VIBEM_NATIVE_BUNDLE_DIR || `${env.VIBEM_DATA_DIR || `${conf.data}/master`}/bundles`;
@@ -271,9 +327,15 @@ export async function selfUpdate(opts: SelfUpdateOptions, sys: SelfUpdateSystem,
     );
   }
   const conf = parseInstallConf(confText, opts.confPath);
-  if (!sys.isRoot()) throw new SelfUpdateError('run it as root: sudo vibem self-update …');
+  if (isAgent(conf)) {
+    // LaunchAgents live in the user's session: root would restart them in the wrong launchd domain.
+    if (sys.isRoot()) throw new SelfUpdateError('this install runs as your user (LaunchAgents): run it without sudo');
+  } else if (!sys.isRoot()) throw new SelfUpdateError('run it as root: sudo vibem self-update …');
   const restart = !opts.noRestart;
-  if (restart && !(await sys.systemdUp())) {
+  if (restart && conf.os === 'darwin' && !(await sys.launchdUp())) {
+    throw new SelfUpdateError('launchctl is not on PATH: give --no-restart to only install the new release');
+  }
+  if (restart && conf.os === 'linux' && !(await sys.systemdUp())) {
     throw new SelfUpdateError('systemd is not running here: give --no-restart to only install the new release');
   }
   const currentLink = `${conf.prefix}/current`;
@@ -345,11 +407,13 @@ export async function selfUpdate(opts: SelfUpdateOptions, sys: SelfUpdateSystem,
     const dir = `${unpacked}/${tops[0]}`;
     const to = (await sys.readText(`${dir}/VERSION`))?.trim() ?? '';
     const arch = (await sys.readText(`${dir}/ARCH`))?.trim() ?? '';
+    // Darwin bundles name their OS (VM-2168); Linux bundles have no OS file.
+    const bundleOs = (await sys.readText(`${dir}/OS`))?.trim() || 'linux';
     if (!VERSION_RE.test(to) || !(await sys.exists(`${dir}/install.sh`))) {
       throw new SelfUpdateError('not a VibeMachine bundle (VERSION or install.sh missing)');
     }
-    if (arch !== conf.arch)
-      throw new SelfUpdateError(`the bundle is for linux/${arch}, this install is linux/${conf.arch}`);
+    if (arch !== conf.arch || bundleOs !== conf.os)
+      throw new SelfUpdateError(`the bundle is for ${bundleOs}/${arch}, this install is ${conf.os}/${conf.arch}`);
     if (to === from && !opts.force) {
       log(`already on ${from} (--force installs it again)`);
       return { status: 'up_to_date', from, to, backup: null };
@@ -360,11 +424,7 @@ export async function selfUpdate(opts: SelfUpdateOptions, sys: SelfUpdateSystem,
     if (hasMaster(conf) && !opts.noBackup) {
       log('backing up the master (vibem-master backup)');
       // As the services' user, so the master can still prune its backups directory.
-      const cmd = `${conf.bin}/vibem-master`;
-      const b =
-        conf.user === 'root'
-          ? await sys.exec(cmd, ['backup'], { capture: true })
-          : await sys.exec('runuser', ['-u', conf.user, '--', cmd, 'backup'], { capture: true });
+      const b = await execAs(conf, sys, `${conf.bin}/vibem-master`, ['backup'], { capture: true });
       backup = b.stdout.trim().split('\n').pop()?.trim() || null;
       if (b.code !== 0 || !backup) {
         throw new SelfUpdateError(`the master backup failed (exit ${b.code}); --no-backup skips it`);
@@ -396,7 +456,13 @@ export async function selfUpdate(opts: SelfUpdateOptions, sys: SelfUpdateSystem,
     }
     if (!restart) {
       if (inst.code !== 0) throw new SelfUpdateError(`install.sh of ${to} failed (exit ${inst.code})`);
-      log(`${to} installed; restart the services to use it: systemctl restart ${unitsOf(conf).join(' ')}`);
+      const how =
+        conf.os === 'darwin'
+          ? unitsOf(conf)
+              .map((u) => `launchctl kickstart -k ${launchdDomain(conf, sys)}/${launchdLabel(u)}`)
+              .join('; ')
+          : `systemctl restart ${unitsOf(conf).join(' ')}`;
+      log(`${to} installed; restart the services to use it: ${how}`);
       return { status: 'installed', from, to, backup };
     }
     let error = inst.code !== 0 ? `install.sh of ${to} failed (exit ${inst.code})` : null;
@@ -425,20 +491,12 @@ export async function selfUpdate(opts: SelfUpdateOptions, sys: SelfUpdateSystem,
     // update goes back first (VM-1485; `restore --force` keeps the replaced state in <data>/pre-restore-<time>/).
     if (backup) {
       log(`restoring the backup ${backup}`);
-      await sys.exec('systemctl', ['stop', 'vibemachine-master.service']);
-      const cmd = `${conf.bin}/vibem-master`;
-      const args = ['restore', backup, '--force'];
-      const r =
-        conf.user === 'root'
-          ? await sys.exec(cmd, args)
-          : await sys.exec('runuser', ['-u', conf.user, '--', cmd, ...args]);
+      await stopService(conf, sys, 'vibemachine-master');
+      const r = await execAs(conf, sys, `${conf.bin}/vibem-master`, ['restore', backup, '--force']);
       if (r.code !== 0) log(`restoring ${backup} failed (exit ${r.code}): ${from} starts on the data as ${to} left it`);
     }
     const again = sys.now();
-    for (const u of unitsOf(conf)) {
-      const r = await sys.exec('systemctl', ['restart', `${u}.service`]);
-      if (r.code !== 0) log(`systemctl restart ${u} failed (exit ${r.code})`);
-    }
+    for (const u of unitsOf(conf)) await restartService(conf, sys, u, log);
     const after = await waitHealthy(conf, sys, again, opts.healthTimeoutS ?? DEFAULT_HEALTH_TIMEOUT_S);
     if (after) {
       const hint = backup ? `; the backup from before the update: ${backup} (vibem-master restore)` : '';
@@ -603,6 +661,12 @@ export async function processSystem(): Promise<SelfUpdateSystem> {
       for (const d of dirs) if (await exists(path.join(d, 'systemctl'))) return true;
       return false;
     },
+    launchdUp: async () => {
+      const dirs = [...(process.env.PATH ?? '').split(':').filter(Boolean), '/bin'];
+      for (const d of dirs) if (await exists(path.join(d, 'launchctl'))) return true;
+      return false;
+    },
+    uid: () => process.getuid?.() ?? -1,
     now: () => Date.now(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   };
