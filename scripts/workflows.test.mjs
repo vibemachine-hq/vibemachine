@@ -186,12 +186,16 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
     expect(code).not.toMatch(/images\.yml|git push|packages: write|contents: write/);
   });
 
-  it('ci.yml: static checks + build and unit tests in parallel behind the check Gate (VM-1497)', () => {
+  it('ci.yml: static checks + build, unit tests and the macOS installer in parallel behind the check Gate (VM-1497, VM-2165)', () => {
     const text = read('ci.yml');
-    for (const name of ['static', 'test']) expect(job(text, name)).not.toMatch(/^ {4}needs:/m);
+    for (const name of ['static', 'test', 'macos']) expect(job(text, name)).not.toMatch(/^ {4}needs:/m);
     const gate = job(text, 'gate');
-    expect(gate).toMatch(/^ {4}name: Gate\n {4}needs: \[static, test\]\n {4}if: always\(\)$/m);
-    expectAllSucceeded(gate, ['static', 'test']);
+    expect(gate).toMatch(/^ {4}name: Gate\n {4}needs: \[static, test, macos\]\n {4}if: always\(\)$/m);
+    expectAllSucceeded(gate, ['static', 'test', 'macos']);
+    // Apple Silicon and Intel runners run the macOS paths of install.sh.
+    const macos = job(text, 'macos');
+    expect(macos).toContain('runner: [macos-15, macos-15-intel]');
+    expect(macos).toContain('sh scripts/install-macos-check.sh');
   });
 
   it('the gate jobs together run every gate step: CI without e2e and perf, the Nightly without perf (VM-1497)', () => {

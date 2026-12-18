@@ -32,6 +32,10 @@ later starts just connect. `vibem node ls` on the master shows the node as `read
 RAM, disk, temperature and installed CLIs from the first heartbeat. Manage it with
 `cd /opt/vibemachine-node && docker compose ps|logs -f node`; `install.sh --role node --uninstall [--purge]` removes it.
 
+On a Mac (Apple Silicon or Intel, VM-2165) the same line installs the node into `~/Library/VibeMachine-node`, as your
+user, in the VM of Docker Desktop, OrbStack or Colima; its capacity is that VM's memory and CPUs. See
+[`INSTALL.md` › macOS](INSTALL.md#macos) for file sharing, start on login and sleep.
+
 Standalone instead (VM-1484): the same line as root with `--native` installs the release's bundle as the systemd
 service `vibemachine-node` (runs in Docker containers; Docker Engine is installed on Debian and Ubuntu unless
 `--no-docker`), see [`INSTALL-NATIVE.md`](INSTALL-NATIVE.md):

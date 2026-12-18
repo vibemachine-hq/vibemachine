@@ -124,7 +124,14 @@ one project.
   user's and kept) into `--dir` (default `/opt/vibemachine`), pulls, hands the data volume to the uid, starts, waits for
   the image health check and prints the URL and the setup code (or that setup was done). The master receives
   `VIBEM_INSTALL_METHOD`/`VIBEM_INSTALL_DIR` for the update feature. `--from-source` clones the tag and builds,
-  `--no-start`, `--uninstall [--purge]`. `scripts/install-it.sh` checks it in a throwaway project.
+  `--no-start`, `--uninstall [--purge]`, `--dry-run` (checks and the plan, writes nothing). `scripts/install-it.sh`
+  checks it in a throwaway project. **macOS (VM-2165):** the same container install on Apple Silicon and Intel with
+  Docker Desktop, OrbStack or Colima (detected from the docker context and daemon, never installed; missing or stopped:
+  exit 1 with the three choices and the Colima brew line), as the user without root, default `--dir`
+  `~/Library/VibeMachine` / `~/Library/VibeMachine-node` (no spaces allowed: bind mounts), the architecture from the
+  Docker VM, the LAN address from the default route's interface, the socket's group read in the VM, the VM's memory and
+  CPUs printed (the node's capacity is the VM's); `--native` refused there until VM-2166. CI job `macOS installer`
+  (`scripts/install-macos-check.sh` on macOS runners).
 - **Standalone one line (task VM-1484):** `install.sh --native` (root) installs the release's native bundle instead
   of containers: `vibemachine-<version>-linux-<arch>.tar.gz` and its `.sha256` from the GitHub release (every release
   and nightly pre-release carries both arches, cut from the published image by `scripts/release-bundles.sh` in

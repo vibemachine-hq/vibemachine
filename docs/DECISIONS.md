@@ -6009,6 +6009,16 @@ closes the dev phase like `cycle.max_hours` (running dev runs finish their task 
 not stop them mid-task. Parallel mode already starts test runs beside dev as soon as a task waits in review; the limit
 only stops new dev work there.
 
+### 2026-12-18 — macOS container install lives in ~/Library/VibeMachine (VM-2165)
+
+Owner request 2026-12-18: install.sh supports macOS, containers by default (Docker Desktop, OrbStack or Colima, never
+installed by the script). The install directory is `~/Library/VibeMachine` (a node `~/Library/VibeMachine-node`), not
+`/usr/local/vibemachine` or `~/Library/Application Support/VibeMachine`: it needs no root, it is inside the home
+directory that all three runtimes share with their Linux VM by default (`/usr/local` is not shared by Docker Desktop or
+Colima), and it has no space in its path, which the node data dir needs because it is bind-mounted at the identical
+path into the master and the run containers. A `--dir` with spaces is refused on macOS. Nothing in the node changes for
+the capacity: it reads `os.totalmem()`/`os.cpus()` inside its container, which on a Mac are already the Docker VM's.
+
 ### 2026-12-18 — The macOS host runtime maps paths and lists what it cannot enforce (VM-2167)
 
 Owner request 2026-12-18 (VM-2166): runs directly on macOS behind `--native`, for Xcode/iOS builds. macOS has no
