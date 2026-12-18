@@ -762,6 +762,8 @@ export const runCommands: Command[] = [
           ['node mounts', (r.stamps.node_mounts ?? []).map((m) => `${m.source} → ${m.target} (${m.mode})`)],
           ['node env', r.stamps.node_env ?? []],
           ['node caps', r.stamps.node_caps ?? []],
+          // What the host runtime could not enforce (VM-2167: macOS host runs).
+          ['not enforced', r.stamps.isolation_gaps ?? []],
           // Fixed at dispatch (task VM-900): the role and the overrides it had then; details with permissions show.
           [
             'permissions',

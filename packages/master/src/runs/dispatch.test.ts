@@ -277,6 +277,22 @@ describe('NodeRunDispatcher', () => {
     expect(mdb.repos.devices.get(g.id)!.shared_run_ids).toEqual([]);
   });
 
+  it('stamps what the host runtime could not enforce (VM-2167: macOS host runs)', () => {
+    const run = mkRun({ status: 'starting' } as never);
+    dispatcher.onStatus(nodeId, {
+      type: 'run.status',
+      run_id: run.id,
+      status: 'running',
+      at: '2026-11-25T18:00:00.000Z',
+      image: 'host',
+      isolation_gaps: ['memory limit 4096 MB not enforced (no cgroups on macOS)'],
+    });
+    expect(mdb.repos.runs.get(run.id)?.stamps).toMatchObject({
+      image: 'host',
+      isolation_gaps: ['memory limit 4096 MB not enforced (no cgroups on macOS)'],
+    });
+  });
+
   it('records the worktree context the node added as a run.context event (task 164)', () => {
     const run = mkRun({ status: 'starting' } as never);
     dispatcher.onStatus(nodeId, {

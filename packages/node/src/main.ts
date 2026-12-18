@@ -9,12 +9,11 @@ import { discoverDevices, hostGpuProbe, realDeviceFs } from './devices.js';
 import { nodeGpuUsage, type GpuUsageReport } from './gpu-usage.js';
 import { DockerEngine } from './docker/engine.js';
 import { cachedPlatforms } from './platforms.js';
-import { collectSystemInfo } from './system-info.js';
+import { collectSystemInfo, hostSystemSources } from './system-info.js';
 import { containerUpdateRunner, hostUpdateRunner, UpdateChecker } from './updates.js';
 import { DockerRuntime } from './docker/runtime.js';
 import { RUN_BASE_IMAGE } from './images.js';
 import { RunImageState } from './run-image-state.js';
-import { describeHostRuntimeMode, hostRuntimeMode } from './host/detect.js';
 import { NodeAgent, pinnedWebSocketFactory, type NodeAgentOptions, type WebSocketFactory } from './agent.js';
 import type { DockerActionHandler } from './docker/actions.js';
 import { nodeCapabilities, nodeDiskUsage, nodeRunStats } from './capabilities.js';
@@ -308,6 +307,8 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       ...(io.env.VIBEM_BINFMT_DIR ? { binfmtDir: io.env.VIBEM_BINFMT_DIR } : {}),
       inspectHost: (msg) => caps.inspectHost(msg),
     });
+    // The host runtime's facts: on macOS also its isolation gaps and the Xcode tools (VM-2167), cached.
+    const hostFacts = hostSystemSources(io.env, realProbe.exec);
     const metrics = new MetricsCollector({
       ...(io.env.VIBEM_NODE_ACCOUNTS_DIR ? { accountsDir: io.env.VIBEM_NODE_ACCOUNTS_DIR } : {}),
       dataAccountsDir: `${dataDir.root}/accounts`,
@@ -327,7 +328,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
           dockerInfo: () => new DockerEngine().json<Record<string, unknown>>('GET', '/info'),
           masterUrl: cfg.master,
           dataDir: dataDir.root,
-          hostRuntime: describeHostRuntimeMode(hostRuntimeMode(io.env)),
+          ...hostFacts,
           updates: () => updates.current(),
           platforms,
         }),

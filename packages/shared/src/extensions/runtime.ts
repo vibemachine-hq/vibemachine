@@ -197,4 +197,9 @@ export interface Runtime extends Extension<RuntimeCapabilities> {
    * exit, stop. No stdin. Runtimes whose instances die with the node process do not have it.
    */
   adopt?(id: string, opts?: { skipLines?: number }): Promise<RuntimeHandle & { running: boolean }>;
+  /**
+   * What this runtime cannot enforce of `spec` (task VM-2167: the macOS host runtime has no cgroups, no
+   * NoNewPrivileges, no mount namespace): short phrases the run's stamp lists. Absent or empty = everything enforced.
+   */
+  isolationGaps?(spec: RuntimeSpec): string[];
 }

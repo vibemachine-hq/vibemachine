@@ -5,7 +5,7 @@
  * Filters (in order, the first failing one is the reason): status `ready`, connected, inside the node's work windows
  * (work runs), the wanted runtime (task 467),
  * `require` labels (config `placement.<mode>.require` + the task's `requirements.labels`; `arch` and `name` match the
- * node's own fields when the owner set no such label), taints (`key=value:NoSchedule` / `NoExecute` refuse unless the
+ * node's own fields, `os` and `xcode` its system facts (VM-2167), when the owner set no such label), taints (`key=value:NoSchedule` / `NoExecute` refuse unless the
  * run requires exactly `key=value`; `PreferNoSchedule` only lowers the score), disk accepting runs, the run limit
  * (`capacity.max_runs`), free RAM ≥ `capacity.min_free_ram_mb`, 1-minute load ≤ cores × node setting
  * `max_load_per_core` (VM-1042), a heartbeat at most {@link HEARTBEAT_STALE_MS} old (a starved node agent, VM-1042),
@@ -109,9 +109,19 @@ export function parseTaint(t: string): { key: string; value: string | null; effe
   return m ? { key: m[1]!, value: m[2] ?? null, effect: m[3]! } : null;
 }
 
-/** The node's labels plus `arch` and `name` from its own fields (owner labels win). */
-export function nodeLabels(node: Pick<Node, 'labels' | 'arch' | 'name'>): Record<string, string> {
-  return { arch: node.arch, name: node.name, ...node.labels };
+/**
+ * The node's labels plus `arch` and `name` from its own fields and, from its last system facts (VM-2167), `os` (the
+ * node's platform: `linux`, `darwin`) and on a Mac with Xcode `xcode` (its version), so a task can target a Mac node
+ * with `requirements.labels`. Owner labels win.
+ */
+export function nodeLabels(
+  node: Pick<Node, 'labels' | 'arch' | 'name'> & { last_heartbeat?: Node['last_heartbeat'] },
+): Record<string, string> {
+  const system = node.last_heartbeat?.system;
+  const facts: Record<string, string> = {};
+  if (system?.os.platform) facts.os = system.os.platform;
+  if (system?.macos?.xcode) facts.xcode = system.macos.xcode;
+  return { arch: node.arch, name: node.name, ...facts, ...node.labels };
 }
 
 /** Raspberry Pi `get_throttled` style flags: bit 2 = throttled now, bit 3 = soft temperature limit active. */

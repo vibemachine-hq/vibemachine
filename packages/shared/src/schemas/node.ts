@@ -223,12 +223,37 @@ export const NodePlatforms = named(
 );
 export type NodePlatforms = z.infer<typeof NodePlatforms>;
 
+/** A Mac node's macOS and Xcode facts (task VM-2167); absent on other nodes. */
+export const NodeMacos = named(
+  'NodeMacos',
+  z.object({
+    /** `sw_vers -productVersion` (`15.2`). */
+    version: z.string().max(50).nullable(),
+    /** `xcodebuild -version` (`16.2`, build `16C5032a`); null without Xcode (the Command Line Tools alone). */
+    xcode: z.string().max(50).nullable(),
+    xcode_build: z.string().max(50).nullable(),
+    /** `xcrun` works (Xcode or the Command Line Tools). */
+    xcrun: z.boolean(),
+    /** `xcodebuild -showsdks` names (`iphoneos18.2`, `macosx15.2`, …). */
+    sdks: z.array(z.string().max(100)).max(50),
+    /** Available simulators (`xcrun simctl list devices available`); null when unknown. */
+    simulators: z.int().min(0).nullable(),
+  }),
+);
+export type NodeMacos = z.infer<typeof NodeMacos>;
+
 export const NodeSystemInfo = named(
   'NodeSystemInfo',
   z.looseObject({
     collected_at: Timestamp,
     hostname: z.string().max(255),
-    os: z.object({ name: z.string().max(200).nullable(), kernel: z.string().max(200), arch: z.string().max(50) }),
+    os: z.object({
+      name: z.string().max(200).nullable(),
+      kernel: z.string().max(200),
+      arch: z.string().max(50),
+      /** `process.platform` of the node (`linux`, `darwin`; task VM-2167); absent from older nodes. */
+      platform: z.string().max(20).optional(),
+    }),
     uptime_s: z.number(),
     cpu: z.object({ model: z.string().max(200).nullable(), cores: z.number() }),
     swap: z.object({ total_mb: z.number(), free_mb: z.number() }).nullable(),
@@ -254,6 +279,11 @@ export const NodeSystemInfo = named(
       host_runtime: z.string().max(300).nullable(),
       /** The node runs inside a container. */
       in_container: z.boolean(),
+      /**
+       * What the node's host runtime cannot enforce (task VM-2167: macOS has no cgroups, NoNewPrivileges, mount or
+       * network namespace); absent when it enforces what Docker does or has no host runtime.
+       */
+      isolation_gaps: z.array(z.string().max(300)).max(20).optional(),
     }),
     network: z.object({
       addresses: z.array(z.object({ iface: z.string().max(50), address: z.string().max(100) })).max(50),
@@ -269,6 +299,8 @@ export const NodeSystemInfo = named(
     updates: NodeOsUpdates.optional(),
     /** Container platforms: native + emulated under QEMU (task VM-509); absent from older nodes. */
     platforms: NodePlatforms.optional(),
+    /** macOS and Xcode facts of a Mac node (task VM-2167); absent on other nodes. */
+    macos: NodeMacos.optional(),
   }),
 );
 export type NodeSystemInfo = z.infer<typeof NodeSystemInfo>;
