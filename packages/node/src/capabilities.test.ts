@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { NODE_CAPABILITIES, nodeCapabilities } from './capabilities.js';
 import { NodeDataDir } from './data-dir.js';
 import type { RunExecutorOptions } from './runs.js';
-import type { ToolInstaller } from './tools.js';
+import { ToolManager, ToolSets, type ToolInstaller } from './tools.js';
 
 let dir: string | undefined;
 afterEach(async () => {
@@ -68,7 +68,18 @@ describe('nodeCapabilities (task 254)', () => {
     expect(await opts(mac).ensureProvider!('codex')).toBe('1.0.0'); // container runs: the Linux set, its installer
     expect(installs[1]).toBe(`container @openai/codex@1.0.0 ${join(dataDir.root, 'tools', 'codex', '1.0.0')}`);
 
+    // The node channel's tool commands cover both sets (VM-2172).
+    expect(mac.tools).toBeInstanceOf(ToolSets);
+    expect((await mac.tools.list()).find((t) => t.name === 'codex')).toMatchObject({
+      current: '1.0.0',
+      sets: [
+        { platform: 'linux', current: '1.0.0' },
+        { platform: 'darwin-arm64', current: '1.0.0' },
+      ],
+    });
+
     const linux = nodeCapabilities({ dataDir, env: {}, hostRuntime, hostToolPlatform: 'linux' });
     expect(opts(linux).hostTools).toBeUndefined();
+    expect(linux.tools).toBeInstanceOf(ToolManager);
   });
 });

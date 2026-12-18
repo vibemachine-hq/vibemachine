@@ -11,7 +11,14 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { darwinSessionPath, DEFAULT_SESSION_PATH, hostToolPlatform, NodeDataDir, toolsSubdir } from './data-dir.js';
 import { DARWIN_PATH } from './host/darwin.js';
-import { mcpToolSpec, nativeToolInstaller, ToolManager, type NativeExec, type ToolInstaller } from './tools.js';
+import {
+  mcpToolSpec,
+  nativeToolInstaller,
+  ToolManager,
+  ToolSets,
+  type NativeExec,
+  type ToolInstaller,
+} from './tools.js';
 
 let tmp: string;
 let data: NodeDataDir;
@@ -326,5 +333,135 @@ describe('nativeToolInstaller', () => {
     const r = await exec(['/bin/sh', '-c', 'sleep 30 & sleep 30'], { env: {}, cwd: tmp, timeoutMs: 200 });
     expect(r.code).toBeNull();
     expect(Date.now() - started).toBeLessThan(5000);
+  });
+});
+
+describe('ToolSets: the node channel over the Linux and darwin sets (VM-2172)', () => {
+  /** Installer of one set; `failing` versions fail to install (`*` = every one, e.g. no Docker on the Mac). */
+  function setInstaller(failing: string[] = []) {
+    const dirs: string[] = [];
+    const installer: ToolInstaller = {
+      async install(_pkg, version, dir) {
+        if (failing.includes('*') || failing.includes(version)) throw new Error(`cannot install ${version}`);
+        dirs.push(dir);
+        await mkdir(join(dir, 'bin'), { recursive: true });
+        await writeFile(join(dir, 'bin', 'VERSION'), version);
+        await writeFile(join(dir, 'bin', 'tool'), '');
+      },
+      async smoke(dir) {
+        return readFile(join(dir, 'bin', 'VERSION'), 'utf8');
+      },
+    };
+    return { installer, dirs };
+  }
+  const make = (linuxFailing: string[] = [], darwinFailing: string[] = []) => {
+    const registry = { latest: () => Promise.resolve('3.0.0') };
+    const linux = new ToolManager({ dataDir: data, registry, installer: setInstaller(linuxFailing).installer });
+    const darwin = new ToolManager({
+      dataDir: data,
+      platform: 'darwin-arm64',
+      registry,
+      installer: setInstaller(darwinFailing).installer,
+    });
+    const logs: string[] = [];
+    return { linux, darwin, sets: new ToolSets([linux, darwin], (m) => logs.push(m)), logs };
+  };
+
+  it('lists each tool once: the oldest current of the sets, every version, and the sets that have it', async () => {
+    const { linux, darwin, sets } = make();
+    await linux.update('claude', '2.1.0');
+    await darwin.update('claude', '2.0.0');
+    const list = await sets.list();
+    expect(list.find((t) => t.name === 'claude')).toEqual({
+      name: 'claude',
+      package: '@anthropic-ai/claude-code',
+      current: '2.0.0',
+      versions: ['2.0.0', '2.1.0'],
+      sets: [
+        { platform: 'linux', current: '2.1.0', versions: ['2.1.0'] },
+        { platform: 'darwin-arm64', current: '2.0.0', versions: ['2.0.0'] },
+      ],
+    });
+    expect(list.find((t) => t.name === 'codex')).toMatchObject({ current: null, versions: [], sets: [] });
+  });
+
+  it('update: every set that has the tool; a fresh install where it can; a holding set that fails throws', async () => {
+    const m = make();
+    await m.linux.update('claude', '2.0.0');
+    // Only the Linux set has claude: only it updates.
+    const one = await m.sets.update('claude', '2.1.0');
+    expect(one).toMatchObject({ previous: '2.0.0', current: '2.1.0', action: 'installed' });
+    expect(one.sets.map((s) => s.platform)).toEqual(['linux']);
+    expect(await data.currentTool('claude', 'darwin-arm64')).toBeUndefined();
+    await m.darwin.update('claude', '1.0.0');
+    // Both have it now: both move to the registry's latest; previous is the oldest one.
+    const both = await m.sets.update('claude');
+    expect(both).toMatchObject({ previous: '1.0.0', current: '3.0.0', action: 'installed' });
+    expect(await data.currentTool('claude')).toBe('3.0.0');
+    expect(await data.currentTool('claude', 'darwin-arm64')).toBe('3.0.0');
+
+    // A Mac without Docker: the Linux install of a new tool fails, the darwin one counts.
+    const mac = make(['*']);
+    const fresh = await mac.sets.update('codex', '1.0.0');
+    expect(fresh).toMatchObject({ current: '1.0.0', action: 'installed' });
+    expect(fresh.sets).toEqual([
+      { platform: 'linux', error: expect.stringContaining('cannot install 1.0.0') },
+      { platform: 'darwin-arm64', change: expect.objectContaining({ current: '1.0.0' }) },
+    ]);
+    expect(mac.logs.join('\n')).toMatch(/codex: update on linux failed/);
+    // Nowhere installable: the error of the first set.
+    await expect(make(['*'], ['*']).sets.update('lighthouse', '1.0.0')).rejects.toMatchObject({
+      code: 'install_failed',
+    });
+
+    // A set that had the tool and failed fails the call, naming it and what the others did.
+    const lagging = make([], ['4.0.0']);
+    await lagging.linux.update('axe', '1.0.0');
+    await lagging.darwin.update('axe', '1.0.0');
+    await expect(lagging.sets.update('axe', '4.0.0')).rejects.toThrow(
+      /update of axe failed on darwin-arm64: .*cannot install 4\.0\.0 \(linux: 4\.0\.0\)/,
+    );
+    expect(await data.currentTool('axe')).toBe('4.0.0');
+    expect(await data.currentTool('axe', 'darwin-arm64')).toBe('1.0.0');
+  });
+
+  it('rollback: the sets that have the tool; a set without the version is skipped', async () => {
+    const m = make();
+    for (const v of ['1.0.0', '2.0.0']) await m.linux.update('codex', v);
+    for (const v of ['1.5.0', '2.0.0']) await m.darwin.update('codex', v);
+    const back = await m.sets.rollback('codex');
+    expect(back).toMatchObject({ previous: '2.0.0', action: 'switched' });
+    expect(await data.currentTool('codex')).toBe('1.0.0');
+    expect(await data.currentTool('codex', 'darwin-arm64')).toBe('1.5.0');
+    await m.sets.rollback('codex', '2.0.0');
+    const only = await m.sets.rollback('codex', '1.5.0'); // the darwin set has it, the Linux one does not
+    expect(only.sets).toEqual([
+      { platform: 'linux', error: expect.stringContaining('1.5.0 is not installed') },
+      { platform: 'darwin-arm64', change: expect.objectContaining({ current: '1.5.0' }) },
+    ]);
+    await expect(m.sets.rollback('axe')).rejects.toMatchObject({ code: 'not_installed' });
+  });
+
+  it('ensureMcp installs in every set where it can; a Linux-only binary stays out of the darwin set', async () => {
+    const m = make();
+    const npx = { name: 'ctx', command: 'tool', install: { kind: 'npx', package: 'ctx-mcp', version: '1.0.0' } };
+    expect(await m.sets.ensureMcp(npx)).toEqual({ tool: 'mcp-ctx', version: '1.0.0', installed: true });
+    expect(await data.currentTool('mcp-ctx')).toBe('1.0.0');
+    expect(await data.currentTool('mcp-ctx', 'darwin-arm64')).toBe('1.0.0');
+    expect(await m.sets.ensureMcp(npx)).toMatchObject({ installed: false });
+    const linuxOnly = {
+      name: 'gl',
+      command: 'tool',
+      install: {
+        kind: 'binary',
+        package: 'https://example.com/gl_Linux_{arch}',
+        version: '1.0.0',
+        checksums: 'https://example.com/s',
+      },
+    };
+    expect(await m.sets.ensureMcp(linuxOnly)).toMatchObject({ tool: 'mcp-gl', installed: true });
+    expect(await data.currentTool('mcp-gl', 'darwin-arm64')).toBeUndefined();
+    expect(m.logs.join('\n')).toMatch(/MCP gl: the darwin-arm64 install failed: .*no darwin asset/);
+    expect(await m.sets.ensureMcp({ name: 'remote', command: null, install: null })).toBeNull();
   });
 });

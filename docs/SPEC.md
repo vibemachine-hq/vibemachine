@@ -306,8 +306,13 @@ one project.
   node's Node.js — the darwin bundle carries npm next to `node/bin/node` —, `uv` from the Mac's PATH, release binaries
   downloaded and verified in the node); host runs get it mounted (mapped) at `/vibem/tools` with the node's Node.js and
   the macOS system paths on PATH, container runs of a Mac with Docker keep the Linux `tools/`. Versions in use are
-  counted per set. `tools.list|update|rollback` over the node channel still work on the Linux set. The darwin bundles
-  and launchd install are VM-2168.
+  counted per set. The node channel's `tools.list|update|rollback` and `mcp.install` cover both sets (`ToolSets`,
+  VM-2172): the listing's `current` is the oldest current of the sets that have the tool (so the scheduled update
+  runs while one set lags behind) with `sets[] {platform, current, versions}`; an update goes to every set that has
+  the tool (to every set for a new one: a Mac without Docker installs where it can) and fails when a set that had it
+  fails; a rollback skips a set without the version; an MCP install succeeds when one set installs it (the built-in
+  gitea server carries its darwin asset). Changes report `sets[] {platform, change | error}`. The darwin bundles and
+  launchd install are VM-2168.
   Run user and files (task 468): a root node runs host sessions as `VIBEM_HOST_RUN_USER` (default the dedicated
   system user `vibem`, created by the install — never the host's login user, whose home a run could read; `root`
   when the owner chooses; root runs stay `0:0`); without that user the host runtime stays off and the node log says

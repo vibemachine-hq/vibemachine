@@ -61,6 +61,7 @@ import {
   npmRegistry,
   TOOL_CATALOG,
   ToolManager,
+  ToolSets,
   type ToolInstaller,
   type ToolRegistry,
 } from './tools.js';
@@ -110,7 +111,7 @@ export type NodeCapabilityOptions = Required<
   >
 > & {
   /** Tool updates (protocol 8, task 211). */
-  tools: ToolManager;
+  tools: ToolManager | ToolSets;
   /** Run sessions (task 268); call `runs.attach(agent)` once the agent exists. */
   runs: RunExecutor;
   /** Nix packages (protocol 11, task 297). */
@@ -431,6 +432,8 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     conformance: (name, version) =>
       checkToolConformance(name, version, { runner: conformanceRunner, accounts: nodeLogins(input.dataDir) }),
   });
+  // The node channel's tool commands (list/update/rollback, mcp.install) cover the darwin set too (VM-2172).
+  const toolSets: ToolManager | ToolSets = hostTools ? new ToolSets([tools, hostTools], input.log) : tools;
   const login = new AccountLogin({
     runtime: input.runtime ?? new DockerRuntime({ engine: engine(LOGIN_TIMEOUT_MS + 60_000) }),
     dataDir: input.dataDir,
@@ -573,7 +576,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
         ...(input.log ? { log: input.log } : {}),
       }),
     mcpInstall: (server) =>
-      tools.ensureMcp(server).then((r) => {
+      toolSets.ensureMcp(server).then((r) => {
         if (!r) throw new Error(`${server.name} has no node install (preinstalled or remote)`);
         return r;
       }),
@@ -652,7 +655,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
         ? gitMerge(workspace, msg)
         : Promise.reject(Object.assign(new Error('this node cannot merge branches'), { code: 'unsupported' })),
     runs,
-    tools,
+    tools: toolSets,
     packages: {
       converge: (i) => nix.converge(i),
       list: async () => ({ bootstrapped: await nix.bootstrapped(), profiles: await nix.list() }),

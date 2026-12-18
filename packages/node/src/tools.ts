@@ -643,6 +643,159 @@ export class ToolManager {
   }
 }
 
+/** One tool set's part of a listing over several sets (VM-2172). */
+export interface ToolSetState {
+  platform: ToolPlatform;
+  current: string | null;
+  versions: string[];
+}
+
+/** One tool set's outcome of a change over several sets: its change or why it failed. */
+export interface ToolSetOutcome {
+  platform: ToolPlatform;
+  change?: ToolChange;
+  error?: string;
+}
+
+/**
+ * The tool sets of a node as one (VM-2172): a macOS node with the host runtime has the Linux `tools/` (container runs)
+ * and its darwin set (host runs); `tools.list|update|rollback` and `mcp.install` over the node channel work on both.
+ * - **list**: one entry per tool; `current` is the oldest current of the sets that have the tool (an update is due
+ *   while one set lags behind: the master compares it with the latest), `versions` all of them, `sets` per set.
+ * - **update**: every set that has the tool, or every set when none has it yet (a Mac without Docker installs where it
+ *   can). A set that held the tool and failed fails the call (the others keep their result); a fresh install that
+ *   failed in one set while another succeeded is only reported in `sets`.
+ * - **rollback**: the sets that have the tool; a set without the version is skipped when another one switched.
+ * - **ensureMcp**: every set; one success is enough (a darwin set refuses Linux-only binaries).
+ */
+export class ToolSets {
+  constructor(
+    readonly managers: readonly ToolManager[],
+    private readonly log?: (msg: string) => void,
+  ) {
+    if (!managers.length) throw new Error('ToolSets needs a tool manager');
+  }
+
+  async list(): Promise<(ToolState & { sets: ToolSetState[] })[]> {
+    const lists = await Promise.all(this.managers.map(async (m) => ({ platform: m.platform, tools: await m.list() })));
+    const names = [...new Set(lists.flatMap((l) => l.tools.map((t) => t.name)))].sort();
+    return names.map((name) => {
+      const parts = lists.flatMap((l) => {
+        const t = l.tools.find((x) => x.name === name);
+        return t ? [{ platform: l.platform, tool: t }] : [];
+      });
+      const held = parts.filter((p) => p.tool.current !== null || p.tool.versions.length > 0);
+      const currents = sortVersions(held.flatMap((p) => (p.tool.current ? [p.tool.current] : [])));
+      return {
+        name,
+        package: parts.find((p) => p.tool.package !== null)?.tool.package ?? null,
+        current: currents[0] ?? null,
+        versions: sortVersions([...new Set(held.flatMap((p) => p.tool.versions))]),
+        sets: held.map((p) => ({ platform: p.platform, current: p.tool.current, versions: p.tool.versions })),
+      };
+    });
+  }
+
+  async update(
+    name: string,
+    version?: string,
+    keep: readonly string[] = [],
+    opts: { conformance?: boolean } = {},
+  ): Promise<ToolChange & { sets: ToolSetOutcome[] }> {
+    const held = await this.holding(name);
+    const targets = held.length ? held : [...this.managers];
+    const outcomes = await this.each(targets, (m) => m.update(name, version, keep, opts));
+    return this.combine(name, 'update', outcomes, (o) => held.some((m) => m.platform === o.platform));
+  }
+
+  async rollback(name: string, version?: string): Promise<ToolChange & { sets: ToolSetOutcome[] }> {
+    const held = await this.holding(name);
+    if (!held.length) return { ...(await this.managers[0]!.rollback(name, version)), sets: [] }; // its error
+    const outcomes = await this.each(held, (m) => m.rollback(name, version));
+    return this.combine(name, 'rollback', outcomes, (o) => o.code !== 'not_installed');
+  }
+
+  async ensureMcp(server: McpInstallSpec): Promise<{ tool: string; version: string; installed: boolean } | null> {
+    const results = await this.each([...this.managers], (m) => m.ensureMcp(server));
+    const ok = results.filter((r) => r.value !== undefined);
+    if (!ok.length) throw results[0]!.err;
+    for (const r of results) {
+      if (r.err) this.log?.(`MCP ${server.name}: the ${r.platform} install failed: ${r.error}`);
+    }
+    const found = ok.map((r) => r.value).find((v) => v !== null);
+    if (!found) return null;
+    return { ...found, installed: ok.some((r) => r.value?.installed === true) };
+  }
+
+  /** Managers whose set has the tool (a `current`). */
+  private async holding(name: string): Promise<ToolManager[]> {
+    const lists = await Promise.all(this.managers.map((m) => m.list()));
+    return this.managers.filter((_, i) => lists[i]!.some((t) => t.name === name && t.current !== null));
+  }
+
+  private each<T>(
+    managers: readonly ToolManager[],
+    fn: (m: ToolManager) => Promise<T>,
+  ): Promise<{ platform: ToolPlatform; value?: T; err?: unknown; error?: string; code?: string }[]> {
+    return Promise.all(
+      managers.map((m) =>
+        fn(m).then(
+          (value) => ({ platform: m.platform, value }),
+          (err: unknown) => ({
+            platform: m.platform,
+            err,
+            error: message(err),
+            ...(err instanceof ToolError ? { code: err.code } : {}),
+          }),
+        ),
+      ),
+    );
+  }
+
+  /** One change from the sets' outcomes; a failure `fatal` names throws even when another set succeeded. */
+  private combine(
+    name: string,
+    what: string,
+    outcomes: { platform: ToolPlatform; value?: ToolChange; err?: unknown; error?: string; code?: string }[],
+    fatal: (o: { platform: ToolPlatform; code?: string }) => boolean,
+  ): ToolChange & { sets: ToolSetOutcome[] } {
+    const ok = outcomes.flatMap((o) => (o.value ? [o.value] : []));
+    const failed = outcomes.filter((o) => o.err !== undefined);
+    if (!ok.length) throw failed[0]!.err;
+    const sets = outcomes.map((o) => ({
+      platform: o.platform,
+      ...(o.value ? { change: o.value } : { error: o.error ?? 'failed' }),
+    }));
+    const hard = failed.filter(fatal);
+    if (hard.length) {
+      const done = outcomes.filter((o) => o.value).map((o) => `${o.platform}: ${o.value!.current ?? 'none'}`);
+      const first = hard[0]!.err;
+      throw new ToolError(
+        `${what} of ${name} failed on ${hard.map((o) => `${o.platform}: ${o.error}`).join('; ')} (${done.join(', ')})`,
+        first instanceof ToolError ? first.code : 'install_failed',
+      );
+    }
+    for (const o of failed) this.log?.(`tool ${name}: ${what} on ${o.platform} failed: ${o.error}`);
+    const previous = sortVersions(ok.flatMap((c) => (c.previous ? [c.previous] : [])))[0] ?? null;
+    const action = ok.some((c) => c.action === 'installed')
+      ? 'installed'
+      : ok.some((c) => c.action === 'switched')
+        ? 'switched'
+        : 'unchanged';
+    const conformance = ok.find((c) => c.conformance)?.conformance;
+    return {
+      name,
+      previous,
+      current: ok[0]!.current,
+      action,
+      smoke: ok.find((c) => c.smoke !== null)?.smoke ?? null,
+      removed: [...new Set(ok.flatMap((c) => c.removed))],
+      ...(conformance ? { conformance } : {}),
+      sets,
+    };
+  }
+}
+
 /** Session env of a tool version (`{dir}` → `sessionDir`), e.g. Playwright's browser path. */
 export function toolSessionEnv(name: string, sessionDir: string): Record<string, string> {
   const spec = (TOOL_CATALOG as Record<string, ToolSpec>)[name];

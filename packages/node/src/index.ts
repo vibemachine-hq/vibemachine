@@ -171,6 +171,7 @@ export {
   TOOL_NAMES,
   ToolError,
   ToolManager,
+  ToolSets,
   type ToolChange,
   type ToolInstaller,
   type ToolManagerOptions,

@@ -15,6 +15,8 @@ export const VIBEM_MCP = 'vibem';
 
 /** The run image's wrapper: execs the Chromium of the session's `playwright` node tool (task 288). */
 const CHROMIUM = '/usr/local/bin/chromium';
+/** gitea-mcp's release asset per OS and arch (`Linux`/`Darwin`, `arm64`/`x86_64`). */
+const GITEA_MCP_URL = 'https://gitea.com/gitea/gitea-mcp/releases/download/v{version}/gitea-mcp_{os}_{arch}.tar.gz';
 
 export const BUILTIN_MCP: readonly McpServerInput[] = [
   {
@@ -67,15 +69,19 @@ export const BUILTIN_MCP: readonly McpServerInput[] = [
     name: 'gitea',
     transport: 'stdio',
     command: 'gitea-mcp',
-    // A release binary installed on nodes (task 291), checked against the pinned release checksums.
+    // A release binary installed on nodes (task 291), checked against the pinned release checksums; the darwin asset
+    // for macOS host runs (VM-2172; gitea-mcp_1.13.0_checksums.txt of the release).
     install: {
       kind: 'binary',
-      package: 'https://gitea.com/gitea/gitea-mcp/releases/download/v{version}/gitea-mcp_Linux_{arch}.tar.gz',
+      package: GITEA_MCP_URL,
       version: '1.13.0',
+      os: { linux: 'Linux', darwin: 'Darwin' },
       arch: { arm64: 'arm64', amd64: 'x86_64' },
       sha256: {
         arm64: 'b12335dbf1590e3f306a376789de192d37e9ae7729c28272081764d0dca87b07',
         amd64: '23383ad6adbb7a8a6a848ac736c07de19417d26311c3581160b356db01b3366d',
+        'darwin-arm64': 'fda31129ccae6c057ea29ffb14c51fe7d76ac965b25296949d02a74b08b8eaec',
+        'darwin-amd64': '501d4ca9719a089487a5dedffe3321522019b49397e3bdf46fc9b74b35fb7b0f',
       },
       member: 'gitea-mcp',
     },
@@ -111,6 +117,14 @@ const PREVIOUS_ARGS: Record<string, readonly string[]> = {
   'chrome-devtools': ['--headless', '--isolated', '--executablePath', CHROMIUM],
 };
 
+/**
+ * Built-in installs seeded before VM-2172 (Linux-only binary URLs): an entry still on one gets the current install
+ * (same version, plus the darwin asset).
+ */
+const PREVIOUS_PACKAGES: Record<string, string> = {
+  gitea: 'https://gitea.com/gitea/gitea-mcp/releases/download/v{version}/gitea-mcp_Linux_{arch}.tar.gz',
+};
+
 export function seedMcpCatalog(repos: Pick<Repositories, 'mcpCatalog'>): string[] {
   const added: string[] = [];
   for (const entry of BUILTIN_MCP) {
@@ -122,6 +136,16 @@ export function seedMcpCatalog(repos: Pick<Repositories, 'mcpCatalog'>): string[
     }
     const legacy = !existing.install || existing.install.kind === 'preinstalled';
     if (existing.builtin && legacy && entry.install && entry.install.kind !== 'preinstalled') {
+      repos.mcpCatalog.update(entry.name, { install: entry.install });
+    }
+    const oldPackage = PREVIOUS_PACKAGES[entry.name];
+    if (
+      existing.builtin &&
+      oldPackage &&
+      entry.install &&
+      existing.install?.package === oldPackage &&
+      existing.install.version === entry.install.version
+    ) {
       repos.mcpCatalog.update(entry.name, { install: entry.install });
     }
     const previous = PREVIOUS_ARGS[entry.name];

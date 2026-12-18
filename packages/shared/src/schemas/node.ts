@@ -915,14 +915,27 @@ export const NodeDiskGcResult = named(
 export type NodeDiskGcResult = z.infer<typeof NodeDiskGcResult>;
 
 /** A tool on a node (task 211): installed versions (oldest first) and the one sessions start with. */
+/**
+ * One tool set of a node (VM-2172): `linux` = `tools/` (container runs), `darwin-<arch>` = the darwin builds of a
+ * macOS node's host runs.
+ */
+export const NodeToolSet = named(
+  'NodeToolSet',
+  z.object({ platform: z.string(), current: z.string().nullable(), versions: z.array(z.string()) }),
+);
+export type NodeToolSet = z.infer<typeof NodeToolSet>;
+
 export const NodeTool = named(
   'NodeTool',
   z.object({
     name: z.string(),
     /** npm package for catalog tools (claude, codex), null for others found in the data dir. */
     package: z.string().nullable(),
+    /** With several tool sets (a macOS node with the host runtime, VM-2172): the oldest current of them. */
     current: z.string().nullable(),
     versions: z.array(z.string()),
+    /** Per tool set, only on nodes with more than one (absent: the Linux `tools/` only). */
+    sets: z.array(NodeToolSet).optional(),
   }),
 );
 export type NodeTool = z.infer<typeof NodeTool>;
@@ -1073,6 +1086,22 @@ export const NodeToolChange = named(
      * the provider) or `failed` (the call failed without drift: inconclusive). Absent when no check ran.
      */
     conformance: ToolConformance.optional(),
+    /** Per tool set on nodes with more than one (VM-2172): its change, or why it failed there. */
+    sets: z
+      .array(
+        z.object({
+          platform: z.string(),
+          change: z
+            .object({
+              previous: z.string().nullable(),
+              current: z.string().nullable(),
+              action: z.enum(['installed', 'switched', 'unchanged']),
+            })
+            .optional(),
+          error: z.string().optional(),
+        }),
+      )
+      .optional(),
   }),
 );
 export type NodeToolChange = z.infer<typeof NodeToolChange>;
