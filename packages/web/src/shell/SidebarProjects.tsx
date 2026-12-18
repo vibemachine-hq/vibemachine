@@ -8,10 +8,14 @@
  * up/down, Board and Settings. The collapsed rail shows the pinned projects as initials with tooltips and reorders them
  * by dragging too (task VM-40). The recent order
  * is read once per page load (task VM-47): opening projects from the sidebar never moves its rows.
+ * "All projects (N)" expands in place (VM-2155): the 10 most recently active projects (last run activity, newest
+ * first), then "More (N)" to the Projects page when there are more. The expanded list replaces the Recent group; with
+ * the pinned group it is the only part of the sidebar that scrolls when it does not fit (under a sticky toggle), the
+ * entries above, More and the footer stay where they are.
  */
 import { useQuery } from '@tanstack/react-query';
 import type { Project, Run } from '@vibem/shared';
-import { Pin, PinOff } from 'lucide-react';
+import { ChevronDown, ChevronRight, Pin, PinOff } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -26,7 +30,7 @@ import { api } from '../lib/api.js';
 import { openInboxByProject } from '../lib/inbox.js';
 import { LONG_PRESS_MS, TOUCH_SLOP, usePointerDrag } from '../ui/dnd.js';
 import { recentProjects, usePins, usePreferences } from '../ui/pins.js';
-import { useProjects } from '../ui/projects.js';
+import { LATEST_RUNS_KEY, latestRunPerProject, useProjects } from '../ui/projects.js';
 import { badgeText } from './nav.js';
 
 /** Sidebar projects (DESIGN §3 Shell, task 378): at most this many unpinned ones, by recency and priority. */
@@ -107,6 +111,26 @@ export function sidebarMetaLabel(meta: string): string {
 
 type ProjectLike = Pick<Project, 'id' | 'slug' | 'name' | 'status' | 'priority'>;
 
+type RunLike = Pick<Run, 'project_id' | 'status' | 'mode'>;
+
+const liveRunOf = (runs: readonly RunLike[], id: string) =>
+  runs.find((r) => r.project_id === id && (r.status === 'running' || r.status === 'starting'));
+
+/** One sidebar row of a project: its status dot and mode column from its live run (`runs`), if any. */
+export function sidebarView(
+  p: Pick<Project, 'id' | 'slug' | 'name' | 'status'>,
+  runs: readonly RunLike[],
+): SidebarProject {
+  const run = liveRunOf(runs, p.id);
+  return {
+    id: p.id,
+    slug: p.slug,
+    name: p.name,
+    dot: p.status === 'paused' ? 'yellow' : run ? 'green' : 'gray',
+    meta: run ? run.mode : p.status === 'paused' ? 'paused' : p.status === 'done' ? 'done' : 'idle',
+  };
+}
+
 /**
  * Projects for the sidebar (tasks 378, 391, 539). `pinned`: the pinned ids in order (archived and trashed ones left
  * out). `items`: the other active and paused projects — recently opened first (`recent`, newest first; the open
@@ -116,23 +140,13 @@ type ProjectLike = Pick<Project, 'id' | 'slug' | 'name' | 'status' | 'priority'>
  */
 export function sidebarProjects(
   projects: ProjectLike[],
-  runs: Pick<Run, 'project_id' | 'status' | 'mode'>[],
+  runs: RunLike[],
   limit = SIDEBAR_PROJECTS,
   current: string | null = null,
   opts: { pinned?: readonly string[]; recent?: readonly string[] } = {},
 ): { pinned: SidebarProject[]; items: SidebarProject[]; total: number } {
-  const liveRun = (id: string) =>
-    runs.find((r) => r.project_id === id && (r.status === 'running' || r.status === 'starting'));
-  const view = (p: ProjectLike): SidebarProject => {
-    const run = liveRun(p.id);
-    return {
-      id: p.id,
-      slug: p.slug,
-      name: p.name,
-      dot: p.status === 'paused' ? 'yellow' : run ? 'green' : 'gray',
-      meta: run ? run.mode : p.status === 'paused' ? 'paused' : p.status === 'done' ? 'done' : 'idle',
-    };
-  };
+  const liveRun = (id: string) => liveRunOf(runs, id);
+  const view = (p: ProjectLike) => sidebarView(p, runs);
   const byId = new Map(projects.map((p) => [p.id, p]));
   const pinnedIds = (opts.pinned ?? []).filter((id) => {
     const s = byId.get(id)?.status;
@@ -155,6 +169,34 @@ export function sidebarProjects(
   let shown = rest.slice(0, limit);
   if (cur && rest.includes(cur) && !shown.includes(cur)) shown = [...shown.slice(0, Math.max(0, limit - 1)), cur];
   return { pinned: pinnedIds.map((id) => view(byId.get(id)!)), items: shown.map(view), total: open.length };
+}
+
+/** Expanded "All projects" (VM-2155): at most this many, the rest behind "More (N)" (the Projects page). */
+export const ALL_PROJECTS_LIMIT = 10;
+
+type RunTimes = Pick<Run, 'project_id' | 'created_at' | 'started_at' | 'ended_at'>;
+
+/**
+ * The expanded "All projects" list (VM-2155): active and paused projects by last activity, newest first — the newest
+ * time of any of its runs given (`runs`: the latest run per project and the live ones), else when the project was
+ * created; ties by name. At most `limit`; `more` counts the rest.
+ */
+export function allSidebarProjects<P extends Pick<Project, 'id' | 'name' | 'status' | 'created_at'>>(
+  projects: readonly P[],
+  runs: readonly RunTimes[],
+  limit = ALL_PROJECTS_LIMIT,
+): { items: P[]; more: number } {
+  const last = new Map<string, string>();
+  for (const r of runs) {
+    for (const t of [r.created_at, r.started_at, r.ended_at]) {
+      if (t && t > (last.get(r.project_id) ?? '')) last.set(r.project_id, t);
+    }
+  }
+  const at = (p: P) => Math.max(Date.parse(p.created_at) || 0, Date.parse(last.get(p.id) ?? '') || 0);
+  const open = projects
+    .filter((p) => p.status === 'active' || p.status === 'paused')
+    .sort((a, b) => at(b) - at(a) || a.name.localeCompare(b.name));
+  return { items: open.slice(0, limit), more: Math.max(0, open.length - limit) };
 }
 
 /** One or two letters for the rail: the first letters of the first two words, else the first two letters. */
@@ -253,6 +295,17 @@ export function SidebarProjects({
   // Read once per page load (task VM-47): clicking projects in the sidebar must not reorder it under the pointer.
   const [recent] = useState(() => recentProjects());
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const [allOpen, setAllOpen] = useState(false);
+  // The Projects page's query (same key, shared cache): each project's latest run, fetched once the list is opened.
+  const latest = useQuery({
+    queryKey: LATEST_RUNS_KEY,
+    queryFn: () =>
+      latestRunPerProject(
+        (projects.data ?? []).map((p) => p.id),
+        async (query) => (await api.ops.listRuns({ query: query as never })).items as Run[],
+      ),
+    enabled: allOpen && !rail && projects.data !== undefined,
+  });
   const closeMenu = useCallback(() => setMenu(null), []);
   const longPress = useLongPress<SidebarProject>((project, x, y) => setMenu({ project, x, y }));
   const refocus = useRef<string | null>(null);
@@ -424,8 +477,20 @@ export function SidebarProjects({
 
   if (pinned.length === 0 && list.length === 0) return null;
 
-  const row = (p: SidebarProject, opts: { pinned: boolean; index?: number }) => {
+  const hasAll = list.length < unpinnedTotal;
+  const expanded = allOpen && hasAll;
+  const allList = expanded && latest.data ? allSidebarProjects(projects.data, [...latest.data, ...runs.data]) : null;
+  const allItems = allList
+    ? {
+        items: allList.items.map((p) => sidebarView(p, runs.data)),
+        more: allList.more,
+      }
+    : null;
+
+  /** `pinned`: a row of the Pinned group (drag, Alt+↑/↓); `isPinned`: the pin button's state (default `pinned`). */
+  const row = (p: SidebarProject, opts: { pinned: boolean; index?: number; isPinned?: boolean }) => {
     const active = isActive(p.slug);
+    const isPinned = opts.isPinned ?? opts.pinned;
     return (
       <div className="group/row relative" data-sidebar-project={p.slug}>
         <Link
@@ -472,13 +537,13 @@ export function SidebarProjects({
         <button
           type="button"
           data-pin-toggle={p.slug}
-          aria-label={opts.pinned ? `Unpin ${p.name}` : `Pin ${p.name}`}
-          title={opts.pinned ? 'Unpin' : 'Pin to the top'}
-          aria-pressed={opts.pinned}
+          aria-label={isPinned ? `Unpin ${p.name}` : `Pin ${p.name}`}
+          title={isPinned ? 'Unpin' : 'Pin to the top'}
+          aria-pressed={isPinned}
           className="absolute top-1/2 right-1 hidden size-7 -translate-y-1/2 items-center justify-center rounded-md bg-s2 text-tx3 group-has-[a:focus-visible]/row:flex group-hover/row:flex hover:bg-s3 hover:text-tx focus-visible:flex pointer-coarse:flex pointer-coarse:size-9 pointer-coarse:bg-transparent"
           onClick={() => pins.toggle(p.id)}
         >
-          {opts.pinned ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />}
+          {isPinned ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />}
         </button>
       </div>
     );
@@ -497,38 +562,86 @@ export function SidebarProjects({
       className="h-[34px] rounded-md border border-dashed border-ac/60 bg-ac/10"
     />
   );
+  const pinnedGroup = pinned.length ? (
+    <>
+      {heading('Pinned')}
+      <li>
+        <ul ref={zone} data-drop-zone="pinned" aria-label="Pinned projects" className="flex flex-col gap-0.5">
+          {shownPinned.flatMap((p, i) => {
+            const el = (
+              <li key={p.id} data-pinned={p.slug}>
+                {row(p, { pinned: true, index: pinned.indexOf(p) })}
+              </li>
+            );
+            return i === slot ? [placeholder, el] : [el];
+          })}
+          {slot >= shownPinned.length ? placeholder : null}
+        </ul>
+      </li>
+    </>
+  ) : null;
+  const toggle = (
+    <button
+      type="button"
+      className={navClass(false, false)}
+      aria-expanded={expanded}
+      aria-controls="sidebar-all-projects-list"
+      onClick={() => setAllOpen((v) => !v)}
+    >
+      <span className="flex w-[18px] shrink-0 justify-center text-tx3" aria-hidden="true">
+        {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+      </span>
+      <span className="min-w-0 flex-1 truncate text-tx3">{`All projects (${total})`}</span>
+    </button>
+  );
   return (
     <>
-      {pinned.length ? (
-        <>
-          {heading('Pinned')}
-          <li>
-            <ul ref={zone} data-drop-zone="pinned" aria-label="Pinned projects" className="flex flex-col gap-0.5">
-              {shownPinned.flatMap((p, i) => {
-                const el = (
-                  <li key={p.id} data-pinned={p.slug}>
-                    {row(p, { pinned: true, index: pinned.indexOf(p) })}
-                  </li>
-                );
-                return i === slot ? [placeholder, el] : [el];
-              })}
-              {slot >= shownPinned.length ? placeholder : null}
-            </ul>
-          </li>
-        </>
-      ) : null}
-      {list.length ? heading(pinned.length ? 'Recent' : 'Projects') : null}
-      {list.map((p) => (
-        <li key={p.id}>{row(p, { pinned: false })}</li>
-      ))}
-      {list.length < unpinnedTotal ? (
-        <li>
-          <Link to="/projects" className={navClass(false, false)}>
-            <span className="mx-[5px] size-2 shrink-0" aria-hidden="true" />
-            <span className="min-w-0 flex-1 truncate text-tx3">{`All projects (${total})`}</span>
-          </Link>
+      {expanded ? (
+        // Expanded (VM-2155): the projects — pinned and the All projects list — are one item that shrinks to what is left
+        // of the sidebar (at least the toggle, one row and More) and scrolls inside: the entries above and the footer
+        // stay in place, and More stays below the scrolling part.
+        <li className="flex min-h-[106px] shrink flex-col overflow-hidden" data-testid="sidebar-projects">
+          <ul
+            data-testid="sidebar-projects-scroll"
+            aria-label="Projects"
+            className="flex min-h-0 shrink flex-col gap-0.5 overflow-x-hidden overflow-y-auto overscroll-contain"
+          >
+            {pinnedGroup}
+            <li className="sticky top-0 z-10 bg-s1 shadow-[0_2px_0_0_var(--s1)]">{toggle}</li>
+            <li>
+              <ul
+                id="sidebar-all-projects-list"
+                aria-label="All projects, most recently active first"
+                aria-busy={allItems ? undefined : true}
+                className="flex flex-col gap-0.5"
+              >
+                {allItems
+                  ? allItems.items.map((p) => (
+                      <li key={p.id} data-all-project={p.slug}>
+                        {row(p, { pinned: false, isPinned: pins.isPinned(p.id) })}
+                      </li>
+                    ))
+                  : null}
+              </ul>
+            </li>
+          </ul>
+          {allItems && allItems.more > 0 ? (
+            <Link to="/projects" className={`${navClass(false, false)} shrink-0`} data-testid="sidebar-all-more">
+              <span className="mx-[5px] size-2 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate text-tx3">{`More (${allItems.more})`}</span>
+            </Link>
+          ) : null}
         </li>
-      ) : null}
+      ) : (
+        <>
+          {pinnedGroup}
+          {list.length ? heading(pinned.length ? 'Recent' : 'Projects') : null}
+          {list.map((p) => (
+            <li key={p.id}>{row(p, { pinned: false })}</li>
+          ))}
+          {hasAll ? <li>{toggle}</li> : null}
+        </>
+      )}
       {dnd.drag ? (
         <li aria-hidden="true" className="list-none">
           <div

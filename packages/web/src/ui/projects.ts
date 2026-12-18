@@ -1,10 +1,29 @@
 /** Project lookup for screens that show project names next to ids (inbox, activity, runs). */
 import { useQuery } from '@tanstack/react-query';
-import type { Project } from '@vibem/shared';
+import type { Project, Run } from '@vibem/shared';
 import { PROJECT_STATUSES } from '@vibem/shared';
 import { api } from '../lib/api.js';
 
 export const PROJECTS_KEY = ['projects', 'all'] as const;
+/** Each project's latest run (the Projects page's Last run column and the sidebar's All projects, VM-2155). */
+export const LATEST_RUNS_KEY = ['runs', 'projects-page'] as const;
+
+/** `GET /runs` as the Last run column calls it (injected in tests). */
+export type ListRunItems = (query: Record<string, string | number>) => Promise<Run[]>;
+
+/**
+ * Each project's own latest run (VM-696): the newest 200 runs of all projects in one request, then one `limit=1`
+ * query per project missing from that page — a busy project filling the page no longer leaves the others at "no runs
+ * yet". Newest first, at most one run per project.
+ */
+export async function latestRunPerProject(projectIds: readonly string[], list: ListRunItems): Promise<Run[]> {
+  const latest = new Map<string, Run>();
+  for (const r of await list({ limit: 200 })) if (!latest.has(r.project_id)) latest.set(r.project_id, r);
+  const missing = projectIds.filter((id) => !latest.has(id));
+  const own = await Promise.all(missing.map((id) => list({ project: id, limit: 1 })));
+  for (const [r] of own) if (r && !latest.has(r.project_id)) latest.set(r.project_id, r);
+  return [...latest.values()];
+}
 
 /**
  * The action that turns a project active again (`POST /projects/:id/resume` accepts paused, archived and done,

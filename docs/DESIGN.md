@@ -58,7 +58,9 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
   `global-controller` project) do not change. It is the first menu entry on desktop and the first row of the phone's
   More page.
   Projects (task 539): "Pinned" group (owner's order, drag or Alt+↑/↓ to reorder, dashed accent slot while dragging,
-  context menu Pin/Unpin · Move up/down · Open board · Project settings), then "Recent" + "All projects (N)"; rows =
+  context menu Pin/Unpin · Move up/down · Open board · Project settings), then "Recent" + "All projects (N)" (expands
+  in place to the 10 most recently active projects + "More (N)" to the Projects page; expanded, the pinned group and
+  that list are one area that alone scrolls, under a sticky toggle, VM-2155); rows =
   status dot, name, open-inbox badge, run mode, and a 28 px pin/unpin button over the right end on hover or keyboard
   focus (always shown, 36 px, on touch screens; VM-47). A touch long press opens the context menu (pinned rows: long
   press drags). The recent order is read once per page load, so opening projects never moves a row. The rail shows

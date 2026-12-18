@@ -1797,6 +1797,77 @@ test('shell: pins and sidebar order', { tag: '@smoke' }, async ({ page, browser 
       expect(prefs.pinned_projects).not.toContain(project.id);
     });
 
+    await step(
+      page,
+      'All projects expands to the 10 most recently active, More opens Projects, only that list scrolls (VM-2155)',
+      async () => {
+        const probes: { id: string; slug: string }[] = [];
+        try {
+          for (let i = 1; i <= 9; i++) {
+            const r = await page.request.post(`${base()}/api/v1/projects`, { data: { name: `All list probe ${i}` } });
+            expect(r.ok(), `create project: ${r.status()} ${await r.text()}`).toBe(true);
+            probes.push((await r.json()) as { id: string; slug: string });
+          }
+          await setPins(page, ['sync-music']);
+          // 1280 × 860: ten nav entries, a pinned project and the expanded list do not fit; only the projects scroll.
+          await page.setViewportSize(DESKTOP);
+          await page.goto(`${base()}/`);
+          await settle(page);
+          const nav = page.getByRole('navigation', { name: 'Main' });
+          const toggle = nav.getByRole('button', { name: /^All projects \(\d+\)$/ });
+          await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+          await toggle.click();
+          await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+          const list = nav.locator('#sidebar-all-projects-list');
+          const rows = list.locator('[data-all-project]');
+          await expect(rows).toHaveCount(10);
+          // The probes are the newest (created now, no runs): they lead; the Recent group is replaced by the list.
+          const slugs = await rows.evaluateAll((els) => els.map((e) => e.getAttribute('data-all-project')));
+          expect(new Set(slugs.slice(0, 9))).toEqual(new Set(probes.map((p) => p.slug)));
+          await expect(
+            nav.locator('[data-sidebar-project]:not([data-pinned] *):not([data-all-project] *)'),
+          ).toHaveCount(0);
+          const total = Number(/\((\d+)\)/.exec((await toggle.textContent()) ?? '')![1]);
+          const more = nav.getByTestId('sidebar-all-more');
+          await expect(more).toHaveText(`More (${total - 10})`);
+
+          // Only the projects scroll (pinned and the list, one area): the nav list around them fits, the entries,
+          // the footer and More stay put.
+          const scroller = nav.getByTestId('sidebar-projects-scroll');
+          await expect(scroller.locator('[data-pinned="sync-music"]')).toBeInViewport();
+          const sizes = await scroller.evaluate((el) => {
+            const outer = el.closest('nav > div > ul')!;
+            return { list: el.scrollHeight - el.clientHeight, outer: outer.scrollHeight - outer.clientHeight };
+          });
+          expect(sizes.list, 'the projects overflow and scroll').toBeGreaterThan(0);
+          expect(sizes.outer, 'the rest of the sidebar does not scroll').toBeLessThanOrEqual(1);
+          const dashboard = nav.getByRole('link', { name: 'Dashboard', exact: true });
+          const y = (await dashboard.boundingBox())!.y;
+          await scroller.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+          await expect(rows.last()).toBeInViewport();
+          expect((await dashboard.boundingBox())!.y).toBe(y);
+          await expect(toggle, 'the toggle sticks to the top of the scrolling part').toBeInViewport();
+          await expect(nav.getByRole('button', { name: 'Collapse sidebar' })).toBeInViewport();
+          await expect(more).toBeInViewport();
+          await check(page, w, info, 'sidebar-all-projects-1280', { keepLayout: true });
+
+          await more.click();
+          await expect(page).toHaveURL(`${base()}/projects`);
+          await settle(page);
+          // At 390 px the shell has no sidebar: the Projects tab is the way to every project.
+          await page.setViewportSize(PHONE);
+          await expect(page.locator('#sidebar-all-projects-list')).toBeHidden();
+          await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Projects' }).click();
+          await expect(page).toHaveURL(`${base()}/projects`);
+          await check(page, w, info, 'sidebar-all-projects-390');
+        } finally {
+          await page.setViewportSize(DESKTOP);
+          for (const p of probes) await page.request.post(`${base()}/api/v1/projects/${p.id}/archive`);
+          await setPins(page, before.pinned_projects);
+        }
+      },
+    );
+
     await step(page, 'at 390 px: the Projects list shows pinned projects first (task 539)', async () => {
       await setPins(page, ['tcl-tv-cleanup', 'sync-music']);
       await page.setViewportSize(PHONE);

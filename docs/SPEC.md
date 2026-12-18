@@ -7214,7 +7214,10 @@ same: **pinned projects** and the **interface mode** (simple / expert, VM-1779).
   long-press on touch, the board's drag & drop) or Alt+↑/↓ / the context menu's Move up/down — each row with status dot,
   the live run's mode and the open-inbox badge. Below it "Recent": the other active/paused projects, recently opened in
   this browser first (as of the page load: navigating never reorders the sidebar, VM-47), then those with a live run,
-  then by priority, capped to what fits, plus "All projects (N)". Every row pins/unpins from its own button (hover,
+  then by priority, capped to what fits, plus "All projects (N)". That item expands in place (VM-2155) to the 10 most
+  recently active projects (active and paused; the newest time of the project's latest run, else its creation, newest
+  first; it replaces Recent) and, with more, "More (N)" opening the Projects page; expanded, the pinned group and that
+  list are one area that alone scrolls when it does not fit (the entries above, More and the footer stay in place). Every row pins/unpins from its own button (hover,
   keyboard focus, always on touch) or the context menu (right-click, touch long press). The
   collapsed rail shows the pinned projects as initials with the name as tooltip; they reorder there too by dragging with
   a mouse or pen or Alt+↑/↓ (task VM-40; on touch a long press opens the menu with Unpin and Move up/down, the rail has

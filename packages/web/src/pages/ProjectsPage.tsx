@@ -14,7 +14,14 @@ import { api, errorField, errorMessage } from '../lib/api.js';
 import { ago, plural, tokens } from '../ui/format.js';
 import { Card, Chip, EmptyState, LoadError, ModePill, Note, StatusPill } from '../ui/kit.js';
 import { PROVIDER_KIND, useGitProviders } from '../ui/git.js';
-import { PROJECTS_KEY, reactivateLabel, useAllProjects, useProjects } from '../ui/projects.js';
+import {
+  LATEST_RUNS_KEY,
+  PROJECTS_KEY,
+  latestRunPerProject,
+  reactivateLabel,
+  useAllProjects,
+  useProjects,
+} from '../ui/projects.js';
 import { usePins } from '../ui/pins.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { startOfToday } from './DashboardPage.js';
@@ -32,7 +39,7 @@ export const PROJECT_SORTS = { priority: 'Priority', name: 'Name', recent: 'Newe
 export type ProjectSort = keyof typeof PROJECT_SORTS;
 
 export const PROJECTS_PAGE_KEYS = {
-  runs: ['runs', 'projects-page'],
+  runs: LATEST_RUNS_KEY,
   stats: ['runs', 'stats', 'projects-today'],
 } as const;
 export const currentTaskKey = (projectId: string) => ['tasks', 'current', projectId] as const;
@@ -64,22 +71,7 @@ export function currentMilestone(ms: MilestoneView[]): MilestoneView | undefined
   return [...ms].sort((a, b) => a.order - b.order).find((m) => m.status !== 'done');
 }
 
-/** `GET /runs` as the Last run column calls it (injected in tests). */
-export type ListRunItems = (query: Record<string, string | number>) => Promise<Run[]>;
-
-/**
- * Each project's own latest run (VM-696): the newest 200 runs of all projects in one request, then one `limit=1`
- * query per project missing from that page — a busy project filling the page no longer leaves the others at "no runs
- * yet". Newest first, at most one run per project.
- */
-export async function latestRunPerProject(projectIds: readonly string[], list: ListRunItems): Promise<Run[]> {
-  const latest = new Map<string, Run>();
-  for (const r of await list({ limit: 200 })) if (!latest.has(r.project_id)) latest.set(r.project_id, r);
-  const missing = projectIds.filter((id) => !latest.has(id));
-  const own = await Promise.all(missing.map((id) => list({ project: id, limit: 1 })));
-  for (const [r] of own) if (r && !latest.has(r.project_id)) latest.set(r.project_id, r);
-  return [...latest.values()];
-}
+export { latestRunPerProject, type ListRunItems } from '../ui/projects.js';
 
 function useProjectsPageData(projectIds: readonly string[] | undefined) {
   const runs = useQuery({
