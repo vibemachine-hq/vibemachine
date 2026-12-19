@@ -210,10 +210,24 @@ function execAs(conf: InstallConf, sys: SelfUpdateSystem, cmd: string, args: str
   return sys.exec('runuser', ['-u', conf.user, '--', cmd, ...args], opts);
 }
 
-/** Stops a service (the rollback's restore): systemctl stop, or launchctl bootout (KeepAlive would restart it). */
+/** How long a stop waits for launchd to let go of a booted-out job (VM-2173). */
+const LAUNCHD_STOP_WAIT_S = 30;
+
+/**
+ * Stops a service (the rollback's restore): systemctl stop, or launchctl bootout (KeepAlive would restart it). bootout
+ * returns while the job still shuts down (VM-2173), so it waits until `launchctl print` no longer finds the job: the
+ * restore must not run under a master that still writes its database, and a bootstrap of a job still there fails.
+ */
 async function stopService(conf: InstallConf, sys: SelfUpdateSystem, unit: string) {
-  if (conf.os === 'darwin')
-    return sys.exec('launchctl', ['bootout', `${launchdDomain(conf, sys)}/${launchdLabel(unit)}`]);
+  if (conf.os === 'darwin') {
+    const target = `${launchdDomain(conf, sys)}/${launchdLabel(unit)}`;
+    const r = await sys.exec('launchctl', ['bootout', target]);
+    for (let i = 0; i < LAUNCHD_STOP_WAIT_S; i++) {
+      if ((await sys.exec('launchctl', ['print', target], { capture: true })).code !== 0) break;
+      await sys.sleep(1000);
+    }
+    return r;
+  }
   return sys.exec('systemctl', ['stop', `${unit}.service`]);
 }
 

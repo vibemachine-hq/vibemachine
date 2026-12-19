@@ -148,7 +148,28 @@ mac_domain() {
     echo "user/$uid"
   fi
 }
-mac_stop() { launchctl bootout "$(mac_domain)/$(mac_label "$1")" >/dev/null 2>&1 || true; }
+# Stops a service and waits until launchd has let go of it (VM-2173): bootout returns while the job still shuts down
+# (the master takes a few seconds after SIGTERM), and a bootstrap of the same label then fails with "5: Input/output
+# error".
+mac_stop() {
+  _ms_t="$(mac_domain)/$(mac_label "$1")"
+  launchctl bootout "$_ms_t" >/dev/null 2>&1 || true
+  _ms_i=0
+  while [ "$_ms_i" -lt 30 ] && launchctl print "$_ms_t" >/dev/null 2>&1; do
+    sleep 1
+    _ms_i=$((_ms_i + 1))
+  done
+}
+# Bootstraps a plist, retried a few times: launchd can refuse it for a moment after a bootout of the same label.
+mac_bootstrap() {
+  _mb_i=0
+  while ! launchctl bootstrap "$1" "$2"; do
+    _mb_i=$((_mb_i + 1))
+    [ "$_mb_i" -lt 5 ] || return 1
+    echo "launchctl bootstrap $1 $2 failed; retrying in 2 s"
+    sleep 2
+  done
+}
 # A hidden system user (and a group of the same name and id) for services or host runs, created with dscl: the first
 # free id from 400 down (below 500, so it is no login user).
 mac_create_user() {
@@ -746,7 +767,7 @@ if [ "$start" = 1 ] && services_up; then
       # bootout + bootstrap: starts a new install, restarts an upgraded one on the new release and its new plist.
       mac_stop "$u"
       launchctl enable "$domain/$(mac_label "$u")" >/dev/null 2>&1 || true
-      launchctl bootstrap "$domain" "$unitdir/$(mac_label "$u").plist" ||
+      mac_bootstrap "$domain" "$unitdir/$(mac_label "$u").plist" ||
         die "launchctl bootstrap $domain $unitdir/$(mac_label "$u").plist failed"
     done
   else

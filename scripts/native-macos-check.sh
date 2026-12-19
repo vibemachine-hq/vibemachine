@@ -29,10 +29,37 @@ has() { grep -qF -- "$1" "$tmp/out"; }
 # Stand-ins: every call is recorded in $tmp/calls.
 mkdir -p "$tmp/stub" "$tmp/users"
 export STUB_DIR="$tmp"
+# launchctl keeps which labels are loaded, like launchd (VM-2173): a booted-out job still shuts down until the next
+# print sees it, and a bootstrap of a label that is still there fails with 5 as on a real Mac. With
+# $STUB_DIR/bootstrap-fail-once the next bootstrap fails once anyway.
 cat >"$tmp/stub/launchctl" <<'EOF'
 #!/bin/sh
 echo "launchctl $*" >>"$STUB_DIR/calls"
-case "$1" in print) exit 0 ;; esac
+mkdir -p "$STUB_DIR/loaded"
+case "$1" in
+  print)
+    case "$2" in */com.vibemachine.*) ;; *) exit 0 ;; esac
+    l="$STUB_DIR/loaded/${2##*/}"
+    [ -e "$l" ] || exit 113
+    [ "$(cat "$l")" != draining ] || rm -f "$l"
+    exit 0
+    ;;
+  bootout)
+    l="$STUB_DIR/loaded/${2##*/}"
+    [ -e "$l" ] || exit 3
+    echo draining >"$l"
+    ;;
+  bootstrap)
+    l="$STUB_DIR/loaded/$(basename "$3" .plist)"
+    if [ -e "$l" ] || [ -e "$STUB_DIR/bootstrap-fail-once" ]; then
+      rm -f "$STUB_DIR/bootstrap-fail-once"
+      echo "Bootstrap failed: 5: Input/output error" >&2
+      exit 5
+    fi
+    echo loaded >"$l"
+    ;;
+esac
+exit 0
 EOF
 cat >"$tmp/stub/dscl" <<'EOF'
 #!/bin/sh
@@ -137,7 +164,17 @@ if [ "$rc" = 0 ] && [ "$(readlink "$base/app/current")" = releases/1.0.1 ] &&
   grep -qx "launchctl bootout gui/501/com.vibemachine.master" "$tmp/calls" &&
   grep -qx "launchctl bootstrap gui/501 $p" "$tmp/calls"; then
   ok "an upgrade switches current, keeps previous and restarts the job"
-else bad "an upgrade switches current, keeps previous and restarts the job"; fi
+else bad "an upgrade switches current, keeps previous and restarts the job"; cat "$tmp/out"; fi
+if grep -qx "launchctl print gui/501/com.vibemachine.master" "$tmp/calls"; then
+  ok "an upgrade waits until launchd has let go of the old job before the bootstrap"
+else bad "an upgrade waits until launchd has let go of the old job before the bootstrap"; fi
+
+: >"$tmp/bootstrap-fail-once"
+agent "$tmp/b2"
+if [ "$rc" = 0 ] && has "failed; retrying in 2 s" &&
+  [ "$(grep -cx "launchctl bootstrap gui/501 $p" "$tmp/calls")" = 2 ]; then
+  ok "a refused bootstrap is retried"
+else bad "a refused bootstrap is retried"; cat "$tmp/out"; fi
 
 agent "$base/app/current" --uninstall
 if [ "$rc" = 0 ] && [ ! -e "$p" ] && [ ! -e "$base/app" ] && [ -d "$base/data/master" ] &&

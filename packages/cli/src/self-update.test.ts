@@ -44,6 +44,8 @@ class FakeSystem implements SelfUpdateSystem {
   userId = 0;
   /** `launchctl kickstart` fails (the job is not loaded). */
   kickstartCode = 0;
+  /** How many `launchctl print` calls still find a booted-out job (it shuts down, VM-2173). */
+  launchdDraining = 0;
   installCode = 0;
   /** install.sh switches `current` (a failing install.sh may fail before or after). */
   installSwitches = true;
@@ -182,6 +184,10 @@ class FakeSystem implements SelfUpdateSystem {
       this.onRestart();
     }
     if (cmd === 'launchctl' && args[0] === 'bootstrap') this.onRestart();
+    if (cmd === 'launchctl' && args[0] === 'print') {
+      if (this.launchdDraining <= 0) return Promise.resolve({ code: 113, stdout: '' });
+      this.launchdDraining--;
+    }
     return Promise.resolve({ code: 0, stdout: '' });
   }
   list(dir: string) {
@@ -443,11 +449,27 @@ describe('vibem self-update on macOS (launchd, task VM-2168)', () => {
     sys.execs = [];
     sys.healthy = () => sys.links.get(`${P}/current`) === 'releases/1.0.0';
     expect((await run()).status).toBe('rolled_back');
-    expect(sys.execs.slice(-3)).toEqual([
+    expect(sys.execs.slice(-4)).toEqual([
       'launchctl bootout system/com.vibemachine.master',
+      'launchctl print system/com.vibemachine.master',
       'sudo -H -u vibemachine -- /usr/local/bin/vibem-master restore /var/lib/x/backups/b1 --force',
       'launchctl kickstart -k system/com.vibemachine.master',
     ]);
+    // bootout returns while the job still shuts down: the restore waits until launchd has let go of it (VM-2173).
+    sys.links.set(`${P}/current`, 'releases/1.0.0');
+    sys.execs = [];
+    sys.launchdDraining = 2;
+    const t0 = sys.t;
+    expect((await run()).status).toBe('rolled_back');
+    const bootout = sys.execs.indexOf('launchctl bootout system/com.vibemachine.master');
+    expect(sys.execs.slice(bootout, bootout + 5)).toEqual([
+      'launchctl bootout system/com.vibemachine.master',
+      'launchctl print system/com.vibemachine.master',
+      'launchctl print system/com.vibemachine.master',
+      'launchctl print system/com.vibemachine.master',
+      'sudo -H -u vibemachine -- /usr/local/bin/vibem-master restore /var/lib/x/backups/b1 --force',
+    ]);
+    expect(sys.t - t0).toBeGreaterThanOrEqual(2000);
     // A job that is not loaded (the bootout above) is bootstrapped from its plist.
     sys.links.set(`${P}/current`, 'releases/1.0.0');
     sys.execs = [];
@@ -470,8 +492,9 @@ describe('vibem self-update on macOS (launchd, task VM-2168)', () => {
     sys.healthy = () => sys.links.get(`${P}/current`) === 'releases/1.0.0';
     expect((await run()).status).toBe('rolled_back');
     expect(sys.execs[1]).toBe('vibem-master backup');
-    expect(sys.execs.slice(-3)).toEqual([
+    expect(sys.execs.slice(-4)).toEqual([
       'launchctl bootout gui/501/com.vibemachine.master',
+      'launchctl print gui/501/com.vibemachine.master',
       'vibem-master restore /var/lib/x/backups/b1 --force',
       'launchctl kickstart -k gui/501/com.vibemachine.master',
     ]);
