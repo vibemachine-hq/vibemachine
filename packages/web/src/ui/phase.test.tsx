@@ -157,4 +157,26 @@ describe('review tasks no test run takes (VM-2175)', () => {
     expect(html).toContain('Not tested now:</span> VM-1 waits for VM-99 (blocked)');
     expect(render({ mode: 'test', reason: 'tasks to verify' })).toBe('');
   });
+
+  it('is an item of the phone status strip', () => {
+    const items = projectStatusItems({
+      slug: 'shop',
+      entry: undefined,
+      schedulerOff: false,
+      schedulerReason: null,
+      down: [],
+      liveRuns: 0,
+      draining: false,
+      blocker: null,
+      held: null,
+      pausePoints: 0,
+      phase: null,
+      reviewSkipped: reviewSkippedText(inputs(skipped(1)))!.text,
+    });
+    expect(items.find((i) => i.key === 'review-skipped')).toMatchObject({
+      tone: 'yellow',
+      short: 'Not tested',
+      text: 'Not tested now: VM-1 waits for VM-99 (blocked)',
+    });
+  });
 });

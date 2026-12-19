@@ -2192,7 +2192,7 @@ repeated empty runs raised "runs without progress" items. `inputs.test_held` and
 waits: review tasks wait for the owner's merge review VM-1532`; without dev work `no work in any mode; test waits: …`)
 say why, also in `GET /scheduler`; the reason keeps the `; test waits: …` part when it also names what the ready
 dev tasks wait for, and `inputs.review_skipped [{key, reason}]` (at most 20) lists each review task no test run takes
-with its first blocker (`vibem run mode` prints them, the project header shows "Not tested now: …", the task drawer
+with its first blocker (`vibem run mode` prints them, the project header shows "Not tested now: …" (phone: a "Not tested" status strip item), the task drawer
 "Not tested", VM-2175); the held-merge approval card stays the one inbox item. Once the owner merges (the
 hold task is done) the next pass starts the test. Parallel test sessions (VM-333) count only review tasks a test run
 can take. An owner-forced test (`--mode test`) still runs.

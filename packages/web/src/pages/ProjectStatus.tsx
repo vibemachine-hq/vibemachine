@@ -8,7 +8,7 @@ import { limitsStatusItem, ProjectPaceLine, useProjectSubscriptions } from '../u
 import { usePageStatus } from '../ui/StatusStrip.js';
 import { runsOnDownNodes, useNodesQuery } from '../ui/nodeDown.js';
 import { ProjectSchedulerLine, useSchedulerStatus } from '../ui/scheduler.js';
-import { phaseText, reviewQueueText, useNextMode } from '../ui/phase.js';
+import { phaseText, reviewQueueText, reviewSkippedText, useNextMode } from '../ui/phase.js';
 import { useRunsOverview } from '../ui/slots.js';
 import { projectStatusItems, schedulerIsOff } from '../ui/status.js';
 import { ProjectBlockerLine, type ProjectBlocker } from './ProjectBlocker.js';
@@ -44,6 +44,7 @@ export function useProjectStatusStrip(
     pausePoints: (points.data ?? []).filter((p) => isPending(p) && !isDraining(p)).length,
     phase: workshop ? null : phase,
     reviewQueue: workshop ? null : reviewQueueText(nextMode),
+    reviewSkipped: workshop ? null : (reviewSkippedText(nextMode)?.text ?? null),
   });
   if (limits) items.push(limits);
   return usePageStatus(`project:${project.id}`, items, {
