@@ -34,6 +34,8 @@ bad() {
   fails=$((fails + 1))
 }
 # run <path> <args…>: install.sh with that PATH, output (stdout + stderr) in $tmp/out, exit code in $rc.
+# `NAME=value run …` keeps NAME set after the call in macOS /bin/sh (bash 3.2 in POSIX mode: assignments before a
+# function persist), so every such call is followed by an unset (VM-2168).
 run() {
   p="$1"
   shift
@@ -97,12 +99,14 @@ else bad "no Docker (exit $rc)"; fi
 
 # 2. Docker installed but its VM stopped.
 STUB_RUNTIME=stopped run "$WITH" --version "$VERSION"
+unset STUB_RUNTIME
 if [ "$rc" != 0 ] && has "cannot talk to Docker" && has "colima start" && nothing_installed; then
   ok "stopped Docker VM: exit $rc, told to start it"
 else bad "stopped Docker VM (exit $rc)"; fi
 
 # 3. Compose missing (Colima without docker-compose).
 STUB_RUNTIME=nocompose run "$WITH" --version "$VERSION" --dry-run
+unset STUB_RUNTIME
 if [ "$rc" != 0 ] && has "brew install docker-compose" && has cliPluginsExtraDirs; then ok "Colima without Compose: how to add it"
 else bad "Colima without Compose (exit $rc)"; fi
 
@@ -113,6 +117,7 @@ for c in "desktop:Docker Desktop:aarch64:arm64" "orbstack:OrbStack:aarch64:arm64
   name="${rest%%:*}"
   rest="${rest#*:}"
   STUB_RUNTIME="$rt" STUB_ARCH="${rest%%:*}" run "$WITH" --version "$VERSION" --dry-run
+  unset STUB_RUNTIME STUB_ARCH
   if [ "$rc" = 0 ] && has "$name: linux/${rest#*:} VM with 3911 MiB and 4 CPUs" && has "directory:  $HOME/Library/VibeMachine (new)" &&
     has "vibemachine:$VERSION (linux/${rest#*:})" && grep -q '^master URL: http://[^:]\{1,\}:3100$' "$tmp/out" && nothing_installed; then
     ok "dry run on $name (linux/${rest#*:}): runtime, VM memory/CPUs, ~/Library/VibeMachine, nothing written"
@@ -147,6 +152,7 @@ else bad "--native without root (exit $rc)"; fi
 : >"$tmp/calls"
 VIBEM_INSTALL_UID=0 VIBEM_INSTALL_NATIVE_PREFIX="$tmp/opt/vibemachine" run "$WITH" --version "$VERSION" --native --role node \
   --master https://192.0.2.10:3100 --token tok-fake # secret-scan: allow (fake)
+unset VIBEM_INSTALL_UID VIBEM_INSTALL_NATIVE_PREFIX
 if [ "$rc" = 0 ] && has "LaunchDaemons" && has "the hidden user vibemachine" &&
   grep -qx "bundle install.sh --role node --master https://192.0.2.10:3100 --token tok-fake --prefix $tmp/opt/vibemachine" "$tmp/calls"; then # secret-scan: allow (fake)
   ok "--native as root: LaunchDaemons, a node joining, the prefix passed on"

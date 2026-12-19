@@ -340,8 +340,11 @@ elif ! command -v git >/dev/null 2>&1; then
     echo "git is missing (VibeMachine's git provider and the runs' clones need it): installing it ($git_cmd)"
     git_install >/dev/null 2>&1 || true
   fi
-  command -v git >/dev/null 2>&1 ||
-    die "git is missing and could not be installed: run ${git_cmd:-your package manager's install of git} as root, then this installer again"
+  if ! command -v git >/dev/null 2>&1; then
+    # No apostrophe inside ${…:-…}: macOS /bin/sh (bash 3.2) reads it as an open quote (VM-2168).
+    [ -n "$git_cmd" ] || git_cmd="the package manager's install of git"
+    die "git is missing and could not be installed: run $git_cmd as root, then this installer again"
+  fi
   echo "installed $(git --version)"
 fi
 
@@ -804,7 +807,7 @@ elif ! command -v docker >/dev/null 2>&1; then
 fi
 if [ "$master_role" = 1 ] && [ -z "$previous" ]; then
   # A new master (VM-1658): the address to open and its one-time setup code, not placeholders.
-  port="${port:-$(sed -n 's/^VIBEM_PORT=//p' "$etc/vibemachine.env" | head -n1)}"
+  [ -n "$port" ] || port="$(sed -n 's/^VIBEM_PORT=//p' "$etc/vibemachine.env" | head -n1)"
   port="${port:-3100}"
   # How the other machines on the network reach this one: its LAN address (never a container bridge's), else its host
   # name.
