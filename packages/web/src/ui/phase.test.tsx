@@ -1,5 +1,6 @@
 // The work cycle phase line of `workflow.mode` direct (VM-1787): its words from `GET /projects/:id/next-mode`.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { NextModeView } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import {
@@ -127,7 +128,8 @@ describe('review-queue limit (VM-2126)', () => {
 describe('review tasks no test run takes (VM-2175)', () => {
   const skipped = (n: number) =>
     Array.from({ length: n }, (_, i) => ({ key: `VM-${i + 1}`, reason: `VM-${i + 1} waits for VM-99 (blocked)` }));
-  const inputs = (list: { key: string; reason: string }[]) => ({ inputs: { review_skipped: list } }) as never;
+  const inputs = (list: { key: string; reason: string }[]) =>
+    ({ inputs: { review_skipped: list } }) as unknown as Pick<NextModeView, 'inputs'>;
 
   it('names each skipped task with its reason, at most three and how many more', () => {
     expect(reviewSkippedText(inputs(skipped(1)))?.text).toBe('VM-1 waits for VM-99 (blocked)');
