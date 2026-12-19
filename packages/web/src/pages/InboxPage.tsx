@@ -59,7 +59,7 @@ import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, toneVar, type Tone } f
 import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
 import { ENTITY_HIT, EntityLink, type EntityRef } from '../ui/EntityLink.js';
 import { useAllProjects, useProjects } from '../ui/projects.js';
-import { useComposerKeys } from '../ui/composer.js';
+import { useComposerKeys } from '../ui/composerKeys.js';
 import { HeldItems, useLiveList } from '../ui/liveList.js';
 import { CredentialDialog } from './AccountAdd.js';
 import { DeviceLoginDialog } from './AccountLogins.js';

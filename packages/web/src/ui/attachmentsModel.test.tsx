@@ -19,7 +19,7 @@ import {
   pastedName,
   toPayload,
   type AttachmentDraft,
-} from './attachments.js';
+} from './attachmentsModel.js';
 
 const draft = (size: number, extra: Partial<AttachmentDraft> = {}): AttachmentDraft => ({
   id: `d${size}`,

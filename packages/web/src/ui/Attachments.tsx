@@ -18,7 +18,7 @@ import {
   type AttachmentDraft,
   type AttachmentLimits,
   type Uploader,
-} from './attachments.js';
+} from './attachmentsModel.js';
 import { AnnotateDialog } from './AnnotateDialog.js';
 import { idbStore, type DraftAttachmentStore } from './drafts.js';
 import { useGlobalEffectiveConfig } from './slots.js';

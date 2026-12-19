@@ -9,7 +9,7 @@ import { FileText, Paperclip, Trash2 } from 'lucide-react';
 import { createContext, useMemo, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
-import { formatSize } from '../../ui/attachments.js';
+import { formatSize } from '../../ui/attachmentsModel.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Lightbox } from '../../ui/Lightbox.js';
 import { Button } from '../controls.js';

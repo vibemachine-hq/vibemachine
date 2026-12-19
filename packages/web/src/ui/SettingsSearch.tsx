@@ -10,7 +10,7 @@ import { Search, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { Card } from './kit.js';
-import { platformHref, platformSearchHref, projectHref, searchSettings } from './settingsSearch.js';
+import { platformHref, platformSearchHref, projectHref, searchSettings } from './settingsSearchModel.js';
 
 export function SettingsSearch({
   project,

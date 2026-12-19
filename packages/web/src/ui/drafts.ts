@@ -7,7 +7,7 @@
  * signing out removes them all (shared machines).
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { AttachmentDraft } from './attachments.js';
+import type { AttachmentDraft } from './attachmentsModel.js';
 
 export const DRAFT_PREFIX = 'vm-draft:';
 export const DRAFT_MAX_AGE_MS = 30 * 86_400_000;

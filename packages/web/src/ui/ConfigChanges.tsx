@@ -28,7 +28,7 @@ import {
   revertChange,
   type ConfigChange,
   type ConfigChangeScope,
-} from './configChanges.js';
+} from './configChangesModel.js';
 import { ago, fullTime } from './format.js';
 import { Card, CardHeader, ErrorLine, Pill } from './kit.js';
 

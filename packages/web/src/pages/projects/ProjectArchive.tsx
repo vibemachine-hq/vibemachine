@@ -17,7 +17,7 @@ import {
 import { useState, type ChangeEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
-import { formatSize } from '../../ui/attachments.js';
+import { formatSize } from '../../ui/attachmentsModel.js';
 import { Card, CardHeader, Pill } from '../../ui/kit.js';
 import { PROJECTS_KEY, useProjects } from '../../ui/projects.js';
 import { Button, Dialog, INPUT } from '../controls.js';

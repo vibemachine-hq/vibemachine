@@ -13,7 +13,7 @@ import {
   profileTitle,
   sameProfile,
   withAccount,
-} from './runProfile.js';
+} from './runProfileModel.js';
 
 const accounts = [
   { name: 'work-claude', provider: 'claude' as const },

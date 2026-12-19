@@ -22,7 +22,7 @@ import {
   revertChange,
   revertPatch,
   type ConfigChange,
-} from './configChanges.js';
+} from './configChangesModel.js';
 
 const at = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
 const globalV = (version: number, data: object, actor = 'owner', hoursAgo = 1): HistoryEntry => ({

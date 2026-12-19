@@ -2,7 +2,9 @@
 // process core dump (a 2.3 GB core.38601 reached main with VM-666), Python bytecode (`__pycache__`, VM-636), a
 // generated file that is never committed (`docs/CONFIG.md`, VM-1742) or any
 // file above the size limit (default 5 MiB; the largest legitimate file is ~0.5 MB). Scans every tracked and untracked-not-ignored file, like the public-tree
-// check, so a dump in the working tree fails before it is committed.
+// check, so a dump in the working tree fails before it is committed. Paths that differ only in letter case (VM-2173) fail
+// too: on a case-insensitive file system (macOS, Windows) they are one file, and `./Composer.js` resolves to whichever of
+// `Composer.tsx` and `composer.ts` the compiler tries first, which broke the darwin bundle build.
 // Usage: node scripts/tree-files-check.mjs [paths...]   (VIBEM_TREE_MAX_MB overrides the limit)
 import { execFileSync } from 'node:child_process';
 import { closeSync, lstatSync, openSync, readSync } from 'node:fs';
@@ -69,6 +71,43 @@ export function checkFiles(root, files, maxBytes = DEFAULT_MAX_BYTES) {
   return problems;
 }
 
+/** Script/module extensions an import specifier may leave out or swap (`./x.js` → `x.ts`, `x.tsx`, …). */
+const MODULE_EXT = /\.(?:d\.)?(?:[cm]?[jt]sx?)$/;
+
+/**
+ * Paths (repo-relative, `/`-separated) that collide on a case-insensitive file system (VM-2173): two files or
+ * directories whose names differ only in case, and two modules whose names differ only in case once the script
+ * extension is dropped (`Composer.tsx` and `composer.ts`: an import of `./composer.js` is ambiguous there).
+ * @returns {{ file: string, reason: string }[]}
+ */
+export function caseCollisions(files) {
+  /** @type {Map<string, Set<string>>} lower-cased key → the spellings seen */
+  const seen = new Map();
+  const add = (key, spelling) => {
+    const k = key.toLowerCase();
+    if (!seen.has(k)) seen.set(k, new Set());
+    seen.get(k).add(spelling);
+  };
+  for (const file of files) {
+    const parts = file.split('/');
+    for (let i = 1; i < parts.length; i++) add(parts.slice(0, i).join('/') + '/', parts.slice(0, i).join('/') + '/');
+    add(file, file);
+    if (MODULE_EXT.test(file)) add(`module:${file.replace(MODULE_EXT, '')}`, file);
+  }
+  const problems = [];
+  for (const [key, spellings] of seen) {
+    if (spellings.size < 2) continue;
+    const list = [...spellings].sort();
+    // two modules with the same stem in the same case (x.ts + x.test.ts is fine; x.ts + x.tsx is not a case problem)
+    if (key.startsWith('module:') && new Set(list.map((f) => f.replace(MODULE_EXT, ''))).size < 2) continue;
+    problems.push({
+      file: list[0],
+      reason: `differs only in letter case from ${list.slice(1).join(', ')}: one file on macOS/Windows (rename one)`,
+    });
+  }
+  return problems;
+}
+
 function repoFiles(root) {
   const out = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
     cwd: root,
@@ -85,8 +124,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const envMax = Number(process.env.VIBEM_TREE_MAX_MB);
   const maxBytes = envMax > 0 ? envMax * 1024 * 1024 : DEFAULT_MAX_BYTES;
   const problems = checkFiles(root, files, maxBytes);
+  problems.push(...caseCollisions(files.map((f) => relative(root, f).split(sep).join('/'))));
   if (problems.length > 0) {
-    console.error(`Tree files check failed — ${problems.length} file(s) must not be committed:`);
+    console.error(`Tree files check failed — ${problems.length} file(s) must not be committed as they are:`);
     for (const p of problems) console.error(`  ${p.file}  ${p.reason}`);
     console.error(
       'Remove them (git rm --cached <file>) and ignore them; a large asset needs a decision in docs/DECISIONS.md and a ' +

@@ -1,6 +1,6 @@
 // Composer keys (task 529): Enter sends by default, Ctrl/Shift+Enter new line, swapped by `ui.send_with`, IME-safe.
 import { describe, expect, it } from 'vitest';
-import { composerKey, sendHint } from './composer.js';
+import { composerKey, sendHint } from './composerKeys.js';
 
 const k = (over: Partial<Parameters<typeof composerKey>[0]> = {}) => ({
   key: 'Enter',

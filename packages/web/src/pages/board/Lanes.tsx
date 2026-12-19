@@ -27,7 +27,7 @@ import { ago } from '../../ui/format.js';
 import { Card, ErrorLine, ModePill, Note, Pill, RunStatusPill } from '../../ui/kit.js';
 import { GlossaryTerm } from '../../ui/Glossary.js';
 import { Button, Dialog } from '../controls.js';
-import { EMPTY_PROFILE, profileBody, type RunProfileForm } from '../../ui/runProfile.js';
+import { EMPTY_PROFILE, profileBody, type RunProfileForm } from '../../ui/runProfileModel.js';
 import { RunProfileBadge, RunProfileDialog, RunProfileFields, useProfileAccounts } from '../../ui/RunProfile.js';
 import { shortRun } from '../runs/model.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';

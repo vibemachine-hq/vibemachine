@@ -21,7 +21,7 @@ import { FileText, SlidersHorizontal, X } from 'lucide-react';
 import { useId, useMemo, useState } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { AREA, Button, INPUT, Toggle } from '../pages/controls.js';
-import { DEFAULT_ATTACHMENT_LIMITS, formatSize, prepareFile, type AttachmentLimits } from '../ui/attachments.js';
+import { DEFAULT_ATTACHMENT_LIMITS, formatSize, prepareFile, type AttachmentLimits } from '../ui/attachmentsModel.js';
 import { useSecrets } from '../ui/SecretField.js';
 import { useGlobalEffectiveConfig } from '../ui/slots.js';
 import { ChatRequestDone, RequestShell, useRequestActions } from './chatRequestParts.js';

@@ -31,7 +31,7 @@ import { ErrorLine, Pill } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
 import { PREFERENCES_KEY, usePins, useSetPinned } from '../ui/pins.js';
 import { NAV_TARGETS } from './nav.js';
-import { platformHref, projectHref, searchSettings } from '../ui/settingsSearch.js';
+import { platformHref, projectHref, searchSettings } from '../ui/settingsSearchModel.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
 
