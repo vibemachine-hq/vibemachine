@@ -83,6 +83,7 @@ import {
   DESIGN_CHANGES,
   DESIGN_GATE,
   dependencySatisfied,
+  TEST_DEPENDENCY_MET,
   designFolder,
   isVariantsReview,
   reviewedVariants,
@@ -515,7 +516,7 @@ export class TaskService {
        */
       profile?: ProfileWanted;
     } = {},
-  ): { task: Task | null; answers: InboxItem[]; reason?: string } {
+  ): { task: Task | null; answers: InboxItem[]; reason?: string; skipped?: { key: string; reason: string }[] } {
     // A test run takes its task atomically (task VM-333): the choice and the claim are one transaction, so two
     // parallel test sessions asking at once never get the same review task.
     if (mode === 'test' && context.runId) return this.opts.db.transaction(() => this.select(projectId, mode, context));
@@ -577,12 +578,21 @@ export class TaskService {
       hardware?: boolean;
       profile?: ProfileWanted;
     },
-  ): { task: Task | null; answers: InboxItem[]; reason?: string; count?: number } {
+  ): {
+    task: Task | null;
+    answers: InboxItem[];
+    reason?: string;
+    count?: number;
+    /** With `explain`: every skipped candidate and its first blocker (VM-2175: run mode lists the review tasks). */
+    skipped?: { key: string; reason: string }[];
+  } {
     const repos = this.repos;
     // A dependency in `review` already unblocks dev and test work (task 532) once its work is on the merge branch
     // (VM-923: not while its run is still active, nor while its conflicting branch waits for a merge task), so the next
     // task builds on it and one test run verifies both. Merge tasks still wait for `done`.
-    const satisfied = new Set(mode === 'merge' ? ['done'] : ['done', 'review']);
+    // A cancelled dependency no longer holds a review task's test (VM-2175: VM-2168 waited 22 h for a cancelled one).
+    const satisfied: ReadonlySet<string> =
+      mode === 'merge' ? new Set(['done']) : mode === 'test' ? TEST_DEPENDENCY_MET : new Set(['done', 'review']);
     // Review tasks whose work is not merged yet (VM-529), computed once and only when needed. This run's own tasks are
     // not among them: its branch already has their work.
     let unmergedMap: Map<string, string> | null = null;
@@ -886,7 +896,7 @@ export class TaskService {
         .map((id) => repos.tasks.get(id))
         .flatMap((t) => {
           const why = t ? blockedBy(t) : null;
-          return t && why ? [{ urgent: t.priority <= 1, why }] : [];
+          return t && why ? [{ key: t.key, urgent: t.priority <= 1, why }] : [];
         });
       const blockers = [...skipped.filter((b) => b.urgent), ...skipped.filter((b) => !b.urgent)].map((b) => b.why);
       const shown = skipped.filter((b) => b.urgent).length + 5;
@@ -931,7 +941,7 @@ export class TaskService {
           `; ${paused}. A paused lane resumes only when its merge task's branch is merged or the task is finished: ` +
           'report this in the run summary (and to the controller when a lane is stuck)';
       }
-      return { task: null, answers: [], reason };
+      return { task: null, answers: [], reason, skipped: skipped.map((b) => ({ key: b.key, reason: b.why })) };
     }
     // The session holds what it was given until it ends (verified, rejected or left in review for the next session).
     if (task && testClaims && run) this.claimForRun(run.id, task.id);

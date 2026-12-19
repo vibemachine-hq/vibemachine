@@ -1316,6 +1316,11 @@ export const NextModeView = named(
          * unmerged branch, a pending dependency); absent otherwise. Test is not due on the counters while it is set.
          */
         test_held: z.string().optional(),
+        /**
+         * The review tasks no test run can take now, each with its first blocker (`VM-2168 waits for VM-2173 (blocked)`,
+         * VM-2175); set with `test_held`, at most 20.
+         */
+        review_skipped: z.array(z.object({ key: z.string(), reason: z.string() })).optional(),
         /** Pending pre-merge gates (VM-1706): each makes a test due; absent when none. */
         pre_gates: z.int().min(0).optional(),
         /** Dev runs that ended since the last test run started (running ones do not count, VM-771). */

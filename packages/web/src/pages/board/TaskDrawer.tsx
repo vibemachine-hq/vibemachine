@@ -35,6 +35,7 @@ import {
 } from 'lucide-react';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useModal } from '../../ui/useModal.js';
+import { useNextMode } from '../../ui/phase.js';
 import { Link } from 'react-router';
 import { EntityLink } from '../../ui/EntityLink.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
@@ -842,6 +843,7 @@ export function DrawerBody({
               </span>
             </DrawerField>
           ) : null}
+          {task.status === 'review' ? <TestWaitField task={task} /> : null}
           {task.pre_gate ? (
             <PreGateField gate={task.pre_gate} hold={all.find((t) => t.key === task.pre_gate?.hold)} onOpen={onOpen} />
           ) : null}
@@ -1597,6 +1599,19 @@ function TaskGitLinks({ task }: { task: Task }) {
           </li>
         ))}
       </ul>
+    </DrawerField>
+  );
+}
+
+/** Why no test run takes this review task now (VM-2175, `inputs.review_skipped` of the project's next mode). */
+function TestWaitField({ task }: { task: Pick<Task, 'key' | 'project_id'> }) {
+  const skipped = useNextMode(task.project_id).data?.inputs?.review_skipped?.find((s) => s.key === task.key);
+  if (!skipped) return null;
+  return (
+    <DrawerField label="Not tested">
+      <span className="block text-[12px] break-words text-yellow" data-testid="task-test-wait">
+        {skipped.reason}
+      </span>
     </DrawerField>
   );
 }

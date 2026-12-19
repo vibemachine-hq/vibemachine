@@ -50,7 +50,7 @@ import { ProjectMenuBody, ProjectPhoneBar } from './ProjectTopBar.js';
 import { SectionExtraSlot, type SectionExtra } from './sectionExtra.js';
 import { useProjectStatusStrip } from './ProjectStatus.js';
 import { ProjectSchedulerLine } from '../ui/scheduler.js';
-import { ProjectPhaseLine, ReviewQueueLine } from '../ui/phase.js';
+import { ProjectPhaseLine, ReviewQueueLine, ReviewSkippedLine } from '../ui/phase.js';
 import { ProjectPaceLine } from '../ui/limitPace.js';
 import { ProjectBlockerLine, useProjectBlocker } from './ProjectBlocker.js';
 import { SecretNeedsBanner, useSecretNeeds } from './ProjectSecretNeeds.js';
@@ -806,6 +806,8 @@ function ProjectHeader({
       {compact && !phone ? null : <ProjectPhaseLine projectId={project.id} />}
       {/* Dev paused by the review-queue limit (VM-2126): every mode, also in the run page header. */}
       <ReviewQueueLine projectId={project.id} />
+      {/* Review tasks no test run takes now, with why (VM-2175). */}
+      <ReviewSkippedLine projectId={project.id} />
       <DrainingLine projectId={project.id} />
       <PendingPausePoints projectId={project.id} />
     </>

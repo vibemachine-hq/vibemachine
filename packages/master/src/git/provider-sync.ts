@@ -334,8 +334,10 @@ export class ProviderSync {
   }
 
   /**
-   * A check passes again: its open CI task is cancelled when nobody works on it (backlog, ready, blocked, waiting),
-   * done when a fix is in review; a task a run works on gets a note once. True when the task was closed.
+   * A check passes again: its open CI task is done when a fix is in review or waits for the owner's check, or when a
+   * run worked on it (started once, VM-2175: VM-2173 waited for its owner check after a fix and was cancelled, which
+   * left its dependants untested); cancelled only when nobody ever worked on it (it went green by itself). A task a run
+   * works on gets a note once. True when the task was closed.
    */
   private ciPassed(repo: Repo, f: CiFailure): boolean {
     const task = openCiTask(this.opts.repos, repo.project_id, repo, f);
@@ -344,7 +346,7 @@ export class ProviderSync {
     let closed = false;
     if (task.status === 'in_progress') {
       if (!(task.handoff ?? '').includes(line)) noteTask(this.opts, task, `## CI passes again\n- ${line}`);
-    } else if (task.status === 'review') {
+    } else if (task.status === 'review' || task.status === 'waiting' || task.started_at !== null) {
       closed = this.act(task, 'done', `${line}.`);
     } else {
       closed = this.act(task, 'cancel', `${line}: closed by the provider sync.`);

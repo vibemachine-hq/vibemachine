@@ -2,7 +2,15 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { nextModeKey, phaseText, ProjectPhaseLine, ReviewQueueLine, reviewQueueText } from './phase.js';
+import {
+  nextModeKey,
+  phaseText,
+  ProjectPhaseLine,
+  ReviewQueueLine,
+  reviewQueueText,
+  ReviewSkippedLine,
+  reviewSkippedText,
+} from './phase.js';
 import { projectStatusItems } from './status.js';
 
 const NOW = Date.parse('2026-12-13T12:00:00Z');
@@ -113,5 +121,38 @@ describe('review-queue limit (VM-2126)', () => {
       short: 'Dev paused',
       text: 'Dev paused: 15 in review, limit 15: test runs verify first',
     });
+  });
+});
+
+describe('review tasks no test run takes (VM-2175)', () => {
+  const skipped = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ key: `VM-${i + 1}`, reason: `VM-${i + 1} waits for VM-99 (blocked)` }));
+  const inputs = (list: { key: string; reason: string }[]) => ({ inputs: { review_skipped: list } }) as never;
+
+  it('names each skipped task with its reason, at most three and how many more', () => {
+    expect(reviewSkippedText(inputs(skipped(1)))?.text).toBe('VM-1 waits for VM-99 (blocked)');
+    const many = reviewSkippedText(inputs(skipped(5)))!;
+    expect(many.text).toBe(
+      'VM-1 waits for VM-99 (blocked); VM-2 waits for VM-99 (blocked); VM-3 waits for VM-99 (blocked); 2 more',
+    );
+    expect(many.all.split('\n')).toHaveLength(5);
+    expect(reviewSkippedText(inputs([]))).toBeNull();
+    expect(reviewSkippedText(undefined)).toBeNull();
+  });
+
+  it('renders a line in the project header only while some are skipped', () => {
+    const render = (data: object) => {
+      const client = new QueryClient();
+      client.setQueryData(nextModeKey('p1'), data);
+      return renderToString(
+        <QueryClientProvider client={client}>
+          <ReviewSkippedLine projectId="p1" />
+        </QueryClientProvider>,
+      ).replaceAll('<!-- -->', '');
+    };
+    const html = render({ mode: null, reason: 'no work in any mode', ...inputs(skipped(1)) });
+    expect(html).toContain('data-testid="project-review-skipped-line"');
+    expect(html).toContain('Not tested now:</span> VM-1 waits for VM-99 (blocked)');
+    expect(render({ mode: 'test', reason: 'tasks to verify' })).toBe('');
   });
 });

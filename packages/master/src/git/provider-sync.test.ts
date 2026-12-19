@@ -693,6 +693,38 @@ describe('CI checks of merge branches by polling (task VM-1356)', () => {
     expect(mdb.repos.tasks.get(second.id)?.status).toBe('done');
   });
 
+  it('green again ends a worked-on task done: one waiting for its owner check, one a run started (VM-2175)', async () => {
+    // VM-2173: filed by the poller, fixed by a dev run, rejected once, fixed again, then waiting for the owner's check
+    // when the check went green: it was cancelled, and the review task depending on it was never tested.
+    git.checks.set(`p-lib:${sha('a')}`, [gate('failure')]);
+    await sync.syncProject(projectId);
+    const task = ciTask()!;
+    const system = { kind: 'controller', actor: 'system' } as const;
+    tasks.act(tasks.act(task, 'start', system), 'review', system);
+    const waiting = tasks.waitOwner(
+      mdb.repos.tasks.get(task.id)!,
+      { steps: 're-run the darwin job', verified_in: 'none', reason: 'macOS runner only', left_for_owner: 'CI' },
+      { kind: 'owner', actor: 'owner' },
+    );
+    expect(waiting.status).toBe('waiting');
+    git.heads.set('p-lib:main', sha('b'));
+    git.checks.set(`p-lib:${sha('b')}`, [gate('success')]);
+    expect((await sync.syncProject(projectId)).ci_fixed).toBe(1);
+    expect(mdb.repos.tasks.get(task.id)).toMatchObject({ status: 'done', waiting_on: null });
+    expect(mdb.repos.tasks.get(task.id)?.status).not.toBe('cancelled');
+
+    // A task a run worked on and that went back to ready (a rejected fix): green means the fix is in, so done.
+    git.heads.set('p-lib:main', sha('c'));
+    git.checks.set(`p-lib:${sha('c')}`, [gate('failure')]);
+    await sync.syncProject(projectId);
+    const second = ciTask()!;
+    mdb.repos.tasks.update(second.id, { status: 'ready', started_at: new Date().toISOString(), attempts: 1 });
+    git.heads.set('p-lib:main', sha('d'));
+    git.checks.set(`p-lib:${sha('d')}`, [gate('success')]);
+    expect((await sync.syncProject(projectId)).ci_fixed).toBe(1);
+    expect(mdb.repos.tasks.get(second.id)?.status).toBe('done');
+  });
+
   it('a task the webhook filed is found by the poller; a failing check of the same name in two workflows counts once', async () => {
     const created = tasks.create(
       projectId,
