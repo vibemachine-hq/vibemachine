@@ -22,8 +22,8 @@ export const selfUpdateCommands: readonly Command[] = [
         type: 'string',
         value: '<bundle url|file>',
         description:
-          'the release bundle (vibemachine-<version>-linux-<arch>.tar.gz), an http(s) URL or a file; default: a bundle ' +
-          'the master serves',
+          'the release bundle (vibemachine-<version>-linux|darwin-<arch>.tar.gz), an http(s) URL or a file; default: a ' +
+          'bundle the master serves (Linux only: macOS gives --to)',
       },
       version: {
         type: 'string',
@@ -54,6 +54,8 @@ export const selfUpdateCommands: readonly Command[] = [
       '(VIBEM_NATIVE_BUNDLE_DIR, default <data>/master/bundles), a node asks its master with the node token of node.json.',
       'Exit 0: updated, installed or already up to date; 1: rolled back or failed (nothing changed when it fails',
       'before the switch). The previous release stays in /opt/vibemachine/previous; masters are backed up first.',
+      'macOS (launchd): LaunchDaemons update as root, a LaunchAgent install as its user without sudo; the services',
+      'restart with launchctl kickstart -k.',
     ],
     async run(ctx) {
       const to = ctx.str('to');

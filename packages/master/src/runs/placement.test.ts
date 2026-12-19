@@ -1,7 +1,7 @@
 // Placement engine (SPEC §8, task 91): filters with a reason per node, scoring, explanation.
 import type { Node, Run } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { explainPlacement, parseTaint, placeRun, throttledNow, type PlacementInput } from './placement.js';
+import { explainPlacement, nodeLabels, parseTaint, placeRun, throttledNow, type PlacementInput } from './placement.js';
 
 function node(name: string, extra: Partial<Node> = {}, hb: Record<string, unknown> = {}): Node {
   return {
@@ -46,6 +46,29 @@ describe('placement engine (task 91)', () => {
     expect(explainPlacement(dev)).toEqual(['pi: eligible, score 0', 'x86: chosen, score 10 (prefer speed=fast +10)']);
     // Without preferences: ties go by name.
     expect(placeRun(base([x86, pi])).chosen?.node.name).toBe('pi');
+  });
+
+  it('a Mac node (VM-2167): os and xcode labels come from its system facts; owner labels win', () => {
+    const system = (platform: string, xcode?: string) => ({
+      system: {
+        os: { name: null, kernel: '24.2.0', arch: 'arm64', platform },
+        ...(xcode
+          ? { macos: { version: '15.2', xcode, xcode_build: null, xcrun: true, sdks: [], simulators: 3 } }
+          : {}),
+      },
+    });
+    const pi = node('pi', {}, system('linux'));
+    const mac = node('mac', {}, system('darwin', '16.2'));
+    const old = node('old');
+    const r = placeRun(base([pi, mac, old], { require: { os: 'darwin', xcode: '16.2' } }));
+    expect(r.chosen?.node.name).toBe('mac');
+    expect(explainPlacement(r)).toEqual([
+      'pi: labels: needs os=darwin, xcode=16.2',
+      'mac: chosen, score 0',
+      'old: labels: needs os=darwin, xcode=16.2',
+    ]);
+    const owner = node('mac2', { labels: { os: 'macos' } }, system('darwin'));
+    expect(placeRun(base([owner], { require: { os: 'macos' } })).chosen?.node.name).toBe('mac2');
   });
 
   it('overload (VM-1042): load over cores × max_load_per_core and a stale heartbeat refuse; 0 turns the load check off', () => {
@@ -268,5 +291,21 @@ describe('full machine access (task VM-36)', () => {
     expect(placeRun(base([pi], { fullAccess: true })).chosen).toBeNull();
     expect(placeRun(base([pi, box])).chosen?.node.name).toBe('box');
     expect(placeRun(base([pi])).chosen?.node.name).toBe('pi');
+  });
+});
+
+describe('nodeLabels with partial system facts (VM-2171)', () => {
+  const base = { labels: {}, arch: 'arm64', name: 'n1' };
+  it('tolerates a heartbeat whose system facts lack os or macos', () => {
+    const hb = (system: unknown) => ({ ...base, last_heartbeat: { system } as unknown as Node['last_heartbeat'] });
+    expect(nodeLabels(hb({ swap: null }))).toEqual({ arch: 'arm64', name: 'n1' });
+    expect(nodeLabels(hb(null))).toEqual({ arch: 'arm64', name: 'n1' });
+    expect(nodeLabels(hb({ os: null, macos: null }))).toEqual({ arch: 'arm64', name: 'n1' });
+    expect(nodeLabels(hb({ os: { platform: 'darwin' }, macos: { xcode: '16.2' } }))).toEqual({
+      arch: 'arm64',
+      name: 'n1',
+      os: 'darwin',
+      xcode: '16.2',
+    });
   });
 });

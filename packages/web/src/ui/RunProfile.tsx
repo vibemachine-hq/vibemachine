@@ -30,7 +30,7 @@ import {
   withAccount,
   type ProfileAccount,
   type RunProfileForm,
-} from './runProfile.js';
+} from './runProfileModel.js';
 
 /** The accounts for the pickers (the Usage page's list); empty while loading or without the right to read them. */
 export function useProfileAccounts(): ProfileAccount[] {

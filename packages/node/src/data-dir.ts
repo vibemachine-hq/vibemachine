@@ -5,6 +5,8 @@
  *
  * ```
  * <data>/tools/<name>/<version>/   a tool install (npm prefix: bin/<exe>); `current` → <version> (relative symlink)
+ * <data>/tools-darwin-<arch>/…      the same for macOS host runs (task VM-2169): darwin builds installed natively; the
+ *                                   Linux `tools/` stays for the container runs of a Mac with Docker
  * <data>/accounts/<id>/claude|codex provider credentials of one account (0700), owned by VibeMachine
  * <data>/config/ skills/ mcp/       shared defaults, delivered skills, rendered MCP bundles (read-only in sessions)
  * <data>/cache/                     package caches (read-write)
@@ -38,7 +40,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join, relative, resolve, sep } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { RuntimeMount } from '@vibem/shared';
 import { NIX_MOUNT, nixSessionPaths } from './nix.js';
@@ -70,6 +72,28 @@ export const NODE_DATA_SUBDIRS = [
   'process',
 ] as const;
 
+/**
+ * The platform a tool set is built for (task VM-2169): `linux` = `tools/` (container runs, Linux host runs); a macOS
+ * node's host runs use darwin builds in `tools-darwin-<arch>/`, mounted at the same session path.
+ */
+export type ToolPlatform = 'linux' | 'darwin-arm64' | 'darwin-amd64';
+
+/** The data-dir subdirectory of a tool set. */
+export function toolsSubdir(platform: ToolPlatform = 'linux'): string {
+  return platform === 'linux' ? 'tools' : `tools-${platform}`;
+}
+
+/** The tool set host runs of this machine use: darwin builds on macOS, else the Linux `tools/`. */
+export function hostToolPlatform(
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): ToolPlatform {
+  if (platform !== 'darwin') return 'linux';
+  if (arch === 'arm64') return 'darwin-arm64';
+  if (arch === 'x64') return 'darwin-amd64';
+  throw new Error(`no darwin tool set for ${arch}`);
+}
+
 /** Where a session sees the parts of the data directory. */
 export const SESSION_PATHS = {
   tools: '/vibem/tools',
@@ -87,6 +111,14 @@ const CLI_KEEP = 3;
 
 /** PATH of a session without data-dir tools (the run image's system tools; no provider CLI, task 259). */
 export const DEFAULT_SESSION_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
+
+/**
+ * PATH tail of a macOS host session (task VM-2169; = `DARWIN_PATH` of host/darwin.ts): the darwin tools are npm
+ * packages whose bins start with `#!/usr/bin/env node`, so the node's own Node.js (the native bundle's) comes first.
+ */
+export function darwinSessionPath(nodeBin: string = dirname(process.execPath)): string {
+  return `${nodeBin}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`;
+}
 
 export type ProviderName = 'claude' | 'codex';
 
@@ -127,6 +159,8 @@ export interface SessionDataInput {
   projectId?: string;
   /** Tool versions to put on PATH instead of `current` (project pins, task 280); each must be installed. */
   pins?: Readonly<Record<string, string>>;
+  /** The tool set mounted at `/vibem/tools` (task VM-2169; default `linux`): darwin builds for macOS host runs. */
+  toolPlatform?: ToolPlatform;
 }
 
 /** Proof that this process holds an account's single-writer lock (from {@link AccountLocks.acquire}). */
@@ -212,16 +246,21 @@ export class NodeDataDir {
 
   // ── tools ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
+  /** The directory of a tool set (`tools/`, `tools-darwin-<arch>/`; task VM-2169). */
+  toolsPath(platform?: ToolPlatform): string {
+    return join(this.root, toolsSubdir(platform));
+  }
+
   /** Directory of one tool version (created); install the tool into it, then {@link activateTool}. */
-  async toolVersionDir(name: string, version: string): Promise<string> {
-    const dir = join(this.root, 'tools', check(NAME, name, 'tool name'), check(VERSION, version, 'tool version'));
+  async toolVersionDir(name: string, version: string, platform?: ToolPlatform): Promise<string> {
+    const dir = join(this.toolsPath(platform), check(NAME, name, 'tool name'), check(VERSION, version, 'tool version'));
     await mkdir(dir, { recursive: true });
     return dir;
   }
 
   /** Atomically points `tools/<name>/current` at an installed version (running sessions keep their version's files). */
-  async activateTool(name: string, version: string): Promise<void> {
-    const toolDir = join(this.root, 'tools', check(NAME, name, 'tool name'));
+  async activateTool(name: string, version: string, platform?: ToolPlatform): Promise<void> {
+    const toolDir = join(this.toolsPath(platform), check(NAME, name, 'tool name'));
     const st = await lstat(join(toolDir, check(VERSION, version, 'tool version'))).catch(() => null);
     if (!st?.isDirectory()) throw new Error(`tool ${name} ${version} is not installed`);
     const tmp = join(toolDir, `.current-${process.pid}-${Date.now()}`);
@@ -234,16 +273,18 @@ export class NodeDataDir {
    * into their `browsers` dirs (valid on the host and at SESSION_PATHS.tools); the first tool wins a shared entry
    * (ffmpeg). Built once per combination; returns the session path.
    */
-  async mergedBrowsers(tools: readonly (readonly [string, string])[]): Promise<string> {
+  async mergedBrowsers(tools: readonly (readonly [string, string])[], platform?: ToolPlatform): Promise<string> {
     const key = tools.map(([n, v]) => `${check(NAME, n, 'tool name')}@${check(VERSION, v, 'tool version')}`).join('+');
-    const root = join(this.root, 'tools', '.browsers');
+    const root = join(this.toolsPath(platform), '.browsers');
     const dir = join(root, key);
     if (!(await lstat(dir).catch(() => null))?.isDirectory()) {
       const tmp = join(root, `.tmp-${process.pid}-${Date.now()}`);
       await mkdir(tmp, { recursive: true });
       const seen = new Set<string>();
       for (const [name, version] of tools) {
-        const entries = await readdir(join(this.root, 'tools', name, version, 'browsers')).catch(() => [] as string[]);
+        const entries = await readdir(join(this.toolsPath(platform), name, version, 'browsers')).catch(
+          () => [] as string[],
+        );
         for (const entry of entries.sort()) {
           if (entry.startsWith('.') || seen.has(entry)) continue;
           seen.add(entry);
@@ -256,19 +297,19 @@ export class NodeDataDir {
   }
 
   /** Active version of a tool, or undefined. */
-  async currentTool(name: string): Promise<string | undefined> {
-    return readlink(join(this.root, 'tools', check(NAME, name, 'tool name'), 'current')).catch(() => undefined);
+  async currentTool(name: string, platform?: ToolPlatform): Promise<string | undefined> {
+    return readlink(join(this.toolsPath(platform), check(NAME, name, 'tool name'), 'current')).catch(() => undefined);
   }
 
   /** Installed tools with their active version (tools without `current` are skipped). */
-  async tools(): Promise<{ name: string; version: string; versions: string[] }[]> {
+  async tools(platform?: ToolPlatform): Promise<{ name: string; version: string; versions: string[] }[]> {
     const out: { name: string; version: string; versions: string[] }[] = [];
-    const names = await readdir(join(this.root, 'tools')).catch(() => [] as string[]);
+    const names = await readdir(this.toolsPath(platform)).catch(() => [] as string[]);
     for (const name of names.sort()) {
       if (!NAME.test(name)) continue;
-      const version = await this.currentTool(name);
+      const version = await this.currentTool(name, platform);
       if (!version) continue;
-      const versions = (await readdir(join(this.root, 'tools', name))).filter(
+      const versions = (await readdir(join(this.toolsPath(platform), name))).filter(
         (v) => v !== 'current' && VERSION.test(v),
       );
       out.push({ name, version, versions: versions.sort() });
@@ -422,8 +463,11 @@ export class NodeDataDir {
    * `SESSION_PATHS.account` with `CLAUDE_CONFIG_DIR` or `CODEX_HOME` pointing at the provider's part.
    */
   async sessionData(input: SessionDataInput = {}): Promise<SessionData> {
+    const platform = input.toolPlatform ?? 'linux';
+    const toolsDir = this.toolsPath(platform);
+    if (platform !== 'linux') await mkdir(toolsDir, { recursive: true, mode: 0o755 });
     const mounts: RuntimeMount[] = [
-      { source: this.path('tools'), target: SESSION_PATHS.tools, readonly: true },
+      { source: toolsDir, target: SESSION_PATHS.tools, readonly: true },
       { source: this.path('config'), target: SESSION_PATHS.config, readonly: true },
       { source: this.path('skills'), target: SESSION_PATHS.skills, readonly: true },
       { source: this.path('mcp'), target: SESSION_PATHS.mcp, readonly: true },
@@ -443,15 +487,14 @@ export class NodeDataDir {
     }
     // The version `current` names now, not `current` itself: a tool update during the session does not change the
     // binaries it runs (SPEC §17.30, task 211).
-    const installed = await this.tools();
+    const installed = await this.tools(platform);
     const chosen = new Map(installed.map((t) => [t.name, t.version]));
     for (const [name, version] of Object.entries(input.pins ?? {})) {
       check(NAME, name, 'tool name');
       check(VERSION, version, 'tool version');
       const t = installed.find((x) => x.name === name);
       const present =
-        t?.versions.includes(version) ??
-        (await lstat(join(this.path('tools'), name, version)).catch(() => null))?.isDirectory();
+        t?.versions.includes(version) ?? (await lstat(join(toolsDir, name, version)).catch(() => null))?.isDirectory();
       if (!present) throw new Error(`pinned ${name} ${version} is not installed on this node`);
       chosen.set(name, version);
     }
@@ -464,7 +507,7 @@ export class NodeDataDir {
     // PLAYWRIGHT_BROWSERS_PATH, so the session gets a dir linking all of them (task VM-92: WebKit's dir won, and
     // Chromium — browser MCPs, e2e — was missing).
     const withBrowsers = [...chosen].filter(([name]) => 'PLAYWRIGHT_BROWSERS_PATH' in toolSessionEnv(name, ''));
-    if (withBrowsers.length > 1) env.PLAYWRIGHT_BROWSERS_PATH = await this.mergedBrowsers(withBrowsers);
+    if (withBrowsers.length > 1) env.PLAYWRIGHT_BROWSERS_PATH = await this.mergedBrowsers(withBrowsers, platform);
     // The node's CLI bundle first: `vibem` matches this node/master, not the run image's build (task 302).
     const cli = this.cli;
     if (cli) {
@@ -478,7 +521,9 @@ export class NodeDataDir {
     const nix = await nixSessionPaths(this.path('nix'), input.projectId);
     mounts.push({ source: this.path('nix'), target: NIX_MOUNT, readonly: true });
     env.MANPATH = `${nix.man.join(':')}:`;
-    env.PATH = [...(cli ? [SESSION_PATHS.cli] : []), ...bins, ...nix.bins, DEFAULT_SESSION_PATH].join(':');
+    // A macOS host session has no run image: the Mac's own system paths, not the Linux ones (task VM-2169).
+    const systemPath = platform === 'linux' ? DEFAULT_SESSION_PATH : darwinSessionPath();
+    env.PATH = [...(cli ? [SESSION_PATHS.cli] : []), ...bins, ...nix.bins, systemPath].join(':');
     if (input.account) {
       if (!input.provider) throw new Error('provider is required with an account');
       const { accountId } = input.account;

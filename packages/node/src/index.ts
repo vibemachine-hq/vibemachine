@@ -32,6 +32,9 @@ export {
   NodeDataDir,
   SESSION_PATHS,
   nodeDataDirPath,
+  hostToolPlatform,
+  toolsSubdir,
+  type ToolPlatform,
   type AccountLockInfo,
   type SessionData,
   type SessionDataInput,
@@ -157,6 +160,7 @@ export { DockerRunControl, type RunControl } from './docker/run-control.js';
 export {
   compareVersions,
   containerToolInstaller,
+  nativeToolInstaller,
   KEEP_PREVIOUS,
   mcpToolName,
   mcpToolSpec,
@@ -167,6 +171,7 @@ export {
   TOOL_NAMES,
   ToolError,
   ToolManager,
+  ToolSets,
   type ToolChange,
   type ToolInstaller,
   type ToolManagerOptions,
@@ -239,7 +244,7 @@ export {
   type GpuUsageReport,
 } from './gpu-usage.js';
 export { openSshPrivateKey } from './ssh-key.js';
-export { collectSystemInfo, safeUrl, type SystemInfoSources } from './system-info.js';
+export { collectSystemInfo, hostSystemSources, safeUrl, type SystemInfoSources } from './system-info.js';
 export {
   cachedPlatforms,
   nativePlatform,
@@ -248,6 +253,7 @@ export {
   type PlatformProbeOptions,
 } from './platforms.js';
 export { describeHostRuntimeMode, hostRuntimeMode } from './host/detect.js';
+export { DarwinHostRuntime, darwinIsolationGaps, DARWIN_NODE_GAPS } from './host/darwin.js';
 export { UPDATE_SCRIPT, parseUpdateOutput } from './updates.js';
 export { mountSourceProblem, checkNodeMounts } from './node-mounts.js';
 export { NodeExecutor, NodeExecError, execArgv, hostHelperBody, hostExecMode, EXEC_WRAPPER } from './node-exec.js';

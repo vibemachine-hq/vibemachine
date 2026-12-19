@@ -124,7 +124,14 @@ one project.
   user's and kept) into `--dir` (default `/opt/vibemachine`), pulls, hands the data volume to the uid, starts, waits for
   the image health check and prints the URL and the setup code (or that setup was done). The master receives
   `VIBEM_INSTALL_METHOD`/`VIBEM_INSTALL_DIR` for the update feature. `--from-source` clones the tag and builds,
-  `--no-start`, `--uninstall [--purge]`. `scripts/install-it.sh` checks it in a throwaway project.
+  `--no-start`, `--uninstall [--purge]`, `--dry-run` (checks and the plan, writes nothing). `scripts/install-it.sh`
+  checks it in a throwaway project. **macOS (VM-2165):** the same container install on Apple Silicon and Intel with
+  Docker Desktop, OrbStack or Colima (detected from the docker context and daemon, never installed; missing or stopped:
+  exit 1 with the three choices and the Colima brew line), as the user without root, default `--dir`
+  `~/Library/VibeMachine` / `~/Library/VibeMachine-node` (no spaces allowed: bind mounts), the architecture from the
+  Docker VM, the LAN address from the default route's interface, the socket's group read in the VM, the VM's memory and
+  CPUs printed (the node's capacity is the VM's); `--native` refused there until VM-2166. CI job `macOS installer`
+  (`scripts/install-macos-check.sh` on macOS runners).
 - **Standalone one line (task VM-1484):** `install.sh --native` (root) installs the release's native bundle instead
   of containers: `vibemachine-<version>-linux-<arch>.tar.gz` and its `.sha256` from the GitHub release (every release
   and nightly pre-release carries both arches, cut from the published image by `scripts/release-bundles.sh` in
@@ -218,6 +225,12 @@ one project.
   an agent started after the restart, `connected`); on failure the running CLI — the old release — points `current`
   back, removes the failed release and restarts the units. Exit 0 `updated`/`installed`/`up_to_date`, 1
   `rolled_back`/`rollback_failed` or an error before the switch.
+  macOS (task VM-2168): a darwin bundle per arch (`vibemachine-<version>-darwin-<arch>.tar.gz`, `OS` = `darwin`; built
+  from source on macOS runners by `scripts/native-bundle-darwin.sh`, no image) installs launchd jobs
+  `com.vibemachine.master|node`: LaunchDaemons (root, the hidden user `vibemachine` from `dscl`) or, without root,
+  LaunchAgents of the user with everything in `~/Library/VibeMachine-native`; `install.conf` carries
+  `VIBEM_INSTALL_OS`. `vibem self-update` restarts with `launchctl kickstart -k` and needs `--to` there (the master
+  lists Linux bundles only). Guide: `docs/INSTALL-NATIVE.md` (macOS).
   Bundles served by the master (task VM-590): the owner or a release job drops `vibemachine-<version>-linux-<arch>.tar.gz`
   with its `.sha256` into `VIBEM_NATIVE_BUNDLE_DIR` (default `<master data dir>/bundles`); `GET /native-bundles` lists
   those with a valid checksum (newest first: semver of the part before `+`, then file time; `master_build` marks the
@@ -270,6 +283,36 @@ one project.
   policy `full` (allowlists/`none` need the egress sidecar → 409 `runtime_network`) and no GPU request (no GPU
   passthrough → 409 `runtime_gpu`, task VM-272), have no manual control (pause,
   live limits, kill) yet, report image `host`, and the UI marks them with a `host` badge (`root` for root runs).
+  macOS host runtime (task VM-2167, part of VM-2166): a native node on macOS offers `host` without systemd
+  (`DarwinHostRuntime`, `packages/node/src/host/darwin.ts`; `VIBEM_HOST_RUNTIME` `auto`/`off`). A session is a process
+  group in a per-run directory under `<data>/runtime/host/runs/vibem-run-<id>` (`HOME` = its `home/`, `TMPDIR` = its
+  `tmp/`, `/vibem/bin` = its `bin/`), started as the run user `VIBEM_HOST_RUN_USER` (default `vibem`, created by the
+  macOS native install; the run dir and read-write mounts are handed to it) by a root node (a LaunchDaemon), as the
+  node's own user by one that is not (a LaunchAgent). macOS has no mount namespaces: container paths of mounts and
+  files are mapped to their host paths in argv, env and the working directory (whole path components, longest first),
+  mounts under the run's home are symlinks there. Secrets go into the child's environment only. `network: none` (the
+  node's own commit jobs) runs under `sandbox-exec` with the network denied except loopback and Unix sockets; agent
+  sessions are not sandboxed (Xcode and SwiftPM sandbox themselves, which cannot nest). Full machine access gets the
+  sudoers drop-in as on Linux (root nodes only); restricted egress is refused. What macOS cannot enforce is listed,
+  never skipped silently: per run as `Run.stamps.isolation_gaps` (from `run.status.isolation_gaps`; also on the run
+  log's `container` step: memory/CPU/process limits without cgroups, no NoNewPrivileges, read-only mounts and `/tmp`
+  not private, the shared network), per node as `system.host.isolation_gaps`. A Mac with Docker keeps container runs
+  as the default and runs `host` only where the project's or task's runtime asks for it. The node reports
+  `system.os.platform` (`darwin`) and `system.macos` (`NodeMacos`: macOS version, `xcodebuild -version`, `xcrun`, the
+  SDKs, available simulators; probed every 10 min); placement adds the labels `os=<platform>` and `xcode=<version>` from
+  them (owner labels win), so a task targets a Mac with `requirements.labels {os: darwin}`. Provider CLIs and tools
+  for macOS host runs (task VM-2169): darwin builds in their own tool set `<data>/tools-darwin-<arch>/` (same layout as
+  `tools/`, §17.30), installed natively without Docker by a second `ToolManager` (`nativeToolInstaller`: npm of the
+  node's Node.js — the darwin bundle carries npm next to `node/bin/node` —, `uv` from the Mac's PATH, release binaries
+  downloaded and verified in the node); host runs get it mounted (mapped) at `/vibem/tools` with the node's Node.js and
+  the macOS system paths on PATH, container runs of a Mac with Docker keep the Linux `tools/`. Versions in use are
+  counted per set. The node channel's `tools.list|update|rollback` and `mcp.install` cover both sets (`ToolSets`,
+  VM-2172): the listing's `current` is the oldest current of the sets that have the tool (so the scheduled update
+  runs while one set lags behind) with `sets[] {platform, current, versions}`; an update goes to every set that has
+  the tool (to every set for a new one: a Mac without Docker installs where it can) and fails when a set that had it
+  fails; a rollback skips a set without the version; an MCP install succeeds when one set installs it (the built-in
+  gitea server carries its darwin asset). Changes report `sets[] {platform, change | error}`. The darwin bundles and
+  launchd install are VM-2168.
   Run user and files (task 468): a root node runs host sessions as `VIBEM_HOST_RUN_USER` (default the dedicated
   system user `vibem`, created by the install — never the host's login user, whose home a run could read; `root`
   when the owner chooses; root runs stay `0:0`); without that user the host runtime stays off and the node log says
@@ -495,6 +538,9 @@ one project.
   credentials, VibeMachine version/protocol and data dir. No environment, tokens or keys. Shown on the node page
   ("System" card) and by `vibem node show` (summary lines; `--json` the whole node with `last_heartbeat.system`); the
   live metrics, devices, disk usage, Docker inventory, resources and runs keep their own cards.
+  *macOS (task VM-2167):* `system.os.platform` (`process.platform`), on a Mac `system.macos` (`NodeMacos {version,
+  xcode, xcode_build, xcrun, sdks[], simulators}`) and `system.host.isolation_gaps[]` (what the macOS host runtime
+  cannot enforce); the OS name is `macOS <version>` there.
   *Container platforms (task VM-509):* `system.platforms` (`NodePlatforms`): `native` (`linux/<docker arch>`),
   `emulated` (foreign platforms the host runs under QEMU user binfmt, e.g. `["linux/amd64"]`), `source` (`binfmt` = the
   node's own `/proc/sys/fs/binfmt_misc`, `VIBEM_BINFMT_DIR` overrides; `host-inspect` = the host's, read through a
@@ -4354,7 +4400,9 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   throwaway `vibemachine-run` container with a memory cap — `npx` → `npm install -g --prefix`, `uvx`/`pip` → `uv tool
   install` on a uv-managed Python 3.12 inside the version dir (mounted at its session path, because uv writes absolute
   paths), `binary` (task 291) → the release asset for the node's arch (`package` = https URL template with
-  `{version}`/`{arch}`, `arch` maps `arm64`/`amd64` to the asset's name), verified against a pinned `sha256` per arch
+  `{version}`/`{arch}`, `arch` maps `arm64`/`amd64` to the asset's name; macOS host runs, task VM-2169, take the darwin
+  asset: the template needs `{os}` — `os` maps `linux`/`darwin` to its value —, `arch`/`sha256` keys
+  `darwin-arm64`/`darwin-amd64`; a template without `{os}` is refused there as Linux-only), verified against a pinned `sha256` per arch
   and/or a `checksums` file (sha256sum format) before `member` is extracted from the `.tar.gz`/`.zip` (or the plain
   asset is taken) as `bin/<command>`; an unverifiable binary is refused. `docker` installs are not supported (they
   would need Docker inside runs, task 97).
@@ -5961,6 +6009,7 @@ volume `vibem-node-data` in compose) that holds everything that must change with
 ```
 <node-data>/
   tools/<name>/<version>/      claude, codex (npm prefix), MCP servers (§13 cache), other CLIs; `current` symlink each
+  tools-darwin-<arch>/…        the same for macOS host runs: darwin builds, installed natively (§3.4, task VM-2169)
   accounts/<account-id>/       provider credentials for one account: claude (~/.claude creds + settings),
                                codex (~/.codex auth.json + config) — owned by VibeMachine, never the host's own dirs
   config/                      shared defaults: claude settings.json base, codex config.toml base, git config, npmrc

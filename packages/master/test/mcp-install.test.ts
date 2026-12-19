@@ -106,4 +106,30 @@ describe('MCP installs on nodes (task 257)', () => {
     ]);
     expect(db.repos.mcpCatalog.get('chrome-devtools')!.args).toEqual(edited);
   });
+
+  it('the gitea server carries its darwin asset; an entry on the Linux-only URL moves, other versions stay (VM-2172)', async () => {
+    const { mcpToolSpec } = await import('@vibem/node');
+    const gitea = BUILTIN_MCP.find((m) => m.name === 'gitea')!;
+    const server = { name: 'gitea', command: gitea.command ?? null, install: gitea.install as never };
+    expect(mcpToolSpec(server, 'arm64')!.spec.binary).toMatchObject({
+      url: 'https://gitea.com/gitea/gitea-mcp/releases/download/v1.13.0/gitea-mcp_Linux_arm64.tar.gz',
+      sha256: 'b12335dbf1590e3f306a376789de192d37e9ae7729c28272081764d0dca87b07',
+    });
+    expect(mcpToolSpec(server, 'x64', 'darwin-amd64')!.spec.binary).toMatchObject({
+      url: 'https://gitea.com/gitea/gitea-mcp/releases/download/v1.13.0/gitea-mcp_Darwin_x86_64.tar.gz',
+      sha256: '501d4ca9719a089487a5dedffe3321522019b49397e3bdf46fc9b74b35fb7b0f',
+    });
+    const linuxOnly = {
+      ...gitea.install!,
+      package: 'https://gitea.com/gitea/gitea-mcp/releases/download/v{version}/gitea-mcp_Linux_{arch}.tar.gz',
+      os: undefined,
+    };
+    db.repos.mcpCatalog.upsert({ ...gitea, install: linuxOnly });
+    seedMcpCatalog(db.repos);
+    expect(db.repos.mcpCatalog.get('gitea')!.install).toEqual(gitea.install);
+    // An owner's pin of another version keeps its install.
+    db.repos.mcpCatalog.upsert({ ...gitea, install: { ...linuxOnly, version: '1.12.0' } });
+    seedMcpCatalog(db.repos);
+    expect(db.repos.mcpCatalog.get('gitea')!.install).toMatchObject({ version: '1.12.0', package: linuxOnly.package });
+  });
 });

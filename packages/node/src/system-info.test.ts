@@ -198,3 +198,43 @@ describe('collectSystemInfo (task VM-133)', () => {
     expect(calls).toBe(2);
   });
 });
+
+describe('macOS facts (VM-2167)', () => {
+  it('a Mac node reports its platform, macOS version, Xcode tools and the host runtime gaps', async () => {
+    const base = sources(null);
+    const macos = {
+      version: '15.2',
+      xcode: '16.2',
+      xcode_build: '16C5032a',
+      xcrun: true,
+      sdks: ['iphoneos18.2', 'macosx15.2'],
+      simulators: 4,
+    };
+    const info = await collectSystemInfo({
+      ...base,
+      probe: { ...base.probe, readFile: () => Promise.reject(new Error('ENOENT')) },
+      os: { ...base.os, platform: () => 'darwin', release: () => '24.2.0' },
+      isolationGaps: ['no cgroups: memory, CPU and process limits are not enforced'],
+      macos: () => Promise.resolve(macos),
+    });
+    expect(info.os).toEqual({ name: 'macOS 15.2', kernel: '24.2.0', arch: 'arm64', platform: 'darwin' });
+    expect(info.macos).toEqual(macos);
+    expect(info.host.isolation_gaps).toEqual(['no cgroups: memory, CPU and process limits are not enforced']);
+    expect(info.mounts).toEqual([]);
+  });
+
+  it('a Linux node asks no macOS probe and reports platform linux', async () => {
+    let asked = false;
+    const info = await collectSystemInfo({
+      ...sources(null),
+      macos: () => {
+        asked = true;
+        return Promise.resolve(null);
+      },
+    });
+    expect(asked).toBe(false);
+    expect(info.os.platform).toBe('linux');
+    expect(info.macos).toBeUndefined();
+    expect(info.host.isolation_gaps).toBeUndefined();
+  });
+});

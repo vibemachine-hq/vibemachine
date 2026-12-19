@@ -80,7 +80,7 @@ import { RunDockerProxy } from './docker/socket-proxy.js';
 import { DeployDockerProxy } from './docker/deploy-proxy.js';
 import type { DeployTarget, DeployTargetSource } from './docker/deploy-targets.js';
 import type { BrowserAttachment } from './browsers.js';
-import type { AccountLease, AccountLocks, NodeDataDir } from './data-dir.js';
+import type { AccountLease, AccountLocks, NodeDataDir, ToolPlatform } from './data-dir.js';
 import type { RunControl } from './docker/run-control.js';
 import { skillDelivery } from './skills.js';
 import { cachedCertNames, localGitVersion, masterCertNames, readProxyBase, resolveHost } from './master-tls.js';
@@ -199,6 +199,15 @@ export interface RunChannel {
   adoptTranscript?(runId: string): void;
 }
 
+/** The tool installs of one tool set (task VM-2169): see {@link RunExecutorOptions.ensureTool} and the others. */
+export interface RunToolSet {
+  platform: ToolPlatform;
+  ensureTool?: (name: string, version: string) => Promise<boolean>;
+  ensureProvider?: (provider: string) => Promise<string | null>;
+  ensureMcp?: (server: NodeMcpInstallSpec) => Promise<{ tool: string; version: string; installed: boolean } | null>;
+  ensureCurrent?: (name: string) => Promise<string | null>;
+}
+
 export interface RunExecutorOptions {
   runtime: Runtime;
   /** Peak memory per run (task VM-441), recorded by the heartbeat's run stats; reported in `run.exit`. */
@@ -283,6 +292,11 @@ export interface RunExecutorOptions {
   ensureMcp?: (server: NodeMcpInstallSpec) => Promise<{ tool: string; version: string; installed: boolean } | null>;
   /** Installs a catalog tool's latest version and makes it current when the node has none (run `needs`, task 288). */
   ensureCurrent?: (name: string) => Promise<string | null>;
+  /**
+   * The tool set of host runs when it is not the containers' (task VM-2169): a macOS node installs darwin builds into
+   * `tools-darwin-<arch>/` and mounts that at `/vibem/tools` for host runs; container runs keep the Linux `tools/`.
+   */
+  hostTools?: RunToolSet;
   locks: Pick<AccountLocks, 'acquire'>;
   adapters: Readonly<Record<string, ProviderAdapter>>;
   /** Run image (`vibemachine-run`). */
@@ -479,6 +493,8 @@ interface ActiveRun {
   adapter?: ProviderAdapter;
   /** Tool versions on the session's PATH (kept by tool updates, task 211). */
   tools?: Record<string, string>;
+  /** The tool set `tools` names versions of (default `linux`; darwin for macOS host runs, task VM-2169). */
+  toolPlatform?: ToolPlatform;
   /** Workshop auto-commit (task 439): the chain of per-turn commits and the turns seen. */
   autocommit?: { chain: Promise<void>; turns: number };
   /** The interactive session's run and checkout (leftover commit on idle/stop, task 501). */
@@ -1654,9 +1670,10 @@ export class RunExecutor {
   }
 
   /** Tool versions live sessions run, per tool (a tool update never removes them; task 211). */
-  toolVersionsInUse(): Record<string, string[]> {
+  toolVersionsInUse(platform: ToolPlatform = 'linux'): Record<string, string[]> {
     const out: Record<string, string[]> = {};
     for (const run of this.active.values()) {
+      if ((run.toolPlatform ?? 'linux') !== platform) continue;
       for (const [name, version] of Object.entries(run.tools ?? {})) (out[name] ??= []).push(version);
     }
     return out;
@@ -3397,9 +3414,12 @@ export class RunExecutor {
         // First use of the provider CLI on this node (task 259): no image carries it; install the latest into the data
         // dir before taking the account (an install may take minutes). A project pin of the provider installs below.
         begin('tools');
-        if (this.opts.ensureProvider && !run.tools?.[cli]) {
+        // Host runs of a macOS node use the darwin tool set (VM-2169); every other run the Linux one.
+        const toolSet: Omit<RunToolSet, 'platform'> & { platform?: ToolPlatform } =
+          entry.host && this.opts.hostTools ? this.opts.hostTools : this.opts;
+        if (toolSet.ensureProvider && !run.tools?.[cli]) {
           try {
-            const installed = await this.opts.ensureProvider(cli);
+            const installed = await toolSet.ensureProvider(cli);
             if (installed) this.opts.log?.(`run ${run.id}: installed ${cli} ${installed} (first use)`);
           } catch (err) {
             const error = (err instanceof Error ? err.message : String(err)).slice(0, 1500);
@@ -3417,8 +3437,8 @@ export class RunExecutor {
         for (const tool of run.needs ?? []) {
           if (tool === cli || run.tools?.[tool]) continue; // ensured above / pinned below
           try {
-            if (!this.opts.ensureCurrent) throw new Error('this node cannot install tools');
-            const installed = await this.opts.ensureCurrent(tool);
+            if (!toolSet.ensureCurrent) throw new Error('this node cannot install tools');
+            const installed = await toolSet.ensureCurrent(tool);
             if (installed) this.opts.log?.(`run ${run.id}: installed ${tool} ${installed} (first use)`);
           } catch (err) {
             const error = (err instanceof Error ? err.message : String(err)).slice(0, 1500);
@@ -3466,8 +3486,8 @@ export class RunExecutor {
         const mcpPins: Record<string, string> = {};
         for (const server of run.mcp_installs ?? []) {
           try {
-            if (!this.opts.ensureMcp) throw new Error('this node cannot install MCP servers');
-            const r = await this.opts.ensureMcp(server);
+            if (!toolSet.ensureMcp) throw new Error('this node cannot install MCP servers');
+            const r = await toolSet.ensureMcp(server);
             if (r) {
               mcpPins[r.tool] = r.version;
               if (r.installed) this.opts.log?.(`run ${run.id}: installed MCP ${server.name} ${r.version}`);
@@ -3488,8 +3508,8 @@ export class RunExecutor {
         // Project pins (task 280): install missing versions first; the session PATH uses them instead of current.
         const projectPins = run.tools ?? {};
         for (const [name, version] of Object.entries(projectPins)) {
-          if (!this.opts.ensureTool) throw new Error(`this node cannot install pinned tools (${name} ${version})`);
-          if (await this.opts.ensureTool(name, version)) this.opts.log?.(`installed pinned ${name} ${version}`);
+          if (!toolSet.ensureTool) throw new Error(`this node cannot install pinned tools (${name} ${version})`);
+          if (await toolSet.ensureTool(name, version)) this.opts.log?.(`installed pinned ${name} ${version}`);
         }
         const pins = { ...mcpPins, ...projectPins };
         done('ok', {
@@ -3510,8 +3530,10 @@ export class RunExecutor {
           ...(cli === 'claude' || cli === 'codex' ? { provider: cli } : {}),
           projectId: run.project_id,
           ...(Object.keys(pins).length ? { pins } : {}),
+          ...(toolSet.platform && toolSet.platform !== 'linux' ? { toolPlatform: toolSet.platform } : {}),
         });
         entry.tools = session.tools;
+        if (toolSet.platform && toolSet.platform !== 'linux') entry.toolPlatform = toolSet.platform;
         // An interactive session without a node login (vault token/API key, task 404): the CLI keeps its conversation
         // history in its config dir, which would die with the container — give it one in the kept session dir, so a
         // resume after idle finds it (removed with the session).
@@ -3745,7 +3767,16 @@ export class RunExecutor {
             return;
           }
         }
-        begin('container', entry.host ? 'host runtime (systemd unit)' : `image ${image}`);
+        // What the host runtime cannot enforce for this run (VM-2167: macOS), stamped and logged, never skipped silently.
+        const isolationGaps = entry.host ? (runtime.isolationGaps?.(spec) ?? []) : [];
+        begin(
+          'container',
+          entry.host
+            ? `host runtime (${runtime.isolationGaps ? 'macOS process' : 'systemd unit'})${
+                isolationGaps.length ? `; not enforced: ${isolationGaps.join('; ')}` : ''
+              }`.slice(0, 500)
+            : `image ${image}`,
+        );
         entry.handle = await runtime.start(spec);
         handle = entry.handle;
         done('ok');
@@ -3764,6 +3795,7 @@ export class RunExecutor {
           image: entry.host ? 'host' : image,
           ...(await stamps),
           vibem_cli: session.cli ?? null,
+          ...(isolationGaps.length ? { isolation_gaps: isolationGaps.slice(0, 20) } : {}),
           ...(contextSections ? { context: contextSections } : {}),
         });
         // A stop that raced the start.

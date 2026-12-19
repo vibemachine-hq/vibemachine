@@ -11,7 +11,7 @@ import {
   toPayload,
   uploadError,
   type AttachmentDraft,
-} from './attachments.js';
+} from './attachmentsModel.js';
 
 const MB = 1024 * 1024;
 const limits = { ...DEFAULT_ATTACHMENT_LIMITS, file_max_mb: 100, total_max_mb: 200 };

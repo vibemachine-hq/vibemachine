@@ -19,7 +19,7 @@ import {
   type ReactNode,
 } from 'react';
 import { AttachButtons, AttachmentTray, DropOverlay, type ComposerAttachments } from './Attachments.js';
-import { useComposerKeys } from './composer.js';
+import { useComposerKeys } from './composerKeys.js';
 import { filterSlash, pickAction, slashQuery, type SlashCommand } from './slash.js';
 import { ErrorLine } from './kit.js';
 

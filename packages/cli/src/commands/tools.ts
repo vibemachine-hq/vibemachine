@@ -1,6 +1,6 @@
 // Tool commands (task 211, SPEC §17.30): provider CLIs in a node's data dir — list, update (install + smoke test +
 // switch), rollback. Sessions keep the version they started with.
-import type { NodeToolChange, ToolMigration } from '@vibem/shared';
+import type { NodeTool, NodeToolChange, ToolMigration } from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
 import { line } from '../output.js';
 import { requestPackages, searchNixpkgs, toolListLines } from './packages.js';
@@ -39,12 +39,45 @@ function migrationLines(r: ToolMigration): string[] {
   return out;
 }
 
-const changeLine = (c: NodeToolChange) =>
+/** `vibem tool ls --node`: a header names the columns; no other versions is said in words, not '-' (task 275). */
+export function nodeToolLines(tools: readonly NodeTool[]): string[] {
+  return [
+    line('TOOL', 'CURRENT', 'OTHER VERSIONS'),
+    ...tools.flatMap((t) => [
+      line(t.name, t.current ?? '(not installed)', t.versions.filter((v) => v !== t.current).join(', ') || '(none)'),
+      // A Mac's tool sets (VM-2172): each set's current under the tool, unless it is only in the Linux one.
+      ...(t.sets?.some((s) => s.platform !== 'linux')
+        ? t.sets.map((s) =>
+            line(
+              `  ${s.platform}`,
+              s.current ?? '(none)',
+              s.versions.filter((v) => v !== s.current).join(', ') || '(none)',
+            ),
+          )
+        : []),
+    ]),
+  ];
+}
+
+export const changeLine = (c: NodeToolChange) =>
   c.action === 'unchanged'
     ? `${c.node_name}: ${c.name} stays at ${c.current ?? 'none'}`
     : `${c.node_name}: ${c.name} ${c.previous ?? 'none'} → ${c.current ?? 'none'} (${c.action})` +
       (c.removed.length ? `; removed ${c.removed.join(', ')}` : '') +
-      conformanceText(c);
+      conformanceText(c) +
+      setsText(c);
+
+/** Several tool sets (VM-2172: a Mac's Linux and darwin tools): what each did, a failed fresh install included. */
+export function setsText(c: NodeToolChange): string {
+  if (!c.sets || c.sets.length < 2) return '';
+  return `\n  ${c.sets
+    .map((s) =>
+      s.change
+        ? `${s.platform}: ${s.change.action === 'unchanged' ? `stays at ${s.change.current ?? 'none'}` : `${s.change.previous ?? 'none'} → ${s.change.current ?? 'none'}`}`
+        : `${s.platform}: failed: ${s.error ?? 'unknown error'}`,
+    )
+    .join('\n  ')}`;
+}
 
 /** The format-drift check of the new version (task 217): drift lines follow, other outcomes in a few words. */
 function conformanceText(c: NodeToolChange): string {
@@ -237,17 +270,7 @@ export const toolCommands: Command[] = [
         return;
       }
       const res = await ctx.call('getNodeTools', { params: { id: nodeOf(node) } });
-      // A header names the columns; no other versions is said in words, not an unlabeled '-' (task 275).
-      ctx.print(res, () => [
-        line('TOOL', 'CURRENT', 'OTHER VERSIONS'),
-        ...res.tools.map((t) =>
-          line(
-            t.name,
-            t.current ?? '(not installed)',
-            t.versions.filter((v) => v !== t.current).join(', ') || '(none)',
-          ),
-        ),
-      ]);
+      ctx.print(res, () => nodeToolLines(res.tools));
     },
   },
   {

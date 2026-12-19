@@ -11,8 +11,8 @@
 #   --version <tag>   release to install: vX.Y.Z (default: the latest stable release), vX.Y.Z-rc.N, a nightly
 #                     X.Y.Z-nightly.YYYYMMDD[.N] or nightly (the newest nightly pre-release), or main / sha-<short>;
 #                     a node takes its master's (the Add node line pins it)
-#   --dir <path>      install directory (default /opt/vibemachine, a node /opt/vibemachine-node): compose files,
-#                     .env, the node's data dir
+#   --dir <path>      install directory (default /opt/vibemachine, a node /opt/vibemachine-node; on macOS
+#                     ~/Library/VibeMachine and ~/Library/VibeMachine-node): compose files, .env, the node's data dir
 #   --master <url>    node: the master's URL;  --token <t>: the join token;  --ca-sha256 <fp>: the master's CA pin;
 #   --name <name>     node: its name on the master (default: the host name)
 #   --port <port>     the master's port (default 3100)
@@ -30,7 +30,10 @@
 #                     (then runs need the host runtime: systemd units started by root services, weaker isolation,
 #                     only with --user root --allow-root-runs). The services run as the system user vibemachine
 #                     (VM-1665); --memory-max <size>, --user <user> and --allow-root-runs go to the bundle's installer;
-#                     --uninstall [--purge] removes a native install
+#                     --uninstall [--purge] removes a native install. macOS (VM-2168): the darwin bundle
+#                     (vibemachine-<version>-darwin-<arch>.tar.gz) as launchd services: without root LaunchAgents of
+#                     your user (everything in ~/Library/VibeMachine-native), with sudo LaunchDaemons running as the
+#                     hidden user vibemachine; Docker is never installed there (docs/INSTALL-NATIVE.md › macOS)
 #   --update          update the install on this machine in place (VM-1485), Docker or native, master or node: found
 #                     from what is installed (--dir or --native pick one). To --version, else the newest release of
 #                     --channel stable (default) or prerelease (nightlies and release candidates too). Docker: the
@@ -41,9 +44,15 @@
 #                     do. Exit 0 updated, 1 rolled back, 2 failed, 3 refused (nothing changed). --force skips the
 #                     master check and re-installs the same version
 #   --no-start        only write the files (edit .env, then run install.sh again or docker compose up -d)
+#   --dry-run         check this machine and print what would be installed where; writes and starts nothing
 #   --uninstall       stop and remove the containers; data stays (--purge: also the data volumes and --dir)
 #
-# What it does: checks the machine (Linux, amd64/arm64, Docker 23+ with Compose 2.24+, the port, free disk), puts
+# macOS (VM-2165): the same container install on Apple Silicon and Intel Macs with Docker Desktop, OrbStack or Colima
+# (detected from the docker context; never installed by this script), as your user, no root: the linux/arm64 or
+# linux/amd64 images run in that runtime's Linux VM. Docs: docs/INSTALL.md › macOS. --native installs launchd services
+# from the darwin bundle instead (see --native).
+#
+# What it does: checks the machine (Linux or macOS, amd64/arm64, Docker 23+ with Compose 2.24+, the port, free disk), puts
 # docker-compose.yml + docker-compose.release.yml of the release and a .env into --dir, pulls the images, starts the
 # master (it is also the first node) and prints its URL and the one-time setup code; a node joins the master instead. It never installs Docker or other
 # packages itself (--native installs Docker Engine for the runs, see above). Re-running it is safe: .env and data are kept; --version moves the install to another release.
@@ -85,6 +94,16 @@ allow_root_runs=0
 update=0
 channel=""
 force=0
+dry_run=0
+# The operating system (test hook VIBEM_INSTALL_OS: the macOS paths are tested on Linux with stand-in commands).
+os="${VIBEM_INSTALL_OS:-$(uname -s)}"
+mac=0
+[ "$os" != Darwin ] || mac=1
+# This user's id (test hook VIBEM_INSTALL_UID: a macOS LaunchDaemon install is tested on Linux without root).
+my_uid="${VIBEM_INSTALL_UID:-$(id -u)}"
+# A native macOS install without root is one of LaunchAgents in the user's Library (VM-2168).
+mac_agent=0
+[ "$mac" = 0 ] || [ "$my_uid" = 0 ] || mac_agent=1
 
 say() { printf '%s\n' "$*"; }
 step() { printf '\n==> %s\n' "$*"; }
@@ -112,6 +131,7 @@ while [ $# -gt 0 ]; do
     --user) need_value "$@"; svc_user="$2"; shift 2 ;;
     --allow-root-runs) allow_root_runs=1; shift ;;
     --no-start) no_start=1; shift ;;
+    --dry-run) dry_run=1; shift ;;
     --uninstall) uninstall=1; shift ;;
     --purge) purge=1; shift ;;
     --update) update=1; shift ;;
@@ -123,11 +143,25 @@ while [ $# -gt 0 ]; do
 done
 case "$port" in '' | *[!0-9]*) die "--port must be a number" ;; esac
 dir_given="$dir"
+# Default install directories: /opt on Linux; on macOS under the user's Library (VM-2165: no root, inside the home
+# directory every Mac Docker runtime shares with its VM by default, no space in the path for the bind mounts).
+if [ "$mac" = 1 ]; then
+  [ -n "${HOME:-}" ] || die "HOME is not set"
+  default_dirs="$HOME/Library/VibeMachine $HOME/Library/VibeMachine-node"
+else
+  default_dirs="/opt/vibemachine /opt/vibemachine-node"
+fi
 case "$role" in
-  master) dir="${dir:-/opt/vibemachine}"; PROJECT="${PROJECT:-vibem}" ;;
-  node) dir="${dir:-/opt/vibemachine-node}"; PROJECT="${PROJECT:-vibem-node}" ;;
+  master) dir="${dir:-${default_dirs%% *}}"; PROJECT="${PROJECT:-vibem}" ;;
+  node) dir="${dir:-${default_dirs#* }}"; PROJECT="${PROJECT:-vibem-node}" ;;
   *) die "--role is master or node" ;;
 esac
+if [ "$dry_run" = 1 ] && { [ "$uninstall" = 1 ] || [ "$update" = 1 ]; }; then
+  die "--dry-run goes without --uninstall and --update"
+fi
+if [ "$mac" = 1 ]; then
+  case "$dir" in *' '*) die "--dir must not contain spaces on macOS (Docker bind mounts of the node's data dir): $dir" ;; esac
+fi
 [ "$purge" = 0 ] || [ "$uninstall" = 1 ] || die "--purge goes with --uninstall"
 case "$channel" in '' | stable | prerelease) ;; *) die "--channel is stable or prerelease" ;; esac
 if [ "$update" = 1 ]; then
@@ -249,7 +283,12 @@ get_bundle() {
     die "could not download $name.tar.gz of $version (releases before 0.5.1 have no bundles: pass --version)"
   fetch "$RELEASES_URL/download/$version/$name.tar.gz.sha256" "$work/$name.tar.gz.sha256" ||
     die "could not download $name.tar.gz.sha256 of $version"
-  (cd "$work" && sha256sum -c "$name.tar.gz.sha256" >/dev/null) || die "$name.tar.gz does not match its checksum: refused"
+  if command -v sha256sum >/dev/null 2>&1; then
+    (cd "$work" && sha256sum -c "$name.tar.gz.sha256" >/dev/null) || die "$name.tar.gz does not match its checksum: refused"
+  else
+    # macOS before 15 has no sha256sum.
+    (cd "$work" && shasum -a 256 -c "$name.tar.gz.sha256" >/dev/null) || die "$name.tar.gz does not match its checksum: refused"
+  fi
   say "checksum ok"
 }
 
@@ -257,21 +296,30 @@ get_bundle() {
 # Which install: --native, --dir, or what this machine has (a native install.conf, a Docker install's .env).
 kind=""
 if [ "$update" = 1 ]; then
-  conf="${VIBEM_INSTALL_CONF:-/etc/vibemachine/install.conf}"
+  # A macOS LaunchAgent install keeps its settings in the user's Library (images/native/install.sh).
+  if [ "$mac_agent" = 1 ]; then
+    conf="${VIBEM_INSTALL_CONF:-$HOME/Library/VibeMachine-native/etc/install.conf}"
+    if [ "$native" = 1 ] && [ ! -f "$conf" ] && [ -f /etc/vibemachine/install.conf ]; then
+      die "the native install here runs as LaunchDaemons: update it with sudo (curl … | sudo sh -s -- --update --native)"
+    fi
+  else
+    conf="${VIBEM_INSTALL_CONF:-/etc/vibemachine/install.conf}"
+  fi
   if [ "$native" = 1 ]; then
     kind=native
   elif [ -n "$dir_given" ]; then
     kind=docker
   else
     [ ! -f "$conf" ] || kind=native
-    for d in /opt/vibemachine /opt/vibemachine-node; do
+    for d in $default_dirs; do
       [ -f "$d/.env" ] || continue
       [ -z "$kind" ] || die "more than one install here ($([ "$kind" = native ] && echo "$conf" || echo "$dir/.env"), $d/.env): pass --native or --dir <dir>"
       kind=docker
       dir="$d"
     done
   fi
-  [ -n "$kind" ] || die "no VibeMachine install found ($conf, /opt/vibemachine/.env, /opt/vibemachine-node/.env): pass --dir <dir> or --native"
+  # shellcheck disable=SC2086 # the two default directories, split on purpose
+  [ -n "$kind" ] || die "no VibeMachine install found ($conf, $(printf '%s/.env, ' $default_dirs | sed 's/, $//')): pass --dir <dir> or --native"
   if [ -z "$version" ]; then
     version="$(release_tag "${channel:-latest}")"
     [ -n "$version" ] || die "could not find the newest ${channel:-stable} release on GitHub; pass --version vX.Y.Z"
@@ -281,9 +329,11 @@ if [ "$update" = 1 ]; then
   fi
 fi
 if [ "$kind" = native ]; then
-  [ "$(id -u)" = 0 ] || die "a native install updates as root (curl … | sudo sh -s -- --update)"
+  [ "$my_uid" = 0 ] || [ "$mac_agent" = 1 ] || die "a native install updates as root (curl … | sudo sh -s -- --update)"
   [ -f "$conf" ] || die "no native VibeMachine install here ($conf is missing)"
   cv() { sed -n "s/^$1=//p" "$conf" | head -n1; }
+  nos="$(cv VIBEM_INSTALL_OS)"
+  nos="${nos:-linux}"
   prefix="$(cv VIBEM_INSTALL_PREFIX)"
   current="$(cv VIBEM_INSTALL_VERSION)"
   nrole="$(cv VIBEM_INSTALL_ROLE)"
@@ -294,7 +344,7 @@ if [ "$kind" = native ]; then
     v[0-9]*.[0-9]*.[0-9]* | [0-9]*.[0-9]*.[0-9]*-nightly.[0-9]*) ;;
     *) die "a native install updates to a release or a nightly (vX.Y.Z, X.Y.Z-nightly.YYYYMMDD[.N]), not $version" ;;
   esac
-  say "VibeMachine $nrole (native, linux/$arch): ${current:-?} → ${version#v}"
+  say "VibeMachine $nrole (native, $nos/$arch): ${current:-?} → ${version#v}"
   if [ "${current#v}" = "${version#v}" ] && [ "$force" = 0 ]; then
     say "Already on ${version#v}: nothing to do."
     exit 0
@@ -305,7 +355,7 @@ if [ "$kind" = native ]; then
     [ -n "$murl" ] || die "no master URL in ${ndata:-/var/lib/vibemachine}/node/node.json"
     check_master "$murl" "$prefix/current/node/bin/node"
   fi
-  name="vibemachine-${version#v}-linux-$arch"
+  name="vibemachine-${version#v}-$nos-$arch"
   get_bundle "$prefix"
   sum="$(awk '{ print $1; exit }' "$work/$name.tar.gz.sha256")"
   step "Updating (vibem self-update: backup, switch, restart, health check, rollback on a failure)"
@@ -326,23 +376,45 @@ fi
 # The release's standalone bundle with its own installer (images/native/install.sh, docs/INSTALL-NATIVE.md).
 if [ "$native" = 1 ]; then
   [ "$from_source" = 0 ] && [ -z "$digest" ] || die "--native installs a release bundle: not with --from-source or --digest"
-  [ "$(id -u)" = 0 ] || die "--native installs system services: run it as root (curl … | sudo sh -s -- --native …)"
-  prefix="${VIBEM_INSTALL_NATIVE_PREFIX:-/opt/vibemachine}"
+  # The bundle installer's default prefix: /opt/vibemachine, a macOS LaunchAgent install's in the user's Library.
+  if [ "$mac_agent" = 1 ]; then
+    [ -n "${HOME:-}" ] || die "HOME is not set"
+    default_prefix="$HOME/Library/VibeMachine-native/app"
+  else
+    [ "$my_uid" = 0 ] || die "--native installs system services: run it as root (curl … | sudo sh -s -- --native …)"
+    default_prefix=/opt/vibemachine
+  fi
+  prefix="${VIBEM_INSTALL_NATIVE_PREFIX:-$default_prefix}"
   if [ "$uninstall" = 1 ]; then
+    if [ ! -x "$prefix/current/install.sh" ] && [ "$mac_agent" = 1 ] && [ -x /opt/vibemachine/current/install.sh ]; then
+      die "the native install here runs as LaunchDaemons: uninstall it with sudo"
+    fi
     [ -x "$prefix/current/install.sh" ] || die "no native VibeMachine install in $prefix"
     set -- --uninstall
     [ "$purge" = 0 ] || set -- "$@" --purge
-    [ "$prefix" = /opt/vibemachine ] || set -- "$@" --prefix "$prefix"
+    [ "$prefix" = "$default_prefix" ] || set -- "$@" --prefix "$prefix"
     exec "$prefix/current/install.sh" "$@"
   fi
   step "Checking this machine"
-  [ "$(uname -s)" = Linux ] || die "VibeMachine runs on Linux (this is $(uname -s))"
-  case "$(uname -m)" in
+  case "$os" in
+    Linux) nos=linux ;;
+    Darwin) nos=darwin ;;
+    *) die "VibeMachine runs on Linux and macOS (this is $os)" ;;
+  esac
+  case "${VIBEM_INSTALL_MACHINE:-$(uname -m)}" in
     x86_64 | amd64) arch=amd64 ;;
     aarch64 | arm64) arch=arm64 ;;
     *) die "unsupported architecture $(uname -m): the bundles are built for amd64 and arm64" ;;
   esac
-  command -v systemctl >/dev/null 2>&1 || say "warning: no systemd here: the services are installed but not started"
+  if [ "$mac" = 1 ]; then
+    if [ "$mac_agent" = 1 ]; then
+      say "No root: launchd services of your user (LaunchAgents, everything in ~/Library/VibeMachine-native)."
+    else
+      say "Root: system launchd services (LaunchDaemons) running as ${svc_user:-the hidden user vibemachine}."
+    fi
+  else
+    command -v systemctl >/dev/null 2>&1 || say "warning: no systemd here: the services are installed but not started"
+  fi
   if [ -z "$version" ] || [ "$version" = nightly ]; then
     want="${version:-latest}"
     version="$(release_tag "$want")"
@@ -352,11 +424,14 @@ if [ "$native" = 1 ]; then
     v[0-9]*.[0-9]*.[0-9]* | [0-9]*.[0-9]*.[0-9]*-nightly.[0-9]*) ;;
     *) die "--native installs a release or a nightly (vX.Y.Z, X.Y.Z-nightly.YYYYMMDD[.N]), not $version" ;;
   esac
-  name="vibemachine-${version#v}-linux-$arch"
-  say "VibeMachine $version (native, linux/$arch)"
+  name="vibemachine-${version#v}-$nos-$arch"
+  say "VibeMachine $version (native, $nos/$arch)"
 
-  # Docker for the runs (isolation): there already, installed now, or the host runtime.
-  if command -v docker >/dev/null 2>&1; then
+  # Docker for the runs (isolation): there already, installed now, or the host runtime. On macOS it is never installed
+  # here (the bundle's installer tells what runs can use).
+  if [ "$mac" = 1 ]; then
+    :
+  elif command -v docker >/dev/null 2>&1; then
     say "Docker found: runs go into containers."
   elif [ "$no_docker" = 1 ]; then
     say "No Docker (--no-docker): runs need the host runtime (--user root --allow-root-runs; weaker isolation)."
@@ -388,14 +463,23 @@ if [ "$native" = 1 ]; then
   [ -z "$ca_sha" ] || set -- "$@" --ca-sha256 "$ca_sha"
   [ -z "$node_name" ] || set -- "$@" --name "$node_name"
   [ "$no_start" = 0 ] || set -- "$@" --no-start
-  [ "$prefix" = /opt/vibemachine ] || set -- "$@" --prefix "$prefix"
+  [ "$prefix" = "$default_prefix" ] || set -- "$@" --prefix "$prefix"
   step "Installing ($nrole)"
   sh "$work/$name/install.sh" "$@"
   exit 0
 fi
 
 # ── Docker ───────────────────────────────────────────────────────────────────
+# macOS (VM-2165): Docker runs in a Linux VM of one of these apps; install.sh never installs one itself.
+mac_docker_hint() {
+  say "VibeMachine runs in Docker on macOS. Install and start one of these, then run the install line again:" >&2
+  say "  Docker Desktop  https://docs.docker.com/desktop/setup/install/mac-install/" >&2
+  say "  OrbStack        https://orbstack.dev  (or: brew install orbstack)" >&2
+  say "  Colima          brew install colima docker docker-compose && colima start --memory 6 --cpu 4" >&2
+  say "Make it start on login (Docker Desktop/OrbStack: their settings; Colima: brew services start colima)." >&2
+}
 docker_hint() {
+  [ "$mac" = 0 ] || { mac_docker_hint; return; }
   id=""
   [ -r /etc/os-release ] && id="$(sed -n 's/^ID=//p' /etc/os-release | tr -d '"')"
   # Each "or" follows a real first option (VM-2115: the example line had gone missing after "e.g.:").
@@ -406,6 +490,10 @@ docker_hint() {
   say "then add your user to the docker group (sudo usermod -aG docker \$USER, log in again) and re-run." >&2
 }
 docker_upgrade_hint() {
+  if [ "$mac" = 1 ]; then
+    say "Update Docker Desktop, OrbStack or Colima (brew upgrade colima docker docker-compose), then re-run this installer." >&2
+    return
+  fi
   id=""
   [ -r /etc/os-release ] && id="$(sed -n 's/^ID=//p' /etc/os-release | tr -d '"')"
   say "Upgrade Docker Engine and its Compose plugin from Docker's official packages:" >&2
@@ -415,6 +503,12 @@ docker_upgrade_hint() {
 }
 DOCKER=docker
 command -v docker >/dev/null 2>&1 || { docker_hint; die "Docker is not installed"; }
+if [ "$mac" = 1 ] && ! docker info >/dev/null 2>&1; then
+  # No sudo on a Mac: the Docker VM is not running (or the docker context points at a stopped one).
+  mac_docker_hint
+  ctx="$(docker context show 2>/dev/null || true)"
+  die "cannot talk to Docker${ctx:+ (context $ctx)}: start Docker Desktop, OrbStack or Colima (colima start), or switch the context (docker context use <name>)"
+fi
 if ! docker info >/dev/null 2>&1; then
   # Not in the docker group: use sudo (asks for the password once) rather than failing.
   if [ -n "$SUDO" ] && command -v sudo >/dev/null 2>&1 && sudo docker info >/dev/null 2>&1; then
@@ -425,6 +519,24 @@ if ! docker info >/dev/null 2>&1; then
   fi
 fi
 compose() { (cd "$dir" && $DOCKER compose "$@"); }
+
+# mac_runtime: which Mac Docker runtime answers (VM-2165), from the docker context and the daemon's OS name.
+mac_runtime() {
+  _mr_ctx="$($DOCKER context show 2>/dev/null || true)"
+  _mr_os="$($DOCKER info --format '{{.OperatingSystem}}' 2>/dev/null || true)"
+  case "$_mr_os" in
+    *"Docker Desktop"*) say "Docker Desktop" ;;
+    *OrbStack* | *orbstack*) say OrbStack ;;
+    *)
+      case "$_mr_ctx" in
+        colima*) say Colima ;;
+        orbstack) say OrbStack ;;
+        desktop-linux) say "Docker Desktop" ;;
+        *) say "Docker (context ${_mr_ctx:-default}, ${_mr_os:-unknown OS})" ;;
+      esac
+      ;;
+  esac
+}
 
 # ── Update of a Docker install (VM-1485) ─────────────────────────────────────
 # The target release's install.sh on this install (pinned to the digest its tag has now), a master backup first; a
@@ -545,11 +657,16 @@ fi
 
 # ── Checks ───────────────────────────────────────────────────────────────────
 step "Checking this machine"
-[ "$(uname -s)" = Linux ] || die "VibeMachine runs on Linux (this is $(uname -s))"
-case "$(uname -m)" in
+case "$os" in
+  Linux) machine="$(uname -m)" ;;
+  # The images run in the Docker VM: its architecture decides (a shell under Rosetta says x86_64 on Apple Silicon).
+  Darwin) machine="$($DOCKER info --format '{{.Architecture}}' 2>/dev/null || true)"; machine="${machine:-$(uname -m)}" ;;
+  *) die "VibeMachine runs on Linux or macOS (this is $os)" ;;
+esac
+case "$machine" in
   x86_64 | amd64) arch=amd64 ;;
   aarch64 | arm64) arch=arm64 ;;
-  *) die "unsupported architecture $(uname -m): the images are built for amd64 and arm64" ;;
+  *) die "unsupported architecture $machine: the images are built for amd64 and arm64" ;;
 esac
 dv="$($DOCKER version --format '{{.Server.Version}}' 2>/dev/null || true)"
 [ -n "$dv" ] || die "cannot read the Docker version"
@@ -558,15 +675,35 @@ if ! version_ge "${dv%%[-+]*}" "$MIN_DOCKER"; then
   die "Docker $dv is too old: $MIN_DOCKER or newer is needed"
 fi
 cv="$($DOCKER compose version --short 2>/dev/null || true)"
+if [ -z "$cv" ] && [ "$mac" = 1 ]; then
+  say "Docker Compose is missing: Docker Desktop and OrbStack bring it; with Colima: brew install docker-compose and" >&2
+  say "  add \"cliPluginsExtraDirs\": [\"$(brew --prefix 2>/dev/null || echo /opt/homebrew)/lib/docker/cli-plugins\"] to ~/.docker/config.json" >&2
+  die "the Docker Compose plugin (docker compose) is missing"
+fi
 [ -n "$cv" ] || { docker_hint; die "the Docker Compose plugin (docker compose) is missing"; }
 if ! version_ge "${cv#v}" "$MIN_COMPOSE"; then
   docker_upgrade_hint
   die "Docker Compose $cv is too old: $MIN_COMPOSE or newer is needed"
 fi
-say "linux/$arch, Docker $dv, Compose ${cv#v}"
+if [ "$mac" = 1 ]; then
+  # The node's capacity is the Docker VM's memory and CPUs (os.totalmem()/cpus() in its container), not the Mac's.
+  runtime="$(mac_runtime)"
+  vm_mem="$($DOCKER info --format '{{.MemTotal}}' 2>/dev/null || true)"
+  case "$vm_mem" in '' | *[!0-9]*) vm_mb="" ;; *) vm_mb=$((vm_mem / 1048576)) ;; esac
+  vm_cpus="$($DOCKER info --format '{{.NCPU}}' 2>/dev/null || true)"
+  say "macOS ($(sw_vers -productVersion 2>/dev/null || echo '?')), $runtime: linux/$arch VM with ${vm_mb:-?} MiB and ${vm_cpus:-?} CPUs, Docker $dv, Compose ${cv#v}"
+  if [ -n "$vm_mb" ] && [ "$vm_mb" -lt 3800 ]; then
+    say "warning: the Docker VM has ${vm_mb} MiB: the master and one run need about 4 GB, parallel runs more. Raise it in"
+    say "  Docker Desktop: Settings › Resources; OrbStack: Settings › System › Memory limit; Colima: colima stop && colima start --memory 6"
+  fi
+else
+  say "linux/$arch, Docker $dv, Compose ${cv#v}"
+fi
 
 port_busy() {
-  if command -v ss >/dev/null 2>&1; then
+  if [ "$mac" = 1 ]; then
+    lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
+  elif command -v ss >/dev/null 2>&1; then
     ss -ltnH 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$1\$"
   else
     hex="$(printf '%04X' "$1")"
@@ -601,6 +738,14 @@ lan_address() {
   printf '%s' "$_la_addr"
 }
 # --- end lan_address ---
+# The Mac's LAN address (VM-2165): the default route's interface (Wi-Fi or Ethernet), else en0 or en1.
+mac_lan_address() {
+  _ml_if="$(route -n get default 2>/dev/null | awk '/interface:/ { print $2; exit }')"
+  for _ml_i in $_ml_if en0 en1; do
+    _ml_a="$(ipconfig getifaddr "$_ml_i" 2>/dev/null || true)"
+    [ -z "$_ml_a" ] || { printf '%s' "$_ml_a"; return; }
+  done
+}
 free_gb() { df -Pk "$1" 2>/dev/null | awk 'NR == 2 { printf "%d", $4 / 1048576 }'; }
 root_dir="$($DOCKER info --format '{{.DockerRootDir}}' 2>/dev/null || true)"
 for d in "$parent" ${root_dir:+"$root_dir"}; do
@@ -628,6 +773,38 @@ say "VibeMachine $version"
 # not starting with . or -. The version itself stays as given (git, the raw URL, VIBEM_INSTALL_VERSION).
 tag="$(printf '%s' "$version" | tr -c 'A-Za-z0-9_.-' '-' | cut -c1-128)"
 case "$tag" in [.-]*) tag="$(printf 'v%s' "$tag" | cut -c1-128)" ;; esac
+
+# The host's own address and node name (VM-2165: macOS has neither `ip` nor `hostname -I`).
+this_address() { if [ "$mac" = 1 ]; then mac_lan_address; else lan_address; fi; }
+this_name() {
+  if [ "$mac" = 1 ]; then scutil --get LocalHostName 2>/dev/null || hostname -s 2>/dev/null || echo node
+  else hostname 2>/dev/null || echo node; fi
+}
+
+# ── Dry run ──────────────────────────────────────────────────────────────────
+# What a real run would do with these options; nothing is written, pulled or started.
+if [ "$dry_run" = 1 ]; then
+  envd() { if [ -f "$dir/.env" ]; then sed -n "s/^$1=//p" "$dir/.env" | head -n1; fi; }
+  step "Dry run: nothing is written, pulled or started"
+  say "role:       $role (compose project $PROJECT)"
+  if [ "$installed" = 1 ]; then say "directory:  $dir (installed: a re-run keeps .env and the data)"; else say "directory:  $dir (new)"; fi
+  if [ "$from_source" = 1 ]; then say "images:     built here from $GIT_URL at $version"
+  else say "image:      ${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine:$tag${digest:+@$digest} (linux/$arch)"; fi
+  if [ "$role" = master ]; then
+    dh="${host:-$(envd VIBEM_PUBLIC_HOSTS)}"
+    dh="${dh:-$(this_address)}"
+    [ -n "$dh" ] || die "could not find this machine's LAN address: pass --host <address>"
+    say "master URL: http://$dh:$port"
+  else
+    dm="${master_url:-$(envd VIBEM_MASTER_URL)}"
+    [ -n "$dm" ] || die "a node needs --master <url> (Nodes › Add node on the master prints the line)"
+    [ -n "$join_token" ] || [ "$installed" = 1 ] || die "a node needs --token <join token> (Nodes › Add node on the master)"
+    dn="${node_name:-$(envd VIBEM_NODE_NAME)}"
+    say "node:       ${dn:-$(this_name)}, joins $dm"
+  fi
+  say "Run it again without --dry-run to install."
+  exit 0
+fi
 
 # ── Digest pin (VM-1393) ─────────────────────────────────────────────────────
 image_name="${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine"
@@ -690,13 +867,13 @@ if [ "$role" = node ]; then
   join_token="${join_token:-$(old VIBEM_JOIN_TOKEN)}"
   ca_sha="${ca_sha:-$(old VIBEM_JOIN_CA_SHA256)}"
   node_name="${node_name:-$(old VIBEM_NODE_NAME)}"
-  node_name="${node_name:-$(hostname 2>/dev/null || echo node)}"
+  node_name="${node_name:-$(this_name)}"
   [ -n "$master_url" ] || die "a node needs --master <url> (Nodes › Add node on the master prints the line)"
   [ -n "$join_token" ] || [ "$installed" = 1 ] || die "a node needs --token <join token> (Nodes › Add node on the master)"
 fi
 if [ -z "$host" ]; then host="$(old VIBEM_PUBLIC_HOSTS)"; fi
 if [ "$role" = master ] && [ -z "$host" ]; then
-  host="$(lan_address)"
+  host="$(this_address)"
   [ -n "$host" ] || die "could not find this machine's LAN address: pass --host <address>"
   say "Master address: $host (pass --host <address> for another one)"
 fi
@@ -786,6 +963,17 @@ else
   step "Pulling the images of $version"
   compose pull
 fi
+# macOS (VM-2165): the socket the containers get is the Docker VM's, whose group the Mac cannot stat: ask a container.
+if [ "$mac" = 1 ]; then
+  # shellcheck disable=SC2016 # the inner script runs in the container
+  sg="$(compose run --rm --no-deps -T --user 0:0 --entrypoint sh "$role" -c 'stat -c %g /var/run/docker.sock' 2>/dev/null | tr -d '\r' | tail -n1 || true)"
+  case "$sg" in
+    '' | *[!0-9]*) say "warning: could not read the group of the Docker socket in the VM: the $role may not reach Docker" ;;
+    *)
+      sed "s/^VIBEM_DOCKER_GID=.*/VIBEM_DOCKER_GID=$sg/" "$dir/.env" >"$dir/.env.tmp" && mv "$dir/.env.tmp" "$dir/.env" && chmod 600 "$dir/.env"
+      ;;
+  esac
+fi
 # The data volume belongs to the container's user (the image's default user is 1000).
 if [ "$uid" != 1000 ]; then
   # shellcheck disable=SC2016 # the inner script expands $1 in the container
@@ -811,10 +999,19 @@ while :; do
   sleep 2
 done
 
+# macOS (VM-2165): the containers restart with the Docker VM (restart: unless-stopped); the VM and the Mac must stay up.
+mac_notes() {
+  [ "$mac" = 1 ] || return 0
+  say ""
+  case "$runtime" in "Docker Desktop" | OrbStack | Colima) rt="$runtime" ;; *) rt="your Docker runtime" ;; esac
+  say "On this Mac: make $rt start on login (the containers restart with it), and keep the Mac awake while runs"
+  say "work: System Settings › Energy (or Battery › Options) › Prevent automatic sleeping, or run caffeinate -s."
+}
 if [ "$role" = node ]; then
   say ""
   say "VibeMachine node $node_name ($version) is connected to $master_url: it shows up on the master's Nodes page."
   say "Manage it with: cd $dir && docker compose ps | logs -f node"
+  mac_notes
   exit 0
 fi
 master="$main"
@@ -832,3 +1029,4 @@ else
   say "Sign in with the owner password (setup was done before)."
 fi
 say "Manage it with: cd $dir && docker compose ps | logs -f master | pull && docker compose up -d"
+mac_notes

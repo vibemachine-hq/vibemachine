@@ -16,7 +16,13 @@ import type {
   TaskType,
 } from '@vibem/shared';
 import { api as defaultApi } from '../../lib/api.js';
-import { EMPTY_PROFILE, profileBody, profileFormOf, sameProfile, type RunProfileForm } from '../../ui/runProfile.js';
+import {
+  EMPTY_PROFILE,
+  profileBody,
+  profileFormOf,
+  sameProfile,
+  type RunProfileForm,
+} from '../../ui/runProfileModel.js';
 
 export type BoardClient = Pick<typeof defaultApi, 'ops'>;
 

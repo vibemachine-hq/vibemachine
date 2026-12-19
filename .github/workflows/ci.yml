@@ -1,6 +1,6 @@
 # Quality gate on GitHub (task VM-60): scripts/gate.sh in CI mode (VIBEM_GATE_CI=1) — frozen install, tree files,
 # prettier, lint, typecheck, unit tests, licence check, secret scan, public-tree deny-list, migrations, docs UI paths,
-# build and the dependency audit (warn only). The UI e2e suite, the performance budgets (baseline: the 8 GB arm64 board) and the
+# build and the dependency audit (warn only); install.sh's macOS paths on macOS runners (VM-2165). The UI e2e suite, the performance budgets (baseline: the 8 GB arm64 board) and the
 # host/Docker integration suites (scripts/*-it.sh) stay with the gate on the owner's machines.
 # Parallel jobs (task VM-1497): the static checks + build and the unit tests run side by side (VIBEM_GATE_STEPS picks
 # each job's gate steps); the final job `Gate` — the check name — is red when either failed, was cancelled or skipped.
@@ -67,10 +67,33 @@ jobs:
           VIBEM_GATE_CI: '1'
           VIBEM_GATE_STEPS: install,test
 
+  macos:
+    # install.sh on macOS (task VM-2165): Apple Silicon and Intel runners. They have no Docker, so this checks the
+    # no-Docker guide and, with a stand-in docker CLI, the dry run and --no-start paths per runtime
+    # (scripts/install-macos-check.sh; the real install with a Docker VM is checked on a Mac, docs/INSTALL.md › macOS).
+    name: macOS installer (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: install.sh macOS checks
+        run: |
+          echo "$(sw_vers -productVersion) $(uname -m)"
+          sh -n install.sh
+          sh scripts/install-macos-check.sh
+
   gate:
     # The check name branch protection and the merge flow read: keep it. Never skipped (a skipped check counts as green).
     name: Gate
-    needs: [static, test]
+    needs: [static, test, macos]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -79,16 +102,18 @@ jobs:
         env:
           STATIC: ${{ needs.static.result }}
           TEST: ${{ needs.test.result }}
+          MACOS: ${{ needs.macos.result }}
         run: |
           {
-            echo "### Gate: $([ "$STATIC" = success ] && [ "$TEST" = success ] && echo green || echo FAILED)"
+            echo "### Gate: $([ "$STATIC" = success ] && [ "$TEST" = success ] && [ "$MACOS" = success ] && echo green || echo FAILED)"
             echo "| job | result |"
             echo "| --- | --- |"
             echo "| static checks and build | $STATIC |"
             echo "| unit tests | $TEST |"
+            echo "| macOS installer | $MACOS |"
           } >>"$GITHUB_STEP_SUMMARY"
           bad=0
-          for r in "static=$STATIC" "test=$TEST"; do
+          for r in "static=$STATIC" "test=$TEST" "macos=$MACOS"; do
             if [ "${r#*=}" != success ]; then echo "::error::gate job ${r%%=*}: ${r#*=}"; bad=1; fi
           done
           exit $bad

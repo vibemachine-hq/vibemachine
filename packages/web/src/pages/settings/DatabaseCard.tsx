@@ -10,7 +10,7 @@ import type { DbStats, DbStatsRange, DbStatsSample, DbTableStats } from '@vibem/
 import { useState, type PointerEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
-import { platformHref } from '../../ui/settingsSearch.js';
+import { platformHref } from '../../ui/settingsSearchModel.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { Button, Segmented } from '../controls.js';
 import { historyTime } from '../NodeHistoryCard.js';

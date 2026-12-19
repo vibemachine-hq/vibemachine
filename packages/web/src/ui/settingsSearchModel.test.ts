@@ -1,7 +1,13 @@
 // Settings search (task 549): ranking over labels, keys, descriptions and values; sections; platform/project links.
 import { describe, expect, it } from 'vitest';
 import { settingJumps } from '../shell/CommandPalette.js';
-import { platformHref, platformOnlyKey, platformSearchHref, projectHref, searchSettings } from './settingsSearch.js';
+import {
+  platformHref,
+  platformOnlyKey,
+  platformSearchHref,
+  projectHref,
+  searchSettings,
+} from './settingsSearchModel.js';
 
 describe('searchSettings', () => {
   it("'cycle' finds the test cadence keys, label matches first", () => {

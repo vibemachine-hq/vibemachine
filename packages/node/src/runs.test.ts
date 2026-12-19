@@ -205,6 +205,85 @@ describe('RunExecutor', () => {
     expect(exitReport()).toMatchObject({ outcome: 'stopped' });
   });
 
+  it('a host runtime with isolation gaps (VM-2167: macOS) stamps them on run.status and logs them', async () => {
+    const host = Object.assign(new FakeRuntime(), {
+      isolationGaps: (spec: { limits?: { memoryMb?: number } }) => [
+        `memory limit ${spec.limits?.memoryMb} MB not enforced (no cgroups on macOS)`,
+        'NoNewPrivileges not available on macOS',
+      ],
+    });
+    const ex = new RunExecutor({ ...(executor as unknown as { opts: RunExecutorOptions }).opts, hostRuntime: host });
+    ex.attach(channel);
+    host.script({ output: codexFixture('recorded-tool-call'), exitCode: 0 });
+    await ex.start(run({ runtime: 'host' }));
+    await until(() => reports.some((r) => r.type === 'run.status'));
+    const memory = host.started[0]!.limits?.memoryMb;
+    expect(reports.find((r) => r.type === 'run.status')).toMatchObject({
+      image: 'host',
+      isolation_gaps: [
+        `memory limit ${memory} MB not enforced (no cgroups on macOS)`,
+        'NoNewPrivileges not available on macOS',
+      ],
+    });
+    await until(() => exitReport() !== undefined);
+    // A Docker run has none.
+    reports.length = 0;
+    runtime.script({ output: codexFixture('recorded-tool-call'), exitCode: 0 });
+    await executor.start(run());
+    await until(() => reports.some((r) => r.type === 'run.status'));
+    expect(reports.find((r) => r.type === 'run.status')).not.toHaveProperty('isolation_gaps');
+    await until(() => exitReport() !== undefined);
+  });
+
+  it('a macOS host tool set (VM-2169): host runs install and mount the darwin tools, container runs the Linux ones', async () => {
+    const calls: string[] = [];
+    const set = (tag: string) => ({
+      ensureProvider: (p: string) => (calls.push(`${tag}:provider:${p}`), Promise.resolve(null)),
+      ensureCurrent: (n: string) => (calls.push(`${tag}:current:${n}`), Promise.resolve(null)),
+      ensureTool: (n: string, v: string) => (calls.push(`${tag}:pin:${n}@${v}`), Promise.resolve(false)),
+      ensureMcp: () => Promise.resolve(null),
+    });
+    // The darwin set has codex 1.2.3 installed, the Linux one 9.9.9: each run's PATH names its own.
+    await data.toolVersionDir('codex', '1.2.3', 'darwin-arm64');
+    await data.activateTool('codex', '1.2.3', 'darwin-arm64');
+    await data.toolVersionDir('lighthouse', '1.0.0', 'darwin-arm64'); // the project pin
+    await data.toolVersionDir('codex', '9.9.9');
+    await data.activateTool('codex', '9.9.9');
+    const host = new FakeRuntime();
+    const ex = new RunExecutor({
+      ...(executor as unknown as { opts: RunExecutorOptions }).opts,
+      ...set('linux'),
+      hostRuntime: host,
+      hostTools: { platform: 'darwin-arm64', ...set('darwin') },
+    });
+    ex.attach(channel);
+    host.script({ output: codexFixture('recorded-tool-call'), hang: true });
+    await ex.start(run({ runtime: 'host', needs: ['playwright'], tools: { lighthouse: '1.0.0' } }));
+    await until(() => host.started.length === 1);
+    expect(calls).toEqual(['darwin:provider:codex', 'darwin:current:playwright', 'darwin:pin:lighthouse@1.0.0']);
+    const spec = host.started[0]!;
+    expect(spec.mounts?.find((m) => m.target === '/vibem/tools')?.source).toBe(join(data.root, 'tools-darwin-arm64'));
+    expect(spec.env?.PATH).toContain('/vibem/tools/codex/1.2.3/bin');
+    expect(spec.env?.PATH).not.toContain('/usr/local/sbin');
+    // Versions in use are per tool set: a Linux tool update never prunes what a darwin session runs, and vice versa.
+    expect(ex.toolVersionsInUse('darwin-arm64')).toEqual({ codex: ['1.2.3'], lighthouse: ['1.0.0'] });
+    expect(ex.toolVersionsInUse()).toEqual({});
+    await ex.stop(RUN, 'test over');
+    await until(() => exitReport() !== undefined);
+
+    calls.length = 0;
+    reports.length = 0;
+    runtime.script({ output: codexFixture('recorded-tool-call'), hang: true });
+    await ex.start(run({ needs: ['playwright'] }));
+    await until(() => runtime.started.length === 1);
+    expect(calls).toEqual(['linux:provider:codex', 'linux:current:playwright']);
+    expect(runtime.started[0]!.mounts?.find((m) => m.target === '/vibem/tools')?.source).toBe(data.path('tools'));
+    expect(runtime.started[0]!.env?.PATH).toContain('/vibem/tools/codex/9.9.9/bin');
+    expect(ex.toolVersionsInUse()).toEqual({ codex: ['9.9.9'] });
+    await ex.stop(RUN, 'test over');
+    await until(() => exitReport() !== undefined);
+  });
+
   it('GPUs (task VM-272): docker runs pass them to the runtime; the host runtime fails such a run', async () => {
     const devices = [
       {

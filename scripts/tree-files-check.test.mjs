@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { checkFiles, GENERATED, isElfCore } from './tree-files-check.mjs';
+import { caseCollisions, checkFiles, GENERATED, isElfCore } from './tree-files-check.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'vibem-tree-files-test-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -118,5 +118,24 @@ describe('tree files check (VM-678)', () => {
     const script = fileURLToPath(new URL('./tree-files-check.mjs', import.meta.url));
     const out = execFileSync('node', [script], { encoding: 'utf8' });
     expect(out).toMatch(/^Tree files check ok/);
+  });
+
+  it('flags paths and module names that differ only in letter case (VM-2173)', () => {
+    const files = [
+      'packages/web/src/ui/Composer.tsx',
+      'packages/web/src/ui/composer.ts', // ./composer.js and ./Composer.js are one file on macOS
+      'packages/web/src/ui/Composer.test.tsx',
+      'packages/web/src/ui/Glossary.tsx',
+      'packages/web/src/ui/glossary.json', // imported with its extension: no ambiguity
+      'packages/web/src/ui/x.ts',
+      'packages/web/src/ui/x.test.ts',
+      'docs/README.md',
+      'docs/readme.md',
+      'Docs/other.md',
+    ];
+    const problems = caseCollisions(files);
+    expect(problems.map((p) => p.file).sort()).toEqual(['Docs/', 'docs/README.md', 'packages/web/src/ui/Composer.tsx']);
+    expect(problems.find((p) => p.file === 'packages/web/src/ui/Composer.tsx').reason).toContain('composer.ts');
+    expect(caseCollisions(['a/x.ts', 'a/x.tsx', 'a/X.md'])).toEqual([]);
   });
 });

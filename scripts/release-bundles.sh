@@ -5,7 +5,8 @@
 #       multi-arch image: each arch's image is pulled (`--platform`, nothing runs: scripts/native-bundle.sh only
 #       copies files out of a created container) and cut with scripts/native-bundle.sh, so one runner makes both.
 #   scripts/release-bundles.sh sums <assets dir>
-#       Adds every bundle in <dir> to <dir>/SHA256SUMS (once), next to install.sh and the compose files.
+#       Adds every bundle in <dir> (linux and darwin, VM-2168) to <dir>/SHA256SUMS (once), next to install.sh and the
+#       compose files. The darwin bundles are built on macOS runners (scripts/native-bundle-darwin.sh, images.yml).
 set -euo pipefail
 here="$(pwd)"
 cd "$(dirname "$0")/.."
@@ -43,7 +44,7 @@ case "$cmd" in
     dir="$(abs "${2:?usage: release-bundles.sh sums <assets dir>}")"
     sums="$dir/SHA256SUMS"
     touch "$sums"
-    for f in "$dir"/vibemachine-*-linux-*.tar.gz; do
+    for f in "$dir"/vibemachine-*-linux-*.tar.gz "$dir"/vibemachine-*-darwin-*.tar.gz; do
       [ -e "$f" ] || continue
       name="$(basename "$f")"
       grep -q "  $name\$" "$sums" || (cd "$dir" && sha256sum "$name") >>"$sums"

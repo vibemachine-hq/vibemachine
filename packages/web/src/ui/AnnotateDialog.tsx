@@ -16,7 +16,7 @@ import {
   type AnnotateTool,
   type Mark,
 } from './annotate.js';
-import type { AttachmentDraft } from './attachments.js';
+import type { AttachmentDraft } from './attachmentsModel.js';
 
 const ICONS: Record<AnnotateTool, typeof Square> = { rect: Square, arrow: ArrowUpRight, text: Type, blur: Droplets };
 

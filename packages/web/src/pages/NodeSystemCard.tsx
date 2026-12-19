@@ -59,6 +59,21 @@ export function PlatformsValue({ p }: { p: NonNullable<NodeSystemInfo['platforms
   );
 }
 
+/**
+ * A Mac node's Xcode (task VM-2170): `16.2 (build 16C5032a)`; without Xcode `not installed · Command Line Tools` when
+ * `xcrun` works, else `not installed`.
+ */
+export function xcodeText(m: NonNullable<NodeSystemInfo['macos']>): string {
+  if (m.xcode) return m.xcode_build ? `${m.xcode} (build ${m.xcode_build})` : m.xcode;
+  return m.xcrun ? 'not installed · Command Line Tools' : 'not installed';
+}
+
+/** Available simulators (task VM-2170): `12 available`, `none`, `unknown`. */
+export function simulatorsText(m: NonNullable<NodeSystemInfo['macos']>): string {
+  if (m.simulators === null) return m.xcode ? 'unknown' : '—';
+  return m.simulators ? `${m.simulators} available` : 'none';
+}
+
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="min-w-0 px-4 py-2.5">
@@ -167,6 +182,15 @@ export function NodeSystemCard({ node: n }: { node: Node }) {
               <Field label="Uptime">{mono(uptimeText(sys.uptime_s))}</Field>
               {sys.updates ? <Field label="Updates">{mono(updatesText(sys.updates))}</Field> : null}
             </Group>
+            {sys.macos ? (
+              // Mac nodes only (task VM-2170): what Xcode/iOS work can count on; tasks target it with label xcode.
+              <Group title="macOS">
+                <Field label="Version">{mono(or(sys.macos.version))}</Field>
+                <Field label="Xcode">{mono(xcodeText(sys.macos))}</Field>
+                <Field label="SDKs">{mono(sys.macos.sdks.join(', ') || 'none')}</Field>
+                <Field label="Simulators">{mono(simulatorsText(sys.macos))}</Field>
+              </Group>
+            ) : null}
           </div>
           <div className="min-w-0 divide-y divide-bd">
             <Group title="Docker">
@@ -192,6 +216,18 @@ export function NodeSystemCard({ node: n }: { node: Node }) {
               <Field label="systemd">{mono(or(sys.host.systemd, 'none'))}</Field>
               <Field label="Host runtime">{mono(or(sys.host.host_runtime))}</Field>
               <Field label="Node runs">{mono(sys.host.in_container ? 'in a container' : 'on the host')}</Field>
+              {sys.host.isolation_gaps?.length ? (
+                // What the host runtime cannot enforce (task VM-2170, macOS: VM-2167): shown, never silently skipped.
+                <Field label="Not enforced">
+                  <ul className="list-disc space-y-0.5 pl-4 text-[12px] text-yellow" aria-label="Isolation gaps">
+                    {sys.host.isolation_gaps.map((g) => (
+                      <li key={g} className="break-words">
+                        {g}
+                      </li>
+                    ))}
+                  </ul>
+                </Field>
+              ) : null}
             </Group>
             <Group title="Network">
               <Field label="Addresses">

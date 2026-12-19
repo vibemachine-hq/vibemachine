@@ -39,7 +39,13 @@ class FakeSystem implements SelfUpdateSystem {
   systemd = true;
   healthy: (url: string) => boolean = () => true;
   /** What the new bundle unpacks to. */
-  bundle = { version: '1.1.0', arch: 'arm64' };
+  bundle: { version: string; arch: string; os?: string } = { version: '1.1.0', arch: 'arm64' };
+  launchd = false;
+  userId = 0;
+  /** `launchctl kickstart` fails (the job is not loaded). */
+  kickstartCode = 0;
+  /** How many `launchctl print` calls still find a booted-out job (it shuts down, VM-2173). */
+  launchdDraining = 0;
   installCode = 0;
   /** install.sh switches `current` (a failing install.sh may fail before or after). */
   installSwitches = true;
@@ -147,10 +153,11 @@ class FakeSystem implements SelfUpdateSystem {
       this.files.set(`${top}/VERSION`, `${this.bundle.version}\n`);
       this.files.set(`${top}/ARCH`, `${this.bundle.arch}\n`);
       this.files.set(`${top}/install.sh`, '#!/bin/sh');
+      if (this.bundle.os) this.files.set(`${top}/OS`, `${this.bundle.os}\n`);
       this.dirs.add(top);
       return Promise.resolve({ code: 0, stdout: '' });
     }
-    if (cmd.endsWith('/vibem-master') || cmd === 'runuser')
+    if (cmd.endsWith('/vibem-master') || cmd === 'runuser' || cmd === 'sudo')
       return Promise.resolve({ code: 0, stdout: 'note\n/var/lib/x/backups/b1\n' });
     if (cmd.endsWith('/install.sh')) {
       if (this.installSwitches) {
@@ -172,6 +179,15 @@ class FakeSystem implements SelfUpdateSystem {
       return Promise.resolve({ code: this.installCode, stdout: '' });
     }
     if (cmd === 'systemctl') this.onRestart();
+    if (cmd === 'launchctl' && args[0] === 'kickstart') {
+      if (this.kickstartCode) return Promise.resolve({ code: this.kickstartCode, stdout: '' });
+      this.onRestart();
+    }
+    if (cmd === 'launchctl' && args[0] === 'bootstrap') this.onRestart();
+    if (cmd === 'launchctl' && args[0] === 'print') {
+      if (this.launchdDraining <= 0) return Promise.resolve({ code: 113, stdout: '' });
+      this.launchdDraining--;
+    }
     return Promise.resolve({ code: 0, stdout: '' });
   }
   list(dir: string) {
@@ -186,6 +202,12 @@ class FakeSystem implements SelfUpdateSystem {
   }
   systemdUp() {
     return Promise.resolve(this.systemd);
+  }
+  launchdUp() {
+    return Promise.resolve(this.launchd);
+  }
+  uid() {
+    return this.userId;
   }
   now() {
     return this.t;
@@ -404,6 +426,97 @@ describe('vibem self-update (task VM-583)', () => {
     expect(r).toMatchObject({ status: 'rolled_back' });
     expect(r.error).toMatch(/the node agent is incompatible, not connected to the master/);
     expect(sys.execs.at(-1)).toBe('systemctl restart vibemachine-node.service');
+  });
+});
+
+describe('vibem self-update on macOS (launchd, task VM-2168)', () => {
+  const darwinConf = (unitdir: string, extra: string[] = []) =>
+    [...confText().split('\n'), 'VIBEM_INSTALL_OS=darwin', `VIBEM_INSTALL_UNITDIR=${unitdir}`, ...extra].join('\n');
+
+  beforeEach(() => {
+    sys.systemd = false;
+    sys.launchd = true;
+    sys.bundle = { version: '1.1.0', arch: 'arm64', os: 'darwin' };
+  });
+
+  it('LaunchDaemons: root, backup as the service user with sudo, rollback through launchctl', async () => {
+    sys.files.set(CONF, darwinConf('/Library/LaunchDaemons', ['VIBEM_INSTALL_USER=vibemachine']));
+    expect((await run()).status).toBe('updated');
+    expect(sys.execs[1]).toBe('sudo -H -u vibemachine -- /usr/local/bin/vibem-master backup');
+    expect(sys.execs[2]).toMatch(/--systemd-dir \/Library\/LaunchDaemons$/);
+
+    sys.links.set(`${P}/current`, 'releases/1.0.0');
+    sys.execs = [];
+    sys.healthy = () => sys.links.get(`${P}/current`) === 'releases/1.0.0';
+    expect((await run()).status).toBe('rolled_back');
+    expect(sys.execs.slice(-4)).toEqual([
+      'launchctl bootout system/com.vibemachine.master',
+      'launchctl print system/com.vibemachine.master',
+      'sudo -H -u vibemachine -- /usr/local/bin/vibem-master restore /var/lib/x/backups/b1 --force',
+      'launchctl kickstart -k system/com.vibemachine.master',
+    ]);
+    // bootout returns while the job still shuts down: the restore waits until launchd has let go of it (VM-2173).
+    sys.links.set(`${P}/current`, 'releases/1.0.0');
+    sys.execs = [];
+    sys.launchdDraining = 2;
+    const t0 = sys.t;
+    expect((await run()).status).toBe('rolled_back');
+    const bootout = sys.execs.indexOf('launchctl bootout system/com.vibemachine.master');
+    expect(sys.execs.slice(bootout, bootout + 5)).toEqual([
+      'launchctl bootout system/com.vibemachine.master',
+      'launchctl print system/com.vibemachine.master',
+      'launchctl print system/com.vibemachine.master',
+      'launchctl print system/com.vibemachine.master',
+      'sudo -H -u vibemachine -- /usr/local/bin/vibem-master restore /var/lib/x/backups/b1 --force',
+    ]);
+    expect(sys.t - t0).toBeGreaterThanOrEqual(2000);
+    // A job that is not loaded (the bootout above) is bootstrapped from its plist.
+    sys.links.set(`${P}/current`, 'releases/1.0.0');
+    sys.execs = [];
+    sys.kickstartCode = 113;
+    expect((await run()).status).toBe('rolled_back');
+    expect(sys.execs.slice(-2)).toEqual([
+      'launchctl kickstart -k system/com.vibemachine.master',
+      'launchctl bootstrap system /Library/LaunchDaemons/com.vibemachine.master.plist',
+    ]);
+
+    sys.root = false;
+    await expect(run()).rejects.toThrow(/run it as root/);
+  });
+
+  it('LaunchAgents: as the user without sudo, the gui domain, no sudo for the backup', async () => {
+    sys.files.set(CONF, darwinConf('/Users/me/Library/LaunchAgents', ['VIBEM_INSTALL_USER=me']));
+    await expect(run()).rejects.toThrow(/runs as your user \(LaunchAgents\): run it without sudo/);
+    sys.root = false;
+    sys.userId = 501;
+    sys.healthy = () => sys.links.get(`${P}/current`) === 'releases/1.0.0';
+    expect((await run()).status).toBe('rolled_back');
+    expect(sys.execs[1]).toBe('vibem-master backup');
+    expect(sys.execs.slice(-4)).toEqual([
+      'launchctl bootout gui/501/com.vibemachine.master',
+      'launchctl print gui/501/com.vibemachine.master',
+      'vibem-master restore /var/lib/x/backups/b1 --force',
+      'launchctl kickstart -k gui/501/com.vibemachine.master',
+    ]);
+    sys.links.set(`${P}/current`, 'releases/1.0.0');
+    expect((await run({ noRestart: true })).status).toBe('installed');
+    expect(log.at(-1)).toMatch(/launchctl kickstart -k gui\/501\/com.vibemachine.master/);
+  });
+
+  it('refuses a Linux bundle, no launchctl, and an update from the master without --to', async () => {
+    sys.files.set(CONF, darwinConf('/Library/LaunchDaemons'));
+    sys.bundle = { version: '1.1.0', arch: 'arm64' };
+    await expect(run()).rejects.toThrow(/the bundle is for linux\/arm64, this install is darwin\/arm64/);
+    sys.launchd = false;
+    await expect(run()).rejects.toThrow(/launchctl is not on PATH: give --no-restart/);
+    await expect(
+      selfUpdate({ confPath: CONF, healthTimeoutS: 10, noRestart: true }, sys, (l) => log.push(l)),
+    ).rejects.toThrow(/the master serves Linux bundles only: give --to vibemachine-<version>-darwin-arm64.tar.gz/);
+    // And a darwin bundle on a Linux install.
+    sys.files.set(CONF, confText());
+    sys.systemd = true;
+    sys.bundle = { version: '1.1.0', arch: 'arm64', os: 'darwin' };
+    await expect(run()).rejects.toThrow(/the bundle is for darwin\/arm64, this install is linux\/arm64/);
   });
 });
 

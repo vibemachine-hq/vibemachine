@@ -29,7 +29,7 @@ import { DeployTargetSource, ownComposeProject } from './docker/deploy-targets.j
 import { collectInventory } from './docker/inventory.js';
 import { dockerTunnelResolver } from './docker/tunnel-target.js';
 import { containerNixRunner, NixManager, type NixRunner } from './nix.js';
-import { AccountLocks, type NodeDataDir } from './data-dir.js';
+import { AccountLocks, hostToolPlatform, type NodeDataDir, type ToolPlatform } from './data-dir.js';
 import {
   engineDiskDocker,
   hostDiskFs,
@@ -48,6 +48,7 @@ import { SETUP_TOKEN_TTL_MS, SetupTokenLogins } from './setup-token.js';
 import { DockerRuntime } from './docker/runtime.js';
 import { hostRuntimeMode } from './host/detect.js';
 import { HostRuntime, hostCommands } from './host/runtime.js';
+import { DarwinHostRuntime } from './host/darwin.js';
 import { RunMonitor, type MonitorEngine } from './run-monitor.js';
 import { DockerCli, ProjectImages, RUN_BASE_IMAGE } from './images.js';
 import { HostInspector } from './host-inspect.js';
@@ -56,9 +57,11 @@ import { execDropUser, execSelf, hostExecMode, NodeExecutor } from './node-exec.
 import { TestMachines } from './test-machines.js';
 import {
   containerToolInstaller,
+  nativeToolInstaller,
   npmRegistry,
   TOOL_CATALOG,
   ToolManager,
+  ToolSets,
   type ToolInstaller,
   type ToolRegistry,
 } from './tools.js';
@@ -108,7 +111,7 @@ export type NodeCapabilityOptions = Required<
   >
 > & {
   /** Tool updates (protocol 8, task 211). */
-  tools: ToolManager;
+  tools: ToolManager | ToolSets;
   /** Run sessions (task 268); call `runs.attach(agent)` once the agent exists. */
   runs: RunExecutor;
   /** Nix packages (protocol 11, task 297). */
@@ -193,6 +196,13 @@ export interface NodeCapabilitiesInput {
   /** Tool updates (tests): registry and installer; defaults: npm (`VIBEM_NPM_REGISTRY`) and the run image. */
   toolRegistry?: ToolRegistry;
   toolInstaller?: ToolInstaller;
+  /**
+   * The tool set of host runs (task VM-2169); default: `darwin-<arch>` on a macOS node with the host runtime, else the
+   * containers' `linux` one. Not `linux`: a second tool manager installs into `tools-<platform>/` with
+   * {@link hostToolInstaller} (default the native installer).
+   */
+  hostToolPlatform?: ToolPlatform;
+  hostToolInstaller?: ToolInstaller;
   /** Format-drift calls after tool updates (tests: a fake); default: the CLI in the run image (task 217). */
   conformanceRunner?: ConformanceRunner;
   /** Overrides of the limits-refresh probe (tests: adapters, timeout; task 541). */
@@ -245,14 +255,36 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
   }
   const hostRuntime =
     input.hostRuntime ??
-    (hostMode?.enabled
-      ? new HostRuntime({
+    (hostMode?.enabled && hostMode.darwin
+      ? // macOS (VM-2167): a process group in a per-run directory, no systemd.
+        new DarwinHostRuntime({
           stateDir: join(input.dataDir.path('runtime'), 'host'),
-          commands: hostCommands({ sudo: hostMode.sudo }),
-          chownRw: !hostMode.sudo,
+          ...(input.log ? { log: input.log } : {}),
         })
-      : undefined);
+      : hostMode?.enabled
+        ? new HostRuntime({
+            stateDir: join(input.dataDir.path('runtime'), 'host'),
+            commands: hostCommands({ sudo: hostMode.sudo }),
+            chownRw: !hostMode.sudo,
+          })
+        : undefined);
   const hostRunUser = hostMode?.enabled ? hostMode.user : undefined;
+  const toolRegistry = input.toolRegistry ?? npmRegistry(input.env.VIBEM_NPM_REGISTRY?.trim() || undefined);
+  // macOS (VM-2169): host runs need darwin builds and a Mac may have no Docker, so they get their own tool set,
+  // installed natively into `tools-darwin-<arch>/`; container runs of a Mac with Docker keep the Linux `tools/`.
+  const hostPlatform: ToolPlatform =
+    input.hostToolPlatform ?? (hostRuntime && hostMode?.enabled && hostMode.darwin ? hostToolPlatform() : 'linux');
+  const hostTools: ToolManager | undefined =
+    hostRuntime && hostPlatform !== 'linux'
+      ? new ToolManager({
+          dataDir: input.dataDir,
+          platform: hostPlatform,
+          registry: toolRegistry,
+          installer: input.hostToolInstaller ?? nativeToolInstaller(),
+          inUse: (): Record<string, string[]> => runs.toolVersionsInUse(hostPlatform),
+          ...(input.log ? { log: input.log } : {}),
+        })
+      : undefined;
   const dockerRuntime = input.runtime === undefined || input.runtime instanceof DockerRuntime;
   // Deploy targets (task VM-231): the owner's file in the data dir; the instance the node runs in is never one.
   const deployTargets = new DeployTargetSource({
@@ -286,6 +318,18 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       ? { hostRuntime, hostSetups: new HostSetups(join(input.dataDir.path('runtime'), 'host-setup')) }
       : {}),
     ...(hostRunUser ? { hostRunUser } : {}),
+    ...(hostTools
+      ? {
+          hostTools: {
+            platform: hostTools.platform,
+            ensureTool: (name: string, version: string) => hostTools.ensure(name, version),
+            ensureProvider: (provider: string) =>
+              provider in TOOL_CATALOG ? hostTools.ensureCurrent(provider) : Promise.resolve(null),
+            ensureCurrent: (name: string) => hostTools.ensureCurrent(name),
+            ensureMcp: (server: Parameters<ToolManager['ensureMcp']>[0]) => hostTools.ensureMcp(server),
+          },
+        }
+      : {}),
     workspace,
     ...(input.sessionsInProcess ? { sessionsInProcess: true } : {}),
     dataDir: input.dataDir,
@@ -373,7 +417,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
   };
   const tools: ToolManager = new ToolManager({
     dataDir: input.dataDir,
-    registry: input.toolRegistry ?? npmRegistry(input.env.VIBEM_NPM_REGISTRY?.trim() || undefined),
+    registry: toolRegistry,
     installer:
       input.toolInstaller ??
       containerToolInstaller({
@@ -388,6 +432,8 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     conformance: (name, version) =>
       checkToolConformance(name, version, { runner: conformanceRunner, accounts: nodeLogins(input.dataDir) }),
   });
+  // The node channel's tool commands (list/update/rollback, mcp.install) cover the darwin set too (VM-2172).
+  const toolSets: ToolManager | ToolSets = hostTools ? new ToolSets([tools, hostTools], input.log) : tools;
   const login = new AccountLogin({
     runtime: input.runtime ?? new DockerRuntime({ engine: engine(LOGIN_TIMEOUT_MS + 60_000) }),
     dataDir: input.dataDir,
@@ -530,7 +576,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
         ...(input.log ? { log: input.log } : {}),
       }),
     mcpInstall: (server) =>
-      tools.ensureMcp(server).then((r) => {
+      toolSets.ensureMcp(server).then((r) => {
         if (!r) throw new Error(`${server.name} has no node install (preinstalled or remote)`);
         return r;
       }),
@@ -609,7 +655,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
         ? gitMerge(workspace, msg)
         : Promise.reject(Object.assign(new Error('this node cannot merge branches'), { code: 'unsupported' })),
     runs,
-    tools,
+    tools: toolSets,
     packages: {
       converge: (i) => nix.converge(i),
       list: async () => ({ bootstrapped: await nix.bootstrapped(), profiles: await nix.list() }),

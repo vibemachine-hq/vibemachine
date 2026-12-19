@@ -23,7 +23,7 @@ function job(text, name) {
 
 /** The condition of images.yml's prerelease job (VM-1711: a status function, retag is skipped on every main push). */
 const PRERELEASE_IF = [
-  '    needs: [meta, merge, bundles]',
+  '    needs: [meta, merge, bundles, darwin-bundles]',
   '    if: >-',
   "      !cancelled() && needs.meta.outputs.push == 'true' && needs.meta.outputs.nightly != '' &&",
   "      needs.merge.result == 'success' && needs.bundles.result == 'success'",
@@ -186,12 +186,16 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
     expect(code).not.toMatch(/images\.yml|git push|packages: write|contents: write/);
   });
 
-  it('ci.yml: static checks + build and unit tests in parallel behind the check Gate (VM-1497)', () => {
+  it('ci.yml: static checks + build, unit tests and the macOS installer in parallel behind the check Gate (VM-1497, VM-2165)', () => {
     const text = read('ci.yml');
-    for (const name of ['static', 'test']) expect(job(text, name)).not.toMatch(/^ {4}needs:/m);
+    for (const name of ['static', 'test', 'macos']) expect(job(text, name)).not.toMatch(/^ {4}needs:/m);
     const gate = job(text, 'gate');
-    expect(gate).toMatch(/^ {4}name: Gate\n {4}needs: \[static, test\]\n {4}if: always\(\)$/m);
-    expectAllSucceeded(gate, ['static', 'test']);
+    expect(gate).toMatch(/^ {4}name: Gate\n {4}needs: \[static, test, macos\]\n {4}if: always\(\)$/m);
+    expectAllSucceeded(gate, ['static', 'test', 'macos']);
+    // Apple Silicon and Intel runners run the macOS paths of install.sh.
+    const macos = job(text, 'macos');
+    expect(macos).toContain('runner: [macos-15, macos-15-intel]');
+    expect(macos).toContain('sh scripts/install-macos-check.sh');
   });
 
   it('the gate jobs together run every gate step: CI without e2e and perf, the Nightly without perf (VM-1497)', () => {
@@ -244,7 +248,7 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
       .exec(text)[1]
       .split(',')
       .map((s) => s.trim());
-    const arches = [...text.matchAll(/^\s+- \{ arch: (\w+), runner:/gm)].map((m) => m[1]);
+    const arches = [...text.matchAll(/^\s+- \{ arch: (\w+), runner: ubuntu/gm)].map((m) => m[1]);
     expect(images).toEqual(['vibemachine', 'vibemachine-run']);
     expect(arches).toEqual(['amd64', 'arm64']);
     const upload = /^\s+name: (digests.+)$/m.exec(text)[1];
@@ -337,8 +341,17 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
     );
     expect(job).toMatch(/name: native-bundles\n {10}path: bundles\/\*/);
     const pre = text.slice(text.indexOf('\n  prerelease:\n'));
-    expect(pre).toMatch(/^ {4}needs: \[meta, merge, bundles\]$/m);
-    expect(pre.indexOf('name: native-bundles')).toBeLessThan(pre.indexOf('run: scripts/github-release.sh release'));
+    expect(pre).toMatch(/^ {4}needs: \[meta, merge, bundles, darwin-bundles\]$/m);
+    expect(pre.indexOf('pattern: native-bundles*')).toBeLessThan(pre.indexOf('run: scripts/github-release.sh release'));
+    expect(pre).toContain('merge-multiple: true');
+    // macOS bundles (VM-2168): built and installed on both Mac runners, uploaded only when publishing.
+    const darwin = text.slice(text.indexOf('\n  darwin-bundles:\n'), text.indexOf('\n  prerelease:\n'));
+    expect(darwin).toContain('- { arch: arm64, runner: macos-15 }');
+    expect(darwin).toContain('- { arch: amd64, runner: macos-15-intel }');
+    expect(darwin).toContain('scripts/native-bundle-darwin.sh --version "$VERSION"');
+    expect(darwin).toContain('run: scripts/native-macos-it.sh bundles/vibemachine-*-darwin-${{ matrix.arch }}.tar.gz');
+    expect(darwin).toMatch(/if: needs.meta.outputs.push == 'true'\n\s+uses: actions\/upload-artifact/);
+    expect(darwin).toContain('name: native-bundles-darwin-${{ matrix.arch }}');
     expect(pre).toContain('run: scripts/release-bundles.sh sums release/assets');
     expect(read('release.yml')).toContain("VIBEM_RELEASE_BUNDLES: '1'");
   });

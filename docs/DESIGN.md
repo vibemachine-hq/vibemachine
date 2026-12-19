@@ -658,7 +658,7 @@ page scrolls to the key (opening Advanced when it is not Basic) and flashes the 
 
 *Task 549:* both Settings pages have a **Search settings** box above the section: it matches labels, keys,
 descriptions, group titles and current values of every setting plus the settings sections (MCP, Git, Secrets, …;
-`ui/settingsSearch.ts`), lists up to 20 results (label, group, "· Advanced", key, description) with links — **Open**
+`ui/settingsSearchModel.ts`), lists up to 20 results (label, group, "· Advanced", key, description) with links — **Open**
 on the platform page and on a project page (keys of a dedicated section open that section). A project page
 (VM-1020) searches only what the project can set — the keys of its config (the platform-only `controllers.danger_mode*`
 left out) and the sections it has — marks each key "set here" or "inherited", and ends the list with **Search in

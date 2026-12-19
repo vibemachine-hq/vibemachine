@@ -6008,3 +6008,39 @@ dev work do not count, so the pause cannot wait on work that only dev or the own
 closes the dev phase like `cycle.max_hours` (running dev runs finish their task and end, then the test phase); it does
 not stop them mid-task. Parallel mode already starts test runs beside dev as soon as a task waits in review; the limit
 only stops new dev work there.
+
+### 2026-12-18 — macOS container install lives in ~/Library/VibeMachine (VM-2165)
+
+Owner request 2026-12-18: install.sh supports macOS, containers by default (Docker Desktop, OrbStack or Colima, never
+installed by the script). The install directory is `~/Library/VibeMachine` (a node `~/Library/VibeMachine-node`), not
+`/usr/local/vibemachine` or `~/Library/Application Support/VibeMachine`: it needs no root, it is inside the home
+directory that all three runtimes share with their Linux VM by default (`/usr/local` is not shared by Docker Desktop or
+Colima), and it has no space in its path, which the node data dir needs because it is bind-mounted at the identical
+path into the master and the run containers. A `--dir` with spaces is refused on macOS. Nothing in the node changes for
+the capacity: it reads `os.totalmem()`/`os.cpus()` inside its container, which on a Mac are already the Docker VM's.
+
+### 2026-12-18 — The macOS host runtime maps paths and lists what it cannot enforce (VM-2167)
+
+Owner request 2026-12-18 (VM-2166): runs directly on macOS behind `--native`, for Xcode/iOS builds. macOS has no
+systemd, cgroups, mount or network namespaces, so the Linux host runtime's model (a transient unit with binds at the
+container paths) cannot be copied. The macOS runtime runs a session as a process group in a per-run directory as the
+run user and maps the container paths (`/vibem/tools`, `/home/vibem`, …) to host paths in argv, env and the working
+directory, the way the test process runtime already did; mounts in the home become symlinks. Limits and isolation that
+cannot be had are not emulated with half-measures (per-user `RLIMIT_NPROC`, polling RSS) but listed per run
+(`Run.stamps.isolation_gaps`, the run log) and per node (`system.host.isolation_gaps`), as the owner asked: "reported,
+not silently skipped". `sandbox-exec` is used only for `network: none` (the node's own commit jobs): applied to agent
+sessions it would break Xcode and SwiftPM, which apply sandboxes of their own and cannot nest. Tasks target a Mac with
+the placement labels `os` and `xcode` derived from the node's system facts instead of a new node field (no migration;
+owner labels still win).
+
+### 2026-12-19 — macOS native install: launchd agents or daemons, darwin bundles built from source (VM-2168)
+
+Owner decision 2026-12-18 (VM-2166): `--native` on macOS runs VibeMachine directly on the Mac. There is no macOS image
+to cut a bundle from, so the darwin bundles are built from source on GitHub's macOS runners (arm64 and Intel) with the
+official darwin Node.js of the build's version (the native modules' ABI) and pinned gitleaks, and installed for real
+on the same runners before they are uploaded. Without root the services are LaunchAgents of the user (Docker
+Desktop's and OrbStack's sockets belong to that user, so container runs need this form); with sudo they are
+LaunchDaemons running as a hidden `vibemachine` user. The master keeps serving Linux bundles only (no API change): a
+Mac updates through `install.sh --update --native`, which downloads the darwin bundle and hands it to
+`vibem self-update --to`. Until the darwin jobs have proven themselves the nightly pre-release waits for them but does
+not require them; a missing darwin bundle is a warning on the run.
