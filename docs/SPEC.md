@@ -897,7 +897,9 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   the same run asking is fine, its branch has the work), not while its run was lost and not salvaged yet (VM-529), and
   not while its branch waits for the conflict merge task it depends on (a merge task in `review` counts once its
   merge run ended). `next`'s explanation and a lane's idle reason name such a dependency as `review, waiting for its
-  merge: <why>`; the test run's review queue applies the same rule; merge tasks still wait for `done`), requirements
+  merge: <why>`; the test run's review queue applies the same rule; merge tasks still wait for `done`; for test work
+  a `cancelled` dependency counts as met too — the task never moves again and the dependant's work is merged
+  already —, except a cancelled merge task, whose branch did not merge (VM-2175)), requirements
   satisfiable on the
   current node, mode matches; order by priority, milestone order, `source=owner` first on ties, then age.
   Per mode (task 20): dev = `ready` tasks of any mode (VM-495: task `mode` no longer routes ready work; a run
@@ -2188,7 +2190,10 @@ a merge held for the owner's review — its hold task, VM-856 —, an unmerged b
 due on the counters (threshold, hours) and no verify fallback starts one: such a run would end at once, and
 repeated empty runs raised "runs without progress" items. `inputs.test_held` and the reason (`dev task ready; test
 waits: review tasks wait for the owner's merge review VM-1532`; without dev work `no work in any mode; test waits: …`)
-say why, also in `GET /scheduler`; the held-merge approval card stays the one inbox item. Once the owner merges (the
+say why, also in `GET /scheduler`; the reason keeps the `; test waits: …` part when it also names what the ready
+dev tasks wait for, and `inputs.review_skipped [{key, reason}]` (at most 20) lists each review task no test run takes
+with its first blocker (`vibem run mode` prints them, the project header shows "Not tested now: …" (phone: a "Not tested" status strip item), the task drawer
+"Not tested", VM-2175); the held-merge approval card stays the one inbox item. Once the owner merges (the
 hold task is done) the next pass starts the test. Parallel test sessions (VM-333) count only review tasks a test run
 can take. An owner-forced test (`--mode test`) still runs.
 **Mode windows** (task VM-188, `schedule.mode_windows.{dev,test,merge}`) were removed by workflow v2 (VM-1601):
@@ -5340,7 +5345,8 @@ success/neutral/skipped = passed, the rest pending; one result per name, failed 
 check follows the webhook rules above (same task title, so either path finds the other's task; `source`
 `external:<provider>`), but only once per commit: a failure at a commit the open task already names changes nothing,
 a new failing commit adds the `## CI failed again` note. A check that passes again closes its open `ci` task:
-cancelled from backlog/ready/blocked/waiting, done from review, a `## CI passes again` note (once) while a run has it
+done from review and waiting (an owner check pending) and from any status once a run started it (its fix is in),
+cancelled only from backlog/ready/blocked when no run ever started it (VM-2175), a `## CI passes again` note (once) while a run has it
 in progress; event `git.ci_passed {repo, branch, sha, context, url, task_ids}`. `GitSyncReport` counts `ci_failed`
 and `ci_fixed`. A token that may read neither check runs nor statuses is a sync error naming the permissions.
 **CI logs on the task** (task VM-1382): on `git.ci_failed` (either path, a filed or a noted task) whose check links a

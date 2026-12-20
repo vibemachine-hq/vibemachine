@@ -56,11 +56,21 @@ export function reviewCount(
 }
 
 /**
+ * What a test run's review task needs of its dependencies (VM-2175): done, in review (its work merged, VM-923) or
+ * cancelled — a cancelled task never moves again, and the dependant's work is merged already, so waiting for it would
+ * leave the dependant untested for good.
+ */
+export const TEST_DEPENDENCY_MET: ReadonlySet<string> = new Set(['done', 'review', 'cancelled']);
+
+/**
  * Whether dependency `dep` lets its dependant go on: a design only once it is done (approved), anything else at one of
  * `satisfied` (`review` already unblocks dev work, task 532 — a design in review is not approved yet).
  */
 export function dependencySatisfied(dep: Task | undefined, satisfied: ReadonlySet<string>): boolean {
   if (!dep) return false;
+  // A cancelled dependency is met where `satisfied` says so (test runs, VM-2175) — never a merge task's: its branch
+  // did not merge (a superseded one is handled by the callers).
+  if (dep.status === 'cancelled') return dep.type !== 'merge' && satisfied.has('cancelled');
   return dep.type === 'design' ? dep.status === 'done' : satisfied.has(dep.status);
 }
 

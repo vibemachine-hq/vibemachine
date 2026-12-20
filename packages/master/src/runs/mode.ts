@@ -295,7 +295,14 @@ export function selectMode(
   if (full) input.reviewFull = { review: input.cycle.review, limit };
   const preGates = deps.repos.tasks.list(projectId, { status: 'backlog' }).filter((t) => gateHoldRun(t)).length;
   if (preGates) input.preGates = preGates;
-  if (input.review > 0 && !input.test && !preGates) input.testHeld = heldReview(deps, projectId);
+  // The review tasks no test run can take, each with why (VM-2175: VM-2168 sat 22 h behind a cancelled dependency and
+  // run mode named none of it).
+  let reviewSkipped: { key: string; reason: string }[] = [];
+  if (input.review > 0 && !input.test && !preGates) {
+    const held = heldReview(deps, projectId);
+    input.testHeld = held.text;
+    reviewSkipped = held.skipped;
+  }
   const choice =
     config.workflow?.mode === 'parallel'
       ? parallelChoice(input)
@@ -305,7 +312,9 @@ export function selectMode(
   if (choice.mode === null && !input.merge && !input.dev && !input.test && choice.phase?.current !== 'dev') {
     const why = deps.tasks.next(projectId, 'dev', { explain: true }).reason;
     const blockers = why?.match(/^no actionable dev task[^:]*: (.+)$/s)?.[1];
-    if (blockers) choice.reason = `no work in any mode; ready dev tasks wait: ${blockers}`;
+    // Keep what the review tasks wait for (VM-2175): the dev blockers alone hid why nothing was tested.
+    const held = input.testHeld ? `; test waits: ${input.testHeld}` : '';
+    if (blockers) choice.reason = `no work in any mode; ready dev tasks wait: ${blockers}${held}`;
   }
   const cycles = projectCycles(deps.repos as never, projectId);
   return {
@@ -318,6 +327,7 @@ export function selectMode(
       test_work: input.test,
       review: input.review,
       ...(input.testHeld ? { test_held: input.testHeld } : {}),
+      ...(reviewSkipped.length ? { review_skipped: reviewSkipped.slice(0, REVIEW_SKIPPED_MAX) } : {}),
       ...(preGates ? { pre_gates: preGates } : {}),
       dev_runs_since_test: input.devRunsSinceTest,
       last_test_at: input.lastTestAt,
@@ -328,26 +338,40 @@ export function selectMode(
   };
 }
 
+/** At most this many skipped review tasks are listed in `inputs.review_skipped` (VM-2175). */
+const REVIEW_SKIPPED_MAX = 20;
+
 /**
  * Why the project's tasks in review cannot be verified now (VM-1540), for a project with some in review and no test
- * work: the owner's merge reviews they wait for (hold tasks, VM-856), else the test selection's own blockers.
+ * work: the owner's merge reviews they wait for (hold tasks, VM-856), else the test selection's own blockers. `skipped`
+ * names each review task the test selection passes over and why (VM-2175).
  */
 export function heldReview(
   deps: { repos: Pick<Repositories, 'tasks'>; tasks: Pick<TaskService, 'next'> },
   projectId: string,
-): string {
+): { text: string; skipped: { key: string; reason: string }[] } {
   const holds = new Set<string>();
+  const heldBy: { key: string; reason: string }[] = [];
   for (const t of deps.repos.tasks.list(projectId, { status: 'review' })) {
     for (const id of t.depends_on) {
       const dep = deps.repos.tasks.get(id);
-      if (isMergeHold(dep)) holds.add(dep.key);
+      if (!isMergeHold(dep)) continue;
+      holds.add(dep.key);
+      heldBy.push({ key: t.key, reason: `${t.key} waits for the owner's merge review ${dep.key}` });
+      break;
     }
   }
   if (holds.size > 0) {
     const keys = [...holds];
-    return `review tasks wait for the owner's merge review ${keys.slice(0, 5).join(', ')}${keys.length > 5 ? ` and ${keys.length - 5} more` : ''}`;
+    return {
+      text: `review tasks wait for the owner's merge review ${keys.slice(0, 5).join(', ')}${keys.length > 5 ? ` and ${keys.length - 5} more` : ''}`,
+      skipped: heldBy,
+    };
   }
-  const why = deps.tasks.next(projectId, 'test', { explain: true }).reason ?? '';
-  const blockers = why.match(/^no actionable test task[^:]*: (.+)$/s)?.[1];
-  return blockers ? `no task in review can be verified now: ${blockers}` : 'no task in review can be verified now';
+  const explained = deps.tasks.next(projectId, 'test', { explain: true });
+  const blockers = (explained.reason ?? '').match(/^no actionable test task[^:]*: (.+)$/s)?.[1];
+  return {
+    text: blockers ? `no task in review can be verified now: ${blockers}` : 'no task in review can be verified now',
+    skipped: explained.skipped ?? [],
+  };
 }

@@ -60,10 +60,14 @@ import { MERGE_RULES_PROMPT, type MergeService, type TerminalPush } from './merg
 import { ENDED_RUN_STATUSES, runLabel, type RunDispatcher, type RunService } from './service.js';
 import { assembleContext, taskTerms, type AssembledContext, type ContextInput } from './context.js';
 import { pipelineStepHarness } from '../pipelines/agent-prompt.js';
-import { approvedDesigns, awaitingDesignReview, dependencySatisfied } from '../tasks/design-review.js';
+import {
+  approvedDesigns,
+  awaitingDesignReview,
+  dependencySatisfied,
+  TEST_DEPENDENCY_MET,
+} from '../tasks/design-review.js';
 import { devGate } from '../tasks/review-gate.js';
 
-const REVIEW_OR_DONE: ReadonlySet<string> = new Set(['done', 'review']);
 import { stampHash } from './stamps.js';
 import { sizeLabel } from './attachments.js';
 import { controllerChatTag, lastRunSummary, runTag, summaryOnRun } from './summary.js';
@@ -1877,9 +1881,11 @@ export class NodeRunDispatcher implements RunDispatcher {
                 t.depends_on.every((id) => {
                   const dep = repos.tasks.get(id);
                   if (supersededMerge(repos, dep)) return true;
-                  // A dependency in review counts once its work is merged (VM-923), as in `next`.
+                  // A dependency in review counts once its work is merged (VM-923), a cancelled one (VM-2175) at
+                  // once, as in `next`.
                   return (
-                    dependencySatisfied(dep, REVIEW_OR_DONE) && !unmergedDependency(repos, dep!, unmerged ?? new Map())
+                    dependencySatisfied(dep, TEST_DEPENDENCY_MET) &&
+                    !unmergedDependency(repos, dep!, unmerged ?? new Map())
                   );
                 }),
             )

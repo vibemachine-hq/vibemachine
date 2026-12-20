@@ -50,8 +50,10 @@ export const STATUS_ORDER = {
   limits: 12,
   /** Dev paused by the review-queue limit (VM-2126): before the phase line it explains. */
   reviewQueue: 13,
+  /** Review tasks no test run takes (VM-2175): after the review-queue limit, before the phase line. */
+  reviewSkipped: 14,
   /** Information only (VM-1787): after what may need the owner. */
-  phase: 14,
+  phase: 15,
 } as const;
 
 export function schedulerIsOff(s: Pick<SchedulerStatus, 'setting' | 'locked_by'> | undefined): boolean {
@@ -156,6 +158,8 @@ export function projectStatusItems(input: {
   phase?: { phase: 'dev' | 'merge' | 'test' | 'idle'; head: string; reason: string } | null;
   /** "Dev paused: 15 in review, limit 15" (VM-2126, `reviewQueueText`) while the review queue is full; else null. */
   reviewQueue?: string | null;
+  /** "VM-2168 waits for VM-2173 (blocked)" (VM-2175, `reviewSkippedText`) while review tasks are not tested; else null. */
+  reviewSkipped?: string | null;
   now?: number;
 }): StatusItem[] {
   const base = `/projects/${encodeURIComponent(input.slug)}`;
@@ -251,6 +255,15 @@ export function projectStatusItems(input: {
       short: 'Dev paused',
       text: `${input.reviewQueue}: test runs verify first`,
       order: STATUS_ORDER.reviewQueue,
+    });
+  }
+  if (input.reviewSkipped) {
+    out.push({
+      key: 'review-skipped',
+      tone: 'yellow',
+      short: 'Not tested',
+      text: `Not tested now: ${input.reviewSkipped}`,
+      order: STATUS_ORDER.reviewSkipped,
     });
   }
   // Idle says nothing the waiting item does not; a running phase is the work cycle's place (dev → merge → test).

@@ -6,7 +6,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import type { NextModeView } from '@vibem/shared';
-import { PauseCircle, Repeat } from 'lucide-react';
+import { CircleSlash, PauseCircle, Repeat } from 'lucide-react';
 import { api } from '../lib/api.js';
 
 export const nextModeKey = (projectId: string) => ['next-mode', projectId] as const;
@@ -91,6 +91,44 @@ export function ReviewQueueLine({ projectId }: { projectId: string }) {
       <PauseCircle size={13} className="shrink-0 text-yellow" aria-hidden="true" />
       <span className="min-w-0 break-words">
         <span className="font-semibold text-tx2">{text}</span> — test runs verify first
+      </span>
+    </p>
+  );
+}
+
+/**
+ * The review tasks no test run can take now (VM-2175, `inputs.review_skipped`): "VM-2168 waits for VM-2173 (blocked)",
+ * at most `shown` of them and "N more"; null when none is skipped.
+ */
+export function reviewSkippedText(
+  view: Pick<NextModeView, 'inputs'> | null | undefined,
+  shown = 3,
+): { text: string; all: string } | null {
+  const skipped = view?.inputs?.review_skipped ?? [];
+  if (!skipped.length) return null;
+  const more = skipped.length > shown ? `; ${skipped.length - shown} more` : '';
+  return {
+    text: `${skipped
+      .slice(0, shown)
+      .map((s) => s.reason)
+      .join('; ')}${more}`,
+    all: skipped.map((s) => s.reason).join('\n'),
+  };
+}
+
+/** "Not tested now: VM-2168 waits for VM-2173 (blocked)" while no test run can take a task in review (VM-2175). */
+export function ReviewSkippedLine({ projectId }: { projectId: string }) {
+  const text = reviewSkippedText(useNextMode(projectId).data);
+  if (!text) return null;
+  return (
+    <p
+      className="flex min-w-0 items-center gap-1.5 text-[12px] text-tx3"
+      data-testid="project-review-skipped-line"
+      title={`Tasks in review no test run takes now:\n${text.all}`}
+    >
+      <CircleSlash size={13} className="shrink-0 text-yellow" aria-hidden="true" />
+      <span className="min-w-0 break-words">
+        <span className="font-semibold text-tx2">Not tested now:</span> {text.text}
       </span>
     </p>
   );

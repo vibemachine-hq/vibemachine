@@ -6044,3 +6044,14 @@ LaunchDaemons running as a hidden `vibemachine` user. The master keeps serving L
 Mac updates through `install.sh --update --native`, which downloads the darwin bundle and hands it to
 `vibem self-update --to`. Until the darwin jobs have proven themselves the nightly pre-release waits for them but does
 not require them; a missing darwin bundle is a warning on the run.
+
+### 2026-12-19 — A cancelled dependency no longer holds a review task's test; green CI ends a worked-on CI task done (VM-2175)
+
+VM-2168 waited 22 h in review because its dependency VM-2173 (an auto-filed CI bug) was cancelled: the provider sync
+cancelled it when the darwin check went green while it waited for its owner check, and a cancelled dependency never
+counted as met. Now (a) test selection (`next`, a test run's queue, the cycle and mode choice through them) counts a
+cancelled dependency as met — the dependant's work is merged and a cancelled task never moves again — except a
+cancelled merge task (its branch did not merge); dev and merge work keep waiting and say so; (b) a passing check ends
+its CI task `done` when it is in review, waits for an owner check, or a run ever started it, and cancels it only when
+nobody worked on it; (c) the mode choice keeps the test blockers in its reason and lists the skipped review tasks with
+their reasons (`inputs.review_skipped`, `vibem run mode`, project header, task drawer).

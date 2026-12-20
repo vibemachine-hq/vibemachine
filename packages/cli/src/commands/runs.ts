@@ -430,6 +430,10 @@ export const runCommands: Command[] = [
               ]
             : []),
           ...reviewQueueLines(r.review_queue),
+          // The review tasks no test run takes now, and why (VM-2175).
+          ...(i?.review_skipped?.length
+            ? ['review tasks not tested now:', ...i.review_skipped.map((s) => `  ${s.reason}`)]
+            : []),
           // workflow.mode direct (VM-1785): the phase that chose it.
           ...(r.phase
             ? [
