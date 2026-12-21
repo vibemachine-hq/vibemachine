@@ -141,9 +141,12 @@ export function RunTranscript({
   fit = false,
   empty,
   offline = false,
+  lean = false,
 }: {
   runId: string;
   live: boolean;
+  /** Simple mode's run page (VM-2201): see {@link TranscriptView}'s `lean`. */
+  lean?: boolean;
   /**
    * The run's node stopped reporting (VM-1233): the transcript stays subscribed (it catches up once the node is back),
    * but the toolbar shows a still "node offline" mark instead of the pulsing "live" dot.
@@ -179,6 +182,7 @@ export function RunTranscript({
       error={snap.error ? errorMessage(snap.error) : null}
       onRetry={() => void snap.retry()}
       empty={empty}
+      lean={lean}
     />
   );
 }
@@ -239,6 +243,8 @@ interface ToolbarProps {
   compact?: boolean;
   /** Simple mode's chat (VM-2203): no filter, Expand all or stats (the chat's ⋯ menu has them); the not-live dot stays. */
   plain?: boolean;
+  /** Simple mode's run page (VM-2201): All · Messages · Problems, no Tools chip, Expand all or stats; the live dot stays. */
+  lean?: boolean;
 }
 
 function TranscriptToolbar({
@@ -252,6 +258,7 @@ function TranscriptToolbar({
   stats,
   compact,
   plain = false,
+  lean = false,
 }: ToolbarProps) {
   // The events socket is down or refused (VM-2177): the transcript is not live, say so instead of pulsing "live". A
   // chat (compact) says it while its session sleeps too: a reply would not show until the socket is back or polled.
@@ -363,6 +370,20 @@ function TranscriptToolbar({
       </div>
     );
   }
+  if (lean) {
+    return (
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className={`flex min-w-0 gap-1.5 overflow-x-auto max-md:-mx-3 max-md:px-3 ${SCROLL_FADE}`}>
+          {FILTERS.filter((f) => f.id !== 'tools').map((f) => (
+            <Chip key={f.id} active={filter === f.id} onClick={() => setFilter(f.id)} count={counts[f.id]}>
+              {f.label}
+            </Chip>
+          ))}
+        </div>
+        {liveDot ? <p className="flex items-center font-mono text-[12px] text-tx3">{liveDot}</p> : null}
+      </div>
+    );
+  }
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
       <div className={`flex min-w-0 gap-1.5 overflow-x-auto max-md:-mx-3 max-md:px-3 ${SCROLL_FADE}`}>
@@ -451,9 +472,15 @@ export function TranscriptView({
   toolbarIn,
   empty,
   plain = false,
+  lean = false,
   onStats,
 }: {
   blocks: readonly Block[];
+  /**
+   * Simple mode's run page (VM-2201): no session line or per-turn usage rows, tool calls collapsed (Expand all does
+   * not apply), and the toolbar without the Tools chip, Expand all and the msg / tool / token stats.
+   */
+  lean?: boolean;
   /**
    * Simple mode's chat (VM-2203): the conversation, not the session — no session, usage or "turn finished" rows, tool
    * calls folded into "n steps" rows (failed ones never), no filter, Expand all or stats in the toolbar.
@@ -497,7 +524,7 @@ export function TranscriptView({
   // owner's own toggles win.
   const [expandAllState, setExpandAllState] = useState(readExpandAll);
   // Simple mode has no Expand all control: its remembered expert choice does not apply (VM-2203).
-  const expandAll = expandAllState && !plain;
+  const expandAll = expandAllState && !plain && !lean;
   const setExpandAll = (on: boolean) => {
     setExpandAllState(on);
     setGroupOpen(new Map());
@@ -536,11 +563,19 @@ export function TranscriptView({
     return undefined;
   }, [blocks, live]);
 
-  const toolbar = { filter, setFilter, counts, expandAll, setExpandAll, live, offline, stats, plain };
+  const toolbar = { filter, setFilter, counts, expandAll, setExpandAll, live, offline, stats, plain, lean };
   // The read failed before anything arrived: nothing is known, so no empty-state sentence and no zero counts.
   const unknown = !!error && blocks.length === 0;
 
-  const items = useMemo(() => withDays(plain ? plainItems(shown) : groupTools(shown)), [shown, plain]);
+  const items = useMemo(
+    () =>
+      withDays(
+        plain
+          ? plainItems(shown)
+          : groupTools(lean ? shown.filter((b) => b.type !== 'session' && b.type !== 'usage') : shown),
+      ),
+    [shown, plain, lean],
+  );
   const isOpen = useCallback(
     (g: ToolGroup) =>
       groupOpen.get(g.key) ?? (expandAll || g.tools.some((t) => (t.result && !t.result.ok) || expanded.has(t.key))),
