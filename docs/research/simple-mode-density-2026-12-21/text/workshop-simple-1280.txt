@@ -1,0 +1,60 @@
+TCL TV cleanup
+dormant
+workshop
+tcl-tv-cleanup · 1 repo · wakes on your next message
+Promote to product…
+Chat
+Files
+Runbooks
+Memory
+Terminal
+Settings
+More
+Where we left off
+summary of the last chat · 4 min ago
+More
+All summaries
+
+Asked: the ads came back after last night's update. Found 4 removed packages re-enabled by firmware V8-T658T02 and removed them again; saved the steps as the runbook Re-apply debloat. Open: YouTube shows a first-run screen once. Files: debloat.txt, notes.md.
+
+Pick up where you left off
+Wakes the workshop · files auto-committed after each turn
+Options…
+Send
+Chats
+New chat
+
+No chats yet. Write what you want done in the message box — the first message starts a chat.
+
+RUNBOOKS
+Manage
+Check ads after reconnect
+Run now
+when TCL TV comes online
+ask first
+auto
+last run never
+Firmware check
+Run now
+on demand
+last run never
+Re-apply debloat
+Run now
+on day 1 of every month at 09:00
+ask first
+auto
+last run never
+ATTACHED REPOS
+Manage
+tools/uad
+read-only
+github.com/0x192/universal-android-debloater
+main
+·
+fetched when a chat starts
+MEMORY · CHAT SUMMARIES
+All
+the ads are back after the update
+4 min ago
+
+Asked: the ads came back after last night's update. Found 4 removed packages re-enabled by firmware V8-T658T02 and removed them again; saved the steps as the runbook Re-apply debloat. Open: YouTube shows a first-run screen once. Files: debloat.txt, notes.md.

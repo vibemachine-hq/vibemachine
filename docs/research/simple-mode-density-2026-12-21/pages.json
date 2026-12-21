@@ -1,0 +1,20 @@
+[
+  { "name": "dashboard", "path": "/" },
+  { "name": "projects", "path": "/projects" },
+  { "name": "project-controller", "path": "/projects/shop/controller" },
+  { "name": "board", "path": "/projects/shop/board" },
+  { "name": "task", "path": "/projects/shop/board?task=SHO-1" },
+  { "name": "runs", "path": "/projects/shop/runs" },
+  { "name": "run-live", "path": "/projects/shop/runs/01MACJMFAFP3QB3ZMFPPHHNDX3" },
+  { "name": "run-ended", "path": "/projects/shop/runs/01MACJMFAMRVVVKK9AXH9FK707" },
+  { "name": "needs-me", "path": "/needs-me" },
+  { "name": "inbox", "path": "/inbox" },
+  { "name": "inbox-item", "path": "/inbox?item=01MACJMF2JMF82Y45JBWDK2CF9" },
+  { "name": "controller", "path": "/controller" },
+  { "name": "usage", "path": "/usage" },
+  { "name": "accounts", "path": "/integrations/ai" },
+  { "name": "settings", "path": "/settings" },
+  { "name": "project-settings", "path": "/projects/shop/settings" },
+  { "name": "workshop", "path": "/projects/tcl-tv-cleanup" },
+  { "name": "more", "path": "/more" }
+]

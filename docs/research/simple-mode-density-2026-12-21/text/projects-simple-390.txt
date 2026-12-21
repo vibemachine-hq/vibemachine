@@ -1,0 +1,55 @@
+4 projects · 4 active · 0 paused
+
+New
+All
+4
+Active
+4
+Paused
+0
+Done
+0
+Archived
+0
+Trash
+0
+Sort
+Priority
+Name
+Newest
+Sync Music
+SM · P0
+active
+SM-1 Playlist sync: resume after network loss
+no milestone
+design
+succeeded
+3 h ago
+406k tok today
+Shop
+SHO · P0
+active
+SHO-1 Checkout: apply VAT per country
+no milestone
+chat
+stopped
+just now
+94k tok today
+TCL TV cleanup
+TTC · P0
+workshop
+dormant
+active
+no task in progress
+no milestone
+no runs yet
+0 tok today
+Квартирна бухгалтерія — облік комунальних платежів і лічильників
+KB · P0
+active
+KB-1 Імпорт показників лічильників з фото (OCR) та перевірка аномалій
+no milestone
+dev
+failed
+just now
+26k tok today
