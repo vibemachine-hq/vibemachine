@@ -16,6 +16,7 @@ import { Card, CardHeader, Chip, ModePill, Note, SCROLL_FADE, StatusPill } from 
 import { runHref, useProjectMap } from '../../ui/projects.js';
 import { Delta, windowQuery, type UsageWindow } from './period.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
+import { useKitMode } from '../../ui/simple.js';
 
 export const SPEND_GROUPS = ['project', 'mode', 'lane', 'milestone'] as const;
 export type SpendGroup = (typeof SPEND_GROUPS)[number];
@@ -130,8 +131,13 @@ function groupName(group: SpendGroup, row: Row, projects: ProjectMap): ReactNode
   return <span className="font-mono text-[12px]">{row.label}</span>;
 }
 
+/**
+ * Simple mode (VM-2205) keeps only the most expensive tasks: the cost table repeats the page's Breakdown by project and
+ * the top runs repeat its run list.
+ */
 export function SpendSection(props: PeriodProps) {
   const [params, setParams] = useLiveSearchParams();
+  const simple = useKitMode() === 'simple';
   const group = (SPEND_GROUPS as readonly string[]).includes(params.get('spend') ?? '')
     ? (params.get('spend') as SpendGroup)
     : 'project';
@@ -149,6 +155,7 @@ export function SpendSection(props: PeriodProps) {
       { replace: true },
     );
   };
+  if (simple) return <TopTasks {...props} />;
   return (
     <>
       <SpendCard
@@ -403,6 +410,8 @@ function TopTasks({ win, slug, project }: PeriodProps) {
   const q = useSpend('task', 'work', win, project, TOP_ROWS + 1);
   const projects = useProjectMap();
   const rows = (q.data?.groups ?? []).filter((g) => g.key !== null).slice(0, TOP_ROWS);
+  // Simple mode: the cost alone (tokens sit in the page's Details, VM-2205).
+  const simple = useKitMode() === 'simple';
   return (
     <Card>
       <CardHeader
@@ -464,7 +473,9 @@ function TopTasks({ win, slug, project }: PeriodProps) {
                   </span>
                 </span>
                 <span className="flex shrink-0 items-center gap-3 font-mono text-[12px] tabular-nums">
-                  <span className="w-[52px] text-right text-tx2 max-md:hidden">{tokens(allTokens(g))}</span>
+                  {simple ? null : (
+                    <span className="w-[52px] text-right text-tx2 max-md:hidden">{tokens(allTokens(g))}</span>
+                  )}
                   <span className="w-[64px] text-right">{usd(g.cost_usd)}</span>
                 </span>
               </li>

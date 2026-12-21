@@ -6,7 +6,14 @@ import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { ME_KEY } from '../../auth/AuthGate.js';
 import { PROJECTS_KEY } from '../../ui/projects.js';
-import { INTEGRATIONS_KEY, IntegrationDialog, IntegrationsPage, ProviderTokenHelp } from './IntegrationsPage.js';
+import {
+  EXPERT_TABS,
+  INTEGRATIONS_KEY,
+  IntegrationDialog,
+  IntegrationsPage,
+  ProviderTokenHelp,
+} from './IntegrationsPage.js';
+import { renderBothModes } from '../../ui/renderModes.js';
 import {
   cardHealthError,
   INTEGRATION_TABS,
@@ -1018,5 +1025,40 @@ describe('external secret refs in the dialog and on cards (VM-1194)', () => {
     expect(html).toContain('kv/vibem/discord#webhook from vault-main');
     // A vault name is not repeated on the card.
     expect(render('/integrations/notifications', [list[4]!])).not.toContain('>Credential<');
+  });
+});
+
+describe('integration tabs in simple mode (VM-2205)', () => {
+  const page = (path: string) =>
+    renderBothModes(
+      <Routes>
+        <Route path="/integrations/:tab" element={<IntegrationsPage />} />
+      </Routes>,
+      {
+        location: path,
+        seed: (c) => {
+          c.setQueryData(ME_KEY, { scope: 'owner' });
+          c.setQueryData(INTEGRATIONS_KEY, list);
+          c.setQueryData(PROJECTS_KEY, projects);
+          c.setQueryData(['config', 'effective'], { effective: {} });
+        },
+      },
+    );
+  const tabs = (html: string) => {
+    const nav = html.slice(html.indexOf('aria-label="Integration kinds"'), html.indexOf('</nav>'));
+    return [...nav.matchAll(/href="\/integrations\/([a-z]+)"/g)].map((m) => m[1]);
+  };
+
+  it('Registry, Trackers, Deploy and MCP leave the strip; expert keeps every tab', () => {
+    const { simple, expert } = page('/integrations/git');
+    expect(tabs(simple)).toEqual(['git', 'notifications', 'ai', 'secrets']);
+    expect(tabs(expert)).toEqual(INTEGRATION_TABS.map((t) => t.path));
+    expect([...EXPERT_TABS].sort()).toEqual(['deploy', 'mcp', 'registry', 'trackers']);
+  });
+
+  it('a hidden tab still opens by its URL, and shows in the strip while open', () => {
+    const { simple } = page('/integrations/registry');
+    expect(simple).toContain('Container registries that builds push images to.');
+    expect(tabs(simple)).toEqual(['git', 'registry', 'notifications', 'ai', 'secrets']);
   });
 });

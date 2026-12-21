@@ -90,6 +90,7 @@ import {
   sentence,
 } from './model.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
+import { useKitMode } from '../../ui/simple.js';
 
 export { INTEGRATIONS_KEY, useIntegrations };
 export const PROVIDERS_KEY = ['integrations', 'providers'] as const;
@@ -239,6 +240,12 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
   );
 }
 
+/**
+ * Tabs simple mode leaves out of the strip (VM-2205, VM-1779's rule for navigation): image registries, issue trackers,
+ * deploy targets and MCP servers are expert setups. Their URLs still open them (and the open one shows in the strip).
+ */
+export const EXPERT_TABS: ReadonlySet<string> = new Set(['registry', 'trackers', 'deploy', 'mcp']);
+
 function IntegrationTabs({ tab, counts }: { tab: IntegrationTab; counts: Record<string, number> | null }) {
   // On a phone the strip scrolls: keep the open tab in view.
   const active = useRef<HTMLAnchorElement>(null);
@@ -248,9 +255,10 @@ function IntegrationTabs({ tab, counts }: { tab: IntegrationTab; counts: Record<
     if (!el || !strip || strip.scrollWidth <= strip.clientWidth) return;
     strip.scrollLeft = Math.max(0, el.offsetLeft - strip.offsetLeft - (strip.clientWidth - el.offsetWidth) / 2);
   }, [tab]);
+  const simple = useKitMode() === 'simple';
   return (
     <nav aria-label="Integration kinds" className={`flex gap-1 overflow-x-auto border-b border-bd ${SCROLL_FADE}`}>
-      {INTEGRATION_TABS.map((t) => {
+      {INTEGRATION_TABS.filter((t) => !simple || !EXPERT_TABS.has(t.path) || t.path === tab.path).map((t) => {
         const on = t.path === tab.path;
         const c = counts?.[t.path];
         return (

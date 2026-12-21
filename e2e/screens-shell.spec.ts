@@ -765,7 +765,7 @@ test('sweep: settings screens', { tag: '@both' }, async ({ page }, info) => {
 });
 
 test('sweep: nodes, accounts and usage screens', { tag: '@both' }, async ({ page }, info) => {
-  test.setTimeout(150_000);
+  test.setTimeout(210_000);
   const w = watch(page);
   await sweep(page, w, info, 'nodes');
 
@@ -897,6 +897,143 @@ test('sweep: nodes, accounts and usage screens', { tag: '@both' }, async ({ page
     await node.click();
     await expect(page).toHaveURL(/\/nodes\/[^/?]+$/);
   });
+  if (info.project.name !== 'phone') {
+    await step(
+      page,
+      'simple mode shows limits and spend only on Usage and AI accounts; expert keeps every element (VM-2205) — 1280 and 390 px',
+      async () => {
+        // Research VM-2180 E §1–2: simple Usage keeps the period, project, Cost/Runs/Tasks done, the cost chart, the
+        // account limits, Breakdown by project and Most expensive tasks, with Tokens, failed spend, cost per finished
+        // task and Per day in one Details fold. AI accounts loses the pool line, the Logins per node switch, token
+        // figures, Nodes/Projects/Today and raw keys; Refresh limits and Test move to a per-account menu.
+        const setMode = async (mode: 'simple' | 'expert') => {
+          const res = await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode: mode } });
+          expect(res.ok(), `PATCH /preferences ${mode}`).toBe(true);
+        };
+        const main = page.locator('#main');
+        // Only what is on screen: a closed fold's content and CSS-hidden columns are not rendered text.
+        const shown = () => main.innerText();
+        const heading = (name: string) => main.getByRole('heading', { name, exact: true }).filter({ visible: true });
+        const USAGE_EXPERT = [
+          'Average run',
+          'Cache reads',
+          'Most expensive runs',
+          'Where the money goes',
+          'Top runs by cost in the range',
+          'Run ends',
+          'Nodes',
+        ];
+        const accounts = await api<{ items: { nodes: string[]; node_states: Record<string, { state: string }> }[] }>(
+          page,
+          '/accounts?limit=100',
+        );
+        const invalidLogin = accounts.items.some((a) => a.nodes.some((n) => a.node_states[n]?.state === 'invalid'));
+        const tabs = page.getByRole('navigation', { name: 'Integration kinds' });
+        try {
+          for (const size of [DESKTOP, PHONE]) {
+            await page.setViewportSize(size);
+            for (const mode of ['simple', 'expert'] as const) {
+              const simple = mode === 'simple';
+              await setMode(mode);
+
+              // Usage.
+              await page.goto(`${base()}/usage`);
+              await settle(page);
+              await expect(page.getByTestId('usage-kpis')).toBeVisible();
+              await expect(heading('Breakdown')).toBeVisible();
+              await expect(heading('Most expensive tasks')).toBeVisible();
+              await expect(heading('Accounts')).toBeVisible();
+              if (simple) {
+                for (const t of USAGE_EXPERT) await expect(heading(t), `simple Usage: ${t}`).toHaveCount(0);
+                const text = await shown();
+                for (const t of ['Average run', 'Cache reads', 'By account', 'limit windows as the provider reports'])
+                  expect(text, `simple Usage shows "${t}"`).not.toContain(t);
+                await expect(main.locator('[data-csv]')).toHaveCount(0);
+                await expect(main.getByRole('button', { name: 'Models', exact: true })).toHaveCount(0);
+                await expect(page.getByTestId('usage-kpis').getByText('Tasks done', { exact: true })).toBeVisible();
+                // Details: closed, then its figures and Per day on a click.
+                const details = main.locator('details[data-on-demand]').filter({ hasText: 'Spent on failed work' });
+                await expect(details).toHaveCount(1);
+                await expect(heading('Per day')).toHaveCount(0);
+                expect(await shown(), 'simple Usage: Details starts closed').not.toContain('Spent on failed work');
+                await details.locator('summary').first().click();
+                await expect(details.getByText('Average cost of a finished task', { exact: true })).toBeVisible();
+                await expect(details.getByText('Tokens', { exact: true }).first()).toBeVisible();
+                await expect(heading('Per day')).toBeVisible();
+                await expect(heading('Run ends')).toHaveCount(0);
+              } else {
+                for (const t of USAGE_EXPERT) await expect(heading(t), `expert Usage: ${t}`).toBeVisible();
+                await expect(main.locator('[data-csv]').first()).toBeVisible();
+                await expect(main.getByRole('button', { name: 'Models', exact: true })).toBeVisible();
+                await expect(main.getByRole('button', { name: 'By account', exact: true })).toBeVisible();
+                await expect(main.locator('details[data-on-demand]')).toHaveCount(0);
+              }
+              await check(page, w, info, `vm2205-usage-${mode}-${size.width}`);
+
+              // AI accounts.
+              await page.goto(`${base()}/integrations/ai`);
+              await settle(page);
+              await expect(heading('Account pool')).toBeVisible();
+              await expect(heading('When an account hits its limit')).toBeVisible();
+              const text = await shown();
+              const hidden = [
+                'Logins per node',
+                'pool: ',
+                'by priority, then headroom',
+                'tok via VibeMachine',
+                'from provider',
+                'limits.on_limit',
+                'Global setting; projects may override it',
+              ];
+              const labels = main.getByText(/^(Nodes|Projects|Today)$/).filter({ visible: true });
+              if (simple) {
+                for (const t of hidden) expect(text, `simple AI accounts shows "${t}"`).not.toContain(t);
+                await expect(labels).toHaveCount(0);
+                await expect(heading('Tokens per day · 14 days')).toHaveCount(0);
+                await expect(main.getByRole('button', { name: /^Refresh limits of / })).toHaveCount(0);
+                await expect(main.getByRole('button', { name: /^Test / })).toHaveCount(0);
+                if (invalidLogin)
+                  expect(text, 'simple AI accounts: invalid node login').toMatch(/login invalid on \d+ machines?/);
+                // Refresh limits and Test sit in the account's menu.
+                const menu = main.getByRole('button', { name: /: refresh limits, test$/ }).filter({ visible: true });
+                await menu.first().click();
+                await expect(page.getByRole('menuitem', { name: /^Refresh limits of / }).first()).toBeVisible();
+                await page.keyboard.press('Escape');
+                await expect(page.getByRole('menu')).toHaveCount(0);
+                for (const t of ['Registry', 'Trackers', 'Deploy', 'MCP'])
+                  await expect(tabs.getByRole('link', { name: new RegExp(`^${t}\\b`) })).toHaveCount(0);
+              } else {
+                for (const t of ['Logins per node', 'pool: ', 'by priority, then headroom', 'limits.on_limit'])
+                  expect(text, `expert AI accounts lacks "${t}"`).toContain(t);
+                if (size.width === DESKTOP.width) await expect(labels).toHaveCount(3);
+                await expect(heading('Tokens per day · 14 days')).toBeVisible();
+                await expect(
+                  main
+                    .getByRole('button', { name: /^Refresh limits of / })
+                    .filter({ visible: true })
+                    .first(),
+                ).toBeVisible();
+                await expect(main.locator('details[data-on-demand]')).toHaveCount(0);
+                for (const t of ['Registry', 'Trackers', 'Deploy', 'MCP'])
+                  await expect(tabs.getByRole('link', { name: new RegExp(`^${t}\\b`) })).toHaveCount(1);
+              }
+              await check(page, w, info, `vm2205-accounts-${mode}-${size.width}`);
+
+              // A hidden tab still opens by its URL.
+              if (simple) {
+                await page.goto(`${base()}/integrations/registry`);
+                await settle(page);
+                await expect(main.getByText('Container registries that builds push images to.')).toBeVisible();
+              }
+            }
+          }
+        } finally {
+          await setMode('expert');
+          await page.setViewportSize(DESKTOP);
+        }
+      },
+    );
+  }
   expect(w.problems).toEqual([]);
 });
 

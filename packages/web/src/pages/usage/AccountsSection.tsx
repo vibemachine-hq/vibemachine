@@ -20,6 +20,7 @@ import { AccountDot } from '../../ui/accountColors.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { CsvButton, csvName, type CsvCell } from '../../ui/csv.js';
 import { capacityLabel, resetLabel } from '../AccountsPage.js';
+import { OnDemand, useKitMode } from '../../ui/simple.js';
 
 export const accountUsageKey = (q: AccountUsageQuery) =>
   ['usage', 'accounts', q.range ?? null, q.since ?? null, q.until ?? null] as const;
@@ -36,6 +37,11 @@ export function accountsCsv(r: Pick<AccountUsageReport, 'accounts'>): CsvCell[][
 }
 
 const WINDOW_LABEL: Record<AccountUsageWindow['key'], string> = { five_hour: '5 h window', weekly: 'Weekly window' };
+/** Simple mode's names of the windows (VM-2205). */
+const PLAIN_WINDOW_LABEL: Record<AccountUsageWindow['key'], string> = {
+  five_hour: '5-hour limit',
+  weekly: 'Weekly limit',
+};
 /** Series colours (validated pair: blue and the accent; the weekly line is also dashed). */
 const SERIES = {
   five_hour: { label: '5 h', color: 'var(--blue)', dash: undefined },
@@ -75,10 +81,19 @@ function WindowRow({ w, color, now }: { w: AccountUsageWindow; color: string; no
   const level =
     p === null ? 'text-tx3' : p >= 90 ? 'font-semibold text-red' : p >= 70 ? 'font-semibold text-yellow' : '';
   const f = forecastText(w, now);
+  // Simple mode (VM-2205): plain window names; the capacity estimate is a tooltip instead of a line.
+  const simple = useKitMode() === 'simple';
+  const label = (simple ? PLAIN_WINDOW_LABEL : WINDOW_LABEL)[w.key];
   return (
-    <div className="min-w-0" data-testid={`account-window-${w.key}`}>
+    <div
+      className="min-w-0"
+      data-testid={`account-window-${w.key}`}
+      title={
+        simple && w.capacity_usd !== null ? `about ${capacityLabel(w.capacity_usd)} fits in this limit` : undefined
+      }
+    >
       <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-[12px]">
-        <span className="text-tx2">{WINDOW_LABEL[w.key]}</span>
+        <span className="text-tx2">{label}</span>
         <span className="whitespace-nowrap text-tx3">
           <span className={`font-mono ${level}`}>{p === null ? 'unknown' : `${p}%`}</span>
           {w.resets_at ? ` · resets ${resetLabel(w.resets_at, now)}` : ''}
@@ -87,7 +102,7 @@ function WindowRow({ w, color, now }: { w: AccountUsageWindow; color: string; no
       <span
         className="mt-1 block h-1.5 overflow-hidden rounded-full bg-s3"
         role="meter"
-        aria-label={p === null ? `${WINDOW_LABEL[w.key]}: unknown` : `${WINDOW_LABEL[w.key]}: ${p}% used`}
+        aria-label={p === null ? `${label}: unknown` : `${label}: ${p}% used`}
         aria-valuenow={p ?? undefined}
         aria-valuemin={0}
         aria-valuemax={100}
@@ -96,15 +111,17 @@ function WindowRow({ w, color, now }: { w: AccountUsageWindow; color: string; no
           <span className="block h-full rounded-full" style={{ width: `${p}%`, background: color }} />
         ) : null}
       </span>
-      <div className="mt-0.5 text-[11px] break-words text-tx3">
-        <span className="font-mono">{capacityLabel(w.used_usd)}</span> via VibeMachine
-        {w.capacity_usd !== null ? (
-          <>
-            {' · holds about '}
-            <span className="font-mono">{capacityLabel(w.capacity_usd)}</span>
-          </>
-        ) : null}
-      </div>
+      {simple ? null : (
+        <div className="mt-0.5 text-[11px] break-words text-tx3">
+          <span className="font-mono">{capacityLabel(w.used_usd)}</span> via VibeMachine
+          {w.capacity_usd !== null ? (
+            <>
+              {' · holds about '}
+              <span className="font-mono">{capacityLabel(w.capacity_usd)}</span>
+            </>
+          ) : null}
+        </div>
+      )}
       {f ? (
         <div
           className={`text-[11px] ${f.tone === 'red' ? 'font-semibold text-red' : f.tone === 'yellow' ? 'text-yellow' : 'text-tx3'}`}
@@ -365,6 +382,7 @@ function HistoryChart({ a, stepS, axis }: { a: AccountUsage; stepS: number; axis
 }
 
 function AccountBlock({ a, stepS, axis, now }: { a: AccountUsage; stepS: number; axis: ChartAxis; now: number }) {
+  const simple = useKitMode() === 'simple';
   return (
     <section
       aria-label={`Account ${a.name}`}
@@ -396,7 +414,21 @@ function AccountBlock({ a, stepS, axis, now }: { a: AccountUsage; stepS: number;
           <WindowRow key={w.key} w={w} color={SERIES[w.key].color} now={now} />
         ))}
       </div>
-      <HistoryChart a={a} stepS={stepS} axis={axis} />
+      {simple ? (
+        // Simple mode (VM-2205): one line on the range, the chart on demand.
+        <>
+          <p className="text-[12px] text-tx3">
+            {a.limited_min
+              ? `At its limit ${minutesLabel(a.limited_min)} in this range`
+              : 'Never at its limit in this range'}
+          </p>
+          <OnDemand label="History">
+            <HistoryChart a={a} stepS={stepS} axis={axis} />
+          </OnDemand>
+        </>
+      ) : (
+        <HistoryChart a={a} stepS={stepS} axis={axis} />
+      )}
     </section>
   );
 }
@@ -408,13 +440,14 @@ export function AccountsSection({ query, slug = '' }: { query: AccountUsageQuery
     refetchInterval: query.until ? false : 60_000,
   });
   const now = Date.now();
+  const simple = useKitMode() === 'simple';
   return (
     <Card>
       <CardHeader
         title="Accounts"
         right={
           <>
-            <span className="text-tx3 max-md:hidden">limit windows as the provider reports them</span>
+            {simple ? null : <span className="text-tx3 max-md:hidden">limit windows as the provider reports them</span>}
             <CsvButton
               what="the account history"
               name={csvName('usage', 'accounts', slug)}
