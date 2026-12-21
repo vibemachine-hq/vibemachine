@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { freeTestPort, listenOnTestPort } from '../test/ports.js';
 import { loadEnv } from './env.js';
-import { installShutdown, startMaster, type RunningMaster } from './server.js';
+import { accountLoginCheckOn, installShutdown, startMaster, type RunningMaster } from './server.js';
 
 let master: RunningMaster | undefined;
 let dir: string | undefined;
@@ -220,5 +220,14 @@ describe('master+node (task 32)', () => {
     master = await start('master');
     expect(master.localNode).toBeUndefined();
     expect(master.db.repos.nodes.list()).toEqual([]);
+  });
+});
+
+describe('account login check switch (VM-2208)', () => {
+  it('on by default, off on test masters unless asked for, off with VIBEM_ACCOUNT_LOGIN_CHECK=0', () => {
+    expect(accountLoginCheckOn({})).toBe(true);
+    expect(accountLoginCheckOn({ VIBEM_TESTING: '1' })).toBe(false);
+    expect(accountLoginCheckOn({ VIBEM_TESTING: '1', VIBEM_ACCOUNT_LOGIN_CHECK: '1' })).toBe(true);
+    expect(accountLoginCheckOn({ VIBEM_ACCOUNT_LOGIN_CHECK: 'off' })).toBe(false);
   });
 });

@@ -6103,6 +6103,20 @@ in `review` a test run would verify work that never reached the remote, and the 
 detection is on the master (older nodes report the same error text) and limited to `git push failed` entries, so the
 node's own refusals (VM-675), non-fast-forward pushes and network errors are not holds.
 
+### 2026-12-21 — Subscription logins are proven by free usage endpoints, never by a model call or a token refresh (VM-2208)
+
+From research VM-2178 (case A1) and VM-2189: a Claude setup token or a Claude/Codex node login that expired or was
+revoked showed only when the first run using it failed. The limits refresh (task 541) could prove it, but it is a model
+call that spends limits, so it cannot run on a schedule. The login check uses the endpoints the CLIs' own `/usage` and
+`/status` read instead: Claude's OAuth usage endpoint and ChatGPT's `wham/usage`. They take the login's access token,
+spend nothing, and answer 401 for a revoked token. Neither is a documented public API, so only an unambiguous 401 marks
+a login invalid; every other answer (scope 403, 429, 5xx, a changed shape, no network) is `unchecked` and changes
+nothing. A setup token has only the inference scope, so the usage endpoint is expected to answer a valid one with a
+scope 403, which counts as accepted. The node never refreshes a token for the check: Claude and Codex rotate refresh
+tokens, and a refresh whose write is lost burns the login (task 209). An idle login whose access token has expired
+therefore stays `unchecked` until its next session. The node capability is a `hello.capabilities` flag
+(`account_auth_check`) rather than a protocol bump, as for `smoke_run`: older nodes never get the message.
+
 ### 2026-12-21 — The pipeline dry-run logs in to its targets (VM-2192)
 
 From research VM-2178 (case P1): an SSH step with a wrong password passed the dry-run, which only compared the host

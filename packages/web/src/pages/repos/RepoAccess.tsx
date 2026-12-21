@@ -4,14 +4,17 @@
  * integration, merge_to's branch protection (VM-2184). Shows ok or the error in words; an SSH host
  * not trusted yet lists its key fingerprints, each with "Trust" after the owner checked it with the server's owner;
  * a refused key shows its public key to add on the remote. Runs once by itself right after the repo was saved.
+ * Rendered in the shared Test connection block (VM-2186): the line and the read / push / merge checks come from
+ * `fromRepoAccess`, the key, host keys and notes render under it.
  */
 import { useMutation } from '@tanstack/react-query';
 import type { Project, Repo, RepoAccessResult } from '@vibem/shared';
-import { CircleCheck, CircleX, ShieldQuestion } from 'lucide-react';
+import { ShieldQuestion } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
-import { ErrorLine } from '../../ui/kit.js';
+import { fromError, fromRepoAccess } from '../../ui/connectionTest.js';
 import { SshPublicKey } from '../../ui/SshKeyField.js';
+import { ConnectionResultView, TestConnection, type ConnectionTestState } from '../../ui/TestConnection.js';
 import { Button } from '../controls.js';
 
 const mono = 'font-mono text-[12px]';
@@ -36,23 +39,30 @@ export function RepoAccess({ repo, project, auto = false }: { repo: Repo; projec
   const r = test.data;
   // An answer for another remote (the repo changed since) is stale.
   const shown = r && r.remote === repo.remote ? r : null;
+  const result = test.error ? fromError(errorMessage(test.error)) : shown ? fromRepoAccess(shown) : null;
+  const state: ConnectionTestState = {
+    test: () => test.mutate(undefined),
+    pending: test.isPending,
+    result,
+    stale: false,
+    failed: result !== null && !result.ok,
+    show: () => undefined,
+  };
   return (
     <div className="flex min-w-0 flex-col gap-2 border-t border-bd px-4 py-3 text-[13px]" data-testid="repo-access">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <span className="font-semibold">Access</span>
-        <span className="min-w-0 flex-1 text-[12px] text-tx3">
-          Read and push rights from the master with the key or credential runs use (nothing is pushed).
-        </span>
-        <Button disabled={test.isPending} onClick={() => test.mutate(undefined)}>
-          {test.isPending ? 'Testing…' : 'Test access'}
-        </Button>
-      </div>
-      {test.error ? <ErrorLine className="text-[12px]">{errorMessage(test.error)}</ErrorLine> : null}
-      {shown ? <AccessResult r={shown} pending={test.isPending} onTrust={(fp) => test.mutate(fp)} /> : null}
+      <span className="font-semibold">Access</span>
+      <TestConnection
+        state={state}
+        label="Test access"
+        hint="Read and push rights from the master with the key or credential runs use (nothing is pushed)."
+      >
+        {shown ? <AccessDetails r={shown} pending={test.isPending} onTrust={(fp) => test.mutate(fp)} /> : null}
+      </TestConnection>
     </div>
   );
 }
 
+/** A repo access result in the shared result view (VM-2186): the line and checks, then its details. */
 export function AccessResult({
   r,
   pending,
@@ -65,6 +75,28 @@ export function AccessResult({
   /** What a key without a vault name is (a pasted key before its project exists, VM-2185). */
   unnamedKey?: string;
 }) {
+  return (
+    <ConnectionResultView result={fromRepoAccess(r)}>
+      <AccessDetails r={r} pending={pending} onTrust={onTrust} unnamedKey={unnamedKey} />
+    </ConnectionResultView>
+  );
+}
+
+/**
+ * What a repo access test adds to its line: the key used; after a read, the push and protection notes the line does
+ * not say (VM-2184); after a failure, the SSH host key to trust or the public key to add.
+ */
+function AccessDetails({
+  r,
+  pending,
+  onTrust,
+  unnamedKey = 'the project deploy key',
+}: {
+  r: RepoAccessResult;
+  pending: boolean;
+  onTrust: (fingerprint: string) => void;
+  unnamedKey?: string;
+}) {
   const keyLine = r.key ? (
     <span className="text-[12px] text-tx3 [overflow-wrap:anywhere]">
       {'key: '}
@@ -73,10 +105,8 @@ export function AccessResult({
     </span>
   ) : null;
   if (!r.error) {
-    // The read worked (VM-2184): push rights and merge_to protection next to it.
     const write = r.write;
     const prot = r.protection;
-    const branches = `the remote lists ${r.heads} branch${r.heads === 1 ? '' : 'es'}`;
     const refusal =
       write?.state === 'refused' ? write.message : prot?.state === 'blocked' && !r.ok ? prot.message : null;
     const notes = [
@@ -84,20 +114,7 @@ export function AccessResult({
       prot && prot.message !== refusal ? `Branch protection on ${prot.provider}: ${prot.message}.` : null,
     ].filter((n): n is string => !!n);
     return (
-      <div className="flex min-w-0 flex-col gap-0.5" role="status">
-        {refusal ? (
-          <span className="flex min-w-0 items-start gap-1.5 text-red" data-testid="repo-access-refused">
-            <CircleX size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-            <span className="min-w-0 [overflow-wrap:anywhere]">{sentence(`Read ok · ${refusal}`)}</span>
-          </span>
-        ) : (
-          <span className="flex min-w-0 items-start gap-1.5 text-green">
-            <CircleCheck size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-            <span className="min-w-0 [overflow-wrap:anywhere]">
-              {write?.state === 'ok' ? `Access ok: read and push · ${branches}.` : sentence(`Access ok: ${branches}`)}
-            </span>
-          </span>
-        )}
+      <>
         {notes.map((n) => (
           <span key={n} className="text-[12px] text-tx3 [overflow-wrap:anywhere]">
             {n}
@@ -111,24 +128,17 @@ export function AccessResult({
             intro="The remote must give this key write access:"
           />
         ) : null}
-      </div>
+      </>
     );
   }
   const host = r.host_key;
   return (
-    <div className="flex min-w-0 flex-col gap-2" role="status">
-      <span className="flex min-w-0 items-start gap-1.5 text-red">
-        {host ? (
-          <ShieldQuestion size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-        ) : (
-          <CircleX size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-        )}
-        <span className="min-w-0 [overflow-wrap:anywhere]">{sentence(r.error?.message ?? 'access failed')}</span>
-      </span>
+    <>
       {keyLine}
       {host ? (
         <div className="flex min-w-0 flex-col gap-1.5 rounded-md border border-bd bg-s1 px-3 py-2 text-[12px]">
-          <span className="text-tx2">
+          <span className="flex min-w-0 items-start gap-1.5 text-tx2">
+            <ShieldQuestion size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
             {host.state === 'unknown'
               ? `${host.host} is not trusted yet. It offers these host keys:`
               : `${host.host} offers a different host key than the pinned one — the server was reinstalled, or someone intercepts the connection:`}
@@ -152,6 +162,6 @@ export function AccessResult({
       {r.key?.public_key && (r.error?.code === 'auth_failed' || r.error?.code === 'not_found') ? (
         <SshPublicKey value={r.key.public_key} remote={r.remote} intro="The remote must know this public key:" />
       ) : null}
-    </div>
+    </>
   );
 }

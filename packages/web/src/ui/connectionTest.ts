@@ -1,0 +1,161 @@
+/**
+ * The "Test connection" pattern of setup dialogs (task VM-2186, research VM-2178): one result shape every setup test
+ * maps to (integrations, accounts, repos, MCP servers), and the rules the dialogs share:
+ * 1. a Test button in the dialog tests the draft (nothing is stored);
+ * 2. a failing test turns the dialog's Add / Save into "Add anyway" / "Save anyway" (half-ready setups stay possible:
+ *    a node not connected yet, a token minted later);
+ * 3. the stored entity is tested right after save, and a failure stays in view instead of being swallowed;
+ * 4. the test passes only when the capabilities the entity's roles need are there (git: push and merge, notify: send,
+ *    registry: pull and push), not merely when the service answers.
+ */
+import type { IntegrationTestResult, McpCheckList, RepoAccessResult } from '@vibem/shared';
+
+/** One thing a test checked: a capability (`push`), a node (`node-a`), an access (`read`). */
+export interface ConnectionCheck {
+  name: string;
+  ok: boolean;
+  detail: string | null;
+  /** The role that needs it (`git`, `notify`, …): a failed check with a role fails the whole test. */
+  needed_by: string | null;
+}
+
+/** What a setup test found, in the words a dialog shows. */
+export interface ConnectionResult {
+  /** The service answered and every check a role needs passed. */
+  ok: boolean;
+  /** One line: `ok · as vibem-bot` or the reason it failed. */
+  summary: string;
+  checks: ConnectionCheck[];
+  tested_at: string | null;
+}
+
+/** Capabilities each integration kind (role) needs to do its job (VM-2186; names as the adapters report them). */
+export const ROLE_CAPABILITIES: Readonly<Record<string, readonly string[]>> = {
+  git: ['push', 'merge'],
+  notify: ['send'],
+  registry: ['registry.pull', 'registry.push'],
+};
+
+/** The role (kind) among `kinds` that needs capability `name`, or null. */
+export function roleNeeding(name: string, kinds: readonly string[]): string | null {
+  return kinds.find((k) => ROLE_CAPABILITIES[k]?.includes(name)) ?? null;
+}
+
+const sentence = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1)}`;
+
+/**
+ * An integration (or AI account) test for an integration of `kinds`: a capability its role needs that the credential
+ * lacks fails the test, with the missing scopes in its line (VM-2186: a read-only Gitea token passed as "ok").
+ */
+export function fromIntegrationTest(r: IntegrationTestResult, kinds: readonly string[]): ConnectionResult {
+  const checks: ConnectionCheck[] = r.capabilities.map((c) => ({
+    name: c.name,
+    ok: c.ok,
+    detail:
+      [c.missing_scopes.length ? `missing ${c.missing_scopes.join(', ')}` : null, c.detail]
+        .filter(Boolean)
+        .join(' · ') || null,
+    needed_by: roleNeeding(c.name, kinds),
+  }));
+  const lacking = checks.filter((c) => !c.ok && c.needed_by);
+  if (!r.ok) {
+    return {
+      ok: false,
+      summary: sentence(r.error ?? (r.reachable ? 'the test failed' : 'not reachable')),
+      checks,
+      tested_at: r.tested_at,
+    };
+  }
+  if (lacking.length) {
+    return {
+      ok: false,
+      summary: `Reachable, but it cannot ${lacking.map((c) => `${c.name} (${c.needed_by})`).join(', ')}`,
+      checks,
+      tested_at: r.tested_at,
+    };
+  }
+  const parts = ['Works'];
+  if (r.version) parts.push(`version ${r.version}`);
+  if (r.identity) parts.push(`as ${r.identity}`);
+  if (r.missing_scopes.length) parts.push(`not needed but missing: ${r.missing_scopes.join(', ')}`);
+  return { ok: true, summary: parts.join(' · '), checks, tested_at: r.tested_at };
+}
+
+/**
+ * A repo's "Test access": `git ls-remote` with what runs use, then push rights and merge_to's branch protection
+ * (VM-2184). Read, push and merge are what the git role needs; a push the remote refuses or a protected merge_to the
+ * user may not push to fails it. A push the check could not tell, or a protection it could not read, is no check.
+ */
+export function fromRepoAccess(r: RepoAccessResult): ConnectionResult {
+  if (r.error) {
+    return {
+      ok: false,
+      summary: sentence(r.error.message.replace(/[.]?$/, '.')),
+      // The line already says why: no second reason under the pill.
+      checks: [{ name: 'read', ok: false, detail: null, needed_by: 'git' }],
+      tested_at: null,
+    };
+  }
+  const checks: ConnectionCheck[] = [{ name: 'read', ok: true, detail: null, needed_by: 'git' }];
+  const write = r.write;
+  const prot = r.protection;
+  if (write?.state === 'ok' || write?.state === 'refused') {
+    checks.push({ name: 'push', ok: write.state === 'ok', detail: null, needed_by: 'git' });
+  }
+  const blocked = prot?.state === 'blocked' && !r.ok;
+  if (prot?.state === 'blocked' || prot?.state === 'protected' || prot?.state === 'open') {
+    checks.push({ name: 'merge', ok: !blocked, detail: null, needed_by: 'git' });
+  }
+  const branches = `the remote lists ${r.heads} branch${r.heads === 1 ? '' : 'es'}`;
+  const refusal = write?.state === 'refused' ? write.message : blocked ? prot.message : null;
+  if (refusal)
+    return { ok: false, summary: sentence(`read ok · ${refusal}`.replace(/[.]?$/, '.')), checks, tested_at: null };
+  return {
+    ok: r.ok,
+    summary: write?.state === 'ok' ? `Access ok: read and push · ${branches}.` : `Access ok: ${branches}.`,
+    checks,
+    tested_at: null,
+  };
+}
+
+/** An MCP server's check on the connected nodes: it passes when every node listed its tools. */
+export function fromMcpChecks(list: McpCheckList): ConnectionResult {
+  const checks: ConnectionCheck[] = list.checks.map((c) => ({
+    name: c.node_name,
+    ok: c.ok,
+    detail: c.ok ? `${c.tools.length} tool${c.tools.length === 1 ? '' : 's'}` : c.error,
+    needed_by: 'runs',
+  }));
+  const failed = checks.filter((c) => !c.ok);
+  const latest =
+    list.checks
+      .map((c) => c.checked_at)
+      .sort()
+      .at(-1) ?? null;
+  if (!checks.length) return { ok: false, summary: 'No node checked it', checks, tested_at: latest };
+  if (failed.length) {
+    return {
+      ok: false,
+      summary: `Failed on ${failed.map((c) => c.name).join(', ')}${failed[0]!.detail ? `: ${failed[0]!.detail}` : ''}`,
+      checks,
+      tested_at: latest,
+    };
+  }
+  const tools = Math.max(...list.checks.map((c) => c.tools.length));
+  return {
+    ok: true,
+    summary: `Works on ${checks.length} node${checks.length === 1 ? '' : 's'} · ${tools} tool${tools === 1 ? '' : 's'}`,
+    checks,
+    tested_at: latest,
+  };
+}
+
+/** A failed call of the test itself (refused, offline): a failed result with the error. */
+export function fromError(message: string): ConnectionResult {
+  return { ok: false, summary: sentence(message), checks: [], tested_at: null };
+}
+
+/** The dialog's primary label: `Add` / `Save`, or `Add anyway` / `Save anyway` after a failed test of this draft. */
+export function anywayLabel(base: string, failed: boolean): string {
+  return failed ? `${base} anyway` : base;
+}
