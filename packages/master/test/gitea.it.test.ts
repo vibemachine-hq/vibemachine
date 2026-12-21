@@ -267,7 +267,15 @@ describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a rea
     const pushTok = await git.issueScopedToken({ principal: 'it-ta', tokenName: 'vibem-runs-push', repos });
     await push('it-ta-code', pushTok.username, pushTok.token);
     const remote = `${url}/${owner}/it-ta-code.git`;
-    const head = await git.branchHead('it-ta-code', 'main');
+    // Gitea records pushed branches in its database asynchronously: the branch API knows main a moment later.
+    const head = await vi.waitFor(
+      async () => {
+        const sha = await git.branchHead('it-ta-code', 'main');
+        if (!sha) throw new Error('main not listed yet');
+        return sha;
+      },
+      { timeout: 15_000, interval: 250 },
+    );
     const repo = {
       id: 'r',
       project_id: 'p',
@@ -307,21 +315,25 @@ describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a rea
       ok: true,
       write: { state: 'ok' },
     });
-    // Branch protection (task 287 keeps the admin able to push): open, then protected for the admin, blocked for
-    // the collaborator's own token.
-    const linked =
-      (g: GitProvider): RepoAccessDeps['branchAccess'] =>
-      async (_r, branch) => ({
-        provider: 'gitea',
-        access: await g.branchPushAccess!('it-ta-code', branch),
-      });
-    const asUser = giteaViaAdapter({ url: baseUrl, owner, token: () => pushTok.token });
+    // Branch protection: open; VibeMachine's own (task 287) keeps its admin able to push; a rule without push for
+    // anyone (research VM-2178 case R3) blocks merges.
+    const linked: RepoAccessDeps['branchAccess'] = async (_r, branch) => ({
+      provider: 'gitea',
+      access: await git.branchPushAccess('it-ta-code', branch),
+    });
     const admin = { username: 'x', password: token! };
-    expect((await access(admin, linked(git))).protection).toMatchObject({ state: 'open' });
+    expect((await access(admin, linked)).protection).toMatchObject({ state: 'open' });
     await git.protectBranches!({ repo: 'it-ta-code', branches: ['main'] });
-    expect((await access(admin, linked(git))).protection).toMatchObject({ state: 'protected' });
-    expect(await access({ username: pushTok.username, password: pushTok.token }, linked(asUser))).toMatchObject({
+    expect(await access(admin, linked)).toMatchObject({ ok: true, protection: { state: 'protected' } });
+    const patched = await fetch(`${url}/api/v1/repos/${owner}/it-ta-code/branch_protections/main`, {
+      method: 'PATCH',
+      headers: { authorization: `token ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ enable_push: false }),
+    });
+    expect(patched.status).toBe(200);
+    expect(await access(admin, linked)).toMatchObject({
       ok: false,
+      error: null,
       write: { state: 'ok' },
       protection: { state: 'blocked', branch: 'main' },
     });
