@@ -5,6 +5,7 @@ import { githubReleaseSource } from './updates/release-check.js';
 import type { FastifyInstance } from 'fastify';
 import { cliBundleSource, NodeDataDir } from '@vibem/node';
 import { buildApp } from './app.js';
+import { fakeIntegrationsEnabled, fakeProviderFetch } from './extensions.js';
 import { createMasterDatabase, type MasterDatabase } from './db/index.js';
 import { applyDataMigrations, DATA_MIGRATIONS } from './db/data-migrations.js';
 import { BackupService } from './backups/service.js';
@@ -140,6 +141,8 @@ export async function startMaster(
       // Login checks of Claude/Codex accounts (VM-2208): free provider calls every 6 h. Off for test masters
       // (VIBEM_TESTING=1) unless VIBEM_ACCOUNT_LOGIN_CHECK=1; VIBEM_ACCOUNT_LOGIN_CHECK=0 turns it off.
       accountLoginCheck: accountLoginCheckOn(process.env),
+      // UI e2e masters (VIBEM_TESTING=1 + VIBEM_TEST_FAKE_INTEGRATIONS=1): API key checks answer from a fake (VM-2216).
+      ...(fakeIntegrationsEnabled(process.env) ? { providerFetch: fakeProviderFetch } : {}),
       ...(env.dbPath === ':memory:' ? {} : { releaseStateFile: join(env.dataDir, 'update-check.json') }),
     });
     built = app;

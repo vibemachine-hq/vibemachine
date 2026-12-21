@@ -38,6 +38,7 @@ import { GhcrRegistryAdapter } from './registry/ghcr-adapter.js';
 import { HarborRegistryAdapter } from './registry/harbor-adapter.js';
 import { OciRegistryAdapter } from './registry/oci-adapter.js';
 import type { SecretVault } from './secrets/index.js';
+import type { FetchLike as ProviderFetch } from './integrations/ai-accounts.js';
 
 export interface MasterExtensionsInput {
   env: Pick<MasterEnv, 'gitProvider' | 'giteaUrl' | 'giteaOwner' | 'giteaTokenSecret'> &
@@ -61,6 +62,18 @@ export interface MasterExtensionsInput {
 export function fakeIntegrationsEnabled(processEnv: NodeJS.ProcessEnv): boolean {
   return processEnv.VIBEM_TESTING === '1' && processEnv.VIBEM_TEST_FAKE_INTEGRATIONS === '1';
 }
+
+/**
+ * The AI providers' model lists on a test master with fake integrations (VM-2216): the API key check of an added
+ * account (VM-2189) never reaches the real provider from UI e2e. Every key is accepted, except one containing
+ * `refused` (HTTP 401, the refused-key path); a key containing `unreachable` fails like a network error.
+ */
+export const fakeProviderFetch: ProviderFetch = (_url, init) => {
+  const auth = `${init.headers['x-api-key'] ?? ''} ${init.headers.authorization ?? ''}`;
+  if (auth.includes('unreachable')) return Promise.reject(new Error('fake provider not reachable'));
+  if (auth.includes('refused')) return Promise.resolve({ status: 401, ok: false, json: () => Promise.resolve({}) });
+  return Promise.resolve({ status: 200, ok: true, json: () => Promise.resolve({ data: [] }) });
+};
 
 /**
  * Registers the master's built-ins (git: `none`, `builtin` with a data dir, `gitea` when configured) and the git
