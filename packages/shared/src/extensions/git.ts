@@ -430,6 +430,16 @@ export interface RepoRule {
   parameters?: Record<string, unknown>;
 }
 
+/** Branch protection of one branch as the provider's identity sees it (VM-2184). */
+export interface BranchPushAccess {
+  /** Any protection (protected branch, ruleset) applies to the branch. */
+  protected: boolean;
+  /** The provider's identity may push to it; null when the host does not tell (GitHub: protection read only). */
+  canPush: boolean | null;
+  /** What protects it, in the host's words (rule name, `push: maintainers`, …); absent when unknown. */
+  rule?: string;
+}
+
 /** A repository ruleset (VM-1769: `vibem repo rulesets`, op `repo.rulesets`; GitHub rulesets). */
 export interface RepoRuleset {
   id: string;
@@ -672,6 +682,11 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
    * asks for it.
    */
   rulesets?(repo: string, opts?: { branch?: string }): Promise<RepoRuleset[]>;
+  /**
+   * Whether the provider's own identity (the user VibeMachine acts as) may push to `branch` (VM-2184, repo "Test
+   * access"): branch protection read through the API, nothing written. Null when the branch does not exist.
+   */
+  branchPushAccess?(repo: string, branch: string): Promise<BranchPushAccess | null>;
   ensureWebhook?(input: EnsureWebhookInput): Promise<{ status: 'created' | 'updated'; events: string[] }>;
 }
 

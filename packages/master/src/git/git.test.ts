@@ -429,6 +429,25 @@ describe('GiteaProvider.mergeBranch on an empty repo (VM-69)', () => {
   });
 });
 
+describe('GiteaProvider.branchPushAccess (VM-2184)', () => {
+  it("reads protected and user_can_push of the token's user from the branch; a missing branch is null", async () => {
+    const { calls, fetchFn } = scripted({
+      ...base,
+      'GET /repos/vibem/shop-code/branches/main': () => [
+        200,
+        { name: 'main', protected: true, user_can_push: false, effective_branch_protection_name: 'main' },
+      ],
+      'GET /repos/vibem/shop-code/branches/dev': () => [200, { name: 'dev', protected: false, user_can_push: true }],
+      'GET /repos/vibem/shop-code/branches/gone': () => [404, { message: 'not found' }],
+    });
+    const p = provider(fetchFn);
+    expect(await p.branchPushAccess('shop-code', 'main')).toEqual({ protected: true, canPush: false, rule: 'main' });
+    expect(await p.branchPushAccess('shop-code', 'dev')).toEqual({ protected: false, canPush: true });
+    expect(await p.branchPushAccess('shop-code', 'gone')).toBeNull();
+    expect(calls.every((c) => c.method === 'GET')).toBe(true);
+  });
+});
+
 describe('createGitProvider (task 14)', () => {
   const env = {
     gitProvider: 'gitea' as const,

@@ -140,6 +140,26 @@ describe('claude/codex integration adapters (VM-824)', () => {
     const gone = new AccountIntegrationAdapter('claude', { account: () => undefined });
     expect(await gone.health(cfg())).toMatchObject({ ok: false });
   });
+
+  it('an API key never checked or used is not ok but unchecked; an accepted Test marks it checked (VM-2189)', async () => {
+    let checked: string | null = null;
+    const accepted: string[] = [];
+    const a = new AccountIntegrationAdapter('claude', {
+      account: () => account({ kind: 'api_key', secret: 'K', nodes: [], checked_at: checked }),
+      fetch,
+      accepted: (id) => accepted.push(id),
+    });
+    expect(await a.health(cfg({ secret: KEY, kind: 'api_key' }))).toEqual({ ok: true, unchecked: true });
+    expect(calls).toEqual([]);
+    expect((await a.test(cfg({ secret: KEY, kind: 'api_key' }))).ok).toBe(true);
+    expect(accepted).toEqual(['acc-1']);
+    checked = '2026-12-21T10:00:00.000Z';
+    expect(await a.health(cfg({ secret: KEY, kind: 'api_key' }))).toEqual({ ok: true });
+    // A refused key is no acceptance.
+    status = 401;
+    expect((await a.test(cfg({ secret: KEY, kind: 'api_key' }))).ok).toBe(false);
+    expect(accepted).toHaveLength(1);
+  });
 });
 
 describe('account integrations in the service (VM-824)', () => {
@@ -184,5 +204,13 @@ describe('account integrations in the service (VM-824)', () => {
     mdb.repos.accounts.update(acc.id, { nodes: ['n1'] });
     expect((await service.test(acc.id, 'owner')).ok).toBe(true);
     expect(service.get(acc.id).health).toMatchObject({ state: 'ok', error: null, failures: 0 });
+  });
+
+  it('an account nothing proved yet keeps its health unknown (not checked), a session proves it (VM-2189)', async () => {
+    const acc = mdb.repos.accounts.create({ provider: 'claude', name: 'key-c', kind: 'subscription', nodes: [] });
+    syncLegacyIntegrations(mdb);
+    expect(await service.checkHealth(acc.id)).toMatchObject({ state: 'unknown', error: null });
+    mdb.repos.accounts.update(acc.id, { checked_at: '2026-12-21T10:00:00.000Z' });
+    expect(await service.checkHealth(acc.id)).toMatchObject({ state: 'ok' });
   });
 });

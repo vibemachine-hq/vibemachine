@@ -658,8 +658,32 @@ export const RepoAccessTest = named(
 );
 export type RepoAccessTest = z.input<typeof RepoAccessTest>;
 
+/**
+ * `POST /git/remote-access` (VM-2185): a remote tested before anything is saved (New project › Existing repository,
+ * the setup wizard's first project), with the credential the form holds — a vault secret name or a pasted value (an
+ * http(s) `user:password` / token, or an ssh private key); never stored. Without a key an ssh remote gets only its
+ * host key checked.
+ */
+export const RemoteAccessTest = named(
+  'RemoteAccessTest',
+  z.strictObject({
+    remote: RepoRemote,
+    credential: SecretInput.nullable().optional(),
+    /**
+     * The provider the new project goes to (default: the default provider): an http(s) remote it hosts, given without
+     * a credential, is tested with the provider's credential, as the project's runs will use it.
+     */
+    git_provider: NonEmptyString.optional(),
+    /** As in {@link RepoAccessTest}. */
+    accept_host_key: SshFingerprint.optional(),
+  }),
+);
+export type RemoteAccessTest = z.input<typeof RemoteAccessTest>;
+
 export const REPO_ACCESS_ERRORS = [
   'no_remote',
+  /** An ssh remote tested without a key (a new project's remote before its deploy key exists, VM-2185). */
+  'no_key',
   'auth_failed',
   'host_key_unknown',
   'host_key_changed',
@@ -667,6 +691,9 @@ export const REPO_ACCESS_ERRORS = [
   'unreachable',
   'failed',
 ] as const;
+
+export const REPO_ACCESS_WRITE = ['ok', 'refused', 'unknown', 'skipped'] as const;
+export const REPO_ACCESS_PROTECTION = ['open', 'protected', 'blocked', 'no_branch', 'unknown'] as const;
 
 export const RepoAccessResult = named(
   'RepoAccessResult',
@@ -693,6 +720,31 @@ export const RepoAccessResult = named(
     host_key: z
       .object({ host: z.string(), state: z.enum(['unknown', 'changed']), fingerprints: z.array(z.string()) })
       .nullable(),
+    /**
+     * Push rights (VM-2184), checked once the remote could be read: the `git-receive-pack` ref advertisement with the
+     * same key or credential (nothing is pushed). `refused`: the remote denies writing (a read-only token or deploy
+     * key); `unknown`: the check itself could not tell; `skipped`: a read-only or reference repo. Null when the read
+     * failed. A refused push makes `ok` false.
+     */
+    write: z
+      .object({ state: z.enum(REPO_ACCESS_WRITE), message: z.string() })
+      .nullable()
+      .default(null),
+    /**
+     * Branch protection of `merge_to` through the linked git integration (VM-2184; repos with provider access only).
+     * `open`: not protected; `protected`: protected, the integration's user may push (merges work); `blocked`: it may
+     * not (direct merges are refused: `ok` false); `no_branch`: merge_to does not exist yet; `unknown`: the host did not
+     * tell. Null without a linked integration that can tell.
+     */
+    protection: z
+      .object({
+        provider: z.string(),
+        branch: z.string(),
+        state: z.enum(REPO_ACCESS_PROTECTION),
+        message: z.string(),
+      })
+      .nullable()
+      .default(null),
   }),
 );
 export type RepoAccessResult = z.infer<typeof RepoAccessResult>;

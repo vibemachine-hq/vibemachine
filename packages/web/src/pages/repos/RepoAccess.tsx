@@ -1,8 +1,11 @@
 /**
  * "Test access" of a repo (VM-2176, owner): `git ls-remote` from the master with what runs use (the repo's SSH key or
- * the project deploy key, the pinned host keys; an http(s) credential). Shows ok or the error in words; an SSH host
+ * the project deploy key, the pinned host keys; an http(s) credential), then push rights and, with a linked git
+ * integration, merge_to's branch protection (VM-2184). Shows ok or the error in words; an SSH host
  * not trusted yet lists its key fingerprints, each with "Trust" after the owner checked it with the server's owner;
  * a refused key shows its public key to add on the remote. Runs once by itself right after the repo was saved.
+ * Rendered in the shared Test connection block (VM-2186): the line and the read / push / merge checks come from
+ * `fromRepoAccess`, the key, host keys and notes render under it.
  */
 import { useMutation } from '@tanstack/react-query';
 import type { Project, Repo, RepoAccessResult } from '@vibem/shared';
@@ -10,24 +13,15 @@ import { ShieldQuestion } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { fromError, fromRepoAccess } from '../../ui/connectionTest.js';
-import { ConnectionResultView, TestConnection, type ConnectionTestState } from '../../ui/TestConnection.js';
 import { SshPublicKey } from '../../ui/SshKeyField.js';
+import { ConnectionResultView, TestConnection, type ConnectionTestState } from '../../ui/TestConnection.js';
 import { Button } from '../controls.js';
 
 const mono = 'font-mono text-[12px]';
+/** The master's lower-case message as a sentence. */
+const sentence = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1)}${/[.!?]$/.test(s) ? '' : '.'}`;
 
-export function RepoAccess({
-  repo,
-  project,
-  auto = false,
-  initial,
-}: {
-  repo: Repo;
-  project: Project;
-  auto?: boolean;
-  /** A result the caller already has (New project tested the repo after creating it, VM-2186). */
-  initial?: RepoAccessResult | undefined;
-}) {
+export function RepoAccess({ repo, project, auto = false }: { repo: Repo; project: Project; auto?: boolean }) {
   const test = useMutation({
     mutationFn: (accept?: string) =>
       api.ops.testRepoAccess({
@@ -42,10 +36,9 @@ export function RepoAccess({
       test.mutate(undefined);
     }
   }, [auto, test]);
-  const r = test.data ?? initial;
+  const r = test.data;
   // An answer for another remote (the repo changed since) is stale.
   const shown = r && r.remote === repo.remote ? r : null;
-  // The shared Test connection block (VM-2186); the host key to trust and the key to add render under its result.
   const result = test.error ? fromError(errorMessage(test.error)) : shown ? fromRepoAccess(shown) : null;
   const state: ConnectionTestState = {
     test: () => test.mutate(undefined),
@@ -61,7 +54,7 @@ export function RepoAccess({
       <TestConnection
         state={state}
         label="Test access"
-        hint="git ls-remote from the master with the key or credential runs use."
+        hint="Read and push rights from the master with the key or credential runs use (nothing is pushed)."
       >
         {shown ? <AccessDetails r={shown} pending={test.isPending} onTrust={(fp) => test.mutate(fp)} /> : null}
       </TestConnection>
@@ -69,41 +62,75 @@ export function RepoAccess({
   );
 }
 
-/** A repo access result in the shared result view (the line, then its details). */
+/** A repo access result in the shared result view (VM-2186): the line and checks, then its details. */
 export function AccessResult({
   r,
   pending,
   onTrust,
+  unnamedKey = 'the project deploy key',
 }: {
   r: RepoAccessResult;
   pending: boolean;
   onTrust: (fingerprint: string) => void;
+  /** What a key without a vault name is (a pasted key before its project exists, VM-2185). */
+  unnamedKey?: string;
 }) {
   return (
     <ConnectionResultView result={fromRepoAccess(r)}>
-      <AccessDetails r={r} pending={pending} onTrust={onTrust} />
+      <AccessDetails r={r} pending={pending} onTrust={onTrust} unnamedKey={unnamedKey} />
     </ConnectionResultView>
   );
 }
 
-/** What a repo access test adds to its line: the key used, the SSH host key to trust, the public key to add. */
+/**
+ * What a repo access test adds to its line: the key used; after a read, the push and protection notes the line does
+ * not say (VM-2184); after a failure, the SSH host key to trust or the public key to add.
+ */
 function AccessDetails({
   r,
   pending,
   onTrust,
+  unnamedKey = 'the project deploy key',
 }: {
   r: RepoAccessResult;
   pending: boolean;
   onTrust: (fingerprint: string) => void;
+  unnamedKey?: string;
 }) {
   const keyLine = r.key ? (
     <span className="text-[12px] text-tx3 [overflow-wrap:anywhere]">
       {'key: '}
-      <span className={mono}>{r.key.secret ?? 'the project deploy key'}</span>
+      <span className={mono}>{r.key.secret ?? unnamedKey}</span>
       {r.key.fingerprint ? <span className={mono}>{` · ${r.key.fingerprint}`}</span> : null}
     </span>
   ) : null;
-  if (r.ok) return keyLine;
+  if (!r.error) {
+    const write = r.write;
+    const prot = r.protection;
+    const refusal =
+      write?.state === 'refused' ? write.message : prot?.state === 'blocked' && !r.ok ? prot.message : null;
+    const notes = [
+      write && write.state !== 'ok' && write.state !== 'refused' ? sentence(write.message) : null,
+      prot && prot.message !== refusal ? `Branch protection on ${prot.provider}: ${prot.message}.` : null,
+    ].filter((n): n is string => !!n);
+    return (
+      <>
+        {notes.map((n) => (
+          <span key={n} className="text-[12px] text-tx3 [overflow-wrap:anywhere]">
+            {n}
+          </span>
+        ))}
+        {keyLine}
+        {write?.state === 'refused' && r.key?.public_key ? (
+          <SshPublicKey
+            value={r.key.public_key}
+            remote={r.remote}
+            intro="The remote must give this key write access:"
+          />
+        ) : null}
+      </>
+    );
+  }
   const host = r.host_key;
   return (
     <>

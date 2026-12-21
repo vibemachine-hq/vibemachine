@@ -515,7 +515,8 @@ palette still jumps to Activity, Jobs and History by name.
   2. **Save anyway**: a failed test of the current draft turns the primary button into "Add anyway" / "Save anyway"
      (never a block: a node not connected yet or a token minted later are legitimate half-ready setups).
   3. **Test after save**: the stored entity is tested right away (integration test, the account's free check, repo
-     access, the MCP check on the connected nodes). A pass closes the dialog as before; a failure stays in view — the
+     access, the MCP check on the connected nodes; New project tests its existing repository before it creates the
+     project instead, with "Create anyway", VM-2185). A pass closes the dialog as before; a failure stays in view — the
      dialog turns into "<name> added" with the result and Done — unless the owner already chose "… anyway".
   A test passes only when the capabilities the roles need are there, not when the service merely answers
   (`ROLE_CAPABILITIES`: git → push and merge, notify → send, registry → pull and push); other missing scopes are named

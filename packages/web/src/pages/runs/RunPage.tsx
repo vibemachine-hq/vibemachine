@@ -291,6 +291,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           {/* The column the live transcript box fits into (VM-937): the box ends above the composer. */}
           <div data-fit-column className="flex min-w-0 flex-col gap-2">
             {wide ? null : banner}
+            <RunTaskStrip run={run} project={project} />
             <PromptRow run={run} />
             <SummaryRow run={run} />
             <RunTranscript
@@ -718,6 +719,31 @@ export function noTaskText(mode: Run['mode']): string {
     default:
       return 'No task linked (the agent picked its work).';
   }
+}
+
+/**
+ * The run's tasks above the transcript below the `lg` breakpoint (VM-2207), where the side column with the Task card is
+ * hidden: key (a link to the board), title and status. Nothing for a run without a task (its mode says why on wide
+ * screens only; the header already names the mode).
+ */
+export function RunTaskStrip({ run, project }: { run: Pick<Run, 'task_ids'>; project: Pick<Project, 'slug'> }) {
+  if (run.task_ids.length === 0) return null;
+  const board = `/projects/${encodeURIComponent(project.slug)}/board`;
+  return (
+    <section
+      className="flex min-w-0 flex-col rounded-md border border-bd bg-s1 px-2 py-1 lg:hidden"
+      aria-label={run.task_ids.length > 1 ? 'Tasks' : 'Task'}
+      data-testid="run-task-strip"
+    >
+      <ul className="flex min-w-0 flex-col gap-0.5">
+        {run.task_ids.map((id) => (
+          <li key={id} className="min-w-0">
+            <TaskChip id={id} board={board} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 }
 
 /** Right column of the transcript tab (task 382): linked tasks and the run's branches per repo. */
@@ -1197,7 +1223,7 @@ export function TaskChip({ id, board }: { id: string; board: string }) {
   return (
     <Link
       to={`${board}?task=${encodeURIComponent(t.key)}`}
-      className="flex min-w-0 items-center gap-2 rounded px-1 py-1 text-[13px] hover:bg-s2"
+      className="flex min-w-0 items-center gap-2 rounded px-1 py-1 text-[13px] hover:bg-s2 max-md:min-h-11"
     >
       <span className="shrink-0 font-mono text-[12px] text-tx3">{t.key}</span>
       <span className="min-w-0 flex-1 truncate" title={t.title}>

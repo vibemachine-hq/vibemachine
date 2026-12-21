@@ -81,21 +81,39 @@ export function fromIntegrationTest(r: IntegrationTestResult, kinds: readonly st
   return { ok: true, summary: parts.join(' · '), checks, tested_at: r.tested_at };
 }
 
-/** A repo's "Test access" (`git ls-remote` with what runs use). */
+/**
+ * A repo's "Test access": `git ls-remote` with what runs use, then push rights and merge_to's branch protection
+ * (VM-2184). Read, push and merge are what the git role needs; a push the remote refuses or a protected merge_to the
+ * user may not push to fails it. A push the check could not tell, or a protection it could not read, is no check.
+ */
 export function fromRepoAccess(r: RepoAccessResult): ConnectionResult {
-  if (r.ok) {
+  if (r.error) {
     return {
-      ok: true,
-      summary: `Access ok: the remote lists ${r.heads} branch${r.heads === 1 ? '' : 'es'}.`,
-      checks: [{ name: 'read', ok: true, detail: null, needed_by: 'git' }],
+      ok: false,
+      summary: sentence(r.error.message.replace(/[.]?$/, '.')),
+      // The line already says why: no second reason under the pill.
+      checks: [{ name: 'read', ok: false, detail: null, needed_by: 'git' }],
       tested_at: null,
     };
   }
+  const checks: ConnectionCheck[] = [{ name: 'read', ok: true, detail: null, needed_by: 'git' }];
+  const write = r.write;
+  const prot = r.protection;
+  if (write?.state === 'ok' || write?.state === 'refused') {
+    checks.push({ name: 'push', ok: write.state === 'ok', detail: null, needed_by: 'git' });
+  }
+  const blocked = prot?.state === 'blocked' && !r.ok;
+  if (prot?.state === 'blocked' || prot?.state === 'protected' || prot?.state === 'open') {
+    checks.push({ name: 'merge', ok: !blocked, detail: null, needed_by: 'git' });
+  }
+  const branches = `the remote lists ${r.heads} branch${r.heads === 1 ? '' : 'es'}`;
+  const refusal = write?.state === 'refused' ? write.message : blocked ? prot.message : null;
+  if (refusal)
+    return { ok: false, summary: sentence(`read ok · ${refusal}`.replace(/[.]?$/, '.')), checks, tested_at: null };
   return {
-    ok: false,
-    summary: sentence((r.error?.message ?? 'access failed').replace(/[.]?$/, '.')),
-    // The line already says why: no second reason under the pill.
-    checks: [{ name: 'read', ok: false, detail: null, needed_by: 'git' }],
+    ok: r.ok,
+    summary: write?.state === 'ok' ? `Access ok: read and push · ${branches}.` : `Access ok: ${branches}.`,
+    checks,
     tested_at: null,
   };
 }

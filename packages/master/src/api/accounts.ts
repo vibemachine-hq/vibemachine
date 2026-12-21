@@ -73,8 +73,8 @@ export function registerAccountRoutes(
       },
     ),
   );
-  registerRoute(api, routes.createAccount, deps, ({ body, principal }) =>
-    service.present(service.create(body, actorOf(principal))),
+  registerRoute(api, routes.createAccount, deps, async ({ body, principal }) =>
+    service.present(await service.createChecked(body, actorOf(principal))),
   );
   registerRoute(api, routes.getAccount, deps, ({ params }) => service.present(service.load(params.id)));
   registerRoute(api, routes.updateAccount, deps, ({ params, body, principal, request, expectVersion }) => {

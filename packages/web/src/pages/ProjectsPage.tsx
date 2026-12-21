@@ -4,7 +4,7 @@
  * New project dialog shares the guided setup's new or existing repository form, provider choice and templates.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { MilestoneView, Project, Repo, RepoAccessResult, Run, RunStats, Task } from '@vibem/shared';
+import type { MilestoneView, Project, Run, RunStats, Task } from '@vibem/shared';
 import { slugify, uniqueSlug } from '@vibem/shared/light';
 import { ChevronDown, MoreHorizontal, Pin, Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
@@ -31,8 +31,8 @@ import { NewWorkshopDialog } from './workshop/NewWorkshop.js';
 import { ImportProjectDialog } from './projects/ProjectArchive.js';
 import { DormantPill, KindPill } from './workshop/WorkshopSummary.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
-import { RepoAccess } from './repos/RepoAccess.js';
-import { FirstProjectFields, firstProjectBody, type FirstProjectForm } from './FirstProjectFields.js';
+import { FirstProjectFields, firstProjectBody, remoteTestBody, type FirstProjectForm } from './FirstProjectFields.js';
+import { useRemoteCheck } from './repos/RemoteCheck.js';
 
 export const PROJECT_FILTERS = ['all', 'active', 'paused', 'done', 'archived', 'trash'] as const;
 export type ProjectFilter = (typeof PROJECT_FILTERS)[number];
@@ -537,18 +537,6 @@ export function NewProjectNameHint({
   );
 }
 
-/** The access test of a new project's first code repo with a remote (VM-2186), or null without one. */
-async function accessAfterCreate(project: Project): Promise<{ repo: Repo; access: RepoAccessResult } | null> {
-  const repos = (await api.ops.listRepos({ params: { id: project.id } })).items as Repo[];
-  const repo = repos.find((r) => r.remote && r.role === 'code') ?? repos.find((r) => r.remote);
-  if (!repo) return null;
-  const access = (await api.ops.testRepoAccess({
-    params: { id: project.id, repo: repo.id },
-    body: {},
-  })) as RepoAccessResult;
-  return { repo, access };
-}
-
 export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   const [form, setForm] = useState<FirstProjectForm>({
     source: 'new',
@@ -576,71 +564,27 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
-  const open = (p: Project) => {
-    onClose();
-    void navigate(`/projects/${encodeURIComponent(p.slug)}`);
-  };
-  // An existing repository's access is tested right after the project is created (VM-2186, test after save): a
-  // failure stays in this dialog with what to fix instead of surfacing at the first run.
-  const [failed, setFailed] = useState<{ project: Project; repo: Repo; access: RepoAccessResult } | null>(null);
   const create = useMutation({
-    mutationFn: async () => {
-      const project = (await api.ops.createProject({
+    mutationFn: () =>
+      api.ops.createProject({
         body: {
           ...('body' in projectBody ? projectBody.body : {}),
           ...(provider ? { git_provider: provider } : {}),
         } as never,
-      })) as Project;
-      if (form.source !== 'existing') return { project, check: null };
-      const check = await accessAfterCreate(project).catch(() => null);
-      return { project, check };
-    },
-    onSuccess: ({ project, check }) => {
+      }),
+    onSuccess: (p) => {
       void client.invalidateQueries({ queryKey: PROJECTS_KEY });
-      if (check && !check.access.ok) setFailed({ project, ...check });
-      else open(project);
+      onClose();
+      void navigate(`/projects/${encodeURIComponent(p.slug)}`);
     },
   });
+  // An existing repository is tested first (VM-2185); a failure asks for "Create anyway".
+  const remote = useRemoteCheck(remoteTestBody(form), provider || undefined);
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!('problem' in projectBody)) create.mutate();
+    if ('problem' in projectBody || remote.pending || create.isPending) return;
+    void remote.gate().then((go) => go && create.mutate());
   };
-  if (failed) {
-    return (
-      <div
-        ref={root}
-        className="fixed inset-0 z-40 flex items-start justify-center p-4 pt-[12vh]"
-        style={{ background: 'var(--scrim)' }}
-      >
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="new-project-title"
-          className="max-h-full w-full max-w-[520px] overflow-y-auto rounded-lg border border-bd bg-s1 p-5 shadow-xl"
-        >
-          <h2 id="new-project-title" className="mb-2 text-[16px] font-[650]">
-            {`${failed.project.name} created`}
-          </h2>
-          <p className="text-[13px] text-tx2">
-            Runs cannot reach its repository yet. Fix the access (a key or credential on the Repos page, a host key to
-            trust) before the first run, or open the project and fix it there.
-          </p>
-          <div className="-mx-4 mt-2">
-            <RepoAccess repo={failed.repo} project={failed.project} initial={failed.access} />
-          </div>
-          <div className="mt-5 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => open(failed.project)}
-              className="h-9 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2"
-            >
-              Open project
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
   return (
     <div
       ref={root}
@@ -678,6 +622,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
             intro={false}
             showSample={false}
             autoFocusName
+            remoteCheck={remote.view}
             nameHint={<NewProjectNameHint name={form.name} source={form.source} projects={allProjects.data} />}
           />
         </div>
@@ -719,10 +664,16 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
           </button>
           <button
             type="submit"
-            disabled={'problem' in projectBody || create.isPending}
+            disabled={'problem' in projectBody || create.isPending || remote.pending}
             className="h-9 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 disabled:opacity-50"
           >
-            {create.isPending ? 'Creating…' : 'Create project'}
+            {create.isPending
+              ? 'Creating…'
+              : remote.pending
+                ? 'Testing access…'
+                : remote.blocked
+                  ? 'Create anyway'
+                  : 'Create project'}
           </button>
         </div>
       </form>

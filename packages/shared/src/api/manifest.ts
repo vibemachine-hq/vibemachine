@@ -84,6 +84,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   testGitProvider: { operationId: 'testGitProvider', method: 'POST', path: '/git/providers/:name/test', body: false },
   setDefaultGitProvider: { operationId: 'setDefaultGitProvider', method: 'POST', path: '/git/providers/:name/default', body: false, deprecated: {"since_version":"0.4.0","since_date":"2026-12-06","removal_version":"0.6.0","removal_date":"2027-02-04","use":"PATCH /config integrations.roles.repo_host","successor":"/config"} },
   testGitRemote: { operationId: 'testGitRemote', method: 'POST', path: '/git/test', body: true },
+  testRemoteAccess: { operationId: 'testRemoteAccess', method: 'POST', path: '/git/remote-access', body: true },
   listIntegrations: { operationId: 'listIntegrations', method: 'GET', path: '/integrations', body: false },
   getIntegration: { operationId: 'getIntegration', method: 'GET', path: '/integrations/:ref', body: false },
   createIntegration: { operationId: 'createIntegration', method: 'POST', path: '/integrations', body: true },

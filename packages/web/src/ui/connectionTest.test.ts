@@ -87,12 +87,38 @@ describe('fromRepoAccess, fromMcpChecks, fromError (VM-2186)', () => {
     heads: 1,
     error: null,
     host_key: null,
+    write: null,
+    protection: null,
   };
   it('repo access: ok names the branches, a failure its reason as a sentence', () => {
     expect(fromRepoAccess(access)).toMatchObject({ ok: true, summary: 'Access ok: the remote lists 1 branch.' });
     expect(
       fromRepoAccess({ ...access, ok: false, heads: 0, error: { code: 'auth_failed', message: 'the remote refused' } }),
     ).toMatchObject({ ok: false, summary: 'The remote refused.' });
+  });
+  it('repo access: push and merge are git checks; a refused push or a blocked merge_to fails it (VM-2184)', () => {
+    const refused = fromRepoAccess({
+      ...access,
+      ok: false,
+      write: { state: 'refused', message: 'push refused (403): the credential cannot write' },
+    });
+    expect(refused.ok).toBe(false);
+    expect(refused.summary).toBe('Read ok · push refused (403): the credential cannot write.');
+    expect(refused.checks.map((c) => [c.name, c.ok])).toEqual([
+      ['read', true],
+      ['push', false],
+    ]);
+    const blocked = fromRepoAccess({
+      ...access,
+      ok: false,
+      write: { state: 'ok', message: 'push ok' },
+      protection: { provider: 'gitea', branch: 'main', state: 'blocked', message: 'main is protected' },
+    });
+    expect(blocked).toMatchObject({ ok: false, summary: 'Read ok · main is protected.' });
+    expect(blocked.checks.find((c) => c.name === 'merge')).toMatchObject({ ok: false, needed_by: 'git' });
+    const unknown = fromRepoAccess({ ...access, write: { state: 'unknown', message: 'push not checked' } });
+    expect(unknown).toMatchObject({ ok: true, summary: 'Access ok: the remote lists 1 branch.' });
+    expect(unknown.checks.map((c) => c.name)).toEqual(['read']);
   });
   it('mcp: passes when every node listed its tools, names the failing nodes otherwise', () => {
     const node = (name: string, ok: boolean, tools: string[], error: string | null = null) => ({
