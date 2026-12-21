@@ -616,6 +616,14 @@ describe('RunExecutor', () => {
     expect(spec.secretEnv?.VIBEM_GIT_PUSH_TOKEN).toBeUndefined();
     expect(JSON.stringify(spec.env)).not.toMatch(/git-read-tok|sentry-secret|git-push-tok/);
     expect(logs).toContain(`run ${RUN}: MCP server pusher skipped: needs VIBEM_GIT_PUSH_TOKEN in the run env`);
+    // …and in the run's own log as a warning (VM-2193).
+    expect(steps).toContainEqual(
+      expect.objectContaining({
+        step: 'tools',
+        state: 'warn',
+        detail: expect.stringMatching(/^MCP server left out of this session: pusher \(needs VIBEM_GIT_PUSH_TOKEN/),
+      }),
+    );
   });
 
   it('MCP servers (task 292): codex gets -c mcp_servers overrides and no file in CODEX_HOME', async () => {

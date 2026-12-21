@@ -57,6 +57,9 @@ import { clearDeletedRefs } from '../config/cleanup.js';
 import { renameInConfig, swapInModeLists } from '../config/rename-refs.js';
 import type { NodeMcpCheckResult } from '../nodes/service.js';
 
+/** How old a node's latest check of a server in use may get before the daily re-check runs it again (VM-2193). */
+export const MCP_RECHECK_AFTER_MS = 24 * 3_600_000;
+
 /** Key of an MCP server's "fails its check" health item on one node (task VM-166). */
 export const mcpCheckKey = (name: string, nodeId: string) => `mcp:${name}@${nodeId}`;
 
@@ -550,7 +553,7 @@ export class McpService {
    * secure channel (task 214): such entries are left out and listed in `skipped_env`. A failing check of an enabled
    * server raises a `node` inbox item when the node's previous check was not failing already.
    */
-  async check(ref: string, req: McpCheckRequest = {}): Promise<McpCheckList> {
+  async check(ref: string, req: McpCheckRequest = {}, actor = 'owner'): Promise<McpCheckList> {
     const entry = this.get(ref);
     const name = entry.name;
     const nodes = this.nodes;
@@ -598,7 +601,7 @@ export class McpService {
       });
       this.deps.events?.publish({
         type: 'mcp.checked',
-        actor: 'owner',
+        actor,
         node_id: node.id,
         summary: `MCP ${name} on ${node.name}: ${res.ok ? `${res.tools.length} tools, ~${res.schema_tokens} tokens` : 'failed'}`,
         data: { name, node_id: node.id, ok: res.ok, tools: res.tools.length, schema_tokens: res.schema_tokens },
@@ -624,6 +627,53 @@ export class McpService {
       }
     }
     return this.checks(name);
+  }
+
+  /**
+   * Catalog servers some run gets (VM-2193): enabled entries named by a mode's list of any active project — those runs
+   * get or lose them by their checks — failing ones included, so a passing re-check brings them back. Not the built-in
+   * `vibem` server (checked on the master) or integration entries (their integration has its own health).
+   */
+  serversInUse(): string[] {
+    const names = new Set<string>();
+    for (const project of this.repos.projects.list({ status: 'active' })) {
+      for (const mode of RUN_MODES) {
+        const p = this.forProject(project, mode);
+        for (const name of [...p.servers.map((s) => s.name), ...p.failing]) {
+          const entry = this.repos.mcpCatalog.get(name);
+          if (entry?.enabled && !isVibemMcp(entry)) names.add(name);
+        }
+      }
+    }
+    return [...names].sort();
+  }
+
+  /**
+   * The daily re-check (VM-2193): every server in use ({@link serversInUse}) on every connected node whose latest
+   * check is older than {@link MCP_RECHECK_AFTER_MS} (or missing), one at a time. A failing one raises the server's
+   * "fails its check" health item like a manual check, a passing one resolves it. Never throws; answers what ran.
+   */
+  async recheckDue(log?: (msg: string, err?: unknown) => void): Promise<{ name: string; node_id: string }[]> {
+    const nodes = this.nodes;
+    if (!nodes) return [];
+    const connected = nodes.connectedNodes();
+    if (connected.length === 0) return [];
+    const now = (this.deps.now ?? Date.now)();
+    const ran: { name: string; node_id: string }[] = [];
+    for (const name of this.serversInUse()) {
+      for (const node of connected) {
+        const last = this.repos.mcpChecks.get(name, node.id);
+        if (last && now - Date.parse(last.checked_at) < MCP_RECHECK_AFTER_MS) continue;
+        try {
+          await this.check(name, { node: node.id }, 'system');
+          ran.push({ name, node_id: node.id });
+        } catch (err) {
+          // The node went away or timed out: the next tick tries again (nothing was recorded).
+          log?.(`MCP re-check of ${name} on ${node.name} did not run`, err);
+        }
+      }
+    }
+    return ran;
   }
 
   /**
