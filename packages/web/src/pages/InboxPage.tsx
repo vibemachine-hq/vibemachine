@@ -2662,7 +2662,7 @@ function DetailCard({
             </span>
           ) : null}
           {simple ? null : (
-            <span className="min-w-0 break-words">
+            <span className="min-w-0 break-words" data-testid="created-by">
               by <CreatedBy by={item.created_by} info={info} />
             </span>
           )}
