@@ -22,6 +22,7 @@ import {
   type Run,
   type UsageWindow,
 } from '@vibem/shared';
+import type { AccountAuthCheckResult } from '@vibem/shared';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
@@ -1224,6 +1225,48 @@ export class AccountService {
   }
 
   /**
+   * The outcome of a login check (VM-2208): `nodeId` null = the vault credential, checked by the master; else the
+   * account's login on that node. `ok` proves it (`checked_at` / the node's `last_ok_at`); `refused` turns it invalid
+   * with its re-login item, as a run's refused authentication would, but before a run trips over it; `unchecked`
+   * changes nothing.
+   */
+  recordLoginCheck(accountId: string, nodeId: string | null, outcome: AccountAuthCheckResult): void {
+    const account = this.opts.repos.accounts.get(accountId);
+    if (!account || outcome.status === 'unchecked') return;
+    if (outcome.status === 'ok') {
+      if (nodeId === null) {
+        this.markChecked(account.id);
+        return;
+      }
+      const current = account.node_states[nodeId];
+      if (current?.state === 'invalid') return; // only a re-login clears a refusal
+      this.opts.repos.accounts.update(account.id, {
+        node_states: {
+          ...account.node_states,
+          [nodeId]: {
+            ...current,
+            state: 'ok',
+            reason: null,
+            invalid_at: null,
+            last_ok_at: new Date(this.now()).toISOString(),
+          },
+        },
+      });
+      return;
+    }
+    const reason = `${outcome.reason ?? 'the provider refused the login'} (login check)`;
+    if (nodeId !== null) {
+      this.setNodeState(account, null, nodeId, reason);
+      return;
+    }
+    if (!account.secret || account.state === 'invalid') return;
+    this.atomic(() => {
+      this.setState({ account_id: account.id }, 'invalid', null, reason);
+      this.reloginItem(this.opts.repos.accounts.get(account.id) ?? account, null, reason);
+    });
+  }
+
+  /**
    * Our usage windows re-cut to the provider's (VM-969) when a report shows a window that starts elsewhere than ours
    * (more than a minute apart): the counters are summed again from the usage buckets since the provider's start, and
    * the runs counted from the account's runs that ended since. Never empty while the provider's window overlaps ours
@@ -1279,7 +1322,12 @@ export class AccountService {
   }
 
   /** Marks a node login invalid on one node; the transition opens an inbox item "re-login X on node Y". */
-  private setNodeState(account: Account, run: Pick<Run, 'id' | 'project_id'>, nodeId: string, message: string): void {
+  private setNodeState(
+    account: Account,
+    run: Pick<Run, 'id' | 'project_id'> | null,
+    nodeId: string,
+    message: string,
+  ): void {
     if (account.node_states[nodeId]?.state === 'invalid') return;
     const reason = message.slice(0, 500);
     const nodeName = this.opts.repos.nodes?.get(nodeId)?.name ?? nodeId;
@@ -1298,22 +1346,27 @@ export class AccountService {
       this.opts.events?.publish({
         type: 'account.state',
         actor: 'system',
-        project_id: run.project_id,
-        run_id: run.id,
+        ...(run ? { project_id: run.project_id, run_id: run.id } : {}),
         node_id: nodeId,
         summary: `account ${account.name} on ${nodeName}: ok → invalid (${reason.slice(0, 120)})`,
-        data: { account: updated, node_id: nodeId, previous: 'ok', reason, run_id: run.id } as unknown as JsonObject,
+        data: {
+          account: updated,
+          node_id: nodeId,
+          previous: 'ok',
+          reason,
+          ...(run ? { run_id: run.id } : {}),
+        } as unknown as JsonObject,
       });
       this.health.raise({
         key: reloginKey(account.id, nodeId),
         title: `Re-login account ${account.name} on node ${nodeName}`,
         context:
-          `Run ${run.id} failed to authenticate with the ${account.provider} login of ${account.name} on node ` +
-          `${nodeName}: ${reason}\n\nLog in again on that node (device login: \`vibem account login ${account.name} ` +
+          `${run ? `Run ${run.id} failed to authenticate` : 'A login check (before any run) found the provider refusing'}` +
+          ` the ${account.provider} login of ${account.name} on node ${nodeName}: ${reason}\n\nLog in again on that node (device login: \`vibem account login ${account.name} ` +
           `--node ${nodeName}\`, task 281), then \`vibem account set ${account.name} --state ok --node ${nodeName}\`. ` +
           'Runs use the account on other nodes meanwhile; none uses it on this node until then.',
         urgency: 'urgent',
-        run_id: run.id,
+        ...(run ? { run_id: run.id } : {}),
         account_id: account.id,
         node_id: nodeId,
       });
@@ -1397,19 +1450,20 @@ export class AccountService {
     });
   }
 
-  private reloginItem(account: Account, run: Pick<Run, 'id' | 'project_id'>, reason: string): void {
+  private reloginItem(account: Account, run: Pick<Run, 'id' | 'project_id'> | null, reason: string): void {
     this.health.raise({
       key: reloginKey(account.id),
       title: `Re-login account ${account.name}`,
       context:
-        `Run ${run.id} failed to authenticate with ${account.provider} account ${account.name}: ${reason}\n\n` +
+        `${run ? `Run ${run.id} failed to authenticate with` : 'A login check (before any run) found the provider refusing'}` +
+        ` ${account.provider} account ${account.name}: ${reason}\n\n` +
         (account.secret
           ? `Paste a fresh credential in Accounts › ${account.name} › Re-login (for Claude: \`claude setup-token\`), ` +
             `or \`vibem secret set ${account.secret}\` then \`vibem account set ${account.name} --state ok\`.`
           : `Log in again on the node (device login; task 215) and then \`vibem account set ${account.name} --state ok\`.`) +
         '\n\nNo run uses this account until it is back to ok.',
       urgency: 'urgent',
-      run_id: run.id,
+      ...(run ? { run_id: run.id } : {}),
       account_id: account.id,
     });
   }

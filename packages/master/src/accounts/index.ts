@@ -11,5 +11,13 @@ export {
   type AccountServiceOptions,
 } from './service.js';
 export { AccountProbes, type AccountProbesOptions } from './probe.js';
+export {
+  AccountLoginChecks,
+  checkSetupToken,
+  LOGIN_CHECK_FIRST_MS,
+  LOGIN_CHECK_INTERVAL_MS,
+  type AccountLoginChecksOptions,
+  type LoginCheckOutcome,
+} from './login-check.js';
 export { SetupTokens, type SetupTokensOptions } from './setup-token.js';
 export { accountPacing, type LimitPacing } from './pacing.js';

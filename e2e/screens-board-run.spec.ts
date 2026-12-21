@@ -1215,7 +1215,9 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
     await check(page, w, info, 'account-wizard-details');
     await dialog.getByRole('button', { name: 'Add account' }).click();
     await expect(page.getByRole('dialog', { name: `${name} added` })).toBeVisible();
-    await page.getByRole('dialog').getByRole('button', { name: 'Test', exact: true }).click();
+    // The stored account's free check runs by itself (Test connection, VM-2186); the tiny call is optional.
+    await expect(page.getByRole('dialog').getByTestId('connection-result')).toBeVisible();
+    await page.getByRole('dialog').getByRole('button', { name: 'Test with a call', exact: true }).click();
     await expect(page.getByText('Works — pi5-master got an answer.')).toBeVisible();
     await check(page, w, info, 'account-wizard-tested');
     await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click();

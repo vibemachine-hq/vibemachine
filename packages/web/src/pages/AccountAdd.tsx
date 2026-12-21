@@ -4,13 +4,14 @@
  *    setup token; Codex: device login on a node; Anthropic / OpenAI API key.
  * 2. Details — name (prefilled), the token/key (sent as `credential`; the master stores it as `VIBEM_ACCOUNT_<NAME>`)
  *    or the node; Advanced: an existing vault secret instead, pool priority, allowed projects.
- * 3. Test (optional) — the limits refresh of task 541: one tiny call, the account's bars fill from the provider.
+ * 3. Test — the stored account's free check runs at once (Test connection, VM-2186); optional: the limits refresh of
+ *    task 541, one tiny call, the account's bars fill from the provider.
  * A Codex device login continues in the device-login dialog. {@link CredentialDialog} is the same paste step for a
  * re-login of a vault account (`PATCH credential`), with "Log in here" first for Claude subscriptions.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Account, AccountKind, AccountRefreshResult, Node, Provider } from '@vibem/shared';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import type { Account, AccountKind, AccountRefreshResult, IntegrationTestResult, Node, Provider } from '@vibem/shared';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, ApiError, errorMessage } from '../lib/api.js';
 import { useProjectMap } from '../ui/projects.js';
 import { LOGIN_HELP, SetupTokenLogin } from './AccountAddLogin.js';
@@ -18,6 +19,9 @@ import { CopyRow, DeviceLoginDialog } from './AccountLogins.js';
 import { Button, Dialog, Segmented } from './controls.js';
 import { useNodeList } from './NodesPage.js';
 import { ErrorLine } from '../ui/kit.js';
+import { fromIntegrationTest } from '../ui/connectionTest.js';
+import { TestConnection, useConnectionTest } from '../ui/TestConnection.js';
+import { INTEGRATIONS_KEY } from './integrations/query.js';
 
 export type Credential = 'secret' | 'node';
 
@@ -434,9 +438,24 @@ export function AddAccountDialog({ onClose, onCreated }: { onClose: () => void; 
   );
 }
 
-/** Step 3: the optional test call (task 541), or Done. */
+/**
+ * Step 3 (VM-2186: the Test connection pattern's test after save): the free check of the stored account runs at once
+ * (its AI integration's test: the account state, node logins, an API key against the provider's model list, no model
+ * call), and the optional test call of task 541 (one tiny call) fills the limit bars.
+ */
 function TestStep({ account, onClose }: { account: Account; onClose: () => void }) {
   const qc = useQueryClient();
+  const conn = useConnectionTest(async () => {
+    const r = (await api.ops.testIntegration({ params: { ref: account.id } })) as IntegrationTestResult;
+    void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
+    return fromIntegrationTest(r, ['ai']);
+  }, account.id);
+  const ran = useRef(false);
+  useEffect(() => {
+    if (ran.current) return;
+    ran.current = true;
+    conn.test();
+  }, [conn]);
   const test = useMutation({
     mutationFn: () =>
       api.ops.refreshAccountLimits({ params: { id: account.id }, body: {} }) as Promise<AccountRefreshResult>,
@@ -465,7 +484,7 @@ function TestStep({ account, onClose }: { account: Account; onClose: () => void 
       actions={
         <>
           <Button disabled={test.isPending} onClick={() => test.mutate()}>
-            {test.isPending ? 'Testing…' : r ? 'Test again' : 'Test'}
+            {test.isPending ? 'Calling…' : r ? 'Call again' : 'Test with a call'}
           </Button>
           <Button kind="primary" onClick={onClose}>
             Done
@@ -474,10 +493,14 @@ function TestStep({ account, onClose }: { account: Account; onClose: () => void 
       }
     >
       <div className="flex flex-col gap-2 text-[13px] text-tx2">
+        <TestConnection
+          state={conn}
+          hint="Checks the stored account without a model call: its state, node logins, an API key against the provider."
+        />
         <p>
-          Runs can use it now. <strong className="text-tx">Test</strong> makes one tiny call (cheapest model, low
-          effort, &ldquo;reply OK&rdquo;) and shows the limits the provider reports — a very small part of the
-          account&rsquo;s limit.
+          <strong className="text-tx">Test with a call</strong> makes one tiny call (cheapest model, low effort,
+          &ldquo;reply OK&rdquo;) and shows the limits the provider reports — a very small part of the account&rsquo;s
+          limit.
         </p>
         {outcome}
       </div>

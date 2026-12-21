@@ -158,7 +158,7 @@ export function summarise(
 }
 
 /** `accounts/<id>/` or, for a login made by hand, `accounts/<name>/` (task 229) — with the provider's directory. */
-async function loginKey(
+export async function loginKey(
   dataDir: Pick<NodeDataDir, 'accountDir'>,
   account: { id: string; name: string },
   provider: ConformanceTool,
