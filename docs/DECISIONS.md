@@ -6055,3 +6055,12 @@ cancelled merge task (its branch did not merge); dev and merge work keep waiting
 its CI task `done` when it is in review, waits for an owner check, or a run ever started it, and cancels it only when
 nobody worked on it; (c) the mode choice keeps the test blockers in its reason and lists the skipped review tasks with
 their reasons (`inputs.review_skipped`, `vibem run mode`, project header, task drawer).
+
+### 2026-12-21 — Repo test-access gets its own capability `repos.test_access` (VM-2179)
+
+`POST /projects/:id/repos/:repo/test-access` (VM-2176) was governed by `repos.known_hosts`, whose other routes
+(`/known-hosts`, `/git/test`) name no project. The `allow_all` preset gives a project controller only capabilities whose
+owner-only routes all name a project object, so it never got `repos.known_hosts` and the route stayed closed to it,
+unlike every other owner-only project route. The route now has its own owner-only capability `repos.test_access`
+(as `inbox.acknowledge_many`, VM-1928): `allow_all` opens it to the project's own controller; an owner who allowed
+`repos.known_hosts` explicitly allows `repos.test_access` too to keep the test open.

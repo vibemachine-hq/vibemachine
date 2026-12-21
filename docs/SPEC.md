@@ -3414,6 +3414,7 @@ event's `data.placement`.
   `force`; `projects.delete_own`: deleting a project it did not create; global controller also `schedules.edit`:
   global schedules, `projects.create`: projects with a git provider or repo credentials) and the capability of every
   owner-only route off the never-list (`allowAllOpens`; every such route has one: `repos.admin`, `repos.known_hosts`,
+  `repos.test_access` (VM-2179: test-access of a project repo, so a project controller gets it),
   `integrations.create`, `runs.chat_requests`, `inbox.triage`, `inbox.needs_me`, `tasks.lookup`, `tasks.gate_report`,
   `tasks.quarantine`, `projects.export`/`trash`/`admin`/`promote`, `system.backups`/`admin`, `config.transfer`, …); a
   project controller gets only capabilities whose owner-only routes all name a project object in their path, so the

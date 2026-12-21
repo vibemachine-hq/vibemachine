@@ -170,8 +170,9 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   acceptKnownHost: 'repos.known_hosts',
   deleteKnownHost: 'repos.known_hosts',
   testGitRemote: 'repos.known_hosts',
-  // VM-2176: may pin a host key (accept_host_key), like the known-hosts routes.
-  testRepoAccess: 'repos.known_hosts',
+  // VM-2176/VM-2179: may pin a host key (accept_host_key); its own capability so allow_all opens it to the project's
+  // controller (repos.known_hosts also covers global routes, which a project controller never gets).
+  testRepoAccess: 'repos.test_access',
   // Nodes
   listNodes: 'nodes.read',
   getNode: 'nodes.read',
