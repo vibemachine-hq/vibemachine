@@ -326,3 +326,103 @@ describe('DockerTarget', () => {
     ).rejects.toThrow('docker: integration gone not found (or not allowed here)');
   });
 });
+
+describe('DockerTarget dry-run login (VM-2192)', () => {
+  /** A fake ssh: answers `docker version` like the host named in `user@host` would. */
+  function fakeSsh(): string {
+    const bin = join(dir, 'fake-ssh');
+    writeFileSync(
+      bin,
+      `#!/bin/sh
+printf '%s\\n' "$@" > '${join(dir, 'ssh-args')}'
+prev=""; who=""
+for a; do who="$prev"; prev="$a"; done
+case "$who" in
+  *@refused) echo "deploy@refused: Permission denied (publickey)." >&2; exit 255;;
+  *@nodocker) echo "sh: 1: docker: not found" >&2; exit 127;;
+  *@nosock) echo "permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock" >&2; exit 1;;
+  *@unreachable) echo "ssh: connect to host unreachable port 22: Connection refused" >&2; exit 255;;
+esac
+echo 27.3.1
+`,
+    );
+    chmodSync(bin, 0o755);
+    return bin;
+  }
+  const pipeline = { id: 'P1', project_id: null, name: 'x' };
+  const signal = () => new AbortController().signal;
+  const secrets: Record<string, string> = { SSH_KEY: 'fake key material', ...tlsSecrets }; // secret-scan: allow (fake)
+  const read = (name: string) => {
+    if (!(name in secrets)) throw new Error(`secret ${name} not found`);
+    return secrets[name]!;
+  };
+  const target = (tlsVersion?: ConstructorParameters<typeof DockerTarget>[0]['tlsVersion']) =>
+    new DockerTarget({
+      node: { runOnNode: () => Promise.reject(new Error('the dry-run runs nothing')) },
+      pins: { get: () => null, pin: () => undefined },
+      keyscan: () => Promise.resolve([hostKey()]),
+      sshBin: fakeSsh(),
+      ...(tlsVersion ? { tlsVersion } : {}),
+    });
+  const ssh = (host: string) => step({ url: `ssh://deploy@${host}`, key_secret: 'SSH_KEY' }, 'x');
+
+  it('ssh://: logs in and asks only the version; refused, no docker, no socket access and unreachable', async () => {
+    const ok = await target().dryRun(ssh('box'), pipeline, signal(), read);
+    expect(ok[0]).toMatchObject({ check: 'host key', status: 'ok' });
+    expect(ok[1]).toEqual({ check: 'login', status: 'ok', detail: 'logged in as deploy@box; Docker engine 27.3.1' });
+    const args = readFileSync(join(dir, 'ssh-args'), 'utf8').trim().split('\n');
+    expect(args.slice(-3)).toEqual(['--', 'deploy@box', "docker version --format '{{.Server.Version}}'"]);
+
+    const refused = await target().dryRun(ssh('refused'), pipeline, signal(), read);
+    expect(refused[1]).toMatchObject({ check: 'login', status: 'error' });
+    expect(refused[1]!.detail).toContain('refused refused the login of deploy with key SSH_KEY');
+    expect(refused[1]!.detail).toContain('Fix: add the key');
+
+    const noDocker = await target().dryRun(ssh('nodocker'), pipeline, signal(), read);
+    expect(noDocker[1]).toMatchObject({ status: 'error', detail: expect.stringContaining('no docker CLI') });
+    const noSock = await target().dryRun(ssh('nosock'), pipeline, signal(), read);
+    expect(noSock[1]).toMatchObject({ status: 'error', detail: expect.stringContaining('the docker group') });
+    const away = await target().dryRun(ssh('unreachable'), pipeline, signal(), read);
+    expect(away[1]).toMatchObject({ status: 'warn', detail: expect.stringContaining('the master cannot reach') });
+
+    const missing = await target().dryRun(
+      step({ url: 'ssh://deploy@box', key_secret: 'NOPE' }, 'x'),
+      pipeline,
+      signal(),
+      read,
+    );
+    expect(missing[1]).toEqual({ check: 'login', status: 'error', detail: 'secret NOPE not found' });
+    const external = await target().dryRun(ssh('box'), pipeline, signal(), () => null);
+    expect(external[1]).toMatchObject({ status: 'warn', detail: expect.stringContaining('external ref') });
+    // Without a secret reader only the host key is checked.
+    expect(await target().dryRun(ssh('box'), pipeline, signal())).toHaveLength(1);
+  });
+
+  it('tcp://: GET /version with the client certificate; refused and unreachable', async () => {
+    const calls: unknown[] = [];
+    const ok = await target((host, port, creds) => {
+      calls.push({ host, port, creds });
+      return Promise.resolve({ version: '27.3.1 (API 1.47)' });
+    }).dryRun(step(TLS, 'x'), pipeline, signal(), read);
+    expect(ok).toEqual([
+      {
+        check: 'login',
+        status: 'ok',
+        detail: 'tcp://192.0.2.20:2376 accepts the client certificate; Docker engine 27.3.1 (API 1.47)',
+      },
+    ]);
+    expect(calls).toEqual([
+      { host: '192.0.2.20', port: 2376, creds: { ca: 'ca-pem-text', cert: 'cert-pem-text', key: 'key-pem-text' } },
+    ]);
+    const refused = await target(() =>
+      Promise.resolve({ kind: 'refused' as const, message: 'certificate signed by unknown authority' }),
+    ).dryRun(step(TLS, 'x'), pipeline, signal(), read);
+    expect(refused[0]).toMatchObject({ status: 'error', detail: expect.stringContaining('Fix: check ca_secret') });
+    const away = await target(() =>
+      Promise.resolve({ kind: 'unreachable' as const, message: 'connect ECONNREFUSED' }),
+    ).dryRun(step(TLS, 'x'), pipeline, signal(), read);
+    expect(away[0]).toMatchObject({ status: 'warn', detail: expect.stringContaining('the step connects from a node') });
+    const external = await target().dryRun(step(TLS, 'x'), pipeline, signal(), () => null);
+    expect(external[0]).toMatchObject({ status: 'warn', detail: expect.stringContaining('external ref') });
+  });
+});

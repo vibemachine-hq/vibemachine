@@ -14,13 +14,15 @@
  * Outputs: `stack_id`, `endpoint_id`. The recorded version stays with the target for the run (it can be larger than an
  * output may be).
  */
-import type { PipelineStep } from '@vibem/shared';
+import type { PipelineCheck, PipelineStep } from '@vibem/shared';
 import type {
+  DryRunSecret,
   PipelineStepContext,
   PipelineStepResult,
   PipelineTargetPipeline,
   PipelineTargetRunner,
 } from '../targets.js';
+import { answerMessage, loginHttp, type LoginHttp } from './login-http.js';
 import { DEFAULT_TIMEOUT_MIN, MAX_TIMEOUT_S, type NodeTarget } from './node.js';
 import { outputMarker, parseOutputsText, RECORD_ENV, RECORD_FN, recordingLog } from './shell.js';
 
@@ -45,6 +47,8 @@ export interface PortainerTargetOptions {
   node: Pick<NodeTarget, 'runOnNode'>;
   /** The integration by id or name, undefined when missing or not allowed for the project (`null`: global). */
   integration(ref: string, projectId: string | null): PortainerIntegration | undefined;
+  /** The dry-run's request to Portainer (VM-2192): {@link loginHttp}, a fake in tests. */
+  http?: LoginHttp;
 }
 
 type PortainerSettings = NonNullable<PipelineStep['target']['portainer']>;
@@ -144,6 +148,111 @@ export class PortainerTarget implements PipelineTargetRunner {
       if (!row.secret) out.push(`integration: ${t.integration} has no API token (auth.secret)`);
     }
     return out;
+  }
+
+  /**
+   * The dry-run's login (VM-2192): from the master, `GET /api/endpoints` with the token, and the step's environment
+   * (id or name) must be among them. A refused token is an error with its fix; a Portainer the master cannot reach a
+   * warning (the step calls it from a node).
+   */
+  async dryRun(
+    step: PipelineStep,
+    pipeline: PipelineTargetPipeline,
+    signal?: AbortSignal,
+    secret?: DryRunSecret,
+  ): Promise<PipelineCheck[]> {
+    const t = settings(step);
+    const row = this.opts.integration(t.integration, pipeline.project_id);
+    if (!secret || !row?.url || !row.secret || row.provider !== 'portainer') return [];
+    let token: string | null;
+    try {
+      token = secret(row.secret);
+    } catch (err) {
+      return [{ check: 'login', status: 'error', detail: err instanceof Error ? err.message : String(err) }];
+    }
+    if (token === null) {
+      return [
+        { check: 'login', status: 'warn', detail: `not checked: ${row.secret} is an external ref, read only by a run` },
+      ];
+    }
+    const api = `${row.url.replace(/\/+$/, '')}/api/endpoints`;
+    const res = await (this.opts.http ?? loginHttp)(api, {
+      headers: { 'X-API-Key': token.trim(), accept: 'application/json' },
+      ...(signal ? { signal } : {}),
+    });
+    if ('kind' in res) {
+      if (res.kind === 'unreachable') {
+        return [
+          {
+            check: 'login',
+            status: 'warn',
+            detail: `not checked: the master cannot reach ${row.url} (${res.message}); the step calls it from a node`,
+          },
+        ];
+      }
+      return [
+        {
+          check: 'login',
+          status: 'error',
+          detail: `${row.url}: ${res.message}. Fix: give Portainer a certificate the step's curl trusts, or use the url it is served under`,
+        },
+      ];
+    }
+    if (res.status === 401 || res.status === 403) {
+      return [
+        {
+          check: 'login',
+          status: 'error',
+          detail: `Portainer refused the API token ${row.secret} (HTTP ${res.status}: ${answerMessage(res.body)}). Fix: create an access token in Portainer (My account › Access tokens) and store it as ${row.secret}`,
+        },
+      ];
+    }
+    if (res.status !== 200) {
+      return [
+        {
+          check: 'login',
+          status: 'error',
+          detail: `GET /api/endpoints of ${row.url} answered HTTP ${res.status}: ${answerMessage(res.body)}. Fix: check the integration's url (Portainer's address, without /api)`,
+        },
+      ];
+    }
+    let endpoints: { Id?: unknown; Name?: unknown }[];
+    try {
+      const parsed = JSON.parse(res.body) as unknown;
+      if (!Array.isArray(parsed)) throw new Error('not a list');
+      endpoints = parsed as { Id?: unknown; Name?: unknown }[];
+    } catch {
+      return [
+        {
+          check: 'login',
+          status: 'error',
+          detail: `${row.url} is not Portainer's API (GET /api/endpoints is not a list). Fix: check the integration's url`,
+        },
+      ];
+    }
+    const want = String(t.endpoint);
+    const found = endpoints.find((e) => (/^\d+$/.test(want) ? String(e.Id) === want : e.Name === want));
+    if (!found) {
+      const names = endpoints
+        .map((e) => `${String(e.Name)} (${String(e.Id)})`)
+        .slice(0, 10)
+        .join(', ');
+      return [
+        { check: 'login', status: 'ok', detail: `Portainer ${row.url} accepts the token` },
+        {
+          check: 'environment',
+          status: 'error',
+          detail: `no environment ${want} the token may see${names ? `; it sees ${names}` : ''}. Fix: set endpoint to one of them, or give the token's user access to it`,
+        },
+      ];
+    }
+    return [
+      {
+        check: 'login',
+        status: 'ok',
+        detail: `Portainer ${row.url} accepts the token; environment ${String(found.Name)} (id ${String(found.Id)})`,
+      },
+    ];
   }
 
   async run(ctx: PipelineStepContext): Promise<PipelineStepResult> {
