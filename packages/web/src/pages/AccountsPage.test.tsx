@@ -6,7 +6,8 @@ import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { limitedUntil, nextLimitReset, shownState } from '../ui/limits.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
-import { createBody, credentialOptions, suggestName } from './AccountAdd.js';
+import { createBody, credentialOptions, keyCheckProblem, suggestName } from './AccountAdd.js';
+import { ApiError } from '../lib/api.js';
 import {
   ACCOUNTS_KEYS,
   AccountsPage,
@@ -543,5 +544,36 @@ describe('accountKindLabel (VM-970)', () => {
     expect(accountKindLabel({ provider: 'claude', kind: 'subscription', plan: 'max_20x' })).toBe('claude · Max 20x');
     expect(accountKindLabel({ provider: 'codex', kind: 'subscription', plan: null })).toBe('codex · subscription');
     expect(accountKindLabel({ provider: 'claude', kind: 'api_key', plan: 'pro' })).toBe('claude · API key');
+  });
+});
+
+describe('API keys checked on save (VM-2189)', () => {
+  it('an account nothing proved yet shows not checked instead of a green ok', () => {
+    const html = render((c) => {
+      c.setQueryData(ACCOUNTS_KEYS.list, [
+        account({ id: '01A3', name: 'claude-key', kind: 'api_key', secret: 'K', nodes: [], checked_at: null }),
+        account({ id: '01A4', name: 'proven-key', kind: 'api_key', secret: 'K2', nodes: [], checked_at: iso(60_000) }),
+      ]);
+    });
+    const unchecked = html.slice(html.indexOf('claude-key'), html.indexOf('proven-key'));
+    expect(unchecked).toContain('>not checked<');
+    expect(unchecked).not.toContain('>ok<');
+    expect(html.slice(html.indexOf('proven-key'))).toContain('>ok<');
+  });
+
+  it('a refused or unchecked key reads as a sentence; other errors are not key problems', () => {
+    const refused = new ApiError(
+      422,
+      'key_refused',
+      'the provider refused the API key (HTTP 401); nothing was added (send again without check to add it anyway)',
+    );
+    expect(keyCheckProblem(refused)).toBe(
+      'The provider refused this key: the provider refused the API key (HTTP 401).',
+    );
+    expect(
+      keyCheckProblem(new ApiError(422, 'key_unchecked', 'provider not reachable: timeout; nothing was added')),
+    ).toBe('The key could not be checked: provider not reachable: timeout.');
+    expect(keyCheckProblem(new ApiError(409, 'conflict', 'exists'))).toBeNull();
+    expect(keyCheckProblem(new Error('x'))).toBeNull();
   });
 });

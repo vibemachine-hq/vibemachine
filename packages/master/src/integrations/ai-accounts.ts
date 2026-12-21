@@ -17,7 +17,7 @@ import type {
   IntegrationHealthOutcome,
   IntegrationTestOutcome,
 } from '@vibem/shared';
-import type { Account, IntegrationCapability, IntegrationKind } from '@vibem/shared';
+import { accountUnchecked, type Account, type IntegrationCapability, type IntegrationKind } from '@vibem/shared';
 
 export type FetchLike = (
   url: string,
@@ -35,9 +35,11 @@ export interface AccountAdapterOptions {
    * refused run, so its integration health stays failing until a fresh key is stored.
    */
   refused?: (accountId: string, reason: string) => void;
+  /** The provider accepted the account's API key on a Test (VM-2189): the account is checked (`checked_at`). */
+  accepted?: (accountId: string) => void;
 }
 
-type AiProvider = 'claude' | 'codex';
+export type AiProvider = 'claude' | 'codex';
 
 /** The provider's model list: cheapest authenticated call of each API. */
 const MODELS: Record<AiProvider, { url: string; headers: (key: string) => Record<string, string> }> = {
@@ -116,6 +118,7 @@ export class AccountIntegrationAdapter implements IntegrationAdapter {
         caps.push(cap('models', models.ok, models.detail));
         if (!models.ok) errors.push(models.detail ?? 'model list refused');
         if (models.refused && account?.secret) this.opts.refused?.(account.id, models.detail ?? 'API key refused');
+        if (models.ok && account?.secret) this.opts.accepted?.(account.id);
       }
     } else if (!account) {
       errors.push('a subscription is checked on a node: add it, then log in with vibem account login');
@@ -136,37 +139,58 @@ export class AccountIntegrationAdapter implements IntegrationAdapter {
     if (account.state === 'invalid') {
       return { ok: false, revoked: true, error: account.state_reason ?? 'the provider refused the credential' };
     }
+    // Never checked and never used (VM-2189): not `ok` yet — a Test, a key check on save or a session proves it.
+    if (accountUnchecked(account)) return { ok: true, unchecked: true };
     return { ok: true };
   }
 
-  /** GET the model list with the key: 401/403 = refused key; other failures = not reachable. */
-  private async models(
-    key: string,
-  ): Promise<{ ok: boolean; reachable: boolean; detail: string | null; refused?: boolean }> {
-    const f = this.opts.fetch ?? (globalThis.fetch as unknown as FetchLike);
-    const api = MODELS[this.name];
-    try {
-      const res = await f(api.url, {
-        method: 'GET',
-        headers: api.headers(key),
-        signal: AbortSignal.timeout(this.opts.timeoutMs ?? 10_000),
-      });
-      if (res.ok) return { ok: true, reachable: true, detail: null };
-      if (res.status === 401 || res.status === 403) {
-        return {
-          ok: false,
-          reachable: true,
-          refused: true,
-          detail: `the provider refused the API key (HTTP ${res.status})`,
-        };
-      }
-      return { ok: false, reachable: true, detail: `model list answered HTTP ${res.status}` };
-    } catch (err) {
+  private models(key: string): Promise<ApiKeyCheck> {
+    return checkApiKey(this.name, key, this.opts);
+  }
+}
+
+/** What the provider's model list said about an API key (VM-1351, VM-2189). */
+export interface ApiKeyCheck {
+  ok: boolean;
+  /** The provider answered (false: network error or timeout). */
+  reachable: boolean;
+  detail: string | null;
+  /** 401/403: the provider refused the key. */
+  refused?: boolean;
+}
+
+/**
+ * GET the provider's model list with the key — the cheapest authenticated call, no tokens: 401/403 = refused key;
+ * other failures = not reachable / not checked.
+ */
+export async function checkApiKey(
+  provider: AiProvider,
+  key: string,
+  opts: { fetch?: FetchLike | undefined; timeoutMs?: number | undefined } = {},
+): Promise<ApiKeyCheck> {
+  const f = opts.fetch ?? (globalThis.fetch as unknown as FetchLike);
+  const api = MODELS[provider];
+  try {
+    const res = await f(api.url, {
+      method: 'GET',
+      headers: api.headers(key),
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 10_000),
+    });
+    if (res.ok) return { ok: true, reachable: true, detail: null };
+    if (res.status === 401 || res.status === 403) {
       return {
         ok: false,
-        reachable: false,
-        detail: `provider not reachable: ${err instanceof Error ? err.message : String(err)}`,
+        reachable: true,
+        refused: true,
+        detail: `the provider refused the API key (HTTP ${res.status})`,
       };
     }
+    return { ok: false, reachable: true, detail: `model list answered HTTP ${res.status}` };
+  } catch (err) {
+    return {
+      ok: false,
+      reachable: false,
+      detail: `provider not reachable: ${err instanceof Error ? err.message : String(err)}`,
+    };
   }
 }

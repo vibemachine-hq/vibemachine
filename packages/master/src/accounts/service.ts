@@ -29,6 +29,7 @@ import { HealthItems } from '../inbox/health.js';
 import { explainChoice, rankAccounts } from './strategy.js';
 import { accountPacing, type LimitPacing } from './pacing.js';
 import type { SecretVault } from '../secrets/vault.js';
+import type { ApiKeyCheck } from '../integrations/ai-accounts.js';
 
 /** How long an account stays `limited` when the provider did not say when the window resets. */
 export const DEFAULT_LIMIT_BACKOFF_MS = 60 * 60_000;
@@ -110,6 +111,8 @@ export interface AccountServiceOptions {
   repos: Pick<Repositories, 'accounts' | 'projects' | 'runs' | 'inbox'> &
     Partial<Pick<Repositories, 'nodes' | 'events' | 'config' | 'usage' | 'integrations' | 'tasks'>>;
   vault?: Pick<SecretVault, 'get' | 'reveal' | 'put' | 'delete'>;
+  /** The provider's model list for an API key (VM-2189, `checkApiKey`): `POST /accounts {check: true}`. */
+  keyCheck?: (provider: Provider, key: string) => Promise<ApiKeyCheck>;
   events?: EventBus;
   now?: () => number;
 }
@@ -300,7 +303,44 @@ export class AccountService {
     return this.opts.repos.accounts.getByName(name) != null;
   }
 
-  create(input: AccountCreate, actor: string): Account {
+  /**
+   * {@link create} after checking an API key with the provider's model list (VM-2189, `check: true`; free, no tokens):
+   * a refused key is 422 `key_refused`, an unreadable list 422 `key_unchecked`, and nothing is created; an accepted key
+   * creates the account checked. Without `check` (or for a subscription) it is {@link create}.
+   */
+  async createChecked(input: AccountCreate, actor: string): Promise<Account> {
+    const { check, ...rest } = input;
+    if (!check || input.kind !== 'api_key' || !this.opts.keyCheck) return this.create(rest, actor);
+    if (this.opts.repos.accounts.getByName(input.name)) {
+      throw HttpError.conflict(`an account named ${input.name} already exists`);
+    }
+    let key = input.credential;
+    if (key === undefined && input.secret) {
+      if (!this.opts.vault?.get(input.secret)) {
+        throw HttpError.notFound(`vault secret ${input.secret} not found (vibem secret set ${input.secret})`);
+      }
+      key = this.opts.vault.reveal(input.secret);
+    }
+    if (!key) throw HttpError.badRequest('an api_key account needs `secret` (the vault secret holding the key)');
+    const r = await this.opts.keyCheck(input.provider, key.trim());
+    if (!r.ok) {
+      throw new HttpError(
+        422,
+        r.refused ? 'key_refused' : 'key_unchecked',
+        `${r.detail ?? 'the key was not accepted'}; nothing was added (send again without check to add it anyway)`,
+      );
+    }
+    return this.create(rest, actor, true);
+  }
+
+  /** The provider accepted the account's credential (VM-2189: a Test's model list): it is checked. */
+  markChecked(accountId: string): void {
+    const account = this.opts.repos.accounts.get(accountId);
+    if (!account || account.state === 'invalid') return;
+    this.opts.repos.accounts.update(account.id, { checked_at: new Date(this.now()).toISOString() });
+  }
+
+  create(input: AccountCreate, actor: string, checked = false): Account {
     if (this.opts.repos.accounts.getByName(input.name)) {
       throw HttpError.conflict(`an account named ${input.name} already exists`);
     }
@@ -322,13 +362,16 @@ export class AccountService {
         ...(input.priority !== undefined ? { priority: input.priority } : {}),
         ...(input.color !== undefined ? { color: input.color } : {}),
       });
+      const saved = checked
+        ? (this.opts.repos.accounts.update(account.id, { checked_at: new Date(this.now()).toISOString() }) ?? account)
+        : account;
       this.opts.events?.publish({
         type: 'account.created',
         actor,
-        summary: `account ${account.name} created (${account.provider} ${account.kind}${secret ? `, vault ${secret}` : ', node login'})`,
-        data: { account } as unknown as JsonObject,
+        summary: `account ${saved.name} created (${saved.provider} ${saved.kind}${secret ? `, vault ${secret}` : ', node login'}${checked ? ', key checked' : ''})`,
+        data: { account: saved } as unknown as JsonObject,
       });
-      return account;
+      return saved;
     });
   }
 
@@ -366,6 +409,8 @@ export class AccountService {
       ...(patch.state === 'ok'
         ? { state: 'ok' as const, limited_until: null, state_reason: null, node_states: {} }
         : {}),
+      // A new credential is not proven yet (VM-2189): `not checked` until a Test or a session.
+      ...(fresh || patch.secret !== undefined ? { checked_at: null } : {}),
     };
     const fields = Object.keys(values).filter(
       (k) => k !== 'limited_until' && k !== 'state_reason' && k !== 'node_states' && k !== 'plan_source',
@@ -1208,11 +1253,21 @@ export class AccountService {
     return moved ? { usage_windows: next } : {};
   }
 
-  /** A session authenticated: remember it for the node login (`last_ok_at`). */
+  /**
+   * A session authenticated: remember it for the node login (`last_ok_at`), or for a vault account its `checked_at`
+   * (VM-2189; once an hour at most, so every result does not bump the account's version).
+   */
   private nodeLoginOk(run: Pick<Run, 'account_id' | 'node_id'>): void {
-    if (!run.node_id) return;
     const account = this.opts.repos.accounts.get(run.account_id!);
-    if (!account || account.secret !== null) return;
+    if (!account) return;
+    if (account.secret !== null) {
+      const last = account.checked_at ? Date.parse(account.checked_at) : 0;
+      if (account.state !== 'invalid' && this.now() - last > 3_600_000) {
+        this.opts.repos.accounts.update(account.id, { checked_at: new Date(this.now()).toISOString() });
+      }
+      return;
+    }
+    if (!run.node_id) return;
     const current = account.node_states[run.node_id];
     if (current?.state === 'invalid') return; // a stale result must not hide a refusal; re-login clears it
     this.opts.repos.accounts.update(account.id, {
