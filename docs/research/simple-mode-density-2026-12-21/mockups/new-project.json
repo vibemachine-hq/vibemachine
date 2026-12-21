@@ -1,0 +1,69 @@
+[
+ {
+  "sel": "div.flex.flex-wrap > button",
+  "text": "^(Paused|Done|Archived|Trash)\\s+0$",
+  "up": 0,
+  "kind": "demand",
+  "why": "Filter chips with nothing in them; show a chip once it has a project (Trash stays reachable from a 'More' menu)"
+ },
+ {
+  "sel": "label",
+  "text": "^Sort",
+  "up": 0,
+  "kind": "demand",
+  "why": "Sort by priority/name/newest: a handful of projects needs no sort; priority itself is hidden in simple mode"
+ },
+ {
+  "sel": "[role=row] > span",
+  "text": "^(MILESTONE|TODAY|Milestone|Today)$",
+  "up": 0,
+  "kind": "expert",
+  "why": "Header of the Milestone and Today (tokens) columns",
+  "width": 1280
+ },
+ {
+  "text": "^no milestone$",
+  "up": 1,
+  "kind": "expert",
+  "why": "Milestone cell when the project has none (every project in the seed): keep the column only when a milestone exists"
+ },
+ {
+  "sel": "li > div.font-mono",
+  "text": "^[0-9.]+[kM]?",
+  "up": 0,
+  "kind": "expert",
+  "why": "Tokens today per project"
+ },
+ {
+  "text": "^\\S+ · P\\d+$",
+  "up": 0,
+  "kind": "expert",
+  "why": "Key prefix and priority (SM · P0)"
+ },
+ {
+  "sel": "li span.font-mono",
+  "text": "^\\S+-\\d+$",
+  "up": 0,
+  "kind": "expert",
+  "why": "Task key before the current task title; the title says what is being worked on"
+ },
+ {
+  "text": "^(design|chat|dev|test|merge|controller|review)$",
+  "up": 0,
+  "kind": "expert",
+  "why": "Mode of the last run; its status and time answer 'did it work'",
+  "sel": "main li span"
+ },
+ {
+  "text": "^Import an archive$",
+  "up": 1,
+  "kind": "demand",
+  "why": "Import of an exported project: a rare, move-between-masters action; keep it under a 'More options' line of the menu"
+ },
+ {
+  "text": "^Import a folder as a workshop:",
+  "up": 0,
+  "kind": "expert",
+  "why": "CLI hint (vibem project import-folder) in a menu for clicks"
+ }
+]

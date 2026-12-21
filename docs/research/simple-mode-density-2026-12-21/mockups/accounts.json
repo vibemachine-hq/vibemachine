@@ -1,0 +1,17 @@
+[
+  {"sel": "main nav a", "text": "^(Registry|Trackers|Deploy|MCP)", "kind": "expert", "why": "Integration kinds a simple setup does not use (image registry, issue trackers, deploy targets, MCP servers); still open by link"},
+  {"text": "^pool: ", "kind": "expert", "why": "Account/provider count repeats the table below"},
+  {"text": "^Limits view$", "up": 1, "kind": "expert", "why": "Logins-per-node matrix is node admin; simple shows the limits view only"},
+  {"text": "^by priority, then headroom$", "kind": "expert", "why": "Selection rule wording; the order arrows stay"},
+  {"text": "^Refresh limits$", "kind": "demand", "why": "Makes a provider call; rarely needed (limits refresh by themselves); in an account menu"},
+  {"text": "^health ok$", "up": 2, "kind": "demand", "why": "'health ok' repeats the green state pill; a failing health check stays visible; Test moves to the account menu"},
+  {"text": "^from provider · ", "kind": "expert", "why": "Report age of the window figure"},
+  {"text": "tok via VibeMachine$", "kind": "expert", "why": "Token count of our runs in the window; the % bar is the answer"},
+  {"text": "^holds about", "kind": "demand", "why": "Capacity estimate in dollars; behind the bar's tooltip/Details"},
+  {"sel": "table :is(th,td):is(:nth-child(6),:nth-child(7),:nth-child(8))", "kind": "expert", "why": "Nodes (vault secret name / per-node logins), Projects (all) and Today tokens columns; a node login problem must show in State instead", "width": 1280},
+  {"sel": "section li div", "text": "^(Nodes|Projects|Today)\\n", "kind": "expert", "why": "Phone card rows Nodes / Projects / Today, as the columns at 1280", "width": 390},
+  {"sel": "header span", "text": "^limits\\.on_limit$", "kind": "expert", "why": "Raw config key in the card header"},
+  {"sel": "dl", "text": "^Fallback\\n", "kind": "demand", "why": "Fallback target (models.<mode>) and wait limit details; the three choices with their one-line explanation stay"},
+  {"text": "^Global setting; projects may override", "kind": "expert", "why": "Layering note"},
+  {"sel": "main section", "text": "^Tokens per day · 14 days\\n", "kind": "demand", "why": "Token history chart; Usage shows spend over time"}
+]

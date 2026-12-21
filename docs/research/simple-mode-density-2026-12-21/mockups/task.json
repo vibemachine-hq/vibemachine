@@ -1,0 +1,16 @@
+[
+  {"sel": "aside[aria-label='Task details'] [role=group] button", "text": "^(To review|Reopen|Block)$", "up": 0, "kind": "demand", "why": "status moves the agents and the gate make; keep Mark done and Cancel, the rest under a More menu", "width": 1280},
+  {"sel": "aside[aria-label='Task details'] span", "text": "^claude-opus", "up": 0, "kind": "expert", "why": "model id of the running run: an expert detail; the run page shows it", "width": 1280},
+  {"sel": "aside[aria-label='Task details'] span", "text": "^dev$", "up": 0, "kind": "expert", "why": "run mode pill (dev/test): run modes are hidden in simple mode", "width": 1280, "first": true},
+  {"sel": "aside[aria-label='Task details'] button", "text": "^Pause after this", "up": 1, "kind": "demand", "why": "a pause point: rare; move it into the More menu (the phone drawer already does)", "width": 1280},
+  {"sel": "aside[aria-label='Task details'] section span", "text": "^(Size|Source|Mode|Run profile|Model override|Attempts)$", "up": 1, "kind": "expert", "why": "scheduling and run-tuning fields (size, provenance, run mode, run profile, model, attempts)", "width": 1280},
+  {"sel": "aside[aria-label='Task details'] section span", "text": "^(Type|Milestone|Labels|Owner review|Updated)$", "up": 1, "kind": "demand", "why": "show when set (none/no/feature are defaults) or behind 'All fields'", "width": 1280},
+  {"sel": "aside[aria-label='Task details'] section", "text": "^DEPENDENCIES", "up": 0, "kind": "demand", "why": "empty: show only when the task depends on or is needed by another", "width": 1280},
+  {"sel": "aside[aria-label='Task details'] section", "text": "^COMMITS", "up": 0, "kind": "expert", "why": "git commits of the task: code-level detail; the run page lists them", "width": 1280},
+  {"sel": "aside[aria-label='Task details'] section", "text": "^INBOX", "up": 0, "kind": "demand", "why": "repeats the assumptions and the open approval that Needs you already shows; keep a count link", "width": 1280},
+  {"sel": "aside[aria-label='Task details'] section", "text": "^RUNS", "up": 0, "kind": "demand", "why": "run list with model, node, account: one 'Open run' link is enough (the button above)", "width": 1280},
+  {"sel": "[data-testid=task-facts] span", "text": "^(owner|any)$", "up": 0, "kind": "expert", "why": "source and run-mode chips", "width": 390},
+  {"sel": "[data-testid=task-facts] span", "text": "attempts$", "up": 0, "kind": "expert", "why": "attempt counter (0/3): internal retry budget", "width": 390},
+  {"sel": "[data-testid=task-facts] span", "text": "^feature$", "up": 0, "kind": "demand", "why": "the default type; show only when it is not a feature", "width": 390},
+  {"sel": "[data-fold=Dependencies], [data-fold=Commits], [data-fold=Inbox]", "up": 0, "kind": "demand", "why": "folded rows of empty or duplicated sections", "width": 390}
+]

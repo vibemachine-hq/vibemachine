@@ -1,0 +1,14 @@
+[
+  {"sel": "[data-testid=project-head] span.font-mono", "text": "prio \\d", "up": 0, "kind": "expert", "why": "slug, scheduling priority number and repo count: setup facts, not the state of the work", "width": 1280},
+  {"sel": "[data-testid=project-head] span", "text": "^active$", "up": 0, "kind": "demand", "why": "the usual state says nothing; show the pill only when paused/archived/done (the phone frame already does)", "width": 1280, "first": true},
+  {"sel": "[data-testid=project-phase-line]", "up": 0, "kind": "expert", "why": "work-cycle phase and its time budget (direct mode internals); the Running line already says what happens", "width": 1280},
+  {"sel": "[data-testid=project-pace] > span", "text": "at this pace", "up": 0, "kind": "demand", "why": "a forecast for an account that is not limited; keep only limited / near-limit accounts", "width": 1280},
+  {"sel": "nav span", "text": "^(dev|test|merge|research|design)$", "up": 0, "kind": "expert", "why": "sidebar run-mode mark: run modes are hidden in simple mode; the green dot already says 'working'", "width": 1280},
+  {"sel": "button", "text": "^Milestones$", "up": 0, "kind": "expert", "why": "milestone planning view; Kanban and List answer 'what is being worked on'", "width": 1280},
+  {"sel": "button", "text": "^Board$", "up": 0, "kind": "expert", "why": "board settings popover (column set Simple/Classic, density): the defaults suit simple mode", "width": 1280},
+  {"text": "[Nn]ot ready yet", "up": 1, "kind": "demand", "why": "the backlog group divider: show it only when the backlog has tasks"},
+  {"text": "^No backlog$", "up": 0, "kind": "demand", "why": "empty backlog placeholder under the divider"},
+  {"sel": "article span", "text": "^P2$", "up": 0, "kind": "demand", "why": "the default priority on every card; show only Urgent/High (P0/P1) and Low"},
+  {"sel": "article span", "text": "^owner$", "up": 0, "kind": "expert", "why": "who filed the task (owner/agent/project): provenance, not what to do", "width": 1280},
+  {"sel": "article [data-testid=task-cost]:not([data-outlier])", "up": 0, "kind": "demand", "why": "a normal task cost on every card; the costly (outlier) mark stays, the figure is in the task"}
+]

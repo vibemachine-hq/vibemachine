@@ -7,12 +7,14 @@
 //   node mockup.mjs [page names…]   (pages.json gives the path and clicks)
 import './env.mjs';
 import { readFileSync, existsSync } from 'node:fs';
-import { launch, context, login, go, quiet, shot } from '../bug-hunt-2026-12-15-ui/lib.mjs';
+import { launch, context, login, go, quiet, shot, api } from '../bug-hunt-2026-12-15-ui/lib.mjs';
 const BASE = process.env.BASE ?? 'http://127.0.0.1:3102';
 const only = process.argv.slice(2);
 const pages = JSON.parse(readFileSync(new URL('./pages.json', import.meta.url), 'utf8'))
   .filter((p) => (!only.length || only.includes(p.name)) && existsSync(new URL(`./mockups/${p.name}.json`, import.meta.url)));
 const cookies = await login(BASE);
+// The owner preference wins over localStorage (uiMode.ts): set the master's mode too.
+await api(BASE, cookies)('PATCH', '/preferences', { ui_mode: 'simple' });
 const b = await launch();
 for (const view of ['desktop', 'phone']) {
   const w = view === 'desktop' ? 1280 : 390;
