@@ -2,6 +2,8 @@ export { BUILTIN_MCP, seedMcpCatalog, sessionMcpEnv, VIBEM_MCP } from './catalog
 export {
   looksSecret,
   MCP_INSTALL_JOB,
+  MCP_RECHECK_AFTER_MS,
+  mcpCheckKey,
   mcpInstallRunner,
   mcpSecretRefs,
   renameMcpSecretRefs,

@@ -3,7 +3,8 @@
  * answer controls a card carries, which option is recommended, the auto-answer line and the keyboard rules. Pure, so
  * the card, the keyboard handler and the tests share them.
  */
-import { isNegativeOption, type InboxItem } from '@vibem/shared';
+import { isNegativeOption, type InboxItem, type UiMode } from '@vibem/shared';
+import { plainTerm } from '../../ui/simple.js';
 import { inText } from './grouping.js';
 
 /** How long an answer is held before it is sent (design VM-928, open question 3: undo = delayed send). */
@@ -105,25 +106,39 @@ export interface AutoAnswerHint {
   text: string;
   /** Under an hour: yellow and bold. */
   soon: boolean;
+  /**
+   * A rule, the same on every card of its kind ("Approvals never auto-answer", "No default · waits for you"), not a
+   * deadline: simple mode shows it on demand, as the clock's tooltip (VM-2202).
+   */
+  rule?: true;
 }
 
-/** The foot line of a card: what applies on its own and when ("default A · auto-answers in 38 min"). */
+/**
+ * The foot line of a card: what applies on its own and when ("default A · auto-answers in 38 min"). Simple mode
+ * (VM-2202) words it plainly: "OK'd automatically in …", "suggested A · …", "Waits for you".
+ */
 export function autoAnswerHint(
   item: Pick<InboxItem, 'status' | 'type' | 'options' | 'default_option' | 'auto_resolve_at'>,
   now = Date.now(),
+  mode: UiMode = 'expert',
 ): AutoAnswerHint | null {
+  const simple = mode === 'simple';
   if (item.status !== 'open') return null;
-  if (item.type === 'approval') return { text: 'Approvals never auto-answer', soon: false };
+  if (item.type === 'approval') return { text: 'Approvals never auto-answer', soon: false, rule: true };
   if (item.type === 'owner_task') return null;
   const at = item.auto_resolve_at;
   if (!at) {
-    return item.options.length && !item.default_option ? { text: 'No default · waits for you', soon: false } : null;
+    return item.options.length && !item.default_option
+      ? { text: simple ? 'Waits for you' : 'No default · waits for you', soon: false, rule: true }
+      : null;
   }
   const soon = Date.parse(at) - now < 3_600_000;
-  if (item.type === 'assumption') return { text: `confirms itself in ${inText(at, now)}`, soon };
+  if (item.type === 'assumption') {
+    return { text: `${simple ? "OK'd automatically" : 'confirms itself'} in ${inText(at, now)}`, soon };
+  }
   const i = item.options.findIndex((o) => o.key === item.default_option);
   if (i < 0) return { text: `resolves itself in ${inText(at, now)}`, soon };
-  return { text: `default ${letterOf(i)} · auto-answers in ${inText(at, now)}`, soon };
+  return { text: `${plainTerm('default', mode)} ${letterOf(i)} · auto-answers in ${inText(at, now)}`, soon };
 }
 
 /** Whether a key press should be left to the page (a text field, a dialog, a modifier). */

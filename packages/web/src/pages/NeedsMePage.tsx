@@ -16,6 +16,7 @@ import { Markdown } from '../transcript/markdown.js';
 import { ENTITY_HIT, EntityLink } from '../ui/EntityLink.js';
 import { ago, plural } from '../ui/format.js';
 import { Chip, EmptyState, ErrorLine, LoadError, Pill, type Tone } from '../ui/kit.js';
+import { ExpertOnly, useKitMode } from '../ui/simple.js';
 import { Button, INPUT } from './controls.js';
 import { sendInChunks } from './inbox/bulk-pending.js';
 import { CardAnswers } from './inbox/CardAnswers.js';
@@ -197,9 +198,16 @@ export function NeedsMePage() {
   );
 }
 
-function NeedsMeCard({ item, onDone }: { item: NeedsMeItem; onDone: () => void }) {
+/**
+ * One owner action. Simple mode (VM-2202) drops what repeats inside the card: the "Recommended X" line (the ★ on the
+ * option button says it), a health item's "Blocks node …" (the title names the node) and "Open in Inbox" (the head
+ * has Open ↗); "Blocks" reads "Holds up".
+ */
+export function NeedsMeCard({ item, onDone }: { item: NeedsMeItem; onDone: () => void }) {
   const navigate = useNavigate();
+  const simple = useKitMode() === 'simple';
   const href = itemHref(item);
+  const blocks = simple && item.kind === 'health' ? item.blocks.filter((b) => b.type !== 'node') : item.blocks;
   return (
     <article
       className="flex min-w-0 flex-col rounded-lg border border-bd bg-s1"
@@ -237,10 +245,13 @@ function NeedsMeCard({ item, onDone }: { item: NeedsMeItem; onDone: () => void }
         {item.request ? null : (
           <h3 className="text-[14px] font-semibold break-words [overflow-wrap:anywhere]">{item.title}</h3>
         )}
-        {item.blocks.length ? (
-          <p className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-[12px] text-tx2">
-            <span className="text-tx3">Blocks</span>
-            {item.blocks.map((b, i) => {
+        {blocks.length ? (
+          <p
+            className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-[12px] text-tx2"
+            data-testid="needs-me-blocks"
+          >
+            <span className="text-tx3">{simple ? 'Holds up' : 'Blocks'}</span>
+            {blocks.map((b, i) => {
               const to = blockHref(b, item.project);
               const text = b.status && b.type === 'task' ? `${b.label} (${b.status.replace(/_/g, ' ')})` : b.label;
               return (
@@ -258,8 +269,8 @@ function NeedsMeCard({ item, onDone }: { item: NeedsMeItem; onDone: () => void }
             })}
           </p>
         ) : null}
-        {item.recommended ? (
-          <p className="text-[12px] text-tx2">
+        {item.recommended && !simple ? (
+          <p className="text-[12px] text-tx2" data-testid="needs-me-recommended">
             <span className="text-tx3">Recommended</span> {item.recommended.label}
             {!item.accept && item.accept_skip && item.source === 'inbox' ? (
               <span className="text-tx3"> · answered one by one</span>
@@ -325,7 +336,9 @@ function InboxAnswer({ item, onDone, onOpen }: { item: InboxItem; onDone: () => 
           <Button disabled={acknowledge.isPending} onClick={() => acknowledge.mutate()}>
             Got it
           </Button>
-          <Button onClick={onOpen}>Open in Inbox</Button>
+          <ExpertOnly>
+            <Button onClick={onOpen}>Open in Inbox</Button>
+          </ExpertOnly>
         </div>
       ) : item.has_owner_value || item.account_id || item.type === 'node' ? (
         <div className="flex flex-wrap gap-2 px-3 pb-2.5">

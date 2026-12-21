@@ -9,6 +9,7 @@ import { Link } from 'react-router';
 import type { ReactNode } from 'react';
 import { ago } from '../../ui/format.js';
 import { StatusPill, toneVar } from '../../ui/kit.js';
+import { useKitMode } from '../../ui/simple.js';
 import { inText, TO_ANSWER_HINT, type ProjectGroup, type TaskGroup } from './grouping.js';
 
 function Chevron({ open }: { open: boolean }) {
@@ -238,6 +239,9 @@ export function TaskGroupView({
   const count = group.needs.length + group.fyi.length;
   const bodyId = `inbox-task-${group.key}`;
   const task = group.task;
+  // Simple mode (VM-2202): no queue statistics ("n items · oldest x") and no "Not tied to a task / project" heading;
+  // the cards of such a group sit right under their project.
+  const simple = useKitMode() === 'simple';
   if (line !== null) {
     return (
       <section
@@ -257,20 +261,22 @@ export function TaskGroupView({
           >
             <span className="min-w-0 flex-1 truncate">
               <span className="font-semibold text-tx">{line}</span>
-              {' · '}
               {task ? (
                 <>
+                  {' · '}
                   <span className="font-mono">{task.key}</span> {task.title}
                 </>
-              ) : platform ? (
-                'Not tied to a project'
+              ) : simple ? null : platform ? (
+                ' · Not tied to a project'
               ) : (
-                'Not tied to a task'
+                ' · Not tied to a task'
               )}
             </span>
-            <span className="sr-only" data-testid="task-counts">
-              {`${count} ${count === 1 ? 'item' : 'items'} · oldest ${ago(group.oldest).replace(/ ago$/, '')}`}
-            </span>
+            {simple ? null : (
+              <span className="sr-only" data-testid="task-counts">
+                {`${count} ${count === 1 ? 'item' : 'items'} · oldest ${ago(group.oldest).replace(/ ago$/, '')}`}
+              </span>
+            )}
             {open ? null : <span className="shrink-0 font-mono text-tx3">{count}</span>}
             <Chevron open={open} />
           </button>
@@ -280,6 +286,20 @@ export function TaskGroupView({
             {children}
           </div>
         ) : null}
+      </section>
+    );
+  }
+  if (simple && !task) {
+    return (
+      <section
+        aria-label={platform ? 'Not tied to a project' : 'Not tied to a task'}
+        data-testid="inbox-task"
+        data-group={group.key}
+        className="min-w-0 border-t border-bd"
+      >
+        <div id={bodyId} className="flex min-w-0 flex-col gap-2 px-3 py-3 max-md:px-2">
+          {children}
+        </div>
       </section>
     );
   }
@@ -321,10 +341,12 @@ export function TaskGroupView({
                 </span>
               )}
             </span>
-            <span className="shrink-0 text-[12px] whitespace-nowrap text-tx3 md:ml-auto" data-testid="task-counts">
-              {`${count} ${count === 1 ? 'item' : 'items'}`}
-              <span className="font-mono">{` · oldest ${ago(group.oldest).replace(/ ago$/, '')}`}</span>
-            </span>
+            {simple ? null : (
+              <span className="shrink-0 text-[12px] whitespace-nowrap text-tx3 md:ml-auto" data-testid="task-counts">
+                {`${count} ${count === 1 ? 'item' : 'items'}`}
+                <span className="font-mono">{` · oldest ${ago(group.oldest).replace(/ ago$/, '')}`}</span>
+              </span>
+            )}
           </span>
         </button>
       </div>
@@ -356,6 +378,7 @@ export function FyiBundle({
     .filter((v): v is string => !!v)
     .sort()[0];
   const n = items.length;
+  const simple = useKitMode() === 'simple';
   return (
     <div
       data-testid="fyi-bundle"
@@ -367,7 +390,7 @@ export function FyiBundle({
           <span className="font-semibold">{`${n} agent ${n === 1 ? 'decision' : 'decisions'}`}</span>
           {task ? <span className="text-tx2">{` on ${task}`}</span> : null}
           {soonest ? (
-            <span className="text-tx3">{` · ${n === 1 ? 'confirms itself' : 'confirm themselves'} in ${inText(soonest)}`}</span>
+            <span className="text-tx3">{` · ${simple ? "OK'd automatically" : n === 1 ? 'confirms itself' : 'confirm themselves'} in ${inText(soonest)}`}</span>
           ) : null}
         </span>
       </span>

@@ -4491,8 +4491,11 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   stores the latest result per node (`mcp_checks`), raises one `node` inbox item when an enabled server starts failing
   on a node, and `GET /projects/:id/mcp?mode=[&node=]` leaves out servers whose latest check failed (on that node, or on
   every node that checked them; `failing`) and sums `schema_tokens` (largest successful check per server; `unchecked`
-  lists the rest). Checks are on demand (`vibem mcp check`); a server with a node install is checked against its
-  installed version (task 257).
+  lists the rest). Checks run on demand (`vibem mcp check`), after a save in the MCP drawer (VM-2186) and daily
+  (VM-2193: enabled catalog servers a mode list of an active project names, failing ones included, on every connected
+  node whose latest check is 24 h old; hourly ticks, the built-in `vibem` server and integration entries left out); a
+  server with a node install is checked against its installed version (task 257). A server a run goes without (a
+  `{{secret:…}}` or `${VAR}` it cannot resolve, a clash) is a `tools` warning in the run's log (VM-2193).
 - Implemented (task VM-1666): the default `mcp.dev` / `mcp.test` lists name `gitea`, which only fits a Gitea repo
   host. While a mode's list is the default one, `gitea` follows the project's repo host: kept for a Gitea host, left
   out for GitHub, GitLab, the built-in git or no host (GitHub/GitLab servers come from their integration's "MCP for

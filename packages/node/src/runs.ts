@@ -157,6 +157,20 @@ export function runMcpConfig(
 }
 
 /**
+ * The run-log warning for MCP servers the session goes without (VM-2193), null when none. A missing value is usually
+ * a `{{secret:NAME}}` that is not in the vault (or not readable) or a `${VAR}` the run does not have.
+ */
+export function mcpSkippedDetail(skipped: readonly { name: string; reason: string }[]): string | null {
+  if (skipped.length === 0) return null;
+  const missing = skipped.some((s) => /^needs \S+ in the run env$/.test(s.reason));
+  return (
+    `MCP ${skipped.length === 1 ? 'server' : 'servers'} left out of this session: ` +
+    skipped.map((s) => `${s.name} (${s.reason})`).join('; ') +
+    (missing ? ' — add the secret in Settings › Secrets or fix the server’s env/headers in Integrations › MCP' : '')
+  );
+}
+
+/**
  * The CLI that runs a provider's models (its harness, VM-1153): `claude` or `codex`. Tools, skills, MCP config and the
  * version stamp follow the CLI, accounts the provider.
  */
@@ -3622,6 +3636,9 @@ export class RunExecutor {
         for (const skipped of mcp?.skipped ?? []) {
           this.opts.log?.(`run ${run.id}: MCP server ${skipped.name} skipped: ${skipped.reason}`);
         }
+        // Visible in the run's log too (VM-2193): a server dropped for a missing secret was only in the node log.
+        const mcpWarning = mcpSkippedDetail(mcp?.skipped ?? []);
+        if (mcpWarning) report('tools', 'warn', { detail: mcpWarning });
         const withMcp = mcp && mcp.servers.length > 0 ? mcp : null;
         // Skills of the run (task 145): files in the container, a session plugin for Claude.
         const skills = skillDelivery(cli, run.skills);
