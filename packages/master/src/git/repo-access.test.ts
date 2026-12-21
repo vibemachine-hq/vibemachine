@@ -4,6 +4,7 @@ import type { Repo } from '@vibem/shared';
 import { openSshPrivateKey } from '@vibem/node';
 import { describe, expect, it, vi } from 'vitest';
 import type { KnownHostRow } from '../db/index.js';
+import { FakeGitProvider } from './fake.js';
 import { classifyGitError, sshPublicKey, testRepoAccess, type RepoAccessDeps } from './repo-access.js';
 import { generateDeployKey, lineFingerprint, publicKeyOf } from './ssh.js';
 
@@ -19,6 +20,10 @@ const repo = (over: Partial<Repo> = {}): Repo =>
     remote: 'git@git.example.com:me/app.git',
     credential: 'APP_SSH',
     provider_access: false,
+    readonly: false,
+    role: 'code',
+    merge_to: 'main',
+    integration: 'direct',
     ...over,
   }) as Repo;
 
@@ -150,5 +155,104 @@ describe('classifyGitError / sshPublicKey (VM-2176)', () => {
     expect(sshPublicKey(pem)).toEqual({ public_key: want.public_key.trimEnd(), fingerprint: want.fingerprint });
     expect(sshPublicKey(openSshPrivateKey(pem))).toEqual(sshPublicKey(pem));
     expect(sshPublicKey('user:password')).toBeNull();
+  });
+});
+
+describe('push rights and branch protection (VM-2184)', () => {
+  const pinned = (over: Partial<RepoAccessDeps> = {}) => {
+    const x = deps(over);
+    x.d.hosts.pin('git.example.com', [HOST_A]);
+    return x;
+  };
+
+  it('a read-only deploy key: read ok, push refused in the host words; ok false, error null', async () => {
+    const refusals = [
+      'ERROR: The key you are authenticating with has been marked as read only.',
+      'Gitea: Deploy key: 3 has no write access to me/app',
+      'remote: ERROR: This deploy key does not have write access to this project.',
+    ];
+    for (const msg of refusals) {
+      const { d } = pinned({
+        pushProbeSsh: vi.fn(async () => Promise.reject(new Error(`git-receive-pack x: ${msg}`))),
+      });
+      const res = await testRepoAccess(repo(), {}, d);
+      expect(res).toMatchObject({ ok: false, error: null, heads: 2, write: { state: 'refused' } });
+      expect(res.write?.message).toBe(`push refused: the key cannot write (${msg})`);
+    }
+    const ok = pinned({ pushProbeSsh: vi.fn(async () => undefined) });
+    expect(await testRepoAccess(repo(), {}, ok.d)).toMatchObject({ ok: true, write: { state: 'ok' } });
+    // A probe that cannot tell (the connection dropped) does not fail the test.
+    const flaky = pinned({ pushProbeSsh: vi.fn(async () => Promise.reject(new Error('Connection reset by peer'))) });
+    expect(await testRepoAccess(repo(), {}, flaky.d)).toMatchObject({
+      ok: true,
+      write: { state: 'unknown', message: 'push not checked: Connection reset by peer' },
+    });
+  });
+
+  it('http(s): 401/403 refuse, a smart 200 is ok, anything else unknown; read-only repos are never probed', async () => {
+    const http = repo({ remote: 'https://git.example.com/me/app.git', credential: 'TOKEN' });
+    const probe = vi.fn(async () => ({ status: 403, smart: false }));
+    const { d } = deps({ pushProbeHttp: probe });
+    expect(await testRepoAccess(http, {}, d)).toMatchObject({
+      ok: false,
+      error: null,
+      write: { state: 'refused', message: 'push refused (403): the credential cannot write' },
+    });
+    probe.mockResolvedValueOnce({ status: 401, smart: false });
+    expect((await testRepoAccess(http, {}, d)).write?.message).toBe('push refused (401): the credential cannot write');
+    probe.mockResolvedValueOnce({ status: 200, smart: true });
+    expect(await testRepoAccess(http, {}, d)).toMatchObject({ ok: true, write: { state: 'ok' } });
+    probe.mockResolvedValueOnce({ status: 200, smart: false });
+    expect(await testRepoAccess(http, {}, d)).toMatchObject({ ok: true, write: { state: 'unknown' } });
+    probe.mockClear();
+    for (const r of [
+      { ...http, readonly: true },
+      { ...http, role: 'reference' as const },
+    ]) {
+      expect(await testRepoAccess(r, {}, d)).toMatchObject({ ok: true, write: { state: 'skipped' }, protection: null });
+    }
+    expect(probe).not.toHaveBeenCalled();
+    // A failed read is not probed at all.
+    d.lsRemoteHttp = vi.fn(async () => Promise.reject(new Error('fatal: Authentication failed')));
+    expect(await testRepoAccess(http, {}, d)).toMatchObject({ write: null, protection: null });
+    expect(probe).not.toHaveBeenCalled();
+  });
+
+  it('with a linked integration: merge_to protected against its user fails the test, its own protection does not', async () => {
+    const git = new FakeGitProvider();
+    await git.createRepo({ name: 'app' });
+    git.heads.set('app:main', 'c'.repeat(40));
+    const http = repo({ remote: 'https://git.example.com/me/app.git', credential: null, provider_access: true });
+    const { d } = deps({
+      pushProbeHttp: async () => ({ status: 200, smart: true }),
+      branchAccess: async (_r, branch) => ({
+        provider: 'home-gitea',
+        access: await git.branchPushAccess('app', branch),
+      }),
+    });
+    expect(await testRepoAccess(http, {}, d)).toMatchObject({
+      ok: true,
+      protection: { provider: 'home-gitea', branch: 'main', state: 'open' },
+    });
+    // VibeMachine's own protection (task 287) lets its user push: merges work.
+    await git.protectBranches({ repo: 'app', branches: ['main'] });
+    expect(await testRepoAccess(http, {}, d)).toMatchObject({ ok: true, protection: { state: 'protected' } });
+    git.pushDenied.add('app:main');
+    const blocked = await testRepoAccess(http, {}, d);
+    expect(blocked).toMatchObject({ ok: false, error: null, write: { state: 'ok' }, protection: { state: 'blocked' } });
+    expect(blocked.protection?.message).toContain("main is protected against home-gitea's user (rule main)");
+    // Pull requests merge on the host: a protected merge target is expected there.
+    expect(await testRepoAccess({ ...http, integration: 'pull_request' }, {}, d)).toMatchObject({
+      ok: true,
+      protection: { state: 'blocked' },
+    });
+    expect(await testRepoAccess({ ...http, merge_to: 'develop' }, {}, d)).toMatchObject({
+      ok: true,
+      protection: { branch: 'develop', state: 'no_branch' },
+    });
+    d.branchAccess = async () => Promise.reject(new Error('Gitea refused GET /repos/me/app/branches/main (403)'));
+    expect(await testRepoAccess(http, {}, d)).toMatchObject({ ok: true, protection: { state: 'unknown' } });
+    d.branchAccess = async () => null;
+    expect((await testRepoAccess(http, {}, d)).protection).toBeNull();
   });
 });

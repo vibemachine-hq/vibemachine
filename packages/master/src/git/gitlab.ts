@@ -22,6 +22,7 @@ import {
 import {
   GitProviderError,
   type BranchChecks,
+  type BranchPushAccess,
   type CommitFilesInput,
   type CommitFilesResult,
   type CreateRepoInput,
@@ -545,6 +546,24 @@ export class GitLabProvider implements GitProvider {
       allow: [404],
     });
     return r.status === 404 ? null : (r.body?.commit?.id ?? null);
+  }
+
+  /**
+   * Branch protection of a branch for the token's user (VM-2184): GitLab's branch answer has `protected` and
+   * `can_push` (the current user, protected-branch access levels applied); null when the branch does not exist.
+   */
+  async branchPushAccess(name: string, branch: string): Promise<BranchPushAccess | null> {
+    const project = await this.projectPath(name);
+    const r = await this.request<{ protected?: boolean; can_push?: boolean }>(
+      'GET',
+      `${project}/repository/branches/${enc(branch)}`,
+      { allow: [404] },
+    );
+    if (r.status === 404 || !r.body) return null;
+    return {
+      protected: r.body.protected === true,
+      canPush: typeof r.body.can_push === 'boolean' ? r.body.can_push : null,
+    };
   }
 
   /** The newest commits of a branch, newest first (VM-1438: where `check_ci` searches for a green gate). */

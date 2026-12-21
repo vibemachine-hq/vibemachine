@@ -692,6 +692,9 @@ export const REPO_ACCESS_ERRORS = [
   'failed',
 ] as const;
 
+export const REPO_ACCESS_WRITE = ['ok', 'refused', 'unknown', 'skipped'] as const;
+export const REPO_ACCESS_PROTECTION = ['open', 'protected', 'blocked', 'no_branch', 'unknown'] as const;
+
 export const RepoAccessResult = named(
   'RepoAccessResult',
   z.object({
@@ -717,6 +720,31 @@ export const RepoAccessResult = named(
     host_key: z
       .object({ host: z.string(), state: z.enum(['unknown', 'changed']), fingerprints: z.array(z.string()) })
       .nullable(),
+    /**
+     * Push rights (VM-2184), checked once the remote could be read: the `git-receive-pack` ref advertisement with the
+     * same key or credential (nothing is pushed). `refused`: the remote denies writing (a read-only token or deploy
+     * key); `unknown`: the check itself could not tell; `skipped`: a read-only or reference repo. Null when the read
+     * failed. A refused push makes `ok` false.
+     */
+    write: z
+      .object({ state: z.enum(REPO_ACCESS_WRITE), message: z.string() })
+      .nullable()
+      .default(null),
+    /**
+     * Branch protection of `merge_to` through the linked git integration (VM-2184; repos with provider access only).
+     * `open`: not protected; `protected`: protected, the integration's user may push (merges work); `blocked`: it may
+     * not (direct merges are refused: `ok` false); `no_branch`: merge_to does not exist yet; `unknown`: the host did not
+     * tell. Null without a linked integration that can tell.
+     */
+    protection: z
+      .object({
+        provider: z.string(),
+        branch: z.string(),
+        state: z.enum(REPO_ACCESS_PROTECTION),
+        message: z.string(),
+      })
+      .nullable()
+      .default(null),
   }),
 );
 export type RepoAccessResult = z.infer<typeof RepoAccessResult>;

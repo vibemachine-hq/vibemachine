@@ -40,6 +40,11 @@ describe('POST /git/remote-access (VM-2185)', () => {
     ssh.push(up);
     return { heads: { main: 'a'.repeat(40), dev: 'b'.repeat(40) } };
   });
+  // VM-2184: push probes; a credential named `reader` may only read.
+  const pushProbeHttp = vi.fn(async (_remote: string, c: { username: string; password: string }) =>
+    c.username === 'reader' ? { status: 403, smart: false } : { status: 200, smart: true },
+  );
+  const pushProbeSsh = vi.fn(async (_up: SshUpstream) => undefined);
 
   beforeAll(async () => {
     mdb = memoryDb();
@@ -55,6 +60,8 @@ describe('POST /git/remote-access (VM-2185)', () => {
       lsRemote,
       pipelineSsh: { keyscan: async () => [HOST] },
       lsRemoteSsh,
+      pushProbeHttp,
+      pushProbeSsh,
     });
     await git.createRepo({ name: 'private-hosted' });
   });
@@ -150,5 +157,26 @@ describe('POST /git/remote-access (VM-2185)', () => {
     expect((await call({ remote: 'https://x.dev/o/r.git', credential: 'VIBEM_DEPLOY_KEY_X' })).status).toBe(400);
     expect((await call({ remote: 'https://x.dev/o/r.git' }, controller)).status).toBe(403);
     expect(http).toHaveLength(0);
+  });
+
+  it('also checks push rights: a read-only credential or key reads but is refused (VM-2184)', async () => {
+    const remote = 'https://git.example.com/me/app.git';
+    const ro = await call({ remote, credential: { value: 'reader:s3cret' } });
+    expect(ro.body).toMatchObject({
+      ok: false,
+      error: null,
+      heads: 1,
+      write: { state: 'refused', message: 'push refused (403): the credential cannot write' },
+    });
+    expect(pushProbeHttp).toHaveBeenLastCalledWith(remote, { username: 'reader', password: 's3cret' });
+    expect((await call({ remote, credential: { value: 'bot:pw' } })).body).toMatchObject({
+      ok: true,
+      write: { state: 'ok' },
+    });
+    const sshRemote = 'git@git.example.com:me/app.git';
+    pushProbeSsh.mockRejectedValueOnce(new Error('git-receive-pack x: Gitea: Deploy key: 3 has no write access'));
+    const key = await call({ remote: sshRemote, credential: { value: KEY } });
+    expect(key.body).toMatchObject({ ok: false, error: null, write: { state: 'refused' } });
+    expect(pushProbeSsh).toHaveBeenLastCalledWith(expect.objectContaining({ remote: sshRemote }));
   });
 });

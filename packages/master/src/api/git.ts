@@ -16,7 +16,7 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { gitLsRemote, type LsRemote } from '../git/poll.js';
 import { parseCredential } from '../git/remote-creds.js';
-import { testRepoAccess, type AccessTarget, type RepoAccessDeps } from '../git/repo-access.js';
+import { testRepoAccess, type AccessTarget, type ReceivePackProbe, type RepoAccessDeps } from '../git/repo-access.js';
 import { isDeployKeySecret, sshRemote } from '../git/ssh.js';
 import { pushEvents, type GitProviderService } from '../git/providers.js';
 import { providerHosts } from '../projects/service.js';
@@ -36,7 +36,12 @@ export interface GitRouteDeps {
   vault?: { get(name: string): unknown; reveal(name: string): string };
   lsRemote?: LsRemote;
   /** Host keys and ssh ls-remote of `POST /git/remote-access` (VM-2185); without it the route answers 503. */
-  remoteAccess?: Pick<RepoAccessDeps<AccessTarget>, 'hosts' | 'keyscan' | 'lsRemoteSsh' | 'recheck' | 'events'>;
+  remoteAccess?: Pick<
+    RepoAccessDeps<AccessTarget>,
+    'hosts' | 'keyscan' | 'lsRemoteSsh' | 'pushProbeSsh' | 'recheck' | 'events'
+  >;
+  /** Push rights of the tested remote over http(s) (VM-2184); absent = not checked. */
+  pushProbeHttp?: (remote: string, credential: { username: string; password: string }) => Promise<ReceivePackProbe>;
 }
 
 /** A private key block (the pattern, no key): never sent to an http(s) remote as a password. */
@@ -165,6 +170,20 @@ export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git:
             throw new Error(http.password ? msg.split(http.password).join('***') : msg);
           }
         },
+        // Push rights too (VM-2184): a read-only token or key is caught before the project exists.
+        ...(git.pushProbeHttp
+          ? {
+              pushProbeHttp: async (target: AccessTarget) => {
+                try {
+                  return await git.pushProbeHttp!(target.remote, http);
+                } catch (err) {
+                  const msg = err instanceof Error ? err.message : String(err);
+                  // eslint-disable-next-line preserve-caught-error
+                  throw new Error(http.password ? msg.split(http.password).join('***') : msg);
+                }
+              },
+            }
+          : {}),
       },
       actorOf(principal),
     );

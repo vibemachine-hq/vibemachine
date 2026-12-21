@@ -6,6 +6,7 @@ import {
   type CommitFilesInput,
   type CommitFilesResult,
   type BranchChecks,
+  type BranchPushAccess,
   type CreateRepoInput,
   type CreateTagInput,
   type CreateTagResult,
@@ -598,6 +599,26 @@ export class GiteaProvider implements GitProvider {
       allow: [404],
     });
     return r.status === 404 ? null : (r.body?.commit?.id ?? null);
+  }
+
+  /**
+   * Branch protection of a branch for the token's user (VM-2184): Gitea computes `user_can_push` against the branch's
+   * protection (push whitelist, `enable_push`); null when the branch does not exist.
+   */
+  async branchPushAccess(name: string, branch: string): Promise<BranchPushAccess | null> {
+    const repo = await this.repoPath(name);
+    const r = await this.request<{
+      protected?: boolean;
+      user_can_push?: boolean;
+      effective_branch_protection_name?: string;
+    }>('GET', `${repo}/branches/${enc(branch)}`, { allow: [404] });
+    if (r.status === 404 || !r.body) return null;
+    const rule = r.body.effective_branch_protection_name;
+    return {
+      protected: r.body.protected === true,
+      canPush: typeof r.body.user_can_push === 'boolean' ? r.body.user_can_push : null,
+      ...(rule ? { rule } : {}),
+    };
   }
 
   /** The newest commits of a branch, newest first (VM-1405: where `check_ci` searches for a green gate). */

@@ -3,6 +3,7 @@ import { machineUsername } from './naming.js';
 import {
   GitProviderError,
   type BranchChecks,
+  type BranchPushAccess,
   type CiDispatchResult,
   type CiRunInfo,
   type CheckAnnotation,
@@ -62,6 +63,11 @@ export class FakeGitProvider implements GitProvider {
   readonly deleted: DeleteMergedBranchInput[] = [];
   /** Protected branches by repo name (task 287). */
   readonly protectedBranches = new Map<string, Set<string>>();
+  /**
+   * `repo:branch` protected against the provider's own identity too (VM-2184: someone else's protection on the host);
+   * {@link protectBranches} protects only against runs.
+   */
+  readonly pushDenied = new Set<string>();
   readonly repos = new Map<string, RemoteRepo>();
   /** Machine accounts: username → repo access and live tokens (label → secret). */
   readonly principals = new Map<
@@ -226,6 +232,18 @@ export class FakeGitProvider implements GitProvider {
     const set = this.protectedBranches.get(input.repo) ?? new Set<string>();
     for (const b of input.branches) set.add(b);
     this.protectedBranches.set(input.repo, set);
+  }
+
+  async branchPushAccess(repo: string, branch: string): Promise<BranchPushAccess | null> {
+    this.guard(`branchPushAccess:${repo}:${branch}`);
+    if (!this.repos.has(repo)) throw new GitProviderError('not_found', `repo ${repo} not found`, 404);
+    if (!this.heads.has(`${repo}:${branch}`)) return null;
+    const denied = this.pushDenied.has(`${repo}:${branch}`);
+    return {
+      protected: denied || (this.protectedBranches.get(repo)?.has(branch) ?? false),
+      canPush: !denied,
+      ...(denied ? { rule: branch } : {}),
+    };
   }
 
   async mergeBranch(input: MergeBranchInput): Promise<MergeBranchResult> {

@@ -66,6 +66,8 @@ describe('AccessResult (VM-2176)', () => {
     heads: 3,
     error: null,
     host_key: null,
+    write: null,
+    protection: null,
   };
   it('ok names the branches and the key', () => {
     const out = html(<AccessResult r={base} pending={false} onTrust={() => undefined} />);
@@ -99,5 +101,66 @@ describe('AccessResult (VM-2176)', () => {
     expect(auth).toContain('The remote refused the key.');
     expect(auth).toContain('ssh-ed25519 AAAAkey');
     expect(auth).toContain('https://github.com/acme/app/settings/keys');
+  });
+  it('reports read and push separately; a refused push and a blocked merge target are red (VM-2184)', () => {
+    const http = { ...base, transport: 'http' as const, key: null };
+    const both = html(
+      <AccessResult r={{ ...http, write: { state: 'ok', message: 'push ok' } }} pending={false} onTrust={() => {}} />,
+    );
+    expect(both).toContain('Access ok: read and push · the remote lists 3 branches.');
+    const refused = html(
+      <AccessResult
+        r={{
+          ...http,
+          ok: false,
+          write: { state: 'refused', message: 'push refused (403): the credential cannot write' },
+        }}
+        pending={false}
+        onTrust={() => {}}
+      />,
+    );
+    expect(refused).toContain('Read ok · push refused (403): the credential cannot write.');
+    expect(refused).toContain('data-testid="repo-access-refused"');
+    const deployKey = html(
+      <AccessResult
+        r={{ ...base, ok: false, write: { state: 'refused', message: 'push refused: the key cannot write' } }}
+        pending={false}
+        onTrust={() => {}}
+      />,
+    );
+    expect(deployKey).toContain('Read ok · push refused: the key cannot write.');
+    expect(deployKey).toContain('The remote must give this key write access:');
+    const blocked = html(
+      <AccessResult
+        r={{
+          ...http,
+          ok: false,
+          write: { state: 'ok', message: 'push ok' },
+          protection: {
+            provider: 'home-gitea',
+            branch: 'main',
+            state: 'blocked',
+            message: "main is protected against home-gitea's user: merges into it will be refused",
+          },
+        }}
+        pending={false}
+        onTrust={() => {}}
+      />,
+    );
+    expect(blocked).toContain("Read ok · main is protected against home-gitea's user: merges into it will be refused.");
+    const open = html(
+      <AccessResult
+        r={{
+          ...http,
+          write: { state: 'unknown', message: 'push not checked: the remote answered 500' },
+          protection: { provider: 'home-gitea', branch: 'main', state: 'open', message: 'main is not protected' },
+        }}
+        pending={false}
+        onTrust={() => {}}
+      />,
+    );
+    expect(open).toContain('Access ok: the remote lists 3 branches.');
+    expect(open).toContain('Push not checked: the remote answered 500.');
+    expect(open).toContain('Branch protection on home-gitea: main is not protected.');
   });
 });
