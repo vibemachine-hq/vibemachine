@@ -441,7 +441,9 @@ describe('global settings (task 326)', () => {
     expect(html).not.toContain('aria-label="Interface"');
     // The notification table is the Notifications control (VM-1734).
     expect(html).toContain('What notifies, where');
-    expect(html).not.toContain('data-setting="notifications.routes.run_failed"');
+    // Its row is the key's one element (no generic row beside it), so `?setting=` links land on it.
+    expect(html.split('data-setting="notifications.routes.run_failed"')).toHaveLength(2);
+    expect(html).toMatch(/<tr data-setting="notifications\.routes\.run_failed"/);
     // The Schedule block (VM-1736): each time says its zone, the browser's zone is offered.
     expect(html).toContain('Times of day');
     expect(html).toContain('Times in Europe/Lisbon');
@@ -467,7 +469,7 @@ describe('global settings (task 326)', () => {
     expect(adv).not.toContain('aria-label="Move claude-main up"');
     expect(adv).not.toContain('limits.account_order');
     expect(adv).toContain('What notifies, where');
-    expect(adv).not.toContain('data-setting="notifications.routes.run_failed"');
+    expect(adv.split('data-setting="notifications.routes.run_failed"')).toHaveLength(2);
     expect(adv).not.toContain('All settings ›');
     expect(adv).toContain('stall.cooldown_minutes');
     expect(adv).toMatch(/role="radio" aria-checked="true"[^>]*>Advanced</);

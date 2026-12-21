@@ -1949,8 +1949,9 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       expect((await stored())?.routes?.run_failed).toEqual([]);
       await page.goto(`${base()}/settings?section=advanced&setting=notifications.approvals.webpush`);
       await settle(page);
+      // The notification table is the flag's editor on General too (VM-1758): the link lands on its cell.
       const row = page.locator('[data-setting="notifications.approvals.webpush"]').locator('visible=true').first();
-      await expect(row.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
+      await expect(row.getByRole('checkbox', { name: 'Approve from Web push' })).not.toBeChecked();
       // Back as it was for the steps after this one.
       await page.request.patch(`${base()}/api/v1/config`, {
         data: { notifications: { approvals: { webpush: null }, routes: { run_failed: null } } },

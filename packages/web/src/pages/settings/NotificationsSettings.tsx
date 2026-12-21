@@ -378,7 +378,10 @@ export function notificationTableKeys(rows: readonly ConfigRow[]): string[] {
   return rows.map((r) => r.path).filter((p) => p.startsWith('notifications.routes.') || p.startsWith(`${APPROVALS}.`));
 }
 
-/** The event x channel table (VM-1734); also the Notifications control of Settings › General (VM-1758). */
+/**
+ * The event x channel table (VM-1734); also the Notifications control of Settings › General (VM-1758). An event's row
+ * and a flag's cell carry its key (`data-setting`), so search results and `?setting=` links land on them.
+ */
 export function NotificationTableCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
   const phone = useMediaQuery(PHONE_QUERY);
   const lookup = useIntegrations();
@@ -471,7 +474,12 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
       {phone ? (
         <ul className="flex flex-col divide-y divide-bd" aria-label="Notification routing">
           {NOTIFY_EVENTS.map((e) => (
-            <li key={e} className="flex min-w-0 flex-col gap-1.5 px-4 py-3 text-[13px]" data-event={e}>
+            <li
+              key={e}
+              className="flex min-w-0 flex-col gap-1.5 px-4 py-3 text-[13px]"
+              data-event={e}
+              data-setting={`notifications.routes.${e}`}
+            >
               <span>
                 <span className="block font-[600]">{NOTIFY_LABELS[e].label}</span>
                 <span className="block text-[12px] text-tx3">{NOTIFY_LABELS[e].hint}</span>
@@ -500,7 +508,11 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
               </span>
               <span className="flex min-w-0 flex-wrap gap-x-4">
                 {flagged.map((col) => (
-                  <label key={col.key} className="flex min-h-11 items-center gap-2">
+                  <label
+                    key={col.key}
+                    className="flex min-h-11 items-center gap-2"
+                    data-setting={col.answers ? `${APPROVALS}.${col.answers}` : undefined}
+                  >
                     {approvalCell(col)}
                     <span className={col.off ? 'line-through' : ''}>{col.header}</span>
                   </label>
@@ -533,7 +545,7 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
             </thead>
             <tbody className="divide-y divide-bd">
               {NOTIFY_EVENTS.map((e) => (
-                <tr key={e}>
+                <tr key={e} data-setting={`notifications.routes.${e}`}>
                   <td className="px-4 py-2">
                     <span className="block">{NOTIFY_LABELS[e].label}</span>
                     <span className="block text-[12px] text-tx3">{NOTIFY_LABELS[e].hint}</span>
@@ -555,7 +567,13 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
                   </span>
                 </th>
                 {shown.map((col) => (
-                  <td key={col.key} className="px-2 py-2 text-center">
+                  <td
+                    key={col.key}
+                    className="px-2 py-2 text-center"
+                    data-setting={
+                      col.answers && holder(col.answers) === col ? `${APPROVALS}.${col.answers}` : undefined
+                    }
+                  >
                     <label className="inline-flex items-center justify-center">{approvalCell(col)}</label>
                   </td>
                 ))}
