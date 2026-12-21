@@ -5194,6 +5194,10 @@ export async function buildApp({
           ...(secretVault ? { vault: secretVault } : {}),
           ...(pushTransport ? { transport: pushTransport } : {}),
           onError: (err: unknown) => app.log.warn({ err }, 'notification failed'),
+          // A send's result is the channel's health (VM-2188): failures raise "Integration X is failing".
+          ...(integrationService
+            ? { onDelivery: (channel, outcome) => integrationService.noteDelivery(channel, outcome) }
+            : {}),
         });
         // Telegram (task 88): same routing; button presses and replies answer inbox items as the owner.
         const telegram = new TelegramChannel({
