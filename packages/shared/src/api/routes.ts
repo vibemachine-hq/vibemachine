@@ -1377,6 +1377,17 @@ const coreRoutes = defineRoutes({
     body: IntegrationCreate,
     response: IntegrationTestResult,
   },
+  testIntegrationNotify: {
+    method: 'POST',
+    path: '/integrations/:ref/notify-test',
+    summary:
+      'Send one real test message through a notify integration the owner added (task VM-2194): `{ok, error}`; its ' +
+      "result is the integration's last delivery too",
+    tags: ['push'],
+    scopes: [O],
+    params: IntegrationParams,
+    response: TelegramTestResult,
+  },
 
   getIntegrationProviders: {
     method: 'GET',

@@ -3,6 +3,8 @@
  * and the small texts of a card (health, where a row is managed, who uses it). Pure functions, tested without a DOM.
  */
 import {
+  NOTIFY_EVENTS,
+  type NotifyEvent,
   INTEGRATION_EXTRA_SECRET_FIELDS,
   mcpSessionModes,
   INTEGRATION_PROVIDER_KINDS,
@@ -624,6 +626,31 @@ export function notifyEventsOf(
   return Object.entries(n.routes)
     .filter(([, list]) => list.includes(name))
     .map(([event]) => event);
+}
+
+/**
+ * The events a notify channel the owner just added is offered right after Add (VM-2194), ticked: what needs the owner
+ * soon (blocking or urgent inbox items, approvals), a failed run and a failed health check.
+ */
+export const ROUTE_AFTER_ADD: readonly NotifyEvent[] = ['inbox_blocking', 'inbox_approval', 'run_failed', 'health'];
+
+/**
+ * The global config merge patch that routes `events` to the channel `name` (VM-2194): each event's row keeps what it
+ * names now (`routes`, the effective table) and gets `name` once; rows of other events are not written. Null when
+ * there is nothing to change.
+ */
+export function routeToPatch(
+  name: string,
+  events: Iterable<NotifyEvent>,
+  routes: Readonly<Record<string, readonly string[]>> | undefined,
+): { notifications: { routes: Record<string, string[]> } } | null {
+  const out: Record<string, string[]> = {};
+  for (const e of NOTIFY_EVENTS) {
+    if (![...events].includes(e)) continue;
+    const now = routes?.[e] ?? [];
+    if (!now.includes(name)) out[e] = [...now, name];
+  }
+  return Object.keys(out).length ? { notifications: { routes: out } } : null;
 }
 
 /** Whether the Add/Edit dialog says how a notify integration gets notifications (VM-1353: route it by name). */
