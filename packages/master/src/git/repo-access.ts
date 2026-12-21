@@ -81,7 +81,13 @@ function errorOf(code: AccessError['code'], message?: string): AccessError {
     .replace(/^git ls-remote \S+ failed:\s*/, '')
     .split('\n')
     .map((l) => l.trim())
-    .filter((l) => l && !/^(?:fatal: Could not read from remote repository\.|Please make sure you have|and the repository exists\.)/.test(l))
+    .filter(
+      (l) =>
+        l &&
+        !/^(?:fatal: Could not read from remote repository\.|Please make sure you have|and the repository exists\.)/.test(
+          l,
+        ),
+    )
     .slice(-2)
     .join(' ')
     .slice(0, 300);

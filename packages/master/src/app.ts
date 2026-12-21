@@ -4303,6 +4303,8 @@ export async function buildApp({
                   return { heads: await (lsRemote ?? gitLsRemote)(repo.remote, c) };
                 } catch (err) {
                   const msg = err instanceof Error ? err.message : String(err);
+                  // No `cause`: the original message holds the credential this one masks.
+                  // eslint-disable-next-line preserve-caught-error
                   throw new Error(c.password ? msg.split(c.password).join('***') : msg);
                 }
               },
