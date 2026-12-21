@@ -5,7 +5,16 @@
  * Credentials, remotes and mirrors are owner-only on the master (tasks 335, 337); this page is the owner's.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { DeployKey, GitAccount, GitAccountReissue, Project, Repo, Secret } from '@vibem/shared';
+import {
+  repoSshKeyName,
+  type DeployKey,
+  type GitAccount,
+  type GitAccountReissue,
+  type Project,
+  type Repo,
+  type Secret,
+  type SecretInput,
+} from '@vibem/shared';
 import { ChevronDown, ChevronRight, Copy, KeyRound, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -16,6 +25,9 @@ import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill } from '../../ui/ki
 import { Button, Dialog, INPUT, Segmented } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
+import { SshKeyField } from '../../ui/SshKeyField.js';
+import { repoNameFromUrl } from '../FirstProjectFields.js';
+import { RepoAccess } from './RepoAccess.js';
 import { useGitProvider, useGitProviders } from '../../ui/git.js';
 import { integrationBlock, repoBody, repoForm, repoHosting, REPO_ROLE_HINT, type RepoForm } from './model.js';
 import { ReviewsCard } from './Reviews.js';
@@ -207,6 +219,9 @@ export function ReposPage({ project }: { project: Project }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(
     () => new Set((params.get('repo') ?? '').split(',').filter(Boolean)),
   );
+  const owner = useMe().data?.scope === 'owner';
+  // The repo whose access check runs by itself (just added or changed, VM-2176).
+  const [tested, setTested] = useState<string | null>(null);
   const toggle = (name: string) =>
     setOpen((o) => {
       const next = new Set(o);
@@ -267,6 +282,7 @@ export function ReposPage({ project }: { project: Project }) {
                 repo={r}
                 project={project}
                 open={open.has(r.name)}
+                autoTest={tested === r.id}
                 onToggle={() => toggle(r.name)}
                 onEdit={() => setEditing({ repo: r })}
                 onRemove={() => {
@@ -286,6 +302,11 @@ export function ReposPage({ project }: { project: Project }) {
           onClose={(saved) => {
             setEditing(null);
             setWarned(saved?.warnings?.length ? saved : null);
+            // A saved remote is tested at once (VM-2176): its row opens with the access check running.
+            if (saved?.remote && owner) {
+              setOpen((o) => new Set([...o, saved.name]));
+              setTested(saved.id);
+            }
           }}
         />
       ) : null}
@@ -357,6 +378,7 @@ function RepoRow({
   repo: r,
   project,
   open,
+  autoTest = false,
   onToggle,
   onEdit,
   onRemove,
@@ -364,6 +386,7 @@ function RepoRow({
   repo: Repo;
   project: Project;
   open: boolean;
+  autoTest?: boolean;
   onToggle: () => void;
   onEdit: () => void;
   onRemove: () => void;
@@ -449,6 +472,9 @@ function RepoRow({
               </Field>
             ) : null}
           </dl>
+          {r.remote && owner ? (
+            <RepoAccess key={`${r.remote} ${autoTest ? r.version : 0}`} repo={r} project={project} auto={autoTest} />
+          ) : null}
           {r.role === 'reference' || r.readonly ? null : <IntegrationField repo={r} project={project} />}
           <MirrorsSection repo={r} project={project} owner={owner} />
         </div>
@@ -589,6 +615,12 @@ function RepoDialog({
     },
   });
   const ssh = isSsh(form.remote);
+  const credentialChange = (v: SecretInput | null) => {
+    if (v === null) set('credentialValue', '');
+    else if (typeof v === 'string') setForm((f) => ({ ...f, credential: v, credentialValue: '' }));
+    else if ('secret' in v) setForm((f) => ({ ...f, credential: v.secret, credentialValue: '' }));
+    else set('credentialValue', v.value);
+  };
   const error =
     save.error instanceof ApiError && save.error.code === 'version_conflict'
       ? 'The repo changed meanwhile — close and open it again.'
@@ -698,7 +730,23 @@ function RepoDialog({
           {at('path')}
         </Labeled>
         {ssh ? (
-          <Note>SSH remotes use the project deploy key below, not a credential.</Note>
+          <div className="flex min-w-0 flex-col gap-1">
+            <SshKeyField
+              remote={form.remote.trim()}
+              keyName={repoSshKeyName(project.slug, form.name.trim() || repoNameFromUrl(form.remote))}
+              current={form.credential || null}
+              value={form.credentialValue ? { value: form.credentialValue } : null}
+              onChange={credentialChange}
+              withoutKey="runs and merges use the project deploy key (SSH deploy key below), and fail to clone until it is added on the remote."
+            />
+            {form.credential ? (
+              <span>
+                <Button onClick={() => setForm((f) => ({ ...f, credential: '', credentialValue: '' }))}>
+                  Remove key
+                </Button>
+              </span>
+            ) : null}
+          </div>
         ) : (
           <div className="flex min-w-0 flex-col gap-1">
             <SecretField
@@ -707,12 +755,7 @@ function RepoDialog({
               value={form.credentialValue ? { value: form.credentialValue } : null}
               placeholder="Paste user:password or a token"
               hint="For generic http(s) remotes: user:password or a token. Only the node uses it."
-              onChange={(v) => {
-                if (v === null) set('credentialValue', '');
-                else if (typeof v === 'string') setForm((f) => ({ ...f, credential: v, credentialValue: '' }));
-                else if ('secret' in v) setForm((f) => ({ ...f, credential: v.secret, credentialValue: '' }));
-                else set('credentialValue', v.value);
-              }}
+              onChange={credentialChange}
             />
             {form.credential ? (
               <span>

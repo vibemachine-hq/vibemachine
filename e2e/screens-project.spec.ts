@@ -1,5 +1,5 @@
 /** Split from screens.spec.ts (VM-1428): the project area. */
-import { expect, test, type Page } from './fixtures.js';
+import { expect, loadMs, test, type Page } from './fixtures.js';
 import { join } from 'node:path';
 import { watch, settle, check, api, SHOTS, base, type Item } from './helpers.js';
 
@@ -10,7 +10,7 @@ async function step(page: Page, title: string, body: () => Promise<void>): Promi
 }
 
 test('repos: mirrors, remotes, pull requests and workbench files', async ({ page }, info) => {
-  test.setTimeout(210_000);
+  test.setTimeout(240_000);
   await step(
     page,
     'repos mirrors managed on the page: add, edit, auto, private, push now, remove; project settings gates as checkboxes (VM-870, VM-1365)',
@@ -230,6 +230,64 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
     await expect(note).toHaveCount(0);
   });
 
+  await step(
+    page,
+    'repos: an ssh remote asks for an SSH key — generate shows the public key, empty warns; Test access runs after save; New project too (VM-2176)',
+    async () => {
+      const w = watch(page);
+      const name = `ssh-${info.project.name}`;
+      await page.goto(`${base()}/projects/shop/settings?section=repos`);
+      await settle(page);
+      await page.getByRole('button', { name: 'Add repo' }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByLabel('Repo name').fill(name);
+      // http(s): the credential field; ssh: the SSH key field at once, with its warning while no key is chosen.
+      await dialog.getByLabel('Remote').fill(`https://git.example.invalid/acme/${name}.git`);
+      await expect(dialog.getByTestId('ssh-key-field')).toHaveCount(0);
+      await dialog.getByLabel('Remote').fill(`git@github.com:acme/${name}.git`);
+      const field = dialog.getByTestId('ssh-key-field');
+      await expect(field).toBeVisible();
+      for (const mode of ['Paste or upload', 'Generate key pair', 'Use existing secret']) {
+        await expect(field.getByText(mode, { exact: true })).toBeVisible();
+      }
+      await expect(dialog.getByTestId('ssh-key-missing')).toContainText('project deploy key');
+      await field.getByRole('button', { name: 'Generate', exact: true }).click();
+      const pub = dialog.getByTestId('ssh-public-key');
+      await expect(pub.getByLabel('Public key')).toHaveValue(/^ssh-ed25519 \S+ /);
+      await expect(pub.getByRole('link', { name: 'GitHub deploy keys' })).toHaveAttribute(
+        'href',
+        `https://github.com/acme/${name}/settings/keys`,
+      );
+      await expect(dialog.getByTestId('ssh-key-missing')).toHaveCount(0);
+      await check(page, w, info, 'vm2176-repo-ssh-key-generated');
+      // The repo's remote on an unreachable host: saving binds the key and the access test runs by itself.
+      await dialog.getByLabel('Remote').fill(`ssh://git@git.example.invalid/acme/${name}.git`);
+      await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+      const access = page.getByTestId('repo-access');
+      await expect(access).toBeVisible();
+      await expect(access.getByRole('status')).toContainText(/cannot reach|not trusted|failed/i, {
+        timeout: loadMs(30_000),
+      });
+      await check(page, w, info, 'vm2176-repo-test-access');
+      // Repo settings: the key is shown as stored; removing it brings the warning back.
+      await page.getByRole('button', { name: `Edit ${name}` }).click();
+      const edit = page.getByRole('dialog');
+      await expect(edit.getByTestId('secret-stored-in')).toContainText('_SSH');
+      await edit.getByRole('button', { name: 'Remove key' }).click();
+      await expect(edit.getByTestId('ssh-key-missing')).toBeVisible();
+      await edit.getByRole('button', { name: 'Cancel' }).click();
+      // New project from an existing ssh repository: the same field.
+      await page.goto(`${base()}/projects?new=1`);
+      const np = page.getByRole('dialog');
+      await np.getByText('Existing repository').click();
+      await np.getByPlaceholder('https://git.example.com/me/app.git').fill('git@gitlab.com:acme/app.git');
+      await expect(np.getByTestId('ssh-key-field')).toBeVisible();
+      await expect(np.getByTestId('ssh-key-missing')).toBeVisible();
+      await check(page, w, info, 'vm2176-new-project-ssh-key');
+      await np.getByRole('button', { name: 'Cancel' }).click();
+    },
+  );
   await step(
     page,
     'workbench files: binary and too-large files offer Download of the raw file, the hint says so (VM-692)',

@@ -170,6 +170,8 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   acceptKnownHost: 'repos.known_hosts',
   deleteKnownHost: 'repos.known_hosts',
   testGitRemote: 'repos.known_hosts',
+  // VM-2176: may pin a host key (accept_host_key), like the known-hosts routes.
+  testRepoAccess: 'repos.known_hosts',
   // Nodes
   listNodes: 'nodes.read',
   getNode: 'nodes.read',
@@ -334,6 +336,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   // Secrets and tokens
   listSecrets: 'secrets.write',
   putSecret: 'secrets.write',
+  generateSshKey: 'secrets.write',
   patchSecret: 'secrets.write',
   deleteSecret: 'secrets.write',
   cleanupSecrets: 'secrets.write',
