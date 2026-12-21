@@ -94,7 +94,8 @@ export function fromRepoAccess(r: RepoAccessResult): ConnectionResult {
   return {
     ok: false,
     summary: sentence((r.error?.message ?? 'access failed').replace(/[.]?$/, '.')),
-    checks: [{ name: 'read', ok: false, detail: r.error?.code ?? null, needed_by: 'git' }],
+    // The line already says why: no second reason under the pill.
+    checks: [{ name: 'read', ok: false, detail: null, needed_by: 'git' }],
     tested_at: null,
   };
 }
