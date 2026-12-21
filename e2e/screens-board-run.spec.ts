@@ -83,6 +83,71 @@ test(
         await check(page, w, info, 'runs-failed-expander');
       },
     );
+    await step(
+      page,
+      'runs tab in simple mode: what each run worked on, no analytics or accounting, at 1280 and 390 px; expert unchanged (VM-2200)',
+      async () => {
+        const setMode = async (ui_mode: 'simple' | 'expert') => {
+          const r = await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode } });
+          expect(r.ok(), `ui_mode ${ui_mode}: ${r.status()}`).toBe(true);
+        };
+        const expectShown = async (shown: boolean, loc: ReturnType<Page['locator']>, what: string) => {
+          if (shown) await expect(loc.first(), what).toBeAttached();
+          else await expect(loc, what).toHaveCount(0);
+        };
+        try {
+          for (const mode of ['simple', 'expert'] as const) {
+            await setMode(mode);
+            const expert = mode === 'expert';
+            for (const width of [1280, 390]) {
+              await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+              const tag = `${mode}-${width}`;
+              await page.goto(`${base()}/projects/shop/runs`);
+              await settle(page);
+              const main = page.locator('#main');
+              // The live dev run names its task in both modes (key + title, a link to the task).
+              const task = main.getByTestId('run-task').filter({ hasText: 'SHO-1' }).filter({ visible: true });
+              await expect(task.first(), `task title ${tag}`).toContainText('Checkout: apply VAT per country');
+              await expect(task.first().getByRole('link')).toHaveAttribute(
+                'href',
+                /\/projects\/shop\/board\?task=SHO-1/,
+              );
+              await expectShown(expert, main.getByTestId('cycle-metrics'), `Work cycle ${tag}`);
+              await expectShown(expert, main.getByTestId('model-scorecard'), `Models ${tag}`);
+              await expectShown(expert, main.getByTestId('flaky-tests'), `Flaky tests ${tag}`);
+              if (width === 1280) {
+                await expectShown(expert, main.getByRole('combobox', { name: 'Mode' }), `mode filter ${tag}`);
+                for (const col of ['Node · account', 'Model', 'Tasks', 'Tokens', 'Cost']) {
+                  await expectShown(
+                    expert,
+                    main.getByRole('columnheader', { name: col, exact: true }),
+                    `${col} ${tag}`,
+                  );
+                }
+                for (const col of ['Run', 'Status', 'Started', 'Duration']) {
+                  await expect(main.getByRole('columnheader', { name: col, exact: true })).toBeVisible();
+                }
+              } else {
+                // The phone card: no model · node · account line (the seeded live run is on pi5-master).
+                const card = main
+                  .locator('li')
+                  .filter({ has: page.getByTestId('run-task').filter({ hasText: 'SHO-1' }) });
+                await expectShown(expert, card.getByText(/claude-|pi5-master/), `model · node line ${tag}`);
+                await page.getByRole('button', { name: 'Filters' }).click();
+                const sheet = page.getByRole('dialog', { name: 'Run filters' });
+                await expectShown(expert, sheet.getByRole('button', { name: 'All modes' }), `mode filter ${tag}`);
+                await page.keyboard.press('Escape');
+              }
+              await expect(main.getByText(expert ? 'dev' : 'Build', { exact: true }).first()).toBeVisible();
+              await check(page, w, info, `runs2200-${tag}`);
+            }
+          }
+        } finally {
+          await setMode('expert');
+          await page.setViewportSize({ width: 1280, height: 860 });
+        }
+      },
+    );
     await step(page, 'screen run context: the meter ticks at warn and critical (VM-1681)', async () => {
       type R = Item & { mode: string; status: string; stamps?: Record<string, unknown> };
       const shop = await api<Item>(page, '/projects/shop');
