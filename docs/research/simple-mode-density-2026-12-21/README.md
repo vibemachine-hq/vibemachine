@@ -158,25 +158,24 @@ modes and gets its own bug task.
 
 ## 7. Phased plan
 
-Each step ships on its own:
+Each step ships on its own. Filed in M33; VM-2198…VM-2206 depend on VM-2197 and can then run in parallel:
 
-1. Foundation: `ExpertOnly`, `OnDemand`, the plain-terms glossary and a both-modes test helper.
-2. Project header and sidebar marks: seen on every project tab, so the biggest effect.
-3. Runs list and run view, including the phone task card bug (in both modes).
-4. Board cards, task drawer and New task › More fields.
-5. Needs me and Inbox.
-6. Controller chat, global and per project.
-7. Dashboard, Projects, the New menu and the workshop overview.
-8. Usage and AI accounts.
-9. Settings and Project settings › General rows (complements VM-1758: that task chose the controls, this one trims
+1. VM-2197 · Foundation: `ExpertOnly`, `OnDemand`, the plain-terms glossary and a both-modes test helper.
+2. VM-2198 · Project header and sidebar marks: seen on every project tab, so the biggest effect.
+3. VM-2200 runs list, VM-2201 run view; VM-2207 the phone task card bug (both modes, no dependency).
+4. VM-2199 · Board cards, task drawer and New task › More fields.
+5. VM-2202 · Needs me and Inbox.
+6. VM-2203 · Controller chat, global and per project.
+7. VM-2204 · Dashboard, Projects, the New menu and the workshop overview.
+8. VM-2205 · Usage and AI accounts.
+9. VM-2206 · Settings and Project settings › General rows (complements VM-1758: that task chose the controls, this one trims
    what surrounds them).
 
 ## 8. Open questions for the owner
 
 - **Reports and digests in simple mode.** Simple mode has no Inbox entry. Needs me lists only what waits for an
   answer, so reports, digests and update notices cannot be reached from simple navigation. Should Needs me get a
-  "For your information" section, or should the Inbox come back to simple navigation? Asked as a `vibem ask` (group
-  `VM-2180-simple`).
+  "For your information" section, or should the Inbox come back to simple navigation? Asked as inbox item 01MACMYSKR1G150FY1ZQVTHQEP (group `VM-2180-simple`; default a).
 
 ## 9. Sources
 
