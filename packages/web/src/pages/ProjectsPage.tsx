@@ -31,7 +31,8 @@ import { NewWorkshopDialog } from './workshop/NewWorkshop.js';
 import { ImportProjectDialog } from './projects/ProjectArchive.js';
 import { DormantPill, KindPill } from './workshop/WorkshopSummary.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
-import { FirstProjectFields, firstProjectBody, type FirstProjectForm } from './FirstProjectFields.js';
+import { FirstProjectFields, firstProjectBody, remoteTestBody, type FirstProjectForm } from './FirstProjectFields.js';
+import { useRemoteCheck } from './repos/RemoteCheck.js';
 
 export const PROJECT_FILTERS = ['all', 'active', 'paused', 'done', 'archived', 'trash'] as const;
 export type ProjectFilter = (typeof PROJECT_FILTERS)[number];
@@ -577,9 +578,12 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
       void navigate(`/projects/${encodeURIComponent(p.slug)}`);
     },
   });
+  // An existing repository is tested first (VM-2185); a failure asks for "Create anyway".
+  const remote = useRemoteCheck(remoteTestBody(form), provider || undefined);
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!('problem' in projectBody)) create.mutate();
+    if ('problem' in projectBody || remote.pending || create.isPending) return;
+    void remote.gate().then((go) => go && create.mutate());
   };
   return (
     <div
@@ -618,6 +622,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
             intro={false}
             showSample={false}
             autoFocusName
+            remoteCheck={remote.view}
             nameHint={<NewProjectNameHint name={form.name} source={form.source} projects={allProjects.data} />}
           />
         </div>
@@ -659,10 +664,16 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
           </button>
           <button
             type="submit"
-            disabled={'problem' in projectBody || create.isPending}
+            disabled={'problem' in projectBody || create.isPending || remote.pending}
             className="h-9 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 disabled:opacity-50"
           >
-            {create.isPending ? 'Creating…' : 'Create project'}
+            {create.isPending
+              ? 'Creating…'
+              : remote.pending
+                ? 'Testing access…'
+                : remote.blocked
+                  ? 'Create anyway'
+                  : 'Create project'}
           </button>
         </div>
       </form>

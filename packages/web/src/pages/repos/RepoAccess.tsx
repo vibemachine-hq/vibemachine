@@ -56,15 +56,18 @@ export function AccessResult({
   r,
   pending,
   onTrust,
+  unnamedKey = 'the project deploy key',
 }: {
   r: RepoAccessResult;
   pending: boolean;
   onTrust: (fingerprint: string) => void;
+  /** What a key without a vault name is (a pasted key before its project exists, VM-2185). */
+  unnamedKey?: string;
 }) {
   const keyLine = r.key ? (
     <span className="text-[12px] text-tx3 [overflow-wrap:anywhere]">
       {'key: '}
-      <span className={mono}>{r.key.secret ?? 'the project deploy key'}</span>
+      <span className={mono}>{r.key.secret ?? unnamedKey}</span>
       {r.key.fingerprint ? <span className={mono}>{` · ${r.key.fingerprint}`}</span> : null}
     </span>
   ) : null;
