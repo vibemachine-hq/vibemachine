@@ -414,6 +414,19 @@ function IntegrationCard({
               </dd>
             </>
           ) : null}
+          {i.health.delivery ? (
+            <>
+              {/* The last notification sent through it (VM-2188): a failed send fails its health too. */}
+              <dt className="text-tx3">Last delivery</dt>
+              <dd
+                className={`min-w-0 break-words ${i.health.delivery.ok ? 'text-tx2' : 'text-red'}`}
+                title={fullTime(i.health.delivery.at)}
+                data-delivery={i.health.delivery.ok ? 'ok' : 'failed'}
+              >
+                {`${i.health.delivery.ok ? 'ok' : 'failed'} · ${ago(i.health.delivery.at)}${i.health.delivery.ok ? '' : `: ${i.health.delivery.error ?? 'not delivered'}`}`}
+              </dd>
+            </>
+          ) : null}
         </dl>
         <UsedFor entry={i} config={config} />
         {i.kinds.includes('tracker') ? (

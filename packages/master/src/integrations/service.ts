@@ -59,6 +59,8 @@ import { UNKNOWN_HEALTH, type IntegrationRow } from '../db/repositories/integrat
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
+import { channelRow } from '../push/channel-rows.js';
+import { NOTIFY_SETTING_CHANNELS, type NotifySettingChannel } from './notify-channels-migration.js';
 import { looksSecret } from '../mcp/service.js';
 import { eventSettingProblems } from './git-poll.js';
 import { LEGACY_CREATE_PROVIDERS, type LegacyBridge } from './legacy-bridge.js';
@@ -128,6 +130,32 @@ export function nextHealth(prev: IntegrationHealth, outcome: IntegrationHealthOu
     since: prev.state === state ? prev.since : at,
     failures,
   };
+}
+
+/** What a health result comes from: a periodic check, the owner's Test (nothing missing), a notification send. */
+export type HealthSource = 'check' | 'test' | 'delivery';
+
+/**
+ * Health after a check, a test or a notification send (VM-2188). A send stamps `delivery`; a check keeps it. While the last
+ * send failed, a passing check proves only that the service answers, not that it takes the notifications (an ntfy
+ * token that may not publish): the state stays until a send arrives or a full Test passes.
+ */
+export function healthAfter(
+  prev: IntegrationHealth,
+  outcome: IntegrationHealthOutcome,
+  at: string,
+  via: HealthSource,
+): IntegrationHealth {
+  if (via === 'delivery') {
+    return {
+      ...nextHealth(prev, outcome, at),
+      delivery: { at, ok: outcome.ok, error: outcome.ok ? null : (outcome.error ?? 'send failed') },
+    };
+  }
+  const delivery = prev.delivery ?? null;
+  if (via === 'check' && outcome.ok && delivery && !delivery.ok && prev.state !== 'ok')
+    return { ...prev, checked_at: at };
+  return { ...nextHealth(prev, outcome, at), ...(delivery ? { delivery } : {}) };
 }
 
 /** Run modes that get an integration's MCP server when the toggle names none (§17.44.6). */
@@ -1477,7 +1505,9 @@ export class IntegrationService {
     // is a failed check (VM-1341: a refused API key left the pill at 'not checked'), unless only token scopes are
     // missing: the integration answers, it just cannot do everything.
     if (current.enabled) {
-      if (result.ok) this.applyHealth(current, { ok: true });
+      // A test missing no scopes proved the credential may do everything (an ntfy publish): it clears a failed send
+      // too; with scopes missing it is only a check (VM-2188).
+      if (result.ok) this.applyHealth(current, { ok: true }, result.missing_scopes.length ? 'check' : 'test');
       else if (result.missing_scopes.length === 0) {
         this.applyHealth(this.repo.get(row.id) ?? current, { ok: false, error: result.error ?? 'test failed' });
       }
@@ -1532,9 +1562,14 @@ export class IntegrationService {
   }
 
   /** Applies one check result: stores health, publishes `integration.health` on a change, raises/resolves the item. */
-  private applyHealth(row: IntegrationRow, outcome: IntegrationHealthOutcome): IntegrationHealth {
+  private applyHealth(
+    row: IntegrationRow,
+    outcome: IntegrationHealthOutcome,
+    via: HealthSource = 'check',
+  ): IntegrationHealth {
     const prev = row.health;
-    const next = nextHealth(prev, outcome, this.nowIso());
+    const at = this.nowIso();
+    const next = healthAfter(prev, outcome, at, via);
     this.atomic(() => {
       const after = this.repo.noteCheck(row.id, { health: next }) ?? row;
       if (next.state !== prev.state) {
@@ -1555,7 +1590,9 @@ export class IntegrationService {
         key,
         title: `Integration ${row.name} is failing`,
         context: [
-          `The ${row.provider} integration ${row.name}${row.url ? ` (${row.url})` : ''} failed ${next.failures} health check${next.failures === 1 ? '' : 's'} in a row.`,
+          via === 'delivery'
+            ? `Notifications sent through the ${row.provider} integration ${row.name}${row.url ? ` (${row.url})` : ''} do not arrive: ${next.failures} failed send${next.failures === 1 ? '' : 's'} or check${next.failures === 1 ? '' : 's'} in a row. Events routed only to it reach nobody.`
+            : `The ${row.provider} integration ${row.name}${row.url ? ` (${row.url})` : ''} failed ${next.failures} health check${next.failures === 1 ? '' : 's'} in a row.`,
           `Error: ${next.error ?? 'unknown'}`,
           `Kinds: ${row.kinds.join(', ')}. Projects: ${this.affected(row)}.`,
           `Check it with \`vibem integration test ${row.name}\`; fix the credential with \`vibem integration set ${row.name} --token -\`.`,
@@ -1563,9 +1600,43 @@ export class IntegrationService {
         urgency: 'normal',
       });
     } else if (next.state === 'ok') {
-      this.health().resolve(key, `integration ${row.name} answers again`);
+      this.health().resolve(
+        key,
+        via === 'delivery'
+          ? `a notification through ${row.name} arrived again`
+          : `integration ${row.name} answers again`,
+      );
     }
     return next;
+  }
+
+  /**
+   * The result of a notification sent through a channel (VM-2188): `target` is a built-in channel (its integration row,
+   * {@link channelRow}) or an added notify integration by name. Stored as the row's last delivery; a failed send counts
+   * as a failed health check (degraded, then failing with an inbox item), a later successful one resolves it. Returns
+   * null when no enabled notify row answers to `target`. Never throws.
+   */
+  noteDelivery(target: string, outcome: { ok: boolean; error?: string | null }): IntegrationHealth | null {
+    try {
+      const rows = this.repo.list();
+      const row = (NOTIFY_SETTING_CHANNELS as readonly string[]).includes(target)
+        ? channelRow(rows, target as NotifySettingChannel)
+        : rows.find((r) => r.name === target && r.enabled && r.kinds.includes('notify'));
+      if (!row || !row.enabled) return null;
+      let error: string | null = null;
+      if (!outcome.ok) {
+        let cfg: IntegrationConfig | undefined;
+        try {
+          cfg = this.config(row);
+        } catch {
+          cfg = undefined; // a secret that cannot be read: redact only
+        }
+        error = this.scrub(outcome.error?.trim() || 'the notification was not delivered', this.secretsOf(cfg));
+      }
+      return this.applyHealth(row, outcome.ok ? { ok: true } : { ok: false, error }, 'delivery');
+    } catch {
+      return null;
+    }
   }
 
   /** One health check of an integration now (the adapter's cheapest authenticated call). */

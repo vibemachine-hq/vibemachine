@@ -16,6 +16,7 @@ const TOKEN = 'fake-health-token-value-2024';
 describe('integration health (VM-817)', () => {
   let mdb: MasterDatabase;
   let adapter: FakeIntegrationAdapter;
+  let notifier: FakeIntegrationAdapter;
   let service: IntegrationService;
   let clock: number;
   let minutes: number;
@@ -25,7 +26,8 @@ describe('integration health (VM-817)', () => {
     clock = Date.parse('2026-12-06T10:00:00Z');
     minutes = 15;
     adapter = new FakeIntegrationAdapter('fakehub', ['git']);
-    const registry = new ExtensionRegistry().register('adapter', adapter);
+    notifier = new FakeIntegrationAdapter('fakenotify', ['notify']);
+    const registry = new ExtensionRegistry().register('adapter', adapter).register('adapter', notifier);
     const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
     const vault = new SecretVault({ repos: mdb.repos, key: Buffer.alloc(32, 3), redactor: new Redactor() });
     service = new IntegrationService({
@@ -125,6 +127,88 @@ describe('integration health (VM-817)', () => {
     await service.checkHealth(hub.id);
     expect(openItems()).toHaveLength(1);
     service.delete(hub.id, 'owner');
+    expect(openItems()).toHaveLength(0);
+  });
+
+  // VM-2188: a notification that fails to send counts as a failed check of its channel; a later send resolves it.
+  it('failed sends degrade, then fail the channel with an item; a passing check keeps it, a later send resolves it', async () => {
+    const ch = service.create(
+      {
+        name: 'phone',
+        provider: 'fakenotify',
+        url: 'https://notify.example.com',
+        auth: { method: 'token', secret: { value: TOKEN } },
+      },
+      'owner',
+    );
+    expect(service.noteDelivery('phone', { ok: false, error: `answered 403 forbidden for ${TOKEN}` })).toMatchObject({
+      state: 'degraded',
+      failures: 1,
+      delivery: { at: '2026-12-06T10:00:00.000Z', ok: false, error: 'answered 403 forbidden for ***' },
+    });
+    expect(openItems()).toHaveLength(0);
+    // The service answers its check, but the send still failed: no recovery from a check.
+    clock += 60_000;
+    expect(await service.checkHealth(ch.id)).toMatchObject({
+      state: 'degraded',
+      checked_at: '2026-12-06T10:01:00.000Z',
+    });
+    expect(service.noteDelivery('phone', { ok: false, error: 'answered 403 forbidden' })).toMatchObject({
+      state: 'failing',
+      failures: 2,
+    });
+    const items = openItems();
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ dedup_key: integrationHealthKey(ch.id), title: 'Integration phone is failing' });
+    expect(items[0]?.context).toContain('do not arrive');
+    // More failed sends: still one item.
+    service.noteDelivery('phone', { ok: false, error: 'answered 403 forbidden' });
+    expect(openItems()).toHaveLength(1);
+    expect(await service.checkHealth(ch.id)).toMatchObject({ state: 'failing' });
+
+    clock += 60_000;
+    expect(service.noteDelivery('phone', { ok: true })).toMatchObject({
+      state: 'ok',
+      failures: 0,
+      delivery: { at: '2026-12-06T10:02:00.000Z', ok: true, error: null },
+    });
+    expect(openItems()).toHaveLength(0);
+    // A check keeps the last delivery; the API shows it.
+    clock += 60_000;
+    await service.checkHealth(ch.id);
+    expect(service.get('phone').health.delivery).toMatchObject({ ok: true, at: '2026-12-06T10:02:00.000Z' });
+    expect(JSON.stringify(mdb.repos.inbox.list({}))).not.toContain(TOKEN);
+  });
+
+  it('a built-in channel name finds its row; an unknown, disabled or non-notify target is ignored (VM-2188)', async () => {
+    const hub = add('hub');
+    expect(service.noteDelivery('hub', { ok: false, error: 'x' })).toBeNull();
+    expect(service.get(hub.id).health.delivery).toBeUndefined();
+    expect(service.noteDelivery('ntfy', { ok: false, error: 'x' })).toBeNull(); // no ntfy row
+    expect(service.noteDelivery('nobody', { ok: true })).toBeNull();
+    const ntfy = service.create(
+      { name: 'ntfy', provider: 'ntfy', url: 'https://ntfy.example.com', settings: { topic: 't' } },
+      'owner',
+    );
+    expect(service.noteDelivery('ntfy', { ok: false, error: 'ntfy answered 403 forbidden' })).toMatchObject({
+      state: 'degraded',
+    });
+    expect(service.get(ntfy.id).health.delivery).toMatchObject({ ok: false, error: 'ntfy answered 403 forbidden' });
+    service.patch(ntfy.id, { enabled: false }, undefined, 'owner');
+    expect(service.noteDelivery('ntfy', { ok: true })).toBeNull();
+  });
+
+  it('a full Test clears a failed send; a check or a Test with missing scopes does not (VM-2188)', async () => {
+    const ch = service.create({ name: 'phone', provider: 'fakenotify', url: 'https://notify.example.com' }, 'owner');
+    service.noteDelivery('phone', { ok: false, error: '403' });
+    service.noteDelivery('phone', { ok: false, error: '403' });
+    expect(openItems()).toHaveLength(1);
+    notifier.missing = { send: ['publish'] };
+    await service.test(ch.id, 'owner');
+    expect(service.get(ch.id).health.state).toBe('failing');
+    notifier.missing = {};
+    expect((await service.test(ch.id, 'owner')).ok).toBe(true);
+    expect(service.get(ch.id).health).toMatchObject({ state: 'ok', delivery: { ok: false } });
     expect(openItems()).toHaveLength(0);
   });
 

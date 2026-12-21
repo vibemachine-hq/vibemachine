@@ -76,6 +76,11 @@ export interface PushServiceDeps {
   now?: () => number;
   /** Delivery errors of other channels (logged by the app). */
   onError?: (err: unknown) => void;
+  /**
+   * The result of each send through a channel other than web push (VM-2188): `channel` is a built-in channel name or
+   * an added notify integration's; the app stores it on the channel's integration (its health and last delivery).
+   */
+  onDelivery?: (channel: string, outcome: { ok: boolean; error?: string }) => void;
 }
 
 const OK = new Set([200, 201, 202, 204]);
@@ -366,34 +371,57 @@ export class PushService {
     );
   }
 
-  private integrationSend(names: readonly string[], p: PushPayload, item?: InboxItem): void {
-    for (const name of names) {
-      void this.integrations?.send(name, p, item).catch((err: unknown) => this.deps.onError?.(err));
+  /** Reports how a channel's send ended (VM-2188); a failure is logged too. */
+  private track(channel: string, sent: Promise<void> | undefined): void {
+    if (!sent) return;
+    void sent.then(
+      () => this.report(channel, { ok: true }),
+      (err: unknown) => {
+        this.deps.onError?.(err);
+        this.report(channel, { ok: false, error: err instanceof Error ? err.message : String(err) });
+      },
+    );
+  }
+
+  /** A send made elsewhere (a channel's test message): reported like a routed one (VM-2188). */
+  noteDelivery(channel: string, outcome: { ok: boolean; error?: string | null }): void {
+    this.report(channel, outcome.ok ? { ok: true } : { ok: false, error: outcome.error ?? 'the test message failed' });
+  }
+
+  private report(channel: string, outcome: { ok: boolean; error?: string }): void {
+    try {
+      this.deps.onDelivery?.(channel, outcome);
+    } catch (err) {
+      this.deps.onError?.(err);
     }
   }
 
+  private integrationSend(names: readonly string[], p: PushPayload, item?: InboxItem): void {
+    for (const name of names) this.track(name, this.integrations?.send(name, p, item));
+  }
+
   private ntfySend(p: PushPayload, item?: InboxItem): void {
-    void this.ntfy?.send(p, item).catch((err: unknown) => this.deps.onError?.(err));
+    this.track('ntfy', this.ntfy?.send(p, item));
   }
 
   private discordSend(p: PushPayload, item?: InboxItem): void {
-    void this.discord?.send(p, item).catch((err: unknown) => this.deps.onError?.(err));
+    this.track('discord', this.discord?.send(p, item));
   }
 
   private slackSend(p: PushPayload, item?: InboxItem): void {
-    void this.slack?.send(p, item).catch((err: unknown) => this.deps.onError?.(err));
+    this.track('slack', this.slack?.send(p, item));
   }
 
   private matrixSend(p: PushPayload, item?: InboxItem): void {
-    void this.matrix?.send(p, item).catch((err: unknown) => this.deps.onError?.(err));
+    this.track('matrix', this.matrix?.send(p, item));
   }
 
   private deliverSend(ch: 'smtp' | 'webhook', p: PushPayload, item?: InboxItem): void {
-    void this[ch]?.send(p, item).catch((err: unknown) => this.deps.onError?.(err));
+    this.track(ch, this[ch]?.send(p, item));
   }
 
   private telegramSend(p: { title: string; body: string; url: string }, item?: InboxItem): void {
-    void this.telegram?.send(p, item).catch((err: unknown) => this.deps.onError?.(err));
+    this.track('telegram', this.telegram?.send(p, item));
   }
 
   /** The push for an event, or null when it does not notify. */
