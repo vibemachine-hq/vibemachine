@@ -29,8 +29,10 @@ import {
   duplicateCandidates,
   editTask,
   EMPTY_FORM,
+  formFields,
   formOf,
   formProblem,
+  priorityOption,
   TASK_MODES,
   TASK_TYPES,
   taskKey,
@@ -129,6 +131,7 @@ export function TaskFormDialog({
   milestones,
   onClose,
   onSaved,
+  openMore = false,
 }: {
   project: Project;
   /** null = new task. */
@@ -137,6 +140,8 @@ export function TaskFormDialog({
   milestones: MilestoneView[];
   onClose: () => void;
   onSaved: (t: Task) => void;
+  /** Simple mode: start with More fields open (an invalid field there opens it too). */
+  openMore?: boolean;
 }) {
   const client = useQueryClient();
   const modes = useProjectModes(project.id);
@@ -153,10 +158,16 @@ export function TaskFormDialog({
   const labels = useRef<HTMLInputElement>(null);
   const maxAttempts = useRef<HTMLInputElement>(null);
   // Simple mode (VM-1779, onboarding audit VM-1749): title, description, acceptance and priority; "More fields" opens
-  // the rest (type, size, milestone, mode, labels, verification, paths, dependencies, attempts, run profile).
+  // the rest: type, size, milestone, labels, dependencies, parent, Check before done and Start in. Mode, verification,
+  // paths, max attempts and the run profile are expert only (VM-2199).
   const simple = useSimple();
-  const [more, setMore] = useState(false);
+  const mode = simple ? 'simple' : 'expert';
+  const [more, setMore] = useState(openMore);
   const full = !simple || more || (!!invalid && invalid.field !== 'title');
+  const fields = formFields(mode);
+  // A stored value simple mode does not show but refuses (max attempts of an old task): show its field to fix it.
+  const shows = (k: Parameters<typeof fields.has>[0]) =>
+    fields.has(k) || (k === 'max_attempts' && invalid?.field === 'max_attempts');
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => title.current?.focus(), []);
   // Tab stays inside, the board behind is inert, focus returns to '+ Task' (or the card) on close (VM-2052).
@@ -285,7 +296,7 @@ export function TaskFormDialog({
                 >
                   {[0, 1, 2, 3].map((p) => (
                     <option key={p} value={p}>
-                      {`P${p}${p === 0 ? ' urgent' : ''}`}
+                      {priorityOption(p, mode)}
                     </option>
                   ))}
                 </select>
@@ -318,7 +329,7 @@ export function TaskFormDialog({
                   >
                     {[0, 1, 2, 3].map((p) => (
                       <option key={p} value={p}>
-                        {`P${p}${p === 0 ? ' urgent' : ''}`}
+                        {priorityOption(p, mode)}
                       </option>
                     ))}
                   </select>
@@ -359,15 +370,17 @@ export function TaskFormDialog({
                 text={[form.title, form.description, form.acceptance].join('\n')}
                 modes={modes}
               />
-              <div className="flex flex-col gap-1">
-                <span className="text-[12px] text-tx2">Mode</span>
-                <Segmented
-                  label="Mode"
-                  value={form.mode}
-                  options={TASK_MODES}
-                  onChange={(m) => set('mode', m as TaskForm['mode'])}
-                />
-              </div>
+              {shows('mode') ? (
+                <div className="flex flex-col gap-1">
+                  <span className="text-[12px] text-tx2">Mode</span>
+                  <Segmented
+                    label="Mode"
+                    value={form.mode}
+                    options={TASK_MODES}
+                    onChange={(m) => set('mode', m as TaskForm['mode'])}
+                  />
+                </div>
+              ) : null}
               <Row label="Labels" htmlFor={f('labels')} hint="Comma-separated." error={errorOf('labels')}>
                 <input
                   id={f('labels')}
@@ -379,34 +392,38 @@ export function TaskFormDialog({
                   {...invalidProps('labels')}
                 />
               </Row>
-              <Row
-                label="Verification"
-                htmlFor={f('verification')}
-                hint="Extra checks on top of the standard verification, one per line; runs report each one in the handoff."
-              >
-                <textarea
-                  id={f('verification')}
-                  value={form.verification}
-                  onChange={(e) => set('verification', e.target.value)}
-                  rows={3}
-                  placeholder="run scripts/cluster-it.sh"
-                  className={`${textarea} resize-y`}
-                />
-              </Row>
-              <Row
-                label="Paths"
-                htmlFor={f('paths')}
-                hint="Repo paths it will change, one per line; globs work. Parallel dev runs keep overlapping tasks apart."
-              >
-                <textarea
-                  id={f('paths')}
-                  value={form.paths}
-                  onChange={(e) => set('paths', e.target.value)}
-                  rows={2}
-                  placeholder="src/**, docs/*.md"
-                  className={`${textarea} resize-y font-mono`}
-                />
-              </Row>
+              {shows('verification') ? (
+                <Row
+                  label="Verification"
+                  htmlFor={f('verification')}
+                  hint="Extra checks on top of the standard verification, one per line; runs report each one in the handoff."
+                >
+                  <textarea
+                    id={f('verification')}
+                    value={form.verification}
+                    onChange={(e) => set('verification', e.target.value)}
+                    rows={3}
+                    placeholder="run scripts/cluster-it.sh"
+                    className={`${textarea} resize-y`}
+                  />
+                </Row>
+              ) : null}
+              {shows('paths') ? (
+                <Row
+                  label="Paths"
+                  htmlFor={f('paths')}
+                  hint="Repo paths it will change, one per line; globs work. Parallel dev runs keep overlapping tasks apart."
+                >
+                  <textarea
+                    id={f('paths')}
+                    value={form.paths}
+                    onChange={(e) => set('paths', e.target.value)}
+                    rows={2}
+                    placeholder="src/**, docs/*.md"
+                    className={`${textarea} resize-y font-mono`}
+                  />
+                </Row>
+              ) : null}
               <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
                 <Row label="Depends on" htmlFor={f('deps')} hint="Task keys, e.g. SH-3, SH-7 (any project).">
                   <input
@@ -433,29 +450,33 @@ export function TaskFormDialog({
                     onChange={(e) => set('owner_review', e.target.checked)}
                     className="size-4 accent-[var(--ac)]"
                   />
-                  Owner review before done
+                  {simple ? 'Check before done' : 'Owner review before done'}
                 </label>
-                <Row label="Max attempts" htmlFor={f('max')} error={errorOf('max_attempts')}>
-                  <input
-                    id={f('max')}
-                    ref={maxAttempts}
-                    type="number"
-                    min={1}
-                    value={form.max_attempts}
-                    onChange={(e) => set('max_attempts', Number(e.target.value))}
-                    className={bad(!!errorOf('max_attempts'))}
-                    {...invalidProps('max_attempts')}
+                {shows('max_attempts') ? (
+                  <Row label="Max attempts" htmlFor={f('max')} error={errorOf('max_attempts')}>
+                    <input
+                      id={f('max')}
+                      ref={maxAttempts}
+                      type="number"
+                      min={1}
+                      value={form.max_attempts}
+                      onChange={(e) => set('max_attempts', Number(e.target.value))}
+                      className={bad(!!errorOf('max_attempts'))}
+                      {...invalidProps('max_attempts')}
+                    />
+                  </Row>
+                ) : null}
+              </div>
+              {shows('run_profile') ? (
+                <div className="flex min-w-0 flex-col gap-1" data-testid="task-run-profile">
+                  <span className="text-[12px] font-semibold text-tx2">Run profile</span>
+                  <RunProfileFields
+                    value={form.run_profile}
+                    onChange={(v) => set('run_profile', v)}
+                    accounts={accounts}
                   />
-                </Row>
-              </div>
-              <div className="flex min-w-0 flex-col gap-1" data-testid="task-run-profile">
-                <span className="text-[12px] font-semibold text-tx2">Run profile</span>
-                <RunProfileFields
-                  value={form.run_profile}
-                  onChange={(v) => set('run_profile', v)}
-                  accounts={accounts}
-                />
-              </div>
+                </div>
+              ) : null}
               {!base.task ? (
                 <div className="flex flex-col gap-1">
                   <span className="text-[12px] text-tx2">Start in</span>
@@ -463,6 +484,7 @@ export function TaskFormDialog({
                     label="Start in"
                     value={form.status}
                     options={['ready', 'backlog'] as const}
+                    labels={simple ? { ready: 'Ready to start', backlog: 'Not ready yet' } : undefined}
                     onChange={(s) => set('status', s)}
                   />
                 </div>

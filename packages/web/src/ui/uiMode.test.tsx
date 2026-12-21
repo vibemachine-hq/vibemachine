@@ -70,9 +70,10 @@ describe('interface mode (VM-1779)', () => {
     expect(visibleTabs(workshop, 'workshop', true)).toEqual(workshop);
   });
 
-  it('simple board views leave out Lanes unless it is open', () => {
-    expect(boardViews(true)).toEqual(['kanban', 'list', 'milestones']);
-    expect(boardViews(true, 'lanes')).toEqual(['kanban', 'list', 'lanes', 'milestones']);
+  it('simple board views leave out Lanes and Milestones (VM-2199) unless it is open', () => {
+    expect(boardViews(true)).toEqual(['kanban', 'list']);
+    expect(boardViews(true, 'lanes')).toEqual(['kanban', 'list', 'lanes']);
+    expect(boardViews(true, 'milestones')).toEqual(['kanban', 'list', 'milestones']);
     expect(boardViews(false)).toEqual(['kanban', 'list', 'lanes', 'milestones']);
   });
 
