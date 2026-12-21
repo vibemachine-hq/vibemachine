@@ -9,6 +9,7 @@
  * their old URLs (`/settings/git`, `?section=registry`, …) redirect to the tab; Notifications keeps routing, quiet hours
  * and digest moved to General's Schedule block (VM-1736), its channels to Integrations › Notifications.
  */
+import { useKitMode } from '../../ui/simple.js';
 import { DanglingProvider } from '../../ui/dangling.js';
 import { useQuery } from '@tanstack/react-query';
 import { SCHEDULE_TIME_KEYS, type ConfigDocument } from '@vibem/shared';
@@ -204,6 +205,8 @@ export function GlobalSettings() {
     void navigate({ pathname: '/settings/tools', search: `?${next.toString()}` }, { replace: true });
   }, [legacyPackages, navigate, params]);
   const { doc, rows, editing } = useGlobalSettingsEditing();
+  // The override count is a layering concept: expert only (VM-2206).
+  const plainNav = useKitMode() === 'simple';
   // Recent changes with who/when and Revert per key (VM-1751): the panel under General, a line under each field.
   const changes = useConfigChanges(
     { kind: 'global' },
@@ -252,9 +255,9 @@ export function GlobalSettings() {
             simpleKeys={SIMPLE_SECTIONS}
             items={SETTINGS_NAV.map((n) => ({
               ...n,
-              ...(n.key === 'general' && overrides ? { badgeText: overrideCount(overrides) } : {}),
+              ...(n.key === 'general' && overrides && !plainNav ? { badgeText: overrideCount(overrides) } : {}),
               badge:
-                n.key === 'general' && overrides ? (
+                n.key === 'general' && overrides && !plainNav ? (
                   // Labelled, not a bare number (VM-732).
                   <span className="text-[11px] text-tx2" title="Settings changed from their defaults">
                     {overrideCount(overrides)}

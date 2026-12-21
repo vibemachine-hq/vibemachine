@@ -26,6 +26,7 @@ import { Button } from '../controls.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { configValue, stageValue, TextKey } from './GeneralSettings.js';
 import { ScrollX } from '../../ui/ScrollX.js';
+import { ExpertOnly, OnDemand, useKitMode } from '../../ui/simple.js';
 import { addedNotify } from '../integrations/model.js';
 import { useIntegrations } from '../integrations/query.js';
 
@@ -454,6 +455,16 @@ export function notificationTableKeys(rows: readonly ConfigRow[]): string[] {
  * The event x channel table (VM-1734); also the Notifications control of Settings › General (VM-1758). An event's row
  * and a flag's cell carry its key (`data-setting`), so search results and `?setting=` links land on them.
  */
+/** The events simple mode always lists (VM-2206); the rest are on demand unless ticked. */
+export const PLAIN_EVENTS: readonly NotifyEvent[] = [
+  'inbox_blocking',
+  'inbox_approval',
+  'inbox_question',
+  'run_failed',
+  'account_limit',
+  'digest',
+];
+
 export function NotificationTableCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
   const phone = useMediaQuery(PHONE_QUERY);
   const lookup = useIntegrations();
@@ -528,6 +539,133 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
         onChange={(ev) => setApproves(col.answers!, ev.target.checked)}
       />
     );
+  // Simple mode (VM-2206): the six events most owners route; the others and "Approve from here" on demand, unless
+  // one is ticked (in use rows always show).
+  const plain = useKitMode() === 'simple';
+  const events = plain ? NOTIFY_EVENTS.filter((e) => PLAIN_EVENTS.includes(e) || routeOf(e).length > 0) : NOTIFY_EVENTS;
+  const more = plain ? NOTIFY_EVENTS.filter((e) => !events.includes(e)) : [];
+  const approvalsShown = !plain || allowed.length > 0;
+  const phoneEvent = (e: NotifyEvent) => (
+    <li
+      key={e}
+      className="flex min-w-0 flex-col gap-1.5 px-4 py-3 text-[13px]"
+      data-event={e}
+      data-setting={`notifications.routes.${e}`}
+    >
+      <span>
+        <span className="block font-[600]">{NOTIFY_LABELS[e].label}</span>
+        <span className="block text-[12px] text-tx3">{NOTIFY_LABELS[e].hint}</span>
+      </span>
+      <span className="flex min-w-0 flex-wrap gap-x-4">
+        {shown.map((col) => (
+          <label key={col.key} className="flex min-h-11 min-w-0 items-center gap-2" title={headerTitle(col)}>
+            {cell(e, col)}
+            <span
+              className={`truncate ${col.integration ? 'max-w-[160px] font-mono text-[12px]' : ''} ${col.off ? 'line-through' : ''}`}
+            >
+              {col.header}
+            </span>
+          </label>
+        ))}
+      </span>
+    </li>
+  );
+  const phoneApprove = (
+    <li className="flex min-w-0 flex-col gap-1.5 px-4 py-3 text-[13px]" data-event="approvals">
+      <span>
+        <span className="block font-[600]">Approve from here</span>
+        <span className="block text-[12px] text-tx3">
+          approval items get Approve/Reject buttons in this channel · owner only
+        </span>
+      </span>
+      <span className="flex min-w-0 flex-wrap gap-x-4">
+        {flagged.map((col) => (
+          <label
+            key={col.key}
+            className="flex min-h-11 items-center gap-2"
+            data-setting={col.answers ? `${APPROVALS}.${col.answers}` : undefined}
+          >
+            {approvalCell(col)}
+            <span className={col.off ? 'line-through' : ''}>{col.header}</span>
+          </label>
+        ))}
+      </span>
+    </li>
+  );
+  const routingTable = (label: string, list: readonly NotifyEvent[], approve: boolean, last: boolean) => (
+    <table className="w-full text-start text-[13px]" aria-label={label}>
+      <thead className="text-[12px] text-tx3">
+        <tr className="border-b border-bd">
+          <th className="px-4 py-2 font-normal">Event</th>
+          {shown.map((col) => (
+            <th
+              key={col.key}
+              title={headerTitle(col)}
+              className={`px-2 py-2 text-center font-normal ${shown.length > 5 ? 'w-[72px]' : 'w-[84px]'}`}
+            >
+              {/* An integration's own name, cut to the column (whole name in the title). */}
+              <span
+                className={`block truncate ${col.integration ? 'mx-auto max-w-[96px] font-mono text-[11px]' : ''} ${col.off ? 'line-through' : ''}`}
+              >
+                {col.header}
+              </span>
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-bd">
+        {list.map((e) => (
+          <tr key={e} data-setting={`notifications.routes.${e}`}>
+            <td className="px-4 py-2">
+              <span className="block">{NOTIFY_LABELS[e].label}</span>
+              <span className="block text-[12px] text-tx3">{NOTIFY_LABELS[e].hint}</span>
+            </td>
+            {shown.map((col) => (
+              <td key={col.key} className="px-2 py-2 text-center">
+                <label className="inline-flex items-center justify-center">{cell(e, col)}</label>
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+      {approve || last ? (
+        <tfoot className="border-t-2 border-bd">
+          {approve ? (
+            <tr>
+              <th scope="row" className="px-4 py-2 text-start font-normal">
+                <span className="block">Approve from here</span>
+                <span className="block text-[12px] text-tx3">
+                  approval items get Approve/Reject buttons in this channel · owner only
+                </span>
+              </th>
+              {shown.map((col) => (
+                <td
+                  key={col.key}
+                  className="px-2 py-2 text-center"
+                  data-setting={col.answers && holder(col.answers) === col ? `${APPROVALS}.${col.answers}` : undefined}
+                >
+                  <label className="inline-flex items-center justify-center">{approvalCell(col)}</label>
+                </td>
+              ))}
+            </tr>
+          ) : null}
+          {last ? (
+            <tr className="border-t border-bd">
+              <th scope="row" className="px-4 py-2 text-start font-normal">
+                <span className="block">Last delivery</span>
+                <span className="block text-[12px] text-tx3">the newest notification sent through the channel</span>
+              </th>
+              {shown.map((col) => (
+                <td key={col.key} className="px-2 py-2 text-center" data-delivery={col.key}>
+                  <DeliveryCell d={delivery(col)} />
+                </td>
+              ))}
+            </tr>
+          ) : null}
+        </tfoot>
+      ) : null}
+    </table>
+  );
   return (
     <Card>
       <CardHeader title="What notifies, where" />
@@ -550,144 +688,51 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
         </p>
       ) : null}
       {phone ? (
-        <ul className="flex flex-col divide-y divide-bd" aria-label="Notification routing">
-          {NOTIFY_EVENTS.map((e) => (
-            <li
-              key={e}
-              className="flex min-w-0 flex-col gap-1.5 px-4 py-3 text-[13px]"
-              data-event={e}
-              data-setting={`notifications.routes.${e}`}
-            >
+        <>
+          <ul className="flex flex-col divide-y divide-bd" aria-label="Notification routing">
+            {events.map(phoneEvent)}
+            {flagged.length && approvalsShown ? phoneApprove : null}
+            <li className="flex min-w-0 flex-col gap-1.5 px-4 py-3 text-[13px]" data-event="delivery">
               <span>
-                <span className="block font-[600]">{NOTIFY_LABELS[e].label}</span>
-                <span className="block text-[12px] text-tx3">{NOTIFY_LABELS[e].hint}</span>
+                <span className="block font-[600]">Last delivery</span>
+                <span className="block text-[12px] text-tx3">the newest notification sent through the channel</span>
               </span>
-              <span className="flex min-w-0 flex-wrap gap-x-4">
+              <span className="flex min-w-0 flex-col gap-1">
                 {shown.map((col) => (
-                  <label key={col.key} className="flex min-h-11 min-w-0 items-center gap-2" title={headerTitle(col)}>
-                    {cell(e, col)}
+                  <span key={col.key} className="flex min-w-0 items-center gap-2" data-delivery={col.key}>
                     <span
                       className={`truncate ${col.integration ? 'max-w-[160px] font-mono text-[12px]' : ''} ${col.off ? 'line-through' : ''}`}
                     >
                       {col.header}
                     </span>
-                  </label>
+                    <DeliveryCell d={delivery(col)} inline />
+                  </span>
                 ))}
               </span>
             </li>
-          ))}
-          {flagged.length ? (
-            <li className="flex min-w-0 flex-col gap-1.5 px-4 py-3 text-[13px]" data-event="approvals">
-              <span>
-                <span className="block font-[600]">Approve from here</span>
-                <span className="block text-[12px] text-tx3">
-                  approval items get Approve/Reject buttons in this channel · owner only
-                </span>
-              </span>
-              <span className="flex min-w-0 flex-wrap gap-x-4">
-                {flagged.map((col) => (
-                  <label
-                    key={col.key}
-                    className="flex min-h-11 items-center gap-2"
-                    data-setting={col.answers ? `${APPROVALS}.${col.answers}` : undefined}
-                  >
-                    {approvalCell(col)}
-                    <span className={col.off ? 'line-through' : ''}>{col.header}</span>
-                  </label>
-                ))}
-              </span>
-            </li>
+          </ul>
+          {plain && (more.length || (flagged.length && !approvalsShown)) ? (
+            <OnDemand label="More events" className="border-t border-bd px-4 py-1">
+              <ul className="flex flex-col divide-y divide-bd" aria-label="More events">
+                {more.map(phoneEvent)}
+                {flagged.length && !approvalsShown ? phoneApprove : null}
+              </ul>
+            </OnDemand>
           ) : null}
-          <li className="flex min-w-0 flex-col gap-1.5 px-4 py-3 text-[13px]" data-event="delivery">
-            <span>
-              <span className="block font-[600]">Last delivery</span>
-              <span className="block text-[12px] text-tx3">the newest notification sent through the channel</span>
-            </span>
-            <span className="flex min-w-0 flex-col gap-1">
-              {shown.map((col) => (
-                <span key={col.key} className="flex min-w-0 items-center gap-2" data-delivery={col.key}>
-                  <span
-                    className={`truncate ${col.integration ? 'max-w-[160px] font-mono text-[12px]' : ''} ${col.off ? 'line-through' : ''}`}
-                  >
-                    {col.header}
-                  </span>
-                  <DeliveryCell d={delivery(col)} inline />
-                </span>
-              ))}
-            </span>
-          </li>
-        </ul>
+        </>
       ) : (
-        <ScrollX hint="Swipe the table for more channels">
-          <table className="w-full text-start text-[13px]" aria-label="Notification routing">
-            <thead className="text-[12px] text-tx3">
-              <tr className="border-b border-bd">
-                <th className="px-4 py-2 font-normal">Event</th>
-                {shown.map((col) => (
-                  <th
-                    key={col.key}
-                    title={headerTitle(col)}
-                    className={`px-2 py-2 text-center font-normal ${shown.length > 5 ? 'w-[72px]' : 'w-[84px]'}`}
-                  >
-                    {/* An integration's own name, cut to the column (whole name in the title). */}
-                    <span
-                      className={`block truncate ${col.integration ? 'mx-auto max-w-[96px] font-mono text-[11px]' : ''} ${col.off ? 'line-through' : ''}`}
-                    >
-                      {col.header}
-                    </span>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-bd">
-              {NOTIFY_EVENTS.map((e) => (
-                <tr key={e} data-setting={`notifications.routes.${e}`}>
-                  <td className="px-4 py-2">
-                    <span className="block">{NOTIFY_LABELS[e].label}</span>
-                    <span className="block text-[12px] text-tx3">{NOTIFY_LABELS[e].hint}</span>
-                  </td>
-                  {shown.map((col) => (
-                    <td key={col.key} className="px-2 py-2 text-center">
-                      <label className="inline-flex items-center justify-center">{cell(e, col)}</label>
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-            <tfoot className="border-t-2 border-bd">
-              <tr>
-                <th scope="row" className="px-4 py-2 text-start font-normal">
-                  <span className="block">Approve from here</span>
-                  <span className="block text-[12px] text-tx3">
-                    approval items get Approve/Reject buttons in this channel · owner only
-                  </span>
-                </th>
-                {shown.map((col) => (
-                  <td
-                    key={col.key}
-                    className="px-2 py-2 text-center"
-                    data-setting={
-                      col.answers && holder(col.answers) === col ? `${APPROVALS}.${col.answers}` : undefined
-                    }
-                  >
-                    <label className="inline-flex items-center justify-center">{approvalCell(col)}</label>
-                  </td>
-                ))}
-              </tr>
-              <tr className="border-t border-bd">
-                <th scope="row" className="px-4 py-2 text-start font-normal">
-                  <span className="block">Last delivery</span>
-                  <span className="block text-[12px] text-tx3">the newest notification sent through the channel</span>
-                </th>
-                {shown.map((col) => (
-                  <td key={col.key} className="px-2 py-2 text-center" data-delivery={col.key}>
-                    <DeliveryCell d={delivery(col)} />
-                  </td>
-                ))}
-              </tr>
-            </tfoot>
-          </table>
-        </ScrollX>
+        <>
+          <ScrollX hint="Swipe the table for more channels">
+            {routingTable('Notification routing', events, approvalsShown, true)}
+          </ScrollX>
+          {plain && (more.length || !approvalsShown) ? (
+            <OnDemand label="More events" className="border-t border-bd px-4 py-1">
+              <ScrollX hint="Swipe the table for more channels">
+                {routingTable('More events', more, !approvalsShown, false)}
+              </ScrollX>
+            </OnDemand>
+          ) : null}
+        </>
       )}
       <div className="flex flex-col gap-2 border-t border-bd px-4 py-2.5 text-[12px] text-tx3">
         {failed.length ? (
@@ -714,11 +759,13 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
         ) : (
           <p>Approvals are answered in VibeMachine only; notifications link to them.</p>
         )}
-        <p className="max-w-[72ch]">
-          A channel is on where a row ticks it. Each notification opens what it is about. Quiet hours and the morning
-          digest are in the Schedule block under General. A channel connected under Integrations › Notifications (a
-          built-in one, or another notify integration by its name) gets a column here.
-        </p>
+        <ExpertOnly>
+          <p className="max-w-[72ch]">
+            A channel is on where a row ticks it. Each notification opens what it is about. Quiet hours and the morning
+            digest are in the Schedule block under General. A channel connected under Integrations › Notifications (a
+            built-in one, or another notify integration by its name) gets a column here.
+          </p>
+        </ExpertOnly>
       </div>
     </Card>
   );

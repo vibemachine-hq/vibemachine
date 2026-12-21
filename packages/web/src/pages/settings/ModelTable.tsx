@@ -13,6 +13,7 @@ import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { Card, CardHeader, Pill } from '../../ui/kit.js';
 import { resolveSetting, SettingInput } from '../../ui/SettingField.js';
+import { ExpertOnly, OnDemand, plainTerm, useKitMode } from '../../ui/simple.js';
 import { configValue, stageValue } from './GeneralSettings.js';
 
 /**
@@ -30,6 +31,9 @@ export const MODEL_TABLE_ROWS = [
 ] as const;
 
 const FIELDS = ['model', 'effort'] as const;
+
+/** The rows simple mode always shows (VM-2206): what builds, what checks and the controller; the rest on demand. */
+export const MODEL_TABLE_PLAIN_ROWS: readonly string[] = ['dev', 'test', 'controller'];
 
 /** Every key the table edits: their generic rows are left out of the page (one editor per key). */
 export const MODEL_TABLE_KEYS: readonly string[] = MODEL_TABLE_ROWS.flatMap(({ row }) =>
@@ -172,15 +176,63 @@ export function ModelTable({
 }) {
   const rules = configValue(rows, editing, 'model_policy.rules');
   const ruleCount = Array.isArray(rules) ? rules.length : 0;
+  const plain = useKitMode() === 'simple';
+  const item = (r: (typeof MODEL_TABLE_ROWS)[number]) => {
+    const { row, label } = r;
+    const taskType = 'taskType' in r;
+    const typeRules = taskType && !plain ? rulesNaming(rules, row) : 0;
+    return (
+      <li
+        key={row}
+        data-row={row}
+        className="grid min-w-0 gap-2 md:grid-cols-[minmax(110px,160px)_minmax(0,1fr)_minmax(0,1fr)] max-md:rounded-md max-md:border max-md:border-bd max-md:p-2"
+      >
+        {taskType ? (
+          <span className="flex min-w-0 flex-col pt-2 md:pl-3 max-md:pt-0">
+            <span className="text-[13px] font-medium text-tx">{label}</span>
+            <span className="text-[12px] text-tx3">
+              dev task type
+              {typeRules
+                ? ` · ${typeRules} model rule${typeRules === 1 ? '' : 's'} for ${row} tasks can change it`
+                : ''}
+            </span>
+          </span>
+        ) : (
+          <span className="min-w-0 pt-2 text-[13px] font-medium text-tx max-md:pt-0">{label}</span>
+        )}
+        {PROVIDERS.map((p) => (
+          <Cell
+            key={p}
+            rows={rows}
+            editing={editing}
+            layer={layer}
+            row={row}
+            provider={p}
+            showSource={taskType && !plain}
+          />
+        ))}
+      </li>
+    );
+  };
+  // Simple mode (VM-2206): dev, test and controller; the other kinds behind a fold that opens by itself when one of
+  // them is set at this layer.
+  const more = MODEL_TABLE_ROWS.filter((r) => !MODEL_TABLE_PLAIN_ROWS.includes(r.row));
+  const moreSetHere = more.some((r) => PROVIDERS.some((p) => cellSetHere(rows, editing, layer, r.row, p)));
+  const description = (
+    <p className="max-w-[72ch] text-[13px] text-tx2">
+      The model and effort each kind of session uses, per provider. A session uses the column of the provider of its
+      account: the first usable account by priority decides; when a usage limit switches it to the other provider, that
+      provider&apos;s cell applies. Dev runs of research and design tasks use their own rows.
+    </p>
+  );
   return (
     <Card>
-      <CardHeader title="Models and effort" right={<span className="font-mono max-md:hidden">models</span>} />
+      <CardHeader
+        title={`Models and ${plainTerm('effort', plain ? 'simple' : 'expert')}`}
+        right={plain ? undefined : <span className="font-mono max-md:hidden">models</span>}
+      />
       <div data-testid="model-table" className="flex min-w-0 flex-col gap-2 px-4 py-3">
-        <p className="max-w-[72ch] text-[13px] text-tx2">
-          The model and effort each kind of session uses, per provider. A session uses the column of the provider of its
-          account: the first usable account by priority decides; when a usage limit switches it to the other provider,
-          that provider&apos;s cell applies. Dev runs of research and design tasks use their own rows.
-        </p>
+        {plain ? <OnDemand label="How the columns work">{description}</OnDemand> : description}
         {/* Column headers: the table on wide screens; a phone shows one card per mode instead. */}
         <div
           aria-hidden
@@ -191,53 +243,32 @@ export function ModelTable({
             <span key={p}>{providerName(p)}</span>
           ))}
         </div>
-        <ul aria-label="Models per mode" className="flex min-w-0 flex-col gap-2">
-          {MODEL_TABLE_ROWS.map((r) => {
-            const { row, label } = r;
-            const taskType = 'taskType' in r;
-            const typeRules = taskType ? rulesNaming(rules, row) : 0;
-            return (
-              <li
-                key={row}
-                data-row={row}
-                className="grid min-w-0 gap-2 md:grid-cols-[minmax(110px,160px)_minmax(0,1fr)_minmax(0,1fr)] max-md:rounded-md max-md:border max-md:border-bd max-md:p-2"
-              >
-                {taskType ? (
-                  <span className="flex min-w-0 flex-col pt-2 md:pl-3 max-md:pt-0">
-                    <span className="text-[13px] font-medium text-tx">{label}</span>
-                    <span className="text-[12px] text-tx3">
-                      dev task type
-                      {typeRules
-                        ? ` · ${typeRules} model rule${typeRules === 1 ? '' : 's'} for ${row} tasks can change it`
-                        : ''}
-                    </span>
-                  </span>
-                ) : (
-                  <span className="min-w-0 pt-2 text-[13px] font-medium text-tx max-md:pt-0">{label}</span>
-                )}
-                {PROVIDERS.map((p) => (
-                  <Cell
-                    key={p}
-                    rows={rows}
-                    editing={editing}
-                    layer={layer}
-                    row={row}
-                    provider={p}
-                    showSource={taskType}
-                  />
-                ))}
-              </li>
-            );
-          })}
-        </ul>
-        <p className="text-[12px] text-tx3">
-          {ruleCount
-            ? `${ruleCount} model rule${ruleCount === 1 ? '' : 's'} adjust single runs (by task type, label, size or attempts; on the research and design rows only rules naming the type change the model); a task's model override wins over them. `
-            : "No model rules: every run uses its cell; a task's model override still wins. "}
-          <Link to={rulesHref} className="text-ac hover:underline">
-            Model rules
-          </Link>
-        </p>
+        {plain ? (
+          <>
+            <ul aria-label="Models per mode" className="flex min-w-0 flex-col gap-2">
+              {MODEL_TABLE_ROWS.filter((r) => MODEL_TABLE_PLAIN_ROWS.includes(r.row)).map(item)}
+            </ul>
+            <OnDemand label="More kinds of work" open={moreSetHere}>
+              <ul aria-label="More kinds of work" className="flex min-w-0 flex-col gap-2">
+                {more.map(item)}
+              </ul>
+            </OnDemand>
+          </>
+        ) : (
+          <ul aria-label="Models per mode" className="flex min-w-0 flex-col gap-2">
+            {MODEL_TABLE_ROWS.map(item)}
+          </ul>
+        )}
+        <ExpertOnly>
+          <p className="text-[12px] text-tx3">
+            {ruleCount
+              ? `${ruleCount} model rule${ruleCount === 1 ? '' : 's'} adjust single runs (by task type, label, size or attempts; on the research and design rows only rules naming the type change the model); a task's model override wins over them. `
+              : "No model rules: every run uses its cell; a task's model override still wins. "}
+            <Link to={rulesHref} className="text-ac hover:underline">
+              Model rules
+            </Link>
+          </p>
+        </ExpertOnly>
       </div>
     </Card>
   );

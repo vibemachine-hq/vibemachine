@@ -7,6 +7,7 @@ import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow, PendingEdit } from '../../ui/config.js';
+import { renderBothModes } from '../../ui/renderModes.js';
 import { ladderRows, nodeAllows, RunAccessLadder, turnsOwnerKeyOn } from './RunAccessLadder.js';
 
 const editing = (pending: [string, PendingEdit][] = []): ConfigEditing => ({
@@ -112,5 +113,39 @@ describe('RunAccessLadder (VM-1755)', () => {
     expect(nodeAllows({ effective_settings: {} }, 'full')).toBe(false);
     expect(nodeAllows({ effective_settings: { 'runtime.allowed_runtimes': ['docker'] } }, 'host')).toBe(false);
     expect(nodeAllows({ effective_settings: { 'runtime.allowed_runtimes': ['docker', 'host'] } }, 'host')).toBe(true);
+  });
+});
+
+describe('RunAccessLadder in simple mode (VM-2206)', () => {
+  const both = (r: ConfigRow[]) =>
+    renderBothModes(
+      <RunAccessLadder rows={r} editing={editing()} layer="project" details={() => <ul data-testid="details" />} />,
+    );
+  const outsideFold = (html: string) => html.slice(0, html.indexOf('<details'));
+  const steps = (html: string) => [...html.matchAll(/data-step="([a-z_]+)"/g)].map((m) => m[1]);
+
+  it('steps 1–2 outside a closed "More access levels"; no Details, nodes note or node prerequisites', () => {
+    const { simple, expert } = both(rows());
+    expect(steps(outsideFold(simple))).toEqual(['container', 'docker']);
+    expect(simple).toContain('More access levels');
+    expect(steps(simple.slice(simple.indexOf('<details')))).toEqual(['test_machines', 'host', 'full']);
+    expect(simple).not.toContain('Details: runtime per mode');
+    expect(simple).not.toContain('Nodes decide too');
+    expect(simple).not.toContain('Needs the node setting');
+    // Expert: as before.
+    expect(steps(expert)).toEqual(['container', 'docker', 'test_machines', 'host', 'full']);
+    expect(expert).not.toContain('<details');
+    expect(expert).toContain('Details: runtime per mode');
+    expect(expert).toContain('Nodes decide too');
+    expect(expert).toContain('Needs the node setting');
+  });
+
+  it('the step in use stays visible when it is 3–5, with its node prerequisite', () => {
+    const { simple } = both(rows({ 'runtime.dev': 'host', 'docker_in_run.enabled': true }));
+    const top = outsideFold(simple);
+    expect(steps(top)).toEqual(['container', 'docker', 'host']);
+    expect(top).toMatch(/aria-checked="true" data-step="host"/);
+    expect(top).toContain('Needs the node setting');
+    expect(steps(simple.slice(simple.indexOf('<details')))).toEqual(['test_machines', 'full']);
   });
 });

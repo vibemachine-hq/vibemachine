@@ -54,6 +54,7 @@ import { useProjects } from './projects.js';
 import { useGitProviders } from './git.js';
 import { AccountDot } from './accountColors.js';
 import { FieldChangeLine } from './ConfigChanges.js';
+import { ExpertOnly, useKitMode } from './simple.js';
 
 /**
  * Controls whose field fills the row's value column up to its own cap (`w-full max-w-[420px]`): their wrapper grows, else
@@ -1771,6 +1772,9 @@ export function SettingField({
   };
   const source: ConfigLayer = edit ? (edit.kind === 'set' ? layer : (lower?.source ?? 'default')) : row.source;
   const danger = meta.risk === 'dangerous';
+  // Simple mode (VM-2206): no raw key, provenance badge or `careful` pill; `dangerous`, overridden/inherited and
+  // Reset/Undo stay, the label's tooltip and the search still know the key.
+  const plainRow = useKitMode() === 'simple';
   // The label's last word goes with the help icon (VM-734); the space between stays outside both spans.
   const cut = meta.label.lastIndexOf(' ');
   const labelHead = cut > 0 ? meta.label.slice(0, cut) : '';
@@ -1841,15 +1845,17 @@ export function SettingField({
             </span>
           </span>
           {/* Wraps at the dots instead of an ellipsis in the label column (VM-734). */}
-          <span className="font-mono text-[11px] break-words text-tx3">
-            {row.path.split('.').map((seg, i) => (
-              <Fragment key={i}>
-                {i ? '.' : ''}
-                {i ? <wbr /> : null}
-                {seg}
-              </Fragment>
-            ))}
-          </span>
+          <ExpertOnly>
+            <span className="font-mono text-[11px] break-words text-tx3">
+              {row.path.split('.').map((seg, i) => (
+                <Fragment key={i}>
+                  {i ? '.' : ''}
+                  {i ? <wbr /> : null}
+                  {seg}
+                </Fragment>
+              ))}
+            </span>
+          </ExpertOnly>
           {layer === 'project' && !readOnly && (source === 'project' || source === 'global') ? (
             <span className="text-[11px]">
               {source === 'project' ? (
@@ -1871,11 +1877,11 @@ export function SettingField({
         <span className="flex shrink-0 items-center gap-1.5 @2xl:col-start-3 @2xl:row-start-1 @2xl:min-h-8">
           {/* The risk pill sits with the badges, so every risky row has the same shape whatever its label length
               (VM-731: 'dangerous' was inline after short labels and wrapped under long ones). */}
-          {danger || meta.risk === 'careful' ? (
+          {danger || (meta.risk === 'careful' && !plainRow) ? (
             <Pill tone={danger ? 'red' : 'yellow'}>{danger ? 'dangerous' : 'careful'}</Pill>
           ) : null}
           {row.env_override ? <Pill tone="yellow">env</Pill> : null}
-          <ProvenanceBadge source={source} />
+          {plainRow ? null : <ProvenanceBadge source={source} />}
           {edit ? (
             <Button onClick={onUndo} disabled={saving}>
               Undo

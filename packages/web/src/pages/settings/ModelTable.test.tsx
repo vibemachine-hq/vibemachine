@@ -5,6 +5,7 @@ import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow, PendingEdit } from '../../ui/config.js';
+import { renderBothModes } from '../../ui/renderModes.js';
 import { cellSetHere, cellSource, MODEL_TABLE_KEYS, MODEL_TABLE_ROWS, ModelTable } from './ModelTable.js';
 
 const editing = (pending: [string, PendingEdit][] = []): ConfigEditing => ({
@@ -163,5 +164,47 @@ describe('ModelTable (VM-1676)', () => {
     const research = html.slice(html.indexOf('data-row="research"'), html.indexOf('data-row="design"'));
     expect(research).toContain('1 model rule for research tasks can change it');
     expect(html.slice(html.indexOf('data-row="design"'), html.indexOf('data-row="test"'))).not.toContain('model rule');
+  });
+});
+
+describe('ModelTable in simple mode (VM-2206)', () => {
+  const both = (r: ConfigRow[], layer: 'global' | 'project' = 'global') =>
+    renderBothModes(
+      <ModelTable rows={r} editing={editing()} layer={layer} rulesHref="/settings?setting=model_policy.rules" />,
+    );
+  const moreFold = (html: string) => html.slice(html.indexOf('More kinds of work'));
+
+  it('dev, test and controller; the other kinds in a closed fold; no key, sources or rules footer', () => {
+    const { simple, expert } = both(rows({}, 'global', [{ when: { types: ['research'] } }]));
+    expect(simple).toContain('Models and thinking depth');
+    expect(simple).not.toContain('>models<');
+    expect(simple).not.toContain('from built-in');
+    expect(simple).not.toContain('Model rules');
+    expect(simple).not.toContain('model rule');
+    expect(simple).toMatch(/<details data-on-demand="true" class="[^"]*">/);
+    expect(simple).toContain('How the columns work');
+    const fold = moreFold(simple);
+    expect(fold).toContain('More kinds of work');
+    for (const r of ['research', 'design', 'merge', 'chat']) expect(fold).toContain(`data-row="${r}"`);
+    for (const r of ['dev', 'test', 'controller']) {
+      expect(simple).toContain(`data-row="${r}"`);
+      expect(fold).not.toContain(`data-row="${r}"`);
+    }
+    // Expert: as before.
+    expect(expert).toContain('Models and effort');
+    expect(expert).toContain('>models<');
+    expect(expert).toContain('from built-in');
+    expect(expert).toContain('Model rules');
+    expect(expert).not.toContain('<details');
+  });
+
+  it('the fold opens by itself when one of its kinds is set at this layer', () => {
+    const { simple } = both(rows({ 'models.merge.claude.model': 'claude-sonnet-5-5' }, 'project'), 'project');
+    expect(simple).toMatch(
+      /<details data-on-demand="true" open=""[^>]*><summary[^>]*><span[^>]*>›<\/span>More kinds of work/,
+    );
+    expect(both(rows({ 'models.dev.claude.model': 'claude-sonnet-5-5' }, 'project'), 'project').simple).not.toContain(
+      'open=""',
+    );
   });
 });

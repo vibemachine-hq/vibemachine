@@ -23,6 +23,7 @@ import {
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
+import { ExpertOnly, OnDemand, useKitMode } from '../../ui/simple.js';
 import { api } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
@@ -52,6 +53,9 @@ export function turnsOwnerKeyOn(step: RunAccessStep, valueOf: (path: string) => 
 export function ladderRows(rows: readonly ConfigRow[]): ConfigRow[] {
   return RUN_ACCESS_KEYS.flatMap((k) => rows.filter((r) => r.path === k));
 }
+
+/** Steps simple mode always shows (VM-2206): container and Docker; the step in use shows too. */
+const PLAIN_STEPS = 2;
 
 export function RunAccessLadder({
   rows,
@@ -94,6 +98,55 @@ export function RunAccessLadder({
       : 'How much of a machine runs may use; a project can set its own.';
   const whom = layer === 'project' ? 'this project' : 'every project';
   const showDetails = open || openFromLink;
+  // Simple mode (VM-2206): steps 1–2 and the step in use; the others on demand, a step's node prerequisite only when
+  // it is the one picked, no Details expander (a link to one of its keys still opens it) and no nodes note.
+  const plain = useKitMode() === 'simple';
+  const stepButton = (step: RunAccessStep, i: number) => {
+    const info = RUN_ACCESS[step];
+    const on = step === current;
+    const allowing = nodes.data?.filter((n) => nodeAllows(n, step)).length;
+    return (
+      <button
+        key={step}
+        type="button"
+        role="radio"
+        aria-checked={on}
+        data-step={step}
+        tabIndex={rovingTabIndex(RUN_ACCESS_STEPS, i, (x) => x === current)}
+        onClick={() => choose(step)}
+        className={`flex w-full min-w-0 items-start gap-3 px-4 py-2.5 text-start max-md:py-3 ${on ? 'bg-s2' : 'hover:bg-s2'}`}
+      >
+        <span
+          aria-hidden="true"
+          className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold ${on ? 'border-ac bg-ac text-ac-tx' : 'border-bd text-tx3'}`}
+        >
+          {i + 1}
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className={`text-[13px] ${on ? 'font-semibold text-tx' : 'text-tx'}`}>
+              {i > 0 && i < 3 ? `+ ${info.label}` : info.label}
+            </span>
+            {info.ownerOnly ? <Pill tone="red">owner only</Pill> : null}
+          </span>
+          <span className="text-[12px] text-tx2">{info.line}</span>
+          {info.nodeSetting && (!plain || on) ? (
+            <span className="text-[12px] text-tx3">
+              {`Needs the node setting ${info.nodeSetting.label}`}
+              {allowing === undefined
+                ? '.'
+                : ` — ${allowing} of ${nodes.data!.length} node${nodes.data!.length === 1 ? '' : 's'} ${allowing === 1 ? 'has' : 'have'} it.`}
+            </span>
+          ) : null}
+          {on && exceptions.length ? (
+            <span className="text-[12px] text-yellow" data-testid="run-access-exceptions">
+              {`Except: ${exceptions.join('; ')}.`}
+            </span>
+          ) : null}
+        </span>
+      </button>
+    );
+  };
   return (
     <Card>
       <CardHeader
@@ -111,73 +164,47 @@ export function RunAccessLadder({
         <span className="block max-w-[72ch]">{`${intro} Each step adds to the one before; pick one and save.`}</span>
       </p>
       <div role="radiogroup" aria-label="Run access" data-arrows="focus" className="flex flex-col divide-y divide-bd">
-        {RUN_ACCESS_STEPS.map((step, i) => {
-          const info = RUN_ACCESS[step];
-          const on = step === current;
-          const allowing = nodes.data?.filter((n) => nodeAllows(n, step)).length;
-          return (
-            <button
-              key={step}
-              type="button"
-              role="radio"
-              aria-checked={on}
-              data-step={step}
-              tabIndex={rovingTabIndex(RUN_ACCESS_STEPS, i, (x) => x === current)}
-              onClick={() => choose(step)}
-              className={`flex w-full min-w-0 items-start gap-3 px-4 py-2.5 text-start max-md:py-3 ${on ? 'bg-s2' : 'hover:bg-s2'}`}
-            >
-              <span
-                aria-hidden="true"
-                className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold ${on ? 'border-ac bg-ac text-ac-tx' : 'border-bd text-tx3'}`}
-              >
-                {i + 1}
-              </span>
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span className={`text-[13px] ${on ? 'font-semibold text-tx' : 'text-tx'}`}>
-                    {i > 0 && i < 3 ? `+ ${info.label}` : info.label}
-                  </span>
-                  {info.ownerOnly ? <Pill tone="red">owner only</Pill> : null}
-                </span>
-                <span className="text-[12px] text-tx2">{info.line}</span>
-                {info.nodeSetting ? (
-                  <span className="text-[12px] text-tx3">
-                    {`Needs the node setting ${info.nodeSetting.label}`}
-                    {allowing === undefined
-                      ? '.'
-                      : ` — ${allowing} of ${nodes.data!.length} node${nodes.data!.length === 1 ? '' : 's'} ${allowing === 1 ? 'has' : 'have'} it.`}
-                  </span>
-                ) : null}
-                {on && exceptions.length ? (
-                  <span className="text-[12px] text-yellow" data-testid="run-access-exceptions">
-                    {`Except: ${exceptions.join('; ')}.`}
-                  </span>
-                ) : null}
-              </span>
-            </button>
-          );
-        })}
+        {plain ? (
+          <>
+            {RUN_ACCESS_STEPS.filter((s, i) => i < PLAIN_STEPS || s === current).map((s) =>
+              stepButton(s, RUN_ACCESS_STEPS.indexOf(s)),
+            )}
+            {RUN_ACCESS_STEPS.some((s, i) => i >= PLAIN_STEPS && s !== current) ? (
+              <OnDemand label="More access levels" className="px-4 py-1">
+                <div className="flex flex-col divide-y divide-bd">
+                  {RUN_ACCESS_STEPS.map((s, i) => (i >= PLAIN_STEPS && s !== current ? stepButton(s, i) : null))}
+                </div>
+              </OnDemand>
+            ) : null}
+          </>
+        ) : (
+          RUN_ACCESS_STEPS.map((step, i) => stepButton(step, i))
+        )}
       </div>
-      <div className="border-t border-bd">
-        <button
-          type="button"
-          aria-expanded={showDetails}
-          onClick={() => setOpen((o) => !o)}
-          className="flex w-full items-center gap-2 px-4 py-2.5 text-start text-[12px] text-tx2 hover:bg-s2 max-md:py-3"
-        >
-          {showDetails ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
-          Details: runtime per mode, container user, memory limit of run containers, host setup scripts
-        </button>
-        {showDetails ? <div className="border-t border-bd">{details(ladderRows(rows))}</div> : null}
-      </div>
-      <p className="border-t border-bd px-4 py-2 text-[12px] text-tx3">
-        Nodes decide too:{' '}
-        <Link to="/nodes" className="text-blue hover:underline">
-          Nodes
-        </Link>{' '}
-        › a node’s Settings. Test machines, full access and the host root setup script stay yours: controllers cannot
-        change them.
-      </p>
+      {plain && !openFromLink ? null : (
+        <div className="border-t border-bd">
+          <button
+            type="button"
+            aria-expanded={showDetails}
+            onClick={() => setOpen((o) => !o)}
+            className="flex w-full items-center gap-2 px-4 py-2.5 text-start text-[12px] text-tx2 hover:bg-s2 max-md:py-3"
+          >
+            {showDetails ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
+            Details: runtime per mode, container user, memory limit of run containers, host setup scripts
+          </button>
+          {showDetails ? <div className="border-t border-bd">{details(ladderRows(rows))}</div> : null}
+        </div>
+      )}
+      <ExpertOnly>
+        <p className="border-t border-bd px-4 py-2 text-[12px] text-tx3">
+          Nodes decide too:{' '}
+          <Link to="/nodes" className="text-blue hover:underline">
+            Nodes
+          </Link>{' '}
+          › a node’s Settings. Test machines, full access and the host root setup script stay yours: controllers cannot
+          change them.
+        </p>
+      </ExpertOnly>
       {asking ? (
         <Dialog
           title={`${RUN_ACCESS[asking].label} for ${whom}?`}

@@ -17,6 +17,7 @@ import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { EDITABLE_CONTROLLER_KEYS, isReadOnly, type ConfigRow } from './config.js';
 import { PROJECTS_KEY } from './projects.js';
+import { renderBothModes } from './renderModes.js';
 import {
   derivedHint,
   describeCron,
@@ -467,5 +468,42 @@ describe('the setting label keys (VM-1992)', () => {
   it('a glossary term inside the label keeps its own Enter and Space: no provenance, its click not prevented', () => {
     expect(press('Enter', false)).toEqual({ prevented: false, selected: 0 });
     expect(press(' ', false)).toEqual({ prevented: false, selected: 0 });
+  });
+});
+
+describe('SettingField in simple mode (VM-2206)', () => {
+  const both = (r: ConfigRow, layer: 'global' | 'project' = 'global') =>
+    renderBothModes(
+      <ul>
+        <SettingField
+          row={r}
+          layer={layer}
+          edit={undefined}
+          onEdit={() => undefined}
+          onUndo={() => undefined}
+          inheritHref={(p) => `/settings?setting=${p}`}
+        />
+      </ul>,
+    );
+
+  it('no raw key line, provenance badge or careful pill', () => {
+    const r: ConfigRow = { path: 'workflow.mode', value: 'direct', source: 'global', overridden: [] };
+    const { simple, expert } = both(r);
+    expect(simple).not.toMatch(/font-mono text-\[11px\] break-words text-tx3/);
+    expect(simple).not.toContain('>careful<');
+    expect(simple).not.toMatch(/uppercase"[^>]*>global</);
+    expect(simple).not.toContain('<wbr/>mode');
+    expect(expert).toContain('<wbr/>mode');
+    expect(simple).toContain('>Reset<');
+    // Expert: as before.
+    expect(expert).toMatch(/font-mono text-\[11px\] break-words text-tx3/);
+    expect(expert).toContain('>careful<');
+    expect(expert).toMatch(/uppercase"[^>]*>global</);
+  });
+
+  it('dangerous and inherited-from-platform stay', () => {
+    const { simple } = both({ path: 'budget.daily_usd', value: 10, source: 'global', overridden: [] }, 'project');
+    expect(simple).toContain('>dangerous<');
+    expect(simple).toContain('inherited from platform');
   });
 });
