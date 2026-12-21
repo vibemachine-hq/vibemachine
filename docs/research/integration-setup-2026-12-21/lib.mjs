@@ -12,7 +12,7 @@ export async function text(page, sel = 'main') {
 
 /** Screenshot at both widths of the same path: `<name>-1280.png` and `<name>-390.png`. */
 export async function both(browser, ctxOf, path, name, act) {
-  const { context, shot, go } = await import('../bug-hunt-2026-12-15-ui/lib.mjs');
+  const { shot, go } = await import('../bug-hunt-2026-12-15-ui/lib.mjs');
   const out = [];
   for (const view of ['desktop', 'phone']) {
     const ctx = await ctxOf(view);
