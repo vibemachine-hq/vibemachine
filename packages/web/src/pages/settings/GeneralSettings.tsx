@@ -15,6 +15,7 @@ import { SettingsGroups } from './SettingsGroups.js';
 import { ParallelismNote } from './WorkCycle.js';
 import { FallbackReadiness, fallbackActive } from './FallbackReadiness.js';
 import { MODEL_TABLE_KEYS, ModelTable } from './ModelTable.js';
+import { NotificationTableCard, notificationTableKeys } from './NotificationsSettings.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { Card, CardHeader, ErrorLine, Pill } from '../../ui/kit.js';
 import { useSchedulerStatus } from '../../ui/scheduler.js';
@@ -160,7 +161,7 @@ export function GeneralSettings({
         extras={{
           // The model table (VM-1676) is the one editor of models.* (its rows are left out below).
           agents: <ModelTable rows={rows} editing={editing} rulesHref="/settings?setting=model_policy.rules" />,
-          limits: (
+          limits: (advanced) => (
             <>
               {/* A fallback provider that can run on too few nodes (VM-1655). */}
               <FallbackReadiness
@@ -169,11 +170,14 @@ export function GeneralSettings({
                   configValue(rows, editing, 'limits.wait.then'),
                 )}
               />
-              <AccountPriority />
+              {/* The account order is not a Basic control (VM-1758). */}
+              {advanced ? <AccountPriority /> : null}
             </>
           ),
+          // The event x channel table (VM-1734) is the one editor of the routes and approval flags (VM-1758).
+          notifications: <NotificationTableCard rows={rows} editing={editing} />,
         }}
-        replaced={MODEL_TABLE_KEYS}
+        replaced={[...MODEL_TABLE_KEYS, ...notificationTableKeys(rows)]}
       />
       <Card>
         <CardHeader title="Trusted networks" />

@@ -370,7 +370,16 @@ export const APPROVALS_WARNING =
  * (`notifications.routes.<event>`), and per answering column the owner-only "approve from here" flag
  * (`notifications.approvals.<channel>`). Per-event cards on phones.
  */
-function NotificationTableCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
+/**
+ * The keys the notification table edits (VM-1758: the settings groups leave their rows out, so the table is the one
+ * editor of them there too): a row per event and the "approve from here" flags.
+ */
+export function notificationTableKeys(rows: readonly ConfigRow[]): string[] {
+  return rows.map((r) => r.path).filter((p) => p.startsWith('notifications.routes.') || p.startsWith(`${APPROVALS}.`));
+}
+
+/** The event x channel table (VM-1734); also the Notifications control of Settings › General (VM-1758). */
+export function NotificationTableCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
   const phone = useMediaQuery(PHONE_QUERY);
   const lookup = useIntegrations();
   // A failed lookup leaves only what the rows name: the table says so and can retry (VM-1991).

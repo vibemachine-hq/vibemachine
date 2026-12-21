@@ -49,6 +49,7 @@ import { PermissionsSettings } from './PermissionsSettings.js';
 import { UnknownSectionNote, useFixUnknownSection } from './UnknownSection.js';
 import { DormantPill } from '../workshop/WorkshopSummary.js';
 import { MODEL_TABLE_KEYS, ModelTable } from './ModelTable.js';
+import { NotificationTableCard, notificationTableKeys } from './NotificationsSettings.js';
 import { ConfigChangesProvider, RecentChangesPanel, useConfigChanges } from '../../ui/ConfigChanges.js';
 
 /** `mcp.<mode>` lists (MCP matrix, task 138) and `prompt_builder` (Prompts, task 143) have their own editors. */
@@ -428,8 +429,10 @@ function General({
                 rulesHref={`${base}?setting=model_policy.rules`}
               />
             ),
+            // The event x channel table (VM-1734), as on the platform page (VM-1758).
+            notifications: <NotificationTableCard rows={rows} editing={editing} />,
           }}
-          replaced={MODEL_TABLE_KEYS}
+          replaced={[...MODEL_TABLE_KEYS, ...notificationTableKeys(rows)]}
         />
       ) : null}
     </div>

@@ -1429,14 +1429,43 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       expect(basic).toBeGreaterThan(5);
       expect(basic).toBeLessThan(40);
       await expect(page.locator('[data-setting="stall.cooldown_minutes"]')).toHaveCount(0);
+      // VM-1758: about ten controls — the work cycle, the model table, the limit policy and budget, the run access
+      // ladder, the verification and guard levels, timezone and quiet hours, the notification table; nothing else.
+      for (const key of [
+        'workflow.mode',
+        'verification.level',
+        'limits.on_limit',
+        'budget.daily_usd',
+        'guards.level',
+        'schedule.timezone',
+        'schedule.quiet_hours',
+      ])
+        await expect(page.locator(`[data-setting="${key}"]`)).toHaveCount(1);
+      for (const key of ['workflow.max_dev_runs', 'cycle.max_hours', 'notifications.digest', 'ui.send_with'])
+        await expect(page.locator(`[data-setting="${key}"]`)).toHaveCount(0);
+      await expect(page.getByRole('radiogroup', { name: 'Preset' })).toHaveCount(0);
+      await expect(page.getByRole('table', { name: 'Notification routing' })).toBeVisible();
+      await expect(page.getByRole('region', { name: 'Interface' })).toHaveCount(0);
       await check(page, w, info, 'settings-general-basic');
+      for (const width of [390, 1280]) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+        await settle(page);
+        await check(page, w, info, `vm1758-basic-${width}`);
+      }
+      // Each control's card links to its full section: the group in the Advanced view.
+      await page.getByRole('link', { name: 'All Limits, accounts and budget settings' }).click();
+      await expect(page).toHaveURL(/advanced=1&group=limits/);
+      await settle(page);
+      await expect(page.getByRole('region', { name: 'Limits, accounts and budget' })).toBeInViewport();
+      await expect(page.locator('[data-setting="limits.wait.max_hours"]')).toHaveCount(1);
       // A preset stages its values; the slider follows; Discard drops them (nothing is saved by this test).
       await page.getByRole('radiogroup', { name: 'Preset' }).getByRole('radio', { name: 'Thorough' }).click();
       await expect(page.getByText(/^\d+ unsaved changes?$/)).toBeVisible();
       await expect(page.getByRole('spinbutton', { name: 'Longest dev phase' })).toHaveValue('2');
       await page.getByRole('button', { name: 'Discard' }).click();
-      await page.getByRole('radiogroup', { name: 'Settings shown' }).getByRole('radio', { name: 'Advanced' }).click();
-      await expect(page).toHaveURL(/advanced=1/);
+      await expect(
+        page.getByRole('radiogroup', { name: 'Settings shown' }).getByRole('radio', { name: 'Advanced' }),
+      ).toBeChecked();
       await expect(page.locator('[data-setting="stall.cooldown_minutes"]')).toHaveCount(1);
       expect(await rows.count()).toBeGreaterThan(basic * 3);
       // Help opens the description and the default.
@@ -1675,7 +1704,8 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
         const r = await page.request.patch(`${base()}/api/v1/projects/shop/config`, { data: { verification: null } });
         expect(r.status()).toBe(200);
       }
-      // VM-1724: the direct/parallel switch with a line per mode and its two numbers lead Cycle, in Basic too.
+      // VM-1724: the direct/parallel switch with a line per mode leads Cycle; Basic shows it without the numbers
+      // (VM-1758: they are in the full section).
       await page.goto(`${base()}/settings`);
       await settle(page);
       const cycle = page.getByRole('region', { name: 'Work cycle' }).locator('[data-subgroup="cycle"]');
@@ -1684,7 +1714,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await expect(mode.getByTestId('choice-hints')).toContainText('Dev, merge and test take turns');
       await expect(mode.getByTestId('choice-hints')).toContainText('Everything at once');
       for (const key of ['workflow.max_dev_runs', 'workflow.max_merge_test_runs']) {
-        await expect(cycle.locator(`[data-setting="${key}"]`)).toHaveCount(1);
+        await expect(cycle.locator(`[data-setting="${key}"]`)).toHaveCount(0);
       }
       await check(page, w, info, 'settings-work-cycle-switch');
       type Wf = { version: number; data: { workflow?: { mode?: string } } };
@@ -1702,8 +1732,8 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
         });
         expect(r.ok(), 'reset workflow.mode').toBe(true);
       }
-      // The platform's longest dev phase: change, save, put back (cycle.size retired by VM-1786).
-      await page.goto(`${base()}/settings`);
+      // The platform's longest dev phase: change, save, put back (cycle.size retired by VM-1786; Advanced, VM-1758).
+      await page.goto(`${base()}/settings?advanced=1`);
       await settle(page);
       const size = page.getByRole('spinbutton', { name: 'Longest dev phase' });
       const before = await size.inputValue();
@@ -1736,7 +1766,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
           const c = (await (await fetch('/api/v1/config')).json()) as { data: { cycle?: { max_hours?: unknown } } };
           return c.data.cycle?.max_hours ?? null;
         });
-      await page.goto(`${base()}/settings`);
+      await page.goto(`${base()}/settings?advanced=1`);
       await settle(page);
       const size = page.getByRole('spinbutton', { name: 'Longest dev phase' });
       const before = await size.inputValue();

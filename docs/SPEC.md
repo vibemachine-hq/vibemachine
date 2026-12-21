@@ -1905,7 +1905,13 @@ chain), the provenance badge, an `env` badge with the environment override, a `d
 registry key and fails if a key whose control is not `text` shows a free-text field.
 
 **Settings pages (tasks 548–550).** Platform and project Settings › General list the keys in the intent groups,
-Basic by default and every key under Advanced (`?advanced=1`); a project row says "overridden here" (Reset to
+Basic by default and every key under Advanced (`?advanced=1`). Basic (VM-1758) holds about ten controls, each in a
+group card or under a group title with an "All settings" link to that group in the Advanced view
+(`?advanced=1&group=<id>`): the work cycle (`workflow.mode`), the model table, `limits.on_limit`, `budget.daily_usd`,
+the run access ladder, `verification.level`, `guards.level`, `schedule.timezone` and `schedule.quiet_hours`, and the
+notification table (`notifications.routes.*`, also the one editor of the routes and approval flags in the groups);
+groups without a Basic control are left out (one line at the end shows them all). The `basic` marks in `meta.ts` (and
+docs/CONFIG.md) are exactly these keys. A project row says "overridden here" (Reset to
 inherited) or "inherited from platform" (link to the platform value). `?setting=<key>` jumps to a key (opening
 Advanced when needed). The Advanced group (internal tuning, VM-1731) is a closed section at the end in both views;
 `?setting=` to one of its keys opens it. A search box on both pages and the Ctrl K palette search labels, keys, descriptions and values

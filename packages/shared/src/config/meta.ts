@@ -612,7 +612,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'workflow.mode direct: the dev phase ends after this many hours (or when no dev task is left); dev runs then ' +
         'take no new task, and the merge and test phases follow. Parallel mode does not use it.',
       control: hours,
-      basic: true,
       unit: 'h',
       subgroup: 'run_limits',
     },
@@ -757,7 +756,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'How many dev runs of one project may work at once in parallel mode, lanes included (each on its own ' +
         'branch, merged back per task). In direct mode it only caps the open lanes.',
       control: { kind: 'slider', min: 1, max: 8, step: 1 },
-      basic: true,
       risk: 'careful',
       effect: 'immediate',
       subgroup: 'cycle',
@@ -768,7 +766,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'How many merge runs and how many test runs of one project may work at once (each). More test runs split ' +
         'the review tasks between them; each takes a run slot, node resources and an account.',
       control: { kind: 'slider', min: 1, max: 8, step: 1 },
-      basic: true,
       risk: 'careful',
       effect: 'immediate',
       subgroup: 'cycle',
@@ -781,7 +778,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'Dev resumes when the queue drops below it. Both modes; 0 = no limit.',
       control: num(0, 500),
       unit: 'tasks',
-      basic: true,
       risk: 'careful',
       effect: 'immediate',
       subgroup: 'cycle',
@@ -1045,7 +1041,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'endpoints VibeMachine itself needs; none = only those required endpoints. full is convenient but lets a ' +
         'misbehaving agent reach anything.',
       control: sel(NETWORK_POLICIES),
-      basic: true,
       risk: 'dangerous',
       related: ['network.{1}.allow'],
     },
@@ -1068,6 +1063,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'dangerous',
     },
     'runtime.*': {
+      basic: true,
       label: 'Runtime ({1} runs)',
       description:
         'Where {1} runs execute: docker = an isolated container per run (default); host = a systemd unit directly ' +
@@ -1098,6 +1094,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       example: 'set -e\napt-get install -y --no-install-recommends jq',
     },
     full_access: {
+      basic: true,
       label: 'Full machine access',
       description:
         'Gives every run of this project the whole machine: host-runtime runs get passwordless sudo (or run as root ' +
@@ -1109,6 +1106,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'dangerous',
     },
     'test_machines.enabled': {
+      basic: true,
       label: 'Test machines',
       description:
         'Runs of this project may ask a node for a throwaway privileged test machine — a container with systemd and ' +
@@ -1118,6 +1116,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'dangerous',
     },
     'docker_in_run.enabled': {
+      basic: true,
       label: 'Docker inside runs',
       description:
         'Lets runs start sibling containers through a filtered Docker socket proxy, e.g. for integration tests with ' +
@@ -1459,7 +1458,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'Most runs going at once across all projects and nodes. Each run uses an account’s limits and node ' +
         'resources, so more runs finish work faster but spend limits faster.',
       control: { kind: 'slider', min: 1, max: 16, step: 1 },
-      basic: true,
       effect: 'immediate',
       unit: 'runs',
     },
@@ -1487,7 +1485,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'on = the scheduler starts runs by itself whenever there is work, accounts and node capacity; off = runs ' +
         'start only when you start them.',
       control: sel(['on', 'off']),
-      basic: true,
       effect: 'immediate',
     },
     'cluster.placement_wait_minutes': {
@@ -1743,7 +1740,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'Times of day runs may start, e.g. 09:00-18:00 (several allowed). Empty = any time. Running runs are not ' +
         'cut off at the end of a window.',
       control: { kind: 'time_range', multiple: true },
-      basic: true,
       effect: 'immediate',
       example: '22:00-07:00',
       subgroup: 'times',
@@ -1781,7 +1777,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'Time of the daily summary of what happened since the previous one: an inbox item, and one notification ' +
         'with everything held during quiet hours. Empty = when the quiet hours end.',
       control: { kind: 'time' },
-      basic: true,
       effect: 'immediate',
       risk: 'careful',
       nullLabel: 'when quiet hours end',
@@ -1962,6 +1957,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'min',
     },
     'notifications.routes.*': {
+      basic: true,
       label: 'Channels for {1}',
       description:
         'One row of the notification table: which channels (or added notify integrations, by name) notify you of ' +
@@ -1979,7 +1975,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'In every chat, controller and inbox answer: enter = Enter sends and Ctrl/Shift+Enter adds a line; ' +
         'ctrl_enter = Ctrl+Enter sends and Enter adds a line.',
       control: sel(['enter', 'ctrl_enter'], { enter: 'Enter', ctrl_enter: 'Ctrl+Enter' }),
-      basic: true,
       effect: 'immediate',
     },
     'attachments.max_files': {

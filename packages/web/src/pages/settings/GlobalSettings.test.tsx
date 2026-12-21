@@ -428,10 +428,20 @@ describe('global settings (task 326)', () => {
     expect(html).toContain('aria-label="Settings shown"');
     expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>Basic</);
     expect(html).toContain('How agents work');
-    expect(html).toContain('Work cycle');
     expect(html).toContain('Your timezone');
     expect(html).toContain('schedule.timezone');
-    expect(html).toContain('notifications.digest');
+    expect(html).toContain('schedule.quiet_hours');
+    // VM-1758: the digest time, work windows and the work cycle's numbers are in the full sections only.
+    for (const key of ['notifications.digest', 'schedule.work_windows', 'workflow.max_dev_runs', 'ui.send_with'])
+      expect(html).not.toContain(`data-setting="${key}"`);
+    // Each group shown links to its full section; groups without a Basic control are left out, one line leads there.
+    expect(html).toContain('href="/settings?advanced=1&amp;group=limits"');
+    expect(html).toContain('aria-label="All Notifications settings"');
+    expect(html).toContain('data-testid="settings-more-groups"');
+    expect(html).not.toContain('aria-label="Interface"');
+    // The notification table is the Notifications control (VM-1734).
+    expect(html).toContain('What notifies, where');
+    expect(html).not.toContain('data-setting="notifications.routes.run_failed"');
     // The Schedule block (VM-1736): each time says its zone, the browser's zone is offered.
     expect(html).toContain('Times of day');
     expect(html).toContain('Times in Europe/Lisbon');
@@ -440,19 +450,25 @@ describe('global settings (task 326)', () => {
     // Basic hides the advanced keys, with a count and a way in.
     expect(html).not.toContain('stall.cooldown_minutes');
     expect(html).toMatch(/more under Advanced/);
-    // The cadence preset bar.
-    expect(html).toContain('aria-label="Preset"');
-    expect(html).toMatch(/aria-checked="true"[^>]*>Balanced</);
+    // The cadence preset bar: Advanced only (VM-1758).
+    expect(html).not.toContain('aria-label="Preset"');
     // Dedicated sections are linked, not repeated.
     expect(html).not.toContain('prompt_builder.dev.max_tasks');
     expect(html).toContain('VIBEM_TRUSTED_CIDRS');
-    // The account priority (VM-1728): read-only here, changed on the accounts page; no order setting.
-    expect(html).toContain('aria-label="Account priority"');
-    expect(html).toContain('change on Accounts →');
-    expect(html).not.toContain('aria-label="Move claude-main up"');
-    expect(html).not.toContain('limits.account_order');
+    // The account priority (VM-1728): Advanced only (VM-1758), read-only, changed on the accounts page.
+    expect(html).not.toContain('aria-label="Account priority"');
     expect(html).toContain('API tokens');
     const adv = render('/settings?advanced=1');
+    expect(adv).toContain('Work cycle');
+    expect(adv).toContain('aria-label="Preset"');
+    expect(adv).toMatch(/aria-checked="true"[^>]*>Balanced</);
+    expect(adv).toContain('aria-label="Account priority"');
+    expect(adv).toContain('change on Accounts →');
+    expect(adv).not.toContain('aria-label="Move claude-main up"');
+    expect(adv).not.toContain('limits.account_order');
+    expect(adv).toContain('What notifies, where');
+    expect(adv).not.toContain('data-setting="notifications.routes.run_failed"');
+    expect(adv).not.toContain('All settings ›');
     expect(adv).toContain('stall.cooldown_minutes');
     expect(adv).toMatch(/role="radio" aria-checked="true"[^>]*>Advanced</);
   });
