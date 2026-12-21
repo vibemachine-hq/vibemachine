@@ -3,7 +3,6 @@
   "files": {
     "pages/milestones/MilestoneTable.tsx": 2,
     "pages/provisions/ProvisionPages.tsx": 1,
-    "pages/runs/RunPage.tsx": 1,
     "pages/tools/AdvancedNix.tsx": 1,
     "transcript/QueuedInputs.tsx": 1
   }
