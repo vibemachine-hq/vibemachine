@@ -386,13 +386,37 @@ export function SummaryText({ text, entities }: { text: string; entities?: Reado
   });
 }
 
+/**
+ * Event domains simple mode leaves out of the Dashboard's Recent activity (VM-2204, research VM-2180 A): system
+ * plumbing — probes, config edits, node status, integration health, self-tests, sign-ins, preferences. Health causes
+ * already sit in the status strip.
+ */
+export const SIMPLE_HIDDEN_DOMAINS = [
+  'probe',
+  'config',
+  'node',
+  'integration',
+  'doctor',
+  'auth',
+  'preferences',
+] as const;
+
+/** Whether simple mode shows an event in Recent activity: not of a system domain. */
+export function shownInSimple(ev: Pick<ActivityEvent, 'type'>): boolean {
+  const domain = ev.type.split('.')[0] ?? '';
+  return !(SIMPLE_HIDDEN_DOMAINS as readonly string[]).includes(domain);
+}
+
 export function ActivityRow({
   ev,
   project,
   showProject = true,
   fresh = false,
   nodes,
+  simple = false,
 }: {
+  /** Simple mode (VM-2204): no event type chip and no actor; the sentence says it. */
+  simple?: boolean;
   ev: ActivityEvent;
   project?: ProjectRef | undefined;
   showProject?: boolean;
@@ -421,11 +445,13 @@ export function ActivityRow({
           {clock(ev.ts)}
         </time>
         <span aria-hidden className="size-2.5 shrink-0 rounded-[3px]" style={{ background: toneVar(tone) }} />
-        <span className="flex shrink-0 @5xl:w-[136px]">
-          <Pill tone={danger ? 'red' : 'gray'} mono title={ev.type}>
-            <span className="max-w-[120px] truncate">{ev.type}</span>
-          </Pill>
-        </span>
+        {simple ? null : (
+          <span className="flex shrink-0 @5xl:w-[136px]">
+            <Pill tone={danger ? 'red' : 'gray'} mono title={ev.type}>
+              <span className="max-w-[120px] truncate">{ev.type}</span>
+            </Pill>
+          </span>
+        )}
         {showProject ? (
           project ? (
             <EntityLink
@@ -448,9 +474,11 @@ export function ActivityRow({
         <SummaryText text={readableSummary(ev.summary)} entities={entities} />
       </p>
       <div className="flex min-w-0 items-center gap-3 text-[12px] @5xl:w-[160px] @5xl:shrink-0 @5xl:justify-end">
-        <EntityLink to={actor} exists={actorExists} className="truncate font-mono text-tx3" title={ev.actor}>
-          {actorLabel(ev.actor)}
-        </EntityLink>
+        {simple ? null : (
+          <EntityLink to={actor} exists={actorExists} className="truncate font-mono text-tx3" title={ev.actor}>
+            {actorLabel(ev.actor)}
+          </EntityLink>
+        )}
         {link ? (
           <RowLink to={link.href} className="shrink-0 font-semibold text-blue hover:underline">
             {link.label} →
@@ -474,6 +502,11 @@ export interface ActivityFeedProps {
   since?: string | undefined;
   /** Set when a filter is active: an empty result then says so and offers this "Clear filters" action (task 401). */
   onClearFilters?: (() => void) | undefined;
+  /**
+   * Simple mode's Dashboard feed (VM-2204): system-domain events left out ({@link shownInSimple}), rows without type
+   * chip and actor. It reads a longer page so the filtered feed still fills its `limit`.
+   */
+  simple?: boolean | undefined;
 }
 
 /** Day-grouped activity rows for a filter; "Load older" follows the cursor unless `compact`. */
@@ -485,8 +518,10 @@ export function ActivityFeed({
   actor,
   since,
   onClearFilters,
+  simple = false,
 }: ActivityFeedProps) {
-  const filter: ActivityFilter = { projectId, types, actor, since, limit: limit ?? (compact ? 8 : 100) };
+  const shown = limit ?? (compact ? 8 : 100);
+  const filter: ActivityFilter = { projectId, types, actor, since, limit: simple ? Math.max(shown * 4, 40) : shown };
   const q = useActivity(filter, !compact);
   const projects = useProjectMap();
   const nodeList = useNodeList();
@@ -495,12 +530,12 @@ export function ActivityFeed({
   const live = useLiveList(
     q.data?.pages.flatMap((p) => p.items),
     (ev) => ev.id,
-    JSON.stringify([projectId, types, actor, since, limit, compact]),
+    JSON.stringify([projectId, types, actor, since, limit, compact, simple]),
   );
 
   if (q.isPending) return <Note>Loading activity…</Note>;
   if (q.isError) return <Note tone="red">Could not load activity: {errorMessage(q.error)}</Note>;
-  const events = live.items;
+  const events = simple ? live.items.filter(shownInSimple).slice(0, compact ? shown : undefined) : live.items;
   if (events.length === 0) {
     return compact ? (
       <Note>No activity yet.</Note>
@@ -537,6 +572,7 @@ export function ActivityFeed({
                 showProject={!projectId}
                 fresh={live.fresh(ev.id)}
                 nodes={nodes}
+                simple={simple}
               />
             ))}
           </ul>

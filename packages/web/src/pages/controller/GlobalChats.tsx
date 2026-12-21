@@ -15,6 +15,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { ago } from '../../ui/format.js';
 import { ErrorLine, Note, Pill, type Tone } from '../../ui/kit.js';
+import { ExpertOnly, usePlain } from '../../ui/simple.js';
 import { DRAFT_DOT_CLASS, useHasDraft } from '../../ui/drafts.js';
 import { AREA, Button, Dialog, INPUT } from '../controls.js';
 
@@ -139,6 +140,8 @@ function DraftDot({ id }: { id: string }) {
 
 function ChatItem({ chat, open, unread }: { chat: ControllerChat; open: boolean; unread: boolean }) {
   const state = chatState(chat);
+  // Simple mode (VM-2203): plain state words; the star alone marks the main chat.
+  const plain = usePlain();
   return (
     <li>
       <Link
@@ -157,17 +160,19 @@ function ChatItem({ chat, open, unread }: { chat: ControllerChat; open: boolean;
           </span>
           {unread ? <UnreadDot /> : null}
           <DraftDot id={chat.id} />
-          <Pill tone={state.tone}>{state.label}</Pill>
+          <Pill tone={state.tone}>{plain(state.label)}</Pill>
         </span>
         <span className="flex min-w-0 items-center gap-2 text-[12px] text-tx3">
           {chat.main ? (
-            <span
-              className="inline-flex min-w-0 items-center gap-1 truncate"
-              title="Inbox cards, health items and notices land in the main chat"
-            >
-              <Inbox size={12} aria-hidden="true" className="shrink-0" />
-              <span className="truncate">Main · inbox and notices</span>
-            </span>
+            <ExpertOnly>
+              <span
+                className="inline-flex min-w-0 items-center gap-1 truncate"
+                title="Inbox cards, health items and notices land in the main chat"
+              >
+                <Inbox size={12} aria-hidden="true" className="shrink-0" />
+                <span className="truncate">Main · inbox and notices</span>
+              </span>
+            </ExpertOnly>
           ) : (
             <span className="min-w-0 truncate">Chat</span>
           )}
@@ -179,9 +184,9 @@ function ChatItem({ chat, open, unread }: { chat: ControllerChat; open: boolean;
 }
 
 /** `<option>` text of a chat in the phone switcher. */
-function optionLabel(c: ControllerChat, unread: boolean): string {
+function optionLabel(c: ControllerChat, unread: boolean, plain: (term: string) => string = (t) => t): string {
   const title = c.title.length > 48 ? `${c.title.slice(0, 47)}…` : c.title;
-  return `${c.main ? '★ ' : ''}${title} · ${chatState(c).label}${unread ? ' · new' : ''}`;
+  return `${c.main ? '★ ' : ''}${title} · ${plain(chatState(c).label)}${unread ? ' · new' : ''}`;
 }
 
 /**
@@ -199,6 +204,7 @@ export function GlobalChats({
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { list, seen, promoted } = useGlobalChats(chatId);
+  const plain = usePlain();
   const items = list.data?.items ?? [];
   const open = items.find((c) => c.id === chatId);
   const blocked = newChatBlocked(list.data);
@@ -234,9 +240,11 @@ export function GlobalChats({
         {open.title}
       </h2>
       {open.main ? (
-        <Pill tone="ac" title="Inbox cards, health items and notices land in this chat">
-          Main
-        </Pill>
+        <ExpertOnly>
+          <Pill tone="ac" title="Inbox cards, health items and notices land in this chat">
+            Main
+          </Pill>
+        </ExpertOnly>
       ) : null}
       <span className="flex shrink-0 items-center gap-1">
         <Button onClick={() => setDialog('rename')} label="Rename chat" square title="Rename">
@@ -270,7 +278,11 @@ export function GlobalChats({
       >
         <div className="flex items-center gap-2 border-b border-bd px-4 py-2.5">
           <h2 className="text-[13px] font-semibold">Chats</h2>
-          {list.data ? <span className="text-[12px] text-tx3">{`${items.length} of ${list.data.limit}`}</span> : null}
+          {list.data ? (
+            <ExpertOnly>
+              <span className="text-[12px] text-tx3">{`${items.length} of ${list.data.limit}`}</span>
+            </ExpertOnly>
+          ) : null}
           <span className="ml-auto" />
           {newButton()}
         </div>
@@ -299,7 +311,7 @@ export function GlobalChats({
             {open ? null : <option value={chatId}>{`Chat ${chatId.slice(-6)}`}</option>}
             {items.map((c) => (
               <option key={c.id} value={c.id}>
-                {optionLabel(c, isUnread(c, seen, chatId))}
+                {optionLabel(c, isUnread(c, seen, chatId), plain)}
               </option>
             ))}
           </select>

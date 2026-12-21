@@ -2115,6 +2115,107 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
   });
   await step(
     page,
+    'simple mode: lean board cards, the SHO-1 drawer and New task at 1280 and 390 px; expert unchanged (VM-2199)',
+    async () => {
+      const shop = await api<Item>(page, '/projects/shop');
+      const backlog = (
+        await api<{ items: { status: string }[] }>(page, `/projects/${shop.id}/tasks?limit=500`)
+      ).items.filter((t) => t.status === 'backlog').length;
+      const setMode = async (ui_mode: 'simple' | 'expert') => {
+        const r = await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode } });
+        expect(r.ok(), `ui_mode ${ui_mode}: ${r.status()}`).toBe(true);
+      };
+      const drawer = page.getByRole('complementary', { name: 'Task details' });
+      const card = page.locator('article[aria-label^="SHO-1 "]').first();
+      // Present in expert mode, absent in simple mode (counts include folded, hidden rows).
+      const expectShown = async (shown: boolean, loc: ReturnType<Page['locator']>, what: string) => {
+        if (shown) await expect(loc.first(), what).toBeAttached();
+        else await expect(loc, what).toHaveCount(0);
+      };
+      try {
+        for (const mode of ['simple', 'expert'] as const) {
+          await setMode(mode);
+          const expert = mode === 'expert';
+          for (const width of [1280, 390]) {
+            await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+            const tag = `${mode}-${width}`;
+            // Board: the view list, Board settings, the empty backlog group, the card's source tag and P2 pill.
+            await page.goto(`${base()}/projects/shop/board`);
+            await settle(page);
+            await expect(card).toBeVisible();
+            if (width === 1280) {
+              const views = page.getByRole('radiogroup', { name: 'View' });
+              await expectShown(expert, views.getByRole('radio', { name: 'Milestones' }), `Milestones view ${tag}`);
+              await expectShown(expert, page.locator('button[title="Board settings"]'), `Board settings ${tag}`);
+              await expectShown(expert, card.getByText('owner', { exact: true }), `owner tag ${tag}`);
+              if (!backlog) await expectShown(expert, page.getByText('No backlog'), `empty backlog ${tag}`);
+            } else {
+              await page.getByRole('button', { name: /^View: / }).click();
+              const sheet = page.getByRole('dialog', { name: 'View' });
+              await expectShown(expert, sheet.getByRole('radio', { name: 'Milestones' }), `Milestones view ${tag}`);
+              await expectShown(expert, sheet.getByRole('radiogroup', { name: 'Card density' }), `density ${tag}`);
+              await page.keyboard.press('Escape');
+            }
+            await expectShown(expert, card.getByText('P2', { exact: true }), `P2 pill ${tag}`);
+            await check(page, w, info, `board2199-${tag}`);
+
+            // The SHO-1 drawer: the expert fields, Commits, the Handoff title and the status buttons.
+            await page.goto(`${base()}/projects/shop/board?task=SHO-1`);
+            await settle(page);
+            await expect(drawer).toContainText('Checkout: apply VAT per country');
+            for (const label of ['Size', 'Source', 'Mode', 'Run profile', 'Model override', 'Attempts', 'Commits']) {
+              await expectShown(expert, drawer.getByText(label, { exact: true }), `${label} ${tag}`);
+            }
+            await expectShown(expert, drawer.getByText('Handoff', { exact: true }), `Handoff ${tag}`);
+            await expectShown(!expert, drawer.getByText("Agent's report", { exact: true }), `Agent's report ${tag}`);
+            if (width === 1280) {
+              const actions = drawer.getByRole('group', { name: 'Status actions' });
+              await expect(actions.getByRole('button', { name: 'Mark done' })).toBeVisible();
+              await expectShown(expert, actions.getByRole('button', { name: 'To review' }), `To review ${tag}`);
+              await expectShown(!expert, actions.getByRole('button', { name: 'More status actions' }), `⋯ ${tag}`);
+              if (!expert) {
+                await actions.getByRole('button', { name: 'More status actions' }).click();
+                await expect(page.getByRole('menuitem', { name: 'To review' })).toBeVisible();
+                await expect(page.getByRole('menuitem', { name: 'Put on hold…' })).toBeVisible();
+                await page.keyboard.press('Escape');
+              }
+            } else {
+              // The phone bar: Open run, then Mark done (simple) or To review (expert).
+              const bar = page.getByTestId('task-action-bar');
+              await expect(bar.getByRole('button', { name: expert ? 'To review' : 'Mark done' })).toBeVisible();
+              await expectShown(expert, bar.getByRole('button', { name: 'To review' }), `bar To review ${tag}`);
+            }
+            await check(page, w, info, `drawer2199-${tag}`);
+
+            // New task › More fields: run tuning only in expert mode; priorities as words in simple mode.
+            await page.goto(`${base()}/projects/shop/board`);
+            await settle(page);
+            await page.locator('#main button[title="New task"]').click();
+            const dialog = page.getByRole('dialog', { name: 'New task' });
+            await expect(dialog).toBeVisible();
+            if (!expert) await dialog.getByRole('button', { name: 'More fields' }).click();
+            for (const label of ['Type', 'Size', 'Milestone', 'Labels', 'Depends on', 'Parent', 'Start in']) {
+              await expect(dialog.getByText(label, { exact: true }).first(), `${label} ${tag}`).toBeVisible();
+            }
+            await expect(dialog.getByText(expert ? 'Owner review before done' : 'Check before done')).toBeVisible();
+            for (const label of ['Mode', 'Verification', 'Paths', 'Max attempts', 'Run profile']) {
+              await expectShown(expert, dialog.getByText(label, { exact: true }), `${label} ${tag}`);
+            }
+            const prio = dialog.getByLabel('Priority');
+            await expect(prio.locator('option')).toHaveText(
+              expert ? ['P0 urgent', 'P1', 'P2', 'P3'] : ['Urgent', 'High', 'Normal', 'Low'],
+            );
+            await check(page, w, info, `newtask2199-${tag}`);
+            await dialog.getByRole('button', { name: 'Cancel' }).click();
+          }
+        }
+      } finally {
+        await setMode('expert');
+      }
+    },
+  );
+  await step(
+    page,
     'task drawer resizes and remembers its width; the task opens in its own page and window (VM-1017)',
     async () => {
       // A task of its own, so the content is known.

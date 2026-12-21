@@ -876,11 +876,11 @@ export const GROUP_MIN = 2;
  * Runs of at least {@link GROUP_MIN} consecutive tool calls become one {@link ToolGroup}; anything else (a message, a
  * todo list, usage, an owner note, …) ends a run. The group's key is stable while it grows (its first call's key).
  */
-export function groupTools(blocks: readonly Block[]): ViewItem[] {
+export function groupTools(blocks: readonly Block[], min = GROUP_MIN): ViewItem[] {
   const out: ViewItem[] = [];
   let run: ToolBlock[] = [];
   const flush = () => {
-    if (run.length >= GROUP_MIN) {
+    if (run.length >= min) {
       const first = run[0]!;
       out.push({ type: 'group', key: `g-${first.key}`, seq: first.seq, at: first.at, tools: run });
     } else out.push(...run);
@@ -892,6 +892,32 @@ export function groupTools(blocks: readonly Block[]): ViewItem[] {
       flush();
       out.push(b);
     }
+  }
+  flush();
+  return out;
+}
+
+/**
+ * Simple mode's chat transcript (VM-2203): the conversation, not the session. Session lines, per-turn usage and a
+ * finished turn without a summary go (a failed turn and a summary stay), and every run of tool calls folds into one
+ * "n steps" row, even a single call ({@link groupTools} with 1) — except failed calls, which are never folded: they
+ * split the run and stay rows of their own.
+ */
+export function plainItems(blocks: readonly Block[]): ViewItem[] {
+  const kept = blocks.filter(
+    (b) => b.type !== 'session' && b.type !== 'usage' && !(b.type === 'result' && b.ok && !b.summary),
+  );
+  const out: ViewItem[] = [];
+  let part: Block[] = [];
+  const flush = () => {
+    out.push(...groupTools(part, 1));
+    part = [];
+  };
+  for (const b of kept) {
+    if (b.type === 'tool' && b.result && !b.result.ok) {
+      flush();
+      out.push(b);
+    } else part.push(b);
   }
   flush();
   return out;

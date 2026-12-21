@@ -14,8 +14,10 @@ import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { DRAFT_DOT_CLASS, useHasDraft } from '../../ui/drafts.js';
 import { usePhoneFrame } from '../../ui/media.js';
+import { useKitMode } from '../../ui/simple.js';
 import { ago } from '../../ui/format.js';
 import { Card, EmptyState, ErrorLine, Note, RunStatusPill } from '../../ui/kit.js';
+import { ExpertOnly } from '../../ui/simple.js';
 import { ModelPicker } from '../../ui/ModelPicker.js';
 import { ControllerChat } from '../controller/ControllerChat.js';
 import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
@@ -180,7 +182,10 @@ function ChatItems({ project, rows, chatId }: { project: Project; rows: readonly
           <RunStatusPill status={run.status} />
         </span>
         <span className="flex min-w-0 items-center gap-2 text-[12px] text-tx3">
-          <span className="min-w-0 truncate font-mono">{`${run.provider} · ${run.model}`}</span>
+          {/* Provider and model are expert detail (VM-2203); simple mode keeps the age. */}
+          <ExpertOnly>
+            <span className="min-w-0 truncate font-mono">{`${run.provider} · ${run.model}`}</span>
+          </ExpertOnly>
           <span className="ml-auto shrink-0">{ago(run.created_at)}</span>
         </span>
       </Link>
@@ -355,6 +360,8 @@ function WorkshopStart({
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [text, setText] = useState('');
+  // Simple mode (VM-2204): the git wording goes; what happens on Send is the button's tooltip.
+  const simple = useKitMode() === 'simple';
   const start = useMutation({
     mutationFn: async (force: boolean = false) =>
       (await api.ops.startChat({
@@ -399,11 +406,24 @@ function WorkshopStart({
           />
         </label>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="min-w-0 flex-1 text-[12px] text-tx3">
-            {project.dormant_since ? 'Wakes the workshop · ' : ''}files auto-committed after each turn
-          </span>
+          {simple ? (
+            <span className="min-w-0 flex-1" />
+          ) : (
+            <span className="min-w-0 flex-1 text-[12px] text-tx3">
+              {project.dormant_since ? 'Wakes the workshop · ' : ''}files auto-committed after each turn
+            </span>
+          )}
           <Button onClick={() => onOptions(text)}>Options…</Button>
-          <Button kind="primary" type="submit" disabled={!text.trim() || start.isPending}>
+          <Button
+            kind="primary"
+            type="submit"
+            disabled={!text.trim() || start.isPending}
+            {...(simple
+              ? {
+                  title: `${project.dormant_since ? 'Wakes the workshop. ' : ''}Your files are saved after every reply.`,
+                }
+              : {})}
+          >
             Send
           </Button>
         </div>
