@@ -10,6 +10,7 @@
  *   placeholders/inputs that name no earlier step.
  * - **Dry-run** (`test`) resolves everything without side effects: no command, connection or request.
  */
+import { missingPipelineSecrets } from './secret-uses.js';
 import {
   INTEGRATION_ROLE_NAMES,
   PIPELINE_COMMAND_TARGETS,
@@ -115,6 +116,11 @@ export class PipelineService {
       return p.id;
     }
     return caller.project;
+  }
+
+  /** The pipeline with `missing_secrets`: what it names and the vault lacks (VM-2190; the page says "needs secret X"). */
+  withNeeds(p: Pipeline): Pipeline {
+    return { ...p, missing_secrets: missingPipelineSecrets(p, this.deps.secrets) };
   }
 
   list(projectRef: string | undefined, caller: PipelineCaller): Pipeline[] {
@@ -379,7 +385,7 @@ export class PipelineService {
       }
       if (!this.deps.secrets) return;
       const s = this.deps.secrets.get(name);
-      if (!s) out.push(`${where}: secret ${name} not found (vibem secret set ${name})`);
+      if (!s) out.push(`${where}: needs secret ${name}: it is not in the vault (vibem secret set ${name})`);
       else if (s.project_ids.length > 0 && (p.project_id === null || !s.project_ids.includes(p.project_id))) {
         out.push(`${where}: secret ${name} is not allowed for ${p.project_id ? 'this project' : 'global pipelines'}`);
       }

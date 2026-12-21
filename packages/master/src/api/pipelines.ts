@@ -29,17 +29,24 @@ export function registerPipelineRoutes(
   runs?: PipelineRunService,
 ): void {
   registerRoute(api, routes.listPipelines, deps, ({ query, principal }) =>
-    pageList(pipelines.list(query.project, callerOf(principal)), query, principal, {
-      filters: filtersOf(routes.listPipelines),
-      sort: (p) => [p.name, p.id],
-    }),
+    pageList(
+      pipelines.list(query.project, callerOf(principal)).map((p) => pipelines.withNeeds(p)),
+      query,
+      principal,
+      {
+        filters: filtersOf(routes.listPipelines),
+        sort: (p) => [p.name, p.id],
+      },
+    ),
   );
   registerRoute(api, routes.getPipeline, deps, ({ params, query, principal }) =>
-    pipelines.get(params.id, query.project, callerOf(principal)),
+    pipelines.withNeeds(pipelines.get(params.id, query.project, callerOf(principal))),
   );
-  registerRoute(api, routes.createPipeline, deps, ({ body, principal }) => pipelines.create(body, callerOf(principal)));
+  registerRoute(api, routes.createPipeline, deps, ({ body, principal }) =>
+    pipelines.withNeeds(pipelines.create(body, callerOf(principal))),
+  );
   registerRoute(api, routes.patchPipeline, deps, ({ params, query, body, ifMatch, principal }) =>
-    pipelines.patch(params.id, body, ifMatch, query.project, callerOf(principal)),
+    pipelines.withNeeds(pipelines.patch(params.id, body, ifMatch, query.project, callerOf(principal))),
   );
   registerRoute(api, routes.deletePipeline, deps, ({ params, query, principal }) =>
     pipelines.delete(params.id, query.project, callerOf(principal)),

@@ -571,6 +571,8 @@ export const Pipeline = named(
     runs_may_run: z.boolean(),
     /** Who created it (`owner`, `controller:<project>`). */
     created_by: z.string(),
+    /** Vault secrets it names that do not exist (VM-2190): it cannot run until they are set. Answers only. */
+    missing_secrets: z.array(z.string()).optional(),
     created_at: Timestamp,
     updated_at: Timestamp,
   }),

@@ -158,6 +158,43 @@ describe('pipelines API (VM-987)', () => {
     expect((await call('GET', `/pipelines/${id}`, owner)).status).toBe(404);
   });
 
+  it('secrets it names show in used_by, follow a rename; a deleted one makes it need the secret (VM-2190)', async () => {
+    const created = await call('POST', '/pipelines', ctl, {
+      project: 'shop',
+      yaml: YAML.replace('  - {type: manual}', '  - {type: manual}\n  - {type: webhook, secret: GLOBAL_HOOK}'),
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const id = created.body.id as string;
+    expect(created.body.missing_secrets).toEqual([]);
+    const usedBy = async (name: string) => {
+      const list = (await call('GET', '/secrets', owner)).body.items as {
+        name: string;
+        used_by: { kind: string; label: string }[];
+      }[];
+      return list.find((x) => x.name === name)?.used_by ?? [];
+    };
+    expect(await usedBy('WEB_DEPLOY_KEY')).toEqual([{ kind: 'pipeline', id, label: 'pipeline deploy-web (shop)' }]);
+    expect(await usedBy('GLOBAL_HOOK')).toEqual([{ kind: 'pipeline', id, label: 'pipeline deploy-web (shop)' }]);
+
+    // A rename moves every reference: secrets, ssh key_secret of steps and rollback steps.
+    const renamed = await call('PATCH', '/secrets/WEB_DEPLOY_KEY', owner, { name: 'WEB_SSH_KEY' });
+    expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
+    const after = db.repos.pipelines.get(id)!;
+    expect(after.secrets).toEqual([{ env: 'DEPLOY_KEY', secret: 'WEB_SSH_KEY' }]);
+    expect(after.steps[1]?.target.ssh?.key_secret).toBe('WEB_SSH_KEY');
+    expect(after.rollback_steps[0]?.target.ssh?.key_secret).toBe('WEB_SSH_KEY');
+    expect(JSON.stringify(after)).not.toContain('WEB_DEPLOY_KEY');
+
+    // Deleted: the pipeline answers what it needs, and the dry-run says so.
+    expect((await call('DELETE', '/secrets/WEB_SSH_KEY', owner)).status).toBe(200);
+    expect((await call('GET', `/pipelines/${id}`, owner)).body.missing_secrets).toEqual(['WEB_SSH_KEY']);
+    const listed = (await call('GET', '/pipelines?project=shop', owner)).body.items as { missing_secrets: string[] }[];
+    expect(listed[0]?.missing_secrets).toEqual(['WEB_SSH_KEY']);
+    const plan = await call('POST', `/pipelines/${id}/test`, owner, {});
+    expect(plan.body.ok).toBe(false);
+    expect(JSON.stringify(plan.body.checks)).toContain('needs secret WEB_SSH_KEY: it is not in the vault');
+  });
+
   it('confines controllers and runs; global pipelines and the owner-only switches stay the owner’s', async () => {
     const base = {
       project: 'shop',
@@ -211,7 +248,7 @@ describe('pipelines API (VM-987)', () => {
     const p = problems(res.body);
     const want = [
       'vars.API_TOKEN looks like a secret',
-      'secrets[0]: secret MISSING_SECRET not found',
+      'secrets[0]: needs secret MISSING_SECRET: it is not in the vault',
       'secrets[1]: secret OTHER_KEY is not allowed for this project',
       'triggers[0].cron',
       'triggers[1].repo: the project has no repo nope',
