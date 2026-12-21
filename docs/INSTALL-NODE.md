@@ -145,6 +145,24 @@ every entry of `VIBEM_PUBLIC_HOSTS` (IP literals as IP addresses, names as DNS n
   addresses or add yours as above. Check with
   `openssl s_client -connect <ip>:<port> </dev/null 2>/dev/null | openssl x509 -noout -ext subjectAltName`.
 
+## When the join fails
+
+`vibem-node join` (the node container's log: `docker compose -p vibem-node logs node`) names the master URL, the cause
+and the next step (task VM-2196); a join that failed before it reached the master leaves the token unused, so the
+same line works again once the cause is fixed:
+
+| Cause | Next step |
+| --- | --- |
+| `refused` | Nothing listens at that address and port: the master is down, the port is not the master's, or a firewall rejects it. |
+| `timeout`, `unreachable` | The machine does not reach the master (another network, NAT, a VPN that is down, a firewall that drops). `curl -sS <master>/api/v1/health` must answer on the machine. |
+| `dns` | The name does not resolve on the machine: use the master's IP address or a name its DNS knows. |
+| `tls`, `ca_pin` (`ca_mismatch`) | Copy the join line again, whole: `https://` with its `VIBEM_JOIN_CA_SHA256` for a master with internal TLS. |
+| `token` | The token was used, revoked or expired: create a new one. |
+
+When the address in the line is not one the machine can use, set `VIBEM_PUBLIC_HOSTS` (or `VIBEM_RUN_MASTER_URL`) on
+the master as above, restart it and create a new join line. Nodes › Add node and the Join tokens card show a token
+still unused after five minutes as **not joined yet** with these hints.
+
 ## Checking and removing
 
 - `vibem node show <name>` — state, heartbeat, runtimes, resources, container platforms; `docker compose -p vibem-node logs -f node` on the

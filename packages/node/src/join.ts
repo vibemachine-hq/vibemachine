@@ -15,6 +15,8 @@ export interface JoinOptions {
    * master: the node fetches the CA, checks it against this fingerprint and trusts only it from then on.
    */
   caSha256?: string;
+  /** How long the join request may take (default 30 s). */
+  timeoutMs?: number;
 }
 
 /** Thrown when the master refuses the join (status + API error code). */
@@ -79,7 +81,7 @@ export async function masterHttps(
         res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
       },
     );
-    req.on('timeout', () => req.destroy(new Error(`${url}: timed out`)));
+    req.on('timeout', () => req.destroy(Object.assign(new Error(`${url}: timed out`), { code: 'ETIMEDOUT' })));
     req.on('error', reject);
     req.end(init.body);
   });
@@ -183,6 +185,8 @@ export async function joinMaster(opts: JoinOptions & { ca?: string }): Promise<N
   const doFetch = opts.fetch ?? fetch;
   const res = await doFetch(`${opts.master.replace(/\/+$/, '')}${API_PREFIX}/nodes/join`, {
     method: 'POST',
+    // A black-holed address otherwise waits for the OS (VM-2196: the error names it a timeout instead).
+    signal: AbortSignal.timeout(opts.timeoutMs ?? 30_000),
     headers: { 'content-type': 'application/json', 'user-agent': 'vibem-node' },
     body: JSON.stringify({ token: opts.joinToken, name: opts.name, hello: opts.hello }),
   });
@@ -191,6 +195,147 @@ export async function joinMaster(opts: JoinOptions & { ca?: string }): Promise<N
     throw new JoinError(res.status, body.error?.code ?? 'error', body.error?.message ?? `join failed (${res.status})`);
   }
   return body;
+}
+
+/** Why a join failed, as the owner can act on it (task VM-2196). */
+export type JoinFailureCause = 'refused' | 'timeout' | 'dns' | 'unreachable' | 'reset' | 'tls' | 'ca_pin' | 'token' | 'master';
+
+export interface JoinFailure {
+  cause: JoinFailureCause;
+  /** One line: what happened, with the address. */
+  what: string;
+  /** One line: what to check next. */
+  next: string;
+}
+
+const TLS_CODE = /^(ERR_TLS_|ERR_SSL_|EPROTO$|CERT_|DEPTH_ZERO_|SELF_SIGNED_|UNABLE_TO_(GET|VERIFY)_)/;
+
+/** Every `code` on an error, its `cause` chain and an AggregateError's errors (fetch nests the socket error). */
+function errorCodes(err: unknown, seen = new Set<unknown>()): string[] {
+  if (!err || typeof err !== 'object' || seen.has(err)) return [];
+  seen.add(err);
+  const e = err as { code?: unknown; name?: unknown; cause?: unknown; errors?: unknown };
+  const own = [
+    ...(typeof e.code === 'string' ? [e.code] : []),
+    ...(e.name === 'TimeoutError' ? ['ETIMEDOUT'] : []),
+  ];
+  const nested = [e.cause, ...(Array.isArray(e.errors) ? e.errors : [])].flatMap((c) => errorCodes(c, seen));
+  return [...own, ...nested];
+}
+
+/**
+ * Turns a failed `vibem-node join` into the address, the cause (refused, timeout, DNS, TLS / CA pin, token) and the
+ * next step (task VM-2196) — fetch alone says only "fetch failed".
+ */
+export function describeJoinFailure(err: unknown, master: string): JoinFailure {
+  const base = master.replace(/\/+$/, '');
+  let host = base;
+  try {
+    const u = new URL(base);
+    host = `${u.hostname}:${u.port || (u.protocol === 'https:' ? '443' : '80')}`;
+  } catch {
+    // An unparsable URL is named as given.
+  }
+  const health = `curl -sS ${base}${API_PREFIX}/health`;
+  const address =
+    `if ${base} is not an address this machine can use, set VIBEM_PUBLIC_HOSTS (or VIBEM_RUN_MASTER_URL) on the ` +
+    'master to one it can, restart the master and copy a new join line';
+  if (err instanceof JoinError) {
+    if (err.code === 'ca_mismatch' || err.code === 'no_ca') {
+      return {
+        cause: 'ca_pin',
+        what: `${base}: ${err.code}: ${err.message}`,
+        next:
+          'check the CA pin: copy VIBEM_JOIN_CA_SHA256 (the fingerprint) from the join line of Nodes › Add node again, ' +
+          `whole; ${address}`,
+      };
+    }
+    if (err.status === 401) {
+      return {
+        cause: 'token',
+        what: `${base} refused the join token: ${err.code}: ${err.message}`,
+        next: 'a join token works once and expires: create a new one with Nodes › Add node › Manual and use its line',
+      };
+    }
+    return {
+      cause: 'master',
+      what: `${base} answered ${err.status || 'an error'}: ${err.code}: ${err.message}`,
+      next: `check the address is your VibeMachine master (${health} answers {"status":"ok"…})`,
+    };
+  }
+  const codes = errorCodes(err);
+  const message = (err as Error | undefined)?.message ?? String(err);
+  const has = (...want: string[]) => codes.some((c) => want.includes(c));
+  if (has('ECONNREFUSED')) {
+    return {
+      cause: 'refused',
+      what: `${host} refused the connection (${base})`,
+      next:
+        'nothing listens there: check the master runs, the port is the master’s (default 3100) and no firewall ' +
+        `rejects it — ${health} must answer on this machine; ${address}`,
+    };
+  }
+  if (has('ENOTFOUND', 'EAI_AGAIN', 'EAI_NONAME', 'EAI_FAIL')) {
+    return {
+      cause: 'dns',
+      what: `the name in ${base} does not resolve on this machine`,
+      next: `use the master’s IP address or a name this machine’s DNS knows; ${address}`,
+    };
+  }
+  if (has('EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL')) {
+    return {
+      cause: 'unreachable',
+      what: `no route from this machine to ${host} (${base})`,
+      next: `check the machine is on the master’s network (LAN, VPN) — ${health} must answer; ${address}`,
+    };
+  }
+  if (has('ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'ABORT_ERR') || /timed out/i.test(message)) {
+    return {
+      cause: 'timeout',
+      what: `${host} did not answer in time (${base})`,
+      next:
+        'check this machine reaches the master (routing, firewall, VPN; the address may be on another network or ' +
+        `behind NAT) — ${health} must answer; ${address}`,
+    };
+  }
+  if (codes.some((c) => TLS_CODE.test(c)) || /\b(TLS|SSL|certificate)\b/i.test(message)) {
+    return {
+      cause: 'tls',
+      what: `the TLS handshake with ${base} failed: ${message}`,
+      next:
+        'use the join line’s URL as printed: https:// with its VIBEM_JOIN_CA_SHA256 (the CA pin, fingerprint) for a ' +
+        `master with internal TLS, http:// for one without; ${address}`,
+    };
+  }
+  if (has('ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET', 'UND_ERR_CLOSED')) {
+    return {
+      cause: 'reset',
+      what: `${host} closed the connection (${base})`,
+      next:
+        'something other than the master may answer there (a proxy, or http:// to an https master): check the ' +
+        `URL and ${health}; ${address}`,
+    };
+  }
+  return {
+    cause: 'unreachable',
+    what: `${base}: ${message}${codes.length ? ` (${codes.join(', ')})` : ''}`,
+    next: `check this machine reaches the master — ${health} must answer; ${address}`,
+  };
+}
+
+/** The lines `vibem-node join` prints for a failure: the first keeps the `join failed: <code>` of older nodes. */
+export function joinFailureText(err: unknown, master: string): string {
+  const f = describeJoinFailure(err, master);
+  const head = err instanceof JoinError ? `${err.code}: ${err.message}` : `${f.cause}: ${f.what}`;
+  return [
+    `vibem-node: join failed: ${head}`,
+    ...(err instanceof JoinError ? [`  master: ${master.replace(/\/+$/, '')}`] : []),
+    `  next: ${f.next}`,
+    // Nothing reached the master's join (network, TLS, CA pin): the single-use token still works.
+    ...(f.cause === 'token' || f.cause === 'master'
+      ? []
+      : ['  the join token is not used up: run the join again once this is fixed']),
+  ].join('\n');
 }
 
 /** The node channel URL for a master base URL (`http` → `ws`, `https` → `wss`). */
