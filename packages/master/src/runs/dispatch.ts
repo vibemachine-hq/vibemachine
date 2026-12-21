@@ -51,6 +51,7 @@ import type { TokenService } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems, toolInstallKey } from '../inbox/health.js';
+import { pushDenials, pushDeniedReason } from './push-denied.js';
 import { NOTICE_LANE_PREFIX } from '../inbox/notice.js';
 import type { NodeService } from '../nodes/index.js';
 import { AUTO_LIMIT_UNKNOWN_NODE } from './resources.js';
@@ -812,6 +813,15 @@ export class NodeRunDispatcher implements RunDispatcher {
     const refused = this.pathGuard(run, msg);
     if (refused) {
       this.opts.runs.end(run, 'failed', refused, `node:${nodeId}`);
+      if (msg.tool_failure) this.toolFailure(run, nodeId, msg.tool_failure);
+      return;
+    }
+    // The remote refused the post-run push for auth/permission (VM-2182): the repo's credential cannot write, so every
+    // run would end the same way. Failed (nothing of it merges), with the remote's message; setup-hold counts it.
+    const denied =
+      !interactive && (msg.outcome === 'succeeded' || msg.outcome === 'failed') ? pushDenials(msg.git_errors) : [];
+    if (denied.length) {
+      this.opts.runs.end(run, 'failed', pushDeniedReason(denied), `node:${nodeId}`);
       if (msg.tool_failure) this.toolFailure(run, nodeId, msg.tool_failure);
       return;
     }

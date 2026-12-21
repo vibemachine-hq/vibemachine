@@ -80,6 +80,13 @@ export const OOM_CHILD_NOTE =
 export const PLACEMENT_REFUSED_PREFIX = 'placement refused on this node: ';
 
 /**
+ * Start of the reason of a work run whose post-run push the remote refused for auth/permission (task VM-2182: a
+ * read-only token or deploy key). The run ends failed; the repo's credential, not the task, failed: no attempt is
+ * counted, and it counts as a setup failure for the project's setup hold.
+ */
+export const PUSH_DENIED_PREFIX = 'push denied by the remote: ';
+
+/**
  * Hit delimiters of `SearchHit.snippet` (task VM-359): Unicode private-use characters, so Markdown in the indexed
  * text (`**bold**`) can never be mistaken for a hit. A client wraps the text between them in `<mark>`.
  */

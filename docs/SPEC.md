@@ -2696,6 +2696,12 @@ dev|test|merge] [--global]`.
   fix); only failures after the last hold count again. A setup failure while a hold is active is covered by it: no
   stall item for the same runs (one item per cause, VM-1806). `GET /scheduler` (and the project page line) shows the project
   as `waiting` with "waiting after setup failure: <error>".
+  A post-run push the remote refuses for auth/permission (VM-2182, `runs/push-denied.ts`: a read-only token or deploy
+  key; the node's `git_errors` entry `<repo>: git push failed: …` with 401/403, Forbidden, permission denied, read
+  only…) ends a dev/test/merge run `failed` (never merged) with the reason `push denied by the remote: <repo>: <the
+  remote's message>`; its tasks go back to `ready` without an attempt counted, and it counts as a setup failure though
+  its agent ran: the second in a row holds the project with the item "<project>: the credential of <repo> cannot push"
+  and the fix (a token or key with write access, Repos page). Such a run does not end a hold.
 - Automatic setup retries (task VM-1744, `packages/master/src/runs/setup-retry.ts`): a dev/test/merge/research/design
   run that fails before its agent started with a **transient** cause — a clone that stalled or was cut, a git or
   registry 5xx/429, a network timeout or reset, a clone container stopped from outside (exit 143/137), a node not
