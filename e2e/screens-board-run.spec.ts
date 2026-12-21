@@ -138,7 +138,12 @@ test(
                 await expectShown(expert, sheet.getByRole('button', { name: 'All modes' }), `mode filter ${tag}`);
                 await page.keyboard.press('Escape');
               }
-              await expect(main.getByText(expert ? 'dev' : 'Build', { exact: true }).first()).toBeVisible();
+              await expect(
+                main
+                  .getByText(expert ? 'dev' : 'Build', { exact: true })
+                  .filter({ visible: true })
+                  .first(),
+              ).toBeVisible();
               await check(page, w, info, `runs2200-${tag}`);
             }
           }

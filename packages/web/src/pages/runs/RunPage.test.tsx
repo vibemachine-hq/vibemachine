@@ -572,6 +572,23 @@ describe('the task above the transcript below lg (VM-2207)', () => {
     expect(html).toContain('max-lg:hidden');
   });
 
+  it('phones get the task in the header row beside the actions, so the live transcript keeps its height (VM-2215)', () => {
+    const html = render(`/projects/shop/runs/${R}`, (c) => {
+      c.setQueryData(runKey(R), { ...run, task_ids: [T] });
+      c.setQueryData(taskKey(T), { id: T, key: 'SHO-9', title: 'Checkout totals', status: 'in_progress' });
+    });
+    const at = html.indexOf('data-testid="run-task-strip-phone"');
+    expect(at).toBeGreaterThan(-1);
+    const strip = html.slice(html.lastIndexOf('<section', at), html.indexOf('</section>', at));
+    expect(strip).toContain('md:hidden');
+    expect(strip).toContain('href="/projects/shop/board?task=SHO-9"');
+    expect(strip).toContain('Checkout totals');
+    // In the header, before the run's tabs; the column's strip shows from md to lg only.
+    expect(at).toBeLessThan(html.indexOf('aria-label="Run view"'));
+    const column = html.indexOf('data-testid="run-task-strip"');
+    expect(html.slice(html.lastIndexOf('<section', column), column)).toContain('max-md:hidden lg:hidden');
+  });
+
   it('a run without a task gets no strip', () => {
     const html = renderToString(
       <QueryClientProvider client={new QueryClient()}>
