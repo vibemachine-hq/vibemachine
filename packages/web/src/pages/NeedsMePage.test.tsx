@@ -3,8 +3,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import type { NeedsMeItem } from '@vibem/shared';
+import { renderBothModes } from '../ui/renderModes.js';
 import { needsMeKey } from './needs-me/model.js';
-import { NeedsMePage } from './NeedsMePage.js';
+import { NeedsMeCard, NeedsMePage } from './NeedsMePage.js';
 
 function render(fill: (c: QueryClient) => void) {
   const client = new QueryClient();
@@ -74,5 +76,84 @@ describe('NeedsMePage (VM-2087)', () => {
     expect(html).toMatch(/<a [^>]*data-entity="project" href="\/projects\/shop"[^>]*>Shop<\/a>/);
     expect(html).toMatch(/<a [^>]*data-entity="project" href="\/controller"[^>]*>Controller<\/a>/);
     expect(html).toContain('<span>Global</span>');
+  });
+});
+
+describe('NeedsMeCard in both modes (VM-2202)', () => {
+  const inbox = (over: Record<string, unknown>) => ({
+    id: '01MA3JA8ZSWYMCMSPYTW3WH1H1',
+    version: 1,
+    project_id: '01MA3JA8ZSWYMCMSPYTW3WH1G2',
+    type: 'question',
+    title: 'Which DB?',
+    context: '',
+    options: [
+      { key: 'a', label: 'Postgres' },
+      { key: 'b', label: 'SQLite' },
+    ],
+    default_option: 'a',
+    recommended_option: 'a',
+    urgency: 'normal',
+    blocking: true,
+    task_ids: [],
+    run_id: null,
+    gate: null,
+    status: 'open',
+    auto_resolve_after: null,
+    auto_resolve_at: null,
+    answer: null,
+    thread: [],
+    created_by: 'owner',
+    created_at: '2026-12-18T00:00:00.000Z',
+    ...over,
+  });
+  const card = (over: Record<string, unknown>) =>
+    ({
+      source: 'inbox',
+      id: '01MA3JA8ZSWYMCMSPYTW3WH1H1',
+      project: { id: '01MA3JA8ZSWYMCMSPYTW3WH1G2', slug: 'shop', name: 'Shop', internal: false },
+      kind: 'question',
+      title: 'Which DB?',
+      urgency: 'normal',
+      blocking: true,
+      created_at: '2026-12-18T00:00:00.000Z',
+      blocks: [{ type: 'task', id: 't1', label: 'SHO-1 Checkout', status: 'in_progress' }],
+      recommended: { key: 'a', label: 'Postgres' },
+      accept: true,
+      accept_skip: null,
+      inbox: inbox({}),
+      ...over,
+    }) as unknown as NeedsMeItem;
+
+  it('a question: "Recommended X" is expert only (the ★ stays), "Blocks" reads "Holds up"', () => {
+    const { simple, expert } = renderBothModes(<NeedsMeCard item={card({})} onDone={() => {}} />);
+    expect(expert).toContain('data-testid="needs-me-recommended"');
+    expect(expert).toContain('>Blocks</span>');
+    expect(simple).not.toContain('needs-me-recommended');
+    expect(simple).not.toContain('>Blocks<');
+    expect(simple).toContain('>Holds up</span>');
+    for (const html of [simple, expert]) {
+      expect(html).toContain(' Recommended</span>');
+      expect(html).toMatch(/<a [^>]*href="\/projects\/shop\/tasks\/SHO-1"|SHO-1 Checkout \(in progress\)/);
+      expect(html).toContain('data-answer-key="a"');
+      expect(html).toContain('aria-label="Open Which DB?"');
+    }
+  });
+
+  it('a health item: "Blocks node …", "Open in Inbox" and gate names are expert only; Got it stays', () => {
+    const health = card({
+      kind: 'health',
+      title: 'Node pi5 is offline',
+      recommended: null,
+      blocks: [{ type: 'node', id: 'n1', label: 'node pi5', status: null }],
+      inbox: inbox({ type: 'health', options: [], default_option: null, recommended_option: null, gate: 'deploy' }),
+    });
+    const { simple, expert } = renderBothModes(<NeedsMeCard item={health} onDone={() => {}} />);
+    expect(expert).toContain('node pi5');
+    expect(expert).toContain('>Open in Inbox</button>');
+    expect(simple).not.toContain('needs-me-blocks');
+    expect(simple).not.toContain('Open in Inbox');
+    expect(simple).not.toContain('deploy');
+    for (const html of [simple, expert]) expect(html).toContain('>Got it</button>');
   });
 });

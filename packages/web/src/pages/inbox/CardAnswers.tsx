@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { toneVar } from '../../ui/kit.js';
+import { ExpertOnly, useKitMode, usePlain } from '../../ui/simple.js';
 import {
   answerLabel,
   autoAnswerHint,
@@ -37,8 +38,25 @@ export function AutoAnswerHint({ item }: { item: InboxItem }) {
     const t = setInterval(() => tick((n) => n + 1), 60_000);
     return () => clearInterval(t);
   }, []);
-  const hint = autoAnswerHint(item);
+  const mode = useKitMode();
+  const hint = autoAnswerHint(item, Date.now(), mode);
   if (!hint) return null;
+  // Simple mode (VM-2202): a rule, the same on every card of its kind, is the clock's tooltip; a deadline stays.
+  if (mode === 'simple' && hint.rule) {
+    return (
+      <span
+        data-testid="auto-answer"
+        data-on-demand=""
+        role="img"
+        tabIndex={0}
+        aria-label={hint.text}
+        title={hint.text}
+        className="inline-flex shrink-0 cursor-help items-center rounded text-tx3 focus-visible:outline-2 focus-visible:outline-ac max-md:min-h-11"
+      >
+        <Clock size={12} aria-hidden />
+      </span>
+    );
+  }
   return (
     <span
       data-testid="auto-answer"
@@ -94,6 +112,7 @@ export function OptionButton({
   onClick: () => void;
 }) {
   const rec = control.recommended;
+  const plain = usePlain();
   return (
     <button
       type="button"
@@ -131,7 +150,7 @@ export function OptionButton({
       ) : null}
       {control.isDefault ? (
         <span className="shrink-0 rounded border border-bd px-1 text-[10px] font-semibold tracking-[.04em] text-tx3 uppercase">
-          default
+          {plain('default')}
         </span>
       ) : null}
     </button>
@@ -405,9 +424,12 @@ export function CardAnswers({
         {footStart}
         <AutoAnswerHint item={item} />
         {item.gate ? (
-          <span>
-            gate <span className="font-mono text-tx2">{item.gate}</span>
-          </span>
+          // A pipeline gate's name: simple mode has no pipelines (VM-2202).
+          <ExpertOnly>
+            <span>
+              gate <span className="font-mono text-tx2">{item.gate}</span>
+            </span>
+          </ExpertOnly>
         ) : null}
       </div>
     </div>
