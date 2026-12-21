@@ -179,9 +179,16 @@ export const Repo = named(
      * the first run starts without history and its merge creates the branch) or `branch_missing` (the default or merge
      * branch does not exist there). Never stored. `credential_dropped` (VM-1380): the change moved the remote to
      * another host (scheme, host or port) and removed the old host's `credential` (a call that sets one keeps it).
+     * `ssh_key_missing` (VM-2176): an ssh remote without its own key: the project deploy key is used, which the remote
+     * must know (for a controller the message says how to ask the owner for a key).
      */
     warnings: z
-      .array(z.object({ code: z.enum(['remote_empty', 'branch_missing', 'credential_dropped']), message: z.string() }))
+      .array(
+        z.object({
+          code: z.enum(['remote_empty', 'branch_missing', 'credential_dropped', 'ssh_key_missing']),
+          message: z.string(),
+        }),
+      )
       .optional(),
   }),
   'A git repository of a project (SPEC §4.2)',
@@ -606,6 +613,89 @@ export const GitRemoteTestResult = named(
   }),
 );
 export type GitRemoteTestResult = z.infer<typeof GitRemoteTestResult>;
+
+/** `SHA256:<base64>` fingerprint of an SSH key, as `ssh-keygen -l` prints it. */
+const SshFingerprint = z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/, 'expected SHA256:<base64> (ssh-keygen -l)');
+
+/** `POST /secrets/ssh-key` (VM-2176): a new ed25519 key pair; the private key goes to the vault under `name`. */
+export const SshKeyGenerate = named(
+  'SshKeyGenerate',
+  z.strictObject({
+    /** Wanted vault name; a taken name gets `_2`, `_3`, … (the answer says which). */
+    name: SecretName,
+    /** Comment at the end of the public key (default `vibemachine-<name>`). */
+    comment: noControl(100)
+      .regex(/^[A-Za-z0-9@._:+-]+$/, 'letters, digits and @._:+- only')
+      .optional(),
+    /** Project ULIDs or slugs allowed to use it (default none: only the master and nodes read it, like pasted keys). */
+    project_ids: z.array(NonEmptyString).optional(),
+  }),
+);
+export type SshKeyGenerate = z.input<typeof SshKeyGenerate>;
+
+export const SshKeyGenerated = named(
+  'SshKeyGenerated',
+  z.object({
+    /** The vault secret holding the private key (OpenSSH-readable PKCS#8 PEM). */
+    name: z.string(),
+    /** `ssh-ed25519 AAAA… comment`: add it on the remote (as a deploy key with write access for pushes). */
+    public_key: z.string(),
+    fingerprint: z.string(),
+  }),
+);
+export type SshKeyGenerated = z.infer<typeof SshKeyGenerated>;
+
+/** `POST /projects/:id/repos/:repo/test-access` (VM-2176). */
+export const RepoAccessTest = named(
+  'RepoAccessTest',
+  z.strictObject({
+    /**
+     * Trust this host key fingerprint of the remote's SSH host first: an unknown host is pinned, a changed one
+     * re-pinned — only when the host offers a key with exactly this fingerprint (as the last answer showed it).
+     */
+    accept_host_key: SshFingerprint.optional(),
+  }),
+);
+export type RepoAccessTest = z.input<typeof RepoAccessTest>;
+
+export const REPO_ACCESS_ERRORS = [
+  'no_remote',
+  'auth_failed',
+  'host_key_unknown',
+  'host_key_changed',
+  'not_found',
+  'unreachable',
+  'failed',
+] as const;
+
+export const RepoAccessResult = named(
+  'RepoAccessResult',
+  z.object({
+    ok: z.boolean(),
+    remote: z.string(),
+    transport: z.enum(['ssh', 'http', 'none']),
+    /** The SSH key used: the repo's own secret, or the project deploy key (`secret` null). Null for http(s). */
+    key: z
+      .object({
+        secret: z.string().nullable(),
+        /** Its public key and fingerprint; null when the secret is not a key the master can read the public part of. */
+        public_key: z.string().nullable(),
+        fingerprint: z.string().nullable(),
+      })
+      .nullable(),
+    /** Branches the remote lists (on success). */
+    heads: z.int().min(0),
+    error: z.object({ code: z.enum(REPO_ACCESS_ERRORS), message: z.string() }).nullable(),
+    /**
+     * The SSH host's keys when they are not trusted yet (`unknown`: never pinned; `changed`: differ from the pinned
+     * ones): send one of `fingerprints` back as `accept_host_key` after checking it with the server's owner.
+     */
+    host_key: z
+      .object({ host: z.string(), state: z.enum(['unknown', 'changed']), fingerprints: z.array(z.string()) })
+      .nullable(),
+  }),
+);
+export type RepoAccessResult = z.infer<typeof RepoAccessResult>;
 
 /**
  * A write token for one repo on the project's git provider, for the owner's own push (folder import, task 330).

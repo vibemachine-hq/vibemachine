@@ -307,6 +307,10 @@ import {
   GitProviderPatch,
   GitRemoteTest,
   GitRemoteTestResult,
+  RepoAccessResult,
+  RepoAccessTest,
+  SshKeyGenerate,
+  SshKeyGenerated,
   GitLink,
   GitSyncReport,
   GitWebhookInstall,
@@ -1024,6 +1028,17 @@ const coreRoutes = defineRoutes({
     params: RepoParams,
     query: z.object({ delete_secret: QueryFlag.optional() }),
     response: OkResponse.extend(UnusedSecrets.shape),
+  },
+  testRepoAccess: {
+    method: 'POST',
+    path: '/projects/:id/repos/:repo/test-access',
+    summary:
+      "Test a repo's remote from the master (VM-2176): git ls-remote with the repo's key or credential (ssh: else the project deploy key) and the pinned host keys; an unknown or changed SSH host key comes back with its fingerprints to accept",
+    tags: ['repos'],
+    scopes: [O],
+    params: RepoParams,
+    body: RepoAccessTest,
+    response: RepoAccessResult,
   },
 
   listGitLinks: {
@@ -5654,6 +5669,17 @@ const nodeRoutes = defineRoutes({
     params: SecretParams,
     body: SecretPatch,
     response: Secret,
+  },
+  generateSshKey: {
+    method: 'POST',
+    path: '/secrets/ssh-key',
+    summary:
+      'Generate an ed25519 SSH key pair (VM-2176): the private key goes to the vault, the answer has the public key to add on the remote',
+    tags: ['secrets'],
+    scopes: [O],
+    body: SshKeyGenerate,
+    response: SshKeyGenerated,
+    status: 201,
   },
   deleteSecret: {
     method: 'DELETE',

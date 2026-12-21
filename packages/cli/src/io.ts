@@ -38,6 +38,11 @@ export interface CliIO {
   sleep?(ms: number): Promise<void>;
   /** Clock in ms for deadlines; default `Date.now`. */
   now?(): number;
+  /**
+   * Asks a person one question on the terminal and returns the typed line (VM-2176: `vibem repo add` with an ssh
+   * remote and no key). Absent when stdin or stderr is not a TTY (scripts, runs, controllers): never ask then.
+   */
+  prompt?(question: string): Promise<string>;
 }
 
 /** Chunks of a stream body: an async iterable as is, a web stream through its reader. */
@@ -117,6 +122,19 @@ export async function processIO(): Promise<CliIO> {
     hostname: () => os.hostname(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     now: () => Date.now(),
+    ...(process.stdin.isTTY && process.stderr.isTTY
+      ? {
+          prompt: async (question: string) => {
+            const readline = await import('node:readline/promises');
+            const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
+            try {
+              return await rl.question(question);
+            } finally {
+              rl.close();
+            }
+          },
+        }
+      : {}),
   };
 }
 

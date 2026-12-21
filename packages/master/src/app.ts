@@ -325,6 +325,7 @@ import {
 import { GitProxyLimiter } from './git/proxy-limiter.js';
 import { GitProxyTracer } from './git/proxy-trace.js';
 import { SshBridge, type SshUpstream } from './git/ssh-bridge.js';
+import { sshLsRemote } from './git/poll.js';
 import { SshMerger, type SshMergeInput } from './git/ssh-merge.js';
 import { gitPushAncestry } from './git/push-ancestry.js';
 import {
@@ -344,6 +345,7 @@ import {
   parseCredential,
   reconcileBranchProtection,
   RemotePoller,
+  gitLsRemote,
   gitRemoteInfo,
   type LsRemote,
   remoteCredentialsEnv,
@@ -553,6 +555,8 @@ export interface AppDeps {
   lsRemote?: LsRemote;
   /** What a repo's remote has on add/change (task VM-69); a fake in tests. */
   remoteInfo?: typeof gitRemoteInfo;
+  /** `git ls-remote` over SSH of a repo's access test (VM-2176); a fake in tests without an SSH server. */
+  lsRemoteSsh?: (up: SshUpstream) => Promise<{ heads: Record<string, string> }>;
   /** HTTP to Web Push services (task 86); fetch by default, a fake in tests. */
   pushTransport?: PushTransport;
   /** Runners of pipeline step targets (VM-988); absent = the real node, ssh and http targets (VM-848); fakes in tests. */
@@ -675,6 +679,7 @@ export async function buildApp({
   webRoot = null,
   lsRemote,
   remoteInfo,
+  lsRemoteSsh,
   pushTransport,
   pipelineTargets,
   pipelineTiming,
@@ -4272,7 +4277,39 @@ export async function buildApp({
           { repos: db.repos },
           repoService,
           jobs,
-          { repos: db.repos, ...(deployKeys ? { deployKeys } : {}), ...(knownHosts ? { knownHosts } : {}) },
+          {
+            repos: db.repos,
+            ...(deployKeys ? { deployKeys } : {}),
+            ...(knownHosts ? { knownHosts } : {}),
+            // "Test access" (VM-2176): ls-remote from the master with what runs use.
+            access: {
+              hosts: db.repos.knownHosts,
+              ...(pipelineSsh?.keyscan ? { keyscan: pipelineSsh.keyscan } : {}),
+              sshKey: (repo) => {
+                const up = sshUpstreamOf(repo);
+                return { key: up.key, secret: repo.credential };
+              },
+              lsRemoteSsh: (up) =>
+                (lsRemoteSsh ?? ((u: SshUpstream) => sshLsRemote({ dir: join(env.dataDir, 'ssh-access') }, u)))(up),
+              lsRemoteHttp: async (repo) => {
+                const cred =
+                  repo.credential && secretVault?.get(repo.credential)
+                    ? parseCredential(secretVault.reveal(repo.credential))
+                    : repo.provider_access
+                      ? ((await projectGit.forProject(repo.project_id).gitCredential?.()) ?? null)
+                      : null;
+                const c = cred ?? { username: '', password: '' };
+                try {
+                  return { heads: await (lsRemote ?? gitLsRemote)(repo.remote, c) };
+                } catch (err) {
+                  const msg = err instanceof Error ? err.message : String(err);
+                  throw new Error(c.password ? msg.split(c.password).join('***') : msg);
+                }
+              },
+              recheck: (remote, projectId) => knownHosts?.recheck(remote, projectId) ?? Promise.resolve(),
+              ...(bus ? { events: bus } : {}),
+            },
+          },
           inlineSecrets,
         );
         registerGitAccountRoutes(

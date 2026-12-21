@@ -5,7 +5,7 @@ import { VAPID_SECRET } from '../push/service.js';
 import type { EventBus } from '../events/bus.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
-import { isDeployKeySecret } from '../git/ssh.js';
+import { generateDeployKey, isDeployKeySecret, publicKeyOf } from '../git/ssh.js';
 import { clearDeletedRefs } from '../config/cleanup.js';
 import type { InlineSecrets } from '../secrets/inline.js';
 import { secretRenamedTo } from '../secrets/renamed.js';
@@ -93,6 +93,37 @@ export function registerSecretRoutes(
       return stored;
     });
     return withUses([secret])[0]!;
+  });
+  // A fresh ed25519 key pair for an SSH remote (VM-2176): the private key goes to the vault under a free name, the
+  // answer has the public key to add on the remote. A taken name gets `_2`, `_3`, … (never replaces a secret).
+  registerRoute(api, routes.generateSshKey, deps, ({ body, principal }) => {
+    let name = body.name;
+    for (
+      let n = 2;
+      vault.get(name) || isDeployKeySecret(name) || name === ANSWER_KEY_SECRET || name === VAPID_SECRET;
+      n++
+    ) {
+      if (n > 99) throw HttpError.conflict(`no free secret name like ${body.name}`);
+      const suffix = `_${n}`;
+      name = `${body.name.slice(0, 128 - suffix.length)}${suffix}`;
+    }
+    const project_ids = body.project_ids?.map((ref) => {
+      const project = deps.repos.projects.resolve(ref);
+      if (!project) throw HttpError.notFound(`project not found: ${ref.slice(0, 64)}`);
+      return project.id;
+    });
+    const pem = generateDeployKey();
+    const pub = publicKeyOf(pem, body.comment ?? `vibemachine-${name.toLowerCase()}`);
+    atomic(() => {
+      vault.put({ name, value: pem, project_ids: project_ids ?? [] });
+      events?.publish({
+        type: 'secret.put',
+        actor: actorOf(principal),
+        summary: `secret ${name} set (generated SSH key ${pub.fingerprint})`,
+        data: { name, fingerprint: pub.fingerprint },
+      });
+    });
+    return { name, ...pub };
   });
   const renamedTo = secretRenamedTo(deps.repos);
   registerRoute(api, routes.patchSecret, deps, ({ params, body, principal, expectVersion }) => {
