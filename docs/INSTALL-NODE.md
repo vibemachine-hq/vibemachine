@@ -154,7 +154,7 @@ same line works again once the cause is fixed:
 | Cause | Next step |
 | --- | --- |
 | `refused` | Nothing listens at that address and port: the master is down, the port is not the master's, or a firewall rejects it. |
-| `timeout`, `unreachable` | The machine does not reach the master (another network, NAT, a VPN that is down, a firewall that drops). `curl -sS <master>/api/v1/health` must answer on the machine. |
+| `timeout`, `unreachable` | The machine does not reach the master (another network, NAT, a VPN that is down, a firewall that drops). `curl -sSk <master>/api/v1/health` must answer on the machine. |
 | `dns` | The name does not resolve on the machine: use the master's IP address or a name its DNS knows. |
 | `tls`, `ca_pin` (`ca_mismatch`) | Copy the join line again, whole: `https://` with its `VIBEM_JOIN_CA_SHA256` for a master with internal TLS. |
 | `token` | The token was used, revoked or expired: create a new one. |

@@ -198,7 +198,8 @@ export async function joinMaster(opts: JoinOptions & { ca?: string }): Promise<N
 }
 
 /** Why a join failed, as the owner can act on it (task VM-2196). */
-export type JoinFailureCause = 'refused' | 'timeout' | 'dns' | 'unreachable' | 'reset' | 'tls' | 'ca_pin' | 'token' | 'master';
+export type JoinFailureCause =
+  'refused' | 'timeout' | 'dns' | 'unreachable' | 'reset' | 'tls' | 'ca_pin' | 'token' | 'master';
 
 export interface JoinFailure {
   cause: JoinFailureCause;
@@ -215,10 +216,7 @@ function errorCodes(err: unknown, seen = new Set<unknown>()): string[] {
   if (!err || typeof err !== 'object' || seen.has(err)) return [];
   seen.add(err);
   const e = err as { code?: unknown; name?: unknown; cause?: unknown; errors?: unknown };
-  const own = [
-    ...(typeof e.code === 'string' ? [e.code] : []),
-    ...(e.name === 'TimeoutError' ? ['ETIMEDOUT'] : []),
-  ];
+  const own = [...(typeof e.code === 'string' ? [e.code] : []), ...(e.name === 'TimeoutError' ? ['ETIMEDOUT'] : [])];
   const nested = [e.cause, ...(Array.isArray(e.errors) ? e.errors : [])].flatMap((c) => errorCodes(c, seen));
   return [...own, ...nested];
 }
@@ -236,7 +234,8 @@ export function describeJoinFailure(err: unknown, master: string): JoinFailure {
   } catch {
     // An unparsable URL is named as given.
   }
-  const health = `curl -sS ${base}${API_PREFIX}/health`;
+  // -k: reachability only; the internal CA is not in the machine's trust store (the join pins it itself).
+  const health = `curl -sS${/^https:/i.test(base) ? 'k' : ''} ${base}${API_PREFIX}/health`;
   const address =
     `if ${base} is not an address this machine can use, set VIBEM_PUBLIC_HOSTS (or VIBEM_RUN_MASTER_URL) on the ` +
     'master to one it can, restart the master and copy a new join line';
@@ -289,7 +288,10 @@ export function describeJoinFailure(err: unknown, master: string): JoinFailure {
       next: `check the machine is on the master’s network (LAN, VPN) — ${health} must answer; ${address}`,
     };
   }
-  if (has('ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'ABORT_ERR') || /timed out/i.test(message)) {
+  if (
+    has('ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'ABORT_ERR') ||
+    /timed out/i.test(message)
+  ) {
     return {
       cause: 'timeout',
       what: `${host} did not answer in time (${base})`,
@@ -301,7 +303,11 @@ export function describeJoinFailure(err: unknown, master: string): JoinFailure {
   if (codes.some((c) => TLS_CODE.test(c)) || /\b(TLS|SSL|certificate)\b/i.test(message)) {
     return {
       cause: 'tls',
-      what: `the TLS handshake with ${base} failed: ${message}`,
+      what: `the TLS handshake with ${base} failed: ${
+        /wrong version number/i.test(message)
+          ? 'the server there speaks plain http, not TLS'
+          : (message.split('\n')[0]?.trim() ?? message)
+      }`,
       next:
         'use the join line’s URL as printed: https:// with its VIBEM_JOIN_CA_SHA256 (the CA pin, fingerprint) for a ' +
         `master with internal TLS, http:// for one without; ${address}`,

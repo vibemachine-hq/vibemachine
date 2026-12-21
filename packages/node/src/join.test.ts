@@ -31,7 +31,12 @@ describe('describeJoinFailure (VM-2196)', () => {
       /3100/,
     ],
     [fetchFailed({ code: 'ECONNRESET' }), 'reset', /closed the connection/, /proxy/],
-    [Object.assign(new Error('wrong version number'), { code: 'EPROTO' }), 'tls', /TLS handshake/, /CA pin/],
+    [
+      Object.assign(new Error('write EPROTO C00C:error:wrong version number:x\n'), { code: 'EPROTO' }),
+      'tls',
+      /speaks plain http, not TLS$/,
+      /CA pin/,
+    ],
     [
       Object.assign(new Error('self-signed certificate'), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' }),
       'tls',
@@ -68,6 +73,10 @@ describe('describeJoinFailure (VM-2196)', () => {
     const refused = joinFailureText(fetchFailed({ code: 'ECONNREFUSED' }), MASTER).split('\n');
     expect(refused[0]).toMatch(/^vibem-node: join failed: refused: 192\.0\.2\.10:3100 refused the connection/);
     expect(joinFailureText(new JoinError(401, 'unauthorized', 'expired'), MASTER)).not.toMatch(/not used up/);
+    // https: the internal CA is not in the machine's trust store, so the reachability check skips verification.
+    expect(describeJoinFailure(fetchFailed({ code: 'ECONNREFUSED' }), 'https://192.0.2.10:3100').next).toContain(
+      'curl -sSk https://192.0.2.10:3100/api/v1/health',
+    );
   });
 });
 
