@@ -625,7 +625,7 @@ export const PipelineCheck = z.object({
 });
 export type PipelineCheck = z.infer<typeof PipelineCheck>;
 
-/** The dry-run's plan: nothing ran and nothing was sent. */
+/** The dry-run's plan: no step ran; targets were only logged in to (VM-2192). */
 export const PipelinePlan = named(
   'PipelinePlan',
   z.object({

@@ -6102,3 +6102,16 @@ blocked" note. It goes back to `ready` instead, without an attempt counted, with
 in `review` a test run would verify work that never reached the remote, and the hold already stops the loop. The
 detection is on the master (older nodes report the same error text) and limited to `git push failed` entries, so the
 node's own refusals (VM-675), non-fast-forward pushes and network errors are not holds.
+
+### 2026-12-21 — The pipeline dry-run logs in to its targets (VM-2192)
+
+From research VM-2178 (case P1): an SSH step with a wrong password passed the dry-run, which only compared the host
+key, and failed the real run with "Permission denied". The dry-run (§17.45.5) said "nothing is sent"; it now logs in
+to each ssh, docker, kubernetes and portainer target with the step's credentials and does nothing else there (`true`,
+the engine's version, a SelfSubjectAccessReview, the environment list). The logins go from the master, while the steps
+run from nodes (docker, kubernetes, portainer) or via a node: a target the master cannot reach is a `warn`, never an
+`error`, so a cluster only a node can reach does not fail the dry-run. Secrets are read under the run's rules (exists,
+allowed for the pipeline's project); external refs are not read by a dry-run (`warn`). For kubernetes manifests the
+check is "may create Deployments" as a `warn` when denied (the manifests may hold no Deployment); Helm's "may create
+Secrets" is an `error`, since Helm cannot store a release without it. Error messages never quote a credential (a
+broken kubeconfig names the line only).
