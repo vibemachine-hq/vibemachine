@@ -31,6 +31,8 @@ import { ago, clock, fullTime } from '../../ui/format.js';
 import { Card, EmptyState, ErrorLine, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
 import { AllowedProjectsField } from '../../ui/AllowedProjectsField.js';
 import { useProjects } from '../../ui/projects.js';
+import { anywayLabel, fromError, fromIntegrationTest, type ConnectionResult } from '../../ui/connectionTest.js';
+import { ConnectionResultView, TestConnection, useConnectionTest } from '../../ui/TestConnection.js';
 import { SecretField } from '../../ui/SecretField.js';
 import { Button, Dialog } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
@@ -666,29 +668,61 @@ export function IntegrationDialog({
     setExtras({});
     setChoice(next);
   };
+  /** What the form would store: the auth and settings of the create body and the patch (one builder, VM-2186). */
+  const formParts = () => {
+    const offered = new Set(extraFields.map((f) => f.key));
+    const extra =
+      method === 'none'
+        ? undefined
+        : extraSecretsPatch(
+            entry?.auth.extra ?? {},
+            Object.fromEntries(Object.entries(extras).filter(([k]) => offered.has(k))),
+            removedExtras,
+          );
+    const auth =
+      method === 'none'
+        ? { method }
+        : {
+            method,
+            ...(secret ? { secret } : {}),
+            ...(WITH_USERNAME.has(method) ? { username: username.trim() || null } : {}),
+            ...(extra ? { extra } : {}),
+          };
+    const base = withSettingFields(entry?.settings ?? choice?.presetSettings ?? {}, fields, values);
+    const events = pollable ? pollSettings(base, eventMode, pollSeconds.trim() ? Number(pollSeconds) : null) : null;
+    return { auth, extra, settings: events ?? base };
+  };
+  /**
+   * The draft a Test sends (VM-2186, `POST /integrations/test`, nothing stored): the form as a create body; an edit
+   * without a new credential tests with the stored one (the vault secrets by name).
+   */
+  const draftBody = (): IntegrationCreate => {
+    const { auth, settings } = formParts();
+    const stored = entry && !kindChanges && method !== 'none' && method === entry.auth.method;
+    const withStored =
+      stored && entry
+        ? {
+            ...auth,
+            ...(!secret && entry.auth.secret ? { secret: { secret: entry.auth.secret } } : {}),
+            ...(!('extra' in auth && auth.extra) && Object.keys(entry.auth.extra).length
+              ? { extra: Object.fromEntries(Object.entries(entry.auth.extra).map(([k, v]) => [k, { secret: v }])) }
+              : {}),
+          }
+        : auth;
+    return {
+      name: name.trim() || 'draft',
+      provider: choice?.provider ?? entry!.provider,
+      ...(url.trim() ? { url: url.trim() } : {}),
+      auth: withStored as IntegrationCreate['auth'],
+      ...(Object.keys(settings).length ? { settings } : {}),
+    };
+  };
+  // The roles the test judges by (VM-2186): the integration's kinds, or this tab's for a new one.
+  const kinds = entry?.kinds.length ? entry.kinds : [tab.kind];
   const save = useMutation({
-    mutationFn: async () => {
-      const offered = new Set(extraFields.map((f) => f.key));
-      const extra =
-        method === 'none'
-          ? undefined
-          : extraSecretsPatch(
-              entry?.auth.extra ?? {},
-              Object.fromEntries(Object.entries(extras).filter(([k]) => offered.has(k))),
-              removedExtras,
-            );
-      const auth =
-        method === 'none'
-          ? { method }
-          : {
-              method,
-              ...(secret ? { secret } : {}),
-              ...(WITH_USERNAME.has(method) ? { username: username.trim() || null } : {}),
-              ...(extra ? { extra } : {}),
-            };
-      const base = withSettingFields(entry?.settings ?? choice?.presetSettings ?? {}, fields, values);
-      const events = pollable ? pollSettings(base, eventMode, pollSeconds.trim() ? Number(pollSeconds) : null) : null;
-      const settings = events ?? base;
+    mutationFn: async (): Promise<{ saved: Integration; test: ConnectionResult }> => {
+      const { auth, extra, settings } = formParts();
+      let saved: Integration;
       if (entry) {
         const body: IntegrationPatch = {
           ...(name !== entry.name ? { name } : {}),
@@ -702,28 +736,39 @@ export function IntegrationDialog({
             ? { auth: auth as IntegrationPatch['auth'] }
             : {}),
         };
-        return api.ops.patchIntegration({ params: { ref: entry.id }, body }, { ifVersion: entry.version });
+        saved = (await api.ops.patchIntegration(
+          { params: { ref: entry.id }, body },
+          { ifVersion: entry.version },
+        )) as Integration;
+      } else {
+        const body: IntegrationCreate = {
+          name,
+          provider: choice!.provider,
+          ...(url.trim() ? { url: url.trim() } : {}),
+          auth: auth as IntegrationCreate['auth'],
+          ...(Object.keys(settings).length ? { settings } : {}),
+          ...(allowed.length ? { allowed_projects: allowed } : {}),
+        };
+        saved = (await api.ops.createIntegration({ body })) as Integration;
       }
-      const body: IntegrationCreate = {
-        name,
-        provider: choice!.provider,
-        ...(url.trim() ? { url: url.trim() } : {}),
-        auth: auth as IntegrationCreate['auth'],
-        ...(Object.keys(settings).length ? { settings } : {}),
-        ...(allowed.length ? { allowed_projects: allowed } : {}),
-      };
-      const created = (await api.ops.createIntegration({ body })) as Integration;
-      // Check the new integration right away so its card shows whether it works.
-      await api.ops.testIntegration({ params: { ref: created.id } }).catch(() => undefined);
-      return created;
+      // The stored integration is tested right away (VM-2186): its card shows whether it works, and a failure stays in
+      // this dialog instead of being swallowed.
+      const test = await api.ops
+        .testIntegration({ params: { ref: saved.id } })
+        .then((r) => fromIntegrationTest(r as IntegrationTestResult, saved.kinds.length ? saved.kinds : kinds))
+        .catch((err: unknown) => fromError(errorMessage(err)));
+      return { saved, test };
     },
     onMutate: () => setEditedSinceSave(new Set()),
-    onSuccess: () => {
+    onSuccess: ({ saved, test }) => {
       void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
       void qc.invalidateQueries({ queryKey: SECRETS_KEY });
-      onClose();
+      // Closed when it works, or when the owner already saved it knowing the draft failed ("Add anyway").
+      if (test.ok || conn.failed) onClose();
+      else setAfterSave({ name: saved.name, result: test });
     },
   });
+  const [afterSave, setAfterSave] = useState<{ name: string; result: ConnectionResult } | null>(null);
   // A refused save's settings problems go under their fields, the rest below the form (VM-1340).
   const saveErrs = save.error
     ? settingErrorsOf(
@@ -768,10 +813,42 @@ export function IntegrationDialog({
     !secretProblem &&
     !(pollable && pollErr) &&
     Object.values(fieldErrs).every((e) => e === null);
+  // Test connection (VM-2186): the draft as it would be stored; a result belongs to the form it was run for.
+  const draftKey = ok ? JSON.stringify(draftBody()) : '';
+  const conn = useConnectionTest(
+    async () =>
+      fromIntegrationTest(
+        (await api.ops.testIntegrationDraft({ body: draftBody() })) as IntegrationTestResult,
+        kinds,
+      ),
+    draftKey,
+  );
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     if (ok && !save.isPending) save.mutate();
   };
+  if (afterSave) {
+    return (
+      <Dialog
+        title={`${afterSave.name} ${entry ? 'saved' : 'added'}`}
+        onClose={onClose}
+        anchor="top"
+        actions={
+          <Button kind="primary" onClick={onClose}>
+            Done
+          </Button>
+        }
+      >
+        <div className="flex flex-col gap-2 text-[13px] text-tx2">
+          <p>
+            The test of the stored integration failed. It is saved; its card shows the problem until a test passes, and
+            Edit on the card fixes it.
+          </p>
+          <ConnectionResultView result={afterSave.result} />
+        </div>
+      </Dialog>
+    );
+  }
   return (
     <Dialog
       title={entry ? `Edit ${entry.name}` : tab.addTitle}
@@ -781,7 +858,7 @@ export function IntegrationDialog({
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button kind="primary" disabled={!ok || save.isPending} onClick={() => submit()}>
-            {entry ? 'Save' : 'Add'}
+            {save.isPending ? 'Saving…' : anywayLabel(entry ? 'Save' : 'Add', conn.failed)}
           </Button>
         </>
       }
@@ -1036,6 +1113,12 @@ export function IntegrationDialog({
             </fieldset>
           ) : null}
           <AllowedProjectsField projects={projects} allowed={allowed} onChange={setAllowed} />
+          <TestConnection
+            state={conn}
+            hint={`Checks the service with this ${method === 'none' ? 'address' : 'credential'} and what its role needs; nothing is stored.`}
+            disabled={!ok}
+            disabledReason="Fill in the required fields to test."
+          />
           {saveRest ? (
             <ErrorLine className="text-[13px] [overflow-wrap:anywhere]" data-save-error>
               {saveRest}

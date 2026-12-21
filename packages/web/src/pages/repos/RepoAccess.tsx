@@ -6,18 +6,28 @@
  */
 import { useMutation } from '@tanstack/react-query';
 import type { Project, Repo, RepoAccessResult } from '@vibem/shared';
-import { CircleCheck, CircleX, ShieldQuestion } from 'lucide-react';
+import { ShieldQuestion } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
-import { ErrorLine } from '../../ui/kit.js';
+import { fromError, fromRepoAccess } from '../../ui/connectionTest.js';
+import { ConnectionResultView, TestConnection, type ConnectionTestState } from '../../ui/TestConnection.js';
 import { SshPublicKey } from '../../ui/SshKeyField.js';
 import { Button } from '../controls.js';
 
 const mono = 'font-mono text-[12px]';
-/** The master's lower-case message as a sentence. */
-const sentence = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1)}${/[.!?]$/.test(s) ? '' : '.'}`;
 
-export function RepoAccess({ repo, project, auto = false }: { repo: Repo; project: Project; auto?: boolean }) {
+export function RepoAccess({
+  repo,
+  project,
+  auto = false,
+  initial,
+}: {
+  repo: Repo;
+  project: Project;
+  auto?: boolean;
+  /** A result the caller already has (New project tested the repo after creating it, VM-2186). */
+  initial?: RepoAccessResult | undefined;
+}) {
   const test = useMutation({
     mutationFn: (accept?: string) =>
       api.ops.testRepoAccess({
@@ -32,27 +42,52 @@ export function RepoAccess({ repo, project, auto = false }: { repo: Repo; projec
       test.mutate(undefined);
     }
   }, [auto, test]);
-  const r = test.data;
+  const r = test.data ?? initial;
   // An answer for another remote (the repo changed since) is stale.
   const shown = r && r.remote === repo.remote ? r : null;
+  // The shared Test connection block (VM-2186); the host key to trust and the key to add render under its result.
+  const result = test.error ? fromError(errorMessage(test.error)) : shown ? fromRepoAccess(shown) : null;
+  const state: ConnectionTestState = {
+    test: () => test.mutate(undefined),
+    pending: test.isPending,
+    result,
+    stale: false,
+    failed: result !== null && !result.ok,
+    show: () => undefined,
+  };
   return (
     <div className="flex min-w-0 flex-col gap-2 border-t border-bd px-4 py-3 text-[13px]" data-testid="repo-access">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <span className="font-semibold">Access</span>
-        <span className="min-w-0 flex-1 text-[12px] text-tx3">
-          git ls-remote from the master with the key or credential runs use.
-        </span>
-        <Button disabled={test.isPending} onClick={() => test.mutate(undefined)}>
-          {test.isPending ? 'Testing…' : 'Test access'}
-        </Button>
-      </div>
-      {test.error ? <ErrorLine className="text-[12px]">{errorMessage(test.error)}</ErrorLine> : null}
-      {shown ? <AccessResult r={shown} pending={test.isPending} onTrust={(fp) => test.mutate(fp)} /> : null}
+      <span className="font-semibold">Access</span>
+      <TestConnection
+        state={state}
+        label="Test access"
+        hint="git ls-remote from the master with the key or credential runs use."
+      >
+        {shown ? <AccessDetails r={shown} pending={test.isPending} onTrust={(fp) => test.mutate(fp)} /> : null}
+      </TestConnection>
     </div>
   );
 }
 
+/** A repo access result in the shared result view (the line, then its details). */
 export function AccessResult({
+  r,
+  pending,
+  onTrust,
+}: {
+  r: RepoAccessResult;
+  pending: boolean;
+  onTrust: (fingerprint: string) => void;
+}) {
+  return (
+    <ConnectionResultView result={fromRepoAccess(r)}>
+      <AccessDetails r={r} pending={pending} onTrust={onTrust} />
+    </ConnectionResultView>
+  );
+}
+
+/** What a repo access test adds to its line: the key used, the SSH host key to trust, the public key to add. */
+function AccessDetails({
   r,
   pending,
   onTrust,
@@ -68,32 +103,15 @@ export function AccessResult({
       {r.key.fingerprint ? <span className={mono}>{` · ${r.key.fingerprint}`}</span> : null}
     </span>
   ) : null;
-  if (r.ok) {
-    return (
-      <div className="flex min-w-0 flex-col gap-0.5" role="status">
-        <span className="flex items-center gap-1.5 text-green">
-          <CircleCheck size={14} aria-hidden="true" />
-          {`Access ok: the remote lists ${r.heads} branch${r.heads === 1 ? '' : 'es'}.`}
-        </span>
-        {keyLine}
-      </div>
-    );
-  }
+  if (r.ok) return keyLine;
   const host = r.host_key;
   return (
-    <div className="flex min-w-0 flex-col gap-2" role="status">
-      <span className="flex min-w-0 items-start gap-1.5 text-red">
-        {host ? (
-          <ShieldQuestion size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-        ) : (
-          <CircleX size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-        )}
-        <span className="min-w-0 [overflow-wrap:anywhere]">{sentence(r.error?.message ?? 'access failed')}</span>
-      </span>
+    <>
       {keyLine}
       {host ? (
         <div className="flex min-w-0 flex-col gap-1.5 rounded-md border border-bd bg-s1 px-3 py-2 text-[12px]">
-          <span className="text-tx2">
+          <span className="flex min-w-0 items-start gap-1.5 text-tx2">
+            <ShieldQuestion size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
             {host.state === 'unknown'
               ? `${host.host} is not trusted yet. It offers these host keys:`
               : `${host.host} offers a different host key than the pinned one — the server was reinstalled, or someone intercepts the connection:`}
@@ -117,6 +135,6 @@ export function AccessResult({
       {r.key?.public_key && (r.error?.code === 'auth_failed' || r.error?.code === 'not_found') ? (
         <SshPublicKey value={r.key.public_key} remote={r.remote} intro="The remote must know this public key:" />
       ) : null}
-    </div>
+    </>
   );
 }
