@@ -15,6 +15,7 @@ import {
   runGpusText,
   runKey,
   runReasonText,
+  RunTaskStrip,
   setupRetryLines,
   softStopText,
   SummaryRow,
@@ -548,5 +549,37 @@ describe('the run summary row (VM-1925)', () => {
     expect(html).toMatch(/<(strong|b)[^>]*>list<\/(strong|b)>/);
     expect(renderToString(<SummaryRow run={{ summary: null }} />)).toBe('');
     expect(renderToString(<SummaryRow run={{}} />)).toBe('');
+  });
+});
+
+describe('the task above the transcript below lg (VM-2207)', () => {
+  const T = '01JTASK0000000000000000003';
+  it('the run page shows the task key as a board link, its title and status in a strip hidden from lg up', () => {
+    const html = render(`/projects/shop/runs/${R}`, (c) => {
+      c.setQueryData(runKey(R), { ...run, task_ids: [T] });
+      c.setQueryData(taskKey(T), { id: T, key: 'SHO-9', title: 'Checkout totals', status: 'in_progress' });
+    });
+    const at = html.indexOf('data-testid="run-task-strip"');
+    expect(at).toBeGreaterThan(-1);
+    const strip = html.slice(html.lastIndexOf('<section', at), html.indexOf('</section>', at));
+    expect(strip).toContain('lg:hidden');
+    expect(strip).toContain('href="/projects/shop/board?task=SHO-9"');
+    expect(strip).toContain('SHO-9');
+    expect(strip).toContain('Checkout totals');
+    expect(strip).toMatch(/in.progress/i);
+    // Before the transcript, and the side column's Task card stays as it was (hidden below lg).
+    expect(at).toBeLessThan(html.indexOf('aria-label="Run context"'));
+    expect(html).toContain('max-lg:hidden');
+  });
+
+  it('a run without a task gets no strip', () => {
+    const html = renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <StaticRouter location="/">
+          <RunTaskStrip run={{ task_ids: [] }} project={{ slug: 'shop' }} />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+    expect(html).toBe('');
   });
 });
