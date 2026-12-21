@@ -365,11 +365,14 @@ export function TaskFormDialog({
                   </select>
                 </Row>
               </div>
-              <TaskRouteNote
-                type={form.type}
-                text={[form.title, form.description, form.acceptance].join('\n')}
-                modes={modes}
-              />
+              {simple ? null : (
+                // Which run mode takes the type: a run-mode concept, expert only (VM-2199).
+                <TaskRouteNote
+                  type={form.type}
+                  text={[form.title, form.description, form.acceptance].join('\n')}
+                  modes={modes}
+                />
+              )}
               {shows('mode') ? (
                 <div className="flex flex-col gap-1">
                   <span className="text-[12px] text-tx2">Mode</span>

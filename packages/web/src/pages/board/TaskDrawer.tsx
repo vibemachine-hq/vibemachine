@@ -956,7 +956,7 @@ export function DrawerBody({
               <TaskKeyText text={task.handoff} />
             </pre>
           ) : (
-            <p className="text-[13px] text-tx3">No handoff yet.</p>
+            <p className="text-[13px] text-tx3">{mode === 'simple' ? 'No report yet.' : 'No handoff yet.'}</p>
           )}
         </Section>
       </>
