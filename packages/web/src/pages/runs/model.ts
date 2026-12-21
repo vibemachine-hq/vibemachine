@@ -414,3 +414,62 @@ export function runHoverText(run: Pick<Run, 'id' | 'usage'>, node: string, accou
   if (run.usage.cost_usd > 0) parts.push(costText(run));
   return parts.join(' · ');
 }
+
+// ── Simple mode run view (VM-2201, research VM-2180 page C) ─────────────────────────────────────────────────
+// Expert keeps every header action, fact, tab and card; simple mode leads with what the run works on and moves the
+// engineering detail behind one More fold and the Details tab.
+
+export type RunTab = 'transcript' | 'live' | 'log' | 'artifacts' | 'details';
+
+/** The run view's tabs: Live (while active) and Log are expert only; a link to one of them still opens it. */
+export function runTabs(mode: UiMode, live: boolean, current?: RunTab): RunTab[] {
+  const all: RunTab[] = live
+    ? ['transcript', 'live', 'log', 'artifacts', 'details']
+    : ['transcript', 'log', 'artifacts', 'details'];
+  if (mode !== 'simple') return all;
+  return all.filter((t) => (t !== 'live' && t !== 'log') || t === current);
+}
+
+/** What the run view's header, transcript and side column show per mode. */
+export interface RunViewParts {
+  /** The header's lane badge, Terminal and Take over. */
+  lane: boolean;
+  terminal: boolean;
+  takeover: boolean;
+  /** The Branches card in the side column. */
+  branches: boolean;
+  /** "· config" after the time bar's end time. */
+  limitSource: boolean;
+  /** The transcript without session, usage and tool-debugging controls. */
+  leanTranscript: boolean;
+  /** The heading: the run's first task (simple) or its short id (expert). */
+  taskHeading: boolean;
+}
+
+export function runViewParts(mode: UiMode): RunViewParts {
+  const expert = mode !== 'simple';
+  return {
+    lane: expert,
+    terminal: expert,
+    takeover: expert,
+    branches: expert,
+    limitSource: expert,
+    leanTranscript: !expert,
+    taskHeading: !expert,
+  };
+}
+
+/** Facts simple mode keeps behind the More fold; the others besides the time facts show only in Details. */
+const MORE_FACTS: ReadonlySet<string> = new Set(['node', 'account', 'model', 'cost']);
+/** The time facts (started / queued / created, ended): shown in both modes. */
+const TIME_FACTS: ReadonlySet<string> = new Set(['started', 'queued', 'created', 'ended']);
+
+/**
+ * The header facts by key (`node`, `account`, `model`, `image`, `gpu`, `tokens`, `cost`, `peak memory`, `started`…,
+ * `ended`, `commits`): every one shown in expert mode; in simple mode the time facts shown, node / account / model /
+ * cost behind More, the rest only in the Details tab.
+ */
+export function splitRunFacts<K extends string>(keys: readonly K[], mode: UiMode): { shown: K[]; more: K[] } {
+  if (mode !== 'simple') return { shown: [...keys], more: [] };
+  return { shown: keys.filter((k) => TIME_FACTS.has(k)), more: keys.filter((k) => MORE_FACTS.has(k)) };
+}

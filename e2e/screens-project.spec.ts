@@ -944,6 +944,88 @@ test('workshop: automations and schedules', async ({ page }, info) => {
 
   await step(
     page,
+    'workshop overview in simple mode at 1280 and 390 px: no slug/repo meta, repo URL or fetch line; Promote, runbook switch, last run and summaries on demand; expert keeps them (VM-2204)',
+    async () => {
+      const w = watch(page);
+      const setMode = async (mode: 'simple' | 'expert') => {
+        const r = await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode: mode } });
+        expect(r.ok(), `PATCH /preferences ${mode}`).toBe(true);
+      };
+      const side = page.getByRole('complementary', { name: 'Workshop' });
+      const repo = side.getByLabel('Repo uad');
+      const reconnect = side.getByRole('listitem', { name: 'Runbook Check ads after reconnect' });
+      const summaries = side.getByRole('region', { name: 'Memory · chat summaries' });
+      const SUMMARY = 'the ads are back after the update';
+      try {
+        for (const [width, height] of [
+          [1280, 860],
+          [390, 844],
+        ] as const) {
+          await page.setViewportSize({ width, height });
+          for (const mode of ['simple', 'expert'] as const) {
+            await setMode(mode);
+            await page.goto(`${base()}/projects/tcl-tv-cleanup`);
+            await settle(page);
+            await expect(repo).toBeVisible();
+            await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
+            if (mode === 'simple') {
+              await expect(page.getByTestId('project-meta')).toHaveCount(0);
+              await expect(repo).toContainText('tools/uad');
+              await expect(repo).toContainText('read-only');
+              await expect(repo).not.toContainText('github.com');
+              await expect(repo.getByTestId('repo-fetch')).toHaveCount(0);
+              // The ask-first / auto switch and the last run live on the Runbooks page (Manage).
+              await expect(reconnect.getByRole('radiogroup')).toHaveCount(0);
+              await expect(side.getByRole('listitem', { name: /^Runbook / }).first()).not.toContainText('last run');
+              await expect(side.getByRole('link', { name: 'Manage' }).first()).toBeVisible();
+              // No git wording under the box: it is the Send tooltip.
+              await expect(page.locator('#main')).not.toContainText('files auto-committed');
+              await expect(page.getByRole('button', { name: 'Send', exact: true })).toHaveAttribute(
+                'title',
+                /Your files are saved after every reply/,
+              );
+              // The summaries repeat the "Where we left off" strip: one click away.
+              expect(await summaries.innerText()).not.toContain(SUMMARY);
+              await summaries.getByText('Show the recent summaries').click();
+              await expect(summaries.getByText(SUMMARY)).toBeVisible();
+              if (width === 1280) {
+                const head = page.getByTestId('project-head');
+                await expect(head.getByText('asleep', { exact: true })).toBeVisible();
+                await expect(head.getByRole('button', { name: 'Promote to product…' })).toHaveCount(0);
+                await head.getByRole('button', { name: 'More actions' }).click();
+                await expect(head.getByRole('menuitem', { name: 'Turn into a software project…' })).toBeVisible();
+                await check(page, w, info, `vm2204-workshop-simple-menu-${width}`);
+                await head.getByRole('button', { name: 'More actions' }).click();
+                await expect(head.getByRole('menu')).toHaveCount(0);
+              }
+            } else {
+              if (width === 1280) {
+                const head = page.getByTestId('project-head');
+                await expect(head.getByTestId('project-meta')).toContainText('tcl-tv-cleanup · 1 repo');
+                await expect(head.getByText('dormant', { exact: true })).toBeVisible();
+                await expect(head.getByRole('button', { name: 'Promote to product…' })).toBeVisible();
+                await expect(head.getByRole('button', { name: 'More actions' })).toHaveCount(0);
+              }
+              await expect(repo).toContainText('github.com/');
+              await expect(repo.getByTestId('repo-fetch')).toBeVisible();
+              await expect(reconnect.getByRole('radiogroup')).toBeVisible();
+              await expect(side.getByRole('listitem', { name: /^Runbook / }).first()).toContainText('last run');
+              await expect(page.locator('#main')).toContainText('files auto-committed after each turn');
+              await expect(summaries.getByText(SUMMARY)).toBeVisible();
+              await expect(summaries.locator('details[data-on-demand]')).toHaveCount(0);
+            }
+            await check(page, w, info, `vm2204-workshop-${mode}-${width}`);
+          }
+        }
+      } finally {
+        await setMode('expert');
+        await page.setViewportSize({ width: 1280, height: 860 });
+      }
+    },
+  );
+
+  await step(
+    page,
     'global schedule runs the live smoke tests; project schedules do not offer it (VM-822)',
     async () => {
       const w = watch(page);
