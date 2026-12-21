@@ -108,7 +108,11 @@ export function fromMcpChecks(list: McpCheckList): ConnectionResult {
     needed_by: 'runs',
   }));
   const failed = checks.filter((c) => !c.ok);
-  const latest = list.checks.map((c) => c.checked_at).sort().at(-1) ?? null;
+  const latest =
+    list.checks
+      .map((c) => c.checked_at)
+      .sort()
+      .at(-1) ?? null;
   if (!checks.length) return { ok: false, summary: 'No node checked it', checks, tested_at: latest };
   if (failed.length) {
     return {

@@ -817,10 +817,7 @@ export function IntegrationDialog({
   const draftKey = ok ? JSON.stringify(draftBody()) : '';
   const conn = useConnectionTest(
     async () =>
-      fromIntegrationTest(
-        (await api.ops.testIntegrationDraft({ body: draftBody() })) as IntegrationTestResult,
-        kinds,
-      ),
+      fromIntegrationTest((await api.ops.testIntegrationDraft({ body: draftBody() })) as IntegrationTestResult, kinds),
     draftKey,
   );
   const submit = (e?: FormEvent) => {

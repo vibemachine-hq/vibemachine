@@ -10,14 +10,7 @@
  * re-login of a vault account (`PATCH credential`), with "Log in here" first for Claude subscriptions.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type {
-  Account,
-  AccountKind,
-  AccountRefreshResult,
-  IntegrationTestResult,
-  Node,
-  Provider,
-} from '@vibem/shared';
+import type { Account, AccountKind, AccountRefreshResult, IntegrationTestResult, Node, Provider } from '@vibem/shared';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { useProjectMap } from '../ui/projects.js';

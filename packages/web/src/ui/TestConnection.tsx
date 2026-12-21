@@ -48,7 +48,16 @@ export function useConnectionTest(run: () => Promise<ConnectionResult>, draft: s
 }
 
 /** A result: the line in green or red, then the checks as pills (a failed one a role needs in red, with its reason). */
-export function ConnectionResultView({ result, children }: { result: ConnectionResult; children?: ReactNode }) {
+export function ConnectionResultView({
+  result,
+  pills = true,
+  children,
+}: {
+  result: ConnectionResult;
+  /** Show the checks as pills (off where the caller lists them itself). */
+  pills?: boolean;
+  children?: ReactNode;
+}) {
   const needed = result.checks.filter((c) => !c.ok && c.needed_by);
   return (
     <div className="flex min-w-0 flex-col gap-1.5" role="status" data-testid="connection-result">
@@ -60,7 +69,7 @@ export function ConnectionResultView({ result, children }: { result: ConnectionR
         )}
         <span className="min-w-0 [overflow-wrap:anywhere]">{result.summary}</span>
       </span>
-      {result.checks.length ? (
+      {pills && result.checks.length ? (
         <div className="flex min-w-0 flex-wrap gap-1" aria-label="Checks">
           {result.checks.map((c) => (
             <span key={c.name} title={c.detail ?? undefined} className="max-w-full min-w-0">
@@ -97,6 +106,8 @@ export function TestConnection({
   state,
   hint,
   label = 'Test connection',
+  again = 'Test again',
+  pills = true,
   disabled = false,
   disabledReason,
   children,
@@ -105,6 +116,9 @@ export function TestConnection({
   /** What the test does, in a few words. */
   hint: string;
   label?: string;
+  /** The button once a result is shown. */
+  again?: string;
+  pills?: boolean;
   disabled?: boolean;
   /** Why it cannot run now (form incomplete, no node connected). */
   disabledReason?: string | undefined;
@@ -117,12 +131,18 @@ export function TestConnection({
       className="flex min-w-0 flex-col gap-2 rounded-md border border-bd bg-s1 px-3 py-2.5 text-[13px]"
     >
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <span className="min-w-0 flex-1 text-[12px] text-tx3">{disabled && disabledReason ? disabledReason : hint}</span>
+        <span className="min-w-0 flex-1 text-[12px] text-tx3">
+          {disabled && disabledReason ? disabledReason : hint}
+        </span>
         <Button disabled={disabled || state.pending} onClick={state.test}>
-          {state.pending ? 'Testing…' : state.result ? 'Test again' : label}
+          {state.pending ? 'Testing…' : state.result ? again : label}
         </Button>
       </div>
-      {state.result ? <ConnectionResultView result={state.result}>{children}</ConnectionResultView> : null}
+      {state.result ? (
+        <ConnectionResultView result={state.result} pills={pills}>
+          {children}
+        </ConnectionResultView>
+      ) : null}
       {state.stale && !state.pending ? (
         <span className="text-[12px] text-tx3">Changed since the last test: test again.</span>
       ) : null}
