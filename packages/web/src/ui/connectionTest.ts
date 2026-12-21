@@ -18,6 +18,8 @@ export interface ConnectionCheck {
   detail: string | null;
   /** The role that needs it (`git`, `notify`, …): a failed check with a role fails the whole test. */
   needed_by: string | null;
+  /** The test could not tell (VM-2191: a registry push it could not try): neither passed nor failed. */
+  unchecked?: boolean;
 }
 
 /** What a setup test found, in the words a dialog shows. */
@@ -40,15 +42,19 @@ const sentence = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1)}`;
  * lacks fails the test, with the missing scopes in its line (VM-2186: a read-only Gitea token passed as "ok").
  */
 export function fromIntegrationTest(r: IntegrationTestResult, kinds: readonly string[]): ConnectionResult {
-  const checks: ConnectionCheck[] = r.capabilities.map((c) => ({
-    name: c.name,
-    ok: c.ok,
-    detail:
-      [c.missing_scopes.length ? `missing ${c.missing_scopes.join(', ')}` : null, c.detail]
-        .filter(Boolean)
-        .join(' · ') || null,
-    needed_by: roleNeeding(c.name, kinds),
-  }));
+  const checks: ConnectionCheck[] = r.capabilities.map((c) => {
+    // A capability the adapter could not try (`not checked: …`, VM-2191) fails no role; a missing pull token says so in
+    // its detail already (`nodes will not be able to pull: add a pull token`).
+    const unchecked = !c.ok && c.missing_scopes.length === 0 && /^not checked\b/i.test(c.detail ?? '');
+    const scopes = c.missing_scopes.filter((s) => !(s === 'pull token' && c.detail));
+    return {
+      name: c.name,
+      ok: c.ok,
+      detail: [scopes.length ? `missing ${scopes.join(', ')}` : null, c.detail].filter(Boolean).join(' · ') || null,
+      needed_by: unchecked ? null : roleNeeding(c.name, kinds),
+      ...(unchecked ? { unchecked: true } : {}),
+    };
+  });
   const lacking = checks.filter((c) => !c.ok && c.needed_by);
   if (!r.ok) {
     return {

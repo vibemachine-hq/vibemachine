@@ -7842,7 +7842,11 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   else the git token) and the new generic **`oci`** adapter (any OCI registry: registry:2, Zot, a cloud registry
   without an adapter of its own; auth `basic`/`token`/`none`, setting `namespace`; Test and detect follow the
   distribution API's auth flow — `/v2/` with Basic, on a Bearer challenge the realm's token — `registry.catalog` is
-  probed, push is assumed from a working login and delete reported as unknown until a cleanup tries). Pulls only
+  probed; `registry.pull` is checked the way nodes pull (VM-2191: with the pull token, else anonymously; a 401/403 fails
+  it with the gap `pull token`, "nodes will not be able to pull: add a pull token", which degrades health like a missing
+  scope); `registry.push` is checked by opening a blob upload in `<namespace>/vibem-push-probe` and cancelling it
+  (nothing stored; 401/403 = the gap `push`, any other answer `not checked: …`, which fails no role); delete is reported
+  as unknown until a cleanup tries). Pulls only
   (`pullOnly`) use `auth.extra.pull_secret` or go anonymous, never the write secret. Every registry use goes through the
   facet of its provider: `RegistryService.facet()` builds the config from the role's row (VM-1695; `registry.*` before)
   and its vault secrets (`builtin` → `vibemachine`, `gitea` → `gitea`, `external`
