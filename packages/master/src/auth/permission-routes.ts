@@ -251,6 +251,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   finishSetupToken: 'accounts.edit',
   cancelSetupToken: 'accounts.edit',
   refreshAccountLimits: 'accounts.edit',
+  checkAccountLogin: 'accounts.edit',
   wipeNodeAccounts: 'accounts.edit',
   listGitProviders: 'integrations.read',
   getGitProvider: 'integrations.read',

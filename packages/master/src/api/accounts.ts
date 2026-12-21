@@ -1,6 +1,12 @@
 import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import { nodeLoginProvider, type AccountProbes, type AccountService, type SetupTokens } from '../accounts/index.js';
+import {
+  nodeLoginProvider,
+  type AccountLoginChecks,
+  type AccountProbes,
+  type AccountService,
+  type SetupTokens,
+} from '../accounts/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { NodeService } from '../nodes/index.js';
@@ -18,11 +24,18 @@ export function registerAccountRoutes(
   events?: EventBus,
   probes?: AccountProbes,
   setupTokens?: SetupTokens,
+  loginChecks?: AccountLoginChecks,
 ): void {
   // Limits refresh (task 541): one cheap provider call on a node, waits for its answer.
   registerRoute(api, routes.refreshAccountLimits, deps, async ({ params, body, principal }) => {
     if (!probes) throw new HttpError(503, 'unavailable', 'no node registry on this master');
     return probes.refresh(params.id, body, actorOf(principal));
+  });
+  // On-demand login check (VM-2209): the VM-2208 checks of every login of the account now; waits for the answers.
+  registerRoute(api, routes.checkAccountLogin, deps, async ({ params }) => {
+    if (!loginChecks) throw new HttpError(503, 'unavailable', 'no node registry on this master');
+    const r = await loginChecks.checkNow(params.id);
+    return { ...r, account: service.present(r.account) };
   });
   // Claude "Log in here" (task 545): `claude setup-token` on a node, the token straight into the vault.
   registerRoute(api, routes.startSetupToken, deps, ({ body, principal }) => {

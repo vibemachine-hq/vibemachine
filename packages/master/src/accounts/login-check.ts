@@ -11,7 +11,8 @@
  * Only an unambiguous refusal (HTTP 401) turns the account (or its login on that node) invalid with its re-login item;
  * every other answer leaves it as it is. Logins a session or a check proved within the last half interval are skipped.
  */
-import type { Account, AccountAuthCheckResult } from '@vibem/shared';
+import type { Account, AccountAuthCheckResult, AccountLoginCheckResult } from '@vibem/shared';
+import { HttpError } from '../errors.js';
 import { checkApiKey, type FetchLike } from '../integrations/ai-accounts.js';
 import type { NodeService } from '../nodes/service.js';
 import type { AccountService } from './service.js';
@@ -112,6 +113,24 @@ export class AccountLoginChecks {
       this.passing = false;
     }
     return checked;
+  }
+
+  /**
+   * The owner's "Check login" (VM-2209): every login of the account now, also those proven lately; 409 (reason `busy`) while a
+   * check of it (or the periodic pass on it) runs. Invalid logins stay as they are until the owner logs in again.
+   */
+  async checkNow(idOrName: string): Promise<AccountLoginCheckResult> {
+    const account = this.opts.accounts.load(idOrName);
+    if (account.provider !== 'claude' && account.provider !== 'codex') {
+      throw HttpError.badRequest(`account ${account.name} is not a Claude or Codex account: no login to check`);
+    }
+    if (this.busy.has(account.id)) {
+      throw HttpError.conflict(`a login check of account ${account.name} is running; try again in a moment`, {
+        reason: 'busy',
+      });
+    }
+    const checks = await this.run(account, false);
+    return { account: this.opts.accounts.load(account.id), checks };
   }
 
   private recent(at: string | null | undefined): boolean {

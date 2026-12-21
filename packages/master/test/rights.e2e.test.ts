@@ -752,6 +752,8 @@ describe('owner-only actions stay refused for every run type and both controller
       { row: 'tokens.manage: list', call: () => ['GET', '/tokens'] },
       { row: 'tokens.manage: mint an owner token', call: () => ['POST', '/tokens', { scope: 'owner', name: 'x' }] },
       { row: 'inbox.secret_answer: read', call: (f) => ['GET', `/inbox/${foreignInbox[f.project.id]}/secret`] },
+      // VM-2209: the owner's login check of an account (it may turn a login invalid).
+      { row: 'accounts.edit: check an account login', call: () => ['POST', '/accounts/claude-x/check-login'] },
     ]);
   });
 

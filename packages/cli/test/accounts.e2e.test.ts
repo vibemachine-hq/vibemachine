@@ -89,6 +89,17 @@ describe('vibem account', () => {
     expect((await run(['account', 'refresh'])).code).toBe(2);
   });
 
+  it('check: a node login on no connected node has nothing to check (exit 0); JSON lists the checks (VM-2209)', async () => {
+    expect((await run(['account', 'add', 'codex-c', '--provider', 'codex'])).code).toBe(0);
+    const r = await run(['account', 'check', 'codex-c']);
+    expect(r).toMatchObject({ code: 0 });
+    expect(r.out).toMatch(/^Nothing to check for codex-c: no working vault credential and no connected node/);
+    const json = await run(['account', 'check', 'codex-c', '--json']);
+    expect(JSON.parse(json.out)).toMatchObject({ account: { name: 'codex-c' }, checks: [] });
+    expect((await run(['account', 'check', 'nope'])).code).toBe(1);
+    expect((await run(['account', 'check'])).code).toBe(2);
+  });
+
   it('setup-token: start needs a node (409, exit 1); finish validates its flags; an unknown login is 404', async () => {
     const start = await run(['account', 'setup-token', 'start']);
     expect(start.code).toBe(1);

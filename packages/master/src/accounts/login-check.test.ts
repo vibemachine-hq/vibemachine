@@ -179,3 +179,56 @@ describe('AccountLoginChecks (VM-2208)', () => {
     expect(svc.load(off.id).state).toBe('ok');
   });
 });
+
+describe("the owner's Check login (VM-2209)", () => {
+  it('checks every login now, also one proven lately, and answers the account with the outcomes', async () => {
+    const acc = nodeLogin('claude');
+    const fake = fakeNodes({ status: 'ok' });
+    const checks = new AccountLoginChecks({ accounts: svc, nodes: fake.nodes, now: () => now });
+    await checks.pass();
+    expect(fake.calls).toHaveLength(1);
+    // The periodic pass skips the login it just proved; the owner's check does not.
+    await checks.pass();
+    expect(fake.calls).toHaveLength(1);
+    const r = await checks.checkNow(acc.name);
+    expect(fake.calls).toHaveLength(2);
+    expect(r.account.id).toBe(acc.id);
+    expect(r.checks).toEqual([{ node_id: NODE, node_name: 'pi', status: 'ok', reason: null }]);
+  });
+
+  it('a refused login turns invalid with its re-login item; nothing connected answers no checks', async () => {
+    const acc = nodeLogin('codex');
+    const refused = new AccountLoginChecks({
+      accounts: svc,
+      nodes: fakeNodes({ status: 'refused', reason: 'HTTP 401' }).nodes,
+    });
+    const r = await refused.checkNow(acc.id);
+    expect(r.checks).toEqual([{ node_id: NODE, node_name: 'pi', status: 'refused', reason: 'HTTP 401' }]);
+    expect(r.account.node_states[NODE]?.state).toBe('invalid');
+    expect(openItems(acc.id)).toHaveLength(1);
+    const other = nodeLogin('claude');
+    const offline = new AccountLoginChecks({ accounts: svc, nodes: fakeNodes({ status: 'ok' }, false).nodes });
+    expect((await offline.checkNow(other.id)).checks).toEqual([]);
+  });
+
+  it('409 busy while a check of the account runs; 400 for an account without a Claude/Codex login', async () => {
+    const acc = nodeLogin('codex');
+    let release!: () => void;
+    const slow = {
+      canCheckAccountAuth: () => true,
+      accountAuthCheck: () => new Promise<AccountAuthCheckResult>((r) => (release = () => r({ status: 'ok' }))),
+      name: () => 'pi',
+    };
+    const checks = new AccountLoginChecks({ accounts: svc, nodes: slow });
+    const first = checks.checkNow(acc.id);
+    await expect(checks.checkNow(acc.id)).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'conflict',
+      details: { reason: 'busy' },
+    });
+    release();
+    expect((await first).checks).toHaveLength(1);
+    const gemini = svc.create({ provider: 'gemini', name: 'g', kind: 'subscription' } as never, 'owner');
+    await expect(checks.checkNow(gemini.id)).rejects.toMatchObject({ statusCode: 400 });
+  });
+});

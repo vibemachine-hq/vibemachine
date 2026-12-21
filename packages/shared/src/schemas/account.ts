@@ -350,6 +350,34 @@ export const AccountRefreshResult = named(
 );
 export type AccountRefreshResult = z.infer<typeof AccountRefreshResult>;
 
+/**
+ * `POST /accounts/:id/check-login` (VM-2209): the owner's on-demand login check (VM-2208) of the vault credential and
+ * each connected node holding the login, with calls that spend no limits. `refused` turned that login invalid.
+ */
+export const AccountLoginCheck = named(
+  'AccountLoginCheck',
+  z.object({
+    /** null = the vault credential, checked by the master. */
+    node_id: Ulid.nullable(),
+    node_name: z.string().nullable(),
+    /** `ok`: the provider accepted it; `refused`: expired or revoked (log in again); `unchecked`: nothing could tell. */
+    status: z.enum(['ok', 'refused', 'unchecked']),
+    reason: z.string().nullable(),
+  }),
+);
+export type AccountLoginCheck = z.infer<typeof AccountLoginCheck>;
+
+export const AccountLoginCheckResult = named(
+  'AccountLoginCheckResult',
+  z.object({
+    account: Account,
+    /** Empty: nothing to check (no vault credential, no connected node holding the login, or all of them invalid). */
+    checks: z.array(AccountLoginCheck),
+  }),
+  "An account's login check: the vault credential and each connected node holding its login (VM-2209)",
+);
+export type AccountLoginCheckResult = z.infer<typeof AccountLoginCheckResult>;
+
 /** `POST /accounts/setup-token` body (task 545): optionally the node that runs `claude setup-token`. */
 export const SetupTokenStart = named('SetupTokenStart', z.object({ node: NonEmptyString.optional() }));
 export type SetupTokenStart = z.infer<typeof SetupTokenStart>;

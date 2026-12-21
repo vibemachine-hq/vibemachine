@@ -20,13 +20,14 @@ import {
   planLabel,
   windowCapacity,
   type Account,
+  type AccountLoginCheckResult,
   type AccountRefreshResult,
   type ConfigDocument,
   type Node,
   type UsageReport,
   type UsageWindow,
 } from '@vibem/shared';
-import { ArrowDown, ArrowUp, KeyRound, Pencil, Plus, RefreshCw } from 'lucide-react';
+import { ArrowDown, ArrowUp, KeyRound, Pencil, Plus, RefreshCw, ShieldCheck } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { EntityLink } from '../ui/EntityLink.js';
 import { holdInView } from '../ui/scroll.js';
@@ -874,6 +875,76 @@ function useRefreshLimits(a: Account, now: number) {
   return { pending: refresh.isPending, ask: () => setConfirm(true), outcome, dialog };
 }
 
+/**
+ * Text of a login check under the account (VM-2209): one line, the worst outcome first. `failed` = a login was refused
+ * (it turned invalid; the account's state shows how to log in again).
+ */
+export function loginCheckOutcome(r: { checks: AccountLoginCheckResult['checks']; account?: Pick<Account, 'state'> }): {
+  text: string;
+  failed: boolean;
+} {
+  const where = (c: AccountLoginCheckResult['checks'][number]) => (c.node_name ? `on ${c.node_name}` : 'in the vault');
+  if (r.checks.length === 0) {
+    // Invalid logins are not checked again: only a new login brings them back.
+    return {
+      text:
+        r.account?.state === 'invalid'
+          ? 'Nothing to check: its login is invalid — log in again first'
+          : 'Nothing to check: no working vault credential and no connected node that holds its login',
+      failed: false,
+    };
+  }
+  const refused = r.checks.filter((c) => c.status === 'refused');
+  const unchecked = r.checks.filter((c) => c.status === 'unchecked');
+  const ok = r.checks.filter((c) => c.status === 'ok');
+  const parts: string[] = [];
+  if (refused.length) {
+    parts.push(
+      `Login refused ${refused.map(where).join(', ')}${refused[0]!.reason ? `: ${refused[0]!.reason}` : ''} — log in again`,
+    );
+  }
+  if (ok.length) parts.push(`${refused.length ? 'accepted' : 'Login accepted'} ${ok.map(where).join(', ')}`);
+  if (unchecked.length) {
+    parts.push(
+      `${parts.length ? 'not checked' : 'Could not check'} ${unchecked.map(where).join(', ')}` +
+        `${unchecked[0]!.reason ? `: ${unchecked[0]!.reason}` : ''}`,
+    );
+  }
+  return { text: parts.join('; '), failed: refused.length > 0 };
+}
+
+/**
+ * The owner's login check of an account (VM-2209): calls that spend no limits, so no confirm. The answer carries the
+ * stored account (a refused login turned invalid); `outcome` renders where the caller puts it.
+ */
+function useCheckLogin(a: Account) {
+  const qc = useQueryClient();
+  const check = useMutation({
+    mutationFn: () => api.ops.checkAccountLogin({ params: { id: a.id } }) as Promise<AccountLoginCheckResult>,
+    onSuccess: (r) => {
+      qc.setQueryData<Account[]>(ACCOUNTS_KEYS.list, (list) =>
+        list?.map((x) => (x.id === r.account.id ? r.account : x)),
+      );
+    },
+  });
+  const result = check.data ? loginCheckOutcome(check.data) : null;
+  const text = result?.text ?? (check.error ? errorMessage(check.error) : null);
+  const failed = !!check.error || !!result?.failed;
+  const outcome =
+    text && !check.isPending ? (
+      <p
+        data-testid="login-check-outcome"
+        className={`text-[11px] break-words ${failed ? 'text-red' : 'text-tx3'}`}
+        aria-live="polite"
+      >
+        {text}
+      </p>
+    ) : null;
+  // Only Claude and Codex logins can be checked.
+  const can = a.provider === 'claude' || a.provider === 'codex';
+  return { can, pending: check.isPending, run: () => check.mutate(), outcome };
+}
+
 /** Replace token / Re-login of a vault-backed account (its credential dialog, a fixed overlay). */
 function ReplaceCredential({ a }: { a: Account }) {
   const [relogin, setRelogin] = useState(false);
@@ -899,6 +970,7 @@ function ReplaceCredential({ a }: { a: Account }) {
 /** "Refresh limits" (task 541) and Replace token under the account. */
 function RefreshLimits({ a, now }: { a: Account; now: number }) {
   const r = useRefreshLimits(a, now);
+  const login = useCheckLogin(a);
   return (
     <div className="mt-1 min-w-0">
       <div className="flex flex-wrap items-center gap-x-3">
@@ -912,9 +984,23 @@ function RefreshLimits({ a, now }: { a: Account; now: number }) {
           <RefreshCw size={12} aria-hidden="true" className={r.pending ? 'animate-spin' : ''} />
           {r.pending ? 'Asking the provider…' : 'Refresh limits'}
         </button>
+        {login.can ? (
+          <button
+            type="button"
+            onClick={login.run}
+            disabled={login.pending}
+            aria-label={`Check login of ${a.name}`}
+            title="Asks the provider whether the login still works, without a model call (no limits used)"
+            className="inline-flex min-h-7 items-center gap-1 rounded text-[12px] text-tx2 hover:text-tx disabled:opacity-60 max-md:min-h-11"
+          >
+            <ShieldCheck size={12} aria-hidden="true" />
+            {login.pending ? 'Checking…' : 'Check login'}
+          </button>
+        ) : null}
         <ReplaceCredential a={a} />
       </div>
       {r.outcome}
+      {login.outcome}
       {r.dialog}
     </div>
   );
@@ -926,6 +1012,7 @@ function RefreshLimits({ a, now }: { a: Account; now: number }) {
  */
 function SimpleAccountActions({ a, now }: { a: Account; now: number }) {
   const r = useRefreshLimits(a, now);
+  const login = useCheckLogin(a);
   const { test, result } = useAccountTest(a.id);
   const integrated = useIntegrations().data?.some((i) => i.id === a.id) ?? false;
   const items: RowMenuItem[] = [
@@ -935,6 +1022,16 @@ function SimpleAccountActions({ a, now }: { a: Account; now: number }) {
       disabled: r.pending,
       onSelect: r.ask,
     },
+    ...(login.can
+      ? [
+          {
+            label: login.pending ? 'Checking…' : 'Check login',
+            aria: `Check login of ${a.name}`,
+            disabled: login.pending,
+            onSelect: login.run,
+          },
+        ]
+      : []),
     ...(integrated
       ? [
           {
@@ -953,6 +1050,7 @@ function SimpleAccountActions({ a, now }: { a: Account; now: number }) {
         <ReplaceCredential a={a} />
       </div>
       {r.outcome}
+      {login.outcome}
       <AccountTestResult result={result} />
       {r.dialog}
     </div>

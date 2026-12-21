@@ -378,7 +378,7 @@ const tls: DoctorCheckDef = {
 
 /**
  * When something last proved the account's login (VM-2208): a session, a key check or the login check every 6 h set
- * `checked_at` (vault credential) or a node's `last_ok_at`.
+ * `checked_at` (vault credential) or a node's `last_ok_at`. The owner's Check login (VM-2209) proves it at once.
  */
 function proof(a: Account, now: number): string {
   const times = [
@@ -388,7 +388,9 @@ function proof(a: Account, now: number): string {
   ]
     .map((t) => (t ? Date.parse(t) : NaN))
     .filter((t) => Number.isFinite(t));
-  if (!times.length) return 'login not proven yet (a login check runs every 6 h; a session proves it too)';
+  if (!times.length) {
+    return `login not proven yet (a login check runs every 6 h; check it now: \`vibem account check ${a.name}\`)`;
+  }
   const age = Math.max(0, now - Math.max(...times));
   return `login proven ${age < HOUR ? 'within the hour' : `${ago(age)} ago`}`;
 }

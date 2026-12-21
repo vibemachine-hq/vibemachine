@@ -2679,8 +2679,11 @@ export async function buildApp({
       app.addHook('onClose', async () => void off());
     }
   }
-  if (accountService && nodeService && accountLoginCheck) {
-    const loginChecks = new AccountLoginChecks({
+  // The login checks (VM-2208) answer the owner's "Check login" (VM-2209) on every master; the periodic pass only with
+  // `accountLoginCheck`.
+  let accountLoginChecks: AccountLoginChecks | undefined;
+  if (accountService && nodeService) {
+    accountLoginChecks = new AccountLoginChecks({
       accounts: accountService,
       nodes: {
         canCheckAccountAuth: (id) => nodeService.canCheckAccountAuth(id),
@@ -2691,6 +2694,9 @@ export async function buildApp({
       now,
       log: (msg, data) => app.log.warn(data ?? {}, msg),
     });
+  }
+  if (accountLoginChecks && accountLoginCheck) {
+    const loginChecks = accountLoginChecks;
     let loginTimer: NodeJS.Timeout | undefined;
     const loginTick = () =>
       void loginChecks.pass().catch((err: unknown) => app.log.warn({ err }, 'account login check failed'));
@@ -5663,7 +5669,16 @@ export async function buildApp({
       }
       if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus, inlineSecrets);
       if (db && accountService) {
-        registerAccountRoutes(api, { repos: db.repos }, accountService, nodeService, bus, accountProbes, setupTokens);
+        registerAccountRoutes(
+          api,
+          { repos: db.repos },
+          accountService,
+          nodeService,
+          bus,
+          accountProbes,
+          setupTokens,
+          accountLoginChecks,
+        );
       }
       if (db) {
         // Container registry test through a node (task VM-206).

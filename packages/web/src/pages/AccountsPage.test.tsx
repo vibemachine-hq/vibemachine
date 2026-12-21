@@ -17,6 +17,7 @@ import {
   moveName,
   poolOrder,
   refreshOutcome,
+  loginCheckOutcome,
   CHOICE_LABEL,
   priorityMoves,
   priorityRanks,
@@ -677,6 +678,9 @@ describe('AccountsPage in simple mode (VM-2205)', () => {
       '>health ok<',
       'aria-label="Test claude-main"',
       'aria-label="Refresh limits of claude-main"',
+      // VM-2209: Check login beside Refresh limits.
+      'aria-label="Check login of claude-main"',
+      'aria-label="Check login of codex-main"',
     ])
       expect(expert, t).toContain(t);
     expect(expert).not.toContain('data-on-demand');
@@ -693,5 +697,38 @@ describe('AccountsPage in simple mode (VM-2205)', () => {
     // Expert names the node in its Nodes column instead.
     expect(expert).not.toContain('login invalid on');
     expect(expert).toMatch(/pi5(<!-- -->)? ✕/);
+  });
+});
+
+describe('Check login (VM-2209)', () => {
+  const vault = { node_id: null, node_name: null };
+  const pi = { node_id: '01N1', node_name: 'pi5' };
+  it('says nothing was checked, all accepted, or the refusal first with the fix', () => {
+    expect(loginCheckOutcome({ checks: [] })).toEqual({
+      text: 'Nothing to check: no working vault credential and no connected node that holds its login',
+      failed: false,
+    });
+    expect(loginCheckOutcome({ checks: [], account: { state: 'invalid' } }).text).toBe(
+      'Nothing to check: its login is invalid — log in again first',
+    );
+    expect(loginCheckOutcome({ checks: [{ ...vault, status: 'ok', reason: null }] })).toEqual({
+      text: 'Login accepted in the vault',
+      failed: false,
+    });
+    expect(
+      loginCheckOutcome({
+        checks: [
+          { ...vault, status: 'ok', reason: null },
+          { ...pi, status: 'refused', reason: 'HTTP 401' },
+          { node_id: '01N2', node_name: 'mini', status: 'unchecked', reason: 'access token expired' },
+        ],
+      }),
+    ).toEqual({
+      text: 'Login refused on pi5: HTTP 401 — log in again; accepted in the vault; not checked on mini: access token expired',
+      failed: true,
+    });
+    expect(loginCheckOutcome({ checks: [{ ...pi, status: 'unchecked', reason: 'busy' }] }).text).toBe(
+      'Could not check on pi5: busy',
+    );
   });
 });

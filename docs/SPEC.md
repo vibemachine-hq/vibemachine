@@ -2830,7 +2830,11 @@ dev|test|merge] [--global]`.
   worded as found by a login check; `unchecked` changes nothing. The doctor's `account` check fails for a node login
   refused on every node it has, warns while other nodes or a vault credential still work, and names when the login was
   last proven. Off on test masters (`VIBEM_TESTING=1`) unless `VIBEM_ACCOUNT_LOGIN_CHECK=1`;
-  `VIBEM_ACCOUNT_LOGIN_CHECK=0` turns it off.
+  `VIBEM_ACCOUNT_LOGIN_CHECK=0` turns it off. The owner runs the same check of one account at any time (VM-2209):
+  **Check login** beside Refresh limits on the AI accounts page (simple mode: in the account's menu), `POST
+  /accounts/:id/check-login` or `vibem account check <a>`; it also checks logins proven lately, answers each outcome
+  and the stored account, and is refused (409, reason `busy`) while a check of the account runs. Available on every
+  master, also where the periodic pass is off.
 - Budgets (task 55, `packages/master/src/usage/budget.ts`), checked after every recorded usage event and before the
   scheduler starts a project: a run whose cost reaches the project's effective `budget.per_run_usd` is stopped (reason
   `budget: …`) with one non-blocking `limit` item; the next run has a fresh budget. `budget.daily_usd` set in the

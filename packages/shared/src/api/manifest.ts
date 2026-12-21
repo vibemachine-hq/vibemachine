@@ -474,6 +474,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   deleteAccount: { operationId: 'deleteAccount', method: 'DELETE', path: '/accounts/:id', body: false, deprecated: {"since_version":"0.4.0","since_date":"2026-12-06","removal_version":"0.6.0","removal_date":"2027-02-04","use":"DELETE /integrations/:ref","successor":"/integrations/:ref"} },
   loginAccount: { operationId: 'loginAccount', method: 'POST', path: '/accounts/:id/login', body: true },
   refreshAccountLimits: { operationId: 'refreshAccountLimits', method: 'POST', path: '/accounts/:id/refresh-limits', body: true },
+  checkAccountLogin: { operationId: 'checkAccountLogin', method: 'POST', path: '/accounts/:id/check-login', body: false },
   startSetupToken: { operationId: 'startSetupToken', method: 'POST', path: '/accounts/setup-token', body: true },
   finishSetupToken: { operationId: 'finishSetupToken', method: 'POST', path: '/accounts/setup-token/:login_id', body: true },
   cancelSetupToken: { operationId: 'cancelSetupToken', method: 'DELETE', path: '/accounts/setup-token/:login_id', body: false },

@@ -33,6 +33,7 @@ import {
   AccountPatch,
   AccountRefreshRequest,
   AccountRefreshResult,
+  AccountLoginCheckResult,
   AccountUsageQuery,
   AccountUsageReport,
   SetupTokenFinish,
@@ -5589,6 +5590,17 @@ const nodeRoutes = defineRoutes({
     params: AccountParams,
     body: AccountRefreshRequest,
     response: AccountRefreshResult,
+  },
+  checkAccountLogin: {
+    method: 'POST',
+    path: '/accounts/:id/check-login',
+    summary:
+      "Check the account's logins now (VM-2209): the vault credential and each connected node holding it, with calls " +
+      'that spend no limits; a refused login turns invalid with its re-login item. 409 (reason `busy`) while one runs',
+    tags: ['accounts'],
+    scopes: [O],
+    params: AccountParams,
+    response: AccountLoginCheckResult,
   },
   startSetupToken: {
     method: 'POST',
