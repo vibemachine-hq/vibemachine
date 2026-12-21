@@ -181,8 +181,54 @@ describe('runChecks', () => {
     });
     expect(m.find((c) => c.id === 'account.A4')).toMatchObject({
       status: 'ok',
-      detail: 'ok, vault credential, usable on every node',
+      detail: expect.stringMatching(/^ok, vault credential, usable on every node, login not proven yet/),
     });
+  });
+
+  it('a node login refused (run or login check, VM-2208): fail on its only node, warn while others work', async () => {
+    const refused = { state: 'invalid', reason: 'HTTP 401: token revoked', invalid_at: null, last_ok_at: null };
+    const m = await runChecks(
+      deps({
+        accounts: () => [
+          account({ id: 'A1', name: 'solo', secret: null, node_states: { N1: refused } } as Partial<Account>),
+          account({
+            id: 'A2',
+            name: 'two',
+            secret: null,
+            nodes: ['N1', 'N2'],
+            node_states: { N1: refused },
+          } as Partial<Account>),
+        ],
+      }),
+    );
+    expect(m.find((c) => c.id === 'account.A1')).toMatchObject({
+      status: 'fail',
+      detail: expect.stringContaining('token revoked'),
+      fix: expect.stringContaining('vibem account login solo --node'),
+    });
+    expect(m.find((c) => c.id === 'account.A2')).toMatchObject({
+      status: 'warn',
+      detail: expect.stringContaining('runs use it elsewhere'),
+    });
+  });
+
+  it('an ok account says when its login was last proven (VM-2208)', async () => {
+    const m = await runChecks(
+      deps({
+        accounts: () => [
+          account({ id: 'A1', checked_at: new Date(NOW - 5 * 3_600_000).toISOString() }),
+          account({
+            id: 'A2',
+            name: 'fresh',
+            node_states: {
+              N1: { state: 'ok', reason: null, invalid_at: null, last_ok_at: new Date(NOW - 60_000).toISOString() },
+            },
+          } as Partial<Account>),
+        ],
+      }),
+    );
+    expect(m.find((c) => c.id === 'account.A1')?.detail).toMatch(/login proven 5 h ago$/);
+    expect(m.find((c) => c.id === 'account.A2')?.detail).toMatch(/login proven within the hour$/);
   });
 
   it('an account whose vault secret is gone (VM-1247): fail, or warn while node logins still work', async () => {

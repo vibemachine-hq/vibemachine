@@ -44,6 +44,7 @@ import type { TunnelResolver } from './tunnel.js';
 import { checkOnNode, type McpCheckResult, type McpCheckTarget } from './mcp-check.js';
 import { McpSidecars } from './mcp-sidecar.js';
 import { probeAccount, type AccountProbeOptions } from './account-probe.js';
+import { checkAccountLogin } from './account-auth.js';
 import { SETUP_TOKEN_TTL_MS, SetupTokenLogins } from './setup-token.js';
 import { DockerRuntime } from './docker/runtime.js';
 import { hostRuntimeMode } from './host/detect.js';
@@ -102,6 +103,7 @@ export type NodeCapabilityOptions = Required<
     | 'terminals'
     | 'accountLogin'
     | 'accountProbe'
+    | 'accountAuthCheck'
     | 'setupToken'
     | 'allowInsecureSecrets'
     | 'inspectHost'
@@ -146,6 +148,7 @@ export const NODE_CAPABILITIES = [
   'terminals',
   'accountLogin',
   'accountProbe',
+  'accountAuthCheck',
   'setupToken',
   'tools',
   'allowInsecureSecrets',
@@ -676,6 +679,8 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       return login.start(key, provider, onDone);
     },
     accountProbe: (probe, secrets) => probeAccount(probe, secrets, probeOpts),
+    // Login check (VM-2208): the login's credential file and the provider's free usage endpoint, no model call.
+    accountAuthCheck: (check) => checkAccountLogin(check, { dataDir: input.dataDir, locks: probeOpts.locks }),
     setupToken,
     allowInsecureSecrets: /^(?:1|true|yes)$/i.test(input.env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? ''),
     deployTargets,

@@ -324,6 +324,14 @@ export interface NodeAgentOptions {
     secrets: () => Promise<Record<string, string>>,
   ) => Promise<object>;
   /**
+   * `account.auth_check` (VM-2208, `hello.capabilities.account_auth_check`): is a node login still accepted? Without it
+   * `unsupported`.
+   */
+  accountAuthCheck?: (input: {
+    account: { id: string; name: string };
+    provider: 'claude' | 'codex';
+  }) => Promise<object>;
+  /**
    * `account.setup_token*` (protocol 23, task 545): Claude "Log in here" — `claude setup-token` in a throwaway
    * container; `start` resolves with the authorize URL, `code` with the token (sent to the master only). Without it
    * `unsupported`.
@@ -967,6 +975,12 @@ export class NodeAgent {
       const input = { probeId, account: msg.account, provider: msg.provider };
       const handler = probe && (() => probe(input, () => this.requestSecrets(probeId)));
       void this.command(ws, msg.request_id, handler, 'this node cannot probe accounts');
+      return;
+    }
+    if (msg.type === 'account.auth_check') {
+      const check = this.opts.accountAuthCheck;
+      const input = { account: msg.account, provider: msg.provider };
+      void this.command(ws, msg.request_id, check && (() => check(input)), 'this node cannot check account logins');
       return;
     }
     if (msg.type === 'tools.list' || msg.type === 'tools.update' || msg.type === 'tools.rollback') {
