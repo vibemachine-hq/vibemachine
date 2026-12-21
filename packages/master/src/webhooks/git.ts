@@ -145,6 +145,8 @@ export interface GitWebhookOptions {
   tasks: Pick<TaskService, 'create' | 'handoff'>;
   /** An authenticated delivery for a project arrived: webhooks reach the master (integration polling, VM-859). */
   delivered?: (projectId: string) => void;
+  /** A delivery for a project was refused for a bad or missing signature/token (VM-2195: counted on the card). */
+  rejected?: (projectId: string) => void;
   events?: EventBus;
   log?: (msg: string, data?: Record<string, unknown>) => void;
 }
@@ -448,6 +450,7 @@ export class GitWebhooks {
     }
     const authentic = kind === 'gitlab' ? validToken(secret, meta.token) : validSignature(raw, secret, meta.signature);
     if (!authentic) {
+      this.opts.rejected?.(project.id);
       const what = kind === 'gitlab' ? 'token' : 'signature';
       return { status: 401, body: { error: { code: 'unauthorized', message: `bad or missing ${what}` } } };
     }

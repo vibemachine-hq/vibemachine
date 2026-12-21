@@ -337,6 +337,11 @@ export const GitWebhookInstall = named(
       .max(500)
       .regex(/^https?:\/\/[^\s/@]+(?:\/[^\s@]*)?$/, 'expected an http(s) URL without credentials')
       .optional(),
+    /**
+     * Seconds to wait for the provider's test delivery after installing (VM-2195; default 0: the ping is sent, not
+     * waited for). The answer's `ping` says whether it arrived.
+     */
+    wait_s: z.int().min(0).max(60).optional(),
   }),
 );
 export type GitWebhookInstall = z.infer<typeof GitWebhookInstall>;
@@ -353,6 +358,12 @@ export const GitWebhookInstallResult = named(
         message: z.string().nullable(),
       }),
     ),
+    /**
+     * The provider's test delivery (VM-2195): `received` within `wait_s`, `not_received` (the git server did not reach
+     * the master, or its signature was refused), `sent` (not waited for), `not_sent` (no hook installed, or a
+     * provider without a harmless test event: GitLab, Bitbucket).
+     */
+    ping: z.enum(['received', 'not_received', 'sent', 'not_sent']).optional(),
   }),
 );
 export type GitWebhookInstallResult = z.infer<typeof GitWebhookInstallResult>;

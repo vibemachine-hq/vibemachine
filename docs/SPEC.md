@@ -8024,6 +8024,15 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   `Retry-After` or the reset; other failures double the interval (at most 1 h) until a pass succeeds. Poll state and
   the budget live in memory (a restart begins with a baseline pass). Tracker-only providers (Jira Cloud, VM-846)
   are read by the provider sync's own pass (`git.poll_minutes`), not by this poller.
+- **Webhook checks (task VM-2195)**. Installing a project's webhooks (`POST /projects/:id/git/webhooks`, the project's
+  Repos & Git page › Install webhooks) sends each installed hook a harmless test delivery (Gitea's test push with
+  before = after, GitHub's `ping`; none for GitLab, whose test re-sends a real push, or Bitbucket) and may wait for it
+  (`wait_s`): `ping` says whether an authenticated delivery came. The integration's `events` add the last install,
+  `no_delivery_since_install` (10 min after an install without a delivery) and the deliveries refused for a bad
+  signature or token. `webhook` mode never polls, so a merge VibeMachine pushed to a provider repo of the integration
+  that brought no delivery within an hour opens one `health` item `integration-webhook:<id>`; silence alone opens
+  nothing (a quiet repo sends nothing either). The next delivery or another mode resolves it. All of it lives in memory
+  like the poll state.
 
 #### 17.44.4 Credentials
 - Credentials are **secret refs**, never values in the integration row, its API answers, events, logs, audit or the

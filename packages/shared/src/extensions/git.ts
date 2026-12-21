@@ -688,6 +688,12 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
    */
   branchPushAccess?(repo: string, branch: string): Promise<BranchPushAccess | null>;
   ensureWebhook?(input: EnsureWebhookInput): Promise<{ status: 'created' | 'updated'; events: string[] }>;
+  /**
+   * Asks the provider to deliver a harmless test event to the repo's webhook with this URL now (VM-2195: Gitea's test
+   * delivery, a push of the head with before = after; GitHub's `ping`). False when there is no such hook. Providers
+   * whose test re-sends a real event (GitLab) leave it out.
+   */
+  pingWebhook?(input: { repo: string; url: string }): Promise<boolean>;
 }
 
 /** Provider used when none is configured: every operation fails with `not_configured`. */

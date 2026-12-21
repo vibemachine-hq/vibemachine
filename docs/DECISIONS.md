@@ -6147,3 +6147,15 @@ to pull: add a pull token" in the dialog, the card's health and the `integration
 assumed from a working login: the Test opens a blob upload and cancels it at once (no blob or manifest is written); when
 the registry answers something else the capability reads `not checked: …` and fails no role, so a registry that cannot
 be probed this way still saves without "anyway".
+
+### 2026-12-21 — Webhook silence counts only after a push VibeMachine made (VM-2195)
+
+Research VM-2178 (case W1): in "Webhooks" mode the master never polls, so a git server that cannot reach it (or signs
+with another secret) loses every event without a word. The task asked for a health item on "a long silence", but a quiet
+repo sends nothing either, so silence alone would raise false alarms on every idle project. The item
+`integration-webhook:<id>` opens only when a merge VibeMachine itself pushed to a provider repo of the integration
+(`run.merged`, `task.merged`) brought no authenticated delivery within an hour; the next delivery or another mode
+resolves it. Installing webhooks sends a harmless test delivery (Gitea's before = after push, GitHub's `ping`) and can
+wait for it, so the owner learns at install time whether the server reaches the master. GitLab gets no test delivery:
+its hook test re-sends a real push, which could start push pipelines. Install times, deliveries and refused signatures
+live in memory like the rest of the poll state.

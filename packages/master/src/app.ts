@@ -4468,7 +4468,16 @@ export async function buildApp({
           {
             repos: db.repos,
             ...(providerSync ? { sync: providerSync } : {}),
-            ...(secretVault ? { webhooks: { vault: secretVault, gitFor: projectGit, baseUrl: env.gitBaseUrl } } : {}),
+            ...(secretVault
+              ? {
+                  webhooks: {
+                    vault: secretVault,
+                    gitFor: projectGit,
+                    baseUrl: env.gitBaseUrl,
+                    ...(integrationPoller ? { deliveries: integrationPoller } : {}),
+                  },
+                }
+              : {}),
           },
         );
         // Git server webhooks (Gitea, GitHub, GitLab; tasks VM-14, VM-781): public, authenticated by the delivery.
@@ -4480,7 +4489,12 @@ export async function buildApp({
             gitFor: projectGit,
             ...(ciRuns ? { ciRuns } : {}),
             tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
-            ...(integrationPoller ? { delivered: (id: string) => integrationPoller.noteWebhook(id) } : {}),
+            ...(integrationPoller
+              ? {
+                  delivered: (id: string) => integrationPoller.noteWebhook(id),
+                  rejected: (id: string) => integrationPoller.noteRejected(id),
+                }
+              : {}),
             ...(bus ? { events: bus } : {}),
             log: (msg, data) => app.log.warn(data ?? {}, msg),
           }).register(api);

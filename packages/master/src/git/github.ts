@@ -733,6 +733,16 @@ export class GitHubProvider implements GitProvider {
     return { status: existing ? 'updated' : 'created', events: [...input.events] };
   }
 
+  /** GitHub's `ping` to the hook with this URL (VM-2195). */
+  async pingWebhook(input: { repo: string; url: string }): Promise<boolean> {
+    const repo = await this.repoPath(input.repo);
+    const hooks = await this.pages<{ id: number; config?: { url?: string } }>(`${repo}/hooks`);
+    const hook = hooks.find((h) => h.config?.url === input.url);
+    if (!hook) return false;
+    await this.request('POST', `${repo}/hooks/${hook.id}/pings`);
+    return true;
+  }
+
   async branchHead(name: string, branch: string): Promise<string | null> {
     const repo = await this.repoPath(name);
     const r = await this.request<{ object?: { sha?: string } }>('GET', `${repo}/git/ref/heads/${encPath(branch)}`, {

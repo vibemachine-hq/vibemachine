@@ -456,6 +456,18 @@ export class FakeGitProvider implements GitProvider {
     return { status: i >= 0 ? 'updated' : 'created', events: [...input.events] };
   }
 
+  /** Pings requested (VM-2195): `repo url`; `onPing` delivers it like the provider would. */
+  readonly pings: string[] = [];
+  onPing?: (input: { repo: string; url: string }) => void;
+
+  async pingWebhook(input: { repo: string; url: string }): Promise<boolean> {
+    this.guard(`pingWebhook:${input.repo}`);
+    if (!(this.webhooks.get(input.repo) ?? []).some((h) => h.url === input.url)) return false;
+    this.pings.push(`${input.repo} ${input.url}`);
+    this.onPing?.(input);
+    return true;
+  }
+
   async branchHead(repo: string, branch: string): Promise<string | null> {
     this.guard(`branchHead:${repo}:${branch}`);
     return this.heads.get(`${repo}:${branch}`) ?? null;
