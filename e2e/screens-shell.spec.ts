@@ -914,21 +914,24 @@ test('sweep: nodes, accounts and usage screens', { tag: '@both' }, async ({ page
         // Only what is on screen: a closed fold's content and CSS-hidden columns are not rendered text.
         const shown = () => main.innerText();
         const heading = (name: string) => main.getByRole('heading', { name, exact: true }).filter({ visible: true });
+        // Card headings expert Usage has and simple Usage hides; the KPI tiles (Average run, Cache reads) are labels, not
+        // headings, so they are checked by their text.
         const USAGE_EXPERT = [
-          'Average run',
-          'Cache reads',
           'Most expensive runs',
           'Where the money goes',
           'Top runs by cost in the range',
           'Run ends',
           'Nodes',
         ];
+        const USAGE_TILES = ['Average run', 'Cache reads'];
         const accounts = await api<{ items: { nodes: string[]; node_states: Record<string, { state: string }> }[] }>(
           page,
           '/accounts?limit=100',
         );
         const invalidLogin = accounts.items.some((a) => a.nodes.some((n) => a.node_states[n]?.state === 'invalid'));
         const tabs = page.getByRole('navigation', { name: 'Integration kinds' });
+        // A tab's name runs into its count ("Registry1"), so the label must not be followed by a letter (not \b).
+        const tab = (t: string) => tabs.getByRole('link', { name: new RegExp(`^${t}(?![A-Za-z])`) });
         try {
           for (const size of [DESKTOP, PHONE]) {
             await page.setViewportSize(size);
@@ -946,7 +949,7 @@ test('sweep: nodes, accounts and usage screens', { tag: '@both' }, async ({ page
               if (simple) {
                 for (const t of USAGE_EXPERT) await expect(heading(t), `simple Usage: ${t}`).toHaveCount(0);
                 const text = await shown();
-                for (const t of ['Average run', 'Cache reads', 'By account', 'limit windows as the provider reports'])
+                for (const t of [...USAGE_TILES, 'By account', 'limit windows as the provider reports'])
                   expect(text, `simple Usage shows "${t}"`).not.toContain(t);
                 await expect(main.locator('[data-csv]')).toHaveCount(0);
                 await expect(main.getByRole('button', { name: 'Models', exact: true })).toHaveCount(0);
@@ -963,6 +966,11 @@ test('sweep: nodes, accounts and usage screens', { tag: '@both' }, async ({ page
                 await expect(heading('Run ends')).toHaveCount(0);
               } else {
                 for (const t of USAGE_EXPERT) await expect(heading(t), `expert Usage: ${t}`).toBeVisible();
+                for (const t of USAGE_TILES)
+                  await expect(
+                    main.getByText(t, { exact: true }).filter({ visible: true }),
+                    `expert Usage: ${t}`,
+                  ).toHaveCount(1);
                 await expect(main.locator('[data-csv]').first()).toBeVisible();
                 await expect(main.getByRole('button', { name: 'Models', exact: true })).toBeVisible();
                 await expect(main.getByRole('button', { name: 'By account', exact: true })).toBeVisible();
@@ -1000,8 +1008,7 @@ test('sweep: nodes, accounts and usage screens', { tag: '@both' }, async ({ page
                 await expect(page.getByRole('menuitem', { name: /^Refresh limits of / }).first()).toBeVisible();
                 await page.keyboard.press('Escape');
                 await expect(page.getByRole('menu')).toHaveCount(0);
-                for (const t of ['Registry', 'Trackers', 'Deploy', 'MCP'])
-                  await expect(tabs.getByRole('link', { name: new RegExp(`^${t}\\b`) })).toHaveCount(0);
+                for (const t of ['Registry', 'Trackers', 'Deploy', 'MCP']) await expect(tab(t)).toHaveCount(0);
               } else {
                 for (const t of ['Logins per node', 'pool: ', 'by priority, then headroom', 'limits.on_limit'])
                   expect(text, `expert AI accounts lacks "${t}"`).toContain(t);
@@ -1014,8 +1021,7 @@ test('sweep: nodes, accounts and usage screens', { tag: '@both' }, async ({ page
                     .first(),
                 ).toBeVisible();
                 await expect(main.locator('details[data-on-demand]')).toHaveCount(0);
-                for (const t of ['Registry', 'Trackers', 'Deploy', 'MCP'])
-                  await expect(tabs.getByRole('link', { name: new RegExp(`^${t}\\b`) })).toHaveCount(1);
+                for (const t of ['Registry', 'Trackers', 'Deploy', 'MCP']) await expect(tab(t)).toHaveCount(1);
               }
               await check(page, w, info, `vm2205-accounts-${mode}-${size.width}`);
 
