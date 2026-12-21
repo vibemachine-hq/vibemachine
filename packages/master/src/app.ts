@@ -155,7 +155,15 @@ import { DesignReviewRouter } from './inbox/design-review-router.js';
 import { OwnerCheckBuilds } from './tasks/owner-check-build.js';
 import { registerLaneRoutes } from './api/lanes.js';
 import { LaneService } from './lanes/index.js';
-import { AccountProbes, AccountService, SetupTokens, type AccountMode } from './accounts/index.js';
+import {
+  AccountLoginChecks,
+  AccountProbes,
+  AccountService,
+  LOGIN_CHECK_FIRST_MS,
+  LOGIN_CHECK_INTERVAL_MS,
+  SetupTokens,
+  type AccountMode,
+} from './accounts/index.js';
 import {
   attachmentArtifacts,
   type AttachmentSources,
@@ -542,6 +550,11 @@ export interface AppDeps {
    * = no scheduled checks, and a check by hand reports that there is no source.
    */
   releaseSource?: ReleaseSource;
+  /**
+   * The periodic login check of Claude/Codex accounts (VM-2208): calls the providers' free endpoints every 6 h.
+   * `server.ts` turns it on (off for test masters unless `VIBEM_ACCOUNT_LOGIN_CHECK=1`); omitted (tests) = off.
+   */
+  accountLoginCheck?: boolean;
   /** File for what the update check found (`server.ts`: `<data dir>/update-check.json`); in memory when omitted. */
   releaseStateFile?: string;
   /** Registry catalog for the cleanup and usage (task VM-317); the OCI distribution API when omitted. */
@@ -682,6 +695,7 @@ export async function buildApp({
   buildInfo,
   releaseSource,
   releaseStateFile,
+  accountLoginCheck = false,
   registryCatalog,
   scheduler: schedulerEnabled = false,
   sampleMaster = false,
@@ -2653,6 +2667,31 @@ export async function buildApp({
       });
       app.addHook('onClose', async () => void off());
     }
+  }
+  if (accountService && nodeService && accountLoginCheck) {
+    const loginChecks = new AccountLoginChecks({
+      accounts: accountService,
+      nodes: {
+        canCheckAccountAuth: (id) => nodeService.canCheckAccountAuth(id),
+        accountAuthCheck: (id, account) => nodeService.accountAuthCheck(id, account),
+        name: (id) => db?.repos.nodes.get(id)?.name,
+      },
+      ...(providerFetch ? { fetch: providerFetch } : {}),
+      now,
+      log: (msg, data) => app.log.warn(data ?? {}, msg),
+    });
+    let loginTimer: NodeJS.Timeout | undefined;
+    const loginTick = () =>
+      void loginChecks.pass().catch((err: unknown) => app.log.warn({ err }, 'account login check failed'));
+    app.addHook('onReady', async () => {
+      loginTimer = setTimeout(() => {
+        loginTick();
+        loginTimer = setInterval(loginTick, LOGIN_CHECK_INTERVAL_MS);
+        loginTimer.unref();
+      }, LOGIN_CHECK_FIRST_MS);
+      loginTimer.unref();
+    });
+    app.addHook('onClose', async () => clearInterval(loginTimer));
   }
   if (accountService && nodeService) {
     accountProbes = new AccountProbes({
@@ -5257,6 +5296,10 @@ export async function buildApp({
           ...(secretVault ? { vault: secretVault } : {}),
           ...(pushTransport ? { transport: pushTransport } : {}),
           onError: (err: unknown) => app.log.warn({ err }, 'notification failed'),
+          // A send's result is the channel's health (VM-2188): failures raise "Integration X is failing".
+          ...(integrationService
+            ? { onDelivery: (channel, outcome) => integrationService.noteDelivery(channel, outcome) }
+            : {}),
         });
         // Telegram (task 88): same routing; button presses and replies answer inbox items as the owner.
         const telegram = new TelegramChannel({

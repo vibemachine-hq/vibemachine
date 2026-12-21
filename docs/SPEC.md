@@ -2815,6 +2815,22 @@ dev|test|merge] [--global]`.
   only the account's credential (no project secrets). The windows the call reports (Claude stdout, Codex rollout) are
   stored like a session's; the request waits for the answer (≤ 3 min) and returns `{status ok|failed, reason, node,
   windows, account}`; `account.limits_refreshed` is audited. One refresh per account at a time (409 `busy`).
+  **Login check** (VM-2208): an expired or revoked subscription login used to show only when a run failed to
+  authenticate with it. Every 6 h (first 10 min after start) the master proves each enabled Claude/Codex account that
+  is not `invalid` with calls that spend **no** limits, skipping a login a session or check proved within 3 h: a vault
+  API key with the provider's model list (as on save); a vault Claude setup token with `GET
+  api.anthropic.com/api/oauth/usage` (OAuth bearer; 2xx or a scope 403 `permission_error` = accepted, 401
+  `authentication_error` = refused); a node login with `account.auth_check` to each connected node that holds it and
+  sends `hello.capabilities.account_auth_check` (additive, no protocol bump). The node reads the login's credential
+  file under its single-writer lock (a session holds it → `unchecked`) and, while the file's access token has not
+  expired, asks the provider's usage endpoint (Claude `api/oauth/usage`, Codex `chatgpt.com/backend-api/wham/usage`):
+  2xx = `ok`, 401 = `refused`, else `unchecked`. It never refreshes a token (a rotated refresh token lost on the way
+  would burn the login), so an expired access token is `unchecked`. `ok` sets `checked_at` / the node's `last_ok_at`;
+  `refused` turns the account (vault credential) or its login on that node `invalid` with the usual re-login item,
+  worded as found by a login check; `unchecked` changes nothing. The doctor's `account` check fails for a node login
+  refused on every node it has, warns while other nodes or a vault credential still work, and names when the login was
+  last proven. Off on test masters (`VIBEM_TESTING=1`) unless `VIBEM_ACCOUNT_LOGIN_CHECK=1`;
+  `VIBEM_ACCOUNT_LOGIN_CHECK=0` turns it off.
 - Budgets (task 55, `packages/master/src/usage/budget.ts`), checked after every recorded usage event and before the
   scheduler starts a project: a run whose cost reaches the project's effective `budget.per_run_usd` is stopped (reason
   `budget: …`) with one non-blocking `limit` item; the next run has a fresh budget. `budget.daily_usd` set in the
@@ -7702,7 +7718,7 @@ enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
   under the paths the write changes, so a narrowed integration never blocks unrelated writes; a provider without any
   enabled ai integration is not restricted); and account selection skips an account whose integration does not serve
   the run's mode (`global_controller` = controller), fallback included, like "no usable account".
-- `health {state ok|degraded|failing|unknown, error, checked_at, since}` (§17.44.3).
+- `health {state ok|degraded|failing|unknown, error, checked_at, since, failures, delivery?}` (§17.44.3; `delivery {at, ok, error}` = the last notification sent through a notify integration, VM-2188).
 - `source`: `builtin` (always present, not deletable: `builtin` = provider `vibemachine`, `webpush`), `env` (seeded
   from env vars, e.g. `VIBEM_GITEA_URL`; edited through env only, as today), `owner`, `migrated`. `migrated_from {table,
   key}` makes the migration idempotent (§17.44.8).
@@ -7967,6 +7983,13 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   command, the projects and roles affected) and pushes as `health`; the next success resolves it (`integration.health`
   events on every state change). A provider answer that reveals a revoked or expired credential goes to `failing` at
   once. Accounts keep their own `state` (limited/exhausted/invalid, §9) beside `health`.
+- **Notification sends are checks too (task VM-2188)**. Every notification sent through a notify integration (a routed
+  event, a digest, a channel's Send test) reports its result: a failed send counts as a failed check (`degraded`, then
+  `failing` with the `integration:<id>` item, pushed as `health` over the other channels), a later delivered send (or
+  a passing Test without missing scopes) resolves it. `health.delivery {at, ok, error}` keeps the last send; while it
+  failed, a passing periodic check keeps the state (the service answers, but may still refuse the notifications, e.g.
+  an ntfy token that cannot publish). Settings › Notifications shows the last delivery per channel column (web push:
+  from its devices) and names failed ones; the integration card shows it as "Last delivery".
 - **Events: webhooks or polling (task VM-859, owner 2026-12-06)**. A master on a LAN gets no webhooks from github.com,
   gitlab.com, Bitbucket Cloud or Codeberg, and the owner wants no tunnel. Git integrations of `github`, `gitlab`,
   `bitbucket`, `gitea` and `forgejo` therefore have setting `events`: `webhook` (deliveries only), `poll` (always
