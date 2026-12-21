@@ -116,6 +116,37 @@ describe('webhook installation (task VM-14)', () => {
   });
 });
 
+describe('the test delivery after an install (VM-2195)', () => {
+  it('pings the installed hooks and waits for the delivery; one that never comes says so', async () => {
+    const url = 'http://10.0.1.5:3100/api/v1/webhooks/gitea/shop';
+    // Gitea's test delivery: a push of the head with before = after (reported as no push).
+    const head = 'a'.repeat(40);
+    git.onPing = ({ repo }) =>
+      void deliver(
+        'push',
+        { ref: 'refs/heads/main', before: head, after: head, repository: { name: repo } },
+        git.webhooks.get(repo)![0]!.secret,
+      );
+    const got = await call<GitWebhookInstallResult>('POST', '/projects/shop/git/webhooks', { wait_s: 10 });
+    expect(got.body.ping).toBe('received');
+    // Every installed hook (ws and code).
+    expect(git.pings).toHaveLength(2);
+    expect(git.pings).toContain(`${remote} ${url}`);
+    // Not waited for: sent.
+    git.onPing = undefined;
+    expect((await call<GitWebhookInstallResult>('POST', '/projects/shop/git/webhooks', {})).body.ping).toBe('sent');
+    // A git server that cannot reach the master: nothing within the wait.
+    const lost = await call<GitWebhookInstallResult>('POST', '/projects/shop/git/webhooks', { wait_s: 1 });
+    expect(lost.body.ping).toBe('not_received');
+  });
+
+  it('a provider without a harmless test event pings nothing', async () => {
+    (git as { pingWebhook?: unknown }).pingWebhook = undefined;
+    const res = await call<GitWebhookInstallResult>('POST', '/projects/shop/git/webhooks', { wait_s: 5 });
+    expect(res.body.ping).toBe('not_sent');
+  });
+});
+
 describe('deliveries (task VM-14)', () => {
   it('refuses unsigned, wrongly signed and unknown-project deliveries', async () => {
     const secret = await install();

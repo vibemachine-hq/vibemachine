@@ -10,6 +10,7 @@ import {
   type DeployKey,
   type GitAccount,
   type GitAccountReissue,
+  type GitWebhookInstallResult,
   type Project,
   type Repo,
   type Secret,
@@ -29,7 +30,17 @@ import { SshKeyField } from '../../ui/SshKeyField.js';
 import { repoNameFromUrl } from '../FirstProjectFields.js';
 import { RepoAccess } from './RepoAccess.js';
 import { useGitProvider, useGitProviders } from '../../ui/git.js';
-import { integrationBlock, repoBody, repoForm, repoHosting, REPO_ROLE_HINT, type RepoForm } from './model.js';
+import {
+  integrationBlock,
+  repoBody,
+  repoForm,
+  repoHosting,
+  REPO_ROLE_HINT,
+  WEBHOOK_KINDS,
+  WEBHOOK_PING_WAIT_S,
+  webhookPingText,
+  type RepoForm,
+} from './model.js';
 import { ReviewsCard } from './Reviews.js';
 import { MirrorsSection } from './Mirrors.js';
 import { useMe } from '../../auth/AuthGate.js';
@@ -187,6 +198,73 @@ function GitAccountLine({ project }: { project: Project }) {
   );
 }
 
+/** Tone classes of the webhook install result. */
+const PING_TONE = { green: 'text-green', red: 'text-red', tx3: 'text-tx3' } as const;
+
+/**
+ * The project's webhooks on its git server (VM-2195): Install webhooks creates or updates one signed hook per provider
+ * repo, sends a test delivery and waits for it, so the owner learns at once whether the git server reaches
+ * VibeMachine. Owner only; hidden for providers without webhooks.
+ */
+function WebhooksLine({ project }: { project: Project }) {
+  const g = useProjectGitProvider(project);
+  const [base, setBase] = useState('');
+  const install = useMutation({
+    mutationFn: () =>
+      api.ops.installGitWebhooks({
+        params: { id: project.id },
+        body: { wait_s: WEBHOOK_PING_WAIT_S, ...(base.trim() ? { base_url: base.trim() } : {}) },
+      }) as Promise<GitWebhookInstallResult>,
+  });
+  if (!g || !WEBHOOK_KINDS.has(g.kind)) return null;
+  const r = install.data;
+  const ping = r ? webhookPingText(r.ping, r.url) : null;
+  const baseErr = base.trim() && !/^https?:\/\/[^\s/@]+(?:\/[^\s@]*)?$/.test(base.trim()) ? 'An http(s) URL.' : null;
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5 text-[12px] text-tx2" aria-label="Webhooks">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="text-tx3">webhooks</span>
+        <span className="min-w-0">Pushes, pull requests and CI results reach VibeMachine at once.</span>
+        <span className="flex-1" />
+        <Button disabled={install.isPending || baseErr !== null} onClick={() => install.mutate()}>
+          {install.isPending ? 'Installing… waiting for the test delivery' : 'Install webhooks'}
+        </Button>
+      </div>
+      <label className="flex min-w-0 flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
+        <span className="text-tx3">address the git server uses</span>
+        <input
+          className={`${INPUT} min-w-0 font-mono sm:max-w-[360px] sm:flex-1`}
+          value={base}
+          placeholder="the master's git URL"
+          onChange={(e) => setBase(e.target.value)}
+          aria-invalid={baseErr !== null}
+        />
+        {baseErr ? <span className="text-red">{baseErr}</span> : null}
+      </label>
+      {r ? (
+        <div className="flex min-w-0 flex-col gap-0.5" role="status">
+          <span className="min-w-0 font-mono text-tx3 [overflow-wrap:anywhere]">{r.url}</span>
+          <ul className="flex min-w-0 flex-col">
+            {r.repos.map((x) => (
+              <li key={x.repo} className="min-w-0 [overflow-wrap:anywhere]">
+                <span className="font-mono text-tx">{x.repo}</span>
+                {`: ${x.status}`}
+                {x.message ? (
+                  <span className={x.status === 'failed' ? 'text-red' : 'text-tx3'}>{` — ${x.message}`}</span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+          {ping ? (
+            <span className={`min-w-0 [overflow-wrap:anywhere] ${PING_TONE[ping.tone]}`}>{ping.text}</span>
+          ) : null}
+        </div>
+      ) : null}
+      {install.error ? <ErrorLine>{errorMessage(install.error)}</ErrorLine> : null}
+    </div>
+  );
+}
+
 export function ReposPage({ project }: { project: Project }) {
   const q = useRepos(project.id);
   const [editing, setEditing] = useState<{ repo: Repo | null } | null>(null);
@@ -246,6 +324,7 @@ export function ReposPage({ project }: { project: Project }) {
       </div>
       <ProviderLine project={project} />
       <GitAccountLine project={project} />
+      {owner ? <WebhooksLine project={project} /> : null}
       {q.data ? <ReviewsCard project={project} repos={repos} /> : null}
       {warned ? (
         <div

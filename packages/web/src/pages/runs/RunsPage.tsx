@@ -405,12 +405,29 @@ const RUN_TH: Record<RunListColumn, { className: string; label: string; title?: 
   cost: { className: 'px-4 py-2 text-right font-normal', label: 'Cost', right: true },
 };
 
-/** The run's first task as a link to it (VM-2200), with "+N more"; nothing without one. */
-function RunTaskLine({ task, slug, className = '' }: { task: TaskRef; slug: string; className?: string }) {
+/**
+ * The run's first task as a link to it (VM-2200), with "+N more"; nothing without one. In the table (`wrap`) a long
+ * title wraps onto at most two lines instead of widening the Run column past the card (VM-330: Cost stays visible).
+ */
+function RunTaskLine({
+  task,
+  slug,
+  className = '',
+  wrap = false,
+}: {
+  task: TaskRef;
+  slug: string;
+  className?: string;
+  wrap?: boolean;
+}) {
   if (!task) return null;
   return (
     <span className={`flex min-w-0 items-baseline gap-1.5 text-[12px] ${className}`} data-testid="run-task">
-      <EntityLink to={{ kind: 'task', project: slug, key: task.key }} className="min-w-0 truncate" title={task.title}>
+      <EntityLink
+        to={{ kind: 'task', project: slug, key: task.key }}
+        className={wrap ? 'line-clamp-2 min-w-0 [overflow-wrap:anywhere]' : 'min-w-0 truncate'}
+        title={task.title}
+      >
         <span className="font-mono text-[11px] text-tx3">{task.key}</span> {task.title}
       </EntityLink>
       {task.more > 0 ? <span className="shrink-0 text-[11px] text-tx3">{`+${task.more} more`}</span> : null}
@@ -514,7 +531,7 @@ function RunRow({
               <span className="font-mono text-[11px] text-tx3">{`${run.commits.length}c`}</span>
             ) : null}
           </RowLink>
-          <RunTaskLine task={task} slug={slug} className="mt-0.5 max-w-[420px]" />
+          <RunTaskLine task={task} slug={slug} className="mt-0.5 max-w-[420px]" wrap />
         </td>
         <td className="px-2 py-2">
           {/* The waiting chip (VM-242) goes under the status when the table is tight, never over the next column. */}

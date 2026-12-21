@@ -696,6 +696,9 @@ export const IntegrationRateLimit = named(
 );
 export type IntegrationRateLimit = z.infer<typeof IntegrationRateLimit>;
 
+/** After a webhook install this long without a delivery, the card says "no delivery since install" (VM-2195). */
+export const WEBHOOK_PING_WAIT_MS = 10 * 60_000;
+
 /** How the integration gets its changes now (VM-859): the configured mode, what is active and the poll state. */
 export const IntegrationEvents = named(
   'IntegrationEvents',
@@ -708,6 +711,16 @@ export const IntegrationEvents = named(
     next_poll_at: z.string().nullable(),
     /** Last authenticated webhook delivery for a project of this integration (since the master started). */
     last_webhook_at: z.string().nullable(),
+    /** Last webhook install for a project of this integration (VM-2195, since the master started). */
+    webhook_installed_at: z.string().nullable().optional(),
+    /**
+     * Installed at least {@link WEBHOOK_PING_WAIT_MS} ago and no authenticated delivery since (VM-2195): the git
+     * server does not reach the master, or its signature is refused.
+     */
+    no_delivery_since_install: z.boolean().optional(),
+    /** Deliveries refused for a bad or missing signature/token since the master started (VM-2195). */
+    webhooks_rejected: z.int().min(0).optional(),
+    last_rejected_at: z.string().nullable().optional(),
     last_error: z.string().nullable(),
     /** Failed polls in a row (the interval doubles with each, at most 1 h). */
     failures: z.int().min(0),

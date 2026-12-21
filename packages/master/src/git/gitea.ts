@@ -528,6 +528,16 @@ export class GiteaProvider implements GitProvider {
     }
   }
 
+  /** Gitea's test delivery to the hook with this URL (VM-2195): a push of the head with before = after. */
+  async pingWebhook(input: { repo: string; url: string }): Promise<boolean> {
+    const repo = await this.repoPath(input.repo);
+    const hooks = await this.pages<{ id: number; config?: { url?: string } }>(`${repo}/hooks`);
+    const hook = hooks.find((h) => h.config?.url === input.url);
+    if (!hook) return false;
+    await this.request('POST', `${repo}/hooks/${hook.id}/tests`);
+    return true;
+  }
+
   /** The commit a branch, tag or sha names (task VM-1359); null when none does. */
   private async commitSha(name: string, ref: string): Promise<string | null> {
     const repo = await this.repoPath(name);

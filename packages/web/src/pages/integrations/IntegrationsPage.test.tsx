@@ -28,6 +28,7 @@ import {
   credentialText,
   dialogSaysRouteIt,
   notifyEventsOf,
+  webhookText,
   externalRefAllowed,
   generatedFrom,
   eventsText,
@@ -1025,6 +1026,36 @@ describe('external secret refs in the dialog and on cards (VM-1194)', () => {
     expect(html).toContain('kv/vibem/discord#webhook from vault-main');
     // A vault name is not repeated on the card.
     expect(render('/integrations/notifications', [list[4]!])).not.toContain('>Credential<');
+  });
+});
+
+describe('webhook line on the card (VM-2195)', () => {
+  const agoOf = (iso: string) => `ago(${iso.slice(11, 16)})`;
+  const none = { last_webhook_at: null, webhook_installed_at: null, no_delivery_since_install: false };
+  it('last delivery, waiting, nothing since install, refused signatures', () => {
+    expect(webhookText(none, agoOf)).toBeNull();
+    expect(webhookText({ ...none, last_webhook_at: '2026-12-21T10:05:00Z' }, agoOf)).toEqual({
+      tone: 'tx2',
+      text: 'last delivery ago(10:05)',
+    });
+    expect(webhookText({ ...none, webhook_installed_at: '2026-12-21T10:00:00Z' }, agoOf)).toEqual({
+      tone: 'tx3',
+      text: 'installed ago(10:00), waiting for the first delivery',
+    });
+    const silent = {
+      ...none,
+      webhook_installed_at: '2026-12-21T10:00:00Z',
+      no_delivery_since_install: true,
+      webhooks_rejected: 3,
+      last_rejected_at: '2026-12-21T10:20:00Z',
+    };
+    expect(webhookText(silent, agoOf)).toEqual({
+      tone: 'red',
+      text: 'no delivery since install (ago(10:00)) · 3 refused for a bad signature (last ago(10:20)): install the webhooks again',
+    });
+    expect(webhookText({ ...none, last_webhook_at: '2026-12-21T10:05:00Z', webhooks_rejected: 1 }, agoOf)?.tone).toBe(
+      'yellow',
+    );
   });
 });
 
