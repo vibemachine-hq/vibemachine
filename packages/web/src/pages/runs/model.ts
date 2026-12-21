@@ -2,7 +2,7 @@
  * Runs of a project (task 66): list filters as URL params, the list query, and small run helpers shared by the runs
  * list and the run page (short label, duration, which actions a run allows).
  */
-import type { Run, RunGitStatus, RunMonitor, Task } from '@vibem/shared';
+import type { Run, RunGitStatus, RunMonitor, Task, UiMode } from '@vibem/shared';
 import { usd } from '../../ui/format.js';
 
 /**
@@ -339,4 +339,78 @@ export function taskMergeLines(runId: string, tasks: readonly Pick<Task, 'key' |
         .map(([repo, m]) => ({ key: t.key, repo, sha: m.sha, base: m.base, at: m.at, paths: m.paths.length })),
     )
     .sort((a, b) => (a.at === b.at ? a.key.localeCompare(b.key) : a.at < b.at ? -1 : 1));
+}
+
+// ── Simple mode (VM-2200, research VM-2180 page C) ──────────────────────────────────────────────────────────
+// What the runs list shows in each interface mode. Expert keeps every panel, filter and column; simple mode says what
+// each run worked on and leaves out analytics (work cycle, models, flaky tests) and accounting (model, tokens, cost).
+
+/** The runs table's columns, in order (keys of `runColumns`). */
+export const RUN_LIST_COLUMNS = [
+  'run',
+  'status',
+  'node',
+  'model',
+  'time',
+  'tasks',
+  'duration',
+  'tokens',
+  'cost',
+] as const;
+export type RunListColumn = (typeof RUN_LIST_COLUMNS)[number];
+
+/** The desktop table's columns: all in expert mode; Run, Status, Started and Duration in simple mode. */
+export function runListColumns(mode: UiMode): readonly RunListColumn[] {
+  return mode === 'simple' ? ['run', 'status', 'time', 'duration'] : RUN_LIST_COLUMNS;
+}
+
+/** The runs page's parts around the list per mode: the analytics panels and the mode filter. */
+export interface RunListParts {
+  cycle: boolean;
+  models: boolean;
+  flaky: boolean;
+  modeFilter: boolean;
+  /** In the Run cell / card head: the lane badge and the commit count. */
+  lane: boolean;
+  commits: boolean;
+  /** Phone card: the model · node · account line, peak memory, tokens, cost and the task count. */
+  machineLine: boolean;
+  peak: boolean;
+  tokens: boolean;
+  cost: boolean;
+  taskCount: boolean;
+}
+
+export function runListParts(mode: UiMode): RunListParts {
+  const expert = mode !== 'simple';
+  return {
+    cycle: expert,
+    models: expert,
+    flaky: expert,
+    modeFilter: expert,
+    lane: expert,
+    commits: expert,
+    machineLine: expert,
+    peak: expert,
+    tokens: expert,
+    cost: expert,
+    taskCount: expert,
+  };
+}
+
+/** The first task a run worked on (key and title from the project's task list) and how many more; null without one. */
+export function runTaskRef(
+  run: Pick<Run, 'task_ids'>,
+  tasks: ReadonlyMap<string, Pick<Task, 'key' | 'title'>>,
+): { key: string; title: string; more: number } | null {
+  const first = run.task_ids.map((id) => tasks.get(id)).find((t) => t !== undefined);
+  if (!first) return null;
+  return { key: first.key, title: first.title, more: run.task_ids.length - 1 };
+}
+
+/** The Run cell's hover text in simple mode: where it ran and what it cost (the run view has the rest). */
+export function runHoverText(run: Pick<Run, 'id' | 'usage'>, node: string, account: string): string {
+  const parts = [shortRun(run.id), `${node} · ${account}`];
+  if (run.usage.cost_usd > 0) parts.push(costText(run));
+  return parts.join(' · ');
 }
