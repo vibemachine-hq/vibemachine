@@ -11,6 +11,7 @@
  */
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  accountUnchecked,
   planLabel,
   windowCapacity,
   type Account,
@@ -641,7 +642,12 @@ function AccountState({ a, now }: { a: Account; now: number }) {
           </Pill>
         )}
         {/* A missing vault credential replaces a green `ok` (VM-1323): the state alone said nothing was wrong. */}
-        {missing && state === 'ok' ? null : (
+        {missing && state === 'ok' ? null : state === 'ok' && accountUnchecked(a) ? (
+          // Nothing proved the credential yet (VM-2189): not a green `ok` until a Test or a run does.
+          <Pill tone="tx3" title="Not checked yet: no Test and no run has used this credential. Test checks it.">
+            not checked
+          </Pill>
+        ) : (
           <Pill tone={stateTone(state)} title={a.state_reason ?? undefined}>
             {state}
           </Pill>

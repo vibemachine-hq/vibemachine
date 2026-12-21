@@ -229,10 +229,28 @@ export const Account = named(
     plan: AccountPlan.nullable().optional(),
     /** Where the plan comes from: read from the provider's login on a node, or set by the owner (wins). */
     plan_source: z.enum(['provider', 'owner']).nullable().optional(),
+    /**
+     * Last time the provider accepted the account's credential (VM-2189): an API key checked on save or by a Test (the
+     * free model list), or a session that authenticated. Null = never; with no node login proven either the account
+     * shows `not checked` instead of `ok` ({@link accountUnchecked}). A new credential clears it.
+     */
+    checked_at: Timestamp.nullable().optional(),
   }),
   'A Claude or Codex login (SPEC §4.9)',
 );
 export type Account = z.infer<typeof Account>;
+
+/**
+ * An account nothing has proven yet (VM-2189): state `ok` only because nothing refused it — no key check, no session
+ * that authenticated, no completed node login, no provider-reported limits. Shown as `not checked`; placement still uses it.
+ */
+export function accountUnchecked(
+  a: Pick<Account, 'state' | 'provider_limits' | 'node_states' | 'nodes'> & { checked_at?: string | null | undefined },
+): boolean {
+  // A node login (`nodes`) was completed by the provider's CLI on that node: proven.
+  if (a.state !== 'ok' || a.checked_at || a.provider_limits || a.nodes.length) return false;
+  return !Object.values(a.node_states).some((s) => s.last_ok_at || s.last_login_at);
+}
 
 export const AccountCreate = named(
   'AccountCreate',
@@ -251,6 +269,12 @@ export const AccountCreate = named(
      * vault as `VIBEM_ACCOUNT_<NAME>` (no project scope; removed with the account) — instead of `secret`.
      */
     credential: z.string().trim().min(1).max(SECRET_VALUE_MAX).optional(),
+    /**
+     * An API key account: check the key first with the provider's model list (VM-2189; free, no tokens). A refused key
+     * answers 422 `key_refused`, a provider that cannot be reached 422 `key_unchecked`, and nothing is created; send
+     * again without `check` to add it anyway. An accepted key sets `checked_at`.
+     */
+    check: z.boolean().optional(),
   }),
 );
 export type AccountCreate = z.input<typeof AccountCreate>;

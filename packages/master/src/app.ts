@@ -133,7 +133,7 @@ import { IntegrationMcpProxy } from './integrations/mcp-proxy.js';
 import { McpRunTokens } from './integrations/mcp-run-tokens.js';
 import { IntegrationOpsService } from './integrations/ops.js';
 import { LiveSmokeService } from './integrations/live-smoke.js';
-import { AccountIntegrationAdapter } from './integrations/ai-accounts.js';
+import { AccountIntegrationAdapter, checkApiKey, type FetchLike as ProviderFetch } from './integrations/ai-accounts.js';
 import { IntegrationService } from './integrations/service.js';
 import { registerGitLinkRoutes } from './api/git-links.js';
 import { ProviderSync, remoteName } from './git/provider-sync.js';
@@ -557,6 +557,8 @@ export interface AppDeps {
   remoteInfo?: typeof gitRemoteInfo;
   /** `git ls-remote` over SSH of a repo's access test (VM-2176); a fake in tests without an SSH server. */
   lsRemoteSsh?: (up: SshUpstream) => Promise<{ heads: Record<string, string> }>;
+  /** HTTP to the AI providers' model lists (API key checks, VM-1351/VM-2189); fetch by default, a fake in tests. */
+  providerFetch?: ProviderFetch;
   /** HTTP to Web Push services (task 86); fetch by default, a fake in tests. */
   pushTransport?: PushTransport;
   /** Runners of pipeline step targets (VM-988); absent = the real node, ssh and http targets (VM-848); fakes in tests. */
@@ -680,6 +682,7 @@ export async function buildApp({
   lsRemote,
   remoteInfo,
   lsRemoteSsh,
+  providerFetch,
   pushTransport,
   pipelineTargets,
   pipelineTiming,
@@ -2118,6 +2121,7 @@ export async function buildApp({
         now,
         ...(secretVault ? { vault: secretVault } : {}),
         ...(bus ? { events: bus } : {}),
+        keyCheck: (provider, key) => checkApiKey(provider, key, { fetch: providerFetch }),
       })
     : undefined;
   // Limit pacing (VM-1809): why a project's dev runs are paced near an account window's limit, with `limits.pacing` on.
@@ -2153,7 +2157,13 @@ export async function buildApp({
         'adapter',
         new AccountIntegrationAdapter(provider, {
           account: (id) => db.repos.accounts.get(id),
-          ...(accountService ? { refused: (id, reason) => accountService.recordRefusedKey(id, reason) } : {}),
+          ...(providerFetch ? { fetch: providerFetch } : {}),
+          ...(accountService
+            ? {
+                refused: (id, reason) => accountService.recordRefusedKey(id, reason),
+                accepted: (id) => accountService.markChecked(id),
+              }
+            : {}),
         }),
       );
     }

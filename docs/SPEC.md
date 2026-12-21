@@ -1666,6 +1666,12 @@ were numbered in creation order; the owner changes it in the account's edit dial
 Credentials: either a **vault secret** (Claude `setup-token` or an API key; delivered per session as env over the node
 channel, usable on every node and in parallel) or a **node-local login** in `<node data>/accounts/<id>/` (Codex device
 login; the account is usable only on the nodes in `nodes[]`). Implemented in task 41 (`packages/master/src/accounts`).
+**Checked** (VM-2189): `checked_at` = the last time the provider accepted the credential. Add account checks an API
+key on save with the provider's model list (`POST /accounts {check: true}`, free, no tokens): a refused key (or a list
+that cannot be read) is shown in the dialog and nothing is added until the owner presses **Add anyway**. A Test's model
+list and a session that authenticated set it too; a new credential clears it. An `ok` account nothing has proven yet
+(no `checked_at`, no completed node login, no provider-reported limits) shows `not checked` instead of `ok`, and its
+integration health stays `unknown`; placement still uses it.
 
 ### 4.10 Memory
 `id, project_id, kind (decision|fact|run_summary|state|note), title, body, tags[], task_ids[], source (agent|owner|
