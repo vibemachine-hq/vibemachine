@@ -23,10 +23,16 @@
  *   `auth.extra.cert` (tcp://). Host key pins stay on the step (first use writes them there, as for an inline url).
  * The credentials travel as session env (node-delivered like secrets) and are unset before the command runs.
  */
+import { chmodSync, mkdtempSync, rmSync } from 'node:fs';
+import { request as httpsRequest } from 'node:https';
+import { isIP } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { openSshPrivateKey } from '@vibem/node';
 import type { PipelineCheck, PipelineStep } from '@vibem/shared';
 import { hostPattern, type KeyScan } from '../../git/ssh.js';
 import type {
+  DryRunSecret,
   PipelineStepContext,
   PipelineStepResult,
   PipelineTargetPipeline,
@@ -34,10 +40,24 @@ import type {
 } from '../targets.js';
 import type { NodeTarget } from './node.js';
 import { outputMarker, parseOutputsText, RECORD_ENV, RECORD_FN, recordingLog, shellQuote } from './shell.js';
-import { HostKeys, HostKeyUnchecked, hostPublicKeyProblem, type SshHostKeyPins } from './host-keys.js';
+import {
+  CLOSED_BEFORE_LOGIN,
+  HostKeys,
+  HostKeyUnchecked,
+  hostPublicKeyProblem,
+  type SshHostKeyPins,
+} from './host-keys.js';
+import { SSH_LOGIN_REFUSED, SSH_UNREACHABLE, sshConnectArgs, sshOnce } from './ssh.js';
 import type { StepIntegration } from './portainer.js';
 
 export interface DockerTargetOptions {
+  /** The `ssh` binary of the dry-run's login to an ssh:// engine (VM-2192; default from PATH). */
+  sshBin?: string;
+  /**
+   * `GET /version` of a tcp:// engine with the client certificate (VM-2192, the dry-run's login); default
+   * {@link dockerTlsVersion}, a fake in tests.
+   */
+  tlsVersion?: typeof dockerTlsVersion;
   /** The node transport (the node target's `script.run`). */
   node: Pick<NodeTarget, 'runOnNode'>;
   pins: SshHostKeyPins;
@@ -269,7 +289,12 @@ export class DockerTarget implements PipelineTargetRunner {
     return out;
   }
 
-  async dryRun(step: PipelineStep, pipeline: PipelineTargetPipeline, signal?: AbortSignal): Promise<PipelineCheck[]> {
+  async dryRun(
+    step: PipelineStep,
+    pipeline: PipelineTargetPipeline,
+    signal?: AbortSignal,
+    secret?: DryRunSecret,
+  ): Promise<PipelineCheck[]> {
     const t = settings(step);
     const { conn } = this.connection(t, pipeline.project_id);
     if (!conn) return [];
@@ -280,10 +305,18 @@ export class DockerTarget implements PipelineTargetRunner {
       return [{ check: 'docker url', status: 'error', detail: (err as Error).message }];
     }
     if (endpoint.kind === 'tls') {
-      return [{ check: 'docker', status: 'ok', detail: `${endpoint.dockerHost} over TLS (client certificate)` }];
+      const base: PipelineCheck = {
+        check: 'docker',
+        status: 'ok',
+        detail: `${endpoint.dockerHost} over TLS (client certificate)`,
+      };
+      if (!secret || !conn.ca || !conn.cert || !conn.key) return [base];
+      return [await this.tlsLogin(endpoint, conn, secret, signal)];
     }
+    let chosen: { key: string; fingerprint: string; fresh?: boolean };
+    let hostCheck: PipelineCheck;
     try {
-      const chosen = await this.hostKeys.resolve({
+      chosen = await this.hostKeys.resolve({
         pipelineId: pipeline.id || null,
         host: endpoint.host,
         port: endpoint.port,
@@ -292,16 +325,142 @@ export class DockerTarget implements PipelineTargetRunner {
         verify: true,
         ...(signal ? { signal } : {}),
       });
-      if (chosen.fresh && pipeline.id) {
-        return [
-          { check: 'host key', status: 'ok', detail: `pinned ${chosen.fingerprint} of ${endpoint.host} (first use)` },
-        ];
-      }
-      return [{ check: 'host key', status: 'ok', detail: `${endpoint.host} offers the pinned ${chosen.fingerprint}` }];
+      hostCheck =
+        chosen.fresh && pipeline.id
+          ? { check: 'host key', status: 'ok', detail: `pinned ${chosen.fingerprint} of ${endpoint.host} (first use)` }
+          : { check: 'host key', status: 'ok', detail: `${endpoint.host} offers the pinned ${chosen.fingerprint}` };
     } catch (err) {
       const status = err instanceof HostKeyUnchecked ? 'warn' : 'error';
       return [{ check: 'host key', status, detail: err instanceof Error ? err.message : String(err) }];
     }
+    if (!secret || !conn.key) return [hostCheck];
+    return [hostCheck, await this.sshLogin(endpoint, conn, chosen.key, secret, signal)];
+  }
+
+  /**
+   * The dry-run's login to an ssh:// engine (VM-2192): from the master, as the step's user with its key, `docker version`
+   * (what the docker CLI's ssh transport needs on the host). The step itself connects from a node: a host the master
+   * cannot reach is a warning, a refused login or a missing docker on the host an error.
+   */
+  private async sshLogin(
+    endpoint: DockerEndpoint,
+    conn: DockerConnection,
+    hostKey: string,
+    secret: DryRunSecret,
+    signal?: AbortSignal,
+  ): Promise<PipelineCheck> {
+    const who = `${endpoint.user}@${endpoint.host}`;
+    let value: string | null;
+    try {
+      value = secret(conn.key!);
+    } catch (err) {
+      return { check: 'login', status: 'error', detail: err instanceof Error ? err.message : String(err) };
+    }
+    if (value === null) {
+      return {
+        check: 'login',
+        status: 'warn',
+        detail: `not checked: ${conn.key} is an external ref, read only by a run`,
+      };
+    }
+    const dir = mkdtempSync(join(tmpdir(), 'vibem-pipeline-docker-'));
+    chmodSync(dir, 0o700);
+    try {
+      const { args, env } = sshConnectArgs(
+        dir,
+        { host: endpoint.host, key_secret: conn.key! },
+        endpoint.port,
+        hostKey,
+        () => value,
+      );
+      args.push('--', who, "docker version --format '{{.Server.Version}}'");
+      const res = await sshOnce(this.opts.sshBin ?? 'ssh', args, env, 30_000, signal);
+      const why = res.stderr.trim().split('\n').filter(Boolean).at(-1) ?? `exit code ${res.code ?? 'none'}`;
+      if (res.code === 0) {
+        const version = res.stdout.trim().split('\n')[0] ?? '';
+        return { check: 'login', status: 'ok', detail: `logged in as ${who}; Docker engine ${version || 'answers'}` };
+      }
+      if (
+        /docker daemon socket|docker\.sock|cannot connect to the docker daemon|is the docker daemon running/i.test(
+          res.stderr,
+        )
+      ) {
+        return {
+          check: 'login',
+          status: 'error',
+          detail: `logged in as ${who}, but docker could not reach its engine: ${why}. Fix: let ${endpoint.user} use Docker on the host (the docker group) and check that the engine runs`,
+        };
+      }
+      if (res.code === 127 || /docker: (?:command )?not found/i.test(res.stderr)) {
+        return {
+          check: 'login',
+          status: 'error',
+          detail: `logged in as ${who}, but the host has no docker CLI on the user's PATH (the docker CLI's ssh transport needs it). Fix: install Docker on the host`,
+        };
+      }
+      if (SSH_LOGIN_REFUSED.test(res.stderr)) {
+        return {
+          check: 'login',
+          status: 'error',
+          detail: `${endpoint.host} refused the login of ${endpoint.user} with key ${conn.key}: ${why}. Fix: add the key's public part to ~${endpoint.user}/.ssh/authorized_keys on the host, or check the user in the url`,
+        };
+      }
+      if (SSH_UNREACHABLE.test(res.stderr) || CLOSED_BEFORE_LOGIN.test(res.stderr)) {
+        return {
+          check: 'login',
+          status: 'warn',
+          detail: `not checked: the master cannot reach ${endpoint.host} (${why}); the step connects from a node`,
+        };
+      }
+      return { check: 'login', status: 'error', detail: `docker version on ${who} failed: ${why}` };
+    } catch (err) {
+      return { check: 'login', status: 'error', detail: err instanceof Error ? err.message : String(err) };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  /** The dry-run's login to a tcp:// engine (VM-2192): `GET /version` with the client certificate, from the master. */
+  private async tlsLogin(
+    endpoint: DockerEndpoint,
+    conn: DockerConnection,
+    secret: DryRunSecret,
+    signal?: AbortSignal,
+  ): Promise<PipelineCheck> {
+    let creds: { ca: string; cert: string; key: string };
+    try {
+      const [ca, cert, key] = [secret(conn.ca!), secret(conn.cert!), secret(conn.key!)];
+      if (ca === null || cert === null || key === null) {
+        return {
+          check: 'login',
+          status: 'warn',
+          detail: 'not checked: a TLS credential is an external ref, read only by a run',
+        };
+      }
+      creds = { ca, cert, key };
+    } catch (err) {
+      return { check: 'login', status: 'error', detail: err instanceof Error ? err.message : String(err) };
+    }
+    const res = await (this.opts.tlsVersion ?? dockerTlsVersion)(endpoint.host, endpoint.port, creds, signal);
+    if ('version' in res) {
+      return {
+        check: 'login',
+        status: 'ok',
+        detail: `${endpoint.dockerHost} accepts the client certificate; Docker engine ${res.version}`,
+      };
+    }
+    if (res.kind === 'unreachable') {
+      return {
+        check: 'login',
+        status: 'warn',
+        detail: `not checked: the master cannot reach ${endpoint.dockerHost} (${res.message}); the step connects from a node`,
+      };
+    }
+    return {
+      check: 'login',
+      status: 'error',
+      detail: `${endpoint.dockerHost} refused the TLS login: ${res.message}. Fix: check ca_secret, cert_secret and key_secret (the client certificate must be signed by the CA the engine trusts, the engine's by the CA given)`,
+    };
   }
 
   async run(ctx: PipelineStepContext): Promise<PipelineStepResult> {
@@ -382,4 +541,60 @@ export class DockerTarget implements PipelineTargetRunner {
     this.hostKeys.forgetRun(runId);
     return Promise.resolve();
   }
+}
+
+/**
+ * `GET /version` of a Docker engine over TLS with a client certificate (VM-2192): its version, or why not: `unreachable`
+ * (no connection) or `refused` (the TLS handshake or the engine said no).
+ */
+export function dockerTlsVersion(
+  host: string,
+  port: number,
+  creds: { ca: string; cert: string; key: string },
+  signal?: AbortSignal,
+): Promise<{ version: string } | { kind: 'unreachable' | 'refused'; message: string }> {
+  return new Promise((resolve) => {
+    const req = httpsRequest(
+      {
+        host,
+        port,
+        path: '/version',
+        method: 'GET',
+        ca: creds.ca,
+        cert: creds.cert,
+        key: creds.key,
+        servername: isIP(host) ? undefined : host,
+        timeout: 15_000,
+        ...(signal ? { signal } : {}),
+      },
+      (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (d: string) => {
+          if (body.length < 4096) body += d;
+        });
+        res.on('end', () => {
+          if (res.statusCode !== 200) {
+            resolve({ kind: 'refused', message: `the engine answered ${res.statusCode}` });
+            return;
+          }
+          try {
+            const v = JSON.parse(body) as { Version?: string; ApiVersion?: string };
+            resolve({ version: `${v.Version ?? '?'}${v.ApiVersion ? ` (API ${v.ApiVersion})` : ''}` });
+          } catch {
+            resolve({ kind: 'refused', message: "the answer is not a Docker engine's" });
+          }
+        });
+      },
+    );
+    req.on('timeout', () => req.destroy(new Error('timed out')));
+    req.on('error', (err: NodeJS.ErrnoException) => {
+      const unreachable =
+        ['ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND', 'EHOSTUNREACH', 'ENETUNREACH', 'EAI_AGAIN'].includes(
+          err.code ?? '',
+        ) || err.message === 'timed out';
+      resolve({ kind: unreachable ? 'unreachable' : 'refused', message: err.message });
+    });
+    req.end();
+  });
 }
