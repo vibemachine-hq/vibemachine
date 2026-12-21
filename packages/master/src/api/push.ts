@@ -1,6 +1,7 @@
 import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { PushService } from '../push/service.js';
+import { HttpError } from '../errors.js';
 import { pageList } from './list.js';
 
 type TestedChannel = 'telegram' | 'ntfy' | 'discord' | 'slack' | 'matrix' | 'smtp' | 'webhook';
@@ -57,6 +58,14 @@ export function registerPushRoutes(api: FastifyInstance, deps: RegisterDeps, pus
       ? tested('webhook', push.webhook.test())
       : { ok: false, error: 'The webhook is not available on this master' },
   );
+  // One real message through a notify integration the owner added (VM-2194), right after Add or from its card.
+  registerRoute(api, routes.testIntegrationNotify, deps, async ({ params }) => {
+    const row = push.integrations?.find(params.ref);
+    if (!row) throw new HttpError(404, 'not_found', `no added notify integration ${params.ref}`);
+    const result = await push.integrations!.test(row.name);
+    if (push.integrations!.configured(row.name)) push.noteDelivery(row.name, result);
+    return result;
+  });
   registerRoute(api, routes.answerByLink, deps, ({ params }) =>
     push.links
       ? push.links.answerByToken(params.token)

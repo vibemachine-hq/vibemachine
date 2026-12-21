@@ -94,6 +94,8 @@ import {
 } from './Lanes.js';
 import {
   activeFilters,
+  boardFilterFields,
+  PRIORITY_WORDS,
   allLabels,
   allCycles,
   boardColumns,
@@ -792,6 +794,7 @@ function FiltersButton({
   const root = useRef<HTMLDivElement>(null);
   useDismiss(open, () => setOpen(false), root);
   const active = activeFilters(filter, new Map()).length;
+  const simple = useSimple();
   return (
     <div ref={root} className="relative">
       <button
@@ -828,6 +831,7 @@ function FiltersButton({
             labels={labels}
             cycles={cycles}
             stuck={stuck}
+            simple={simple}
           />
           {extra}
         </div>
@@ -845,6 +849,7 @@ export function FiltersPanel({
   labels,
   cycles = [],
   stuck,
+  simple = false,
 }: {
   filter: BoardFilter;
   set: (key: string, value: string | null) => void;
@@ -854,7 +859,10 @@ export function FiltersPanel({
   /** Work cycles the project's tasks belong to, newest first (VM-1647). */
   cycles?: number[];
   stuck: number;
+  /** Simple mode (VM-2214): status, priority, label and milestone only. */
+  simple?: boolean;
 }) {
+  const fields = boardFilterFields(simple ? 'simple' : 'expert');
   const select = 'h-8 w-full min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-10';
   const field = (label: ReactNode, control: ReactNode) => (
     <div className="flex flex-col gap-1">
@@ -884,7 +892,7 @@ export function FiltersPanel({
         </select>,
       )}
       {/* Work cycles (VM-1647): shown once a task belongs to one, or a cycle comes from the URL. */}
-      {cycles.length || filter.cycle !== null
+      {fields.has('cycle') && (cycles.length || filter.cycle !== null)
         ? field(
             <GlossaryTerm term="cycle">Cycle</GlossaryTerm>,
             <select
@@ -905,54 +913,78 @@ export function FiltersPanel({
           )
         : null}
       <div className="grid grid-cols-2 gap-2">
-        {field(
-          'Source',
-          <select
-            aria-label="Source"
-            value={filter.source ?? ''}
-            onChange={(e) => set('source', e.target.value)}
-            className={select}
-          >
-            <option value="">All sources</option>
-            {SOURCE_KINDS.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>,
-        )}
-        {field(
-          'Mode',
-          <select
-            aria-label="Mode"
-            value={filter.mode ?? ''}
-            onChange={(e) => set('mode', e.target.value)}
-            className={select}
-          >
-            <option value="">All modes</option>
-            {TASK_MODES.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </select>,
-        )}
-        {field(
-          'Type',
-          <select
-            aria-label="Type"
-            value={filter.type ?? ''}
-            onChange={(e) => set('type', e.target.value)}
-            className={select}
-          >
-            <option value="">All types</option>
-            {TASK_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </select>,
-        )}
+        {fields.has('priority')
+          ? field(
+              'Priority',
+              <select
+                aria-label="Priority"
+                value={filter.priority ?? ''}
+                onChange={(e) => set('priority', e.target.value)}
+                className={select}
+              >
+                <option value="">All priorities</option>
+                {PRIORITY_WORDS.map((w, p) => (
+                  <option key={w} value={String(p)}>
+                    {w}
+                  </option>
+                ))}
+              </select>,
+            )
+          : null}
+        {fields.has('source')
+          ? field(
+              'Source',
+              <select
+                aria-label="Source"
+                value={filter.source ?? ''}
+                onChange={(e) => set('source', e.target.value)}
+                className={select}
+              >
+                <option value="">All sources</option>
+                {SOURCE_KINDS.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>,
+            )
+          : null}
+        {fields.has('mode')
+          ? field(
+              'Mode',
+              <select
+                aria-label="Mode"
+                value={filter.mode ?? ''}
+                onChange={(e) => set('mode', e.target.value)}
+                className={select}
+              >
+                <option value="">All modes</option>
+                {TASK_MODES.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>,
+            )
+          : null}
+        {fields.has('type')
+          ? field(
+              'Type',
+              <select
+                aria-label="Type"
+                value={filter.type ?? ''}
+                onChange={(e) => set('type', e.target.value)}
+                className={select}
+              >
+                <option value="">All types</option>
+                {TASK_TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>,
+            )
+          : null}
         {/* No task carries a label: a select with nothing to pick is hidden (VM-424); a label from the URL keeps it. */}
         {labels.length || filter.label
           ? field(
@@ -973,6 +1005,11 @@ export function FiltersPanel({
             )
           : null}
       </div>
+      {simple ? (
+        <span className="-mb-2 text-[11px] font-semibold tracking-wide text-tx3 uppercase" aria-hidden="true">
+          Status
+        </span>
+      ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <Chip active={filter.stuck} count={stuck} onClick={() => set('stuck', filter.stuck ? null : '1')}>
           Blocked / waiting

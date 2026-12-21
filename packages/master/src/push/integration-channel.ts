@@ -60,6 +60,31 @@ export class IntegrationChannel {
     return adapter?.facets?.notify ? { row, adapter } : null;
   }
 
+  /** The added notify integration `ref` (its id, or its name in any case), enabled or not; null when there is none. */
+  find(ref: string): IntegrationRow | null {
+    const lower = ref.toLowerCase();
+    return (
+      this.deps.integrations.rows().find((r) => addedNotify(r) && (r.id === ref || r.name.toLowerCase() === lower)) ??
+      null
+    );
+  }
+
+  /** `POST /integrations/:ref/notify-test` (VM-2194): one real message through the integration `name`. */
+  async test(name: string): Promise<{ ok: boolean; error: string | null }> {
+    if (!this.configured(name)) return { ok: false, error: `${name} cannot send: enable it first` };
+    try {
+      await this.send(name, {
+        title: 'VibeMachine test notification',
+        body: `${name} works: the events routed to it arrive here.`,
+        url: '/settings/notifications',
+        urgency: 'normal',
+      });
+      return { ok: true, error: null };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message.slice(0, 300) };
+    }
+  }
+
   /** Whether `name` can deliver now (enabled, a notify facet). */
   configured(name: string): boolean {
     return this.row(name) !== null;

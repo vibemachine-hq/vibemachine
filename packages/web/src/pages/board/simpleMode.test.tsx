@@ -1,22 +1,34 @@
 // Simple mode on the board, the task drawer and the New task form (VM-2199, research VM-2180 task B): the pure deciders
 // per mode, and the board and task page rendered in both modes (expert keeps every element and today's wording).
 import type { QueryClient } from '@tanstack/react-query';
-import type { MilestoneView, Project, Task } from '@vibem/shared';
+import type { MilestoneView, Project, Run, Task } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../../ui/projects.js';
 import { renderBothModes } from '../../ui/renderModes.js';
 import { milestonesKey } from '../ProjectsPage.js';
-import { BoardPage } from './BoardPage.js';
+import { renderToString } from 'react-dom/server';
+import { pausePointsKey } from '../pause-points/PausePoints.js';
+import { BoardPage, FiltersPanel } from './BoardPage.js';
+import { StartRunAction } from './StartRun.js';
 import {
+  activeFilters,
+  assumptionLabel,
   barActions,
+  boardFilterFields,
   boardKey,
   cardMeta,
   DRAWER_FIELDS,
   drawerActions,
+  drawerExtras,
   drawerFields,
   drawerSections,
   formFields,
   FORM_FIELDS,
+  isFiltered,
+  matchesFilter,
+  NO_FILTER,
+  parseFilter,
+  pauseAfterLabel,
   priorityOption,
   taskKey,
 } from './model.js';
@@ -242,5 +254,134 @@ describe('board and task page in both modes (VM-2199)', () => {
     // No dependencies: no section in simple mode.
     expect(expert).toContain('Depends on nothing.');
     expect(simple).not.toContain('Depends on nothing.');
+  });
+});
+
+describe('simple mode, rest of page B (VM-2214)', () => {
+  it('drawerExtras, assumption pills and the pause label per mode', () => {
+    expect(drawerExtras('expert')).toEqual({
+      acceptanceTitle: 'Acceptance',
+      verificationTitle: 'Verification',
+      assumptionsTitle: 'Assumptions',
+      pauseUnderMore: false,
+      runDetail: true,
+    });
+    expect(drawerExtras('simple')).toEqual({
+      acceptanceTitle: 'Done when',
+      verificationTitle: 'Extra checks',
+      assumptionsTitle: "Agent's assumptions",
+      pauseUnderMore: true,
+      runDetail: false,
+    });
+    const states = ['open', 'ok', 'changed', 'auto', 'dismissed'] as const;
+    expect(states.map((s) => assumptionLabel(s, 'expert'))).toEqual(['open', 'OK', 'changed', 'auto', 'dismissed']);
+    expect(states.map((s) => assumptionLabel(s, 'simple'))).toEqual([
+      'to confirm',
+      'OK',
+      'changed',
+      'accepted',
+      'dismissed',
+    ]);
+    expect(pauseAfterLabel('expert')).toBe('Pause after this');
+    expect(pauseAfterLabel('simple')).toBe('Stop after this task');
+  });
+
+  it('Filters: simple offers status, priority, label and milestone; the priority filter from the URL', () => {
+    expect([...boardFilterFields('simple')]).toEqual(['milestone', 'priority', 'label', 'status']);
+    expect([...boardFilterFields('expert')]).toEqual([
+      'milestone',
+      'cycle',
+      'source',
+      'mode',
+      'type',
+      'label',
+      'status',
+    ]);
+    const props = {
+      filter: { ...NO_FILTER, cycle: 3 },
+      set: () => {},
+      clear: () => {},
+      milestones: [{ id: 'M1ID', key: 'M1', title: 'Payments' }] as unknown as MilestoneView[],
+      labels: ['payments'],
+      cycles: [3],
+      stuck: 1,
+    };
+    const expert = renderToString(<FiltersPanel {...props} />);
+    const simple = renderToString(<FiltersPanel {...props} simple />);
+    for (const s of ['All sources', 'All modes', 'All types', 'All cycles']) {
+      expect(expert, s).toContain(s);
+      expect(simple, s).not.toContain(s);
+    }
+    expect(expert).not.toContain('All priorities');
+    for (const s of ['All milestones', 'All priorities', '>High<', 'All labels', 'Blocked / waiting', 'Cancelled'])
+      expect(simple, s).toContain(s);
+
+    const f = parseFilter(new URLSearchParams('priority=1'));
+    expect(f.priority).toBe(1);
+    expect(isFiltered(f)).toBe(true);
+    expect(activeFilters(f, new Map()).map((a) => a.text)).toEqual(['Priority: High']);
+    expect(matchesFilter(task(1, { priority: 1 }), f)).toBe(true);
+    expect(matchesFilter(task(2, { priority: 2 }), f)).toBe(false);
+    expect(parseFilter(new URLSearchParams('priority=9')).priority).toBeUndefined();
+    expect(parseFilter(new URLSearchParams('priority=')).priority).toBeUndefined();
+    expect(isFiltered(parseFilter(new URLSearchParams('')))).toBe(false);
+  });
+
+  it('Run on it: simple shows no mode pill and no model id; expert unchanged', () => {
+    const t = task(1, { status: 'in_progress' });
+    const run = {
+      id: '01JRUN00000000000000000001',
+      project_id: P,
+      mode: 'dev',
+      status: 'running',
+      model: 'claude-opus-5-5',
+      task_ids: [t.id],
+      commits: [],
+      created_at: now,
+      started_at: now,
+    } as unknown as Run;
+    const { simple, expert } = renderBothModes(<StartRunAction task={t} project={project} runs={[run]} />);
+    expect(expert).toContain('Run on it');
+    expect(expert).toContain('claude-opus-5-5');
+    expect(expert).toContain('>dev<');
+    expect(simple).toContain('Working on it — open');
+    expect(simple).toContain('href="/projects/shop/runs/01JRUN00000000000000000001"');
+    expect(simple).not.toContain('claude-opus-5-5');
+    expect(simple).not.toContain('>dev<');
+  });
+
+  it('task drawer: Pause after this is under ⋯ in simple mode; titles Done when / Extra checks', () => {
+    const t = task(3, {
+      status: 'in_progress',
+      acceptance: ['Totals add up'],
+      verification: 'Check the VAT rounding.',
+      assumptions: ['VAT is 20 %'],
+    });
+    const seed = (c: QueryClient) => {
+      c.setQueryData(PROJECTS_KEY, [project]);
+      c.setQueryData(milestonesKey(P), [] as MilestoneView[]);
+      c.setQueryData(taskKey('SH-3'), t);
+      c.setQueryData(taskRunsKey(t.id), []);
+      c.setQueryData(taskInboxKey(t.id), []);
+      c.setQueryData(pausePointsKey(P), []);
+    };
+    const { simple, expert } = renderBothModes(<TaskPage project={project} taskRef="SH-3" />, {
+      location: '/projects/shop/tasks/SH-3',
+      seed,
+    });
+    expect(expert).toContain('data-testid="pause-after"');
+    expect(expert).toContain('Pause after this');
+    expect(simple).not.toContain('data-testid="pause-after"');
+    expect(simple).toContain('aria-label="More status actions"');
+    for (const [e, s] of [
+      ['>Acceptance<', '>Done when<'],
+      ['>Verification<', '>Extra checks<'],
+      ['>Assumptions<', '>Agent&#x27;s assumptions<'],
+    ] as const) {
+      expect(expert).toContain(e);
+      expect(expert).not.toContain(s);
+      expect(simple).toContain(s);
+      expect(simple).not.toContain(e);
+    }
   });
 });

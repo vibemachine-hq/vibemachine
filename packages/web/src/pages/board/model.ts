@@ -527,6 +527,8 @@ export interface BoardFilter {
   showCancelled: boolean;
   /** Tasks of one work cycle (`?cycle=14`, VM-1647); null = all. */
   cycle: number | null;
+  /** Tasks of one priority 0–3 (`?priority=1`, VM-2214: the simple-mode Filters panel); absent = all. */
+  priority?: number;
 }
 
 export const NO_FILTER: BoardFilter = {
@@ -548,6 +550,7 @@ export function parseFilter(params: URLSearchParams): BoardFilter {
   const mode = get('mode');
   const type = get('type');
   const cycle = Number(get('cycle'));
+  const priority = get('priority') === null ? NaN : Number(get('priority'));
   return {
     milestone: get('milestone'),
     source: source && (SOURCE_KINDS as readonly string[]).includes(source) ? source : null,
@@ -558,6 +561,7 @@ export function parseFilter(params: URLSearchParams): BoardFilter {
     stuck: params.get('stuck') === '1',
     showCancelled: params.get('cancelled') === '1',
     cycle: Number.isInteger(cycle) && cycle > 0 ? cycle : null,
+    ...(Number.isInteger(priority) && priority >= 0 && priority <= 3 ? { priority } : {}),
   };
 }
 
@@ -570,18 +574,29 @@ export function matchesFilter(t: Task, f: BoardFilter): boolean {
   if (f.type && t.type !== f.type) return false;
   if (f.stuck && t.status !== 'blocked' && t.status !== 'waiting') return false;
   if (f.cycle !== null && t.cycle_seq !== f.cycle) return false;
+  if (f.priority !== undefined && t.priority !== f.priority) return false;
   const q = f.q.trim().toLowerCase();
   if (q && !`${t.key} ${t.title} ${t.description}`.toLowerCase().includes(q)) return false;
   return true;
 }
 
 export function isFiltered(f: BoardFilter): boolean {
-  return Boolean(f.milestone || f.source || f.label || f.mode || f.type || f.stuck || f.cycle !== null || f.q.trim());
+  return Boolean(
+    f.milestone ||
+    f.source ||
+    f.label ||
+    f.mode ||
+    f.type ||
+    f.stuck ||
+    f.cycle !== null ||
+    f.priority !== undefined ||
+    f.q.trim(),
+  );
 }
 
 /** One active filter as a removable chip (VM-1441): its URL key and its text ("Milestone: M5"). */
 export interface ActiveFilter {
-  key: 'milestone' | 'cycle' | 'source' | 'label' | 'mode' | 'type' | 'stuck' | 'cancelled';
+  key: 'milestone' | 'cycle' | 'priority' | 'source' | 'label' | 'mode' | 'type' | 'stuck' | 'cancelled';
   text: string;
 }
 
@@ -597,6 +612,7 @@ export function activeFilters(f: BoardFilter, msKey: ReadonlyMap<string, string>
       text: f.milestone === 'none' ? 'No milestone' : `Milestone: ${msKey.get(f.milestone) ?? '?'}`,
     });
   if (f.cycle !== null) out.push({ key: 'cycle', text: `Cycle ${f.cycle}` });
+  if (f.priority !== undefined) out.push({ key: 'priority', text: `Priority: ${priorityWord(f.priority)}` });
   if (f.source) out.push({ key: 'source', text: `Source: ${f.source}` });
   if (f.label) out.push({ key: 'label', text: `Label: ${f.label}` });
   if (f.mode) out.push({ key: 'mode', text: `Mode: ${f.mode}` });
@@ -607,7 +623,7 @@ export function activeFilters(f: BoardFilter, msKey: ReadonlyMap<string, string>
 }
 
 /** URL keys of the filters `isFiltered` reports ("Clear filters" removes them; view, task and cancelled stay). */
-export const FILTER_KEYS = ['milestone', 'cycle', 'source', 'label', 'mode', 'type', 'q', 'stuck'] as const;
+export const FILTER_KEYS = ['milestone', 'cycle', 'priority', 'source', 'label', 'mode', 'type', 'q', 'stuck'] as const;
 
 /** The board's search params without any filter (task 336: one update, not one per key from stale params). */
 export function clearedFilters(params: URLSearchParams): URLSearchParams {
@@ -930,6 +946,39 @@ export const ASSUMPTION_STATE_LABEL: Record<AssumptionState, string> = {
   dismissed: 'dismissed',
 };
 
+/** An assumption pill's text (VM-2214): simple mode says "to confirm" for open and "accepted" for auto. */
+export function assumptionLabel(state: AssumptionState, mode: UiMode): string {
+  if (mode === 'simple' && state === 'open') return 'to confirm';
+  if (mode === 'simple' && state === 'auto') return 'accepted';
+  return ASSUMPTION_STATE_LABEL[state];
+}
+
+/** The pause-after item's text (VM-2214): "Stop after this task" in simple mode. */
+export function pauseAfterLabel(mode: UiMode): string {
+  return mode === 'simple' ? 'Stop after this task' : 'Pause after this';
+}
+
+/** The Filters panel's filters per mode (VM-2214): simple mode offers status, priority, label and milestone only. */
+export const BOARD_FILTER_FIELDS = [
+  'milestone',
+  'cycle',
+  'priority',
+  'source',
+  'mode',
+  'type',
+  'label',
+  'status',
+] as const;
+export type BoardFilterField = (typeof BOARD_FILTER_FIELDS)[number];
+
+export function boardFilterFields(mode: UiMode): ReadonlySet<BoardFilterField> {
+  return new Set<BoardFilterField>(
+    mode === 'simple'
+      ? ['milestone', 'priority', 'label', 'status']
+      : BOARD_FILTER_FIELDS.filter((f) => f !== 'priority'),
+  );
+}
+
 /**
  * The inbox item an assumption came with (`… (inbox <id>; …)`, `vibem assume` or a question's default) and its
  * state; null when the assumption has no item (recorded before task VM-97) or the item is not loaded.
@@ -1142,6 +1191,28 @@ export function drawerSections(mode: UiMode): DrawerSections {
     commits: !simple,
     foldRunsInbox: simple,
     dependenciesWhenSet: simple,
+  };
+}
+
+/** More of the drawer per mode (VM-2214, rest of VM-2180 page B): section titles, Pause after this, Run on it. */
+export interface DrawerExtras {
+  acceptanceTitle: string;
+  verificationTitle: string;
+  assumptionsTitle: string;
+  /** Pause after this under the ⋯ beside the status buttons on desktop too, not as its own button. */
+  pauseUnderMore: boolean;
+  /** Run on it: the mode pill and the model id of the run working on the task (expert only). */
+  runDetail: boolean;
+}
+
+export function drawerExtras(mode: UiMode): DrawerExtras {
+  const simple = mode === 'simple';
+  return {
+    acceptanceTitle: simple ? 'Done when' : 'Acceptance',
+    verificationTitle: simple ? 'Extra checks' : 'Verification',
+    assumptionsTitle: simple ? "Agent's assumptions" : 'Assumptions',
+    pauseUnderMore: simple,
+    runDetail: !simple,
   };
 }
 

@@ -39,6 +39,7 @@ import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { LegacyPanel } from './LegacyPanels.js';
 import { McpForAgents } from './McpForAgents.js';
 import { PermissionsList } from './PermissionsList.js';
+import { EFFECTIVE_CONFIG_KEY, RouteAfterAdd } from './RouteAfterAdd.js';
 import { UsedFor } from './UsedFor.js';
 import { INTEGRATIONS_KEY, useIntegrations } from './query.js';
 import {
@@ -136,7 +137,7 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
   const projects = useProjects().data ?? [];
   const roleQueries = useProjectRoles(projects);
   const config = useQuery({
-    queryKey: ['config', 'effective'],
+    queryKey: EFFECTIVE_CONFIG_KEY,
     queryFn: () => api.ops.getConfig({ query: { effective: true } as never }) as Promise<ConfigDocument>,
     staleTime: 30_000,
   });
@@ -784,12 +785,15 @@ export function IntegrationDialog({
     onSuccess: ({ saved, test }) => {
       void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
       void qc.invalidateQueries({ queryKey: SECRETS_KEY });
+      // A notify channel just added gets nothing until routed (VM-2194): the dialog goes on with its routing.
+      if (test.ok && !entry && dialogSaysRouteIt(tab.kind, null)) setRouteStep({ id: saved.id, name: saved.name });
       // Closed when it works, or when the owner already saved it knowing the draft failed ("Add anyway").
-      if (test.ok || conn.failed) onClose();
+      else if (test.ok || conn.failed) onClose();
       else setAfterSave({ name: saved.name, result: test });
     },
   });
   const [afterSave, setAfterSave] = useState<{ name: string; result: ConnectionResult } | null>(null);
+  const [routeStep, setRouteStep] = useState<{ id: string; name: string } | null>(null);
   // A refused save's settings problems go under their fields, the rest below the form (VM-1340).
   const saveErrs = save.error
     ? settingErrorsOf(
@@ -845,6 +849,7 @@ export function IntegrationDialog({
     e?.preventDefault();
     if (ok && !save.isPending) save.mutate();
   };
+  if (routeStep) return <RouteAfterAdd id={routeStep.id} name={routeStep.name} onClose={onClose} />;
   if (afterSave) {
     return (
       <Dialog
@@ -885,7 +890,16 @@ export function IntegrationDialog({
         <p className="text-[13px] text-tx2">No provider of this kind can be added here yet.</p>
       ) : (
         <form ref={formRef} className="flex flex-col gap-3" onSubmit={submit}>
-          {dialogSaysRouteIt(tab.kind, entry) ? <RouteHint /> : null}
+          {dialogSaysRouteIt(tab.kind, entry) ? (
+            entry ? (
+              <RouteHint />
+            ) : (
+              // VM-2194: the routing follows right after Add, in this dialog.
+              <p className="text-[12px] text-tx3" data-testid="notify-route-next">
+                After Add you pick the events it gets and can send a test message.
+              </p>
+            )
+          ) : null}
           <label className="flex flex-col gap-1 text-[12px] text-tx2">
             Provider
             {entry ? (

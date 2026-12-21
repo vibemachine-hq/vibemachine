@@ -564,7 +564,7 @@ function RunMeta({
       </dl>
       {more.length ? (
         // Simple mode: where and with what it ran, for the curious (the Details tab has everything).
-        <details className="group min-w-0 text-[12px]" data-testid="run-facts-more">
+        <details className="group min-w-0 text-[12px] open:basis-full" data-testid="run-facts-more">
           <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-tx2 select-none hover:text-tx max-md:min-h-11 [&::-webkit-details-marker]:hidden">
             <ChevronRight size={12} className="shrink-0 transition-transform group-open:rotate-90" aria-hidden="true" />
             More
