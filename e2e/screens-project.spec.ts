@@ -253,7 +253,7 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
       await expect(dialog.getByTestId('ssh-key-missing')).toContainText('project deploy key');
       await field.getByRole('button', { name: 'Generate', exact: true }).click();
       const pub = dialog.getByTestId('ssh-public-key');
-      await expect(pub.getByLabel('Public key')).toHaveValue(/^ssh-ed25519 \S+ /);
+      await expect(pub.getByLabel('Public key', { exact: true })).toHaveValue(/^ssh-ed25519 \S+ /);
       await expect(pub.getByRole('link', { name: 'GitHub deploy keys' })).toHaveAttribute(
         'href',
         `https://github.com/acme/${name}/settings/keys`,
