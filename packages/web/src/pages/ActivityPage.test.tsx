@@ -11,6 +11,8 @@ import {
   ACTIVITY_GROUPS,
   ActivityFeed,
   ActivityPage,
+  ActivityRow,
+  shownInSimple,
   activityDomain,
   activityKey,
   activityLink,
@@ -364,5 +366,32 @@ describe('entity values link (VM-2161)', () => {
     expect(html).toMatch(new RegExp(`<a (?=[^>]*href="/nodes/${NODE}")(?=[^>]*title="${NODE}")`));
     // An id that is none of the event's entities stays text.
     expect(html).toContain('<span class="font-mono text-[0.92em]" title="01M99NC3DDKRNXR716W4TCQVAC">w4tcqvac</span>');
+  });
+});
+
+describe('Recent activity in simple mode (VM-2204)', () => {
+  it('drops system-domain events, keeps work events', () => {
+    for (const type of ['probe.session', 'config.changed', 'node.status', 'integration.health', 'doctor.completed'])
+      expect(shownInSimple({ type }), type).toBe(false);
+    for (const type of ['auth.login', 'preferences.changed']) expect(shownInSimple({ type }), type).toBe(false);
+    for (const type of ['task.created', 'run.ended', 'inbox.created', 'milestone.done'])
+      expect(shownInSimple({ type }), type).toBe(true);
+  });
+
+  it('a row: no type chip and no actor in simple mode; the sentence and its link stay', () => {
+    const e = ev({ type: 'task.created', summary: 'Task SHO-1 created', actor: 'admin:local' });
+    const html = (simple: boolean) =>
+      renderToString(
+        <StaticRouter location="/">
+          <ul>
+            <ActivityRow ev={e} simple={simple} />
+          </ul>
+        </StaticRouter>,
+      );
+    expect(html(false)).toContain('>task.created<');
+    expect(html(false)).toContain('admin:local');
+    expect(html(true)).not.toContain('>task.created<');
+    expect(html(true)).not.toContain('admin:local');
+    for (const h of [html(true), html(false)]) expect(h).toContain('created');
   });
 });

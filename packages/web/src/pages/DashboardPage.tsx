@@ -617,40 +617,42 @@ function RunCard({
           )}
         </div>
         {/* Simple mode: no node · account · model · tokens row (the run page has it). */}
-        <div
-          data-testid="live-run-meta"
-          className={`mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-tx3 ${simple ? 'hidden' : ''}`}
-        >
-          <span className="inline-flex items-center gap-1">
-            <Cpu size={12} aria-hidden="true" />
-            {node ? (
-              <EntityLink to={{ kind: 'node', id: node.id }} className={ENTITY_HIT}>
-                {node.name}
-              </EntityLink>
-            ) : (
-              'unplaced'
-            )}
-          </span>
-          <span className="inline-flex min-w-0 items-center gap-1">
-            {account ? (
-              <>
-                <EntityLink to={{ kind: 'account', id: account.id }} className={`inline-flex min-w-0 ${ENTITY_HIT}`}>
-                  <AccountLabel name={account.name} color={account.color} />
+        {simple ? null : (
+          <div
+            data-testid="live-run-meta"
+            className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-tx3"
+          >
+            <span className="inline-flex items-center gap-1">
+              <Cpu size={12} aria-hidden="true" />
+              {node ? (
+                <EntityLink to={{ kind: 'node', id: node.id }} className={ENTITY_HIT}>
+                  {node.name}
                 </EntityLink>
-                <span aria-hidden="true">·</span>
-              </>
-            ) : null}
-            <span className="truncate">{run.model}</span>
-          </span>
-          {/* Tokens and commits wrap as one item (VM-383): never a lone "⊸ 0" on its own line. */}
-          <span className="inline-flex items-center gap-3 font-mono whitespace-nowrap">
-            <span>{tokens(tok)} tok</span>
-            <span className="inline-flex items-center gap-1" title="commits">
-              <GitCommitHorizontal size={12} aria-hidden="true" />
-              {run.commits.length}
+              ) : (
+                'unplaced'
+              )}
             </span>
-          </span>
-        </div>
+            <span className="inline-flex min-w-0 items-center gap-1">
+              {account ? (
+                <>
+                  <EntityLink to={{ kind: 'account', id: account.id }} className={`inline-flex min-w-0 ${ENTITY_HIT}`}>
+                    <AccountLabel name={account.name} color={account.color} />
+                  </EntityLink>
+                  <span aria-hidden="true">·</span>
+                </>
+              ) : null}
+              <span className="truncate">{run.model}</span>
+            </span>
+            {/* Tokens and commits wrap as one item (VM-383): never a lone "⊸ 0" on its own line. */}
+            <span className="inline-flex items-center gap-3 font-mono whitespace-nowrap">
+              <span>{tokens(tok)} tok</span>
+              <span className="inline-flex items-center gap-1" title="commits">
+                <GitCommitHorizontal size={12} aria-hidden="true" />
+                {run.commits.length}
+              </span>
+            </span>
+          </div>
+        )}
         {prog.pct !== null && (
           <div
             className="mt-2 h-1 overflow-hidden rounded-full bg-s3"
