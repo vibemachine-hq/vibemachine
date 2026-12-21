@@ -40,6 +40,9 @@ test.beforeAll(async () => {
     VIBEM_SCHEDULER: '0',
     VIBEM_LOG_LEVEL: 'warn',
     VIBEM_SETUP_CODE: CODE,
+    // The API key check of Add account answers from a fake provider (VM-2216).
+    VIBEM_TESTING: '1',
+    VIBEM_TEST_FAKE_INTEGRATIONS: '1',
     // No trusted network: the browser must sign in through setup like a remote owner.
     VIBEM_TRUSTED_CIDRS: '',
   });
@@ -235,7 +238,9 @@ async function wizard(page: Page, info: TestInfo): Promise<void> {
   // The dashboard checklist mirrors the wizard and keeps the ready check until the first run reaches review.
   await page.goto(`${base}/`);
   await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
-  await expect(page.getByTestId('first-run-progress')).toHaveText('4 of 5 done');
+  await expect(page.getByTestId('first-run-progress')).toHaveText(/^4 of 5 done/);
+  // The done steps are folded behind the progress toggle (VM-2204): the ready check alone shows until it is opened.
+  await page.getByTestId('first-run-progress').click();
   await expect(page.getByRole('list', { name: 'First run checklist' }).getByRole('listitem')).toHaveCount(5);
   await expect(page.getByRole('list', { name: 'Ready check' })).toBeVisible();
   await shot('setup-6-checklist');
@@ -324,7 +329,8 @@ async function freshSelfTest(page: Page, info: TestInfo): Promise<void> {
     await shot('vm415-activity');
 
     await page.goto(`${at}/`);
-    await expect(page.getByText(/self-test \(first start\)/).first()).toBeVisible();
+    // The simple-mode Dashboard (VM-2204) no longer carries the self-test line: Activity and Diagnostics do.
+    await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
     await shot('vm415-dashboard');
 
     await page.goto(`${at}/settings?section=diagnostics`);
