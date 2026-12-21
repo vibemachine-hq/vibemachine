@@ -242,8 +242,9 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
             </span>
           ) : null}
           {/* Phones (VM-2215): the task sits in this row, beside the actions when they leave room, so the live
-              transcript keeps its height (VM-1632); simple mode's heading already names it (VM-2201). */}
-          {parts.taskHeading && run.task_ids[0] ? null : <RunTaskStrip run={run} project={project} phone />}
+              transcript keeps its height (VM-1632); simple mode's heading already names it (VM-2201). Rendered on
+              phones only, so wider screens hold no hidden second copy of the task title. */}
+          {phoneTaskStrip(phone, parts.taskHeading, run) ? <RunTaskStrip run={run} project={project} phone /> : null}
         </div>
         <PhoneFacts on={phone} run={run} project={project} names={names} bare={mode === 'simple'}>
           <RunMeta run={run} names={names} mode={mode} />
@@ -818,6 +819,15 @@ export function noTaskText(mode: Run['mode']): string {
  * hidden: key (a link to the board), title and status. Nothing for a run without a task (its mode says why on wide
  * screens only; the header already names the mode).
  */
+/**
+ * Whether the header row shows the phone task strip (VM-2215): only where the phone query matches (not merely hidden
+ * by CSS, which left a second copy of the title in the DOM on wide screens), for a run with a task, and not when
+ * simple mode's heading names the task already (VM-2201).
+ */
+export function phoneTaskStrip(phone: boolean, taskHeading: boolean, run: Pick<Run, 'task_ids'>): boolean {
+  return phone && run.task_ids.length > 0 && !taskHeading;
+}
+
 export function RunTaskStrip({
   run,
   project,

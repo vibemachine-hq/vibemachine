@@ -13,7 +13,7 @@ import { taskKey } from '../board/model.js';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { NODES_KEYS } from '../NodesPage.js';
 import { runTabs, runViewParts, runsListKey, splitRunFacts } from './model.js';
-import { readOnlyText, runKey } from './RunPage.js';
+import { phoneTaskStrip, readOnlyText, runKey } from './RunPage.js';
 import { runLogKey } from './RunLog.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -167,9 +167,9 @@ describe('run page per mode (VM-2201)', () => {
   });
 
   it('phones: the header row names the task in expert mode; simple mode leads with it already (VM-2215)', () => {
-    const { simple, expert } = page(R);
-    expect(expert).toContain('data-testid="run-task-strip-phone"');
-    expect(simple).not.toContain('data-testid="run-task-strip-phone"');
+    const withTask = { task_ids: [T] };
+    expect(phoneTaskStrip(true, runViewParts('expert').taskHeading, withTask)).toBe(true);
+    expect(phoneTaskStrip(true, runViewParts('simple').taskHeading, withTask)).toBe(false);
   });
 
   it('an ended run: no Log tab in simple mode, no Branches card; expert keeps both', () => {

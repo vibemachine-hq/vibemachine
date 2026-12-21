@@ -15,6 +15,7 @@ import {
   runGpusText,
   runKey,
   runReasonText,
+  phoneTaskStrip,
   RunTaskStrip,
   setupRetryLines,
   softStopText,
@@ -573,20 +574,30 @@ describe('the task above the transcript below lg (VM-2207)', () => {
   });
 
   it('phones get the task in the header row beside the actions, so the live transcript keeps its height (VM-2215)', () => {
-    const html = render(`/projects/shop/runs/${R}`, (c) => {
+    const html = renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <StaticRouter location="/">
+          <RunTaskStrip run={{ task_ids: [T] }} project={{ slug: 'shop' }} phone />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('data-testid="run-task-strip-phone"');
+    expect(html).toContain('md:hidden');
+    // Only on phones (no hidden second copy of the title on wide screens: e2e getByText stayed unique), only with a
+    // task, and not when simple mode's heading names the task already.
+    expect(phoneTaskStrip(true, false, { task_ids: [T] })).toBe(true);
+    expect(phoneTaskStrip(false, false, { task_ids: [T] })).toBe(false);
+    expect(phoneTaskStrip(true, true, { task_ids: [T] })).toBe(false);
+    expect(phoneTaskStrip(true, false, { task_ids: [] })).toBe(false);
+    // A page rendered without a phone query (server render, wide screens) holds no phone strip; the column's strip
+    // shows from md to lg only.
+    const page = render(`/projects/shop/runs/${R}`, (c) => {
       c.setQueryData(runKey(R), { ...run, task_ids: [T] });
       c.setQueryData(taskKey(T), { id: T, key: 'SHO-9', title: 'Checkout totals', status: 'in_progress' });
     });
-    const at = html.indexOf('data-testid="run-task-strip-phone"');
-    expect(at).toBeGreaterThan(-1);
-    const strip = html.slice(html.lastIndexOf('<section', at), html.indexOf('</section>', at));
-    expect(strip).toContain('md:hidden');
-    expect(strip).toContain('href="/projects/shop/board?task=SHO-9"');
-    expect(strip).toContain('Checkout totals');
-    // In the header, before the run's tabs; the column's strip shows from md to lg only.
-    expect(at).toBeLessThan(html.indexOf('aria-label="Run view"'));
-    const column = html.indexOf('data-testid="run-task-strip"');
-    expect(html.slice(html.lastIndexOf('<section', column), column)).toContain('max-md:hidden lg:hidden');
+    expect(page).not.toContain('data-testid="run-task-strip-phone"');
+    const column = page.indexOf('data-testid="run-task-strip"');
+    expect(page.slice(page.lastIndexOf('<section', column), column)).toContain('max-md:hidden lg:hidden');
   });
 
   it('a run without a task gets no strip', () => {
