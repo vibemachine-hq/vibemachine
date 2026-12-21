@@ -419,7 +419,7 @@ export function SettingsGroups({
               ? layer === 'project'
                 ? `All ${total} settings. A value set here wins over the platform value.`
                 : `All ${total} settings. Global values apply to every project unless it overrides them.`
-              : `The ${shown} settings most owners change; ${total - shown} more under Advanced.`}
+              : `The settings most owners change, each with a link to its full section; all ${total} under Advanced.`}
           </span>
         </div>
       )}

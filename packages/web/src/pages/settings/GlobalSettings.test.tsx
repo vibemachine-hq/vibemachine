@@ -449,7 +449,7 @@ describe('global settings (task 326)', () => {
     if (Intl.DateTimeFormat().resolvedOptions().timeZone !== 'Europe/Lisbon') expect(html).toContain('(this browser)');
     // Basic hides the advanced keys, with a count and a way in.
     expect(html).not.toContain('stall.cooldown_minutes');
-    expect(html).toMatch(/more under Advanced/);
+    expect(html).toMatch(/each with a link to its full section; all \d+ under Advanced/);
     // The cadence preset bar: Advanced only (VM-1758).
     expect(html).not.toContain('aria-label="Preset"');
     // Dedicated sections are linked, not repeated.
