@@ -9,6 +9,7 @@ import { Link } from 'react-router';
 import { api } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Pill } from '../../ui/kit.js';
+import { useKitMode } from '../../ui/simple.js';
 
 export const workshopSummaryKey = (projectId: string) => ['memory', 'workshop-summary', projectId] as const;
 
@@ -59,10 +60,19 @@ export function WorkshopSummary({ project }: { project: Project }) {
 
 /** "dormant" pill with when it went to sleep; nothing for an awake project. */
 export function DormantPill({ project }: { project: Pick<Project, 'dormant_since'> }) {
+  const simple = useKitMode() === 'simple';
   if (!project.dormant_since) return null;
+  // Simple mode (VM-2204): "asleep", and when it wakes in the tooltip.
   return (
-    <Pill tone="gray" title={`Asleep since ${fullTime(project.dormant_since)} — wakes on the next chat or runbook run`}>
-      dormant
+    <Pill
+      tone="gray"
+      title={
+        simple
+          ? `Asleep since ${fullTime(project.dormant_since)} — wakes on your next message`
+          : `Asleep since ${fullTime(project.dormant_since)} — wakes on the next chat or runbook run`
+      }
+    >
+      {simple ? 'asleep' : 'dormant'}
     </Pill>
   );
 }

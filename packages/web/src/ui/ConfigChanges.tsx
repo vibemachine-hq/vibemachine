@@ -3,6 +3,7 @@
  * panel and as a line under each changed field. A revert is an ordinary config PATCH of that one key (If-Match on the
  * document's version), so it keeps the rights of an edit: owner-only keys stay owner-only.
  */
+import { OnDemand, useKitMode } from './simple.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   capability,
@@ -215,9 +216,11 @@ export function RecentChangesPanel() {
   const ctx = useContext(ChangesContext);
   const [shown, setShown] = useState(PAGE);
   const [confirm, setConfirm] = useState<ConfigChange | null>(null);
+  // Simple mode (VM-2206): a change log is on demand, folded under its title.
+  const plain = useKitMode() === 'simple';
   if (!ctx) return null;
   const { changes } = ctx;
-  return (
+  const panel = (
     <Card>
       <CardHeader
         title="Recent changes"
@@ -281,4 +284,5 @@ export function RecentChangesPanel() {
       {confirm ? <RevertDialog change={confirm} revert={ctx.revert} onClose={() => setConfirm(null)} /> : null}
     </Card>
   );
+  return plain ? <OnDemand label="Recent changes">{panel}</OnDemand> : panel;
 }

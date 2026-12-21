@@ -6,7 +6,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ControllerPendingList, Project, Repo, Run } from '@vibem/shared';
 import { TEXT_LIMITS } from '@vibem/shared';
-import { ArrowUpRight, ChevronDown, Pause, Pencil, Pin, Play } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, MoreHorizontal, Pause, Pencil, Pin, Play } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router';
 import { api, errorMessage, isNotFound } from '../lib/api.js';
@@ -760,7 +760,7 @@ function ProjectHeader({
     <div className="flex shrink-0 items-center gap-2">
       <NeedsYouButton project={project} count={stats.openInbox} />
       {workshop ? (
-        <PromoteButton project={project} onDone={refresh} />
+        <PromoteButton project={project} onDone={refresh} menu={simple} />
       ) : (
         <>
           {reactivate && (
@@ -1108,8 +1108,21 @@ function RenameForm({
 }
 
 /** "Promote to product…" (task 331, SPEC §17.34): one way — the project gets the backlog and the autonomous loop. */
-function PromoteButton({ project, onDone }: { project: Project; onDone: (p: Project) => void }) {
+/**
+ * Promote a workshop to a product (one-way). `menu`: simple mode's header (VM-2204) — a rare, one-way action behind a
+ * "⋯" menu as "Turn into a software project…".
+ */
+function PromoteButton({
+  project,
+  onDone,
+  menu = false,
+}: {
+  project: Project;
+  onDone: (p: Project) => void;
+  menu?: boolean;
+}) {
   const [open, setOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const promote = useMutation({
     mutationFn: () => api.ops.promoteProject({ params: { id: project.id } }),
     onSuccess: (p) => {
@@ -1119,15 +1132,52 @@ function PromoteButton({ project, onDone }: { project: Project; onDone: (p: Proj
   });
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        aria-label="Promote to product…"
-        className="inline-flex h-9 items-center gap-1.5 rounded-md border border-bd px-3 text-[13px] text-tx hover:bg-s2 max-md:h-11"
-      >
-        <ArrowUpRight size={14} aria-hidden="true" /> <span className="max-md:hidden">Promote to product…</span>
-        <span className="md:hidden">Promote…</span>
-      </button>
+      {menu ? (
+        <div className="relative">
+          <button
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            aria-label="More actions"
+            onClick={() => setMenuOpen((o) => !o)}
+            onBlur={(e) => {
+              if (!e.currentTarget.parentElement?.contains(e.relatedTarget as globalThis.Node | null))
+                setMenuOpen(false);
+            }}
+            className="inline-flex size-9 items-center justify-center rounded-md border border-bd text-tx2 hover:bg-s2 max-md:size-11"
+          >
+            <MoreHorizontal size={16} aria-hidden="true" />
+          </button>
+          {menuOpen ? (
+            <div
+              role="menu"
+              className="absolute right-0 z-30 mt-1 w-60 rounded-lg border border-bd bg-s1 py-1 shadow-xl"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setOpen(true);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-2 text-start text-[13px] hover:bg-s2"
+              >
+                <ArrowUpRight size={14} aria-hidden="true" /> Turn into a software project…
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          aria-label="Promote to product…"
+          className="inline-flex h-9 items-center gap-1.5 rounded-md border border-bd px-3 text-[13px] text-tx hover:bg-s2 max-md:h-11"
+        >
+          <ArrowUpRight size={14} aria-hidden="true" /> <span className="max-md:hidden">Promote to product…</span>
+          <span className="md:hidden">Promote…</span>
+        </button>
+      )}
       {open ? (
         <Dialog
           title={`Promote “${project.name}” to a product?`}

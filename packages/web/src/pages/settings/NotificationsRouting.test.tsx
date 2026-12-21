@@ -7,7 +7,25 @@ import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { INTEGRATIONS_KEY } from '../integrations/query.js';
+import { renderBothModes } from '../../ui/renderModes.js';
+import type { ConfigEditing } from '../../ui/ConfigEditor.js';
+import { rowsOf } from '../../ui/config.js';
 import { GLOBAL_CONFIG_KEY, GlobalSettings } from './GlobalSettings.js';
+import { NotificationTableCard } from './NotificationsSettings.js';
+
+const noEditing: ConfigEditing = {
+  pending: new Map(),
+  selected: null,
+  select: () => undefined,
+  edit: () => undefined,
+  undo: () => undefined,
+  discard: () => undefined,
+  submit: () => undefined,
+  saving: false,
+  error: null,
+  invalid: false,
+  fieldErrors: new Map(),
+};
 
 const now = new Date().toISOString();
 
@@ -185,5 +203,45 @@ describe('notification routing by integration name (VM-1353)', () => {
     const bothFoot = both.slice(both.indexOf('Approve from here'));
     expect(bothFoot.match(/aria-label="Approve from ntfy"/g)).toHaveLength(1);
     expect(bothFoot).toContain('as ntfy');
+  });
+});
+
+describe('NotificationTableCard in simple mode (VM-2206)', () => {
+  const both = (routes: Record<string, string[]>, approvals: Record<string, boolean> = {}) => {
+    const r = rowsOf(doc(routes, approvals));
+    return renderBothModes(<NotificationTableCard rows={r} editing={noEditing} />, {
+      seed: (c) => c.setQueryData(INTEGRATIONS_KEY, []),
+    });
+  };
+  const events = (html: string) =>
+    [...html.matchAll(/data-setting="notifications\.routes\.([a-z_]+)"/g)].map((m) => m[1]);
+  const main = (html: string) => html.slice(0, Math.max(0, html.indexOf('More events')) || html.length);
+
+  it('six events in the table; the others and Approve from here behind a closed "More events"; no how-it-works note', () => {
+    const { simple, expert } = both({ inbox_blocking: ['webpush'] }, { webpush: false, ntfy: false });
+    expect(events(main(simple))).toEqual([
+      'inbox_blocking',
+      'inbox_approval',
+      'inbox_question',
+      'run_failed',
+      'account_limit',
+      'digest',
+    ]);
+    const fold = simple.slice(simple.indexOf('More events'));
+    expect(events(fold)).toEqual(['inbox_assumption', 'milestone_done', 'node_offline', 'health']);
+    expect(fold).toContain('Approve from here');
+    expect(main(simple)).not.toContain('Approve from here');
+    expect(simple).not.toContain('A channel is on where a row ticks it');
+    // Expert: as before.
+    expect(events(expert)).toEqual([...NOTIFY_EVENTS]);
+    expect(expert).not.toContain('More events');
+    expect(expert).toContain('A channel is on where a row ticks it');
+  });
+
+  it('a ticked on-demand event and approvals in use stay in the table', () => {
+    const { simple } = both({ node_offline: ['webpush'] }, { webpush: true });
+    expect(events(main(simple))).toContain('node_offline');
+    expect(main(simple)).toContain('Approve from here');
+    expect(events(simple.slice(simple.indexOf('More events')))).not.toContain('node_offline');
   });
 });

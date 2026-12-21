@@ -545,26 +545,28 @@ export function SettingsGroups({
                 title={<GlossaryText>{info.title}</GlossaryText>}
                 right={!advanced && !simple ? fullLink(group, info.title) : undefined}
               />
-              <p className="border-b border-bd px-4 py-2 text-[12px] text-tx3">
-                <span className="block max-w-[72ch]">
-                  {info.description}
-                  {links.length ? (
-                    <>
-                      {' '}
-                      Also:{' '}
-                      {links.map((l, i) => (
-                        <span key={l.section}>
-                          {i ? ', ' : ''}
-                          <Link className="text-blue hover:underline" to={sectionHref(l.section)}>
-                            {l.label}
-                          </Link>
-                        </span>
-                      ))}
-                      .
-                    </>
-                  ) : null}
-                </span>
-              </p>
+              {simple && PLAIN_HIDDEN_DESCRIPTIONS.includes(group) ? null : (
+                <p className="border-b border-bd px-4 py-2 text-[12px] text-tx3">
+                  <span className="block max-w-[72ch]">
+                    {info.description}
+                    {links.length && !simple ? (
+                      <>
+                        {' '}
+                        Also:{' '}
+                        {links.map((l, i) => (
+                          <span key={l.section}>
+                            {i ? ', ' : ''}
+                            <Link className="text-blue hover:underline" to={sectionHref(l.section)}>
+                              {l.label}
+                            </Link>
+                          </span>
+                        ))}
+                        .
+                      </>
+                    ) : null}
+                  </span>
+                </p>
+              )}
               {presets ? (
                 <PresetBar
                   presets={presets}
@@ -581,6 +583,7 @@ export function SettingsGroups({
                   subgroupOf={(path) => metaByPath(path)?.subgroup}
                   notes={subgroupNotes}
                   table={table}
+                  plain={simple}
                 />
               ) : list.length ? (
                 table(list)
@@ -643,18 +646,27 @@ export function splitBySubgroup<R extends { path: string }>(
   return [...parts, { id: null, title: null, rows: rest }].filter((p) => p.rows.length > 0);
 }
 
+/**
+ * Groups whose description names settings simple mode does not show (VM-2206: Work cycle lists ten of them, Safety
+ * network access, gates and scans): no description there.
+ */
+const PLAIN_HIDDEN_DESCRIPTIONS: readonly SettingGroup[] = ['cadence', 'safety'];
+
 function Subgroups({
   subgroups,
   list,
   subgroupOf,
   notes,
   table,
+  plain = false,
 }: {
   subgroups: readonly { id: string; title: string; first?: readonly string[]; note?: string }[];
   list: ConfigRow[];
   subgroupOf: (path: string) => string | undefined;
   notes: Readonly<Record<string, ReactNode>>;
   table: (rows: ConfigRow[]) => ReactNode;
+  /** Simple mode's Basic view (VM-2206): no subgroup titles or notes (each holds one or two rows there). */
+  plain?: boolean;
 }) {
   return (
     <>
@@ -664,7 +676,7 @@ function Subgroups({
           data-subgroup={p.id ?? 'other'}
           className="min-w-0 border-b border-bd last:border-b-0"
         >
-          {p.title ? (
+          {p.title && !plain ? (
             // Phones: room under the note, so the first row's label does not cover its links' hit areas (VM-1900).
             <div className="bg-s1 px-4 pt-2.5 pb-1.5 max-md:pb-3">
               <h3 className="text-[12px] font-semibold tracking-wide text-tx2 uppercase">

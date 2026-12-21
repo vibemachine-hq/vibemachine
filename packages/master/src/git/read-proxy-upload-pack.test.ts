@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { freeTestPort } from '../../test/ports.js';
+import { listenOnTestPort, listenServerOnTestPort } from '../../test/ports.js';
 import type { GitProxySlot } from './proxy-limiter.js';
 import { forwardUploadPack } from './read-proxy.js';
 
@@ -32,7 +32,6 @@ async function startUpstream(
   pack = PACK,
 ): Promise<{ url: URL; hits: { body: string; auth?: string }[] }> {
   const hits: { body: string; auth?: string }[] = [];
-  const port = await freeTestPort();
   upstream = createServer((req, res) => {
     const parts: Buffer[] = [];
     req.on('data', (c: Buffer) => parts.push(c));
@@ -45,7 +44,8 @@ async function startUpstream(
       if (how !== 'stall') setTimeout(() => res.socket?.destroy(), 50);
     });
   });
-  await new Promise<void>((r) => upstream!.listen(port, '127.0.0.1', () => r()));
+  // Bound with a retry: another vitest worker may take the free port between the check and the bind (VM-2212).
+  const port = await listenServerOnTestPort(upstream);
   return { url: new URL(`http://127.0.0.1:${port}/repo.git/git-upload-pack`), hits };
 }
 
@@ -55,7 +55,6 @@ async function startProxy(
   log: string[],
   slot?: GitProxySlot,
 ): Promise<number> {
-  const port = await freeTestPort();
   proxy = Fastify();
   proxy.addContentTypeParser('*', (_req, payload, done) => done(null, payload));
   proxy.post('/repo.git/git-upload-pack', (request, reply) =>
@@ -69,8 +68,8 @@ async function startProxy(
       { idleMs: 60_000, ...limits, attempts: 3, retryDelayMs: 1 },
     ),
   );
-  await proxy.listen({ port, host: '127.0.0.1' });
-  return port;
+  const app = proxy;
+  return listenOnTestPort((port) => app.listen({ port, host: '127.0.0.1' }));
 }
 
 /**

@@ -20,8 +20,12 @@ import {
   currentTaskKey,
   latestRunPerProject,
   milestonesKey,
+  projectColumns,
+  projectGrid,
+  shownFilters,
   visibleProjects,
 } from './ProjectsPage.js';
+import { renderBothModes } from '../ui/renderModes.js';
 
 const project = (over: Partial<Project>): Project =>
   ({
@@ -430,5 +434,47 @@ describe('a failed project read (VM-2093)', () => {
     const html = render('/projects/shop/board', failed(new ApiError(404, 'not_found', 'project not found')));
     expect(html).toContain('Project not found');
     expect(html).not.toContain('Retry');
+  });
+});
+
+describe('Projects list in both modes (VM-2204)', () => {
+  it('column set: six in expert mode; four in simple mode, Milestone only when a project has one', () => {
+    expect(projectColumns(false, false)).toEqual(['project', 'status', 'task', 'milestone', 'run', 'today']);
+    expect(projectColumns(true, false)).toEqual(['project', 'status', 'task', 'run']);
+    expect(projectColumns(true, true)).toEqual(['project', 'status', 'task', 'milestone', 'run']);
+    // One grid track per column, so the cells stay in their columns.
+    for (const cols of [projectColumns(false, true), projectColumns(true, false), projectColumns(true, true)]) {
+      const tracks = /grid-cols-\[(.+)\]/.exec(projectGrid(cols))![1]!.split('_');
+      expect(tracks).toHaveLength(cols.length);
+    }
+  });
+
+  it('status chips: every one in expert mode; in simple mode only those with a project and the active one', () => {
+    const count = (f: string) => ({ all: 3, active: 3, paused: 0, done: 0, archived: 0, trash: 0 })[f];
+    expect(shownFilters(false, 'all', count)).toEqual(['all', 'active', 'paused', 'done', 'archived', 'trash']);
+    expect(shownFilters(true, 'all', count)).toEqual(['all', 'active']);
+    expect(shownFilters(true, 'trash', count)).toEqual(['all', 'active', 'trash']);
+  });
+
+  it('rows: simple mode drops key · priority, the task key, the mode pill, Today and an empty Milestone', () => {
+    const seed = (c: QueryClient) => {
+      c.setQueryData(PROJECTS_KEY, [project({})]);
+      c.setQueryData(PROJECTS_PAGE_KEYS.runs, [
+        { id: 'R1', project_id: 'P1', mode: 'test', status: 'succeeded', created_at: '2026-11-26T10:00:00Z' },
+      ]);
+      c.setQueryData(PROJECTS_PAGE_KEYS.stats, { groups: [{ key: { project_id: 'P1' }, input: 9000, output: 1000 }] });
+      c.setQueryData(currentTaskKey('P1'), { key: 'SHO-7', title: 'Checkout with VAT' });
+      c.setQueryData(milestonesKey('P1'), []);
+    };
+    const { simple, expert } = renderBothModes(<ProjectsPage />, { location: '/projects', seed });
+    for (const text of ['SHO-7', '>test<', '10k', '>Today<', '>Milestone<', 'no milestone', '>Paused<', '<select'])
+      expect(expert).toContain(text);
+    for (const text of ['SHO-7', '>test<', '10k', '>Today<', '>Milestone<', 'no milestone', '>Paused<', '<select'])
+      expect(simple).not.toContain(text);
+    for (const html of [simple, expert]) {
+      expect(html).toContain('Checkout with VAT');
+      expect(html).toContain('succeeded');
+    }
+    expect(simple).toContain('>Sort</button>');
   });
 });
