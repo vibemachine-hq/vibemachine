@@ -43,6 +43,21 @@ describe('TransferView (VM-1716)', () => {
     expect(v.describe('again', { buffered: 0, needDrain: false }, { state: 'x' })).toBeUndefined();
   });
 
+  it('a complete answer handed on in full: the client closed early, not a stalled upstream (VM-2181)', () => {
+    const v = new TransferView(() => 0, q({ 1: { state: 'ESTABLISHED', sendQ: 0, recvQ: 0 } }));
+    v.read(20 << 20);
+    v.wrote(20 << 20);
+    expect(
+      v.describe(
+        'client gone',
+        { ports: { localPort: 1 }, buffered: 0, needDrain: false },
+        { state: 'answer complete', complete: true },
+      ),
+    ).toMatch(
+      /answer complete, recv-q unknown; .* — every byte of the complete answer was handed on: the client closed before the end of the response$/,
+    );
+  });
+
   it('bytes stuck in the kernel send queue: the client side', () => {
     const v = new TransferView(() => 0, q({ 1: { state: 'ESTABLISHED', sendQ: 2 << 20, recvQ: 0 } }));
     v.read(10);

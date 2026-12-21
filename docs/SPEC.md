@@ -2146,7 +2146,8 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
    one `proxy view (<why>)` line (task VM-1716): bytes read from the upstream vs written to the client, the time of the
    last read and write, the upstream answer's state and kernel recv-q, the proxy's own write buffer and the client
    socket's kernel send-q (from `/proc/net/tcp`, what `ss` shows), and a verdict — the upstream stopped sending, the
-   proxy holds unwritten bytes, or the client side takes none (client or network).
+   proxy holds unwritten bytes, the client side takes none (client or network), or (VM-2181) the upstream's answer was
+   complete and handed on in full, so the client only closed before the end of the response.
 
 ### 6.2 Mode choice (per project, at run start)
 **Pause points** (task VM-95, opt-in; nothing pauses by itself without one): the owner — or a controller on the owner's
