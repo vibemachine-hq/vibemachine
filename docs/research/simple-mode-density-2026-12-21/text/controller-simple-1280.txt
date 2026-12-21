@@ -1,0 +1,52 @@
+Chats
+2 of 5
+New
+Main chat
+active
+Main · inbox and notices
+4 min ago
+Node pi is slow
+sleeping
+Chat
+4 min ago
+Main chat
+Main
+running
+node offline
+context
+7k / 400k
+Node pi5-master is not connected — messages reach the session once it is back.
+$0.0017
+All 6
+Messages 3
+Tools 1
+Problems 0
+Today
+
+owner · 15:13:31
+
+I want a small app that tracks my daily habits, with reminders on the phone.
+
+session ab830ce3-7e86 · started 4 min ago
+
+Read
+/workspace/note.txt
+ok · 2 lines
+
+15:13:36
+
+pineapple
+
+usage
+claude-haiku-5-5
+4 in
+73 out
+37k cache
+$0.0017
+
+turn finished
+15:13:37
+
+claude-sonnet-5-5 · medium
+
+Enter sends · Shift+Enter or Ctrl+Enter for a new line · paste or drop images and files

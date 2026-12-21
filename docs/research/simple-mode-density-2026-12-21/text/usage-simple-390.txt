@@ -1,0 +1,314 @@
+Today
+24 hours
+7 days
+30 days
+Custom
+All projects
+Shop
+Sync Music
+Квартирна бухгалтерія — облік комунальних платежів і лічильників
+TCL TV cleanup
+
+Last 7 days · changes compared with the previous 7 days
+
+Cost
+$9.00
+▲ new
+priced usage
+Tokens
+1.9M
+▲ new
+450k in · 90k out · 1.4M cache
+Runs
+19
+▲ new
+67% of 9 succeeded · 2.5 tasks per test run
+Average run
+18m
+11 timed runs
+Cost per day · 7 days
+Cost
+Tokens
+By account
+CSV
+total $9.00
+▲ new
+max $9.00
+15 Dec
+18 Dec
+21 Dec
+Accounts
+CSV
+claude-max
+claude
+Max 20x
+5 h window
+16% · resets 17:13
+$4.18 via VibeMachine · holds about $26
+At this pace it resets first
+Weekly window
+74% · resets Fri 15:13
+$9.00 via VibeMachine · holds about $12
+At this pace it runs out Tue 16:37
+Never at its limit in this range
+100%
+14 Dec 15:00
+21 Dec 15:18
+5 h
+weekly
+at its limit
+codex-pi
+codex
+plan unknown
+limited until 16:23
+5 h window
+unknown
+$0.00 via VibeMachine
+Weekly window
+unknown
+$0.00 via VibeMachine
+At its limit 5 min in this range
+100%
+14 Dec 15:00
+21 Dec 15:18
+5 h
+weekly
+at its limit
+Nodes
+CSV
+pi5-master
+unreachable
+hover a chart for a moment and its runs
+CPU
+35% now
+100%
+Memory
+3.7 GB used · 1.1 GB reserved
+7.9 GB
+Disk
+37% · 176 GB of 469 GB
+100%
+Runs
+peak 8 at once
+8
+14 Dec 15:00
+used
+reserved by runs
+21 Dec 15:00
+Breakdown
+4 groups
+CSV
+Projects
+Models
+Accounts
+Tasks
+Project	Runs	Cost	Change
+
+Sync Music
+sync-music
+	9	$6.76	▲ new
+
+Shop
+shop
+	6	$1.56	▲ new
+
+Квартирна бухгалтерія — облік комунальних платежів і лічильників
+kvartyrna-bukhhalteriia
+	2	$0.44	▲ new
+
+Controller
+	2	$0.24	▲ new
+Most expensive runs
+CSV
+
+Runs of the range by their whole cost, also what they spent outside it. Where the money goes counts only the cost inside the range.
+
+dev
+Sync Music
+378k
+$1.80
+test
+Sync Music
+269k
+$1.28
+dev
+Shop
+202k
+$0.96
+dev
+Sync Music
+176k
+$0.84
+test
+Sync Music
+130k
+$0.62
+dev
+Sync Music
+126k
+$0.60
+research
+Sync Music
+126k
+$0.60
+design
+Sync Music
+109k
+$0.52
+dev
+Sync Music
+105k
+$0.50
+test
+Квартирна бухгалтерія — облік комунальних платежів і лічильників
+92k
+$0.44
+Where the money goes
+CSV
+Worker runs
+$8.16
+91%
+▲ new
+Controllers and chats
+$0.84
+9%
+▲ new
+Projects
+Modes
+Lanes
+Milestones
+All
+Worker runs
+Controllers and chats
+Project	Cost	Share	Change
+
+Sync Music
+	$6.76	75%	▲ new
+
+Shop
+	$1.56	17%	▲ new
+
+Квартирна бухгалтерія — облік комунальних платежів і лічильників
+	$0.44	5%	▲ new
+
+Controller
+	$0.24	3%	▲ new
+Most expensive tasks
+CSV
+SHO-1
+Checkout: apply VAT per country
+Shop · 1 run
+$0.96
+SM-1
+Playlist sync: resume after network loss
+Sync Music · 1 run
+$0.84
+SM-3
+Playlist sync: dedupe by ISRC
+Sync Music · 1 run
+$0.60
+SM-10
+Design the playlist export page
+Sync Music · 1 run
+$0.52
+SM-5
+Device: battery-aware transfer queue
+Sync Music · 1 run
+$0.50
+KB-1
+Імпорт показників лічильників з фото (OCR) та перевірка аномалій
+Квартирна бухгалтерія — облік комунальних платежів і лічильників · 2 runs
+$0.44
+Top runs by cost in the range
+CSV
+dev
+Sync Music…3ftjwj
+claude-max
+$1.80
+test
+Sync Music…ecwfpf
+claude-max
+$1.28
+dev
+Shop…m9s9jp
+SHO-1
+claude-max
+$0.96
+dev
+Sync Music…hhndx3
+SM-1
+lane A
+claude-max
+$0.84
+test
+Sync Music…4zppd3
+claude-max
+$0.62
+research
+Sync Music…4z4a2p
+claude-max
+$0.60
+dev
+Sync Music…s9t2fb
+SM-3
+lane A
+claude-max
+$0.60
+design
+Sync Music…9j4vgg
+SM-10
+claude-max
+$0.52
+dev
+Sync Music…9fk707
+SM-5
+lane B
+claude-max
+$0.50
+test
+Квартирна бухгалтерія — облік комунальних платежів і лічильників…qksd79
+KB-1
+claude-max
+$0.44
+Cache reads
+75%
+▲ new
+$5.13 saved
+Wasted spend
+$1.28
+▲ new
+16% of work · 2 runs
+Cost per finished task
+$0.60
+median · mean $0.60 · 1 task
+Tasks done
+1
+▲ new
+0 verified · 1 merged
+Per day
+UTC days
+CSV
+Dec 14 – Dec 21
+Tasks done
+Cost per finished task
+median of the tasks done
+the day's work per done task
+Type	Tasks	Median	Mean
+feature	1	$0.60	$0.60
+Wasted spend
+CSV
+Failed runs
+$1.282 runs
+test
+Sync Music…ecwfpf
+failed
+$1.28
+dev
+Квартирна бухгалтерія — облік комунальних платежів і лічильників…kcg4h1
+KB-1
+failed
+$0.00
+Run ends
+Status	Reason	Runs	Cost
+succeeded	—	6	$4.64
+failed	—	2	$1.28
