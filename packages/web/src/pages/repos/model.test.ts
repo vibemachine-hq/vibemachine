@@ -1,6 +1,7 @@
 import type { Repo } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import {
+  webhookPingText,
   integrationBlock,
   linkComments,
   mirrorForm,
@@ -294,5 +295,21 @@ describe('mirror form (VM-870)', () => {
       /no password/,
     );
     expect(mirrorFormError({ ...f, name: 'gh', url: 'https://x.example.com/y' }, mirrors, null)).toBeNull();
+  });
+});
+
+describe('webhook install result (VM-2195)', () => {
+  it('says whether the test delivery came', () => {
+    const url = 'https://vm.example.com/api/v1/webhooks/gitea/shop';
+    expect(webhookPingText('received', url)).toEqual({
+      tone: 'green',
+      text: 'Test delivery received: the git server reaches VibeMachine.',
+    });
+    const lost = webhookPingText('not_received', url);
+    expect(lost.tone).toBe('red');
+    expect(lost.text).toContain(`cannot reach ${url}`);
+    expect(webhookPingText('sent', url).tone).toBe('tx3');
+    expect(webhookPingText('not_sent', url).text).toContain('sends no test delivery');
+    expect(webhookPingText(undefined, url).text).toContain('sends no test delivery');
   });
 });

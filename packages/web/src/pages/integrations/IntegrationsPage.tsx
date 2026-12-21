@@ -47,6 +47,7 @@ import {
   allowedText,
   dialogSaysRouteIt,
   notifyEventsOf,
+  webhookText,
   EVENT_MODE_HINT,
   EVENT_MODE_LABEL,
   pollSecondsProblem,
@@ -1161,6 +1162,7 @@ export function IntegrationDialog({
  */
 function EventsRows({ events: e }: { events: IntegrationEvents }) {
   const budget = budgetText(e.rate_limit, clock);
+  const hooks = webhookText(e, (iso) => ago(iso));
   const tip = [
     e.last_poll_at ? `last poll ${fullTime(e.last_poll_at)}` : null,
     e.next_poll_at ? `next ${fullTime(e.next_poll_at)}` : null,
@@ -1175,6 +1177,14 @@ function EventsRows({ events: e }: { events: IntegrationEvents }) {
         {eventsText(e)}
         {e.last_error ? <span className="block text-yellow">{e.last_error}</span> : null}
       </dd>
+      {hooks ? (
+        <>
+          <dt className="text-tx3">Webhooks</dt>
+          <dd className={`min-w-0 [overflow-wrap:anywhere] ${TONE_TEXT[hooks.tone]}`} data-testid="webhook-line">
+            {hooks.text}
+          </dd>
+        </>
+      ) : null}
       {budget && e.rate_limit ? (
         <>
           <dt className="text-tx3">API budget</dt>
@@ -1191,7 +1201,12 @@ function EventsRows({ events: e }: { events: IntegrationEvents }) {
   );
 }
 
-const TONE_TEXT: Partial<Record<string, string>> = { red: 'text-red', yellow: 'text-yellow', tx2: 'text-tx2' };
+const TONE_TEXT: Partial<Record<string, string>> = {
+  red: 'text-red',
+  yellow: 'text-yellow',
+  tx2: 'text-tx2',
+  tx3: 'text-tx3',
+};
 
 /**
  * Webhooks or polling of the git integrations the Git panel lists (rows mirrored from git providers have no card,
