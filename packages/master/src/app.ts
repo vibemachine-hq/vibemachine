@@ -264,6 +264,7 @@ import { registerPipelineHooks, registerPipelineRoutes } from './api/pipelines.j
 import { PIPELINE_APPROVAL_KEY, PIPELINE_RUN_JOB, PipelineRunService } from './pipelines/executor.js';
 import { PipelineTriggers } from './pipelines/triggers.js';
 import { PipelineService } from './pipelines/service.js';
+import { pipelineSecretUses, renamePipelineSecret } from './pipelines/secret-uses.js';
 import type { PipelineTargets } from './pipelines/targets.js';
 import { KubernetesTarget } from './pipelines/targets/kubernetes.js';
 import { PortainerTarget } from './pipelines/targets/portainer.js';
@@ -2395,6 +2396,16 @@ export async function buildApp({
             env: renameMcpSecretRefs(m.env, from, to),
             headers: renameMcpSecretRefs(m.headers, from, to),
           });
+        }
+      },
+    );
+    // Pipelines (task VM-2190): step credentials, secret headers, `secrets` and webhook trigger keys.
+    inlineSecrets.addSource(
+      () => pipelineSecretUses(db.repos.pipelines.list(), (id) => db.repos.projects.get(id)?.slug),
+      (from, to) => {
+        for (const p of db.repos.pipelines.list()) {
+          const next = renamePipelineSecret(p, from, to);
+          if (next) db.repos.pipelines.update(p.id, next);
         }
       },
     );
