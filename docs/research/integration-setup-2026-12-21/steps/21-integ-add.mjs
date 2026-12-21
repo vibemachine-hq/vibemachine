@@ -13,6 +13,7 @@ export async function run({ page, h, view }) {
   if (process.env.SIGNIN) { await dlg.getByText(process.env.SIGNIN, { exact: true }).first().click(); await h.quiet(page); }
   if (process.env.TOKEN) await dlg.locator('input[aria-label$="value"]').first().fill(process.env.TOKEN);
   if (process.env.OWNER) await dlg.getByPlaceholder('my-org').first().fill(process.env.OWNER);
+  if (process.env.EVENTS) await dlg.getByText(process.env.EVENTS, { exact: true }).first().click();
   for (const [k, v] of Object.entries(process.env).filter(([k]) => k.startsWith('FIELD_'))) await dlg.getByLabel(k.slice(6).replace(/_/g, ' '), { exact: false }).first().fill(v);
   await h.quiet(page);
   await h.shot(page, `${process.env.SHOT}-form-${w}`, { full: true });
