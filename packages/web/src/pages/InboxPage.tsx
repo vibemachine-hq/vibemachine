@@ -17,6 +17,7 @@ import type {
   InboxType,
   Node,
   Project,
+  UiMode,
   Urgency,
 } from '@vibem/shared';
 import {
@@ -56,6 +57,7 @@ import { Markdown } from '../transcript/markdown.js';
 import { ago, clock, fullTime, messageFullTime, messageTime, sameDay } from '../ui/format.js';
 import { DayDivider } from '../ui/DayDivider.js';
 import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, toneVar, type Tone } from '../ui/kit.js';
+import { ExpertOnly, OnDemand, useKitMode, usePlain } from '../ui/simple.js';
 import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
 import { ENTITY_HIT, EntityLink, type EntityRef } from '../ui/EntityLink.js';
 import { useAllProjects, useProjects } from '../ui/projects.js';
@@ -88,6 +90,7 @@ import {
   groupInbox,
   INBOX_SORTS,
   inboxCounts,
+  isFyi,
   loadCollapsed,
   matchesShow,
   typeMatchesShow,
@@ -265,9 +268,17 @@ export function untilText(iso: string, now = Date.now()): string {
  * The words before an item's auto-resolve time (VM-612): "default applies at 11:57" today, "default applies 4 Dec,
  * 11:57" on another day (the time itself is `untilText`, as on agent decisions: a bare clock read as already past).
  */
-export function autoResolveLead(type: InboxItem['type'], iso: string, now = Date.now()): string {
+export function autoResolveLead(
+  type: InboxItem['type'],
+  iso: string,
+  now = Date.now(),
+  mode: UiMode = 'expert',
+): string {
+  const at = sameDay(iso, new Date(now).toISOString()) ? 'at ' : '';
+  // Simple mode (VM-2202): plain words, "OK'd automatically …", "Suggested answer is used at …".
+  if (mode === 'simple') return type === 'assumption' ? `OK'd automatically ${at}` : `Suggested answer is used ${at}`;
   if (type === 'assumption') return 'confirms itself ';
-  return sameDay(iso, new Date(now).toISOString()) ? 'default applies at ' : 'default applies ';
+  return `default applies ${at}`;
 }
 
 /** Self-test checks with one reading per object (`account.<id>`, `tls.<name>`; doctor/checks.ts). */
@@ -889,6 +900,9 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
   // Phones (VM-1631, design VM-1598 §4): one toolbar row (Needs me · FYI · All + Filters); the rest in a sheet.
   const phone = useMediaQuery(PHONE_QUERY);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  // Simple mode (VM-2202): no type chips, header counts or Select; sort and status sit behind the Filter button at
+  // every width (a sheet on phones, a row under the toolbar on desktops).
+  const simple = useKitMode() === 'simple';
   const filterCount = [
     type,
     projectFilter,
@@ -898,6 +912,10 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
     group,
     cause,
   ].filter((x) => x !== null).length;
+  /** What the simple desktop Filter button holds (VM-2202): status and sort. */
+  const sortStatusCount = [view !== 'open' ? view : null, sort !== 'urgent' ? sort : null].filter(
+    (x) => x !== null,
+  ).length;
   const clearFilters = () =>
     setParams(
       (prev) => {
@@ -1118,7 +1136,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
           carries (the stale pill, the project inbox's OK all). */}
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 max-md:hidden max-md:has-[[data-keep]]:flex">
         <p className="flex flex-wrap items-baseline gap-x-3 text-[13px] text-tx2 max-md:hidden" aria-live="polite">
-          {!known ? (
+          {simple ? null : !known ? (
             <span data-testid="count-unknown">{list.isError ? 'Could not load the inbox' : 'Loading the inbox…'}</span>
           ) : view === 'open' ? (
             <>
@@ -1155,7 +1173,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
               <StalePill count={stale} project={project} mutations={mutations} />
             </span>
           ) : null}
-          {selectable.length && !selection.selecting ? (
+          {selectable.length && !selection.selecting && !simple ? (
             <span className="max-md:hidden">
               <Button onClick={selection.start} title="Select cards for a bulk action (x on a focused card)">
                 <ListChecks size={14} aria-hidden /> Select
@@ -1202,6 +1220,55 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
             ) : null}
           </button>
         </div>
+      ) : simple ? (
+        <>
+          <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label="Inbox filters">
+            <div className="min-w-0">
+              <Segmented
+                label="Show"
+                value={show}
+                options={['all', 'needs', 'fyi'] as const}
+                onChange={(v) => set('view', v === 'all' ? null : v)}
+                fill
+                nowrap
+                labels={showLabels}
+              />
+            </div>
+            <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">
+              {scope ? null : projectSelect}
+              <button
+                type="button"
+                aria-expanded={filtersOpen}
+                aria-controls="inbox-filter-row"
+                aria-label={sortStatusCount ? `Filter and sort (${sortStatusCount} on)` : 'Filter and sort'}
+                onClick={() => setFiltersOpen((o) => !o)}
+                className={`relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[12px] hover:bg-s2 ${
+                  filtersOpen ? 'border-tx3 bg-s2 text-tx' : 'border-bd text-tx2'
+                }`}
+              >
+                <SlidersHorizontal size={14} aria-hidden="true" /> Filter
+                {sortStatusCount ? (
+                  <span className="min-w-4 rounded-full bg-ac px-1 text-center font-mono text-[10px] leading-4 font-semibold text-ac-tx">
+                    {sortStatusCount}
+                  </span>
+                ) : null}
+              </button>
+            </div>
+          </div>
+          {filtersOpen ? (
+            <div
+              id="inbox-filter-row"
+              className="flex min-w-0 flex-wrap items-center justify-end gap-2"
+              role="group"
+              aria-label="Filter and sort"
+            >
+              <span className="text-[12px] text-tx3">Status</span>
+              {statusSelect}
+              <span className="ml-2 text-[12px] text-tx3">Sort</span>
+              {sortSelect}
+            </div>
+          ) : null}
+        </>
       ) : (
         <>
           <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label="Inbox filters">
@@ -1231,7 +1298,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
           </div>
         </>
       )}
-      {filtersOpen ? (
+      {filtersOpen && (phone || !simple) ? (
         <Sheet
           title="Filter and sort"
           label="Filter and sort"
@@ -1253,18 +1320,20 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
               <span className={SHEET_FIELD}>Status</span>
               {statusSelect}
             </div>
-            <div className="flex flex-col gap-1">
-              <span className={SHEET_FIELD}>Type</span>
-              <div className="flex min-w-0 flex-wrap items-center gap-1.5" role="group" aria-label="Types">
-                {typeChips}
+            {simple ? null : (
+              <div className="flex flex-col gap-1">
+                <span className={SHEET_FIELD}>Type</span>
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5" role="group" aria-label="Types">
+                  {typeChips}
+                </div>
               </div>
-            </div>
+            )}
             <div className="flex flex-col gap-1">
               <span className={SHEET_FIELD}>Sort</span>
               {sortSelect}
             </div>
           </div>
-          {selectable.length && !selection.selecting ? (
+          {selectable.length && !selection.selecting && !simple ? (
             <>
               <p className={SHEET_LABEL}>Selection</p>
               <button
@@ -1770,7 +1839,7 @@ function ExpandedCard({
 
 // ── List card ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-function Pills({
+export function Pills({
   item,
   project,
   projectLink = null,
@@ -1791,7 +1860,11 @@ function Pills({
         {typeLabel(item.type)}
       </Pill>
       {item.urgency === 'urgent' ? <Pill tone="red">urgent</Pill> : null}
-      {item.urgency === 'low' ? <Pill tone="gray">low</Pill> : null}
+      {item.urgency === 'low' ? (
+        <ExpertOnly>
+          <Pill tone="gray">low</Pill>
+        </ExpertOnly>
+      ) : null}
       {item.blocking ? <Pill tone="ac">blocking</Pill> : null}
       {item.status === 'open' && item.stale_reason ? (
         <Pill tone="gray" title={`Stale: ${item.stale_reason}`}>
@@ -1918,6 +1991,10 @@ function InboxCard({
   const infoActions = item.type === 'node' && item.status === 'open';
   // One-click answer controls on the card (task VM-930); the option line stays for items answered expanded.
   const answerable = !!onAnswer && cardControls(item).layout !== 'none';
+  // Simple mode (VM-2202): an FYI card's option line ("Read [default]") and a digest's reference chips are left out;
+  // the card opens on click and the open digest shows its chips.
+  const simple = useKitMode() === 'simple';
+  const plain = usePlain();
   // Phone gestures (VM-935): swipe right = recommended / OK / Got it, left = the reason sheet of the negative option.
   const swipe = onAnswer ? swipeActions(item) : { right: null, left: null };
   const [reasonKey, setReasonKey] = useState<string | null>(null);
@@ -1992,9 +2069,9 @@ function InboxCard({
               {`Stale: ${item.stale_reason}`}
             </span>
           ) : null}
-          {item.refs?.length ? <RefChips refs={item.refs} /> : null}
+          {item.refs?.length && !simple ? <RefChips refs={item.refs} /> : null}
           {/* Urgent rows and approvals too (VM-624): their quick buttons replace the line on phones only. */}
-          {item.options.length > 0 && !infoActions && !answerable ? (
+          {item.options.length > 0 && !infoActions && !answerable && !(simple && isFyi(item.type)) ? (
             <span data-testid="option-line" className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-tx2">
               {item.options.map((o, i) => (
                 <span key={o.key} className="min-w-0 break-words">
@@ -2002,7 +2079,9 @@ function InboxCard({
                   {item.options.length > 1 ? <span className="font-mono text-tx3">{optionLetter(i)} </span> : null}
                   {o.label}
                   {o.key === item.default_option ? (
-                    <span className="ml-1 rounded border border-ac px-1 text-[10px] font-bold text-ac">default</span>
+                    <span className="ml-1 rounded border border-ac px-1 text-[10px] font-bold text-ac">
+                      {plain('default')}
+                    </span>
                   ) : null}
                   {o.key === item.recommended_option ? <RecommendedBadge /> : null}
                 </span>
@@ -2133,6 +2212,7 @@ function OptionButtons({
   disabled?: boolean;
 }) {
   const approval = item.type === 'approval';
+  const plain = usePlain();
   return (
     <div className={approval ? 'grid grid-cols-2 gap-2' : 'flex flex-col gap-2'} role="group" aria-label="Options">
       {item.options.map((o, i) => {
@@ -2175,7 +2255,9 @@ function OptionButtons({
                   {o.description ? <span className="text-[12px] break-words text-tx2">{o.description}</span> : null}
                 </span>
                 {isDefault ? (
-                  <span className="shrink-0 rounded border border-ac px-1 text-[10px] font-bold text-ac">default</span>
+                  <span className="shrink-0 rounded border border-ac px-1 text-[10px] font-bold text-ac">
+                    {plain('default')}
+                  </span>
                 ) : null}
                 {o.key === item.recommended_option ? <RecommendedBadge /> : null}
               </>
@@ -2428,6 +2510,9 @@ function DetailCard({
   const [reply, setReply] = useState('');
   // An auto-resolved (`expired`) item stays reviewable (SPEC §17.24): the owner can still answer it.
   const open = item.status === 'open';
+  // Simple mode (VM-2202): no gate, actor, run id or keyboard hint; the answering mechanics on demand; the digest's
+  // reference chips here instead of on its list card; no empty thread (Discuss starts a conversation).
+  const simple = useKitMode() === 'simple';
   const reviewing = item.status === 'expired' && item.options.length > 0 && item.type !== 'approval';
   const answerable = open || reviewing;
   const { answer, message, resolve, discuss, take } = mutations;
@@ -2519,7 +2604,7 @@ function DetailCard({
           <TaskKeyText text={item.title} />
         </h2>
         <div className="flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-tx3">
-          {item.gate ? (
+          {item.gate && !simple ? (
             <span>
               gate <span className="font-mono text-tx2">{item.gate}</span>
             </span>
@@ -2563,7 +2648,8 @@ function DetailCard({
             <span>{item.task_ids.length === 1 ? '1 linked task' : `${item.task_ids.length} linked tasks`}</span>
           ) : null}
           {/* The asking run shows once: in "by run:…" when it made the item (VM-2160). */}
-          {item.run_id && item.created_by !== `run:${item.run_id}` ? (
+          {/* Simple mode (VM-2202): no actor or run id; the task link says what it is about. */}
+          {item.run_id && item.created_by !== `run:${item.run_id}` && !simple ? (
             <span>
               run{' '}
               <EntityLink
@@ -2575,12 +2661,14 @@ function DetailCard({
               </EntityLink>
             </span>
           ) : null}
-          <span className="min-w-0 break-words">
-            by <CreatedBy by={item.created_by} info={info} />
-          </span>
+          {simple ? null : (
+            <span className="min-w-0 break-words" data-testid="created-by">
+              by <CreatedBy by={item.created_by} info={info} />
+            </span>
+          )}
           {open && item.auto_resolve_at ? (
             <span title={fullTime(item.auto_resolve_at)}>
-              {autoResolveLead(item.type, item.auto_resolve_at)}
+              {autoResolveLead(item.type, item.auto_resolve_at, Date.now(), simple ? 'simple' : 'expert')}
               <span className="font-mono text-tx2">{untilText(item.auto_resolve_at)}</span>
             </span>
           ) : null}
@@ -2627,6 +2715,12 @@ function DetailCard({
           <div className="max-h-[420px] overflow-y-auto rounded-md bg-s2 p-3 text-[13px] leading-[1.45] break-words max-md:max-h-none max-md:text-[14px]">
             <Markdown text={isDesignReview(item) ? withoutScreenshotLinks(item.context) : item.context} breaks />
           </div>
+        </Section>
+      ) : null}
+
+      {simple && item.refs?.length ? (
+        <Section label="Mentioned items">
+          <RefChips refs={item.refs} />
         </Section>
       ) : null}
 
@@ -2785,9 +2879,11 @@ function DetailCard({
                   : isDesignReview(item)
                     ? 'Approve or Request changes sends it with your note.'
                     : 'Approve or Reject sends it with your note.'
-                : item.options.length && option === null
-                  ? `An option sends it with your note · ${keys.hint}`
-                  : keys.hint}
+                : simple
+                  ? null
+                  : item.options.length && option === null
+                    ? `An option sends it with your note · ${keys.hint}`
+                    : keys.hint}
             </span>
           </label>
           <div className="flex flex-wrap items-center gap-2">
@@ -2823,16 +2919,19 @@ function DetailCard({
             </button>
           </div>
           {actionError ? <ActionError error={actionError} /> : null}
-          <p className="text-[12px] text-tx3">
-            {answerDestination(item, controllersMayApprove(danger.data, item.project_id))}{' '}
-            {/* Only where option buttons are shown (VM-376); approvals have Approve / Reject, health items none. */}
-            {item.options.length && item.type !== 'approval' ? (
-              <>
-                <span className="md:hidden">Tap an option to answer right away.</span>
-                <span className="max-md:hidden">Click an option to answer right away.</span>
-              </>
-            ) : null}
-          </p>
+          {/* Simple mode (VM-2202): the mechanics behind a fold, the same under every question. */}
+          <OnDemand label="How answering works" className="text-[12px]">
+            <p className="text-[12px] text-tx3" data-testid="answer-hint">
+              {answerDestination(item, controllersMayApprove(danger.data, item.project_id))}{' '}
+              {/* Only where option buttons are shown (VM-376); approvals have Approve / Reject, health items none. */}
+              {item.options.length && item.type !== 'approval' ? (
+                <>
+                  <span className="md:hidden">Tap an option to answer right away.</span>
+                  <span className="max-md:hidden">Click an option to answer right away.</span>
+                </>
+              ) : null}
+            </p>
+          </OnDemand>
         </Section>
       ) : item.status === 'answered' ? (
         <Section label="Next">
@@ -2861,56 +2960,58 @@ function DetailCard({
 
       {item.type === 'health' && item.dedup_key ? <MuteSection item={item} mutations={mutations} /> : null}
 
-      <Section label={`Thread (${item.thread.length})`}>
-        {item.thread.length === 0 ? <p className="text-[12px] text-tx3">No messages yet.</p> : null}
-        <ol className="flex flex-col gap-2">
-          {item.thread.map((m, i) => (
-            <Fragment key={`${m.at}-${i}`}>
-              {/* Day separators (task VM-72): before the first message and wherever the day changes. */}
-              {i === 0 || !sameDay(item.thread[i - 1]!.at, m.at) ? (
-                <li className="list-none">
-                  <DayDivider at={m.at} />
+      {simple && item.thread.length === 0 ? null : (
+        <Section label={`Thread (${item.thread.length})`}>
+          {item.thread.length === 0 ? <p className="text-[12px] text-tx3">No messages yet.</p> : null}
+          <ol className="flex flex-col gap-2">
+            {item.thread.map((m, i) => (
+              <Fragment key={`${m.at}-${i}`}>
+                {/* Day separators (task VM-72): before the first message and wherever the day changes. */}
+                {i === 0 || !sameDay(item.thread[i - 1]!.at, m.at) ? (
+                  <li className="list-none">
+                    <DayDivider at={m.at} />
+                  </li>
+                ) : null}
+                <li className="min-w-0 rounded-md bg-s2 px-3 py-2">
+                  <div className="flex flex-wrap gap-x-2 text-[12px] text-tx3">
+                    <span className="font-semibold text-tx2">{m.by}</span>
+                    <time dateTime={m.at} title={messageFullTime(m.at)} className="font-mono">
+                      {messageTime(m.at)}
+                    </time>
+                  </div>
+                  <p className="text-[13px] break-words whitespace-pre-wrap">
+                    <TaskKeyText text={m.text} />
+                  </p>
                 </li>
-              ) : null}
-              <li className="min-w-0 rounded-md bg-s2 px-3 py-2">
-                <div className="flex flex-wrap gap-x-2 text-[12px] text-tx3">
-                  <span className="font-semibold text-tx2">{m.by}</span>
-                  <time dateTime={m.at} title={messageFullTime(m.at)} className="font-mono">
-                    {messageTime(m.at)}
-                  </time>
-                </div>
-                <p className="text-[13px] break-words whitespace-pre-wrap">
-                  <TaskKeyText text={m.text} />
-                </p>
-              </li>
-            </Fragment>
-          ))}
-        </ol>
-        <form
-          className="flex min-w-0 gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const t = reply.trim();
-            if (t) message.mutate({ id: item.id, text: t }, { onSuccess: () => setReply('') });
-          }}
-        >
-          <input
-            value={reply}
-            onChange={(e) => setReply(e.target.value)}
-            placeholder="Reply in the thread…"
-            aria-label="Reply in the thread"
-            className="h-8 min-w-0 flex-1 rounded-md border border-bd bg-s1 px-3 text-[13px] text-tx max-md:h-11 max-md:text-[16px]"
-          />
-          <button
-            type="submit"
-            disabled={!reply.trim() || message.isPending}
-            aria-label="Send message"
-            className="grid h-8 w-9 shrink-0 place-items-center rounded-md border border-bd bg-s2 hover:bg-s3 disabled:opacity-50 max-md:h-11 max-md:w-11"
+              </Fragment>
+            ))}
+          </ol>
+          <form
+            className="flex min-w-0 gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const t = reply.trim();
+              if (t) message.mutate({ id: item.id, text: t }, { onSuccess: () => setReply('') });
+            }}
           >
-            <Send size={14} aria-hidden />
-          </button>
-        </form>
-      </Section>
+            <input
+              value={reply}
+              onChange={(e) => setReply(e.target.value)}
+              placeholder="Reply in the thread…"
+              aria-label="Reply in the thread"
+              className="h-8 min-w-0 flex-1 rounded-md border border-bd bg-s1 px-3 text-[13px] text-tx max-md:h-11 max-md:text-[16px]"
+            />
+            <button
+              type="submit"
+              disabled={!reply.trim() || message.isPending}
+              aria-label="Send message"
+              className="grid h-8 w-9 shrink-0 place-items-center rounded-md border border-bd bg-s2 hover:bg-s3 disabled:opacity-50 max-md:h-11 max-md:w-11"
+            >
+              <Send size={14} aria-hidden />
+            </button>
+          </form>
+        </Section>
+      )}
     </Card>
   );
 }

@@ -74,7 +74,7 @@ export function ConnectionResultView({
           {result.checks.map((c) => (
             <span key={c.name} title={c.detail ?? undefined} className="max-w-full min-w-0">
               <Pill tone={c.ok ? 'green' : c.needed_by ? 'red' : 'tx3'} mono wrap>
-                {c.ok ? c.name : `${c.name} ✕`}
+                {c.ok ? c.name : c.unchecked ? `${c.name} ?` : `${c.name} ✕`}
               </Pill>
             </span>
           ))}

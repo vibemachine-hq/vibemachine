@@ -7,8 +7,11 @@
  *
  * Test and detect speak the distribution API's auth flow: `GET /v2/` with HTTP Basic, and on a Bearer challenge
  * (Harbor, GHCR, Docker Hub, Gitea packages) the token endpoint with the same Basic credentials. `registry.catalog`
- * is probed with `GET /v2/_catalog?n=1`; push and delete cannot be detected without writing, so push is assumed from a
- * working login and delete is reported as unknown (cleanup finds out and says so).
+ * is probed with `GET /v2/_catalog?n=1`. Pull is checked the way nodes pull (VM-2191): with the read-only pull token when
+ * there is one, else anonymously — a registry that refuses anonymous pulls without a pull token fails `registry.pull`
+ * with the `pull token` gap (health degraded). Push is checked by opening a blob upload in `<namespace>/vibem-push-probe`
+ * and cancelling it at once (nothing is stored); an answer that tells nothing is reported as `not checked: …`. Delete
+ * is reported as unknown (cleanup finds out and says so).
  */
 import type {
   IntegrationAdapter,
@@ -27,7 +30,18 @@ import { parseChallenge } from './tags.js';
 
 const TIMEOUT_MS = 10_000;
 
-type Answer = { status: number; headers: Headers } | { error: string };
+/** The repository the push check opens (and cancels) an upload in, under the namespace. */
+export const PUSH_PROBE_REPO = 'vibem-push-probe';
+
+/** The scope a registry without anonymous pulls and without a pull token lacks (VM-2191). */
+export const PULL_TOKEN_SCOPE = 'pull token';
+
+type Answer = { status: number; headers: Headers; auth?: string } | { error: string };
+
+/** Who a request logs in as: the integration's login, the read-only pull token, or nobody (VM-2191). */
+type As = 'login' | 'pull' | 'anonymous';
+
+const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
 
 export interface OciAdapterOptions {
   /** Injected by tests (recorded fixtures) and the IT. */
@@ -59,10 +73,10 @@ export class OciRegistryAdapter implements IntegrationAdapter {
     return this.opts.timeoutMs ?? TIMEOUT_MS;
   }
 
-  private async send(url: string, headers: Record<string, string>): Promise<Answer> {
+  private async send(url: string, headers: Record<string, string>, method = 'GET'): Promise<Answer> {
     try {
       const res = await (this.opts.fetch ?? fetch)(url, {
-        method: 'GET',
+        method,
         headers: { accept: 'application/json', ...headers },
         redirect: 'manual',
         signal: AbortSignal.timeout(this.timeoutMs),
@@ -74,21 +88,33 @@ export class OciRegistryAdapter implements IntegrationAdapter {
     }
   }
 
-  /** `Basic …` of the login, null without one. */
-  private basic(cfg: IntegrationConfig): string | null {
+  /** `Basic …` of the login (or of the pull token with `as` = `pull`), null without one. */
+  private basic(cfg: IntegrationConfig, as: As = 'login'): string | null {
+    if (as === 'anonymous') return null;
+    if (as === 'pull') {
+      const pull = str(cfg.auth.extra.pull_secret);
+      return pull ? `Basic ${Buffer.from(`${cfg.auth.username ?? ''}:${pull}`).toString('base64')}` : null;
+    }
     if (cfg.auth.method === 'none' || !cfg.auth.secret) return null;
     return `Basic ${Buffer.from(`${cfg.auth.username ?? ''}:${cfg.auth.secret}`).toString('base64')}`;
   }
 
   /**
-   * GET `path` with the login: Basic first; on a Bearer challenge a token for `scope` from the realm, then the call
-   * again. A refused token request answers like the registry would (401/403).
+   * `method` `path` as `as` (the login by default): Basic first; on a Bearer challenge a token for `scope` from the
+   * realm, then the call again. A refused token request answers like the registry would (401/403). The answer carries
+   * the authorization the last call used (a follow-up call on the same session reuses it).
    */
-  private async get(cfg: IntegrationConfig, path: string, scope: string | null): Promise<Answer> {
+  private async get(
+    cfg: IntegrationConfig,
+    path: string,
+    scope: string | null,
+    opts: { method?: string; as?: As } = {},
+  ): Promise<Answer> {
     const base = (cfg.url ?? '').replace(/\/+$/, '');
-    const basic = this.basic(cfg);
-    const first = await this.send(`${base}${path}`, basic ? { authorization: basic } : {});
-    if ('error' in first || first.status !== 401) return first;
+    const method = opts.method ?? 'GET';
+    const basic = this.basic(cfg, opts.as);
+    const first = await this.send(`${base}${path}`, basic ? { authorization: basic } : {}, method);
+    if ('error' in first || first.status !== 401) return 'error' in first || !basic ? first : { ...first, auth: basic };
     const ch = parseChallenge(first.headers.get('www-authenticate'));
     if (ch?.scheme !== 'bearer' || !ch.params.realm) return first;
     let realm: URL;
@@ -118,7 +144,105 @@ export class OciRegistryAdapter implements IntegrationAdapter {
     } catch (err) {
       return { error: `${this.label} token service is unreachable (${fetchFailure(err, this.timeoutMs)})` };
     }
-    return this.send(`${base}${path}`, { authorization: `Bearer ${token}` });
+    const auth = `Bearer ${token}`;
+    const again = await this.send(`${base}${path}`, { authorization: auth }, method);
+    return 'error' in again ? again : { ...again, auth };
+  }
+
+  /**
+   * `registry.pull` the way nodes and deploys pull (VM-2191): with the pull token when there is one, else anonymously.
+   * Without a login the `/v2/` probe already was the anonymous pull.
+   */
+  private async pullCheck(cfg: IntegrationConfig, anonymous: boolean): Promise<IntegrationCapability> {
+    const name = 'registry.pull';
+    if (anonymous) return { name, ok: true, missing_scopes: [], detail: 'anonymous pulls work' };
+    const withToken = str(cfg.auth.extra.pull_secret) !== null;
+    const r = await this.get(cfg, '/v2/', null, { as: withToken ? 'pull' : 'anonymous' });
+    if ('error' in r) {
+      return {
+        name,
+        ok: true,
+        missing_scopes: [],
+        detail: `the login pulls; how nodes pull is not checked: ${r.error}`,
+      };
+    }
+    if (r.status === 401 || r.status === 403) {
+      return withToken
+        ? {
+            name,
+            ok: false,
+            missing_scopes: [PULL_TOKEN_SCOPE],
+            detail: `the pull token was refused (${r.status}): nodes will not be able to pull`,
+          }
+        : {
+            name,
+            ok: false,
+            missing_scopes: [PULL_TOKEN_SCOPE],
+            detail: 'nodes will not be able to pull: add a pull token',
+          };
+    }
+    if (r.status !== 200) {
+      return {
+        name,
+        ok: true,
+        missing_scopes: [],
+        detail: `the login pulls; how nodes pull is not checked (${this.label} answered ${r.status})`,
+      };
+    }
+    return {
+      name,
+      ok: true,
+      missing_scopes: [],
+      detail: withToken ? 'nodes pull with the pull token' : 'anonymous pulls work: nodes pull without a token',
+    };
+  }
+
+  /** The repository the push check uses: `<namespace or login>/vibem-push-probe`, lower case as OCI names are. */
+  private probeRepo(cfg: IntegrationConfig): string {
+    const ns = (str(cfg.settings.namespace) ?? str(cfg.auth.username) ?? '')
+      .toLowerCase()
+      .replace(/[^a-z0-9._/-]+/g, '-')
+      .replace(/^[/._-]+|[/._-]+$/g, '');
+    return ns ? `${ns}/${PUSH_PROBE_REPO}` : PUSH_PROBE_REPO;
+  }
+
+  /**
+   * `registry.push` for real (VM-2191): open a blob upload session and cancel it (DELETE on its Location), so nothing
+   * is stored. 202 = checked; 401/403 = the login may not push; anything else = not checked.
+   */
+  private async pushCheck(cfg: IntegrationConfig): Promise<IntegrationCapability> {
+    const name = 'registry.push';
+    const repo = this.probeRepo(cfg);
+    const r = await this.get(cfg, `/v2/${repo}/blobs/uploads/`, `repository:${repo}:push,pull`, { method: 'POST' });
+    if ('error' in r) return { name, ok: false, missing_scopes: [], detail: `not checked: ${r.error}` };
+    if (r.status === 401 || r.status === 403) {
+      return {
+        name,
+        ok: false,
+        missing_scopes: ['push'],
+        detail: `${this.label} refused an upload to ${repo} (${r.status})`,
+      };
+    }
+    if (r.status !== 202) {
+      return {
+        name,
+        ok: false,
+        missing_scopes: [],
+        detail: `not checked: ${this.label} answered ${r.status} to an upload to ${repo}`,
+      };
+    }
+    const location = r.headers.get('location');
+    if (location) {
+      let url: string | null;
+      try {
+        url = new URL(location, `${(cfg.url ?? '').replace(/\/+$/, '')}/`).toString();
+      } catch {
+        url = null;
+      }
+      // Best effort: an upload session nobody finishes expires on the registry anyway.
+      if (url) await this.send(url, r.auth ? { authorization: r.auth } : {}, 'DELETE');
+    }
+    return { name, ok: true, missing_scopes: [], detail: `checked: an upload to ${repo} was accepted (cancelled)` };
   }
 
   private async probe(cfg: IntegrationConfig): Promise<IntegrationTestOutcome> {
@@ -144,10 +268,10 @@ export class OciRegistryAdapter implements IntegrationAdapter {
     const catalogOk = !('error' in catalog) && catalog.status === 200;
     const anonymous = this.basic(cfg) === null;
     const caps: IntegrationCapability[] = [
-      { name: 'registry.pull', ok: true, missing_scopes: [], detail: null },
+      await this.pullCheck(cfg, anonymous),
       anonymous
         ? { name: 'registry.push', ok: false, missing_scopes: [], detail: 'no login: anonymous pulls only' }
-        : { name: 'registry.push', ok: true, missing_scopes: [], detail: 'assumed: the login grants push' },
+        : await this.pushCheck(cfg),
       {
         name: 'registry.delete',
         ok: false,

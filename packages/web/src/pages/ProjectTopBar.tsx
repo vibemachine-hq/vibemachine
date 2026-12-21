@@ -38,7 +38,9 @@ import { useProjects } from '../ui/projects.js';
 import { SHEET_LABEL, SHEET_ROW, SHEET_ROW_ON, Sheet } from '../ui/Sheet.js';
 import type { StartMode } from './board/StartRun.js';
 import { projectTabs, visibleTabs, type ProjectTabItem } from './ProjectPage.js';
+import { useKitMode } from '../ui/simple.js';
 import { useSimple } from '../ui/uiMode.js';
+import { pauseChoices } from './pause-points/PausePoints.js';
 import type { SectionExtra } from './sectionExtra.js';
 
 /** The counts the bar and the Section sheet show (null = not loaded or nothing to say). */
@@ -361,6 +363,7 @@ export function ProjectMenuBody({
 }) {
   const [view, setView] = useState<'main' | 'run' | 'pause'>('main');
   const [copied, setCopied] = useState(false);
+  const pauseWords = pauseChoices(useKitMode() === 'simple', pause?.draining ?? false, 'bar');
   const pins = usePins();
   const base = `/projects/${encodeURIComponent(project.slug)}`;
   const pinnable = project.status === 'active' || project.status === 'paused' || project.status === 'done';
@@ -410,15 +413,8 @@ export function ProjectMenuBody({
       <>
         {backRow('Pause')}
         <div role="menu" aria-label="Pause">
-          {choice('Pause now', 'no automatic run starts; active runs go on', act(pause.onPause))}
-          {choice(
-            'Pause after cycle',
-            pause.draining
-              ? 'already draining: see the line under the bar'
-              : 'no new tasks; let running work merge and get tested, then pause',
-            act(pause.onAfterCycle),
-            pause.draining,
-          )}
+          {choice(pauseWords.now.label, pauseWords.now.hint, act(pause.onPause))}
+          {choice(pauseWords.after.label, pauseWords.after.hint, act(pause.onAfterCycle), pause.draining)}
         </div>
       </>
     );

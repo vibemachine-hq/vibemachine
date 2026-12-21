@@ -7,6 +7,7 @@
  * Live: events invalidate their domain (`runs`, `inbox`, `nodes`, `accounts`, `tasks`, `activity`); node heartbeats
  * and the usage total are also polled, as they change without domain events the UI listens for.
  */
+import { ExpertOnly, useKitMode } from '../ui/simple.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { inboxNeedsMe } from '@vibem/shared';
 import type { Account, InboxItem, Node, Run, SchedulerStatus, UsageReport } from '@vibem/shared';
@@ -216,8 +217,19 @@ function useDashboard() {
   return { runs, inbox, nodes, accounts, usage, doneToday, config };
 }
 
+/**
+ * Simple mode's Nodes card rule (VM-2204): the card shows only when a node has a problem (not ready) or when there is
+ * no node yet (its Add node action); while loading it stays out.
+ */
+export function nodesCardInSimple(nodes: readonly Pick<Node, 'status'>[] | undefined): boolean {
+  if (!nodes) return false;
+  return nodes.length === 0 || nodes.some((n) => n.status !== 'ready');
+}
+
 export function DashboardPage() {
   const d = useDashboard();
+  // Simple mode (VM-2204, research VM-2180 page A): no token figures, run ids, machine telemetry or system events.
+  const simple = useKitMode() === 'simple';
   const projects = useProjectMap();
   const active = (d.runs.data ?? []).filter((r) => ACTIVE_RUN.has(r.status));
   // Runs on unreachable or cordoned nodes are named apart: their slots are not in the total (VM-609).
@@ -258,7 +270,11 @@ export function DashboardPage() {
       projects={projects}
     />
   );
-  const nodes = <NodesCard nodes={d.nodes.data} loading={d.nodes.isPending} error={d.nodes.error} />;
+  // Simple mode: the Nodes card only with a problem or without nodes (VM-2204).
+  const nodes =
+    simple && !nodesCardInSimple(d.nodes.data) ? null : (
+      <NodesCard nodes={d.nodes.data} loading={d.nodes.isPending} error={d.nodes.error} />
+    );
   const accounts = <AccountsCard accounts={d.accounts.data} loading={d.accounts.isPending} error={d.accounts.error} />;
 
   return (
@@ -296,11 +312,13 @@ export function DashboardPage() {
         <span>
           <b className="font-mono text-[14px] text-tx">{d.doneToday.data ?? '–'}</b> done
         </span>
-        <span>
-          <b className="font-mono text-[14px] text-tx">{tokens(tokTotal)}</b> tok
-        </span>
+        {simple ? null : (
+          <span>
+            <b className="font-mono text-[14px] text-tx">{tokens(tokTotal)}</b> tok
+          </span>
+        )}
       </p>
-      <div className="grid grid-cols-4 gap-3 max-md:hidden">
+      <div className={`grid gap-3 max-md:hidden ${simple ? 'grid-cols-3' : 'grid-cols-4'}`}>
         <Kpi
           label="Runs"
           wrap
@@ -357,11 +375,13 @@ export function DashboardPage() {
           }
         />
         <Kpi label="Tasks done today" value={d.doneToday.data ?? '–'} sub="since midnight" />
-        <Kpi
-          label="Tokens today"
-          value={tokens(tokTotal)}
-          sub={t ? `${usd(t.cost_usd)}${t.unpriced ? ` · ${t.unpriced} unpriced` : ''}` : ' '}
-        />
+        <ExpertOnly>
+          <Kpi
+            label="Tokens today"
+            value={tokens(tokTotal)}
+            sub={t ? `${usd(t.cost_usd)}${t.unpriced ? ` · ${t.unpriced} unpriced` : ''}` : ' '}
+          />
+        </ExpertOnly>
       </div>
       {/* One line per open health cause (VM-1760); nothing while all is well. A failed inbox read says the status is
           unknown instead of looking like "all is well" (VM-2086). */}
@@ -531,6 +551,7 @@ function RunCard({
   const tok = run.usage.input + run.usage.output;
   const lastTool = monitor.data?.agent?.last_tool;
   const href = runHref(project, run.id) ?? '/activity';
+  const simple = useKitMode() === 'simple';
   return (
     // The run is the card's target; its project, task, node and account are links of their own (VM-2163).
     <li {...rowProps()} className={`${ROW} min-w-0 px-4 py-3`}>
@@ -550,8 +571,8 @@ function RunCard({
             aria-label={`Open the ${run.mode} run ${shortRun(run.id)}`}
           >
             <ModePill mode={run.mode} />
-            {/* Phones: the mode pill alone opens the run, the project name keeps the room. */}
-            <span className="font-mono text-[12px] text-tx3 max-md:hidden">{shortRun(run.id)}</span>
+            {/* Phones: the mode pill alone opens the run, the project name keeps the room. Simple mode: no raw id. */}
+            {simple ? null : <span className="font-mono text-[12px] text-tx3 max-md:hidden">{shortRun(run.id)}</span>}
           </RowLink>
           {run.status !== 'running' && <RunStatusPill status={run.status} />}
           <span className="ml-auto shrink-0 font-mono text-[12px] text-tx3">{prog.minutes} min</span>
@@ -582,7 +603,11 @@ function RunCard({
             'no task picked yet'
           )}
         </div>
-        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-tx3">
+        {/* Simple mode: no node · account · model · tokens row (the run page has it). */}
+        <div
+          data-testid="live-run-meta"
+          className={`mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-tx3 ${simple ? 'hidden' : ''}`}
+        >
           <span className="inline-flex items-center gap-1">
             <Cpu size={12} aria-hidden="true" />
             {node ? (
@@ -640,7 +665,7 @@ function RunCard({
             {` unreachable · last seen ${ago(node!.last_heartbeat?.at)} — the run is lost if it does not come back.`}
           </div>
         ) : null}
-        {lastTool && (
+        {lastTool && !simple && (
           <div className="mt-1.5 flex min-w-0 items-center gap-1.5 font-mono text-[11px] text-tx3">
             <Wrench size={11} aria-hidden="true" className="shrink-0" />
             <span className="truncate">

@@ -152,13 +152,31 @@ export function limitsStatusItem(accounts: readonly AccountUsage[], now = Date.n
  * first — "Claude Max 5 h lasts until ~16:40 at this pace · Codex weekly lasts until the reset (Wed 09:00)". Nothing
  * without subscription accounts.
  */
-export function ProjectPaceLine({ projectId, now = Date.now() }: { projectId: string; now?: number }) {
-  return <PaceSummary accounts={useProjectSubscriptions(projectId)} now={now} />;
+export function ProjectPaceLine({
+  projectId,
+  now = Date.now(),
+  warnOnly = false,
+}: {
+  projectId: string;
+  now?: number;
+  /** Simple mode (VM-2198): only accounts that are limited or run out before their reset; none → no line. */
+  warnOnly?: boolean;
+}) {
+  return <PaceSummary accounts={useProjectSubscriptions(projectId)} now={now} warnOnly={warnOnly} />;
 }
 
 /** The line itself (the component test's subject). */
-export function PaceSummary({ accounts, now = Date.now() }: { accounts: readonly AccountUsage[]; now?: number }) {
-  const rows = paceRows(accounts, now);
+export function PaceSummary({
+  accounts,
+  now = Date.now(),
+  warnOnly = false,
+}: {
+  accounts: readonly AccountUsage[];
+  now?: number;
+  warnOnly?: boolean;
+}) {
+  // A toned pace = limited or running out before the reset (the same rows as the phone strip's limits item).
+  const rows = paceRows(accounts, now).filter((r) => !warnOnly || r.pace.tone !== null);
   if (!rows.length) return null;
   return (
     <p data-testid="project-pace" className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-[12px]">

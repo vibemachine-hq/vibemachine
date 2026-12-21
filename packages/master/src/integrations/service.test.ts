@@ -261,6 +261,17 @@ describe('integration health (VM-817)', () => {
         { capability: 'merge', kind: 'git', missing_scopes: ['write:repository'], detail: null },
       ]),
     ).toBe('missing scope write:repository (push, git; merge, git)');
+    // A registry nodes cannot pull from (VM-2191): the words of the test, not "missing scope pull token".
+    const pull = {
+      capability: 'registry.pull',
+      kind: 'registry' as const,
+      missing_scopes: ['pull token'],
+      detail: 'nodes will not be able to pull: add a pull token',
+    };
+    expect(scopeGapText([pull])).toBe('nodes will not be able to pull: add a pull token');
+    expect(
+      scopeGapText([pull, { capability: 'registry.push', kind: 'registry', missing_scopes: ['push'], detail: null }]),
+    ).toBe('nodes will not be able to pull: add a pull token; missing scope push (registry.push, registry)');
   });
 
   it('forStep gives pipeline targets provider, url, token name, settings and enabled, honouring allowed_projects (VM-850)', () => {

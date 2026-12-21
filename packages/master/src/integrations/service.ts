@@ -110,11 +110,29 @@ export interface IntegrationViewer {
   projectId?: string | null;
 }
 
-/** The health error of role scope gaps (VM-2187): `missing scope write:repository (push, git)`. */
+/**
+ * The "scope" a registry lacks when it refuses anonymous pulls and has no (working) pull token (VM-2191): not a token
+ * scope but a credential to add, so it is worded apart.
+ */
+export const PULL_TOKEN_GAP = 'pull token';
+
+/**
+ * The health error of role scope gaps (VM-2187): `missing scope write:repository (push, git)`; a missing pull token
+ * (VM-2191) reads `nodes will not be able to pull: add a pull token`.
+ */
 export function scopeGapText(gaps: readonly RoleScopeGap[]): string {
-  const scopes = [...new Set(gaps.flatMap((g) => g.missing_scopes))];
-  const needs = [...new Set(gaps.map((g) => `${g.capability}, ${g.kind}`))];
-  return `missing scope${scopes.length === 1 ? '' : 's'} ${scopes.join(', ')} (${needs.join('; ')})`;
+  const pull = gaps.filter((g) => g.missing_scopes.includes(PULL_TOKEN_GAP));
+  const rest = gaps
+    .map((g) => ({ ...g, missing_scopes: g.missing_scopes.filter((s) => s !== PULL_TOKEN_GAP) }))
+    .filter((g) => g.missing_scopes.length);
+  const parts: string[] = [];
+  if (pull.length) parts.push(pull[0]!.detail ?? 'nodes will not be able to pull: add a pull token');
+  if (rest.length) {
+    const scopes = [...new Set(rest.flatMap((g) => g.missing_scopes))];
+    const needs = [...new Set(rest.map((g) => `${g.capability}, ${g.kind}`))];
+    parts.push(`missing scope${scopes.length === 1 ? '' : 's'} ${scopes.join(', ')} (${needs.join('; ')})`);
+  }
+  return parts.join('; ');
 }
 
 /** Where a token's scopes are granted, in words (the provider's token settings). */
@@ -1669,10 +1687,15 @@ export class IntegrationService {
       this.health().resolve(key, `integration ${row.name} has the scopes its roles need`);
       return;
     }
-    const scopes = [...new Set(gaps.flatMap((g) => g.missing_scopes))];
+    const all = [...new Set(gaps.flatMap((g) => g.missing_scopes))];
+    const pull = all.includes(PULL_TOKEN_GAP);
+    const scopes = all.filter((s) => s !== PULL_TOKEN_GAP);
     this.health().raise({
       key,
-      title: `Integration ${row.name} lacks ${scopes.length === 1 ? 'a scope' : 'scopes'}: ${scopes.join(', ')}`,
+      title:
+        pull && !scopes.length
+          ? `Integration ${row.name}: nodes will not be able to pull`
+          : `Integration ${row.name} lacks ${all.length === 1 ? 'a scope' : 'scopes'}: ${all.join(', ')}`,
       context: [
         `The ${row.provider} integration ${row.name}${row.url ? ` (${row.url})` : ''} answers, but its credential cannot do what its role needs:`,
         ...gaps.map(
@@ -1680,7 +1703,16 @@ export class IntegrationService {
             `- ${g.capability} (${g.kind}): missing ${g.missing_scopes.join(', ')}${g.detail ? ` (${g.detail})` : ''}`,
         ),
         `Projects: ${this.affected(row)}.`,
-        `Grant ${scopes.join(', ')} to the token on ${scopeWhere(row)}, or mint a new one with them and set it with \`vibem integration set ${row.name} --token -\` (Integrations › Edit); then Test it.`,
+        ...(pull
+          ? [
+              `Nodes and deploys pull with the read-only pull token, or anonymously without one, and this registry refuses that: add a read-only pull token (Integrations › Edit › Registry pull token) or allow anonymous pulls on the registry; then Test it.`,
+            ]
+          : []),
+        ...(scopes.length
+          ? [
+              `Grant ${scopes.join(', ')} to the token on ${scopeWhere(row)}, or mint a new one with them and set it with \`vibem integration set ${row.name} --token -\` (Integrations › Edit); then Test it.`,
+            ]
+          : []),
       ].join('\n'),
       urgency: 'normal',
     });
