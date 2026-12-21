@@ -309,6 +309,7 @@ import {
   GitRemoteTestResult,
   RepoAccessResult,
   RepoAccessTest,
+  RemoteAccessTest,
   SshKeyGenerate,
   SshKeyGenerated,
   GitLink,
@@ -1277,6 +1278,19 @@ const coreRoutes = defineRoutes({
     scopes: [O],
     body: GitRemoteTest,
     response: GitRemoteTestResult,
+  },
+
+  testRemoteAccess: {
+    method: 'POST',
+    path: '/git/remote-access',
+    summary:
+      'Test a remote before it is saved (VM-2185, New project): git ls-remote from the master with the given vault ' +
+      'secret or pasted credential / ssh key (never stored) and the pinned host keys; an unknown or changed SSH host ' +
+      'key comes back with its fingerprints to accept; an ssh remote without a key gets only its host key checked',
+    tags: ['repos'],
+    scopes: [O],
+    body: RemoteAccessTest,
+    response: RepoAccessResult,
   },
 
   // ── Integrations (SPEC §17.44, task VM-817) ─────────────────────────────

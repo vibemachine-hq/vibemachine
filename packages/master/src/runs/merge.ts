@@ -47,6 +47,7 @@ import type { ProjectGit } from '../git/providers.js';
 import type { PromptService } from '../prompts/index.js';
 import type { TaskActor, TaskService } from '../tasks/service.js';
 import type { RunLogService } from './run-log.js';
+import { HealthItems } from '../inbox/health.js';
 import { runSummaryText } from './summary.js';
 
 /** Project prompt merge runs get (agent-editable: merge runs refine it, every edit is a version). */
@@ -223,7 +224,7 @@ export interface RepoMerge {
 
 export interface MergeServiceOptions {
   repos: Pick<Repositories, 'runs' | 'repos' | 'tasks' | 'projects'> &
-    Partial<Pick<Repositories, 'gitLinks' | 'artifacts' | 'memory' | 'events'>>;
+    Partial<Pick<Repositories, 'gitLinks' | 'artifacts' | 'memory' | 'events' | 'inbox'>>;
   /** The run's system log (task VM-54): one `merge` entry per repo. */
   runLog?: Pick<RunLogService, 'record'>;
   git: Pick<GitProvider, 'capabilities' | 'mergeBranch' | 'deleteMergedBranch'> &
@@ -569,6 +570,11 @@ export class MergeService {
             error: err instanceof Error ? err.message : String(err),
           }),
         );
+      }
+      // The remote refused the merge (VM-2183: branch protection, rulesets, a credential without push to merge_to): a
+      // blocked merge task the run's review tasks wait for, a note on them and one inbox item per repo.
+      if (result.status === 'error' && !this.terminals.has(run.id) && mergeRefusedByRemote(result.message)) {
+        merge.task = this.mergeRefused(fresh, repo, branch, result.message, keys);
       }
       if (result.status === 'conflict') {
         merge.task = this.conflictTask(fresh, repo, branch, result.files, keys);
@@ -1241,6 +1247,90 @@ export class MergeService {
     return out;
   }
 
+  /**
+   * The remote refused to take a run's merge into `merge_to` (VM-2183): a protected branch, a ruleset, a credential
+   * that may push branches but not `merge_to`. The run's tasks in review must not be verified (their work is not on
+   * `merge_to`): they wait for a blocked merge task of the branch (status `backlog`, so no run starts it before the
+   * owner fixed the cause and made it ready), get a "merge blocked" note, and one inbox item per repo names `merge_to`,
+   * the remote's message and the fixes. Returns the merge task's key.
+   */
+  private mergeRefused(run: Run, repo: Repo, branch: string, message: string, keys: (string | undefined)[]): string {
+    const { repos } = this.opts;
+    const title = mergeTaskTitle(branch, repo.merge_to, repo.name);
+    const said = clip(message.trim(), 1500);
+    const fixes =
+      `- allow the VibeMachine user (the repo's credential) to push to \`${repo.merge_to}\` (branch protection, ` +
+      'rulesets, protected branches on the provider), or\n' +
+      `- switch the repo to pull-request mode (Repos page: integration \`pull_request\`): runs then open a pull ` +
+      `request into \`${repo.merge_to}\` instead of merging, or\n` +
+      `- give the repo another merge_to that VibeMachine may push to (Repos page, or \`vibem repo set ${repo.name} ` +
+      '--merge-to <branch>`).';
+    const open = repos.tasks
+      .list(run.project_id, { status: ['backlog', 'ready', 'in_progress', 'review', 'blocked'] })
+      .find((t) => t.type === 'merge' && t.title === title);
+    const task =
+      open ??
+      this.opts.tasks.create(
+        run.project_id,
+        {
+          title,
+          type: 'merge',
+          priority: 0,
+          status: 'backlog',
+          description:
+            `Run ${run.id} (${run.mode}${keys.length ? `, ${keys.join(', ')}` : ''}) pushed \`${branch}\` to repo ` +
+            `\`${repo.name}\`, but the remote refused its merge into \`${repo.merge_to}\`; \`${repo.merge_to}\` is ` +
+            `unchanged.\n\nThe remote said:\n\n${said}\n\nFix the cause first:\n${fixes}\n\nThen make this task ` +
+            `ready: a merge run merges \`${branch}\` into \`${repo.merge_to}\` (or merge it by hand and mark this ` +
+            'task done). The tasks of the run wait for it in review.',
+          acceptance: [`\`${branch}\` is merged into \`${repo.merge_to}\` of repo \`${repo.name}\``],
+          labels: ['merge', 'merge-blocked'],
+          allow_duplicate: true,
+        },
+        { kind: 'controller', actor: 'system' },
+      );
+    this.waitForMerge(run, task, repo.name);
+    const note =
+      `merge blocked: ${repo.name} — the remote refused the merge of \`${branch}\` into \`${repo.merge_to}\` ` +
+      `(${clip(said.replace(/\s+/g, ' '), 300)}). This task's work is not on \`${repo.merge_to}\`; it waits in ` +
+      `review for merge task ${task.key}.`;
+    for (const id of run.task_ids) {
+      const t = repos.tasks.get(id);
+      if (!t || t.status !== 'review' || t.id === task.id || t.merged?.[repo.name]?.run_id === run.id) continue;
+      if (t.handoff?.includes(`merge task ${task.key}.`)) continue;
+      repos.tasks.update(t.id, { handoff: [note, t.handoff ?? ''].filter(Boolean).join('\n\n').slice(0, 65_536) });
+    }
+    if (repos.inbox) {
+      try {
+        const project = repos.projects.get(run.project_id);
+        const { item, created } = new HealthItems({
+          repos: { inbox: repos.inbox },
+          ...(this.opts.events ? { events: this.opts.events } : {}),
+          ...(this.opts.now ? { now: this.opts.now } : {}),
+        }).raise({
+          key: `merge-refused:${run.project_id}:${repo.name}`,
+          project_id: run.project_id,
+          run_id: run.id,
+          urgency: 'urgent',
+          title: `${project?.name ?? 'Project'}: the remote refuses merges into ${repo.merge_to} of ${repo.name}`,
+          context:
+            `VibeMachine could not merge run ${run.id}'s branch \`${branch}\` into \`${repo.merge_to}\` of repo ` +
+            `\`${repo.name}\`: the remote refused it.\n\nThe remote said:\n\n${said}\n\nNothing of it is on ` +
+            `\`${repo.merge_to}\`. Its tasks wait in review for merge task ${task.key} (no test run verifies them ` +
+            `before).\n\nFix one of:\n${fixes}\n\nThen make ${task.key} ready (a merge run merges the branch), or ` +
+            'merge it by hand and mark it done.',
+        });
+        if (created && run.task_ids.length) repos.inbox.update(item.id, { task_ids: [task.id, ...run.task_ids] });
+      } catch (err) {
+        this.opts.log?.('the refused merge item could not be raised', {
+          run_id: run.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    return task.key;
+  }
+
   /** The merge task for a conflicting branch (one per branch while open) and the project's merge rules. */
   private conflictTask(run: Run, repo: Repo, branch: string, files: string[], keys: (string | undefined)[]): string {
     const { repos } = this.opts;
@@ -1584,7 +1674,9 @@ export class MergeService {
       this.opts.runLog?.record(run.id, {
         step: 'merge',
         state: r.status === 'conflict' ? 'warn' : failed ? 'failed' : 'ok',
-        detail: `${m.branch} (${m.repo}) ${what}`,
+        detail: `${m.branch} (${m.repo}) ${what}${failed && m.task ? `: merge task ${m.task}` : ''}`,
+        // Name a merge task only when one exists (VM-2183).
+        ...(failed ? { hint: mergeFailedHint(m) } : {}),
       });
     }
     this.opts.events?.publish({
@@ -1603,6 +1695,28 @@ export class MergeService {
       data: (this.terminals.has(run.id) ? { ...m, terminal_id: run.id } : m) as unknown as JsonObject,
     });
   }
+}
+
+/**
+ * Whether a merge error is the remote refusing the push into the merge branch (VM-2183): branch protection (Gitea
+ * "Not allowed to push to protected branch", GitHub GH006 / rulesets, GitLab protected branches), a pre-receive hook,
+ * or a credential without write access. Not a moved merge branch (non-fast-forward) or a network error.
+ */
+export function mergeRefusedByRemote(message: string): boolean {
+  if (/non-fast-forward|fetch first|timed? ?out|could not resolve host|connection (refused|reset)/i.test(message)) {
+    return false;
+  }
+  return /protected branch|not allowed to (push|merge)|rule(set)?s? violat|repository rule|pre-receive hook declined|remote rejected|forbidden|\b40[13]\b|permission (to \S+ )?denied|access denied|write access|read[- ]only|unauthori[sz]ed|insufficient (scope|permission)/i.test(
+    message,
+  );
+}
+
+/** The run-log hint of a failed merge: the merge task when there is one, else what to do by hand. */
+function mergeFailedHint(m: RepoMerge): string {
+  if (m.task) return `Look at merge task ${m.task}: it says why and what to fix first.`;
+  if (m.result.status === 'blocked')
+    return 'The secret scan blocked it: see the inbox item to allow or fix the finding.';
+  return `Merge the run branch ${m.branch} into ${m.base} by hand, or fix the cause and start a merge run.`;
 }
 
 /** A merge that moved the merge branch. */

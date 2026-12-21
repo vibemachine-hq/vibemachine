@@ -32,19 +32,28 @@ export interface ReceivePackProbe {
   smart: boolean;
 }
 
-export interface RepoAccessDeps {
+/** What a test needs of a repo: its remote and project (null for a remote tested before its project exists, VM-2185). */
+export interface AccessTarget {
+  remote: string;
+  project_id: string | null;
+}
+
+export interface RepoAccessDeps<R extends AccessTarget = Repo> {
   /** Pinned host keys (the `known_hosts` table). */
   hosts: {
     get(host: string): KnownHostRow | undefined;
     pin(host: string, keys: string[]): KnownHostRow;
   };
   keyscan?: KeyScan;
-  /** The key an SSH repo connects with: its own vault secret (`secret`), else the project deploy key (`secret` null). */
-  sshKey(repo: Repo): { key: string; secret: string | null };
+  /**
+   * The key an SSH repo connects with: its own vault secret (`secret`), else the project deploy key (`secret` null).
+   * Null when there is none yet (a new project without a key, VM-2185): only the host key is checked (`no_key`).
+   */
+  sshKey(repo: R): { key: string; secret: string | null } | null;
   /** `git ls-remote` over SSH ({@link sshLsRemote}); rejects with git's message. */
   lsRemoteSsh(up: SshUpstream): Promise<{ heads: Record<string, string> }>;
   /** `git ls-remote` of an http(s) remote with the repo's credential (or the provider's); rejects with git's message. */
-  lsRemoteHttp(repo: Repo): Promise<{ heads: Record<string, string>; secret?: string }>;
+  lsRemoteHttp(repo: R): Promise<{ heads: Record<string, string>; secret?: string }>;
   /**
    * Push rights over SSH (VM-2184): the remote's `git-receive-pack` ref advertisement with the same key, nothing pushed
    * ({@link sshReceivePackProbe}); rejects with git's / the host's message. Absent = not checked.
@@ -54,14 +63,14 @@ export interface RepoAccessDeps {
    * Push rights over http(s) (VM-2184): `GET info/refs?service=git-receive-pack` with the repo's credential (or the
    * provider's), nothing pushed ({@link httpReceivePackProbe}). Absent = not checked.
    */
-  pushProbeHttp?(repo: Repo): Promise<ReceivePackProbe>;
+  pushProbeHttp?(repo: R): Promise<ReceivePackProbe>;
   /**
    * Branch protection of `branch` through the repo's linked git integration (VM-2184): null when the repo has none
    * (no provider access, a remote of its own) or the provider cannot tell.
    */
-  branchAccess?(repo: Repo, branch: string): Promise<{ provider: string; access: BranchPushAccess | null } | null>;
+  branchAccess?(repo: R, branch: string): Promise<{ provider: string; access: BranchPushAccess | null } | null>;
   /** A host key failure the pinned keys did not explain: the master's rescan + inbox flow (task 323). */
-  recheck?(remote: string, projectId: string): Promise<unknown>;
+  recheck?(remote: string, projectId: string | null): Promise<unknown>;
   events?: EventBus;
 }
 
@@ -90,6 +99,7 @@ export function classifyGitError(message: string): AccessError['code'] {
 
 const HINTS: Record<AccessError['code'], string> = {
   no_remote: 'the repo has no remote yet',
+  no_key: 'no SSH key given: the host is trusted, but access is tested only with a key',
   auth_failed: 'the remote refused the key or credential',
   host_key_unknown: 'the SSH host is not trusted yet',
   host_key_changed: 'the SSH host offers a key other than the pinned one',
@@ -147,10 +157,10 @@ const OPENSSH_BLOCK = /-----BEGIN OPENSSH PRIVATE KEY-----\s*([\s\S]*?)-----END 
 
 const sameKeys = (a: readonly string[], b: readonly string[]) => a.some((k) => b.includes(k));
 
-export async function testRepoAccess(
-  repo: Repo,
+export async function testRepoAccess<R extends AccessTarget>(
+  repo: R,
   body: RepoAccessTest,
-  deps: RepoAccessDeps,
+  deps: RepoAccessDeps<R>,
   actor = 'owner',
 ): Promise<RepoAccessResult> {
   const base = { remote: repo.remote, heads: 0, key: null, host_key: null, write: null, protection: null };
@@ -171,9 +181,12 @@ export async function testRepoAccess(
     return afterRead(repo, read, deps, () => httpWrite(repo, deps));
   }
 
-  const { key: privateKey, secret } = deps.sshKey(repo);
-  const pub = sshPublicKey(privateKey);
-  const key = { secret, public_key: pub?.public_key ?? null, fingerprint: pub?.fingerprint ?? null };
+  const given = deps.sshKey(repo);
+  const privateKey = given?.key ?? '';
+  const pub = given ? sshPublicKey(privateKey) : null;
+  const key = given
+    ? { secret: given.secret, public_key: pub?.public_key ?? null, fingerprint: pub?.fingerprint ?? null }
+    : null;
   const sshBase = { ...base, transport: 'ssh' as const, key };
   const host = hostPattern(ssh);
   const scan = () => (deps.keyscan ?? sshKeyScan)(ssh.host, ssh.port);
@@ -221,6 +234,7 @@ export async function testRepoAccess(
     }
     row = deps.hosts.get(host);
   }
+  if (!given) return { ...sshBase, ok: false, error: errorOf('no_key') };
 
   const upstream: SshUpstream = {
     remote: repo.remote,
@@ -266,7 +280,7 @@ function detailOf(message: string): string {
     .slice(0, 300);
 }
 
-async function httpWrite(repo: Repo, deps: RepoAccessDeps): Promise<Write> {
+async function httpWrite<R extends AccessTarget>(repo: R, deps: RepoAccessDeps<R>): Promise<Write> {
   if (!deps.pushProbeHttp) return { state: 'unknown', message: 'push not checked' };
   let probe: ReceivePackProbe;
   try {
@@ -285,7 +299,7 @@ async function httpWrite(repo: Repo, deps: RepoAccessDeps): Promise<Write> {
   };
 }
 
-async function sshWrite(up: SshUpstream, deps: RepoAccessDeps): Promise<Write> {
+async function sshWrite<R extends AccessTarget>(up: SshUpstream, deps: RepoAccessDeps<R>): Promise<Write> {
   if (!deps.pushProbeSsh) return { state: 'unknown', message: 'push not checked' };
   try {
     await deps.pushProbeSsh(up);
@@ -300,8 +314,7 @@ async function sshWrite(up: SshUpstream, deps: RepoAccessDeps): Promise<Write> {
   }
 }
 
-function protectionOf(repo: Repo, provider: string, access: BranchPushAccess | null): Protection {
-  const branch = repo.merge_to;
+function protectionOf(branch: string, provider: string, access: BranchPushAccess | null): Protection {
   const base = { provider, branch };
   if (!access) {
     return {
@@ -336,26 +349,29 @@ function protectionOf(repo: Repo, provider: string, access: BranchPushAccess | n
  * linked integration, branch protection of `merge_to`. A refused push or a merge target the integration may not
  * write makes the answer not ok; `error` stays null (the read worked).
  */
-async function afterRead(
-  repo: Repo,
+async function afterRead<R extends AccessTarget>(
+  target: R,
   read: RepoAccessResult,
-  deps: RepoAccessDeps,
+  deps: RepoAccessDeps<R>,
   write: () => Promise<Write>,
 ): Promise<RepoAccessResult> {
-  const readOnly = repo.readonly || repo.role === 'reference';
+  // A saved repo has its role and merge target; a remote tested before its project exists (VM-2185) has neither.
+  const repo = target as Partial<Repo>;
+  const readOnly = repo.readonly === true || repo.role === 'reference';
+  const mergeTo = repo.merge_to;
   const [w, linked] = await Promise.all([
     readOnly
       ? Promise.resolve<Write>({ state: 'skipped', message: 'push not checked: runs never push to this repo' })
       : write(),
-    readOnly || !repo.merge_to || !deps.branchAccess
+    readOnly || !mergeTo || !deps.branchAccess
       ? Promise.resolve(null)
-      : deps.branchAccess(repo, repo.merge_to).then(
-          (b) => (b ? protectionOf(repo, b.provider, b.access) : null),
+      : deps.branchAccess(target, mergeTo).then(
+          (b) => (b ? protectionOf(mergeTo, b.provider, b.access) : null),
           (err: unknown): Protection => ({
             provider: 'the git integration',
-            branch: repo.merge_to,
+            branch: mergeTo,
             state: 'unknown',
-            message: `branch protection of ${repo.merge_to} not checked: ${
+            message: `branch protection of ${mergeTo} not checked: ${
               err instanceof Error ? err.message.slice(0, 200) : String(err)
             }`,
           }),

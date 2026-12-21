@@ -2696,6 +2696,12 @@ dev|test|merge] [--global]`.
   fix); only failures after the last hold count again. A setup failure while a hold is active is covered by it: no
   stall item for the same runs (one item per cause, VM-1806). `GET /scheduler` (and the project page line) shows the project
   as `waiting` with "waiting after setup failure: <error>".
+  A post-run push the remote refuses for auth/permission (VM-2182, `runs/push-denied.ts`: a read-only token or deploy
+  key; the node's `git_errors` entry `<repo>: git push failed: …` with 401/403, Forbidden, permission denied, read
+  only…) ends a dev/test/merge run `failed` (never merged) with the reason `push denied by the remote: <repo>: <the
+  remote's message>`; its tasks go back to `ready` without an attempt counted, and it counts as a setup failure though
+  its agent ran: the second in a row holds the project with the item "<project>: the credential of <repo> cannot push"
+  and the fix (a token or key with write access, Repos page). Such a run does not end a hold.
 - Automatic setup retries (task VM-1744, `packages/master/src/runs/setup-retry.ts`): a dev/test/merge/research/design
   run that fails before its agent started with a **transient** cause — a clone that stalled or was cut, a git or
   registry 5xx/429, a network timeout or reset, a clone container stopped from outside (exit 143/137), a node not
@@ -3015,7 +3021,14 @@ dev|test|merge] [--global]`.
   type `merge`, priority 0, label `merge`, the branch's files and how to merge it) and seeds the project's
   agent-editable prompt `merge-rules` (the `merge.md` above), which merge runs get in their prompt. The run's tasks
   in `review` get a dependency on that merge task (VM-529): their work is not on `merge_to` until it is merged, so test
-  runs wait for it (a merge task in `review` or `done` satisfies it). **Test runs get only merged work (VM-529):**
+  runs wait for it (a merge task in `review` or `done` satisfies it). A merge the remote refuses (VM-2183,
+  `mergeRefusedByRemote`: branch protection, rulesets, a pre-receive hook, a credential without push to `merge_to`;
+  not a moved `merge_to` or a network error) files the same merge task in `backlog` with label `merge-blocked` (the
+  remote's message and the fixes; no run starts it before the owner makes it ready), the run's review tasks depend on
+  it and get a `merge blocked: <repo> — …` note on top of their handoff, and one `health` inbox item per repo (key
+  `merge-refused:<project>:<repo>`) names `merge_to`, the message and the fixes: let the VibeMachine user push to
+  `merge_to`, pull-request mode, or another `merge_to`. A failed merge's run-log hint names its merge task only when
+  there is one. **Test runs get only merged work (VM-529):**
   `tasks/next?mode=test` (also a test run's own task and its prompt's review queue) skips a review task whose newest
   work run is still active (its branch merges when that run ends) or was lost less than 24 h ago with no merge task
   it depends on in `review`/`done` (the salvaged branch becomes a merge task first, VM-528); the explain reason says
@@ -6502,6 +6515,12 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
     protection for the integration's user (Gitea/Forgejo `user_can_push`, GitLab `can_push`; GitHub tells only that
     the branch is protected); a merge target that user may not push to fails the test for `direct` integration.
     Read-only and reference repos are not probed.
+    New project › Existing repository and the setup wizard's first project test the remote the same way before they
+    create the project (VM-2185, `POST /git/remote-access` with the form's credential or key, never stored; an
+    http(s) remote the project's provider hosts with the provider's credential; an ssh remote without a key only for
+    its host key, `no_key`): a failure (not found, authentication required, untrusted host, unreachable) is shown
+    under the URL with its fix and the button becomes **Create anyway**; a push the remote refuses (VM-2184, the
+    same receive-pack probe) blocks the same way, with the fix to give a credential or key write access.
   - `gitea` (existing), `github` / `gitlab` with APIs (repo creation, PR mode, issue sync).
     Implemented (task VM-16): owners add them like Gitea instances (`POST /git/providers {kind: github|gitlab}`,
     Settings › Git, `vibem git provider add --kind`). GitHub: github.com or a GitHub Enterprise Server, a personal

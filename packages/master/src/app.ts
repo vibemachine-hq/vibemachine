@@ -4260,6 +4260,26 @@ export async function buildApp({
         );
       }
       if (db) {
+        // Host keys and ssh ls-remote of the access tests (VM-2176 repos, VM-2185 remotes before their project).
+        const accessBase = {
+          hosts: db.repos.knownHosts,
+          ...(pipelineSsh?.keyscan ? { keyscan: pipelineSsh.keyscan } : {}),
+          lsRemoteSsh: (up: SshUpstream) =>
+            (lsRemoteSsh ?? ((u: SshUpstream) => sshLsRemote({ dir: join(env.dataDir, 'ssh-access') }, u)))(up),
+          recheck: (remote: string, projectId: string | null) =>
+            knownHosts?.recheck(remote, projectId) ?? Promise.resolve(),
+          // Push rights over ssh (VM-2184): receive-pack's ref advertisement, nothing pushed.
+          ...(pushProbeSsh || !lsRemoteSsh
+            ? {
+                pushProbeSsh: (up: SshUpstream) =>
+                  (
+                    pushProbeSsh ??
+                    ((u: SshUpstream) => sshReceivePackProbe({ dir: join(env.dataDir, 'ssh-access') }, u))
+                  )(up),
+              }
+            : {}),
+          ...(bus ? { events: bus } : {}),
+        };
         const repoService = new RepoService({
           db,
           git: gitProvider,
@@ -4307,14 +4327,11 @@ export async function buildApp({
             ...(knownHosts ? { knownHosts } : {}),
             // "Test access" (VM-2176): ls-remote from the master with what runs use.
             access: {
-              hosts: db.repos.knownHosts,
-              ...(pipelineSsh?.keyscan ? { keyscan: pipelineSsh.keyscan } : {}),
+              ...accessBase,
               sshKey: (repo) => {
                 const up = sshUpstreamOf(repo);
                 return { key: up.key, secret: repo.credential };
               },
-              lsRemoteSsh: (up) =>
-                (lsRemoteSsh ?? ((u: SshUpstream) => sshLsRemote({ dir: join(env.dataDir, 'ssh-access') }, u)))(up),
               lsRemoteHttp: async (repo) => {
                 const c = await accessCredential(repo);
                 try {
@@ -4323,15 +4340,6 @@ export async function buildApp({
                   throw masked(err, c);
                 }
               },
-              ...(pushProbeSsh || !lsRemoteSsh
-                ? {
-                    pushProbeSsh: (up: SshUpstream) =>
-                      (
-                        pushProbeSsh ??
-                        ((u: SshUpstream) => sshReceivePackProbe({ dir: join(env.dataDir, 'ssh-access') }, u))
-                      )(up),
-                  }
-                : {}),
               ...(pushProbeHttp || !lsRemote
                 ? {
                     pushProbeHttp: async (repo: Repo) => {
@@ -4353,8 +4361,6 @@ export async function buildApp({
                 if (!git.branchPushAccess) return null;
                 return { provider: git.name, access: await git.branchPushAccess(name, branch) };
               },
-              recheck: (remote, projectId) => knownHosts?.recheck(remote, projectId) ?? Promise.resolve(),
-              ...(bus ? { events: bus } : {}),
             },
           },
           inlineSecrets,
@@ -4401,6 +4407,8 @@ export async function buildApp({
             repos: db.repos,
             ...(secretVault ? { vault: secretVault } : {}),
             ...(lsRemote ? { lsRemote } : {}),
+            remoteAccess: accessBase,
+            ...(pushProbeHttp || !lsRemote ? { pushProbeHttp: pushProbeHttp ?? httpReceivePackProbe } : {}),
           },
         );
         if (integrationService) {
