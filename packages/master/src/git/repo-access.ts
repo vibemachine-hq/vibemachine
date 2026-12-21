@@ -99,7 +99,7 @@ function errorOf(code: AccessError['code'], message?: string): AccessError {
  * an ed25519 PEM (what VibeMachine generates); null for anything else.
  */
 export function sshPublicKey(privateKey: string): { public_key: string; fingerprint: string } | null {
-  const openssh = /-----BEGIN OPENSSH PRIVATE KEY-----\s*([\s\S]*?)-----END OPENSSH PRIVATE KEY-----/.exec(privateKey);
+  const openssh = OPENSSH_BLOCK.exec(privateKey);
   if (openssh) {
     const raw = Buffer.from(openssh[1]!.replace(/\s+/g, ''), 'base64');
     let at = 'openssh-key-v1\0'.length;
@@ -131,6 +131,9 @@ export function sshPublicKey(privateKey: string): { public_key: string; fingerpr
     return null;
   }
 }
+
+/** An OpenSSH private key block (the pattern, no key). */
+const OPENSSH_BLOCK = /-----BEGIN OPENSSH PRIVATE KEY-----\s*([\s\S]*?)-----END OPENSSH PRIVATE KEY-----/; // secret-scan: allow (pattern)
 
 const sameKeys = (a: readonly string[], b: readonly string[]) => a.some((k) => b.includes(k));
 

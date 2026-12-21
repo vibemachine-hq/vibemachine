@@ -15,6 +15,8 @@ import { SECRETS_KEY } from '../pages/settings/VaultSettings.js';
 import { useCopied } from './clipboard.js';
 import { SecretField, type SecretFieldMode } from './SecretField.js';
 
+const KEY_PLACEHOLDER = 'Paste a private key (-----BEGIN OPENSSH PRIVATE KEY----- …), without a passphrase'; // secret-scan: allow (placeholder)
+
 /** A public key to copy, with where it goes on the remote's provider (deploy keys, write access for pushes). */
 export function SshPublicKey({ value, remote, intro }: { value: string; remote: string; intro?: ReactNode }) {
   const id = useId();
@@ -108,7 +110,7 @@ export function SshKeyField({
         initialMode={mode}
         multiline
         upload
-        placeholder="Paste a private key (-----BEGIN OPENSSH PRIVATE KEY----- …), without a passphrase"
+        placeholder={KEY_PLACEHOLDER}
         hint="The master and nodes use it for this remote only; runs never see it."
         onChange={onChange}
         onModeChange={(m) => {
