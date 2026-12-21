@@ -287,3 +287,66 @@ export function sshLsRemote(opts: SshGitOptions, up: SshUpstream): Promise<{ hea
       }),
   );
 }
+
+/**
+ * Push rights of an SSH remote without pushing (VM-2184): `git ls-remote --upload-pack=git-receive-pack` runs the
+ * remote's receive-pack (the host checks write access before it answers), reads its ref advertisement and ends the
+ * session with an empty command list. Resolves when the key may write; rejects with the host's message.
+ */
+export function sshReceivePackProbe(opts: SshGitOptions, up: SshUpstream): Promise<void> {
+  return withSshGit(
+    opts,
+    up,
+    ({ env, transport }) =>
+      new Promise((resolve, reject) => {
+        execFile(
+          'git',
+          [...transport, 'ls-remote', '--upload-pack=git-receive-pack', up.remote],
+          { env, timeout: 60_000, maxBuffer: 8 * 1024 * 1024 },
+          (err, _stdout, stderr) => {
+            if (err) {
+              reject(
+                new Error(
+                  `git-receive-pack ${up.remote}: ${String(stderr || err.message)
+                    .trim()
+                    .slice(0, 500)}`,
+                ),
+              );
+              return;
+            }
+            resolve();
+          },
+        );
+      }),
+  );
+}
+
+/**
+ * Push rights of an http(s) remote without pushing (VM-2184): `GET <remote>/info/refs?service=git-receive-pack`, the
+ * first request of every smart-http push. Hosts answer 401/403 to a credential that may not write (and to none), 200
+ * with the receive-pack advertisement to one that may. The body is not read.
+ */
+export async function httpReceivePackProbe(
+  remote: string,
+  credential: { username: string; password: string },
+  fetchFn: typeof fetch = fetch,
+  timeoutMs = 15_000,
+): Promise<{ status: number; smart: boolean }> {
+  const url = new URL(remote);
+  const username = credential.username || decodeURIComponent(url.username);
+  const password = credential.password || decodeURIComponent(url.password);
+  url.username = '';
+  url.password = '';
+  url.hash = '';
+  url.search = '';
+  url.pathname = `${url.pathname.replace(/\/+$/, '')}/info/refs`;
+  url.searchParams.set('service', 'git-receive-pack');
+  const headers: Record<string, string> = { 'user-agent': 'git/2.43 (vibem access test)', 'git-protocol': 'version=0' };
+  if (username || password) {
+    headers.authorization = `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
+  }
+  const res = await fetchFn(url, { headers, redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) });
+  await res.body?.cancel().catch(() => {});
+  const type = res.headers.get('content-type') ?? '';
+  return { status: res.status, smart: type.includes('application/x-git-receive-pack-advertisement') };
+}

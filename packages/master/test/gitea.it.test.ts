@@ -21,7 +21,9 @@ import { GitProviderService } from '../src/git/providers.js';
 import { RepoService } from '../src/projects/repos.js';
 import { ProjectService } from '../src/projects/service.js';
 import { memoryDb } from './db.js';
-import type { Run } from '@vibem/shared';
+import type { Repo, Run } from '@vibem/shared';
+import { gitLsRemote, httpReceivePackProbe } from '../src/git/poll.js';
+import { testRepoAccess, type RepoAccessDeps } from '../src/git/repo-access.js';
 import { NodeRunDispatcher } from '../src/runs/dispatch.js';
 import { MergeService } from '../src/runs/merge.js';
 import { EventBus } from '../src/events/bus.js';
@@ -256,6 +258,76 @@ describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a rea
     await push('it-d-code', me.login, token!);
     await git.revokePrincipal('it-d');
     await git.deleteRepo('it-d-code');
+  });
+
+  it('Test access (VM-2184): a read-only token reads but its push is refused (403); merge_to protection per user; nothing pushed', async () => {
+    await git.createRepo({ name: 'it-ta-code' });
+    const repos = [{ name: 'it-ta-code', access: 'write' as const }];
+    const read = await git.issueScopedToken({ principal: 'it-ta', tokenName: 'vibem-runs', scope: 'read', repos });
+    const pushTok = await git.issueScopedToken({ principal: 'it-ta', tokenName: 'vibem-runs-push', repos });
+    await push('it-ta-code', pushTok.username, pushTok.token);
+    const remote = `${url}/${owner}/it-ta-code.git`;
+    const head = await git.branchHead('it-ta-code', 'main');
+    const repo = {
+      id: 'r',
+      project_id: 'p',
+      name: 'code',
+      remote,
+      credential: 'TOKEN',
+      provider_access: false,
+      readonly: false,
+      role: 'code',
+      merge_to: 'main',
+      integration: 'direct',
+    } as unknown as Repo;
+    const access = (cred: { username: string; password: string }, branchAccess?: RepoAccessDeps['branchAccess']) =>
+      testRepoAccess(
+        repo,
+        {},
+        {
+          hosts: { get: () => undefined, pin: () => ({}) as never },
+          sshKey: () => ({ key: '', secret: null }),
+          lsRemoteSsh: () => Promise.reject(new Error('no ssh')),
+          lsRemoteHttp: async (r) => ({ heads: await gitLsRemote(r.remote, cred) }),
+          pushProbeHttp: (r) => httpReceivePackProbe(r.remote, cred),
+          ...(branchAccess ? { branchAccess } : {}),
+        },
+      );
+    expect(await httpReceivePackProbe(remote, { username: read.username, password: read.token })).toEqual({
+      status: 403,
+      smart: false,
+    });
+    expect(await access({ username: read.username, password: read.token })).toMatchObject({
+      ok: false,
+      error: null,
+      heads: 1,
+      write: { state: 'refused', message: 'push refused (403): the credential cannot write' },
+    });
+    expect(await access({ username: pushTok.username, password: pushTok.token })).toMatchObject({
+      ok: true,
+      write: { state: 'ok' },
+    });
+    // Branch protection (task 287 keeps the admin able to push): open, then protected for the admin, blocked for
+    // the collaborator's own token.
+    const linked =
+      (g: GitProvider): RepoAccessDeps['branchAccess'] =>
+      async (_r, branch) => ({
+        provider: 'gitea',
+        access: await g.branchPushAccess!('it-ta-code', branch),
+      });
+    const asUser = giteaViaAdapter({ url: baseUrl, owner, token: () => pushTok.token });
+    const admin = { username: 'x', password: token! };
+    expect((await access(admin, linked(git))).protection).toMatchObject({ state: 'open' });
+    await git.protectBranches!({ repo: 'it-ta-code', branches: ['main'] });
+    expect((await access(admin, linked(git))).protection).toMatchObject({ state: 'protected' });
+    expect(await access({ username: pushTok.username, password: pushTok.token }, linked(asUser))).toMatchObject({
+      ok: false,
+      write: { state: 'ok' },
+      protection: { state: 'blocked', branch: 'main' },
+    });
+    expect(await git.branchHead('it-ta-code', 'main')).toBe(head);
+    await git.revokePrincipal('it-ta');
+    await git.deleteRepo('it-ta-code');
   });
 
   it('mergeBranch (task 52): fast-forward, merge commit, up to date, conflict (base untouched), missing branch; deleteMergedBranch (task 300)', async () => {

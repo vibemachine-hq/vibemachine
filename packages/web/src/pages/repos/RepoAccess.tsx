@@ -1,6 +1,7 @@
 /**
  * "Test access" of a repo (VM-2176, owner): `git ls-remote` from the master with what runs use (the repo's SSH key or
- * the project deploy key, the pinned host keys; an http(s) credential). Shows ok or the error in words; an SSH host
+ * the project deploy key, the pinned host keys; an http(s) credential), then push rights and, with a linked git
+ * integration, merge_to's branch protection (VM-2184). Shows ok or the error in words; an SSH host
  * not trusted yet lists its key fingerprints, each with "Trust" after the owner checked it with the server's owner;
  * a refused key shows its public key to add on the remote. Runs once by itself right after the repo was saved.
  */
@@ -40,7 +41,7 @@ export function RepoAccess({ repo, project, auto = false }: { repo: Repo; projec
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <span className="font-semibold">Access</span>
         <span className="min-w-0 flex-1 text-[12px] text-tx3">
-          git ls-remote from the master with the key or credential runs use.
+          Read and push rights from the master with the key or credential runs use (nothing is pushed).
         </span>
         <Button disabled={test.isPending} onClick={() => test.mutate(undefined)}>
           {test.isPending ? 'Testing…' : 'Test access'}
@@ -68,14 +69,45 @@ export function AccessResult({
       {r.key.fingerprint ? <span className={mono}>{` · ${r.key.fingerprint}`}</span> : null}
     </span>
   ) : null;
-  if (r.ok) {
+  if (!r.error) {
+    // The read worked (VM-2184): push rights and merge_to protection next to it.
+    const write = r.write;
+    const prot = r.protection;
+    const branches = `the remote lists ${r.heads} branch${r.heads === 1 ? '' : 'es'}`;
+    const refusal =
+      write?.state === 'refused' ? write.message : prot?.state === 'blocked' && !r.ok ? prot.message : null;
+    const notes = [
+      write && write.state !== 'ok' && write.state !== 'refused' ? sentence(write.message) : null,
+      prot && prot.message !== refusal ? `Branch protection on ${prot.provider}: ${prot.message}.` : null,
+    ].filter((n): n is string => !!n);
     return (
       <div className="flex min-w-0 flex-col gap-0.5" role="status">
-        <span className="flex items-center gap-1.5 text-green">
-          <CircleCheck size={14} aria-hidden="true" />
-          {`Access ok: the remote lists ${r.heads} branch${r.heads === 1 ? '' : 'es'}.`}
-        </span>
+        {refusal ? (
+          <span className="flex min-w-0 items-start gap-1.5 text-red" data-testid="repo-access-refused">
+            <CircleX size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 [overflow-wrap:anywhere]">{sentence(`Read ok · ${refusal}`)}</span>
+          </span>
+        ) : (
+          <span className="flex min-w-0 items-start gap-1.5 text-green">
+            <CircleCheck size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              {write?.state === 'ok' ? `Access ok: read and push · ${branches}.` : sentence(`Access ok: ${branches}`)}
+            </span>
+          </span>
+        )}
+        {notes.map((n) => (
+          <span key={n} className="text-[12px] text-tx3 [overflow-wrap:anywhere]">
+            {n}
+          </span>
+        ))}
         {keyLine}
+        {write?.state === 'refused' && r.key?.public_key ? (
+          <SshPublicKey
+            value={r.key.public_key}
+            remote={r.remote}
+            intro="The remote must give this key write access:"
+          />
+        ) : null}
       </div>
     );
   }

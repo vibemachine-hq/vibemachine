@@ -27,6 +27,13 @@ describe('repo SSH keys (VM-2176)', () => {
     listed.push(up);
     return { heads: { main: 'a'.repeat(40) } };
   });
+  // VM-2184: push probes (none refuse until a test says so) and the project's provider.
+  const pushProbeSsh = vi.fn(async (_up: SshUpstream) => undefined);
+  const pushProbeHttp = vi.fn(async (_remote: string, _c: { username: string; password: string }) => ({
+    status: 200,
+    smart: true,
+  }));
+  const git = new FakeGitProvider('vibem');
 
   beforeAll(async () => {
     mdb = memoryDb();
@@ -37,9 +44,12 @@ describe('repo SSH keys (VM-2176)', () => {
       logger: pino({ level: 'silent' }),
       db: mdb,
       tokens,
-      git: new FakeGitProvider('vibem'),
+      git,
       pipelineSsh: { keyscan: async () => [HOST] },
       lsRemoteSsh,
+      pushProbeSsh,
+      pushProbeHttp,
+      lsRemote: async () => ({ main: 'c'.repeat(40) }),
     });
     project = (await call('POST', '/projects', { name: 'Keys' })).body as unknown as Project;
     ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
@@ -145,5 +155,42 @@ describe('repo SSH keys (VM-2176)', () => {
     expect(other).toMatchObject({ ok: true, key: { secret: null } });
     const deploy = (await call('GET', `/projects/${project.id}/deploy-key`)).body as { public_key: string };
     expect(deploy.public_key.startsWith(other.key!.public_key!)).toBe(true);
+  });
+
+  it('reports push rights and, for provider repos, merge_to protection against the provider user (VM-2184)', async () => {
+    const url = `/projects/${project.id}/repos/lib/test-access`;
+    pushProbeSsh.mockRejectedValueOnce(
+      new Error('git-receive-pack x: ERROR: The key you are authenticating with has been marked as read only.'),
+    );
+    const ro = (await call('POST', url, {})).body as unknown as RepoAccessResult;
+    expect(ro).toMatchObject({ ok: false, error: null, write: { state: 'refused' }, protection: null });
+    expect(ro.write?.message).toMatch(/^push refused: the key cannot write \(ERROR: The key/);
+    expect(pushProbeSsh.mock.calls.at(-1)?.[0]).toMatchObject({ remote: 'git@git.example.com:me/lib.git' });
+
+    await git.createRepo({ name: 'hosted' });
+    git.heads.set('hosted:main', 'c'.repeat(40));
+    git.pushDenied.add('hosted:main');
+    mdb.repos.repos.create({
+      project_id: project.id,
+      name: 'hosted',
+      remote: 'http://git.fake/vibem/hosted.git',
+      provider_access: true,
+      merge_to: 'main',
+    });
+    const hosted = (await call('POST', `/projects/${project.id}/repos/hosted/test-access`, {}))
+      .body as unknown as RepoAccessResult;
+    expect(hosted).toMatchObject({
+      ok: false,
+      transport: 'http',
+      error: null,
+      write: { state: 'ok' },
+      protection: { provider: git.name, branch: 'main', state: 'blocked' },
+    });
+    expect(pushProbeHttp.mock.calls.at(-1)?.[0]).toBe('http://git.fake/vibem/hosted.git');
+    git.pushDenied.clear();
+    expect((await call('POST', `/projects/${project.id}/repos/hosted/test-access`, {})).body).toMatchObject({
+      ok: true,
+      protection: { state: 'open' },
+    });
   });
 });

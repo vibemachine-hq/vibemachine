@@ -325,7 +325,8 @@ import {
 import { GitProxyLimiter } from './git/proxy-limiter.js';
 import { GitProxyTracer } from './git/proxy-trace.js';
 import { SshBridge, type SshUpstream } from './git/ssh-bridge.js';
-import { sshLsRemote } from './git/poll.js';
+import { httpReceivePackProbe, sshLsRemote, sshReceivePackProbe } from './git/poll.js';
+import type { ReceivePackProbe } from './git/repo-access.js';
 import { SshMerger, type SshMergeInput } from './git/ssh-merge.js';
 import { gitPushAncestry } from './git/push-ancestry.js';
 import {
@@ -557,6 +558,12 @@ export interface AppDeps {
   remoteInfo?: typeof gitRemoteInfo;
   /** `git ls-remote` over SSH of a repo's access test (VM-2176); a fake in tests without an SSH server. */
   lsRemoteSsh?: (up: SshUpstream) => Promise<{ heads: Record<string, string> }>;
+  /**
+   * Push rights probes of a repo's access test (VM-2184): the receive-pack ref advertisement, nothing pushed. Default:
+   * the real probes, except where the matching ls-remote is a fake (`lsRemote` / `lsRemoteSsh`): then none.
+   */
+  pushProbeSsh?: (up: SshUpstream) => Promise<void>;
+  pushProbeHttp?: (remote: string, credential: { username: string; password: string }) => Promise<ReceivePackProbe>;
   /** HTTP to Web Push services (task 86); fetch by default, a fake in tests. */
   pushTransport?: PushTransport;
   /** Runners of pipeline step targets (VM-988); absent = the real node, ssh and http targets (VM-848); fakes in tests. */
@@ -680,6 +687,8 @@ export async function buildApp({
   lsRemote,
   remoteInfo,
   lsRemoteSsh,
+  pushProbeSsh,
+  pushProbeHttp,
   pushTransport,
   pipelineTargets,
   pipelineTiming,
@@ -4272,6 +4281,21 @@ export async function buildApp({
             return (remoteInfo ?? gitRemoteInfo)(remote, cred ?? { username: '', password: '' });
           },
         });
+        // The credential an http(s) repo's access test uses (VM-2176): its own, else the provider's for hosted repos.
+        const accessCredential = async (repo: Repo) => {
+          const cred =
+            repo.credential && secretVault?.get(repo.credential)
+              ? parseCredential(secretVault.reveal(repo.credential))
+              : repo.provider_access
+                ? ((await projectGit.forProject(repo.project_id).gitCredential?.()) ?? null)
+                : null;
+          return cred ?? { username: '', password: '' };
+        };
+        // No `cause`: the original message holds the credential this one masks.
+        const masked = (err: unknown, c: { password: string }) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          return new Error(c.password ? msg.split(c.password).join('***') : msg);
+        };
         registerRepoRoutes(
           api,
           { repos: db.repos },
@@ -4292,21 +4316,42 @@ export async function buildApp({
               lsRemoteSsh: (up) =>
                 (lsRemoteSsh ?? ((u: SshUpstream) => sshLsRemote({ dir: join(env.dataDir, 'ssh-access') }, u)))(up),
               lsRemoteHttp: async (repo) => {
-                const cred =
-                  repo.credential && secretVault?.get(repo.credential)
-                    ? parseCredential(secretVault.reveal(repo.credential))
-                    : repo.provider_access
-                      ? ((await projectGit.forProject(repo.project_id).gitCredential?.()) ?? null)
-                      : null;
-                const c = cred ?? { username: '', password: '' };
+                const c = await accessCredential(repo);
                 try {
                   return { heads: await (lsRemote ?? gitLsRemote)(repo.remote, c) };
                 } catch (err) {
-                  const msg = err instanceof Error ? err.message : String(err);
-                  // No `cause`: the original message holds the credential this one masks.
-                  // eslint-disable-next-line preserve-caught-error
-                  throw new Error(c.password ? msg.split(c.password).join('***') : msg);
+                  throw masked(err, c);
                 }
+              },
+              ...(pushProbeSsh || !lsRemoteSsh
+                ? {
+                    pushProbeSsh: (up: SshUpstream) =>
+                      (
+                        pushProbeSsh ??
+                        ((u: SshUpstream) => sshReceivePackProbe({ dir: join(env.dataDir, 'ssh-access') }, u))
+                      )(up),
+                  }
+                : {}),
+              ...(pushProbeHttp || !lsRemote
+                ? {
+                    pushProbeHttp: async (repo: Repo) => {
+                      const c = await accessCredential(repo);
+                      try {
+                        return await (pushProbeHttp ?? httpReceivePackProbe)(repo.remote, c);
+                      } catch (err) {
+                        throw masked(err, c);
+                      }
+                    },
+                  }
+                : {}),
+              // Branch protection of merge_to through the linked integration (VM-2184): repos the provider hosts for
+              // the project, as its merges see them.
+              branchAccess: async (repo: Repo, branch: string) => {
+                const name = repo.provider_access ? remoteName(repo) : null;
+                if (!name) return null;
+                const git = projectGit.forProject(repo.project_id);
+                if (!git.branchPushAccess) return null;
+                return { provider: git.name, access: await git.branchPushAccess(name, branch) };
               },
               recheck: (remote, projectId) => knownHosts?.recheck(remote, projectId) ?? Promise.resolve(),
               ...(bus ? { events: bus } : {}),

@@ -6494,6 +6494,14 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
     `vibem chat request secret` that asks the owner). **Test access** (`POST …/repos/:repo/test-access`) runs
     `git ls-remote` from the master with that key against the pinned host keys only; a host not pinned yet (or whose
     key changed) is not connected to but answered with its fingerprints, pinned when the owner sends one back.
+    After a successful read it checks push rights without pushing (VM-2184): the `git-receive-pack` ref
+    advertisement with the same key or credential (ssh: `git ls-remote --upload-pack=git-receive-pack`; http(s):
+    `GET info/refs?service=git-receive-pack`, which hosts answer 401/403 for a credential that cannot write), so a
+    read-only token or deploy key shows "read ok · push refused (403): the credential cannot write" instead of
+    "Access ok". For a repo the project's git integration hosts (provider access) it also reads `merge_to`'s branch
+    protection for the integration's user (Gitea/Forgejo `user_can_push`, GitLab `can_push`; GitHub tells only that
+    the branch is protected); a merge target that user may not push to fails the test for `direct` integration.
+    Read-only and reference repos are not probed.
   - `gitea` (existing), `github` / `gitlab` with APIs (repo creation, PR mode, issue sync).
     Implemented (task VM-16): owners add them like Gitea instances (`POST /git/providers {kind: github|gitlab}`,
     Settings › Git, `vibem git provider add --kind`). GitHub: github.com or a GitHub Enterprise Server, a personal

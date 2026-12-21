@@ -24,6 +24,7 @@ import {
 import {
   GitProviderError,
   type BranchChecks,
+  type BranchPushAccess,
   type CommitFilesInput,
   type CommitFilesResult,
   type CreateRepoInput,
@@ -738,6 +739,20 @@ export class GitHubProvider implements GitProvider {
       allow: [404, 409],
     });
     return r.status === 200 ? (r.body?.object?.sha ?? null) : null;
+  }
+
+  /**
+   * Branch protection of a branch (VM-2184): the branch answer's `protected` (classic protection and rulesets). Who
+   * may still push (bypass lists, admins when not enforced) needs the administration permission, so `canPush` is
+   * null for a protected branch; null when the branch does not exist.
+   */
+  async branchPushAccess(name: string, branch: string): Promise<BranchPushAccess | null> {
+    const repo = await this.repoPath(name);
+    const r = await this.request<{ protected?: boolean }>('GET', `${repo}/branches/${encPath(branch)}`, {
+      allow: [404],
+    });
+    if (r.status === 404 || !r.body) return null;
+    return r.body.protected === true ? { protected: true, canPush: null } : { protected: false, canPush: true };
   }
 
   /**

@@ -4,6 +4,7 @@ export {
   NoGitProvider,
   pullListLimit,
   type BranchChecks,
+  type BranchPushAccess,
   type WorkflowRunInfo,
   type CiRunInfo,
   type CheckAnnotation,
