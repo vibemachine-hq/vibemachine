@@ -21,6 +21,7 @@ import { Button, Dialog } from './controls.js';
 import { useNodeList } from './NodesPage.js';
 import { NewProjectDialog } from './ProjectsPage.js';
 import { ReadyCheck } from './ReadyCheck.js';
+import { useKitMode } from '../ui/simple.js';
 
 export type ChecklistKey = 'setup' | 'account' | 'project' | 'task' | 'run';
 
@@ -133,6 +134,8 @@ export function FirstRunChecklist() {
 }
 
 function Checklist() {
+  const simple = useKitMode() === 'simple';
+  const [showDone, setShowDone] = useState(false);
   const client = useQueryClient();
   const navigate = useNavigate();
   const [dialog, setDialog] = useState<'account' | 'login' | 'project' | null>(null);
@@ -198,62 +201,84 @@ function Checklist() {
   const next = steps.find((s) => !s.done);
   // Reached review: the card goes (the owner's `first_run` follows with the next `/auth/me`).
   if (!next) return null;
+  // Simple mode (VM-2204): the done steps fold under "n of 5 done"; the open ones keep their room.
+  const shown = simple && !showDone ? steps.filter((s) => !s.done) : steps;
   return (
     <Card>
       <CardHeader
         title="Get to the first run"
-        right={<span data-testid="first-run-progress">{progressText(steps)}</span>}
+        right={
+          simple && steps.some((s) => s.done) ? (
+            <button
+              type="button"
+              data-testid="first-run-progress"
+              aria-expanded={showDone}
+              title={showDone ? 'Hide the done steps' : 'Show the done steps'}
+              onClick={() => setShowDone((v) => !v)}
+              className="inline-flex items-center gap-1 hover:text-tx max-md:min-h-11"
+            >
+              {progressText(steps)}
+              <span aria-hidden className={`inline-block transition-transform ${showDone ? 'rotate-90' : ''}`}>
+                ›
+              </span>
+            </button>
+          ) : (
+            <span data-testid="first-run-progress">{progressText(steps)}</span>
+          )
+        }
       />
       <ol className="flex flex-col divide-y divide-bd" aria-label="First run checklist">
-        {steps.map((s, i) => (
-          <li key={s.key} className="flex min-w-0 items-center gap-3 px-4 py-2.5" data-done={s.done}>
-            <span
-              aria-hidden="true"
-              className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full font-mono text-[12px] ${
-                s.done
-                  ? 'bg-[color-mix(in_srgb,var(--green)_18%,transparent)] text-green'
-                  : s.unknown
-                    ? 'border border-dashed border-bd text-tx3'
-                    : s === next
-                      ? 'bg-ac text-ac-tx'
-                      : 'border border-bd text-tx3'
-              }`}
-            >
-              {s.done ? <Check size={13} /> : s.unknown ? '?' : i + 1}
-            </span>
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className={s.done ? 'text-tx2' : 'font-semibold'}>
-                {s.label}
-                {s.done ? <span className="sr-only"> (done)</span> : null}
-                {s.unknown ? <span className="sr-only"> (unknown)</span> : null}
-              </span>
-              <span className={`truncate text-[12px] ${s.unknown ? 'text-red' : 'text-tx3'}`} title={s.note}>
-                {s.note}
-              </span>
-            </span>
-            {s.unknown ? null : s === next && s.key === 'account' && pending ? (
-              <Button onClick={() => setDialog('login')}>Log in</Button>
-            ) : s === next && s.key === 'account' ? (
-              <Button onClick={() => setDialog('account')}>Add account</Button>
-            ) : s === next && s.key === 'project' ? (
-              <Button onClick={() => setDialog('project')}>New project</Button>
-            ) : s === next && s.key === 'task' && project ? (
-              <Link
-                to={`/projects/${encodeURIComponent(project.slug)}/board`}
-                className="inline-flex h-8 items-center rounded-md border border-bd px-3 text-[13px] hover:bg-s2"
+        {shown
+          .map((s) => ({ s, i: steps.indexOf(s) }))
+          .map(({ s, i }) => (
+            <li key={s.key} className="flex min-w-0 items-center gap-3 px-4 py-2.5" data-done={s.done}>
+              <span
+                aria-hidden="true"
+                className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full font-mono text-[12px] ${
+                  s.done
+                    ? 'bg-[color-mix(in_srgb,var(--green)_18%,transparent)] text-green'
+                    : s.unknown
+                      ? 'border border-dashed border-bd text-tx3'
+                      : s === next
+                        ? 'bg-ac text-ac-tx'
+                        : 'border border-bd text-tx3'
+                }`}
               >
-                Open the board
-              </Link>
-            ) : s.key === 'run' && active && project ? (
-              <Link
-                to={`/projects/${encodeURIComponent(project.slug)}/runs/${active.id}`}
-                className="inline-flex h-8 items-center rounded-md border border-bd px-3 text-[13px] hover:bg-s2"
-              >
-                Open the run
-              </Link>
-            ) : null}
-          </li>
-        ))}
+                {s.done ? <Check size={13} /> : s.unknown ? '?' : i + 1}
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className={s.done ? 'text-tx2' : 'font-semibold'}>
+                  {s.label}
+                  {s.done ? <span className="sr-only"> (done)</span> : null}
+                  {s.unknown ? <span className="sr-only"> (unknown)</span> : null}
+                </span>
+                <span className={`truncate text-[12px] ${s.unknown ? 'text-red' : 'text-tx3'}`} title={s.note}>
+                  {s.note}
+                </span>
+              </span>
+              {s.unknown ? null : s === next && s.key === 'account' && pending ? (
+                <Button onClick={() => setDialog('login')}>Log in</Button>
+              ) : s === next && s.key === 'account' ? (
+                <Button onClick={() => setDialog('account')}>Add account</Button>
+              ) : s === next && s.key === 'project' ? (
+                <Button onClick={() => setDialog('project')}>New project</Button>
+              ) : s === next && s.key === 'task' && project ? (
+                <Link
+                  to={`/projects/${encodeURIComponent(project.slug)}/board`}
+                  className="inline-flex h-8 items-center rounded-md border border-bd px-3 text-[13px] hover:bg-s2"
+                >
+                  Open the board
+                </Link>
+              ) : s.key === 'run' && active && project ? (
+                <Link
+                  to={`/projects/${encodeURIComponent(project.slug)}/runs/${active.id}`}
+                  className="inline-flex h-8 items-center rounded-md border border-bd px-3 text-[13px] hover:bg-s2"
+                >
+                  Open the run
+                </Link>
+              ) : null}
+            </li>
+          ))}
       </ol>
       {project && readyTask && !active ? (
         <div className="border-t border-bd px-4 py-3">

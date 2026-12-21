@@ -14,11 +14,13 @@ import {
   idleText,
   inboxTone,
   liveWindow,
+  nodesCardInSimple,
   runKpi,
   runProgress,
   topItems,
 } from './DashboardPage.js';
 import { nodeReports, runNodeDown } from '../ui/nodeDown.js';
+import { renderBothModes } from '../ui/renderModes.js';
 
 const NOW = Date.now();
 const iso = (msAgo: number) => new Date(NOW - msAgo).toISOString();
@@ -429,5 +431,71 @@ describe('Tasks done today (VM-2069)', () => {
     expect(n).toBe(4);
     expect(calls).toContainEqual(['P1', '2026-12-15T00:00:00.000Z', 'c1']);
     expect(await countDoneSince([], 'x')).toBe(0);
+  });
+});
+
+describe('Dashboard in both modes (VM-2204)', () => {
+  const ready = { id: 'N1', name: 'pi5', status: 'ready' } as unknown as Node;
+  it('the Nodes card shows in simple mode only with a problem or without nodes', () => {
+    expect(nodesCardInSimple(undefined)).toBe(false);
+    expect(nodesCardInSimple([])).toBe(true);
+    expect(nodesCardInSimple([ready])).toBe(false);
+    expect(nodesCardInSimple([ready, { ...ready, id: 'N2', status: 'unreachable' } as Node])).toBe(true);
+  });
+
+  it('simple mode: no Tokens tile, run id, meta row, provider slug, tokens · cost, meters or Nodes link', () => {
+    const seed = (c: QueryClient) => {
+      c.setQueryData(PROJECTS_KEY, [{ id: 'P1', slug: 'shop', name: 'Shop' }]);
+      c.setQueryData(DASH_KEYS.runs, [run({ id: '01JRUNSIMPLE000000000000000' })]);
+      c.setQueryData(DASH_KEYS.inbox, []);
+      c.setQueryData(DASH_KEYS.config, { cluster: { max_parallel_runs: 2 }, modes: { dev: { max_run_minutes: 120 } } });
+      c.setQueryData(DASH_KEYS.usage, {
+        totals: { input: 100_000, output: 20_000, cache_read: 0, cache_write: 0, cost_usd: 1.5, unpriced: 0 },
+      });
+      c.setQueryData(DASH_KEYS.nodes, [
+        {
+          id: 'N1',
+          name: 'pi5',
+          status: 'unreachable',
+          last_heartbeat: { at: iso(600_000), cpu: 41, ram: { total_mb: 8192, free_mb: 4096 }, temperature: 62 },
+          capacity: { max_runs: 3 },
+        } as unknown as Node,
+      ]);
+      c.setQueryData(DASH_KEYS.accounts, [
+        {
+          id: 'A1',
+          name: 'claude-max',
+          provider: 'claude',
+          priority: 0,
+          state: 'ok',
+          limited_until: null,
+          usage_windows: {
+            five_hour: {
+              window_start: iso(3_600_000),
+              input: 50_000,
+              output: 10_000,
+              cache_read: 0,
+              cache_write: 0,
+              cost_usd: 0.9,
+              runs: 3,
+            },
+          },
+        } as unknown as Account,
+      ]);
+    };
+    const { simple, expert } = renderBothModes(<DashboardPage />, { seed });
+    for (const text of ['Tokens today', 'claude-opus-5-5', '>claude<', '60k tok', 'href="/nodes"', '41%', '>Nodes<'])
+      expect(expert, text).toContain(text);
+    for (const text of ['Tokens today', 'claude-opus-5-5', '>claude<', '60k tok', 'href="/nodes"', '41%', '>Nodes<'])
+      expect(simple, text).not.toContain(text);
+    expect(expert).toContain('Accounts · 5 h window');
+    expect(simple).toContain('AI accounts · usage limit');
+    expect(simple).toContain('aria-label="claude-max usage limit"');
+    expect(simple).toContain('>Machines<');
+    for (const html of [simple, expert]) {
+      expect(html).toContain('Shop');
+      expect(html).toContain('pi5');
+      expect(html).toContain('claude-max');
+    }
   });
 });

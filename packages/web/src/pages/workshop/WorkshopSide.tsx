@@ -12,6 +12,7 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, Note, Pill } from '../../ui/kit.js';
+import { OnDemand, useKitMode } from '../../ui/simple.js';
 import { reposKey } from '../repos/ReposPage.js';
 import { latestFetches, reposFetchedOf, type RepoFetchInfo, type ReposFetched } from './wake.js';
 import {
@@ -118,6 +119,8 @@ function SideRunbook({
   runbook: Runbook;
   schedules: Schedule[];
 }) {
+  // Simple mode (VM-2204): the ask-first / auto switch and the last run live on the Runbooks page (Manage).
+  const simple = useKitMode() === 'simple';
   return (
     <li
       aria-label={`Runbook ${rb.name}`}
@@ -134,15 +137,17 @@ function SideRunbook({
             ...(rb.trigger ? [triggerText(rb.trigger)] : []),
           ].join(' · ') || 'on demand'}
         </span>
-        {schedules.length || rb.trigger ? (
+        {(schedules.length || rb.trigger) && !simple ? (
           <span className="ml-auto">
             <RunbookPolicy project={project} runbook={rb} />
           </span>
         ) : null}
       </div>
-      <div className="text-[12px] text-tx3">
-        last run <RunbookLastRun project={project} runbook={rb} />
-      </div>
+      {simple ? null : (
+        <div className="text-[12px] text-tx3">
+          last run <RunbookLastRun project={project} runbook={rb} />
+        </div>
+      )}
     </li>
   );
 }
@@ -168,6 +173,8 @@ function ReposSection({ project }: { project: Project }) {
   const latest = latestFetches((fetches.data ?? []).map(reposFetchedOf).filter((w): w is ReposFetched => w !== null));
   const attached = attachedRepos(repos.data ?? []);
   const chatStart = lastChat.data ? (lastChat.data.started_at ?? lastChat.data.created_at) : null;
+  // Simple mode (VM-2204): the path and read-only only; no remote URL, branch or fetch line.
+  const simple = useKitMode() === 'simple';
   return (
     <Section
       title="Attached repos"
@@ -199,10 +206,14 @@ function ReposSection({ project }: { project: Project }) {
                 </span>
                 {r.role === 'reference' || r.readonly ? <Pill tone="gray">read-only</Pill> : null}
               </span>
-              <span className="min-w-0 truncate text-[12px] text-tx3" title={r.remote}>
-                {shortRemote(r.remote)}
-              </span>
-              <RepoFetchLine repo={r} known={latest.get(r.name)} chatStart={chatStart} />
+              {simple ? null : (
+                <>
+                  <span className="min-w-0 truncate text-[12px] text-tx3" title={r.remote}>
+                    {shortRemote(r.remote)}
+                  </span>
+                  <RepoFetchLine repo={r} known={latest.get(r.name)} chatStart={chatStart} />
+                </>
+              )}
             </li>
           ))}
         </ul>
@@ -267,22 +278,34 @@ function SummariesSection({ project }: { project: Project }) {
       ) : items.length === 0 ? (
         <p className="px-3.5 py-3 text-[12px] text-tx3">Each chat leaves a short summary here when it ends.</p>
       ) : (
-        <ul className="flex flex-col">
-          {items.map((m) => (
-            <li key={m.id} className="flex min-w-0 flex-col gap-0.5 border-b border-bd px-3.5 py-2.5 last:border-b-0">
-              <span className="flex min-w-0 items-baseline gap-2">
-                <span className="min-w-0 flex-1 truncate font-[600]" title={m.title}>
-                  {m.title.replace(/^chat:\s*/i, '')}
+        // Simple mode (VM-2204): on demand; the newest repeats the "Where we left off" strip.
+        <SummariesFold>
+          <ul className="flex flex-col">
+            {items.map((m) => (
+              <li key={m.id} className="flex min-w-0 flex-col gap-0.5 border-b border-bd px-3.5 py-2.5 last:border-b-0">
+                <span className="flex min-w-0 items-baseline gap-2">
+                  <span className="min-w-0 flex-1 truncate font-[600]" title={m.title}>
+                    {m.title.replace(/^chat:\s*/i, '')}
+                  </span>
+                  <span className="shrink-0 text-[12px] text-tx3" title={fullTime(m.created_at)}>
+                    {ago(m.created_at)}
+                  </span>
                 </span>
-                <span className="shrink-0 text-[12px] text-tx3" title={fullTime(m.created_at)}>
-                  {ago(m.created_at)}
-                </span>
-              </span>
-              <p className="line-clamp-2 min-w-0 text-[12px] break-words text-tx2">{m.body}</p>
-            </li>
-          ))}
-        </ul>
+                <p className="line-clamp-2 min-w-0 text-[12px] break-words text-tx2">{m.body}</p>
+              </li>
+            ))}
+          </ul>
+        </SummariesFold>
       )}
     </Section>
+  );
+}
+
+/** The summaries list: in simple mode a closed fold (VM-2204), in expert mode as it is. */
+function SummariesFold({ children }: { children: ReactNode }) {
+  return (
+    <OnDemand label="Show the recent summaries" className="px-3.5 py-1">
+      {children}
+    </OnDemand>
   );
 }
