@@ -8696,7 +8696,15 @@ behind other master jobs; at most `pipelines.max_parallel` (2) run at once on th
 - **Dry-run** (`vibem pipeline test <name> [--event <seq>|--var k=v]`, the editor's Test): resolves the trigger
   (a sample or a given event), conditions, windows, approval, targets (integration exists and is healthy, a node with
   the deploy target is ready, an SSH host's key compared to the pin by a key-exchange-only connection), secrets (by
-  name) and placeholders and shows the plan; nothing runs, nothing is sent.
+  name) and placeholders and shows the plan. Since VM-2192 it also logs in to each target from the master with the
+  step's credentials and does nothing else there, each a `login` check: ssh runs `true`; docker asks the engine's
+  version (ssh://: `docker version` over the step's ssh login; tcp://: `GET /version` with the client certificate);
+  kubernetes sends a SelfSubjectAccessReview (`kubectl auth can-i`) of what the step needs in its namespace (create
+  Deployments for manifests — a denial is a `warn`, the manifests may hold none —, create Secrets for Helm — an
+  `error`); portainer lists its environments with the token and needs the step's `endpoint` among them. A refused
+  login is an `error` naming the fix; a target the master cannot reach, a credential that is an external ref and a
+  kubeconfig whose credential is a file or a plugin are a `warn` (not checked: the step itself runs elsewhere). The
+  step's command never runs and no deploy changes anything.
 - **Results**: events `pipeline.started|succeeded|failed|cancelled` (notifications route them); a failed run keeps one
   open, non-blocking inbox item per pipeline (updated by later failures, resolved by the next success).
 - **Deleting a pipeline** (VM-2100): its triggers stop and its waiting or running runs are cancelled; its runs and

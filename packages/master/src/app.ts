@@ -5095,6 +5095,8 @@ export async function buildApp({
               node,
               pins: hostKeyPins,
               hostKeys,
+              // The dry-run's login to ssh:// engines (VM-2192) uses the ssh target's binary.
+              ...(pipelineSsh?.sshBin ? { sshBin: pipelineSsh.sshBin } : {}),
               // Docker-host integrations (VM-1157).
               ...(integrationService
                 ? { integration: (ref: string, projectId: string | null) => integrationService.forStep(ref, projectId) }
