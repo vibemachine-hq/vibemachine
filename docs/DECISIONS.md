@@ -6102,3 +6102,11 @@ blocked" note. It goes back to `ready` instead, without an attempt counted, with
 in `review` a test run would verify work that never reached the remote, and the hold already stops the loop. The
 detection is on the master (older nodes report the same error text) and limited to `git push failed` entries, so the
 node's own refusals (VM-675), non-fast-forward pushes and network errors are not holds.
+
+### 2026-12-21 — Missing role scopes degrade integration health (VM-2187)
+VM-1341 kept health `ok` when a Test found only missing scopes ("the integration answers, it just cannot do
+everything"). Research VM-2178 showed the cost: a Gitea token that cannot push and an ntfy token that may not publish
+stayed green until runs failed at the push or alerts never arrived. Now the scopes a kind's role needs
+(`ROLE_CAPABILITIES`, shared with the setup dialogs' Test connection, VM-2186) make health `degraded` with one inbox item
+`integration-scope:<id>`; other missing scopes stay informational. Only capabilities that fail for a **named scope**
+count, so setups that are merely not finished (web push without a device, an anonymous registry) do not raise items.

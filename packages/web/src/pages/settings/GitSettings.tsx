@@ -30,6 +30,7 @@ import { PermissionsList } from '../integrations/PermissionsList.js';
 import { INTEGRATIONS_KEY, useIntegrations } from '../integrations/query.js';
 import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, PROVIDER_KIND, useGitProvider, useGitProviders } from '../../ui/git.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
+import { missingScopesOf } from '../../ui/connectionTest.js';
 
 export { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, PROVIDER_KIND, useGitProvider, useGitProviders };
 
@@ -185,9 +186,7 @@ function ProvidersCard() {
                       <span
                         title={`${g.last_check.ok ? 'Reachable' : (g.last_check.error ?? 'Unreachable')} — checked ${fullTime(g.last_check.at)}`}
                       >
-                        <Pill tone={g.last_check.ok ? 'green' : 'red'}>
-                          {g.last_check.ok ? 'reachable' : 'unreachable'}
-                        </Pill>
+                        <CheckPill ok={g.last_check.ok} error={g.last_check.error} />
                       </span>
                     ) : null}
                   </span>
@@ -262,13 +261,13 @@ function ProvidersCard() {
                   {t ? (
                     <span
                       role="status"
-                      className={`col-span-full text-[12px] [overflow-wrap:break-word] ${typeof t === 'string' || !t.ok ? 'text-red' : 'text-green'}`}
+                      className={`col-span-full text-[12px] [overflow-wrap:break-word] ${testTone(t)}`}
                     >
                       {typeof t === 'string'
                         ? t
                         : t.ok
                           ? `reachable${t.version ? ` · v${t.version}` : ''}${t.mode ? ` · ${t.mode} token` : ''}`
-                          : (t.error ?? 'unreachable')}
+                          : scopeLine(t.error)}
                     </span>
                   ) : null}
                   {t && typeof t !== 'string' ? (
@@ -616,6 +615,33 @@ function ProviderDialog({
   );
 }
 
+/**
+ * A provider check's pill (VM-2187): reachable, unreachable, or — when the provider answered but refused a scope —
+ * yellow `missing scope <x>`: the server is there, the token lacks a right.
+ */
+export function CheckPill({ ok, error }: { ok: boolean; error: string | null | undefined }) {
+  if (ok) return <Pill tone="green">reachable</Pill>;
+  const scopes = missingScopesOf(error);
+  if (scopes.length) return <Pill tone="yellow">{`missing scope ${scopes.join(', ')}`}</Pill>;
+  return <Pill tone="red">unreachable</Pill>;
+}
+
+/** A failed provider test in words: a scope refusal says so first (VM-2187). */
+export function scopeLine(error: string | null | undefined): string {
+  const scopes = missingScopesOf(error);
+  if (!scopes.length) return error ?? 'unreachable';
+  return `Missing scope ${scopes.join(', ')}: the server answers, the token may not do this${error ? ` (${error})` : ''}`;
+}
+
+const testTone = (t: string | { ok: boolean; error?: string | null }) =>
+  typeof t === 'string'
+    ? 'text-red'
+    : t.ok
+      ? 'text-green'
+      : missingScopesOf(t.error).length
+        ? 'text-yellow'
+        : 'text-red';
+
 function ProviderCard() {
   const q = useGitProvider();
   const p = q.data;
@@ -626,7 +652,7 @@ function ProviderCard() {
         right={
           <span className="flex items-center gap-1.5">
             <Pill tone="tx3">owner-only</Pill>
-            {p ? <Pill tone={p.ok ? 'green' : 'red'}>{p.ok ? 'reachable' : 'unreachable'}</Pill> : null}
+            {p ? <CheckPill ok={p.ok} error={p.error} /> : null}
           </span>
         }
       />

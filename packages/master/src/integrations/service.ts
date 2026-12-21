@@ -25,6 +25,9 @@ import {
   type ProjectIntegrationRole,
   type ProjectIntegrations,
   integrationHealthKey,
+  integrationScopeKey,
+  roleScopeGaps,
+  type RoleScopeGap,
   type ExtensionRegistry,
   type Integration,
   type IntegrationAdapter,
@@ -105,6 +108,33 @@ export interface IntegrationServiceDeps {
 /** Who reads: a project controller sees only integrations its project may use. */
 export interface IntegrationViewer {
   projectId?: string | null;
+}
+
+/** The health error of role scope gaps (VM-2187): `missing scope write:repository (push, git)`. */
+export function scopeGapText(gaps: readonly RoleScopeGap[]): string {
+  const scopes = [...new Set(gaps.flatMap((g) => g.missing_scopes))];
+  const needs = [...new Set(gaps.map((g) => `${g.capability}, ${g.kind}`))];
+  return `missing scope${scopes.length === 1 ? '' : 's'} ${scopes.join(', ')} (${needs.join('; ')})`;
+}
+
+/** Where a token's scopes are granted, in words (the provider's token settings). */
+function scopeWhere(row: { provider: string; url: string | null }): string {
+  const host = row.url ? row.url.replace(/\/+$/, '') : null;
+  switch (row.provider) {
+    case 'gitea':
+    case 'forgejo':
+      return `${host ?? 'the server'}/user/settings/applications (the token's owner)`;
+    case 'github':
+      return 'github.com › Settings › Developer settings › Personal access tokens (or the GitHub App permissions)';
+    case 'gitlab':
+      return `${host ?? 'gitlab.com'}/-/user_settings/personal_access_tokens`;
+    case 'bitbucket':
+      return 'bitbucket.org › Personal settings › API tokens';
+    case 'ntfy':
+      return `${host ?? 'the ntfy server'} (ntfy access control: ntfy access <user> <topic> write)`;
+    default:
+      return `the ${row.provider} side${host ? ` (${host})` : ''}`;
+  }
 }
 
 /** The next health after one check (§17.44.3): one failure degraded, two in a row (or a revoked credential) failing. */
@@ -1507,8 +1537,14 @@ export class IntegrationService {
     if (current.enabled) {
       // A test missing no scopes proved the credential may do everything (an ntfy publish): it clears a failed send
       // too; with scopes missing it is only a check (VM-2188).
-      if (result.ok) this.applyHealth(current, { ok: true }, result.missing_scopes.length ? 'check' : 'test');
-      else if (result.missing_scopes.length === 0) {
+      // The row as stored now: its capabilities are this test's (VM-2187 reads the role gaps from them).
+      if (result.ok) {
+        this.applyHealth(
+          this.repo.get(row.id) ?? current,
+          { ok: true },
+          result.missing_scopes.length ? 'check' : 'test',
+        );
+      } else if (result.missing_scopes.length === 0) {
         this.applyHealth(this.repo.get(row.id) ?? current, { ok: false, error: result.error ?? 'test failed' });
       }
     }
@@ -1569,7 +1605,19 @@ export class IntegrationService {
   ): IntegrationHealth {
     const prev = row.health;
     const at = this.nowIso();
-    const next = healthAfter(prev, outcome, at, via);
+    // A credential that answers but lacks a scope its role needs (VM-2187: a git token that cannot push, an ntfy token
+    // that may not publish) is degraded, not ok: the failure would otherwise show only at the first push or send.
+    const gaps = row.enabled && row.migrated_table !== 'accounts' ? roleScopeGaps(row.kinds, row.capabilities) : [];
+    const base = healthAfter(prev, outcome, at, via);
+    const next: IntegrationHealth =
+      base.state === 'ok' && gaps.length
+        ? {
+            ...base,
+            state: 'degraded',
+            error: scopeGapText(gaps),
+            since: prev.state === 'degraded' ? prev.since : at,
+          }
+        : base;
     this.atomic(() => {
       const after = this.repo.noteCheck(row.id, { health: next }) ?? row;
       if (next.state !== prev.state) {
@@ -1585,6 +1633,7 @@ export class IntegrationService {
     const key = integrationHealthKey(row.id);
     // An account (VM-824) raises its own re-login item: no second item for the integration that mirrors it.
     if (row.migrated_table === 'accounts') return next;
+    this.noteScopeGaps(row, gaps);
     if (next.state === 'failing') {
       this.health().raise({
         key,
@@ -1608,6 +1657,33 @@ export class IntegrationService {
       );
     }
     return next;
+  }
+
+  /**
+   * One inbox item per integration while its credential lacks a scope a role needs (VM-2187), naming the scopes and
+   * where to grant them; resolved once a test or check finds them. Scopes no role needs stay on the card only.
+   */
+  private noteScopeGaps(row: IntegrationRow, gaps: readonly RoleScopeGap[]): void {
+    const key = integrationScopeKey(row.id);
+    if (!gaps.length) {
+      this.health().resolve(key, `integration ${row.name} has the scopes its roles need`);
+      return;
+    }
+    const scopes = [...new Set(gaps.flatMap((g) => g.missing_scopes))];
+    this.health().raise({
+      key,
+      title: `Integration ${row.name} lacks ${scopes.length === 1 ? 'a scope' : 'scopes'}: ${scopes.join(', ')}`,
+      context: [
+        `The ${row.provider} integration ${row.name}${row.url ? ` (${row.url})` : ''} answers, but its credential cannot do what its role needs:`,
+        ...gaps.map(
+          (g) =>
+            `- ${g.capability} (${g.kind}): missing ${g.missing_scopes.join(', ')}${g.detail ? ` (${g.detail})` : ''}`,
+        ),
+        `Projects: ${this.affected(row)}.`,
+        `Grant ${scopes.join(', ')} to the token on ${scopeWhere(row)}, or mint a new one with them and set it with \`vibem integration set ${row.name} --token -\` (Integrations › Edit); then Test it.`,
+      ].join('\n'),
+      urgency: 'normal',
+    });
   }
 
   /**
