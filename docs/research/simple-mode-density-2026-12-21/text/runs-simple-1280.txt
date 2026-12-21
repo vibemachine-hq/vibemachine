@@ -2,17 +2,17 @@ Shop
 active
 shop · prio 0 · 0 repos
 Needs you
-3
+2
 Pause
 Run now
 
-Running: dev run · node pi5-master unreachable · last seen 4 min ago
+Running: dev run · node pi5-master unreachable · last seen 2 min ago
 
-Dev phase · 38 min of 4 h: more dev work
+Dev phase · 36 min of 4 h: more dev work
 
 Limits
-claude-max weekly lasts until ~Tue 16:35 at this pace
-·codex-pi limited until 16:23
+claude-max weekly lasts until ~Tue 16:45 at this pace
+·codex-pi limited until 16:36
 
 Controller
 Board2
@@ -48,7 +48,7 @@ Run
 
 
 chat
-run 3mtx4kcj
+run mpzgc9zh
 	
 stopped
 	
@@ -57,10 +57,10 @@ claude-max
 	
 claude-sonnet-5-5
 medium
-	16 min ago	–	20m	6.0k / 1.2k	$0.12
+	14 min ago	–	20m	6.0k / 1.2k	$0.12
 
 chat
-run shqc1wgj
+run f6c35v01
 	
 sleeping
 	
@@ -69,10 +69,10 @@ claude-max
 	
 claude-sonnet-5-5
 medium
-	16 min ago	–	20m	6.0k / 1.2k	$0.12
+	14 min ago	–	20m	6.0k / 1.2k	$0.12
 
 controller
-run k80d2199
+run 2ykzqknx
 	
 sleeping
 	
@@ -81,10 +81,10 @@ claude-max
 	
 claude-sonnet-5-5
 medium
-	16 min ago	–	20m	6.0k / 1.2k	$0.12
+	14 min ago	–	20m	6.0k / 1.2k	$0.12
 
 dev
-run xvm9s9jp
+run s4q4qc17
 	
 running
 node offline
@@ -94,10 +94,10 @@ claude-max
 	
 claude-opus-5-5
 medium
-	38 min ago	1	37m	48k / 9.6k	$0.96
+	36 min ago	1	35m	48k / 9.6k	$0.96
 
 controller
-run 57jz5h2h
+run v9xxb06j
 	
 failed
 	
@@ -109,7 +109,7 @@ medium
 	2 h ago	–	20m	6.0k / 1.2k	$0.12
 
 controller
-run qw49hp92
+run zhcccda7
 	
 stopped
 	

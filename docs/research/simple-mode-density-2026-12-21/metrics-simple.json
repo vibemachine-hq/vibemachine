@@ -5,10 +5,10 @@
   "inputs": 0,
   "columns": 0,
   "badges": 16,
-  "mono": 59,
-  "ids": 4,
+  "mono": 61,
+  "ids": 6,
   "tokens": 7,
-  "words": 501,
+  "words": 506,
   "height": 860
  },
  "projects@1280": {
@@ -72,15 +72,15 @@
   "height": 860
  },
  "run-live@1280": {
-  "buttons": 22,
+  "buttons": 23,
   "links": 10,
   "inputs": 1,
   "columns": 0,
   "badges": 13,
-  "mono": 20,
+  "mono": 28,
   "ids": 1,
-  "tokens": 2,
-  "words": 224,
+  "tokens": 4,
+  "words": 236,
   "height": 860
  },
  "run-ended@1280": {
@@ -104,7 +104,7 @@
   "mono": 8,
   "ids": 0,
   "tokens": 0,
-  "words": 256,
+  "words": 255,
   "height": 860
  },
  "inbox@1280": {
@@ -116,19 +116,19 @@
   "mono": 50,
   "ids": 0,
   "tokens": 0,
-  "words": 558,
+  "words": 556,
   "height": 860
  },
  "inbox-item@1280": {
   "buttons": 70,
-  "links": 6,
+  "links": 5,
   "inputs": 5,
   "columns": 0,
-  "badges": 59,
-  "mono": 54,
+  "badges": 58,
+  "mono": 51,
   "ids": 0,
   "tokens": 0,
-  "words": 700,
+  "words": 642,
   "height": 860
  },
  "controller@1280": {
@@ -168,27 +168,27 @@
   "height": 860
  },
  "settings@1280": {
-  "buttons": 97,
-  "links": 9,
+  "buttons": 60,
+  "links": 7,
   "inputs": 43,
-  "columns": 0,
-  "badges": 26,
-  "mono": 20,
+  "columns": 3,
+  "badges": 17,
+  "mono": 12,
   "ids": 0,
   "tokens": 0,
-  "words": 1703,
+  "words": 1643,
   "height": 860
  },
  "project-settings@1280": {
-  "buttons": 98,
-  "links": 14,
+  "buttons": 63,
+  "links": 12,
   "inputs": 58,
-  "columns": 0,
-  "badges": 24,
-  "mono": 15,
+  "columns": 3,
+  "badges": 19,
+  "mono": 12,
   "ids": 0,
   "tokens": 0,
-  "words": 1823,
+  "words": 1832,
   "height": 860
  },
  "workshop@1280": {
@@ -217,14 +217,14 @@
  },
  "dashboard@390": {
   "buttons": 2,
-  "links": 42,
+  "links": 46,
   "inputs": 0,
   "columns": 0,
   "badges": 16,
   "mono": 55,
   "ids": 0,
   "tokens": 8,
-  "words": 487,
+  "words": 513,
   "height": 844
  },
  "projects@390": {
@@ -288,15 +288,15 @@
   "height": 844
  },
  "run-live@390": {
-  "buttons": 15,
+  "buttons": 16,
   "links": 4,
   "inputs": 1,
   "columns": 0,
   "badges": 9,
-  "mono": 16,
+  "mono": 23,
   "ids": 1,
-  "tokens": 2,
-  "words": 68,
+  "tokens": 4,
+  "words": 76,
   "height": 844
  },
  "run-ended@390": {
@@ -337,14 +337,14 @@
  },
  "inbox-item@390": {
   "buttons": 47,
-  "links": 3,
+  "links": 2,
   "inputs": 2,
   "columns": 0,
-  "badges": 29,
-  "mono": 31,
+  "badges": 28,
+  "mono": 28,
   "ids": 0,
   "tokens": 0,
-  "words": 624,
+  "words": 568,
   "height": 844
  },
  "controller@390": {
@@ -384,27 +384,27 @@
   "height": 844
  },
  "settings@390": {
-  "buttons": 88,
-  "links": 9,
+  "buttons": 54,
+  "links": 7,
   "inputs": 44,
   "columns": 0,
-  "badges": 24,
-  "mono": 13,
+  "badges": 17,
+  "mono": 11,
   "ids": 0,
   "tokens": 0,
-  "words": 1705,
+  "words": 1674,
   "height": 844
  },
  "project-settings@390": {
-  "buttons": 91,
-  "links": 9,
+  "buttons": 59,
+  "links": 7,
   "inputs": 58,
   "columns": 0,
-  "badges": 23,
+  "badges": 18,
   "mono": 7,
   "ids": 0,
   "tokens": 0,
-  "words": 1772,
+  "words": 1803,
   "height": 844
  },
  "workshop@390": {
@@ -429,6 +429,54 @@
   "ids": 0,
   "tokens": 0,
   "words": 10,
+  "height": 844
+ },
+ "new-project@1280": {
+  "buttons": 14,
+  "links": 4,
+  "inputs": 1,
+  "columns": 0,
+  "badges": 18,
+  "mono": 17,
+  "ids": 0,
+  "tokens": 0,
+  "words": 150,
+  "height": 860
+ },
+ "new-task@1280": {
+  "buttons": 4,
+  "links": 0,
+  "inputs": 4,
+  "columns": 0,
+  "badges": 0,
+  "mono": 0,
+  "ids": 0,
+  "tokens": 0,
+  "words": 20,
+  "height": 860
+ },
+ "new-project@390": {
+  "buttons": 14,
+  "links": 4,
+  "inputs": 1,
+  "columns": 0,
+  "badges": 18,
+  "mono": 21,
+  "ids": 0,
+  "tokens": 4,
+  "words": 150,
+  "height": 844
+ },
+ "new-task@390": {
+  "buttons": 4,
+  "links": 0,
+  "inputs": 4,
+  "columns": 0,
+  "badges": 0,
+  "mono": 0,
+  "ids": 0,
+  "tokens": 0,
+  "words": 20,
   "height": 844
  }
 }

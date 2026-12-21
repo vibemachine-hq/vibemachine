@@ -1,0 +1,48 @@
+Sync Music
+active
+sync-music · prio 0 · 0 repos
+Needs you
+1
+Pause
+Run now
+Controller
+Board9
+Runs1 live
+Workbench
+Memory
+Automation
+Settings
+run tsj93ea7
+dev
+lane B
+succeeded
+node
+pi5-master
+account
+claude-max
+model
+claude-opus-5-5 · effort medium
+tokens
+in 25k · out 5.0k · cache 75k
+cost
+$0.50
+peak memory
+— of 3 GB
+started
+2 h ago · 20m
+ended
+1 h ago
+Transcript
+Log
+Artifacts
+Details
+
+This run has no transcript.
+
+Task
+SM-5
+Device: battery-aware transfer queue
+review
+Branches
+
+No branch yet.

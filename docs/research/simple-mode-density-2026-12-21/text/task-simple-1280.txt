@@ -2,17 +2,17 @@ Shop
 active
 shop · prio 0 · 0 repos
 Needs you
-3
+2
 Pause
 Run now
 
-Running: dev run · node pi5-master unreachable · last seen 4 min ago
+Running: dev run · node pi5-master unreachable · last seen 2 min ago
 
-Dev phase · 38 min of 4 h: more dev work
+Dev phase · 36 min of 4 h: more dev work
 
 Limits
-claude-max weekly lasts until ~Tue 16:35 at this pace
-·codex-pi limited until 16:23
+claude-max weekly lasts until ~Tue 16:45 at this pace
+·codex-pi limited until 16:36
 
 Controller
 Board2
@@ -45,7 +45,7 @@ owner
 
 Checkout: apply VAT per country
 
-node offline · dev run xvm9s9jp
+node offline · dev run s4q4qc17
 $0.96
 Review
 0
@@ -92,9 +92,9 @@ Attempts
 Cost
 $0.96 · 1 work run
 Created
-3 min ago by owner
+1 min ago by owner
 Updated
-3 min ago
+1 min ago
 DESCRIPTION
 
 Rates come from the tax table per shipping country; the cart shows net, VAT and gross.
@@ -136,7 +136,7 @@ RUNS
 dev
 running
 claude-opus-5-5 · pi5-master · claude-max
-38 min ago
+36 min ago
 COMMITS
 
 No commits yet.

@@ -28,7 +28,7 @@ for (const view of widths) {
       await go(page, p.path, 10000);
       await page.waitForTimeout(1200);
       for (const c of p.click ?? []) {
-        await page.getByText(c, { exact: true }).first().click({ timeout: 5000 });
+        await page.getByRole('button', { name: c, exact: true }).first().click({ timeout: 5000 });
         await page.waitForTimeout(800);
         await quiet(page);
       }
@@ -69,7 +69,7 @@ for (const view of widths) {
       await shot(page, `${p.name}-${mode}-${w}`, { full: true });
       console.log(view, p.name, JSON.stringify(m));
     } catch (err) {
-      console.log(view, p.name, 'ERROR', String(err).split('\n')[0]);
+      console.log(view, p.name, 'ERROR', String(err).slice(0, 1500));
     }
   }
   await ctx.close();

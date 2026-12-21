@@ -30,14 +30,14 @@ health ok
 Test
 5 h
 16%
-resets 17:13
-from provider · 8 min ago
+resets 17:26
+from provider · 6 min ago
 878k tok via VibeMachine
 holds about $26
 Weekly
 74%
-resets Fri 15:13
-from provider · 8 min ago
+resets Fri 15:26
+from provider · 6 min ago
 1.9M tok via VibeMachine
 holds about $12
 Refresh limits
@@ -53,7 +53,7 @@ Today
 codex-pi
 codex · subscription
 limited
-until 16:23
+until 16:36
 health ok
 Test
 5 h

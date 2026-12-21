@@ -1,0 +1,84 @@
+New task
+Title
+Description
+Acceptance
+
+One criterion per line.
+
+Type
+feature
+bug
+chore
+research
+design
+test
+merge
+request
+Priority
+P0 urgent
+P1
+P2
+P3
+Size
+S small
+M medium
+L large
+Milestone
+None
+
+feature → dev run
+
+Mode
+dev
+test
+any
+Labels
+
+Comma-separated.
+
+Verification
+
+Extra checks on top of the standard verification, one per line; runs report each one in the handoff.
+
+Paths
+
+Repo paths it will change, one per line; globs work. Parallel dev runs keep overlapping tasks apart.
+
+Depends on
+
+Task keys, e.g. SH-3, SH-7 (any project).
+
+Parent
+
+Task key in this project.
+
+Owner review before done
+Max attempts
+Run profile
+Run profile
+Account
+Default
+Any Claude account
+claude-max
+Any Codex account
+codex-pi
+Model
+Effort
+Default
+none
+low
+medium
+high
+xhigh
+max
+ultra
+Fall back to another account when this one is limited
+Clear
+
+Dev runs of the task use it instead of the lane's. Empty fields: the usual choice.
+
+Start in
+ready
+backlog
+Cancel
+Create task

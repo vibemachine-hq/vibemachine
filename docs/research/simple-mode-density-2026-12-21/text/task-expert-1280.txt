@@ -1,0 +1,166 @@
+Shop
+active
+shop · prio 0 · 0 repos
+Needs you
+3
+Pause
+Run now
+
+Running: dev run · node pi5-master unreachable · last seen 7 min ago
+
+Dev phase · 40 min of 4 h: more dev work
+
+Limits
+claude-max weekly lasts until ~Tue 16:52 at this pace
+·codex-pi limited until 16:36
+
+Controller
+Board2
+Runs1 live
+Workbench
+Memory
+Automation
+Settings
+Kanban
+List
+Lanes
+Milestones
+Filters
+2 tasks
+Board
+Task
+Lanes: 0 open
+0 of 8
+parallel lanes
+(owner-set)
+
+To do
+1
+SHO-2
+P2
+owner
+
+Cart badge shows stale count after login
+
+NOT READY YET (BACKLOG)
+0
+No backlog
+In progress
+1
+SHO-1
+P2
+owner
+
+Checkout: apply VAT per country
+
+node offline · dev run s4q4qc17
+$0.96
+Review
+0
+Empty
+Done
+0
+Empty
+SHO-1
+in progress
+Checkout: apply VAT per country
+To review
+Mark done
+Reopen
+Block
+Cancel task
+Run on it
+dev
+running
+claude-opus-5-5
+Pause after this
+FIELDS
+Type
+feature
+Priority
+P2
+Size
+M
+Source
+owner
+Mode
+any
+Milestone
+none
+Labels
+none
+Owner review
+no
+Run profile
+none — the usual choice
+Model override
+none — the mode's model
+Attempts
+0 / 3
+Cost
+$0.96 · 1 work run
+Created
+6 min ago by owner
+Updated
+6 min ago
+DESCRIPTION
+
+Rates come from the tax table per shipping country; the cart shows net, VAT and gross.
+B2B orders with a valid VAT id are reverse-charged.
+
+ACCEPTANCE
+
+No acceptance criteria.
+
+ATTACHMENTS
+
+No files attached to this task yet.
+
+Paste, drop or pick screenshots and files
+HANDOFF
+
+No handoff yet.
+
+NOTES
+
+No notes yet.
+
+Add a note
+Add note
+ASSUMPTIONS
+3
+open
+Used the EU VIES rates table for VAT; non-EU countries fall back to 0 % with a warning in the log. Rates are cached for a day; Ставки ПДВ для України не входять у VIES.
+OK
+Rounded VAT per line item, not per order.
+auto
+Prices in the catalog stay net.
+DEPENDENCIES
+
+Depends on nothing.
+
+RUNS
+1
+dev
+running
+claude-opus-5-5 · pi5-master · claude-max
+40 min ago
+COMMITS
+
+No commits yet.
+
+INBOX
+4
+agent decision
+Prices in the catalog stay net
+expired
+agent decision
+Rounded VAT per line item, not per order
+resolved
+agent decision
+Used the EU VIES rates table for VAT; non-EU countries fall back to 0 % with a warning in the log
+open
+approval
+Deploy v1.4 of Shop to production
+open
+Delete task

@@ -16,7 +16,7 @@ Approval
 blocking
 Shop
 ·
-4 min ago
+1 min ago
 Open
 Deploy v1.4 of Shop to production
 
@@ -33,7 +33,7 @@ Health
 urgent
 Global
 ·
-3 min ago
+just now
 Open
 Node pi5-master is offline
 
@@ -47,7 +47,7 @@ Health
 urgent
 Global
 ·
-4 min ago
+1 min ago
 Open
 The master was unreachable for 12 min
 Show details
@@ -57,7 +57,7 @@ Question
 urgent
 Квартирна бухгалтерія — облік комунальних платежів і лічильників
 ·
-4 min ago
+1 min ago
 Open
 Як округлювати суми до сплати: до копійок чи до гривні? This decides the invoice layout for every month.
 
@@ -76,7 +76,7 @@ Add note
 Limit
 Global
 ·
-4 min ago
+1 min ago
 Open
 codex-pi reached its 5 h limit
 Show details
@@ -87,7 +87,7 @@ No default · waits for you
 Assumption
 Shop
 ·
-4 min ago
+1 min ago
 Open
 Used the EU VIES rates table for VAT; non-EU countries fall back to 0 % with a warning in the log
 
