@@ -40,6 +40,33 @@ export function useDraining(projectId: string): PausePoint | null {
   return usePausePoints(projectId).data?.find(isDraining) ?? null;
 }
 
+/**
+ * The two pause choices of the header's Pause menu and the phone sheet. Simple mode (VM-2198) words them without the
+ * work cycle: "Pause now" / "Pause when the current work is done". `where` = where the draining line shows.
+ */
+export function pauseChoices(simple: boolean, draining: boolean, where: 'header' | 'bar') {
+  if (simple) {
+    return {
+      now: { label: 'Pause now', hint: 'nothing new starts; work in progress goes on' },
+      after: {
+        label: 'Pause when the current work is done',
+        hint: draining
+          ? `already stopping: see the line under the ${where}`
+          : 'finish the work in progress, then pause',
+      },
+    };
+  }
+  return {
+    now: { label: 'Pause now', hint: 'no automatic run starts; active runs go on' },
+    after: {
+      label: 'Pause after cycle',
+      hint: draining
+        ? `already draining: see the line under the ${where}`
+        : 'no new tasks; let running work merge and get tested, then pause',
+    },
+  };
+}
+
 /** Pause after cycle (VM-945): starts the drain (the master pauses at once when nothing is in flight). */
 export function usePauseAfterCycle(projectId: string, onDone?: () => void) {
   const invalidate = useInvalidate(projectId);

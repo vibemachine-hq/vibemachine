@@ -44,6 +44,7 @@ import { RunbooksPage } from './workshop/RunbooksPage.js';
 import { useOpenInboxByProject } from '../shell/SidebarProjects.js';
 import { DormantPill, KindPill, WorkshopSummary } from './workshop/WorkshopSummary.js';
 import { Button, Dialog, Segmented } from './controls.js';
+import { useKitMode } from '../ui/simple.js';
 import { useSimple } from '../ui/uiMode.js';
 import { AutomationTab, MovedToast, movedTab, NeedsYouButton, type MovedState } from './ProjectFrame.js';
 import { ProjectMenuBody, ProjectPhoneBar } from './ProjectTopBar.js';
@@ -54,7 +55,13 @@ import { ProjectPhaseLine, ReviewQueueLine, ReviewSkippedLine } from '../ui/phas
 import { ProjectPaceLine } from '../ui/limitPace.js';
 import { ProjectBlockerLine, useProjectBlocker } from './ProjectBlocker.js';
 import { SecretNeedsBanner, useSecretNeeds } from './ProjectSecretNeeds.js';
-import { DrainingLine, PendingPausePoints, useDraining, usePauseAfterCycle } from './pause-points/PausePoints.js';
+import {
+  DrainingLine,
+  PendingPausePoints,
+  pauseChoices,
+  useDraining,
+  usePauseAfterCycle,
+} from './pause-points/PausePoints.js';
 import { forceableOf, StartAnyway } from '../ui/StartAnyway.js';
 import { START_MODES, StartRunDialog, type StartMode } from './board/StartRun.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
@@ -718,27 +725,35 @@ function ProjectHeader({
       <DormantPill project={project} />
     ) : draining && project.status === 'active' ? (
       <span title="Pause after cycle: no new tasks; the project pauses when the work in flight is merged and tested">
-        <Pill tone="yellow">draining</Pill>
+        <Pill tone="yellow">{simple ? 'stopping after current work' : 'draining'}</Pill>
       </span>
-    ) : (
+    ) : simple && project.status === 'active' ? null : (
+      // Simple mode (VM-2198): "active" is the usual state and says nothing; the pill shows only when it is not.
       <StatusPill status={project.status} />
     );
   const pills = (
     <>
       <KindPill kind={project.kind} />
-      {workshop ? null : <CyclePill projectId={project.id} />}
+      {/* Simple mode (VM-2198): no work cycle pill and no meta line (slug, priority, milestone, repos: setup facts). */}
+      {workshop || simple ? null : <CyclePill projectId={project.id} />}
       <ProjectFullAccess projectId={project.id} />
-      <span className="min-w-0 truncate font-mono text-[12px] text-tx3">
-        {[
-          project.slug,
-          workshop ? null : `prio ${project.priority}`,
-          workshop ? null : stats.milestone,
-          stats.repos === null ? null : `${stats.repos} repo${stats.repos === 1 ? '' : 's'}`,
-          workshop && project.dormant_since ? 'wakes on your next message' : null,
-        ]
-          .filter(Boolean)
-          .join(' · ')}
-      </span>
+      {simple ? (
+        workshop && project.dormant_since ? (
+          <span className="min-w-0 truncate text-[12px] text-tx3">wakes on your next message</span>
+        ) : null
+      ) : (
+        <span data-testid="project-meta" className="min-w-0 truncate font-mono text-[12px] text-tx3">
+          {[
+            project.slug,
+            workshop ? null : `prio ${project.priority}`,
+            workshop ? null : stats.milestone,
+            stats.repos === null ? null : `${stats.repos} repo${stats.repos === 1 ? '' : 's'}`,
+            workshop && project.dormant_since ? 'wakes on your next message' : null,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </span>
+      )}
     </>
   );
   const actions = (
@@ -803,7 +818,8 @@ function ProjectHeader({
         <ProjectSchedulerLine projectId={project.id} />
       )}
       {/* The work cycle phase in direct mode (VM-1787); left out of the compact run page header like the line above. */}
-      {compact && !phone ? null : <ProjectPhaseLine projectId={project.id} />}
+      {/* Simple mode (VM-2198): the phase and its time box are direct-mode internals; the Running line says what happens. */}
+      {(compact && !phone) || simple ? null : <ProjectPhaseLine projectId={project.id} />}
       {/* Dev paused by the review-queue limit (VM-2126): every mode, also in the run page header. */}
       <ReviewQueueLine projectId={project.id} />
       {/* Review tasks no test run takes now, with why (VM-2175). */}
@@ -818,7 +834,9 @@ function ProjectHeader({
       project.dormant_since && project.status === 'active'
         ? 'dormant'
         : draining && project.status === 'active'
-          ? 'draining'
+          ? simple
+            ? 'stopping after current work'
+            : 'draining'
           : project.status === 'active'
             ? null
             : project.status.replace(/_/g, ' ');
@@ -887,7 +905,7 @@ function ProjectHeader({
             </div>
           ) : null}
           {/* VM-1834: with the status strip the pace line is its limits item (a row here scrolled under the strip). */}
-          {!workshop && !editing && !inStrip ? <ProjectPaceLine projectId={project.id} /> : null}
+          {!workshop && !editing && !inStrip ? <ProjectPaceLine projectId={project.id} warnOnly={simple} /> : null}
           {error ? (
             <p role="alert" className="text-[13px] text-red">
               {errorMessage(error)}
@@ -939,7 +957,8 @@ function ProjectHeader({
         {scheduler}
         {/* How long the subscription accounts last at this pace (VM-1810); not in the run page's compact header, like the
             scheduler line: the transcript needs the height at 1280×800 (VM-1235, VM-1870). */}
-        {workshop || compact ? null : <ProjectPaceLine projectId={project.id} />}
+        {/* Simple mode (VM-2198): only accounts that are limited or near their limit. */}
+        {workshop || compact ? null : <ProjectPaceLine projectId={project.id} warnOnly={simple} />}
       </header>
       {error ? (
         <p role="alert" className="text-[13px] text-red">
@@ -1149,6 +1168,7 @@ function PauseButton({
   onAfterCycle: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const choices = pauseChoices(useKitMode() === 'simple', draining, 'header');
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -1193,15 +1213,8 @@ function PauseButton({
       </button>
       {open && (
         <div role="menu" className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
-          {item('Pause now', 'no automatic run starts; active runs go on', onPause)}
-          {item(
-            'Pause after cycle',
-            draining
-              ? 'already draining: see the line under the header'
-              : 'no new tasks; let running work merge and get tested, then pause',
-            onAfterCycle,
-            draining,
-          )}
+          {item(choices.now.label, choices.now.hint, onPause)}
+          {item(choices.after.label, choices.after.hint, onAfterCycle, draining)}
         </div>
       )}
     </div>
