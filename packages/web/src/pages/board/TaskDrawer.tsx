@@ -19,6 +19,7 @@ import {
   type Task,
   type WorkMode,
   type TaskAction,
+  type UiMode,
 } from '@vibem/shared';
 import {
   ArrowLeft,
@@ -66,13 +67,15 @@ import {
   ACTION_LABEL,
   actionLabel,
   actOnTask,
-  ASSUMPTION_STATE_LABEL,
+  assumptionLabel,
+  pauseAfterLabel,
   assumptionState,
   barActions,
   assumptionText,
   boardKey,
   byPriority,
   drawerActions,
+  drawerExtras,
   drawerFields,
   drawerSections,
   priorityWord,
@@ -492,7 +495,7 @@ function PhoneActionBar({
               }}
             >
               <PauseCircle size={14} aria-hidden="true" className="shrink-0 text-tx3" />
-              Pause after this…
+              {`${pauseAfterLabel(mode)}…`}
             </button>
           ) : null}
           {mode === 'simple' ? null : (
@@ -704,6 +707,7 @@ export function DrawerBody({
   const mode = useSimple() ? 'simple' : 'expert';
   const show = drawerFields(task, mode);
   const sections = drawerSections(mode);
+  const extras = drawerExtras(mode);
   const priorityText = mode === 'simple' ? priorityWord(task.priority) : `P${task.priority}`;
   // Untrusted external content (VM-844): where it came from and whether it is approved for work. Phones show it
   // with the key facts, never folded away: the source link is what the owner checks before approving (VM-1652).
@@ -901,7 +905,7 @@ export function DrawerBody({
     ),
     acceptance: (
       <>
-        <Section title="Acceptance">
+        <Section title={extras.acceptanceTitle}>
           {task.acceptance.length ? (
             <ul className="flex flex-col gap-1.5">
               {task.acceptance.map((a, i) => (
@@ -926,7 +930,7 @@ export function DrawerBody({
         </Section>
         {task.verification?.trim() ? (
           // Extra checks on top of the standard verification (VM-1746): runs report each one in the handoff.
-          <Section title="Verification">
+          <Section title={extras.verificationTitle}>
             <p className="text-[13px] leading-6 break-words whitespace-pre-wrap" data-testid="task-verification">
               <TaskKeyText text={task.verification.trim()} />
             </p>
@@ -976,8 +980,11 @@ export function DrawerBody({
     assumptions: (
       <>
         {task.assumptions.length ? (
-          <Section title="Assumptions" right={<span className="font-mono normal-case">{task.assumptions.length}</span>}>
-            <Assumptions task={task} />
+          <Section
+            title={extras.assumptionsTitle}
+            right={<span className="font-mono normal-case">{task.assumptions.length}</span>}
+          >
+            <Assumptions task={task} mode={mode} />
           </Section>
         ) : null}
       </>
@@ -1103,11 +1110,9 @@ export function DrawerBody({
           </div>
         ) : null}
       </div>
-      <StatusActions task={task} />
+      <StatusActions task={task} project={project} />
       <StartRunAction task={task} project={project} runs={taskRuns.data} />
-      <div className="px-4 pb-3 empty:hidden">
-        <PauseAfter projectId={project.id} target={{ kind: 'task', id: task.id, key: task.key, status: task.status }} />
-      </div>
+      <DesktopPauseAfter task={task} project={project} />
       {blocks.fields}
       {blocks.description}
       {blocks.acceptance}
@@ -1274,7 +1279,7 @@ function useTaskInbox(task: Task) {
 const ASSUMPTION_TONE = { open: 'blue', ok: 'green', changed: 'ac', auto: 'gray', dismissed: 'gray' } as const;
 
 /** The task's assumptions, each with the state of its inbox item (task VM-97: open / OK / changed / auto). */
-function Assumptions({ task }: { task: Task }) {
+function Assumptions({ task, mode }: { task: Task; mode: UiMode }) {
   const items = useTaskInbox(task).data ?? [];
   return (
     <ul className="flex list-disc flex-col gap-1.5 pl-4 text-[13px] text-tx2">
@@ -1288,7 +1293,7 @@ function Assumptions({ task }: { task: Task }) {
                 className="mr-1.5 inline-flex align-[1px]"
                 title="Open the inbox item of this assumption"
               >
-                <Pill tone={ASSUMPTION_TONE[s.state]}>{ASSUMPTION_STATE_LABEL[s.state]}</Pill>
+                <Pill tone={ASSUMPTION_TONE[s.state]}>{assumptionLabel(s.state, mode)}</Pill>
               </Link>
             ) : null}
             <TaskKeyText text={s ? assumptionText(a) : a} />
@@ -1539,12 +1544,34 @@ function useTaskAct(task: Task): {
   };
 }
 
-function StatusActions({ task }: { task: Task }) {
+/**
+ * Pause after this on desktop: its own button in expert mode; in simple mode only the pause point once set (with
+ * Remove) — setting one sits under the ⋯ beside the status buttons, as on phones (VM-2214).
+ */
+function DesktopPauseAfter({ task, project }: { task: Task; project: Project }) {
+  const mode = useSimple() ? 'simple' : 'expert';
+  const target = { kind: 'task', id: task.id, key: task.key, status: task.status } as const;
+  const points = usePausePoints(project.id);
+  if (drawerExtras(mode).pauseUnderMore && !pointFor(points.data, target)) return null;
+  return (
+    <div className="px-4 pb-3 empty:hidden">
+      <PauseAfter projectId={project.id} target={target} />
+    </div>
+  );
+}
+
+function StatusActions({ task, project }: { task: Task; project: Project }) {
   const act = useTaskAct(task);
   const mode = useSimple() ? 'simple' : 'expert';
   // Simple mode (VM-2199): Mark done and Cancel; the other moves under ⋯ More.
   const { shown, more } = drawerActions(task, mode);
-  if (shown.length + more.length === 0) return null;
+  // Simple mode (VM-2214): "Stop after this task…" under the same ⋯ while the task is open and has no pause point.
+  const pauseTarget = { kind: 'task', id: task.id, key: task.key, status: task.status } as const;
+  const points = usePausePoints(project.id);
+  const [pausing, setPausing] = useState(false);
+  const closed = ['done', 'verified', 'cancelled'].includes(task.status);
+  const pauseItem = drawerExtras(mode).pauseUnderMore && points.data && !closed && !pointFor(points.data, pauseTarget);
+  if (shown.length + more.length === 0 && !pauseItem && !pausing) return null;
   return (
     <div className="px-4 pb-3">
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="Status actions">
@@ -1558,10 +1585,20 @@ function StatusActions({ task }: { task: Task }) {
             {ACTION_LABEL[a]}
           </Button>
         ))}
-        {more.length ? <MoreStatusActions actions={more} disabled={act.pending} onPick={act.run} /> : null}
+        {more.length || pauseItem ? (
+          <MoreStatusActions
+            actions={more}
+            disabled={act.pending}
+            onPick={act.run}
+            extra={pauseItem ? { label: `${pauseAfterLabel(mode)}…`, onPick: () => setPausing(true) } : undefined}
+          />
+        ) : null}
       </div>
       {act.error ? <ErrorLine className="mt-2 text-[13px]">{act.error}</ErrorLine> : null}
       {act.prompt}
+      {pausing ? (
+        <PauseAfterDialog projectId={project.id} target={pauseTarget} onClose={() => setPausing(false)} />
+      ) : null}
     </div>
   );
 }
@@ -1571,10 +1608,13 @@ function MoreStatusActions({
   actions,
   disabled,
   onPick,
+  extra,
 }: {
   actions: TaskAction[];
   disabled: boolean;
   onPick: (a: TaskAction) => void;
+  /** One more item after the status moves, behind a divider (simple mode: Stop after this task…, VM-2214). */
+  extra?: { label: string; onPick: () => void };
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -1626,6 +1666,23 @@ function MoreStatusActions({
               {`${actionLabel(a, 'simple')}${NOTE_ACTIONS.has(a) ? '…' : ''}`}
             </button>
           ))}
+          {extra ? (
+            <>
+              {actions.length ? <div className="my-1 border-t border-bd" /> : null}
+              <button
+                type="button"
+                role="menuitem"
+                className="flex h-8 w-full items-center gap-2 px-3 text-start text-[13px] hover:bg-s2 focus-visible:bg-s2 focus-visible:outline-none"
+                onClick={() => {
+                  setOpen(false);
+                  extra.onPick();
+                }}
+              >
+                <PauseCircle size={13} aria-hidden="true" className="shrink-0 text-tx3" />
+                {extra.label}
+              </button>
+            </>
+          ) : null}
         </div>
       ) : null}
     </div>

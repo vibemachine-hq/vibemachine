@@ -148,6 +148,95 @@ test(
         }
       },
     );
+    await step(
+      page,
+      'run page in simple mode: task heading, no Terminal / Take over / Log / Branches, facts behind More, lean transcript; expert unchanged (VM-2201)',
+      async () => {
+        type R = Item & { mode: string; status: string; session_ref?: string | null };
+        const runsOf = async (slug: string) => {
+          const p = await api<Item>(page, `/projects/${slug}`);
+          return (await api<{ items: R[] }>(page, `/runs?project=${p.id}&limit=50`)).items;
+        };
+        const liveRun = (await runsOf('shop')).find(
+          (r) => r.status === 'running' && r.mode === 'dev' && Boolean(r.session_ref),
+        )!;
+        expect(liveRun, LIVE_SHOP_RUN).toBeTruthy();
+        const endedRun = (await runsOf('sync-music')).find((r) => r.status === 'succeeded' && r.mode === 'dev')!;
+        expect(endedRun, 'seeded succeeded sync-music dev run').toBeTruthy();
+        const setMode = async (ui_mode: 'simple' | 'expert') => {
+          const r = await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode } });
+          expect(r.ok(), `ui_mode ${ui_mode}: ${r.status()}`).toBe(true);
+        };
+        const expectShown = async (shown: boolean, loc: ReturnType<Page['locator']>, what: string) => {
+          if (shown) await expect(loc.first(), what).toBeAttached();
+          else await expect(loc, what).toHaveCount(0);
+        };
+        try {
+          for (const mode of ['simple', 'expert'] as const) {
+            await setMode(mode);
+            const expert = mode === 'expert';
+            for (const width of [1280, 390]) {
+              await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+              for (const [kind, slug, run] of [
+                ['live', 'shop', liveRun],
+                ['ended', 'sync-music', endedRun],
+              ] as const) {
+                const tag = `${kind}-${mode}-${width}`;
+                const isLive = kind === 'live';
+                await page.goto(`${base()}/projects/${slug}/runs/${run.id}`);
+                await settle(page);
+                const main = page.locator('#main');
+                // The page is there before any "absent" check.
+                const tabs = main.getByRole('radiogroup', { name: 'Run view' });
+                await expect(tabs.getByRole('radio', { name: 'Transcript' })).toBeVisible();
+                // Header: simple leads with the task (key + title), expert with the run id; the plain mode word.
+                await expectShown(!expert, main.getByTestId('run-task-heading'), `task heading ${tag}`);
+                await expect(main.getByText(expert ? 'dev' : 'Build', { exact: true }).first()).toBeAttached();
+                if (isLive) {
+                  await expectShown(expert, main.getByRole('link', { name: 'Terminal' }), `Terminal ${tag}`);
+                  await expectShown(expert, main.getByRole('button', { name: 'Take over' }), `Take over ${tag}`);
+                  await expect(main.getByRole('button', { name: 'Stop', exact: true }).first()).toBeAttached();
+                  if (width === 1280) {
+                    const banner = page.getByTestId('read-only-banner');
+                    await expect(banner).toBeVisible();
+                    if (expert) await expect(banner).toContainText('Take over');
+                    else await expect(banner).not.toContainText('Take over');
+                  }
+                }
+                // Tabs: Transcript, Artifacts, Details in simple; Live and Log in expert.
+                await expect(tabs.getByRole('radio', { name: /^Details/ })).toBeAttached();
+                await expectShown(expert, tabs.getByRole('radio', { name: 'Log', exact: true }), `Log tab ${tag}`);
+                if (isLive) {
+                  await expectShown(expert, tabs.getByRole('radio', { name: 'Live', exact: true }), `Live tab ${tag}`);
+                }
+                // Facts: node / account / model / cost behind More in simple; tokens (and image, gpu, peak memory: not
+                // seeded) only in Details.
+                await expectShown(!expert, main.getByTestId('run-facts-more'), `More fold ${tag}`);
+                const facts = main.getByLabel('Run facts', { exact: true });
+                await expectShown(expert, facts.locator('dt', { hasText: /^tokens$/ }), `tokens ${tag}`);
+                if (isLive) {
+                  // Transcript (the seeded ended run has none): no Tools chip or Expand all in simple mode.
+                  await expectShown(
+                    expert,
+                    main.getByRole('button', { name: 'Expand all tool calls' }),
+                    `Expand all ${tag}`,
+                  );
+                  await expectShown(expert, main.getByRole('button', { name: /^Tools( \d+)?$/ }), `Tools chip ${tag}`);
+                }
+                // The side column (from 1024 px): no Branches card in simple mode.
+                if (width === 1280) {
+                  await expectShown(expert, main.getByRole('heading', { name: 'Branches' }), `Branches ${tag}`);
+                }
+                await check(page, w, info, `run2201-${tag}`);
+              }
+            }
+          }
+        } finally {
+          await setMode('expert');
+          await page.setViewportSize({ width: 1280, height: 860 });
+        }
+      },
+    );
     await step(page, 'screen run context: the meter ticks at warn and critical (VM-1681)', async () => {
       type R = Item & { mode: string; status: string; stamps?: Record<string, unknown> };
       const shop = await api<Item>(page, '/projects/shop');

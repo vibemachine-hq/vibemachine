@@ -3,6 +3,12 @@
  * optionally for one project — KPI tiles, cost or tokens over time (`GET /usage`), breakdowns by project, model,
  * account and task (`GET /runs/stats`) and the most expensive runs (`GET /runs`). Range, project, metric, breakdown
  * and the chart's split by account (VM-740, `GET /usage?group=account`) live in the URL.
+ *
+ * Simple mode (VM-2205, research VM-2180 E §1) answers "how much have I spent, and am I near my limits": Cost, Runs and
+ * Tasks done, the cost chart without the account split, the account limits, the cost by project (runs and cost) and the
+ * most expensive tasks, with Tokens, the spend on failed work, the cost per finished task and the per-day chart in one
+ * Details fold. Nodes, Average run, Cache reads, the run lists, the second cost table, Run ends, the other breakdowns
+ * and the CSV buttons are expert only.
  */
 import { useQueries, useQuery } from '@tanstack/react-query';
 import type { Account, Project, Run, RunGroup, RunStats, Task, UsageReport } from '@vibem/shared';
@@ -25,7 +31,7 @@ import {
 import { runHref, useProjectMap, useProjects } from '../ui/projects.js';
 import { AccountDot } from '../ui/accountColors.js';
 import { AccountsSection } from './usage/AccountsSection.js';
-import { EfficiencySection } from './usage/EfficiencySection.js';
+import { EfficiencyDetails, EfficiencySection, TasksDoneKpi } from './usage/EfficiencySection.js';
 import { NodesSection } from './usage/NodesSection.js';
 import { SpendSection } from './usage/SpendSection.js';
 import { AccountLegend, accountKey, accountSeries } from '../ui/usageAccounts.js';
@@ -45,6 +51,7 @@ import {
   type UsageWindow,
 } from './usage/period.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
+import { OnDemand, useKitMode } from '../ui/simple.js';
 
 export const USAGE_RANGES = ['24h', '7d', '30d'] as const;
 export type UsageRange = (typeof USAGE_RANGES)[number];
@@ -381,16 +388,19 @@ export function ProjectScopeNote({
 
 export function UsagePage() {
   const [params, setParams] = useLiveSearchParams();
+  const simple = useKitMode() === 'simple';
   // One period for the whole page and the one of the same length before it (VM-1012).
   const period = periodOf(params);
   const prev = previousOf(period);
   const vs = previousLabel(period);
-  const breakdown = (USAGE_BREAKDOWNS as readonly string[]).includes(params.get('by') ?? '')
-    ? (params.get('by') as UsageBreakdown)
-    : 'project';
+  // Simple mode: by project only, and the chart is never split by account (VM-2205).
+  const breakdown =
+    !simple && (USAGE_BREAKDOWNS as readonly string[]).includes(params.get('by') ?? '')
+      ? (params.get('by') as UsageBreakdown)
+      : 'project';
   const metric: Metric = params.get('metric') === 'tokens' ? 'tokens' : 'cost';
   const project = params.get('project');
-  const split = params.get('split') === 'account';
+  const split = !simple && params.get('split') === 'account';
   // Changes build on the live URL: From then To typed fast keeps both (VM-1307, VM-1461).
   const set = (k: string, v: string | null, more: Record<string, string | null> = {}) =>
     setParams(
@@ -475,7 +485,83 @@ export function UsagePage() {
       />
       {/* The note above is the whole page for a slug that is no project; the list loading is one line (VM-2085). */}
       {scope === 'loading' ? <Note>Loading…</Note> : null}
-      {ready ? (
+      {ready && simple ? (
+        <>
+          {totals.error ? <Note tone="red">{errorMessage(totals.error)}</Note> : null}
+          <div className="grid grid-cols-3 gap-3 max-lg:grid-cols-2" data-testid="usage-kpis">
+            <Kpi
+              label="Cost"
+              value={sum ? usd(sum.cost_usd) : '…'}
+              delta={<Delta cur={sum?.cost_usd} prev={prevSum?.cost_usd} format={usd} good="down" vs={vs} />}
+              sub={report.data?.totals.unpriced ? `excl. ${report.data.totals.unpriced} unpriced` : null}
+            />
+            <Kpi
+              label="Runs"
+              value={sum ? sum.runs : '…'}
+              delta={<Delta cur={sum?.runs} prev={prevSum?.runs} format={String} vs={vs} />}
+              sub={
+                sum ? (
+                  <span title="Ended dev, test, merge and research runs; chat and controller sessions are not counted">
+                    {runsSub(sum)}
+                  </span>
+                ) : null
+              }
+              wrap
+            />
+            <TasksDoneKpi win={period} prev={prev} vs={vs} project={project} />
+          </div>
+          <UsageChart
+            report={report.data}
+            prevReport={prevReport.data}
+            error={report.error}
+            metric={metric}
+            onMetric={(m) => set('metric', m === 'cost' ? null : m)}
+            split={false}
+            onSplit={() => undefined}
+            period={period}
+            vs={vs}
+          />
+          <AccountsSection query={historyQuery(period)} slug={slug} />
+          <div className="grid min-w-0 items-start gap-3 min-[1100px]:grid-cols-2">
+            <Breakdown
+              breakdown="project"
+              onBreakdown={() => undefined}
+              win={period}
+              prev={prev}
+              vs={vs}
+              slug={slug}
+              project={project}
+            />
+            {/* Simple mode renders only its most expensive tasks. */}
+            <SpendSection win={period} prev={prev} vs={vs} slug={slug} project={project} />
+          </div>
+          <OnDemand label="Details">
+            <EfficiencyDetails
+              win={period}
+              prev={prev}
+              vs={vs}
+              slug={slug}
+              project={project}
+              lead={
+                <Kpi
+                  label="Tokens"
+                  value={sum ? tokens(totalTokens(sum)) : '…'}
+                  delta={
+                    <Delta
+                      cur={sum ? totalTokens(sum) : null}
+                      prev={prevSum ? totalTokens(prevSum) : null}
+                      format={tokens}
+                      vs={vs}
+                    />
+                  }
+                  sub={sum ? tokenParts(sum).join(' · ') : null}
+                  wrap
+                />
+              }
+            />
+          </OnDemand>
+        </>
+      ) : ready ? (
         <>
           {totals.error ? <Note tone="red">{errorMessage(totals.error)}</Note> : null}
           <div className="grid grid-cols-4 gap-3 max-lg:grid-cols-2" data-testid="usage-kpis">
@@ -635,6 +721,7 @@ function UsageChart({
   vs: string;
 }) {
   const [hover, setHover] = useState<number | null>(null);
+  const simple = useKitMode() === 'simple';
   const accounts = useAccounts().data ?? [];
   const buckets = report ? usageBuckets(report) : [];
   const value = (b: UsageBucket) => (metric === 'cost' ? b.cost : b.tokens);
@@ -674,10 +761,15 @@ function UsageChart({
             <Chip active={metric === 'tokens'} onClick={() => onMetric('tokens')}>
               Tokens
             </Chip>
-            <span className="mx-0.5 h-4 w-px bg-bd" aria-hidden="true" />
-            <Chip active={split} onClick={() => onSplit(!split)}>
-              By account
-            </Chip>
+            {/* Simple mode: the Accounts card answers per account (VM-2205). */}
+            {simple ? null : (
+              <>
+                <span className="mx-0.5 h-4 w-px bg-bd" aria-hidden="true" />
+                <Chip active={split} onClick={() => onSplit(!split)}>
+                  By account
+                </Chip>
+              </>
+            )}
             <CsvButton
               what={`${metric === 'cost' ? 'cost' : 'tokens'} per ${unit}`}
               name={csvName('usage', 'chart', 'per', unit, periodSlug(period))}
@@ -823,6 +915,8 @@ function Breakdown({
 }) {
   const stats = useStats(breakdown, win, project);
   const prevStats = useStats(breakdown, prev, project);
+  // Simple mode (VM-2205): projects only, with runs and cost; no tabs, count, slugs or analytics columns.
+  const simple = useKitMode() === 'simple';
   // The previous period's cost per group (VM-1012); a group it lacks cost nothing then.
   const prevCost = prevStats.data
     ? new Map(prevStats.data.groups.map((g) => [JSON.stringify(g.key), g.cost_usd]))
@@ -850,7 +944,7 @@ function Breakdown({
       const p = k.project_id ? projectMap.get(k.project_id) : undefined;
       return {
         text: p ? (p.internal ? 'Controller' : p.name) : (k.project_id?.slice(-6) ?? '—'),
-        sub: p && !p.internal ? p.slug : null,
+        sub: p && !p.internal && !simple ? p.slug : null,
         href: p ? (p.internal ? '/controller' : `/projects/${encodeURIComponent(p.slug)}`) : null,
       };
     }
@@ -879,9 +973,11 @@ function Breakdown({
         title="Breakdown"
         right={
           <>
-            <span className="text-tx3">
-              {stats.data ? `${groups.length} ${groups.length === 1 ? 'group' : 'groups'}` : ''}
-            </span>
+            {simple ? null : (
+              <span className="text-tx3">
+                {stats.data ? `${groups.length} ${groups.length === 1 ? 'group' : 'groups'}` : ''}
+              </span>
+            )}
             <CsvButton
               what={`the breakdown by ${breakdown}`}
               name={csvName('usage', 'breakdown', breakdown, slug)}
@@ -920,13 +1016,15 @@ function Breakdown({
           </>
         }
       />
-      <div className={`flex min-w-0 items-center gap-1.5 overflow-x-auto px-4 pt-3 ${SCROLL_FADE}`}>
-        {USAGE_BREAKDOWNS.map((b) => (
-          <Chip key={b} active={breakdown === b} onClick={() => onBreakdown(b)}>
-            {BREAKDOWN_LABEL[b]}
-          </Chip>
-        ))}
-      </div>
+      {simple ? null : (
+        <div className={`flex min-w-0 items-center gap-1.5 overflow-x-auto px-4 pt-3 ${SCROLL_FADE}`}>
+          {USAGE_BREAKDOWNS.map((b) => (
+            <Chip key={b} active={breakdown === b} onClick={() => onBreakdown(b)}>
+              {BREAKDOWN_LABEL[b]}
+            </Chip>
+          ))}
+        </div>
+      )}
       {stats.error ? (
         <Note tone="red">{errorMessage(stats.error)}</Note>
       ) : !stats.data ? (
@@ -940,13 +1038,15 @@ function Breakdown({
               <tr className="border-b border-bd">
                 <th className={`${TH} w-auto`}>{BREAKDOWN_LABEL[breakdown].slice(0, -1)}</th>
                 <th className={`${TH} w-[64px] text-right max-md:w-[48px] max-md:px-1.5`}>Runs</th>
-                <th className={`${TH} w-[84px] text-right max-md:hidden`}>Succeeded</th>
-                <th className={`${TH} w-[84px] text-right max-md:hidden`}>Tokens</th>
+                {simple ? null : <th className={`${TH} w-[84px] text-right max-md:hidden`}>Succeeded</th>}
+                {simple ? null : <th className={`${TH} w-[84px] text-right max-md:hidden`}>Tokens</th>}
                 <th className={`${TH} w-[84px] text-right max-md:w-[68px] max-md:px-1.5`}>Cost</th>
-                <th className={`${TH} w-[72px] text-right max-md:w-[64px] max-md:px-1.5`} title={`Cost vs ${vs}`}>
-                  Change
-                </th>
-                <th className={`${TH} w-[92px] text-right max-md:hidden`}>Avg time</th>
+                {simple ? null : (
+                  <th className={`${TH} w-[72px] text-right max-md:w-[64px] max-md:px-1.5`} title={`Cost vs ${vs}`}>
+                    Change
+                  </th>
+                )}
+                {simple ? null : <th className={`${TH} w-[92px] text-right max-md:hidden`}>Avg time</th>}
               </tr>
             </thead>
             <tbody>
@@ -976,21 +1076,25 @@ function Breakdown({
                       {n.sub ? <div className="truncate text-[12px] text-tx3">{n.sub}</div> : null}
                     </td>
                     <td className={`${TD} ${NUM} max-md:px-1.5`}>{g.runs}</td>
-                    <td className={`${TD} ${NUM} max-md:hidden`}>{successRate(g)}</td>
-                    <td className={`${TD} ${NUM} max-md:hidden`}>{tokens(totalTokens(g))}</td>
+                    {simple ? null : <td className={`${TD} ${NUM} max-md:hidden`}>{successRate(g)}</td>}
+                    {simple ? null : <td className={`${TD} ${NUM} max-md:hidden`}>{tokens(totalTokens(g))}</td>}
                     <td className={`${TD} ${NUM} max-md:px-1.5`}>{usd(g.cost_usd)}</td>
-                    <td className={`${TD} ${NUM} max-md:px-1.5`}>
-                      <Delta
-                        cur={g.cost_usd}
-                        prev={prevCost ? (prevCost.get(JSON.stringify(g.key)) ?? 0) : null}
-                        format={usd}
-                        good="down"
-                        vs={vs}
-                      />
-                    </td>
-                    <td className={`${TD} ${NUM} max-md:hidden`}>
-                      {shortDuration(g.timed ? g.duration_ms / g.timed : null)}
-                    </td>
+                    {simple ? null : (
+                      <td className={`${TD} ${NUM} max-md:px-1.5`}>
+                        <Delta
+                          cur={g.cost_usd}
+                          prev={prevCost ? (prevCost.get(JSON.stringify(g.key)) ?? 0) : null}
+                          format={usd}
+                          good="down"
+                          vs={vs}
+                        />
+                      </td>
+                    )}
+                    {simple ? null : (
+                      <td className={`${TD} ${NUM} max-md:hidden`}>
+                        {shortDuration(g.timed ? g.duration_ms / g.timed : null)}
+                      </td>
+                    )}
                   </tr>
                 );
               })}

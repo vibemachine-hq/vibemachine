@@ -8,6 +8,11 @@
  * new order (PATCH /accounts/:id with If-Match, only those that change); the edit dialog sets one directly (equal
  * priorities share the work). The on-limit segmented writes `limits.on_limit` (PATCH /config with If-Match). Keys: `['accounts', …]` for accounts, `['config', …]`
  * for the global config document (so `account.*` / `config.*` live events refresh them).
+ *
+ * Simple mode (VM-2205, research VM-2180 E §2): no pool line, Logins per node switch, choice note, token figures, Nodes /
+ * Projects / Today columns or raw config keys; Refresh limits and Test sit in a per-account menu; a node login gone
+ * invalid shows in State ("login invalid on 1 machine", the Nodes column being gone); the on-limit details, its layering
+ * note and the tokens chart are on demand or expert only.
  */
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -33,7 +38,10 @@ import { useProjectMap } from '../ui/projects.js';
 import { AccountLegend, accountKey, accountSeries } from '../ui/usageAccounts.js';
 import { AddAccountDialog, CredentialDialog } from './AccountAdd.js';
 import { LoginsMatrix } from './AccountLogins.js';
-import { AccountIntegration } from './integrations/AccountIntegration.js';
+import { AccountIntegration, AccountTestResult, useAccountTest } from './integrations/AccountIntegration.js';
+import { useIntegrations } from './integrations/query.js';
+import { RowMenu, type RowMenuItem } from './automations/AutomationRow.js';
+import { ExpertOnly, OnDemand, useKitMode } from '../ui/simple.js';
 import { Button, Dialog, Segmented, Toggle } from './controls.js';
 import { startOfToday } from './DashboardPage.js';
 import { ageLabel, limitedUntil, providerWindow, shownState, useLimitResetNow } from '../ui/limits.js';
@@ -173,6 +181,19 @@ export function missingCredential(a: Account): { label: string; tone: Tone; line
       };
 }
 
+/**
+ * The nodes where the account's own login is invalid (VM-2205): simple mode has no Nodes column, so State says
+ * "login invalid on N machines" instead. Vault-backed accounts have no node logins of their own to count.
+ */
+export function invalidLogins(a: Pick<Account, 'nodes' | 'node_states'>): number {
+  return a.nodes.filter((id) => a.node_states[id]?.state === 'invalid').length;
+}
+
+/** State's line for {@link invalidLogins}; null when every login is fine. */
+export function invalidLoginsLabel(n: number): string | null {
+  return n > 0 ? `login invalid on ${n} machine${n === 1 ? '' : 's'}` : null;
+}
+
 export function stateTone(state: Account['state']): Tone {
   // DESIGN §4: a limited account is red like the other states that stop work (task 372).
   return state === 'ok' ? 'green' : 'red';
@@ -309,13 +330,15 @@ type View = 'limits' | 'logins';
 
 export function AccountsPage() {
   const [params, setParams] = useLiveSearchParams();
+  const simple = useKitMode() === 'simple';
   const view: View = params.get('view') === 'logins' ? 'logins' : 'limits';
   const accounts = useAccounts();
   const config = useGlobalConfig();
   const nodes = useNodeList();
   const projects = useProjectMap();
   const reorder = useReorder();
-  const today = useTodayTokens(accounts.data);
+  // Simple mode has no Today column: no per-account usage requests (VM-2205).
+  const today = useTodayTokens(simple ? undefined : accounts.data);
   const now = useLimitResetNow(accounts.data);
   // `?account=<id>` (VM-2159, where entity links point): that account is marked and scrolled into view.
   const focus = view === 'limits' ? params.get('account') : null;
@@ -379,6 +402,7 @@ export function AccountsPage() {
     today,
     rename: setRenaming,
     ranks: priorityRanks(pool),
+    simple,
   };
 
   const providers = new Set(accounts.data.map((a) => a.provider)).size;
@@ -396,17 +420,22 @@ export function AccountsPage() {
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
-        <p className="text-[13px] text-tx2">
-          {`pool: ${accounts.data.length} account${accounts.data.length === 1 ? '' : 's'} · ${providers} provider${providers === 1 ? '' : 's'}`}
-        </p>
+        <ExpertOnly>
+          <p className="text-[13px] text-tx2">
+            {`pool: ${accounts.data.length} account${accounts.data.length === 1 ? '' : 's'} · ${providers} provider${providers === 1 ? '' : 's'}`}
+          </p>
+        </ExpertOnly>
         <span className="flex-1" />
-        <Segmented<View>
-          label="Accounts view"
-          value={view}
-          options={['limits', 'logins']}
-          labels={{ limits: 'Limits view', logins: 'Logins per node' }}
-          onChange={setView}
-        />
+        {/* The per-node login matrix is node administration (still at ?view=logins); State names invalid logins. */}
+        <ExpertOnly>
+          <Segmented<View>
+            label="Accounts view"
+            value={view}
+            options={['limits', 'logins']}
+            labels={{ limits: 'Limits view', logins: 'Logins per node' }}
+            onChange={setView}
+          />
+        </ExpertOnly>
         {addButton}
       </div>
       {view === 'logins' ? <LoginsMatrix accounts={pool} nodes={nodes.data ?? []} /> : limitsView()}
@@ -428,12 +457,14 @@ export function AccountsPage() {
           <CardHeader
             title="Account pool"
             right={
-              <span
-                className="text-[12px] text-tx2"
-                title="A run takes the usable account of the best (lowest) priority; of several with the same priority, the one with the most headroom. Reorder with the arrows or set a priority in Edit."
-              >
-                {CHOICE_LABEL}
-              </span>
+              simple ? undefined : (
+                <span
+                  className="text-[12px] text-tx2"
+                  title="A run takes the usable account of the best (lowest) priority; of several with the same priority, the one with the most headroom. Reorder with the arrows or set a priority in Edit."
+                >
+                  {CHOICE_LABEL}
+                </span>
+              )
             }
           />
           {reorder.error ? <Note tone="red">{patchError(reorder.error)}</Note> : null}
@@ -447,11 +478,20 @@ export function AccountsPage() {
                   {/* Room for 'health not checked' (120 px) beside the switch (VM-1324: 104 px let it run into the meters). */}
                   <th className="w-[136px] px-2 py-2 font-normal">State</th>
                   {/* Narrower meters leave the Account column room for 'claude · subscription' at 1280 (task 401). */}
-                  <th className="w-[15%] px-2 py-2 font-normal">5 h window</th>
-                  <th className="w-[15%] px-2 py-2 font-normal">Weekly</th>
-                  <th className="w-[15%] px-2 py-2 font-normal">Nodes</th>
-                  <th className="w-[6%] px-2 py-2 font-normal">Projects</th>
-                  <th className="w-[72px] px-4 py-2 text-right font-normal">Today</th>
+                  {simple ? (
+                    <>
+                      <th className="w-[22%] px-2 py-2 font-normal">5-hour limit</th>
+                      <th className="w-[22%] px-4 py-2 font-normal">Weekly limit</th>
+                    </>
+                  ) : (
+                    <>
+                      <th className="w-[15%] px-2 py-2 font-normal">5 h window</th>
+                      <th className="w-[15%] px-2 py-2 font-normal">Weekly</th>
+                      <th className="w-[15%] px-2 py-2 font-normal">Nodes</th>
+                      <th className="w-[6%] px-2 py-2 font-normal">Projects</th>
+                      <th className="w-[72px] px-4 py-2 text-right font-normal">Today</th>
+                    </>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-bd">
@@ -472,7 +512,9 @@ export function AccountsPage() {
             <OnLimitCard doc={config.data} loading={config.isPending} error={config.error} />
           </div>
           <div className="min-w-0 flex-[2_1_520px]">
-            <DailyTokens accounts={accounts.data ?? []} />
+            <OnDemand label="Tokens per day">
+              <DailyTokens accounts={accounts.data ?? []} />
+            </OnDemand>
           </div>
         </div>
       </>
@@ -494,6 +536,8 @@ type RowCtx = {
   rename: (a: Account) => void;
   /** Place per account id (`priorityRanks`). */
   ranks: Map<string, number>;
+  /** Simple mode (VM-2205). */
+  simple: boolean;
 };
 type RowProps = { a: Account; five: Win; week: Win; index: number; ctx: RowCtx };
 
@@ -553,6 +597,8 @@ function WindowBar({
   /** The account's palette index (task VM-348): the bar's colour; a high share colours the percentage instead. */
   color: number;
 }) {
+  // Simple mode (VM-2205): no report age or token count; the capacity estimate is a tooltip.
+  const simple = useKitMode() === 'simple';
   // Task 528: the bar is the provider-reported, account-wide share; VibeMachine's own tokens are secondary info.
   const pct = p?.pct ?? 0;
   const fill = accountColor(color);
@@ -561,7 +607,7 @@ function WindowBar({
   // Past its reported reset the new window's share is unknown until the next report (VM-1984): no bar, no old figure.
   const known = p !== null && !p.stale;
   return (
-    <div className="min-w-0">
+    <div className="min-w-0" title={simple && capacity !== null ? `holds about ${capacityLabel(capacity)}` : undefined}>
       {/* The reset time wraps under the share instead of being cut off in a narrow column (task 410). */}
       <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-[12px]">
         <span className={`font-mono ${known ? level : 'text-tx3'}`}>{known ? `${pct}%` : 'unknown'}</span>
@@ -579,14 +625,22 @@ function WindowBar({
       >
         {known ? <span className="block h-full rounded-full" style={{ width: `${pct}%`, background: fill }} /> : null}
       </span>
-      {/* Two lines, no separator left dangling at a wrap; only the number in mono (VM-433). */}
-      <div className="mt-0.5 text-[11px] break-words text-tx3">
-        {p ? `from provider · ${ageLabel(p.updatedAt, now)}` : 'updates after the first use'}
-      </div>
-      <div className="text-[11px] text-tx3">
-        <span className="font-mono">{tokens(w.tokens)}</span> tok via VibeMachine
-      </div>
-      {capacity !== null ? (
+      {simple ? (
+        p ? null : (
+          <div className="mt-0.5 text-[11px] break-words text-tx3">updates after the first use</div>
+        )
+      ) : (
+        <>
+          {/* Two lines, no separator left dangling at a wrap; only the number in mono (VM-433). */}
+          <div className="mt-0.5 text-[11px] break-words text-tx3">
+            {p ? `from provider · ${ageLabel(p.updatedAt, now)}` : 'updates after the first use'}
+          </div>
+          <div className="text-[11px] text-tx3">
+            <span className="font-mono">{tokens(w.tokens)}</span> tok via VibeMachine
+          </div>
+        </>
+      )}
+      {capacity !== null && !simple ? (
         <div
           className="text-[11px] text-tx3"
           title="Estimated from VibeMachine's cost in this window and the provider's share"
@@ -632,6 +686,9 @@ function AccountState({ a, now }: { a: Account; now: number }) {
   const missing = missingCredential(a);
   // The stored reset or the provider's full window, whichever is later (VM-738).
   const until = limitedUntil(a, now);
+  // Simple mode has no Nodes column: an invalid node login shows here (VM-2205).
+  const simple = useKitMode() === 'simple';
+  const invalid = simple ? invalidLoginsLabel(invalidLogins(a)) : null;
   return (
     <div className="min-w-0">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -655,6 +712,11 @@ function AccountState({ a, now }: { a: Account; now: number }) {
         {missing ? (
           <Pill tone={missing.tone} title={missing.reason}>
             {missing.label}
+          </Pill>
+        ) : null}
+        {invalid ? (
+          <Pill tone="red" title="Log in again on those machines (Nodes, or Logins per node in expert mode)" wrap>
+            {invalid}
           </Pill>
         ) : null}
       </div>
@@ -764,13 +826,13 @@ export function refreshOutcome(r: Pick<AccountRefreshResult, 'status' | 'reason'
 }
 
 /**
- * "Refresh limits" (task 541): after a confirm, one tiny provider call on a node whose reported windows replace the
- * bars; the outcome stays under the account until the next refresh.
+ * The refresh of an account's limits (task 541): a confirm, then one tiny provider call on a node whose reported windows
+ * replace the bars; the outcome stays under the account until the next refresh. `ask` opens the confirm; `outcome` and
+ * `dialog` render where the caller puts them (the Refresh limits button, or simple mode's account menu).
  */
-function RefreshLimits({ a, now }: { a: Account; now: number }) {
+function useRefreshLimits(a: Account, now: number) {
   const qc = useQueryClient();
   const [confirm, setConfirm] = useState(false);
-  const [relogin, setRelogin] = useState(false);
   const refresh = useMutation({
     mutationFn: () => api.ops.refreshAccountLimits({ params: { id: a.id }, body: {} }) as Promise<AccountRefreshResult>,
     // The answer carries the stored account: no refetch needed.
@@ -782,62 +844,117 @@ function RefreshLimits({ a, now }: { a: Account; now: number }) {
     onSettled: () => setConfirm(false),
   });
   const model = a.provider === 'codex' ? 'gpt-6-luna' : 'Haiku';
-  const outcome = refresh.data ? refreshOutcome(refresh.data) : refresh.error ? errorMessage(refresh.error) : null;
+  const text = refresh.data ? refreshOutcome(refresh.data) : refresh.error ? errorMessage(refresh.error) : null;
   const failed = !!refresh.error || refresh.data?.status === 'failed';
+  const outcome =
+    text && !refresh.isPending ? (
+      <p className={`text-[11px] break-words ${failed ? 'text-red' : 'text-tx3'}`} aria-live="polite">
+        {text}
+        {refresh.data?.status === 'ok' && a.provider_limits ? ` · ${ageLabel(a.provider_limits.updated_at, now)}` : ''}
+      </p>
+    ) : null;
+  const dialog = confirm ? (
+    <Dialog
+      title={`Refresh limits of ${a.name}?`}
+      onClose={() => setConfirm(false)}
+      actions={
+        <>
+          <Button onClick={() => setConfirm(false)}>Cancel</Button>
+          <Button kind="primary" disabled={refresh.isPending} onClick={() => refresh.mutate()}>
+            {refresh.isPending ? 'Asking…' : 'Refresh'}
+          </Button>
+        </>
+      }
+    >
+      VibeMachine makes one tiny call with this account ({model}, low effort, &ldquo;reply OK&rdquo;) on a node and
+      shows the limits the provider reports. It uses a very small part of the account&rsquo;s limit
+      {a.secret ? '.' : '; the account must not be busy in a session on that node.'}
+    </Dialog>
+  ) : null;
+  return { pending: refresh.isPending, ask: () => setConfirm(true), outcome, dialog };
+}
+
+/** Replace token / Re-login of a vault-backed account (its credential dialog, a fixed overlay). */
+function ReplaceCredential({ a }: { a: Account }) {
+  const [relogin, setRelogin] = useState(false);
+  if (!a.secret) return null;
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setRelogin(true)}
+        aria-label={`${a.state === 'invalid' ? 'Re-login' : 'Replace the credential of'} ${a.name}`}
+        className={`inline-flex min-h-7 items-center gap-1 rounded text-[12px] hover:text-tx max-md:min-h-11 ${
+          a.state === 'invalid' ? 'font-semibold text-red' : 'text-tx2'
+        }`}
+      >
+        <KeyRound size={12} aria-hidden="true" />
+        {a.state === 'invalid' ? 'Re-login' : 'Replace token'}
+      </button>
+      {relogin ? <CredentialDialog account={a} onClose={() => setRelogin(false)} /> : null}
+    </>
+  );
+}
+
+/** "Refresh limits" (task 541) and Replace token under the account. */
+function RefreshLimits({ a, now }: { a: Account; now: number }) {
+  const r = useRefreshLimits(a, now);
   return (
     <div className="mt-1 min-w-0">
       <div className="flex flex-wrap items-center gap-x-3">
         <button
           type="button"
-          onClick={() => setConfirm(true)}
-          disabled={refresh.isPending}
+          onClick={r.ask}
+          disabled={r.pending}
           aria-label={`Refresh limits of ${a.name}`}
           className="inline-flex min-h-7 items-center gap-1 rounded text-[12px] text-tx2 hover:text-tx disabled:opacity-60 max-md:min-h-11"
         >
-          <RefreshCw size={12} aria-hidden="true" className={refresh.isPending ? 'animate-spin' : ''} />
-          {refresh.isPending ? 'Asking the provider…' : 'Refresh limits'}
+          <RefreshCw size={12} aria-hidden="true" className={r.pending ? 'animate-spin' : ''} />
+          {r.pending ? 'Asking the provider…' : 'Refresh limits'}
         </button>
-        {a.secret ? (
-          <button
-            type="button"
-            onClick={() => setRelogin(true)}
-            aria-label={`${a.state === 'invalid' ? 'Re-login' : 'Replace the credential of'} ${a.name}`}
-            className={`inline-flex min-h-7 items-center gap-1 rounded text-[12px] hover:text-tx max-md:min-h-11 ${
-              a.state === 'invalid' ? 'font-semibold text-red' : 'text-tx2'
-            }`}
-          >
-            <KeyRound size={12} aria-hidden="true" />
-            {a.state === 'invalid' ? 'Re-login' : 'Replace token'}
-          </button>
-        ) : null}
+        <ReplaceCredential a={a} />
       </div>
-      {relogin ? <CredentialDialog account={a} onClose={() => setRelogin(false)} /> : null}
-      {outcome && !refresh.isPending ? (
-        <p className={`text-[11px] break-words ${failed ? 'text-red' : 'text-tx3'}`} aria-live="polite">
-          {outcome}
-          {refresh.data?.status === 'ok' && a.provider_limits
-            ? ` · ${ageLabel(a.provider_limits.updated_at, now)}`
-            : ''}
-        </p>
-      ) : null}
-      {confirm ? (
-        <Dialog
-          title={`Refresh limits of ${a.name}?`}
-          onClose={() => setConfirm(false)}
-          actions={
-            <>
-              <Button onClick={() => setConfirm(false)}>Cancel</Button>
-              <Button kind="primary" disabled={refresh.isPending} onClick={() => refresh.mutate()}>
-                {refresh.isPending ? 'Asking…' : 'Refresh'}
-              </Button>
-            </>
-          }
-        >
-          VibeMachine makes one tiny call with this account ({model}, low effort, &ldquo;reply OK&rdquo;) on a node and
-          shows the limits the provider reports. It uses a very small part of the account&rsquo;s limit
-          {a.secret ? '.' : '; the account must not be busy in a session on that node.'}
-        </Dialog>
-      ) : null}
+      {r.outcome}
+      {r.dialog}
+    </div>
+  );
+}
+
+/**
+ * Simple mode's actions of an account (VM-2205): Replace token stays in sight (the fix when an account breaks);
+ * Refresh limits and Test sit in its menu, their outcomes under it.
+ */
+function SimpleAccountActions({ a, now }: { a: Account; now: number }) {
+  const r = useRefreshLimits(a, now);
+  const { test, result } = useAccountTest(a.id);
+  const integrated = useIntegrations().data?.some((i) => i.id === a.id) ?? false;
+  const items: RowMenuItem[] = [
+    {
+      label: r.pending ? 'Asking the provider…' : 'Refresh limits',
+      aria: `Refresh limits of ${a.name}`,
+      disabled: r.pending,
+      onSelect: r.ask,
+    },
+    ...(integrated
+      ? [
+          {
+            label: test.isPending ? 'Testing…' : 'Test',
+            aria: `Test ${a.name}`,
+            disabled: test.isPending,
+            onSelect: () => test.mutate(),
+          },
+        ]
+      : []),
+  ];
+  return (
+    <div className="mt-1 min-w-0">
+      <div className="flex flex-wrap items-center gap-x-3">
+        <RowMenu items={items} label={`${a.name}: refresh limits, test`} />
+        <ReplaceCredential a={a} />
+      </div>
+      {r.outcome}
+      <AccountTestResult result={result} />
+      {r.dialog}
     </div>
   );
 }
@@ -851,7 +968,7 @@ function AccountRow({ a, five, week, index, ctx }: RowProps) {
       </td>
       <td className={`px-2 py-2.5 ${offCls(a)}`}>
         <AccountName a={a} ctx={ctx} />
-        <RefreshLimits a={a} now={ctx.now} />
+        {ctx.simple ? <SimpleAccountActions a={a} now={ctx.now} /> : <RefreshLimits a={a} now={ctx.now} />}
       </td>
       <td className="px-2 py-2.5">
         <AccountState a={a} now={ctx.now} />
@@ -866,7 +983,7 @@ function AccountRow({ a, five, week, index, ctx }: RowProps) {
           color={a.color}
         />
       </td>
-      <td className={`px-2 py-2.5 ${offCls(a)}`}>
+      <td className={`${ctx.simple ? 'pr-4 pl-2' : 'px-2'} py-2.5 ${offCls(a)}`}>
         <WindowBar
           w={week}
           p={providerWindow(a, 'week', ctx.now)}
@@ -876,15 +993,19 @@ function AccountRow({ a, five, week, index, ctx }: RowProps) {
           color={a.color}
         />
       </td>
-      <td className={`px-2 py-2.5 ${offCls(a)}`}>
-        <NodeList a={a} ctx={ctx} />
-      </td>
-      <td className={`px-2 py-2.5 ${offCls(a)}`}>
-        <ProjectList a={a} ctx={ctx} />
-      </td>
-      <td className={`px-4 py-2.5 text-right font-mono text-[12px] ${offCls(a)}`} title="Tokens used today">
-        {tokens(ctx.today.get(a.id))}
-      </td>
+      {ctx.simple ? null : (
+        <>
+          <td className={`px-2 py-2.5 ${offCls(a)}`}>
+            <NodeList a={a} ctx={ctx} />
+          </td>
+          <td className={`px-2 py-2.5 ${offCls(a)}`}>
+            <ProjectList a={a} ctx={ctx} />
+          </td>
+          <td className={`px-4 py-2.5 text-right font-mono text-[12px] ${offCls(a)}`} title="Tokens used today">
+            {tokens(ctx.today.get(a.id))}
+          </td>
+        </>
+      )}
     </tr>
   );
 }
@@ -916,7 +1037,7 @@ function AccountCard({ a, five, week, index, ctx }: RowProps) {
       <div className={`flex flex-col gap-2 ${offCls(a)}`}>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <div className="text-[11px] text-tx3">5 h</div>
+            <div className="text-[11px] text-tx3">{ctx.simple ? '5-hour limit' : '5 h'}</div>
             <WindowBar
               w={five}
               p={providerWindow(a, 'five', ctx.now)}
@@ -927,7 +1048,7 @@ function AccountCard({ a, five, week, index, ctx }: RowProps) {
             />
           </div>
           <div>
-            <div className="text-[11px] text-tx3">Weekly</div>
+            <div className="text-[11px] text-tx3">{ctx.simple ? 'Weekly limit' : 'Weekly'}</div>
             <WindowBar
               w={week}
               p={providerWindow(a, 'week', ctx.now)}
@@ -938,10 +1059,16 @@ function AccountCard({ a, five, week, index, ctx }: RowProps) {
             />
           </div>
         </div>
-        <RefreshLimits a={a} now={ctx.now} />
-        {line('Nodes', <NodeList a={a} ctx={ctx} />)}
-        {line('Projects', <ProjectList a={a} ctx={ctx} />)}
-        {line('Today', <span className="font-mono">{`${tokens(ctx.today.get(a.id))} tok`}</span>)}
+        {ctx.simple ? (
+          <SimpleAccountActions a={a} now={ctx.now} />
+        ) : (
+          <>
+            <RefreshLimits a={a} now={ctx.now} />
+            {line('Nodes', <NodeList a={a} ctx={ctx} />)}
+            {line('Projects', <ProjectList a={a} ctx={ctx} />)}
+            {line('Today', <span className="font-mono">{`${tokens(ctx.today.get(a.id))} tok`}</span>)}
+          </>
+        )}
       </div>
     </li>
   );
@@ -1021,14 +1148,23 @@ const POLICY_TEXT: Record<OnLimit, string> = {
   ask: 'An inbox item asks you whether to wait or fall back.',
 };
 
+/** Simple mode's names of the on-limit choices (VM-2205; the same words as Settings › General). */
+const PLAIN_ON_LIMIT: Record<OnLimit, string> = {
+  wait: 'Wait for the reset',
+  fallback: 'Use the other provider',
+  ask: 'Ask me',
+};
+
 function OnLimitCard({ doc, loading, error }: { doc: ConfigDocument | undefined; loading: boolean; error: unknown }) {
   const patch = useConfigPatch();
   const limits = limitsOf(doc);
+  // Simple mode (VM-2205): plain choices, no raw key or layering note, the fallback and wait details on demand.
+  const simple = useKitMode() === 'simple';
   return (
     <Card>
       <CardHeader
         title={<span className="whitespace-normal">When an account hits its limit</span>}
-        right={<span className="font-mono">limits.on_limit</span>}
+        right={simple ? undefined : <span className="font-mono">limits.on_limit</span>}
       />
       {error ? (
         <Note tone="red">{errorMessage(error)}</Note>
@@ -1041,29 +1177,40 @@ function OnLimitCard({ doc, loading, error }: { doc: ConfigDocument | undefined;
               label="On-limit policy"
               value={limits.on_limit}
               options={ON_LIMIT}
+              {...(simple ? { labels: PLAIN_ON_LIMIT } : {})}
               disabled={patch.isPending}
               onChange={(on_limit) => patch.mutate({ limits: { on_limit }, version: doc.version })}
             />
             {limits.on_limit && <span className="text-tx2">{POLICY_TEXT[limits.on_limit]}</span>}
           </div>
           {patch.error ? <ErrorLine className="text-[12px]">{patchError(patch.error)}</ErrorLine> : null}
-          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[12px]">
-            {/* The fallback is the other provider's cell of the model table (VM-1675): no per-mode list. */}
-            <dt className="text-tx3">Fallback</dt>
-            <dd className="text-tx2">
-              the other provider (<span className="font-mono">models.&lt;mode&gt;</span>)
-            </dd>
-            <dt className="text-tx3">Wait</dt>
-            <dd className="font-mono text-tx2">
-              {limits.wait?.max_hours !== undefined
-                ? `up to ${limits.wait.max_hours} h, then ${limits.wait.then ?? 'ask'}`
-                : '—'}
-            </dd>
-          </dl>
-          <p className="text-[12px] text-tx3">
-            Global setting; projects may override it in their settings. The pool order above is each account&rsquo;s
-            priority.
-          </p>
+          <OnDemand label="Details">
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[12px]">
+              {/* The fallback is the other provider's cell of the model table (VM-1675): no per-mode list. */}
+              <dt className="text-tx3">Fallback</dt>
+              <dd className="text-tx2">
+                {simple ? (
+                  "the other provider's model"
+                ) : (
+                  <>
+                    the other provider (<span className="font-mono">models.&lt;mode&gt;</span>)
+                  </>
+                )}
+              </dd>
+              <dt className="text-tx3">Wait</dt>
+              <dd className="font-mono text-tx2">
+                {limits.wait?.max_hours !== undefined
+                  ? `up to ${limits.wait.max_hours} h, then ${limits.wait.then ?? 'ask'}`
+                  : '—'}
+              </dd>
+            </dl>
+          </OnDemand>
+          <ExpertOnly>
+            <p className="text-[12px] text-tx3">
+              Global setting; projects may override it in their settings. The pool order above is each account&rsquo;s
+              priority.
+            </p>
+          </ExpertOnly>
         </div>
       )}
     </Card>
