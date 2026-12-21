@@ -2,11 +2,12 @@
  * Shared project fields for guided setup and the project dialog (VM-1859): new, an existing repository, or (setup
  * only, VM-1750) from a description — a new project whose description the first task plans from.
  */
-import { isSshRemoteUrl, repoRemoteProblem, type SecretInput, TEXT_LIMITS } from '@vibem/shared';
+import { isSshRemoteUrl, repoRemoteProblem, repoSshKeyName, type SecretInput, TEXT_LIMITS } from '@vibem/shared';
 import type { ReactNode } from 'react';
 import { useEffect, useRef } from 'react';
 import { useTemplates, TemplatePicker } from './templates/Templates.js';
 import { SecretField } from '../ui/SecretField.js';
+import { SshKeyField } from '../ui/SshKeyField.js';
 
 /** A repo name from a remote URL (`https://host/me/app.git` → `app`). */
 export function repoNameFromUrl(url: string): string {
@@ -46,14 +47,20 @@ export function firstProjectBody(f: FirstProjectForm): { body: Record<string, un
     if (!url) return { problem: 'Paste the repository URL.' };
     const problem = repoRemoteProblem(url);
     if (problem) return { problem };
-    const value =
-      f.credential && typeof f.credential === 'object' && 'value' in f.credential ? f.credential.value.trim() : '';
+    const c = f.credential;
+    const value = c && typeof c === 'object' && 'value' in c ? c.value.trim() : '';
+    // An ssh remote's key may also be a vault secret (picked or generated, VM-2176); an http(s) one is pasted only.
+    const named = typeof c === 'string' ? c : c && typeof c === 'object' && 'secret' in c ? c.secret : '';
+    const ssh = isSshRemoteUrl(url);
+    // A value typed for the other kind of remote (a token, then an ssh URL) is never sent as the wrong credential.
+    const fits = value !== '' && /PRIVATE KEY-----/.test(value) === ssh;
+    const credential = fits ? { value } : ssh && named ? named : undefined;
     body.repos = [
       {
         name: repoNameFromUrl(url),
         role: 'code',
         remote: url,
-        ...(value && !isSshRemoteUrl(url) ? { credential: { value } } : {}),
+        ...(credential ? { credential } : {}),
       },
     ];
   }
@@ -175,16 +182,24 @@ export function FirstProjectFields({
               placeholder="https://git.example.com/me/app.git"
               autoComplete="off"
               spellCheck={false}
-              onChange={(e) => edit({ url: e.target.value })}
+              onChange={(e) => {
+                const next = e.target.value;
+                // From http(s) to ssh or back: the credential of the other kind is dropped (a token is no SSH key).
+                const kind = (u: string) => u.trim() !== '' && isSshRemoteUrl(u.trim());
+                edit({ url: next, ...(kind(next) !== kind(form.url) ? { credential: null } : {}) });
+              }}
               aria-invalid={urlProblem !== null}
             />
             {urlProblem ? <span className="text-red">{urlProblem}</span> : null}
           </label>
           {ssh ? (
-            <p className="text-[12px] text-tx2">
-              SSH remotes use the project&apos;s deploy key: add it to the repository from the project&apos;s Settings ›
-              Repos after creating it (write access for pushes).
-            </p>
+            <SshKeyField
+              remote={url}
+              keyName={repoSshKeyName(form.name.trim() || 'project', repoNameFromUrl(url))}
+              value={form.credential}
+              onChange={(credential) => edit({ credential })}
+              withoutKey="runs use the project's deploy key (its Settings › Repos & Git shows it after creating the project) and fail to clone until it is added on the remote."
+            />
           ) : (
             <SecretField
               label="Credential"

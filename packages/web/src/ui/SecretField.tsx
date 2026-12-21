@@ -97,6 +97,7 @@ export function SecretField({
   external,
   onProblem,
   onModeChange,
+  initialMode,
 }: {
   /** Visible label, e.g. "Admin token". */
   label: string;
@@ -124,6 +125,8 @@ export function SecretField({
   /** The external ref typed is unusable (true) or fine/not in that mode (false): the form blocks saving meanwhile. */
   onProblem?: (problem: boolean) => void;
   onModeChange?: (mode: SecretFieldMode) => void;
+  /** The mode it opens in (default "Paste value"; an external ref opens "Secrets integration"). */
+  initialMode?: SecretFieldMode;
 }) {
   const id = useId();
   const secrets = useSecrets(!pasteOnly);
@@ -131,7 +134,15 @@ export function SecretField({
   const sources = [...(external ?? [])];
   if (currentExt && !sources.includes(currentExt.integration)) sources.unshift(currentExt.integration);
   const offerExternal = external !== undefined && sources.length > 0;
-  const [mode, setMode] = useState<Mode>(currentExt && offerExternal ? 'external' : 'paste');
+  const [mode, setMode] = useState<Mode>(
+    currentExt && offerExternal
+      ? 'external'
+      : initialMode === 'generate' && !generate
+        ? 'paste'
+        : initialMode === 'existing' && pasteOnly
+          ? 'paste'
+          : (initialMode ?? 'paste'),
+  );
   const [source, setSource] = useState(currentExt?.integration ?? sources[0] ?? '');
   const [path, setPath] = useState(currentExt ? `${currentExt.mount}/${currentExt.path}#${currentExt.key}` : '');
   const [pathTouched, setPathTouched] = useState(false);
