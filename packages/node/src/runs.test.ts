@@ -5363,6 +5363,9 @@ describe('salvage of lost runs after a node restart (VM-155)', () => {
       });
       expect(await second.adoptRuns()).toEqual([RUN]);
       await until(() => existsSync(socket));
+      // The proxy listens in readopt(); the run turns adoptable again a few awaits later, when its tracking starts
+      // (VM-2213: asserting right after the socket appeared raced that).
+      await until(() => second.adoptableRuns().length > 0);
       expect(second.adoptableRuns()).toEqual([RUN]);
       boxes.finish('c1', 0);
       await until(() => reported.length === 1);
