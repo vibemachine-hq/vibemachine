@@ -137,6 +137,9 @@ export async function startMaster(
             }),
           }
         : {}),
+      // Login checks of Claude/Codex accounts (VM-2208): free provider calls every 6 h. Off for test masters
+      // (VIBEM_TESTING=1) unless VIBEM_ACCOUNT_LOGIN_CHECK=1; VIBEM_ACCOUNT_LOGIN_CHECK=0 turns it off.
+      accountLoginCheck: accountLoginCheckOn(process.env),
       ...(env.dbPath === ':memory:' ? {} : { releaseStateFile: join(env.dataDir, 'update-check.json') }),
     });
     built = app;
@@ -253,6 +256,13 @@ export function installShutdown(master: RunningMaster, timeoutMs: number, exit =
   };
   process.once('SIGTERM', onSignal);
   process.once('SIGINT', onSignal);
+}
+
+/** The login check of accounts is on unless `VIBEM_ACCOUNT_LOGIN_CHECK=0`; test masters (`VIBEM_TESTING=1`) need `=1`. */
+export function accountLoginCheckOn(env: Record<string, string | undefined>): boolean {
+  const v = env.VIBEM_ACCOUNT_LOGIN_CHECK?.trim();
+  if (v) return !/^(?:0|false|no|off)$/i.test(v);
+  return env.VIBEM_TESTING !== '1';
 }
 
 /** The master update check's source is on unless `VIBEM_UPDATE_CHECK=0`; test masters (`VIBEM_TESTING=1`) need `=1`. */

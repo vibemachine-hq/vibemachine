@@ -49,6 +49,10 @@ export {
 export { McpSidecars, type McpSidecarOptions, type McpSidecarSpec } from './mcp-sidecar.js';
 export {
   JoinError,
+  describeJoinFailure,
+  joinFailureText,
+  type JoinFailure,
+  type JoinFailureCause,
   joinMaster,
   masterHttps,
   nodeChannelUrl,

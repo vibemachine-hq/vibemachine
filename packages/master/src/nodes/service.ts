@@ -63,6 +63,7 @@ import type {
 } from '@vibem/shared';
 import { randomUUID } from 'node:crypto';
 import {
+  AccountAuthCheckResult,
   AccountProbeResult,
   NODE_HEARTBEAT_INTERVAL_MS,
   ScriptRunResult,
@@ -249,6 +250,8 @@ interface Connection {
   updateFinish?: boolean;
   /** It answers `node.smoke_run` (`hello.capabilities.smoke_run`, task VM-468). */
   smokeRun?: boolean;
+  /** It answers `account.auth_check` (`hello.capabilities.account_auth_check`, VM-2208). */
+  accountAuthCheck?: boolean;
   /** Its own log can be followed (`hello.capabilities.node_log`, task VM-470). */
   nodeLog?: boolean;
 }
@@ -1157,6 +1160,42 @@ export class NodeService {
     }
     const parsed = AccountProbeResult.safeParse(res.result ?? {});
     if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid probe result');
+    return parsed.data;
+  }
+
+  /** Whether the connected node answers `account.auth_check` (VM-2208). */
+  canCheckAccountAuth(nodeId: string): boolean {
+    const conn = this.connections.get(nodeId);
+    return conn?.greeted === true && conn.accountAuthCheck === true;
+  }
+
+  /**
+   * `account.auth_check` (VM-2208): does the provider still accept the account's login on the node? Reads the login's
+   * credential file and asks the provider's free usage endpoint; never a model call. 409 `node_unsupported` without the
+   * capability, `no_login` when the node holds no login of the account, `busy`/`unavailable` as other commands.
+   */
+  async accountAuthCheck(
+    nodeId: string,
+    account: { id: string; name: string; provider: 'claude' | 'codex' },
+  ): Promise<AccountAuthCheckResult> {
+    if (!this.canCheckAccountAuth(nodeId)) {
+      throw HttpError.conflict('the node cannot check account logins', { reason: 'node_unsupported' });
+    }
+    const res = await this.request<NodeCommandResultMessage>(nodeId, 1, 'login check', 60_000, (request_id) => ({
+      type: 'account.auth_check',
+      request_id,
+      account: { id: account.id, name: account.name },
+      provider: account.provider,
+    }));
+    if (!res.ok) {
+      const code = res.error?.code ?? 'failed';
+      const msg = res.error?.message ?? 'the node could not check the login';
+      if (code === 'unsupported') throw HttpError.conflict(msg, { reason: 'node_unsupported' });
+      if (code === 'no_login') throw HttpError.conflict(msg, { reason: 'no_login' });
+      throw new HttpError(502, 'unavailable', msg, { reason: code });
+    }
+    const parsed = AccountAuthCheckResult.safeParse(res.result ?? {});
+    if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid login check result');
     return parsed.data;
   }
 
@@ -2936,6 +2975,7 @@ export class NodeService {
     conn.inProcess = hello.capabilities?.in_process === true;
     conn.updateFinish = hello.capabilities?.update_finish === true;
     conn.smokeRun = hello.capabilities?.smoke_run === true;
+    conn.accountAuthCheck = hello.capabilities?.account_auth_check === true;
     conn.nodeLog = hello.capabilities?.node_log === true;
     conn.greetedAt = this.now();
     this.mismatches.delete(nodeId);

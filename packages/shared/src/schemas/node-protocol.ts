@@ -124,6 +124,8 @@ export const NodeHelloInfo = named(
         update_finish: z.boolean().optional(),
         /** The node answers `node.smoke_run` (task VM-468): the update smoke's tiny hello run. */
         smoke_run: z.boolean().optional(),
+        /** The node answers `account.auth_check` (VM-2208): a node login proven without a provider call that spends. */
+        account_auth_check: z.boolean().optional(),
         /**
          * Entries of `deploy-targets.json` the node refused, with why (VM-257): shown on the node page and in the
          * error of a pipeline step whose target no node has. `*` = the whole file.
@@ -941,6 +943,31 @@ export const AccountProbeResult = z.object({
     .max(20),
 });
 export type AccountProbeResult = z.infer<typeof AccountProbeResult>;
+
+/**
+ * Master → node (VM-2208; nodes with `hello.capabilities.account_auth_check`): is a node login still accepted? The node
+ * reads the login's credential file under its single-writer lock (busy → `unchecked`) and, while the file's access
+ * token has not expired, asks the provider's free usage endpoint with it (no model call, no limits spent). It never
+ * refreshes a token: an expired access token is `unchecked` (the CLI renews it at the next session). Answered by
+ * `command.result` with an {@link AccountAuthCheckResult}; error `no_login` when the node holds no login of it.
+ */
+export const NodeAccountAuthCheckMessage = z.object({
+  type: z.literal('account.auth_check'),
+  request_id: z.string().min(1).max(64),
+  account: z.object({ id: Ulid, name: z.string().min(1).max(200) }),
+  provider: z.enum(['claude', 'codex']),
+});
+export type NodeAccountAuthCheckMessage = z.infer<typeof NodeAccountAuthCheckMessage>;
+
+/**
+ * The outcome of a login check (VM-2208): `ok` = the provider accepted the credential; `refused` = it refused it (re-login
+ * needed); `unchecked` = nothing could tell (expired access token, busy login, provider unreachable, unexpected answer).
+ */
+export const AccountAuthCheckResult = z.object({
+  status: z.enum(['ok', 'refused', 'unchecked']),
+  reason: z.string().max(1000).optional(),
+});
+export type AccountAuthCheckResult = z.infer<typeof AccountAuthCheckResult>;
 
 /** Node → master (protocol 8, task 281): the device login of an account ended. */
 export const NodeAccountLoginDoneMessage = z.object({
@@ -2311,6 +2338,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeToolsRollbackMessage,
   NodeAccountLoginMessage,
   NodeAccountProbeMessage,
+  NodeAccountAuthCheckMessage,
   NodeSetupTokenMessage,
   NodeSetupTokenCodeMessage,
   NodeSetupTokenCancelMessage,

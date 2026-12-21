@@ -653,7 +653,7 @@ export class PipelineService {
         const kind = pipelineTargetKind(s.target);
         const own = targets[kind]?.dryRun;
         const checks = this.stepChecks(s, row, nodes, own !== undefined);
-        // The target's own checks (ssh: the host key against the pin, by a key exchange only).
+        // The target's own checks: host keys against the pin, and a login with the step's credentials (VM-2192).
         if (own) {
           const extra = await own
             .call(targets[kind], s, row, signal, (name) => this.dryRunSecret(row, name))

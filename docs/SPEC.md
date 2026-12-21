@@ -2815,6 +2815,22 @@ dev|test|merge] [--global]`.
   only the account's credential (no project secrets). The windows the call reports (Claude stdout, Codex rollout) are
   stored like a session's; the request waits for the answer (≤ 3 min) and returns `{status ok|failed, reason, node,
   windows, account}`; `account.limits_refreshed` is audited. One refresh per account at a time (409 `busy`).
+  **Login check** (VM-2208): an expired or revoked subscription login used to show only when a run failed to
+  authenticate with it. Every 6 h (first 10 min after start) the master proves each enabled Claude/Codex account that
+  is not `invalid` with calls that spend **no** limits, skipping a login a session or check proved within 3 h: a vault
+  API key with the provider's model list (as on save); a vault Claude setup token with `GET
+  api.anthropic.com/api/oauth/usage` (OAuth bearer; 2xx or a scope 403 `permission_error` = accepted, 401
+  `authentication_error` = refused); a node login with `account.auth_check` to each connected node that holds it and
+  sends `hello.capabilities.account_auth_check` (additive, no protocol bump). The node reads the login's credential
+  file under its single-writer lock (a session holds it → `unchecked`) and, while the file's access token has not
+  expired, asks the provider's usage endpoint (Claude `api/oauth/usage`, Codex `chatgpt.com/backend-api/wham/usage`):
+  2xx = `ok`, 401 = `refused`, else `unchecked`. It never refreshes a token (a rotated refresh token lost on the way
+  would burn the login), so an expired access token is `unchecked`. `ok` sets `checked_at` / the node's `last_ok_at`;
+  `refused` turns the account (vault credential) or its login on that node `invalid` with the usual re-login item,
+  worded as found by a login check; `unchecked` changes nothing. The doctor's `account` check fails for a node login
+  refused on every node it has, warns while other nodes or a vault credential still work, and names when the login was
+  last proven. Off on test masters (`VIBEM_TESTING=1`) unless `VIBEM_ACCOUNT_LOGIN_CHECK=1`;
+  `VIBEM_ACCOUNT_LOGIN_CHECK=0` turns it off.
 - Budgets (task 55, `packages/master/src/usage/budget.ts`), checked after every recorded usage event and before the
   scheduler starts a project: a run whose cost reaches the project's effective `budget.per_run_usd` is stopped (reason
   `budget: …`) with one non-blocking `limit` item; the next run has a fresh budget. `budget.daily_usd` set in the
@@ -8688,7 +8704,15 @@ behind other master jobs; at most `pipelines.max_parallel` (2) run at once on th
 - **Dry-run** (`vibem pipeline test <name> [--event <seq>|--var k=v]`, the editor's Test): resolves the trigger
   (a sample or a given event), conditions, windows, approval, targets (integration exists and is healthy, a node with
   the deploy target is ready, an SSH host's key compared to the pin by a key-exchange-only connection), secrets (by
-  name) and placeholders and shows the plan; nothing runs, nothing is sent.
+  name) and placeholders and shows the plan. Since VM-2192 it also logs in to each target from the master with the
+  step's credentials and does nothing else there, each a `login` check: ssh runs `true`; docker asks the engine's
+  version (ssh://: `docker version` over the step's ssh login; tcp://: `GET /version` with the client certificate);
+  kubernetes sends a SelfSubjectAccessReview (`kubectl auth can-i`) of what the step needs in its namespace (create
+  Deployments for manifests — a denial is a `warn`, the manifests may hold none —, create Secrets for Helm — an
+  `error`); portainer lists its environments with the token and needs the step's `endpoint` among them. A refused
+  login is an `error` naming the fix; a target the master cannot reach, a credential that is an external ref and a
+  kubeconfig whose credential is a file or a plugin are a `warn` (not checked: the step itself runs elsewhere). The
+  step's command never runs and no deploy changes anything.
 - **Results**: events `pipeline.started|succeeded|failed|cancelled` (notifications route them); a failed run keeps one
   open, non-blocking inbox item per pipeline (updated by later failures, resolved by the next success).
 - **Deleting a pipeline** (VM-2100): its triggers stop and its waiting or running runs are cancelled; its runs and

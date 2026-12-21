@@ -6103,6 +6103,33 @@ in `review` a test run would verify work that never reached the remote, and the 
 detection is on the master (older nodes report the same error text) and limited to `git push failed` entries, so the
 node's own refusals (VM-675), non-fast-forward pushes and network errors are not holds.
 
+### 2026-12-21 — Subscription logins are proven by free usage endpoints, never by a model call or a token refresh (VM-2208)
+
+From research VM-2178 (case A1) and VM-2189: a Claude setup token or a Claude/Codex node login that expired or was
+revoked showed only when the first run using it failed. The limits refresh (task 541) could prove it, but it is a model
+call that spends limits, so it cannot run on a schedule. The login check uses the endpoints the CLIs' own `/usage` and
+`/status` read instead: Claude's OAuth usage endpoint and ChatGPT's `wham/usage`. They take the login's access token,
+spend nothing, and answer 401 for a revoked token. Neither is a documented public API, so only an unambiguous 401 marks
+a login invalid; every other answer (scope 403, 429, 5xx, a changed shape, no network) is `unchecked` and changes
+nothing. A setup token has only the inference scope, so the usage endpoint is expected to answer a valid one with a
+scope 403, which counts as accepted. The node never refreshes a token for the check: Claude and Codex rotate refresh
+tokens, and a refresh whose write is lost burns the login (task 209). An idle login whose access token has expired
+therefore stays `unchecked` until its next session. The node capability is a `hello.capabilities` flag
+(`account_auth_check`) rather than a protocol bump, as for `smoke_run`: older nodes never get the message.
+
+### 2026-12-21 — The pipeline dry-run logs in to its targets (VM-2192)
+
+From research VM-2178 (case P1): an SSH step with a wrong password passed the dry-run, which only compared the host
+key, and failed the real run with "Permission denied". The dry-run (§17.45.5) said "nothing is sent"; it now logs in
+to each ssh, docker, kubernetes and portainer target with the step's credentials and does nothing else there (`true`,
+the engine's version, a SelfSubjectAccessReview, the environment list). The logins go from the master, while the steps
+run from nodes (docker, kubernetes, portainer) or via a node: a target the master cannot reach is a `warn`, never an
+`error`, so a cluster only a node can reach does not fail the dry-run. Secrets are read under the run's rules (exists,
+allowed for the pipeline's project); external refs are not read by a dry-run (`warn`). For kubernetes manifests the
+check is "may create Deployments" as a `warn` when denied (the manifests may hold no Deployment); Helm's "may create
+Secrets" is an `error`, since Helm cannot store a release without it. Error messages never quote a credential (a
+broken kubeconfig names the line only).
+
 ### 2026-12-21 — Missing role scopes degrade integration health (VM-2187)
 VM-1341 kept health `ok` when a Test found only missing scopes ("the integration answers, it just cannot do
 everything"). Research VM-2178 showed the cost: a Gitea token that cannot push and an ntfy token that may not publish
