@@ -1,0 +1,152 @@
+// Test connection results (VM-2186): role capabilities decide, every setup test maps to one shape.
+import type { IntegrationTestResult, McpCheckList, RepoAccessResult } from '@vibem/shared';
+import { describe, expect, it } from 'vitest';
+import {
+  anywayLabel,
+  fromError,
+  fromIntegrationTest,
+  fromMcpChecks,
+  fromRepoAccess,
+  roleNeeding,
+} from './connectionTest.js';
+
+const at = '2026-12-21T10:00:00.000Z';
+const cap = (name: string, ok = true, missing: string[] = [], detail: string | null = null) => ({
+  name,
+  ok,
+  missing_scopes: missing,
+  detail,
+});
+const result = (over: Partial<IntegrationTestResult>): IntegrationTestResult => ({
+  ok: true,
+  reachable: true,
+  version: '1.22.0',
+  identity: 'vibem-bot',
+  capabilities: [],
+  missing_scopes: [],
+  error: null,
+  tested_at: at,
+  ...over,
+});
+
+describe('fromIntegrationTest (VM-2186)', () => {
+  it('a read-only git token fails: push and merge are what the git role needs', () => {
+    const r = fromIntegrationTest(
+      result({
+        capabilities: [cap('repos.read'), cap('push', false, ['write:repository']), cap('merge', false, [])],
+        missing_scopes: ['write:repository'],
+      }),
+      ['git'],
+    );
+    expect(r.ok).toBe(false);
+    expect(r.summary).toBe('Reachable, but it cannot push (git), merge (git)');
+    expect(r.checks.find((c) => c.name === 'push')).toEqual({
+      name: 'push',
+      ok: false,
+      detail: 'missing write:repository',
+      needed_by: 'git',
+    });
+    expect(r.checks.find((c) => c.name === 'repos.read')?.needed_by).toBeNull();
+  });
+
+  it('a capability no role needs does not fail the test; it is named as missing', () => {
+    const r = fromIntegrationTest(
+      result({
+        capabilities: [cap('push'), cap('merge'), cap('machine_account', false, [], 'needs a site-admin token')],
+        missing_scopes: ['sudo'],
+      }),
+      ['git'],
+    );
+    expect(r.ok).toBe(true);
+    expect(r.summary).toBe('Works · version 1.22.0 · as vibem-bot · not needed but missing: sudo');
+  });
+
+  it('notify needs send, registry needs pull and push; a refused test keeps its error', () => {
+    expect(fromIntegrationTest(result({ capabilities: [cap('send', false, ['write:alerts'])] }), ['notify']).ok).toBe(
+      false,
+    );
+    expect(roleNeeding('registry.pull', ['registry'])).toBe('registry');
+    expect(roleNeeding('send', ['git'])).toBeNull();
+    const refused = fromIntegrationTest(
+      result({ ok: false, error: 'the provider refused the token (401)', capabilities: [] }),
+      ['git'],
+    );
+    expect(refused).toMatchObject({ ok: false, summary: 'The provider refused the token (401)' });
+    expect(fromIntegrationTest(result({ ok: false, reachable: false, error: null }), ['git']).summary).toBe(
+      'Not reachable',
+    );
+  });
+});
+
+describe('fromRepoAccess, fromMcpChecks, fromError (VM-2186)', () => {
+  const access: RepoAccessResult = {
+    ok: true,
+    remote: 'https://git.example.com/acme/app.git',
+    transport: 'http',
+    key: null,
+    heads: 1,
+    error: null,
+    host_key: null,
+    write: null,
+    protection: null,
+  };
+  it('repo access: ok names the branches, a failure its reason as a sentence', () => {
+    expect(fromRepoAccess(access)).toMatchObject({ ok: true, summary: 'Access ok: the remote lists 1 branch.' });
+    expect(
+      fromRepoAccess({ ...access, ok: false, heads: 0, error: { code: 'auth_failed', message: 'the remote refused' } }),
+    ).toMatchObject({ ok: false, summary: 'The remote refused.' });
+  });
+  it('repo access: push and merge are git checks; a refused push or a blocked merge_to fails it (VM-2184)', () => {
+    const refused = fromRepoAccess({
+      ...access,
+      ok: false,
+      write: { state: 'refused', message: 'push refused (403): the credential cannot write' },
+    });
+    expect(refused.ok).toBe(false);
+    expect(refused.summary).toBe('Read ok · push refused (403): the credential cannot write.');
+    expect(refused.checks.map((c) => [c.name, c.ok])).toEqual([
+      ['read', true],
+      ['push', false],
+    ]);
+    const blocked = fromRepoAccess({
+      ...access,
+      ok: false,
+      write: { state: 'ok', message: 'push ok' },
+      protection: { provider: 'gitea', branch: 'main', state: 'blocked', message: 'main is protected' },
+    });
+    expect(blocked).toMatchObject({ ok: false, summary: 'Read ok · main is protected.' });
+    expect(blocked.checks.find((c) => c.name === 'merge')).toMatchObject({ ok: false, needed_by: 'git' });
+    const unknown = fromRepoAccess({ ...access, write: { state: 'unknown', message: 'push not checked' } });
+    expect(unknown).toMatchObject({ ok: true, summary: 'Access ok: the remote lists 1 branch.' });
+    expect(unknown.checks.map((c) => c.name)).toEqual(['read']);
+  });
+  it('mcp: passes when every node listed its tools, names the failing nodes otherwise', () => {
+    const node = (name: string, ok: boolean, tools: string[], error: string | null = null) => ({
+      name: 'docs',
+      node_id: '01JNODE0000000000000000001',
+      node_name: name,
+      ok,
+      tools,
+      schema_tokens: 100,
+      ms: 5,
+      error,
+      skipped_env: [],
+      checked_at: at,
+    });
+    const list = (checks: ReturnType<typeof node>[]): McpCheckList => ({ name: 'docs', checks });
+    expect(fromMcpChecks(list([node('a', true, ['x', 'y'])]))).toMatchObject({
+      ok: true,
+      summary: 'Works on 1 node · 2 tools',
+    });
+    expect(fromMcpChecks(list([node('a', true, ['x']), node('b', false, [], 'spawn ENOENT')]))).toMatchObject({
+      ok: false,
+      summary: 'Failed on b: spawn ENOENT',
+    });
+    expect(fromMcpChecks(list([])).ok).toBe(false);
+  });
+  it('a failed call is a failed result; a failed draft turns Add into Add anyway', () => {
+    expect(fromError('network down')).toEqual({ ok: false, summary: 'Network down', checks: [], tested_at: null });
+    expect(anywayLabel('Add', true)).toBe('Add anyway');
+    expect(anywayLabel('Save', false)).toBe('Save');
+  });
+});

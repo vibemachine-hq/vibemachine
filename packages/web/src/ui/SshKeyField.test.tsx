@@ -120,7 +120,9 @@ describe('AccessResult (VM-2176)', () => {
       />,
     );
     expect(refused).toContain('Read ok · push refused (403): the credential cannot write.');
-    expect(refused).toContain('data-testid="repo-access-refused"');
+    // The shared result view (VM-2186): a red line and the push check the git role needs.
+    expect(refused).toContain('text-red');
+    expect(refused).toContain('push ✕');
     const deployKey = html(
       <AccessResult
         r={{ ...base, ok: false, write: { state: 'refused', message: 'push refused: the key cannot write' } }}

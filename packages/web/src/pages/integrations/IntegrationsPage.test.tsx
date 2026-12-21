@@ -326,6 +326,10 @@ describe('integrations model (VM-1037)', () => {
       </QueryClientProvider>,
     );
     expect(html).toMatch(/<option value="github\.com" selected="">GitHub\.com<\/option>/);
+    // Test connection (VM-2186): the draft test sits in the dialog, off until the form is complete; Add is plain Add.
+    expect(html).toContain('data-testid="test-connection"');
+    expect(html).toContain('Fill in the required fields to test.');
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Add<\/button>/);
     const choices = providerChoices('git');
     const hosted = renderToString(<ProviderTokenHelp choice={choices[0]!} url={choices[0]!.url} />);
     expect(hosted).toContain('repo (classic token)');

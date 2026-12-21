@@ -193,6 +193,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `ChannelCard` | notification channel: name, test state pill, enable switch, fields, Send test |
 | `RoutingTable` | events × channels checkboxes with urgency pill, digest and quiet-hours bypass columns |
 | `DnsCheckResult` | ✓ / ✕ / – rows with explanation and right-aligned detail or fix link |
+| `TestConnection` | **VM-2186, the Test connection pattern** (`ui/TestConnection.tsx`, results in `ui/connectionTest.ts`): a bordered block in a setup dialog — what the test does, a "Test connection" button (the caller may name it: "Test access", "Check now"), then the result: a ✓ green / ✕ red line and the checks as pills; a failed check the entity's **role** needs is red with its reason as text (phones have no hover), one no role needs is gray. A result belongs to the form it ran for: an edit after it says "Changed since the last test: test again." See the pattern under §6 |
 
 Icons: inline stroke SVG (1.8 stroke, round caps), 18 px in the sidebar and the rail alike (task 369; the mockups mix 16/18), 14 px in buttons; lucide-react is fine as source.
 No emoji in UI.
@@ -506,6 +507,20 @@ palette still jumps to Activity, Jobs and History by name.
   names per file (`ui/entity-links-baseline.json`, only goes down).
 - Relative times ("12 min") with absolute time in `title`.
 - Destructive actions (Stop run, Drain, Delete) confirm in a dialog naming the object.
+- **Test connection** (VM-2186, research VM-2178): every setup that connects to something outside (integrations of all
+  tabs, accounts, repos and New project, MCP servers; pipeline targets next) follows the same three steps with the
+  `TestConnection` block and the `ConnectionResult` shape:
+  1. **Test before save**: a Test button in the dialog tests the draft (integrations: `POST /integrations/test`,
+     nothing stored; an edit without a new credential tests with the stored one) where an API for a draft test exists.
+  2. **Save anyway**: a failed test of the current draft turns the primary button into "Add anyway" / "Save anyway"
+     (never a block: a node not connected yet or a token minted later are legitimate half-ready setups).
+  3. **Test after save**: the stored entity is tested right away (integration test, the account's free check, repo
+     access, the MCP check on the connected nodes; New project tests its existing repository before it creates the
+     project instead, with "Create anyway", VM-2185). A pass closes the dialog as before; a failure stays in view — the
+     dialog turns into "<name> added" with the result and Done — unless the owner already chose "… anyway".
+  A test passes only when the capabilities the roles need are there, not when the service merely answers
+  (`ROLE_CAPABILITIES`: git → push and merge, notify → send, registry → pull and push); other missing scopes are named
+  but do not fail it. "No node connected" is not a failure of the entity: it stays "not checked".
 - Empty states say what will appear and offer the one next action (e.g. Inbox empty: "Agents need nothing from you
   right now").
 - Skeletons for loading; errors inline with retry.
