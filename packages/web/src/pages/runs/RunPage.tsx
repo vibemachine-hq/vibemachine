@@ -241,6 +241,9 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
               )}
             </span>
           ) : null}
+          {/* Phones (VM-2215): the task sits in this row, beside the actions when they leave room, so the live
+              transcript keeps its height (VM-1632); simple mode's heading already names it (VM-2201). */}
+          {parts.taskHeading && run.task_ids[0] ? null : <RunTaskStrip run={run} project={project} phone />}
         </div>
         <PhoneFacts on={phone} run={run} project={project} names={names} bare={mode === 'simple'}>
           <RunMeta run={run} names={names} mode={mode} />
@@ -815,14 +818,29 @@ export function noTaskText(mode: Run['mode']): string {
  * hidden: key (a link to the board), title and status. Nothing for a run without a task (its mode says why on wide
  * screens only; the header already names the mode).
  */
-export function RunTaskStrip({ run, project }: { run: Pick<Run, 'task_ids'>; project: Pick<Project, 'slug'> }) {
+export function RunTaskStrip({
+  run,
+  project,
+  phone = false,
+}: {
+  run: Pick<Run, 'task_ids'>;
+  project: Pick<Project, 'slug'>;
+  /**
+   * Phones (VM-2215): the strip in the header's row, which it fills beside the actions (a line of its own when they
+   * leave no room); the transcript column's strip then shows from `md` to `lg` only.
+   */
+  phone?: boolean;
+}) {
   if (run.task_ids.length === 0) return null;
   const board = `/projects/${encodeURIComponent(project.slug)}/board`;
   return (
     <section
-      className="flex min-w-0 flex-col rounded-md border border-bd bg-s1 px-2 py-1 lg:hidden"
+      className={`flex min-w-0 flex-col rounded-md border border-bd bg-s1 px-2 ${
+        // As tall as the actions beside it (44 px with the border), so the row does not grow.
+        phone ? 'flex-1 basis-40 md:hidden [&_a]:min-h-[42px] [&_a]:py-0' : 'py-1 max-md:hidden lg:hidden'
+      }`}
       aria-label={run.task_ids.length > 1 ? 'Tasks' : 'Task'}
-      data-testid="run-task-strip"
+      data-testid={phone ? 'run-task-strip-phone' : 'run-task-strip'}
     >
       <ul className="flex min-w-0 flex-col gap-0.5">
         {run.task_ids.map((id) => (

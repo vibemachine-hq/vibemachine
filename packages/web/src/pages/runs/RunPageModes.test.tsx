@@ -166,6 +166,12 @@ describe('run page per mode (VM-2201)', () => {
     expect(simple).not.toMatch(/data-testid="read-only-banner"[^]*?Take over[^]*?<\/p>/);
   });
 
+  it('phones: the header row names the task in expert mode; simple mode leads with it already (VM-2215)', () => {
+    const { simple, expert } = page(R);
+    expect(expert).toContain('data-testid="run-task-strip-phone"');
+    expect(simple).not.toContain('data-testid="run-task-strip-phone"');
+  });
+
   it('an ended run: no Log tab in simple mode, no Branches card; expert keeps both', () => {
     const { simple, expert } = page(E);
     expect(tabs(expert)).toEqual(['Transcript', 'Log', 'Artifacts', 'Details']);
