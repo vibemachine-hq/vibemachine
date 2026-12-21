@@ -421,6 +421,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   testMatrix: 'owner.devices',
   testSmtp: 'owner.devices',
   testWebhook: 'owner.devices',
+  testIntegrationNotify: 'owner.devices',
   getPreferences: 'owner.preferences',
   patchPreferences: 'owner.preferences',
   takeoverRun: 'owner.conversation',

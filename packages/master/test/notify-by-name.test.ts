@@ -119,6 +119,29 @@ describe('notifications by integration name (VM-1352)', () => {
     expect(published).toHaveLength(1);
   });
 
+  it('sends one real test message through an added integration by name or id (VM-2194)', async () => {
+    await addPhone();
+    const id = (await call('GET', '/integrations/ntfy-phone')).body.id as string;
+    expect(await call('POST', '/integrations/NTFY-PHONE/notify-test')).toEqual({
+      status: 200,
+      body: { ok: true, error: null },
+    });
+    expect((await call('POST', `/integrations/${id}/notify-test`)).body).toEqual({ ok: true, error: null });
+    expect(published).toHaveLength(2);
+    expect(published[0]!.body).toMatchObject({ topic: 'phone-alerts', title: 'VibeMachine test notification' });
+    expect(legacy).toEqual([]);
+    // Unknown names and the built-in channels (their own test) are not this route's.
+    expect((await call('POST', '/integrations/nope/notify-test')).status).toBe(404);
+    expect((await call('POST', '/integrations/ntfy/notify-test')).status).toBe(404);
+    // Disabled: refused with a reason, nothing sent.
+    expect((await call('PATCH', '/integrations/ntfy-phone', { enabled: false })).status).toBe(200);
+    expect((await call('POST', '/integrations/ntfy-phone/notify-test')).body).toEqual({
+      ok: false,
+      error: 'ntfy-phone cannot send: enable it first',
+    });
+    expect(published).toHaveLength(2);
+  });
+
   it('refuses unknown names; a rename follows in the routes and a removal leaves them', async () => {
     const unknown = await call('PATCH', '/config', {
       notifications: { routes: { inbox_blocking: ['webpush', 'ntfy-phone'] } },
