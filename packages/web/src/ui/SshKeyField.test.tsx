@@ -96,7 +96,7 @@ describe('AccessResult (VM-2176)', () => {
         onTrust={() => undefined}
       />,
     );
-    expect(auth).toContain('the remote refused the key');
+    expect(auth).toContain('The remote refused the key.');
     expect(auth).toContain('ssh-ed25519 AAAAkey');
     expect(auth).toContain('https://github.com/acme/app/settings/keys');
   });

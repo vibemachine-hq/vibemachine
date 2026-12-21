@@ -14,6 +14,8 @@ import { SshPublicKey } from '../../ui/SshKeyField.js';
 import { Button } from '../controls.js';
 
 const mono = 'font-mono text-[12px]';
+/** The master's lower-case message as a sentence. */
+const sentence = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1)}${/[.!?]$/.test(s) ? '' : '.'}`;
 
 export function RepoAccess({ repo, project, auto = false }: { repo: Repo; project: Project; auto?: boolean }) {
   const test = useMutation({
@@ -86,7 +88,7 @@ export function AccessResult({
         ) : (
           <CircleX size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
         )}
-        <span className="min-w-0 [overflow-wrap:anywhere]">{r.error?.message ?? 'Access failed.'}</span>
+        <span className="min-w-0 [overflow-wrap:anywhere]">{sentence(r.error?.message ?? 'access failed')}</span>
       </span>
       {keyLine}
       {host ? (

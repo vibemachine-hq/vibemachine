@@ -27,7 +27,7 @@ export function SshPublicKey({ value, remote, intro }: { value: string; remote: 
         <textarea
           id={`${id}-key`}
           readOnly
-          rows={2}
+          rows={3}
           aria-label="Public key"
           value={value}
           className="min-w-0 flex-1 resize-none rounded-md border border-bd bg-s1 px-2 py-1.5 font-mono text-[11px] break-all text-tx"
@@ -124,9 +124,8 @@ export function SshKeyField({
               remote={remote}
               intro={
                 <>
-                  Stored in the vault as <span className="font-mono text-tx">{generated.name}</span> (
-                  <span className="font-mono">{generated.fingerprint}</span>). Copy the public key now — Test access
-                  shows it again.
+                  Generated <span className="font-mono [overflow-wrap:anywhere]">{generated.fingerprint}</span>. Copy
+                  the public key now (Test access shows it again later):
                 </>
               }
             />

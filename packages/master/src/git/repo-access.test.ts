@@ -96,7 +96,7 @@ describe('testRepoAccess (VM-2176)', () => {
   it('names the failure: auth, not found, unreachable, a host key failure through the rescan flow', async () => {
     const fail = (msg: string) => deps({ lsRemoteSsh: vi.fn(async () => Promise.reject(new Error(msg))) });
     const auth = fail(
-      'git ls-remote x failed: git@git.example.com: Permission denied (publickey).\nfatal: Could not read from remote repository.',
+      'git ls-remote x failed: git@git.example.com: Permission denied (publickey).\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.',
     );
     auth.d.hosts.pin('git.example.com', [HOST_A]);
     const res = await testRepoAccess(repo({ credential: null }), {}, auth.d);
