@@ -1686,7 +1686,7 @@ test('shell: activity, jobs, history and revert', { tag: '@smoke' }, async ({ pa
 });
 
 test('shell: pins and sidebar order', { tag: '@smoke' }, async ({ page, browser }, info) => {
-  test.setTimeout(150_000);
+  test.setTimeout(170_000);
   const w = watch(page);
   const before = await api<{ pinned_projects: string[] }>(page, '/preferences');
   const shots = join(SHOTS, info.project.name);
@@ -2074,6 +2074,29 @@ test('shell: pins and sidebar order', { tag: '@smoke' }, async ({ page, browser 
         await settle(page);
         await expect(main().getByRole('link', { name: 'Pipelines', exact: true })).toBeVisible();
         expect((await api<{ ui_mode: string }>(page, '/preferences')).ui_mode).toBe('expert');
+      },
+    );
+
+    await step(
+      page,
+      'sidebar marks: working / idle / paused in simple mode, the run mode in expert (VM-2198)',
+      async () => {
+        const marks = page.getByTestId('sidebar-project-meta');
+        await page.goto(`${base()}/`);
+        await settle(page);
+        await expect(marks.first()).toBeVisible();
+        const expert = (await marks.allInnerTexts()).map((t) => t.trim());
+        // The seeded projects with a live run show its mode.
+        expect(expert.some((t) => /^(dev|test|merge|ctrl|chat)$/.test(t))).toBe(true);
+        const r = await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode: 'simple' } });
+        expect(r.ok()).toBe(true);
+        await page.reload();
+        await settle(page);
+        await expect(marks.first()).toBeVisible();
+        const simple = (await marks.allInnerTexts()).map((t) => t.trim());
+        for (const t of simple) expect(t).toMatch(/^(working|idle|paused|done)$/);
+        expect(simple).toContain('working');
+        await check(page, w, info, 'vm2198-simple-sidebar-1280');
       },
     );
   } finally {

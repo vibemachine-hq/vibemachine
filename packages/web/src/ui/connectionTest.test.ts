@@ -7,6 +7,7 @@ import {
   fromIntegrationTest,
   fromMcpChecks,
   fromRepoAccess,
+  missingScopesOf,
   roleNeeding,
 } from './connectionTest.js';
 
@@ -75,6 +76,40 @@ describe('fromIntegrationTest (VM-2186)', () => {
     expect(fromIntegrationTest(result({ ok: false, reachable: false, error: null }), ['git']).summary).toBe(
       'Not reachable',
     );
+  });
+});
+
+describe('fromIntegrationTest of a registry (VM-2191)', () => {
+  it('a push the test could not try fails no role; a missing pull token fails pull with its words', () => {
+    const unchecked = fromIntegrationTest(
+      result({
+        capabilities: [
+          cap('registry.pull', true),
+          { ...cap('registry.push', false), detail: 'not checked: the registry answered 404 to an upload to vibem/x' },
+        ],
+      }),
+      ['registry'],
+    );
+    expect(unchecked.ok).toBe(true);
+    expect(unchecked.checks[1]).toMatchObject({ name: 'registry.push', ok: false, needed_by: null, unchecked: true });
+    const noPull = fromIntegrationTest(
+      result({
+        capabilities: [
+          {
+            ...cap('registry.pull', false, ['pull token']),
+            detail: 'nodes will not be able to pull: add a pull token',
+          },
+          {
+            ...cap('registry.push', true),
+            detail: 'checked: an upload to vibem/vibem-push-probe was accepted (cancelled)',
+          },
+        ],
+      }),
+      ['registry'],
+    );
+    expect(noPull.ok).toBe(false);
+    expect(noPull.summary).toBe('Reachable, but it cannot registry.pull (registry)');
+    expect(noPull.checks[0]!.detail).toBe('nodes will not be able to pull: add a pull token');
   });
 });
 
@@ -148,5 +183,18 @@ describe('fromRepoAccess, fromMcpChecks, fromError (VM-2186)', () => {
     expect(fromError('network down')).toEqual({ ok: false, summary: 'Network down', checks: [], tested_at: null });
     expect(anywayLabel('Add', true)).toBe('Add anyway');
     expect(anywayLabel('Save', false)).toBe('Save');
+  });
+});
+
+describe('missingScopesOf (VM-2187)', () => {
+  it('reads the scopes of a Gitea/Forgejo refusal and a generic one; other errors name none', () => {
+    expect(
+      missingScopesOf(
+        'Gitea refused GET /orgs/vibem-it (403): token does not have at least one of required scope(s): [read:organization]',
+      ),
+    ).toEqual(['read:organization']);
+    expect(missingScopesOf('missing scopes: write:repository, read:user')).toEqual(['write:repository', 'read:user']);
+    expect(missingScopesOf('connect ECONNREFUSED 192.0.2.1:3000')).toEqual([]);
+    expect(missingScopesOf(null)).toEqual([]);
   });
 });

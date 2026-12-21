@@ -49,6 +49,8 @@ export interface ComposerProps {
   right?: ReactNode;
   /** A line about what the message does, shown before the key hint. */
   note?: ReactNode;
+  /** The send-keys and paste/drop hint (default on); simple mode's chat leaves it out (VM-2203), the note stays. */
+  keysHint?: boolean;
   /**
    * From `lg` the hint line stays on one line (VM-1235): the key hint is cut (the full text in its title), the note
    * keeps its words. A full-height tool (the run page) gives that row to its transcript.
@@ -148,6 +150,7 @@ export function Composer({
   left,
   right,
   note,
+  keysHint = true,
   oneLineHint = false,
   onStop,
   stopping = false,
@@ -311,7 +314,13 @@ export function Composer({
         </div>
       </div>
       {error ? <ErrorLine className="px-1 text-[12px]">{error}</ErrorLine> : null}
-      {closed ? null : oneLineHint ? (
+      {closed ? null : !keysHint ? (
+        note ? (
+          <p data-testid="composer-note" className="px-1 text-center text-[11px] text-tx3 max-md:hidden">
+            {note}
+          </p>
+        ) : null
+      ) : oneLineHint ? (
         <p
           data-testid="composer-hint"
           title={`${typeof note === 'string' ? `${note} · ` : ''}${composerHint(keys.hint, Boolean(pickers))}`}

@@ -23,6 +23,7 @@ import { api, errorMessage } from '../lib/api.js';
 import { COLUMN, COLUMN_GUTTER } from './column.js';
 import { nodeDownText, runsOnDownNodes, useNodesQuery } from './nodeDown.js';
 import { useProjectByRef } from './projects.js';
+import { useKitMode } from './simple.js';
 import { useRunsOverview } from './slots.js';
 
 export const SCHEDULER_KEY = ['scheduler'] as const;
@@ -193,6 +194,15 @@ export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
   const nodes = useNodesQuery();
   const [open, setOpen] = useState(readLinesOpen);
   const detailsId = useId();
+  // Simple mode (VM-2198): no lane / side-slot fold, and the Running line names the task instead of the run mode.
+  const simple = useKitMode() === 'simple';
+  const working = simple ? workingTaskId(runs.data ?? [], projectId) : null;
+  const task = useQuery({
+    queryKey: ['tasks', 'by-id', working],
+    queryFn: () => api.ops.getTask({ params: { id: working! } }),
+    enabled: working !== null,
+    staleTime: 30_000,
+  });
   const entry = q.data?.projects.find((p) => p.project_id === projectId);
   if (!entry) return null;
   // A running project whose run's node stopped reporting (VM-683): said in red after the reason.
@@ -237,7 +247,7 @@ export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
     />
   ));
   // Folded by default (VM-737): one summary button after the main line; the lines below only when expanded.
-  const summary = schedulerSummary(idleStreams, sideSlots);
+  const summary = simple ? null : schedulerSummary(idleStreams, sideSlots);
   const attention = [...idleStreams, ...sideSlots].some((x) => x.state === 'waiting');
   const toggle = summary ? (
     <button
@@ -310,8 +320,27 @@ export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
           <p className="flex min-w-0 items-center gap-1.5 text-[12px] text-tx3" data-testid="project-scheduler-line">
             <CalendarClock size={13} className="shrink-0" aria-hidden="true" />
             <span className="min-w-0 break-words">
-              <span className={entry.state === 'waiting' ? 'font-semibold text-tx2' : 'text-tx2'}>{label}:</span>{' '}
-              {entry.reason}
+              {simple && entry.state === 'running' ? (
+                <span data-testid="project-working">
+                  <span className="text-tx2">{task.data ? 'Working on' : 'Working'}</span>
+                  {task.data ? (
+                    <>
+                      {' '}
+                      <Link
+                        to={`/projects/${entry.slug}/board?task=${encodeURIComponent(task.data.key)}`}
+                        className="text-tx2 hover:text-tx hover:underline"
+                      >
+                        <span className="font-mono">{task.data.key}</span> {task.data.title}
+                      </Link>
+                    </>
+                  ) : null}
+                </span>
+              ) : (
+                <>
+                  <span className={entry.state === 'waiting' ? 'font-semibold text-tx2' : 'text-tx2'}>{label}:</span>{' '}
+                  {entry.reason}
+                </>
+              )}
               {downNote}
             </span>
           </p>
@@ -324,3 +353,18 @@ export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
 }
 
 const STATE_LABEL = { running: 'Running', ready: 'Next', idle: 'Idle', waiting: 'Waiting' } as const;
+
+/**
+ * The task the project's live work run is on (VM-2198, simple mode's Running line): the first task of its running or
+ * starting run that has one, work runs (dev, test, merge) first; null without one.
+ */
+export function workingTaskId(
+  runs: readonly { project_id: string | null; status: string; mode: string; task_ids: readonly string[] }[],
+  projectId: string,
+): string | null {
+  const live = runs.filter(
+    (r) => r.project_id === projectId && (r.status === 'running' || r.status === 'starting') && r.task_ids.length,
+  );
+  const work = live.find((r) => r.mode === 'dev' || r.mode === 'test' || r.mode === 'merge') ?? live[0];
+  return work?.task_ids[0] ?? null;
+}

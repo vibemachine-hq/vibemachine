@@ -1,0 +1,74 @@
+// Simple mode's controller chat (VM-2203): the status bar and composer per mode. Expert mode keeps every element.
+import type { Run } from '@vibem/shared';
+import { describe, expect, it } from 'vitest';
+import { renderInMode } from '../../ui/renderModes.js';
+import { ControllerChat } from './ControllerChat.js';
+import { earlierLabel } from './EarlierSessions.js';
+import { RunStatusPill } from '../../ui/kit.js';
+
+const run = (over: Partial<Run>): Run =>
+  ({
+    id: 'R1',
+    status: 'running',
+    provider: 'claude',
+    model: 'claude-sonnet-5-5',
+    effort: 'medium',
+    context_tokens: 7000,
+    ...over,
+  }) as Run;
+
+const chat = (mode: 'simple' | 'expert', r: Run) =>
+  renderInMode(
+    <ControllerChat
+      queryKey={['controller', 'p']}
+      load={() => Promise.reject(new Error('unused'))}
+      send={() => Promise.reject(new Error('unused'))}
+      refresh={() => Promise.reject(new Error('unused'))}
+      compact={() => Promise.reject(new Error('unused'))}
+      end={() => Promise.reject(new Error('unused'))}
+      scope="controller:shop"
+      intro={<p>Intro</p>}
+      placeholder="Message"
+    />,
+    mode,
+    {
+      seed: (c) => {
+        c.setQueryData(['controller', 'p'], r);
+        c.setQueryData(['runs', r.id, 'inputs'], []);
+      },
+    },
+  );
+
+describe('controller chat per mode (VM-2203)', () => {
+  it('expert: meter, icon actions, model chip and key hint as before', () => {
+    const html = chat('expert', run({}));
+    expect(html).toContain('context');
+    expect(html).toContain('aria-label="Sleep"');
+    expect(html).toContain('aria-label="Fresh context"');
+    expect(html).toContain('aria-label="Compact"');
+    expect(html).toContain('Shift+Enter');
+    expect(html).toMatch(/claude-sonnet-5-5<!-- -->|claude-sonnet-5-5</);
+    expect(html).toContain('>running<');
+  });
+
+  it('simple: no meter, no icon actions, no model chip or key hint; the ⋯ menu holds the actions', () => {
+    const html = chat('simple', run({}));
+    expect(html).not.toMatch(/Current context of this session/);
+    expect(html).not.toContain('aria-label="Sleep"');
+    expect(html).not.toContain('aria-label="Fresh context"');
+    expect(html).not.toContain('aria-label="Compact"');
+    expect(html).not.toContain('Shift+Enter');
+    expect(html).not.toContain('claude-sonnet-5-5');
+    expect(html).toContain('aria-label="Session actions"');
+    expect(chat('expert', run({}))).toMatch(/Current context of this session/);
+  });
+
+  it('plain words in simple mode: idle, ended, earlier conversation; expert keeps sleeping and session', () => {
+    expect(renderInMode(<RunStatusPill status="idle" />, 'simple')).toContain('>idle<');
+    expect(renderInMode(<RunStatusPill status="idle" />, 'expert')).toContain('>sleeping<');
+    expect(renderInMode(<RunStatusPill status="stopped" />, 'simple')).toContain('>ended<');
+    expect(renderInMode(<RunStatusPill status="stopped" />, 'expert')).toContain('>stopped<');
+    expect(earlierLabel(2, 0, true)).toBe('Show earlier conversation (2 more)');
+    expect(earlierLabel(2, 0)).toBe('Show earlier session (2 more)');
+  });
+});

@@ -74,3 +74,29 @@ describe('TestConnection (VM-2186)', () => {
     expect(out).not.toContain('aria-label="Checks"');
   });
 });
+
+describe('ConnectionResultView of a check it could not try (VM-2191)', () => {
+  it('shows "?" instead of "✕" and fails nothing', () => {
+    const out = html(
+      <ConnectionResultView
+        result={{
+          ok: true,
+          summary: 'Works · as vibem',
+          checks: [
+            { name: 'registry.pull', ok: true, detail: null, needed_by: 'registry' },
+            {
+              name: 'registry.push',
+              ok: false,
+              detail: 'not checked: the registry answered 404',
+              needed_by: null,
+              unchecked: true,
+            },
+          ],
+          tested_at: null,
+        }}
+      />,
+    );
+    expect(out).toContain('registry.push ?');
+    expect(out).not.toContain('✕');
+  });
+});

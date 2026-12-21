@@ -882,6 +882,9 @@ Health (`integrations.health_minutes`, default 15, 0 = off; enabled integrations
 success (a check or a passing Test) resolves it; disabling or removing the integration resolves it too. Notify
 integrations (VM-2188): each notification sent through one is a check too and is kept as `health.delivery {at, ok,
 error}`; while the last send failed, only a delivered send or a Test without missing scopes resolves it.
+Role scopes (VM-2187): while the last passing Test shows a capability the integration's kinds need (git push/merge,
+notify send, registry pull/push) failing for missing scopes, health is `degraded` (`missing scope <x> (<capability>,
+<kind>)`) with one `health` inbox item `integration-scope:<id>`, resolved by a Test that finds the scopes.
 External secret refs (task VM-852, SPEC §17.44.4): `auth.secret` and `auth.extra.*` of `IntegrationCreate`/
 `IntegrationPatch` also take `<integration>:<mount>/<path>#<key>` (`SecretRefName`), naming a key of a KV v2 secret in
 a `vault` integration (auth `token`, or `approle` with the role id as `auth.username` and the secret id as the secret).

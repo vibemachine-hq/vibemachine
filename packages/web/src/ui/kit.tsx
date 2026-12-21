@@ -159,9 +159,17 @@ export function StatusPill({ status }: { status: string }) {
   return <Pill tone={statusTone(status)}>{status.replace(/_/g, ' ')}</Pill>;
 }
 
-/** A run's status: an `idle` session is shown as **sleeping** everywhere (SPEC §controller sessions, VM-957, VM-1260). */
+/**
+ * A run's status: an `idle` session is shown as **sleeping** everywhere (SPEC §controller sessions, VM-957, VM-1260).
+ * Simple mode (VM-2203) uses the kit's plain words: sleeping → idle, stopped → ended.
+ */
 export function RunStatusPill({ status }: { status: string }) {
-  return status === 'idle' ? <Pill tone="gray">sleeping</Pill> : <StatusPill status={status} />;
+  const mode = useKitMode();
+  if (status === 'idle') return <Pill tone="gray">{plainTerm('sleeping', mode)}</Pill>;
+  if (status === 'stopped' && mode === 'simple') {
+    return <Pill tone={statusTone(status)}>{plainTerm('stopped', mode)}</Pill>;
+  }
+  return <StatusPill status={status} />;
 }
 
 /** Node state (task 383): `ready` is green here — a task's `ready` stays neutral in `StatusPill`. */

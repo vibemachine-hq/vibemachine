@@ -714,6 +714,49 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
     await expect(page.getByTestId('project-scheduler-line').or(page.getByTestId('project-cannot-start'))).toBeVisible();
     await expect(line).toHaveCount(0);
   });
+
+  await step(
+    page,
+    'project header in simple mode at 1280 and 390 px: no meta line, active pill, phase line or lane fold; expert keeps them (VM-2198)',
+    async () => {
+      const w = watch(page);
+      const head = page.getByTestId('project-head');
+      const setMode = async (mode: 'simple' | 'expert') => {
+        const r = await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode: mode } });
+        expect(r.ok()).toBe(true);
+      };
+      try {
+        await page.setViewportSize({ width: 1280, height: 860 });
+        await page.goto(`${base()}/projects/shop/board`);
+        await settle(page);
+        // Expert (the e2e master's mode): the meta line, the state pill and the direct-mode phase line.
+        await expect(head.getByTestId('project-meta')).toContainText('shop · prio');
+        await expect(head.getByText('active', { exact: true })).toBeVisible();
+        await expect(page.getByTestId('project-phase-line')).toBeVisible();
+
+        await setMode('simple');
+        await page.reload();
+        await settle(page);
+        await expect(head.getByRole('heading', { name: 'Shop' })).toBeVisible();
+        await expect(head.getByTestId('project-meta')).toHaveCount(0);
+        await expect(head.getByText('active', { exact: true })).toHaveCount(0);
+        await expect(page.getByTestId('project-phase-line')).toHaveCount(0);
+        await expect(head.getByTestId('project-scheduler-toggle')).toHaveCount(0);
+        await check(page, w, info, 'vm2198-simple-header-1280');
+
+        // Phones: the status strip has no phase item.
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.reload();
+        await settle(page);
+        const strip = page.getByTestId('status-strip');
+        if (await strip.count()) await expect(strip).not.toContainText(/\b(dev|merge|test) phase\b/i);
+        await check(page, w, info, 'vm2198-simple-header-390');
+      } finally {
+        await setMode('expert');
+        await page.setViewportSize({ width: 1280, height: 860 });
+      }
+    },
+  );
 });
 
 test('workshop: automations and schedules', async ({ page }, info) => {

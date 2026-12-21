@@ -4491,8 +4491,11 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   stores the latest result per node (`mcp_checks`), raises one `node` inbox item when an enabled server starts failing
   on a node, and `GET /projects/:id/mcp?mode=[&node=]` leaves out servers whose latest check failed (on that node, or on
   every node that checked them; `failing`) and sums `schema_tokens` (largest successful check per server; `unchecked`
-  lists the rest). Checks are on demand (`vibem mcp check`); a server with a node install is checked against its
-  installed version (task 257).
+  lists the rest). Checks run on demand (`vibem mcp check`), after a save in the MCP drawer (VM-2186) and daily
+  (VM-2193: enabled catalog servers a mode list of an active project names, failing ones included, on every connected
+  node whose latest check is 24 h old; hourly ticks, the built-in `vibem` server and integration entries left out); a
+  server with a node install is checked against its installed version (task 257). A server a run goes without (a
+  `{{secret:…}}` or `${VAR}` it cannot resolve, a clash) is a `tools` warning in the run's log (VM-2193).
 - Implemented (task VM-1666): the default `mcp.dev` / `mcp.test` lists name `gitea`, which only fits a Gitea repo
   host. While a mode's list is the default one, `gitea` follows the project's repo host: kept for a Gitea host, left
   out for GitHub, GitLab, the built-in git or no host (GitHub/GitLab servers come from their integration's "MCP for
@@ -7842,7 +7845,11 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   else the git token) and the new generic **`oci`** adapter (any OCI registry: registry:2, Zot, a cloud registry
   without an adapter of its own; auth `basic`/`token`/`none`, setting `namespace`; Test and detect follow the
   distribution API's auth flow — `/v2/` with Basic, on a Bearer challenge the realm's token — `registry.catalog` is
-  probed, push is assumed from a working login and delete reported as unknown until a cleanup tries). Pulls only
+  probed; `registry.pull` is checked the way nodes pull (VM-2191: with the pull token, else anonymously; a 401/403 fails
+  it with the gap `pull token`, "nodes will not be able to pull: add a pull token", which degrades health like a missing
+  scope); `registry.push` is checked by opening a blob upload in `<namespace>/vibem-push-probe` and cancelling it
+  (nothing stored; 401/403 = the gap `push`, any other answer `not checked: …`, which fails no role); delete is reported
+  as unknown until a cleanup tries). Pulls only
   (`pullOnly`) use `auth.extra.pull_secret` or go anonymous, never the write secret. Every registry use goes through the
   facet of its provider: `RegistryService.facet()` builds the config from the role's row (VM-1695; `registry.*` before)
   and its vault secrets (`builtin` → `vibemachine`, `gitea` → `gitea`, `external`
@@ -7983,6 +7990,14 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   command, the projects and roles affected) and pushes as `health`; the next success resolves it (`integration.health`
   events on every state change). A provider answer that reveals a revoked or expired credential goes to `failing` at
   once. Accounts keep their own `state` (limited/exhausted/invalid, §9) beside `health`.
+- **Role scopes (task VM-2187)**. Each kind's role needs some capabilities (`ROLE_CAPABILITIES`: git `push`, `merge`;
+  notify `send`; registry `registry.pull`, `registry.push`). When the stored capabilities (the last passing Test) show
+  one of them failing **for missing scopes**, a check or Test that would be `ok` is `degraded` instead with the error
+  `missing scope <x> (<capability>, <kind>)`, and one `health` inbox item `integration-scope:<id>` names the scopes, the
+  capabilities and where to grant them; a Test that finds them resolves it. Missing scopes no role needs stay on the
+  card only, and a needed capability that fails without a named scope (web push with no device yet, a registry
+  without a login) is no gap. The Git providers card reads a provider's scope refusal (Gitea `required scope(s): […]`)
+  as a yellow "missing scope <x>", not "unreachable".
 - **Notification sends are checks too (task VM-2188)**. Every notification sent through a notify integration (a routed
   event, a digest, a channel's Send test) reports its result: a failed send counts as a failed check (`degraded`, then
   `failing` with the `integration:<id>` item, pushed as `health` over the other channels), a later delivered send (or

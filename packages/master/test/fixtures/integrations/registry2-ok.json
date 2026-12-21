@@ -40,6 +40,51 @@
         "body": null
       },
       "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "docker-distribution-api-version": "registry/2.0",
+          "www-authenticate": "Basic realm=\"vibem-test\""
+        },
+        "body": "{\"errors\":[{\"code\":\"UNAUTHORIZED\",\"message\":\"authentication required\",\"detail\":null}]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/v2/vibem/vibem-push-probe/blobs/uploads/",
+        "body": null
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "docker-distribution-api-version": "registry/2.0",
+          "location": "{{base}}/v2/vibem/vibem-push-probe/blobs/uploads/13b13e53-9077-46d6-a22e-aff081e61528?_state=KaZOVMnVzxCMGVR54cFLOx_F8UynbiYhGCwa85vsUTp7Ik5hbWUiOiJ2aWJlbS92aWJlbS1wdXNoLXByb2JlIiwiVVVJRCI6IjEzYjEzZTUzLTkwNzctNDZkNi1hMjJlLWFmZjA4MWU2MTUyOCIsIk9mZnNldCI6MCwiU3RhcnRlZEF0IjoiMjAyNi0xMi0yMVQyMDowNDo0MC41MjMxNzUxNjVaIn0%3D"
+        },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "url": "{{base}}/v2/vibem/vibem-push-probe/blobs/uploads/13b13e53-9077-46d6-a22e-aff081e61528?_state=KaZOVMnVzxCMGVR54cFLOx_F8UynbiYhGCwa85vsUTp7Ik5hbWUiOiJ2aWJlbS92aWJlbS1wdXNoLXByb2JlIiwiVVVJRCI6IjEzYjEzZTUzLTkwNzctNDZkNi1hMjJlLWFmZjA4MWU2MTUyOCIsIk9mZnNldCI6MCwiU3RhcnRlZEF0IjoiMjAyNi0xMi0yMVQyMDowNDo0MC41MjMxNzUxNjVaIn0%3D",
+        "body": null
+      },
+      "response": {
+        "status": 204,
+        "headers": {
+          "docker-distribution-api-version": "registry/2.0"
+        },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/",
+        "body": null
+      },
+      "response": {
         "status": 200,
         "headers": {
           "content-type": "application/json; charset=utf-8",
@@ -76,6 +121,51 @@
           "docker-distribution-api-version": "registry/2.0"
         },
         "body": "{\"repositories\":[]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/",
+        "body": null
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "docker-distribution-api-version": "registry/2.0",
+          "www-authenticate": "Basic realm=\"vibem-test\""
+        },
+        "body": "{\"errors\":[{\"code\":\"UNAUTHORIZED\",\"message\":\"authentication required\",\"detail\":null}]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/v2/vibem/vibem-push-probe/blobs/uploads/",
+        "body": null
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "docker-distribution-api-version": "registry/2.0",
+          "location": "{{base}}/v2/vibem/vibem-push-probe/blobs/uploads/8f69ca96-c43d-4669-8f58-b576e1f54437?_state=avf7_I5osOOkS3hT3KWuAprKfCT319iYctJNbvvKhkd7Ik5hbWUiOiJ2aWJlbS92aWJlbS1wdXNoLXByb2JlIiwiVVVJRCI6IjhmNjljYTk2LWM0M2QtNDY2OS04ZjU4LWI1NzZlMWY1NDQzNyIsIk9mZnNldCI6MCwiU3RhcnRlZEF0IjoiMjAyNi0xMi0yMVQyMDowNDo0MC42MTE5NDY4MjVaIn0%3D"
+        },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "url": "{{base}}/v2/vibem/vibem-push-probe/blobs/uploads/8f69ca96-c43d-4669-8f58-b576e1f54437?_state=avf7_I5osOOkS3hT3KWuAprKfCT319iYctJNbvvKhkd7Ik5hbWUiOiJ2aWJlbS92aWJlbS1wdXNoLXByb2JlIiwiVVVJRCI6IjhmNjljYTk2LWM0M2QtNDY2OS04ZjU4LWI1NzZlMWY1NDQzNyIsIk9mZnNldCI6MCwiU3RhcnRlZEF0IjoiMjAyNi0xMi0yMVQyMDowNDo0MC42MTE5NDY4MjVaIn0%3D",
+        "body": null
+      },
+      "response": {
+        "status": 204,
+        "headers": {
+          "docker-distribution-api-version": "registry/2.0"
+        },
+        "body": ""
       }
     }
   ]

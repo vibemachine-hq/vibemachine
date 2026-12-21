@@ -1,7 +1,7 @@
 // Integration health (SPEC §17.44.3, task VM-817): one failure = degraded, two in a row = failing with one health
 // inbox item `integration:<id>`; a revoked credential fails at once; the next success resolves it. Checks run every
 // `integrations.health_minutes` (0 = off) and only for enabled integrations with an adapter.
-import { ExtensionRegistry, integrationHealthKey } from '@vibem/shared';
+import { ExtensionRegistry, integrationHealthKey, integrationScopeKey, roleScopeGaps } from '@vibem/shared';
 import { FakeIntegrationAdapter } from '@vibem/shared/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
@@ -9,7 +9,7 @@ import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/index.js';
 import { Redactor } from '../redact.js';
 import { InlineSecrets, SecretVault } from '../secrets/index.js';
-import { IntegrationService, nextHealth } from './service.js';
+import { IntegrationService, nextHealth, scopeGapText } from './service.js';
 
 const TOKEN = 'fake-health-token-value-2024';
 
@@ -210,6 +210,68 @@ describe('integration health (VM-817)', () => {
     expect((await service.test(ch.id, 'owner')).ok).toBe(true);
     expect(service.get(ch.id).health).toMatchObject({ state: 'ok', delivery: { ok: false } });
     expect(openItems()).toHaveLength(0);
+  });
+
+  it('a scope a role needs makes health degraded with one inbox item; other scopes stay informational (VM-2187)', async () => {
+    const hub = add('hub');
+    // pull_requests is not what the git role needs: ok, no item.
+    adapter.missing = { pull_requests: ['pull_requests: write'] };
+    await service.test(hub.id, 'owner');
+    expect(service.get(hub.id).health.state).toBe('ok');
+    expect(openItems()).toHaveLength(0);
+    // A token that cannot push: degraded, one item naming the scope and where to grant it; a periodic check keeps it.
+    adapter.missing = { push: ['write:repository'], pull_requests: ['pull_requests: write'] };
+    expect((await service.test(hub.id, 'owner')).ok).toBe(true);
+    expect(service.get(hub.id).health).toMatchObject({
+      state: 'degraded',
+      error: 'missing scope write:repository (push, git)',
+      failures: 0,
+    });
+    await service.checkHealth(hub.id);
+    await service.test(hub.id, 'owner');
+    const items = openItems();
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ dedup_key: integrationScopeKey(hub.id) });
+    expect(items[0]!.title).toBe('Integration hub lacks a scope: write:repository');
+    expect(items[0]!.context).toContain('- push (git): missing write:repository');
+    expect(items[0]!.context).toContain('vibem integration set hub --token -');
+    expect(items[0]!.context).not.toContain('pull_requests');
+    expect(service.get(hub.id).health.state).toBe('degraded');
+    // The scope granted: ok again, the item resolved.
+    adapter.missing = {};
+    await service.test(hub.id, 'owner');
+    expect(service.get(hub.id).health.state).toBe('ok');
+    expect(openItems()).toHaveLength(0);
+  });
+
+  it('a notify channel whose token may not publish is degraded (VM-2187); a failing send without a scope is not a gap', () => {
+    expect(
+      roleScopeGaps(['notify'], [{ name: 'send', ok: false, missing_scopes: ['write:alerts'], detail: null }]),
+    ).toEqual([{ capability: 'send', kind: 'notify', missing_scopes: ['write:alerts'], detail: null }]);
+    // Web push without a device yet, a registry without a login: no scope named, no gap.
+    expect(roleScopeGaps(['notify'], [{ name: 'send', ok: false, missing_scopes: [], detail: 'no devices' }])).toEqual(
+      [],
+    );
+    expect(
+      roleScopeGaps(['tracker'], [{ name: 'issues.write', ok: false, missing_scopes: ['write:issue'], detail: null }]),
+    ).toEqual([]);
+    expect(
+      scopeGapText([
+        { capability: 'push', kind: 'git', missing_scopes: ['write:repository'], detail: null },
+        { capability: 'merge', kind: 'git', missing_scopes: ['write:repository'], detail: null },
+      ]),
+    ).toBe('missing scope write:repository (push, git; merge, git)');
+    // A registry nodes cannot pull from (VM-2191): the words of the test, not "missing scope pull token".
+    const pull = {
+      capability: 'registry.pull',
+      kind: 'registry' as const,
+      missing_scopes: ['pull token'],
+      detail: 'nodes will not be able to pull: add a pull token',
+    };
+    expect(scopeGapText([pull])).toBe('nodes will not be able to pull: add a pull token');
+    expect(
+      scopeGapText([pull, { capability: 'registry.push', kind: 'registry', missing_scopes: ['push'], detail: null }]),
+    ).toBe('nodes will not be able to pull: add a pull token; missing scope push (registry.push, registry)');
   });
 
   it('forStep gives pipeline targets provider, url, token name, settings and enabled, honouring allowed_projects (VM-850)', () => {

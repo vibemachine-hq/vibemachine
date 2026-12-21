@@ -8,6 +8,7 @@
  * 4. the test passes only when the capabilities the entity's roles need are there (git: push and merge, notify: send,
  *    registry: pull and push), not merely when the service answers.
  */
+import { roleNeeding, ROLE_CAPABILITIES } from '@vibem/shared';
 import type { IntegrationTestResult, McpCheckList, RepoAccessResult } from '@vibem/shared';
 
 /** One thing a test checked: a capability (`push`), a node (`node-a`), an access (`read`). */
@@ -17,6 +18,8 @@ export interface ConnectionCheck {
   detail: string | null;
   /** The role that needs it (`git`, `notify`, …): a failed check with a role fails the whole test. */
   needed_by: string | null;
+  /** The test could not tell (VM-2191: a registry push it could not try): neither passed nor failed. */
+  unchecked?: boolean;
 }
 
 /** What a setup test found, in the words a dialog shows. */
@@ -29,17 +32,8 @@ export interface ConnectionResult {
   tested_at: string | null;
 }
 
-/** Capabilities each integration kind (role) needs to do its job (VM-2186; names as the adapters report them). */
-export const ROLE_CAPABILITIES: Readonly<Record<string, readonly string[]>> = {
-  git: ['push', 'merge'],
-  notify: ['send'],
-  registry: ['registry.pull', 'registry.push'],
-};
-
-/** The role (kind) among `kinds` that needs capability `name`, or null. */
-export function roleNeeding(name: string, kinds: readonly string[]): string | null {
-  return kinds.find((k) => ROLE_CAPABILITIES[k]?.includes(name)) ?? null;
-}
+/** What each role needs and which role needs a capability: shared with the master's health (VM-2187). */
+export { ROLE_CAPABILITIES, roleNeeding };
 
 const sentence = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1)}`;
 
@@ -48,15 +42,19 @@ const sentence = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1)}`;
  * lacks fails the test, with the missing scopes in its line (VM-2186: a read-only Gitea token passed as "ok").
  */
 export function fromIntegrationTest(r: IntegrationTestResult, kinds: readonly string[]): ConnectionResult {
-  const checks: ConnectionCheck[] = r.capabilities.map((c) => ({
-    name: c.name,
-    ok: c.ok,
-    detail:
-      [c.missing_scopes.length ? `missing ${c.missing_scopes.join(', ')}` : null, c.detail]
-        .filter(Boolean)
-        .join(' · ') || null,
-    needed_by: roleNeeding(c.name, kinds),
-  }));
+  const checks: ConnectionCheck[] = r.capabilities.map((c) => {
+    // A capability the adapter could not try (`not checked: …`, VM-2191) fails no role; a missing pull token says so in
+    // its detail already (`nodes will not be able to pull: add a pull token`).
+    const unchecked = !c.ok && c.missing_scopes.length === 0 && /^not checked\b/i.test(c.detail ?? '');
+    const scopes = c.missing_scopes.filter((s) => !(s === 'pull token' && c.detail));
+    return {
+      name: c.name,
+      ok: c.ok,
+      detail: [scopes.length ? `missing ${scopes.join(', ')}` : null, c.detail].filter(Boolean).join(' · ') || null,
+      needed_by: unchecked ? null : roleNeeding(c.name, kinds),
+      ...(unchecked ? { unchecked: true } : {}),
+    };
+  });
   const lacking = checks.filter((c) => !c.ok && c.needed_by);
   if (!r.ok) {
     return {
@@ -153,6 +151,22 @@ export function fromMcpChecks(list: McpCheckList): ConnectionResult {
 /** A failed call of the test itself (refused, offline): a failed result with the error. */
 export function fromError(message: string): ConnectionResult {
   return { ok: false, summary: sentence(message), checks: [], tested_at: null };
+}
+
+/**
+ * The scopes a provider's refusal names (VM-2187): Gitea/Forgejo answer 403 `token does not have at least one of
+ * required scope(s): [read:organization]`; others say `missing scope(s): a, b`. Empty when the error is no scope error:
+ * then it is a reachability or credential problem.
+ */
+export function missingScopesOf(error: string | null | undefined): string[] {
+  if (!error) return [];
+  const gitea = /required scope\(s\)[^[]*\[([^\]]*)\]/.exec(error);
+  const generic = /missing scopes?:? ([\w:., -]+)/i.exec(error);
+  const list = gitea?.[1] ?? generic?.[1] ?? '';
+  return list
+    .split(/[,\s]+/)
+    .map((x) => x.trim())
+    .filter((x) => /^[\w:.-]+$/.test(x) && x.length > 1);
 }
 
 /** The dialog's primary label: `Add` / `Save`, or `Add anyway` / `Save anyway` after a failed test of this draft. */

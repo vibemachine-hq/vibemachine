@@ -314,7 +314,11 @@ describe('integrations API (VM-817)', () => {
     const stored = (await api('GET', `/integrations/${created.id}`)).json();
     expect(stored.capabilities.items).toHaveLength(result.capabilities.length);
     expect(stored.last_test.missing_scopes).toEqual(['pull_requests: write', 'write:packages']);
-    expect(stored.health.state).toBe('ok');
+    // registry.push is what the registry role needs (VM-2187): degraded with the scope; pull_requests is informational.
+    expect(stored.health).toMatchObject({
+      state: 'degraded',
+      error: 'missing scope write:packages (registry.push, registry)',
+    });
     expect(db.repos.events.list({ type: 'integration.tested', limit: 5 })[0]?.data).toMatchObject({
       ok: true,
       missing_scopes: ['pull_requests: write', 'write:packages'],
