@@ -186,6 +186,9 @@ test(
                 await page.goto(`${base()}/projects/${slug}/runs/${run.id}`);
                 await settle(page);
                 const main = page.locator('#main');
+                // The page is there before any "absent" check.
+                const tabs = main.getByRole('radiogroup', { name: 'Run view' });
+                await expect(tabs.getByRole('radio', { name: 'Transcript' })).toBeVisible();
                 // Header: simple leads with the task (key + title), expert with the run id; the plain mode word.
                 await expectShown(!expert, main.getByTestId('run-task-heading'), `task heading ${tag}`);
                 await expect(main.getByText(expert ? 'dev' : 'Build', { exact: true }).first()).toBeAttached();
@@ -201,27 +204,26 @@ test(
                   }
                 }
                 // Tabs: Transcript, Artifacts, Details in simple; Live and Log in expert.
-                const tabs = main.getByRole('radiogroup', { name: 'Run view' });
-                await expect(tabs.getByRole('radio', { name: 'Transcript' })).toBeAttached();
                 await expect(tabs.getByRole('radio', { name: /^Details/ })).toBeAttached();
                 await expectShown(expert, tabs.getByRole('radio', { name: 'Log', exact: true }), `Log tab ${tag}`);
                 if (isLive) {
                   await expectShown(expert, tabs.getByRole('radio', { name: 'Live', exact: true }), `Live tab ${tag}`);
                 }
-                // Facts: node / account / model / cost behind More in simple; image and tokens only in Details.
+                // Facts: node / account / model / cost behind More in simple; tokens (and image, gpu, peak memory: not
+                // seeded) only in Details.
                 await expectShown(!expert, main.getByTestId('run-facts-more'), `More fold ${tag}`);
                 const facts = main.getByLabel('Run facts', { exact: true });
-                for (const k of ['image', 'tokens']) {
-                  await expectShown(expert, facts.locator('dt', { hasText: new RegExp(`^${k}$`) }), `${k} ${tag}`);
+                await expectShown(expert, facts.locator('dt', { hasText: /^tokens$/ }), `tokens ${tag}`);
+                if (isLive) {
+                  // Transcript (the seeded ended run has none): no Tools chip or Expand all in simple mode.
+                  await expectShown(
+                    expert,
+                    main.getByRole('button', { name: 'Expand all tool calls' }),
+                    `Expand all ${tag}`,
+                  );
+                  await expectShown(expert, main.getByRole('button', { name: /^Tools( \d+)?$/ }), `Tools chip ${tag}`);
                 }
-                // Transcript: no Tools chip, Expand all or stats line in simple mode.
-                await expectShown(
-                  expert,
-                  main.getByRole('button', { name: 'Expand all tool calls' }),
-                  `Expand all ${tag}`,
-                );
-                await expectShown(expert, main.getByRole('button', { name: /^Tools( \d+)?$/ }), `Tools chip ${tag}`);
-                // The side column (1280 px is below lg's side column? it shows from 1024): no Branches card.
+                // The side column (from 1024 px): no Branches card in simple mode.
                 if (width === 1280) {
                   await expectShown(expert, main.getByRole('heading', { name: 'Branches' }), `Branches ${tag}`);
                 }
