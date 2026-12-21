@@ -146,10 +146,29 @@ describe('setting metadata (task 546)', () => {
     }
   });
 
-  it('keeps the Basic page small', () => {
-    const basic = leaves.filter((l) => settingMeta(l.path)!.basic);
-    expect(basic.length).toBeGreaterThanOrEqual(15);
-    expect(basic.length).toBeLessThanOrEqual(30);
+  it('keeps the Basic page small: its about ten controls (VM-1758)', () => {
+    const basic = leaves.filter((l) => settingMeta(l.path)!.basic).map((l) => l.path);
+    // A control per entry: the model table, the run access ladder and the notification table cover several keys.
+    const control = (p: string) =>
+      /^models\./.test(p)
+        ? 'model table'
+        : /^(runtime\.|docker_in_run\.enabled$|test_machines\.enabled$|full_access$)/.test(p)
+          ? 'run access'
+          : /^notifications\.routes\./.test(p)
+            ? 'notification table'
+            : p;
+    expect([...new Set(basic.map(control))].sort()).toEqual([
+      'budget.daily_usd',
+      'guards.level',
+      'limits.on_limit',
+      'model table',
+      'notification table',
+      'run access',
+      'schedule.quiet_hours',
+      'schedule.timezone',
+      'verification.level',
+      'workflow.mode',
+    ]);
   });
 
   it('uses known groups, each with at least one key', () => {
@@ -198,7 +217,8 @@ describe('setting metadata (task 546)', () => {
     expect(settingsIndex().find((e) => e.path === 'workflow.max_review_tasks')).toMatchObject({ default: 15 });
     expect(settingMeta('workflow.max_review_tasks')).toMatchObject({
       group: 'cadence',
-      basic: true,
+      // VM-1758: in the full Work cycle section, not on Basic.
+      basic: false,
       control: { kind: 'number', min: 0, max: 500 },
     });
   });

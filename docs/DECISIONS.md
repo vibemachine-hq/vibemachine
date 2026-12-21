@@ -6065,6 +6065,17 @@ unlike every other owner-only project route. The route now has its own owner-onl
 (as `inbox.acknowledge_many`, VM-1928): `allow_all` opens it to the project's own controller; an owner who allowed
 `repos.known_hosts` explicitly allows `repos.test_access` too to keep the test open.
 
+### 2026-12-21 — Basic settings are about ten controls, each linking to its full section (VM-1758)
+
+Owner plan of 2026-12-13: Settings › General's Basic view shows the work cycle, the model table, the limit policy, the
+daily budget, the run access ladder, the verification and guard levels, the timezone with quiet hours and the
+notification table — nothing else. The work cycle's numbers, the longest dev phase, network per mode, the cluster
+knobs, work windows, the digest time and `ui.send_with` lost their `basic` mark; the ladder's step keys and
+`notifications.routes.*` gained it, so docs/CONFIG.md's Basic marks are what the page shows. Groups without a Basic
+control are left out of Basic (no per-group "advanced settings" rows); each Basic card links to its group in the
+Advanced view (`?advanced=1&group=<id>`). The cadence presets and the account priority card show in Advanced only. The
+notification table is a card of the Notifications group on both settings pages and the one editor of its keys there.
+
 ### 2026-12-21 — Host runs and live input survive a node agent restart (VM-1673)
 
 Follow-up of VM-1661. A session's stdin now comes from a relay inside the session (a `sh` loop that copies a named

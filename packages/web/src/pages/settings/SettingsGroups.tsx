@@ -1,8 +1,10 @@
 /**
  * Platform settings by intent (task 548, owner feedback 531): the config keys in the metadata's intent groups
  * (`SETTING_GROUPS`: How agents work, Work cycle, Limits …), each key a `SettingField`. **Basic**
- * (default) shows the handful of keys most owners change; **Advanced** (`?advanced=1`, so links and search can open
- * it) shows every key. Groups can carry presets (test cadence Balanced / Thorough / Cheap) and extra cards
+ * (default; VM-1758: about ten controls — work cycle, model table, limit policy, daily budget, run access ladder,
+ * verification level, guard level, timezone and quiet hours, notification table) shows only the groups holding one,
+ * each card linking to its full section (`?advanced=1&group=<id>`); **Advanced** (`?advanced=1`, so links and search
+ * can open it) shows every key. Groups can carry presets (test cadence Balanced / Thorough / Cheap) and extra cards
  * (scheduler state, account priority, trusted networks). Keys with their own section (MCP, Skills, Prompt builder) link
  * there instead of repeating, except those a subgroup shows (VM-1646: the Work cycle section's Cycle, Tests, Dev,
  * Parallelism, Time, Review and merge — `SETTING_SUBGROUPS`), each subgroup with an optional note under its title.
@@ -213,8 +215,8 @@ export function SettingsGroups({
   editing: ConfigEditing;
   /** A line under a key's control (e.g. the scheduler's effective state). */
   hints?: Readonly<Record<string, ReactNode>>;
-  /** Cards shown under a group (in both modes). */
-  extras?: Partial<Record<SettingGroup, ReactNode>>;
+  /** Cards shown under a group: a node in both views, a function for the view (`advanced`: Advanced is shown). */
+  extras?: Partial<Record<SettingGroup, ReactNode | ((advanced: boolean) => ReactNode)>>;
   /** Keys an `extras` card edits (VM-361): their generic row is left out, so a key has one editor. */
   replaced?: readonly string[];
   /** A line under a subgroup's title, by subgroup id (VM-1646: the live cycle line, the parallelism note). */
@@ -249,6 +251,8 @@ export function SettingsGroups({
     !(targetMeta?.basic ?? settingsIndex().some((e) => e.path === target && e.meta.basic));
   const advanced = flag === '1' || (flag !== '0' && (advancedByDefault || targetHidden));
   const [collapsedOpen, setCollapsedOpen] = useState(targetCollapsed);
+  // `?group=<id>` (a Basic card's "All … settings" link, VM-1758): the group's section in the Advanced view.
+  const groupTarget = params.get('group');
   // Simple mode (VM-1779): the Basic keys only, no Basic/Advanced switch and no Advanced section; a link that opens
   // Advanced (`?advanced=1`, a hidden key) or a key of the Advanced section still shows it.
   const simple = useSimple() && !advanced && !targetCollapsed;
@@ -266,11 +270,17 @@ export function SettingsGroups({
     el.classList.add('vm-flash');
     return release;
   }, [target, rows.length, collapsedOpen]);
+  useEffect(() => {
+    if (!groupTarget || target || rows.length === 0) return;
+    const el = document.getElementById(`group-${groupTarget}`);
+    return el ? holdInView(el, { block: 'start' }) : undefined;
+  }, [groupTarget, target, rows.length]);
   const setAdvanced = (on: boolean) => {
     setParams(
       (prev) => {
         const next = new URLSearchParams(prev);
         next.delete('setting');
+        next.delete('group');
         if (on) next.set('advanced', '1');
         else if (advancedByDefault) next.set('advanced', '0');
         else next.delete('advanced');
@@ -358,6 +368,37 @@ export function SettingsGroups({
     />
   );
   const metaByPath = metaLookup();
+  // A Basic card's link to its group in the Advanced view (VM-1758).
+  const fullHref = (group: SettingGroup) => {
+    const next = new URLSearchParams(params);
+    next.delete('setting');
+    next.set('advanced', '1');
+    next.set('group', group);
+    return `?${next.toString()}`;
+  };
+  const fullLink = (group: SettingGroup, title: string) => (
+    <Link
+      className="text-[12px] whitespace-nowrap text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
+      to={fullHref(group)}
+      aria-label={`All ${title} settings`}
+      data-testid={`full-section-${group}`}
+    >
+      All settings ›
+    </Link>
+  );
+  const extraFor = (group: SettingGroup): ReactNode => {
+    const e = extras[group];
+    return typeof e === 'function' ? e(advanced) : e;
+  };
+  // Basic leaves out the groups with no Basic control (VM-1758); one line at the end leads to them.
+  const hiddenGroups = groups.filter(
+    (g) =>
+      g.group !== COLLAPSED_GROUP &&
+      g.shown.length === 0 &&
+      g.hidden > 0 &&
+      !extraFor(g.group) &&
+      !(g.group === 'safety' && ladder),
+  ).length;
   return (
     <div className="flex min-w-0 flex-col gap-3">
       {simple ? (
@@ -378,7 +419,7 @@ export function SettingsGroups({
               ? layer === 'project'
                 ? `All ${total} settings. A value set here wins over the platform value.`
                 : `All ${total} settings. Global values apply to every project unless it overrides them.`
-              : `The ${shown} settings most owners change; ${total - shown} more under Advanced.`}
+              : `The settings most owners change, each with a link to its full section; all ${total} under Advanced.`}
           </span>
         </div>
       )}
@@ -426,8 +467,9 @@ export function SettingsGroups({
       ) : null}
       {groups.map(({ group, shown: list, hidden }) => {
         const info = SETTING_GROUPS.find((g) => g.id === group)!;
-        const presets = GROUP_PRESETS[group];
-        const extra = extras[group];
+        // Presets set keys of the full section: Advanced only (VM-1758).
+        const presets = advanced ? GROUP_PRESETS[group] : undefined;
+        const extra = extraFor(group);
         const lead =
           group === 'safety' && ladder ? (
             <RunAccessLadder
@@ -445,13 +487,6 @@ export function SettingsGroups({
         );
         if (list.length === 0 && hidden === 0 && !extra && !lead) return null;
         if (simple && group === COLLAPSED_GROUP) return null;
-        if (simple && list.length === 0 && !extra) {
-          return lead ? (
-            <section key={group} id={`group-${group}`} aria-label={info.title} className="flex min-w-0 flex-col gap-3">
-              {lead}
-            </section>
-          ) : null;
-        }
         if (group === COLLAPSED_GROUP) {
           return (
             <section key={group} id={`group-${group}`} aria-label={info.title} className="flex min-w-0 flex-col gap-3">
@@ -486,31 +521,21 @@ export function SettingsGroups({
             </section>
           );
         }
-        if (list.length === 0 && !extra) {
-          const more = (
-            <button
-              key={group}
-              type="button"
-              onClick={() => setAdvanced(true)}
-              className="flex items-center justify-between rounded-lg border border-dashed border-bd px-4 py-2.5 text-start text-[13px] text-tx2 hover:bg-s2"
-            >
-              <span>
-                <span className="font-semibold text-tx">
-                  <GlossaryText>{info.title}</GlossaryText>
-                </span>
-                <span className="text-tx3">{` — ${hidden} advanced setting${hidden === 1 ? '' : 's'}`}</span>
-              </span>
-              <span className="text-[12px] text-blue">Show</span>
-            </button>
-          );
-          return lead ? (
+        // Basic shows only the groups holding a Basic control (VM-1758); one whose controls are cards of their own
+        // (the model table, the run access ladder, the notification table) gets a title line instead of an empty card.
+        if (!advanced && list.length === 0) {
+          return lead || extra ? (
             <section key={group} id={`group-${group}`} aria-label={info.title} className="flex min-w-0 flex-col gap-3">
+              <div className="flex min-w-0 items-center justify-between gap-3 px-1">
+                <h2 className="text-[14px] font-semibold text-tx">
+                  <GlossaryText>{info.title}</GlossaryText>
+                </h2>
+                {simple ? null : fullLink(group, info.title)}
+              </div>
               {lead}
-              {more}
+              {extra}
             </section>
-          ) : (
-            more
-          );
+          ) : null;
         }
         return (
           <section key={group} id={`group-${group}`} aria-label={info.title} className="flex min-w-0 flex-col gap-3">
@@ -518,17 +543,7 @@ export function SettingsGroups({
             <Card>
               <CardHeader
                 title={<GlossaryText>{info.title}</GlossaryText>}
-                right={
-                  !advanced && !simple && hidden ? (
-                    <button
-                      type="button"
-                      className="text-[12px] text-blue hover:underline"
-                      onClick={() => setAdvanced(true)}
-                    >
-                      {`${hidden} more`}
-                    </button>
-                  ) : undefined
-                }
+                right={!advanced && !simple ? fullLink(group, info.title) : undefined}
               />
               <p className="border-b border-bd px-4 py-2 text-[12px] text-tx3">
                 <span className="block max-w-[72ch]">
@@ -575,6 +590,17 @@ export function SettingsGroups({
           </section>
         );
       })}
+      {!advanced && !simple && hiddenGroups > 0 ? (
+        <button
+          type="button"
+          onClick={() => setAdvanced(true)}
+          data-testid="settings-more-groups"
+          className="flex items-center justify-between rounded-lg border border-dashed border-bd px-4 py-2.5 text-start text-[13px] text-tx2 hover:bg-s2"
+        >
+          <span>{`${hiddenGroups} more section${hiddenGroups === 1 ? '' : 's'} without a Basic setting`}</span>
+          <span className="text-[12px] text-blue">Show all</span>
+        </button>
+      ) : null}
     </div>
   );
 }
