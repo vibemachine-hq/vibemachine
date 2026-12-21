@@ -168,6 +168,19 @@ describe('GitHubProvider (VM-16)', () => {
     expect(s.calls.find((c) => c.path.endsWith('/refs/heads/main'))!.body).toMatchObject({ force: true });
   });
 
+  it('branch push access: protected branches are protected with unknown push rights; missing ones null (VM-2184)', async () => {
+    const s = scripted({
+      ...me,
+      'GET /repos/octo/app/branches/main': () => [200, { name: 'main', protected: true }],
+      'GET /repos/octo/app/branches/dev': () => [200, { name: 'dev', protected: false }],
+    });
+    const p = provider(s.fetchFn);
+    expect(await p.branchPushAccess('app', 'main')).toEqual({ protected: true, canPush: null });
+    expect(await p.branchPushAccess('app', 'dev')).toEqual({ protected: false, canPush: true });
+    expect(await p.branchPushAccess('app', 'gone')).toBeNull();
+    expect(s.calls.every((c) => c.method === 'GET')).toBe(true);
+  });
+
   it('commitFiles skips unchanged files (blob sha) and commits the rest on top of the branch', async () => {
     const s = scripted({
       ...me,

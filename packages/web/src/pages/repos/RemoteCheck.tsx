@@ -2,7 +2,7 @@
  * Access test of an existing repository before it becomes a project (VM-2185): New project and the setup wizard's
  * first-project step run `git ls-remote` from the master (`POST /git/remote-access`) with the URL and the credential
  * or key the form holds when the owner presses Create. Ok: the project is created. Not found, authentication
- * required, an untrusted SSH host, unreachable: the answer and its fix are shown under the URL and the button becomes
+ * required, an untrusted SSH host, unreachable, a push the remote refuses (VM-2184): the answer and its fix are shown under the URL and the button becomes
  * "Create anyway" until the URL or the credential changes. An ssh remote without a key gets only its host key
  * checked (runs use the project deploy key, which exists only after creating; the key field says so).
  */
@@ -23,6 +23,12 @@ export const accessPasses = (r: RepoAccessResult) => r.ok || r.error?.code === '
 /** The fix for a failed test, in the owner's terms. */
 export function accessFix(r: RepoAccessResult): string | null {
   const ssh = r.transport === 'ssh';
+  // The remote reads but refuses to take pushes (VM-2184): runs would clone, work and fail at the push.
+  if (!r.error && r.write?.state === 'refused') {
+    return ssh
+      ? 'Give this key write access on the remote (a deploy key with write access), or give another key.'
+      : 'Paste a credential that can push to this repository (a token with write access, e.g. Gitea write:repository or GitHub Contents: write).';
+  }
   switch (r.error?.code) {
     case 'auth_failed':
       return ssh
@@ -132,8 +138,9 @@ export function RemoteCheckView({
       ) : null}
       {blocked ? (
         <span className="text-[12px] text-tx3">
-          Create anyway saves the project as it is: its runs fail to clone until this is fixed (Settings › Repos &amp;
-          Git › Test access).
+          {`Create anyway saves the project as it is: its runs fail to ${
+            r && !r.error && r.write?.state === 'refused' ? 'push' : 'clone'
+          } until this is fixed (Settings › Repos & Git › Test access).`}
         </span>
       ) : null}
     </div>

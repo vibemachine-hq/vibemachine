@@ -14,11 +14,15 @@ export interface HttpGitServer {
   close(): Promise<void>;
 }
 
-/** Serves `root` on `port`; only `user:password` may read and push (anonymous requests get a 401 challenge). */
+/**
+ * Serves `root` on `port`; only `user:password` may read and push (anonymous requests get a 401 challenge).
+ * `readOnly` (VM-2184): a second credential that may read, and gets 403 on the push service like a read-only token.
+ */
 export async function startHttpGit(
   root: string,
   port: number,
   auth: { username: string; password: string },
+  opts: { readOnly?: { username: string; password: string } } = {},
 ): Promise<HttpGitServer> {
   const backend = join(execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim(), 'git-http-backend');
   const seen: string[] = [];
@@ -27,11 +31,17 @@ export async function startHttpGit(
     const header = req.headers.authorization ?? '';
     const given = header.startsWith('Basic ') ? Buffer.from(header.slice(6), 'base64').toString() : '';
     if (given) seen.push(given);
-    if (given !== expected) {
+    const url = new URL(req.url ?? '/', 'http://x');
+    const reader = opts.readOnly ? `${opts.readOnly.username}:${opts.readOnly.password}` : null;
+    if (given === reader) {
+      if (url.searchParams.get('service') === 'git-receive-pack' || url.pathname.endsWith('/git-receive-pack')) {
+        res.writeHead(403).end('write access denied');
+        return;
+      }
+    } else if (given !== expected) {
       res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="git"' }).end();
       return;
     }
-    const url = new URL(req.url ?? '/', 'http://x');
     const child = spawn(backend, [], {
       env: {
         PATH: process.env.PATH,

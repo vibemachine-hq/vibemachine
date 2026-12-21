@@ -25,6 +25,8 @@ const result = (over: Partial<RepoAccessResult>): RepoAccessResult => ({
   heads: 0,
   error: null,
   host_key: null,
+  write: null,
+  protection: null,
   ...over,
 });
 
@@ -113,5 +115,18 @@ describe('RemoteCheckView', () => {
     );
     expect(out).toContain('The SSH host is trusted');
     expect(out).not.toContain('Create anyway');
+  });
+
+  it('a push the remote refuses blocks with a write fix (VM-2184)', () => {
+    const r = result({
+      heads: 1,
+      write: { state: 'refused', message: 'push refused (403): the credential cannot write' },
+    });
+    expect(accessPasses(r)).toBe(false);
+    expect(accessFix(r)).toContain('Paste a credential that can push');
+    expect(accessFix({ ...r, transport: 'ssh' })).toContain('Give this key write access');
+    const out = html(<RemoteCheckView result={r} blocked pending={false} onTrust={() => undefined} />);
+    expect(out).toContain('Read ok · push refused (403): the credential cannot write.');
+    expect(out).toContain('its runs fail to push until this is fixed');
   });
 });

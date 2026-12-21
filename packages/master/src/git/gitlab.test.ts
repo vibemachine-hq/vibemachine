@@ -172,6 +172,19 @@ describe('GitLabProvider (VM-16)', () => {
     });
   });
 
+  it('branch push access: protected and can_push of the token user; a missing branch is null (VM-2184)', async () => {
+    const s = scripted({
+      ...ns,
+      [`GET ${P}/repository/branches/main`]: () => [200, { name: 'main', protected: true, can_push: false }],
+      [`GET ${P}/repository/branches/dev`]: () => [200, { name: 'dev', protected: false, can_push: true }],
+    });
+    const p = provider(s.fetchFn);
+    expect(await p.branchPushAccess('app', 'main')).toEqual({ protected: true, canPush: false });
+    expect(await p.branchPushAccess('app', 'dev')).toEqual({ protected: false, canPush: true });
+    expect(await p.branchPushAccess('app', 'gone')).toBeNull();
+    expect(s.calls.every((c) => c.method === 'GET')).toBe(true);
+  });
+
   describe('mergeBranch', () => {
     const input = { repo: 'app', head: 'vibem/run-1', base: 'main', title: 'Merge run 1', deleteHead: true };
     const merging = (opts: {

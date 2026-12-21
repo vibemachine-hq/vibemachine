@@ -224,14 +224,14 @@ async function sshKeyFor(
 
 /** `vibem repo test` as lines: ok or the error, the key used, an untrusted host's fingerprints and how to accept. */
 function accessLines(r: RepoAccessResult, repo: string): string[] {
-  const out = [
-    r.ok
-      ? `ok: ${r.remote} lists ${r.heads} branch${r.heads === 1 ? '' : 'es'}`
-      : `failed: ${r.error?.message ?? 'unknown error'}`,
-  ];
+  const listed = `${r.remote} lists ${r.heads} branch${r.heads === 1 ? '' : 'es'}`;
+  const out = [r.error ? `failed: ${r.error.message}` : r.ok ? `ok: ${listed}` : `failed: read ok (${listed})`];
+  // Push rights and merge_to protection (VM-2184).
+  if (r.write) out.push(`push: ${r.write.message}`);
+  if (r.protection) out.push(`${r.protection.branch} on ${r.protection.provider}: ${r.protection.message}`);
   if (r.key) {
     out.push(`key: ${r.key.secret ?? 'the project deploy key'}${r.key.fingerprint ? ` (${r.key.fingerprint})` : ''}`);
-    if (!r.ok && r.key.public_key) out.push(`public key: ${r.key.public_key}`);
+    if ((r.error || r.write?.state === 'refused') && r.key.public_key) out.push(`public key: ${r.key.public_key}`);
   }
   if (r.host_key) {
     out.push(
