@@ -7,8 +7,9 @@ import { join } from 'node:path';
 import { generatedRules } from '@vibem/shared';
 import { listenOnTestPort } from '../../master/test/ports.js';
 import { hostGitPath } from '../test/git-path.js';
+import { gitSeeds } from '../test/git-seeds.js';
 import { startHttpGit, type HttpGitServer } from '../test/http-git.js';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   credentialHelperScript,
   hostGit,
@@ -31,18 +32,13 @@ const git = (cwd: string, ...args: string[]) =>
     env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
   }).trim();
 
-/** A bare "remote" with one commit on `main` holding the given files. */
+/** Seeds built once per file and copied per test (VM-1496). */
+const seeds = gitSeeds();
+afterAll(() => seeds.cleanup());
+
+/** A bare "remote" with one commit on `main` holding the given files (its work clone beside it, `<name>-seed`). */
 function remote(name: string, files: Record<string, string>): string {
-  const bare = join(remotes, `${name}.git`);
-  execFileSync('git', ['init', '--quiet', '--bare', '-b', 'main', bare]);
-  const work = join(remotes, `${name}-seed`);
-  execFileSync('git', ['init', '--quiet', '-b', 'main', work]);
-  for (const [f, c] of Object.entries(files))
-    execFileSync('sh', ['-c', `mkdir -p "$(dirname "$1")"; printf %s "$2" > "$1"`, 'sh', join(work, f), c]);
-  git(work, 'add', '-A');
-  git(work, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'seed');
-  git(work, 'push', '--quiet', bare, 'main');
-  return bare;
+  return seeds.copy(remotes, name, files);
 }
 
 const repo = (over: Partial<WorkspaceRepo> & Pick<WorkspaceRepo, 'name' | 'remote'>): WorkspaceRepo => ({

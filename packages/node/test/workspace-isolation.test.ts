@@ -5,9 +5,10 @@ import { appendFile, chmod, mkdtemp, readdir, rm, symlink, writeFile } from 'nod
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WorkspaceManager, type WorkspaceRepo } from '../src/workspace.js';
 import { hostGitPath } from './git-path.js';
+import { gitSeeds } from './git-seeds.js';
 
 let tmp: string;
 
@@ -15,17 +16,11 @@ const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSY
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, { cwd, encoding: 'utf8', env: gitEnv }).trim();
 
-function bareRemote(name: string): string {
-  const bare = join(tmp, `${name}.git`);
-  execFileSync('git', ['init', '--quiet', '--bare', '-b', 'main', bare]);
-  const seed = join(tmp, `${name}-seed`);
-  execFileSync('git', ['init', '--quiet', '-b', 'main', seed]);
-  execFileSync('sh', ['-c', 'echo hi > "$1/README.md"', 'sh', seed]);
-  git(seed, 'add', '-A');
-  git(seed, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'seed');
-  git(seed, 'push', '--quiet', bare, 'main');
-  return bare;
-}
+/** Seeds built once per file and copied per test (VM-1496). */
+const seeds = gitSeeds();
+afterAll(() => seeds.cleanup());
+
+const bareRemote = (name: string): string => seeds.copy(tmp, name, { 'README.md': 'hi\n' });
 
 /** git as the agent inside the run: only the session env. */
 function runGit(cwd: string, env: Record<string, string>, ...args: string[]) {

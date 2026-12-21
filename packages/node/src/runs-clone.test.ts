@@ -10,8 +10,9 @@ import { join } from 'node:path';
 import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
 import type { NodeRunExitMessage, NodeRunStepMessage, RuntimeSpec } from '@vibem/shared';
 import { FakeRuntime } from '@vibem/shared/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { hostGitPath } from '../test/git-path.js';
+import { gitSeeds } from '../test/git-seeds.js';
 import { CLONE_FAILED_EXIT } from './clone-plan.js';
 import { AccountLocks, NodeDataDir } from './data-dir.js';
 import {
@@ -201,14 +202,15 @@ const until = async (cond: () => boolean, ms = 10_000) => {
 };
 const exitOf = (id: string) => reports.find((r) => r.run_id === id);
 
+const seeds = gitSeeds();
+afterAll(() => seeds.cleanup());
+
 beforeEach(async () => {
   tmp = await mkdtemp(join(tmpdir(), 'vibem-runclone-'));
   remotes = join(tmp, 'remotes');
   execFileSync('mkdir', ['-p', remotes]);
-  wsRemote = join(remotes, 'ws.git');
-  execFileSync('git', ['init', '--quiet', '--bare', '-b', 'main', wsRemote]);
-  execFileSync('git', ['init', '--quiet', '-b', 'main', join(remotes, 'ws-seed')]);
-  pushToRemote({ 'a.md': 'a\n' }, 'seed');
+  // `ws.git` and its work clone `ws-seed` (one commit "seed" with a.md), built once per file and copied (VM-1496).
+  wsRemote = seeds.copy(remotes, 'ws', { 'a.md': 'a\n' });
   data = new NodeDataDir(join(tmp, 'data'), { homes: [join(tmp, 'home')] });
   await data.init();
   reports = [];
