@@ -181,7 +181,7 @@ export class SshTarget implements PipelineTargetRunner {
     const dir = mkdtempSync(join(tmpdir(), 'vibem-pipeline-ssh-'));
     chmodSync(dir, 0o700);
     try {
-      const { args, env } = this.connectArgs(dir, t, port, chosen.key, () => value);
+      const { args, env } = sshConnectArgs(dir, t, port, chosen.key, () => value, this.opts.connectTimeoutS);
       args.push('--', `${t.user}@${t.host}`, 'true');
       const timeoutMs = ((this.opts.connectTimeoutS ?? 15) + 15) * 1000;
       const res = await sshOnce(this.opts.sshBin ?? 'ssh', args, env, timeoutMs, signal);
@@ -238,7 +238,14 @@ export class SshTarget implements PipelineTargetRunner {
     const dir = mkdtempSync(join(tmpdir(), 'vibem-pipeline-ssh-'));
     chmodSync(dir, 0o700);
     try {
-      const { args, env } = this.connectArgs(dir, t, port, chosen.key, (name) => ctx.secret(name));
+      const { args, env } = sshConnectArgs(
+        dir,
+        t,
+        port,
+        chosen.key,
+        (name) => ctx.secret(name),
+        this.opts.connectTimeoutS,
+      );
       args.push('--', `${t.user}@${t.host}`, `sh -c ${shellQuote('eval "$(cat)"')}`);
       const marker = outputMarker();
       const script =
@@ -257,84 +264,6 @@ export class SshTarget implements PipelineTargetRunner {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  }
-
-  /**
-   * The `ssh` options of a login to the step's host (one pinned host key, the step's key or password only); the files
-   * go into `dir`, which the caller removes.
-   */
-  private connectArgs(
-    dir: string,
-    t: SshSettings,
-    port: number,
-    hostKey: string,
-    secret: (name: string) => string,
-  ): { args: string[]; env: Record<string, string> } {
-    const knownHosts = join(dir, 'known_hosts');
-    writeFileSync(knownHosts, `${hostPattern({ host: t.host, port })} ${hostKey}\n`, { mode: 0o600 });
-    const args = [
-      '-F',
-      '/dev/null',
-      '-T',
-      '-p',
-      String(port),
-      '-o',
-      'StrictHostKeyChecking=yes',
-      '-o',
-      `UserKnownHostsFile=${knownHosts}`,
-      '-o',
-      'GlobalKnownHostsFile=/dev/null',
-      '-o',
-      'UpdateHostKeys=no',
-      '-o',
-      `HostKeyAlgorithms=${hostKeyAlgorithms(hostKey.split(' ')[0]!)}`,
-      '-o',
-      `ConnectTimeout=${this.opts.connectTimeoutS ?? 15}`,
-      '-o',
-      'ServerAliveInterval=15',
-      '-o',
-      'ServerAliveCountMax=4',
-      '-o',
-      'LogLevel=ERROR',
-    ];
-    const env: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir };
-    if (t.key_secret) {
-      const key = join(dir, 'id');
-      // A PKCS#8 Ed25519 key (as VibeMachine generates them) in OpenSSH's own format, which every OpenSSH reads.
-      const value = openSshPrivateKey(secret(t.key_secret).trim());
-      writeFileSync(key, value.endsWith('\n') ? value : `${value}\n`, { mode: 0o600 });
-      args.push(
-        '-i',
-        key,
-        '-o',
-        'IdentitiesOnly=yes',
-        '-o',
-        'IdentityAgent=none',
-        '-o',
-        'BatchMode=yes',
-        '-o',
-        'PasswordAuthentication=no',
-        '-o',
-        'KbdInteractiveAuthentication=no',
-      );
-    } else {
-      const secretFile = join(dir, 'password');
-      writeFileSync(secretFile, secret(t.password_secret!), { mode: 0o600 });
-      const askpass = join(dir, 'askpass');
-      writeFileSync(askpass, `#!/bin/sh\ncat ${shellQuote(secretFile)}\n`, { mode: 0o700 });
-      Object.assign(env, { SSH_ASKPASS: askpass, SSH_ASKPASS_REQUIRE: 'force', DISPLAY: 'none' });
-      args.push(
-        '-o',
-        'PubkeyAuthentication=no',
-        '-o',
-        'IdentityAgent=none',
-        '-o',
-        'PreferredAuthentications=password,keyboard-interactive',
-        '-o',
-        'NumberOfPasswordPrompts=1',
-      );
-    }
-    return { args, env };
   }
 
   /** The step from a container on `viaNode` (VM-1151): key scans and the login there. */
@@ -466,16 +395,96 @@ export class SshTarget implements PipelineTargetRunner {
   }
 }
 
-/** One `ssh` with stdin closed, its exit code and stderr tail; killed after `timeoutMs` or on abort. */
-function sshOnce(
+/**
+ * The `ssh` options of a login to the step's host (one pinned host key, the step's key or password only); the files
+ * go into `dir`, which the caller removes.
+ */
+export function sshConnectArgs(
+  dir: string,
+  t: Pick<SshSettings, 'host' | 'key_secret' | 'password_secret'>,
+  port: number,
+  hostKey: string,
+  secret: (name: string) => string,
+  connectTimeoutS = 15,
+): { args: string[]; env: Record<string, string> } {
+  const knownHosts = join(dir, 'known_hosts');
+  writeFileSync(knownHosts, `${hostPattern({ host: t.host, port })} ${hostKey}\n`, { mode: 0o600 });
+  const args = [
+    '-F',
+    '/dev/null',
+    '-T',
+    '-p',
+    String(port),
+    '-o',
+    'StrictHostKeyChecking=yes',
+    '-o',
+    `UserKnownHostsFile=${knownHosts}`,
+    '-o',
+    'GlobalKnownHostsFile=/dev/null',
+    '-o',
+    'UpdateHostKeys=no',
+    '-o',
+    `HostKeyAlgorithms=${hostKeyAlgorithms(hostKey.split(' ')[0]!)}`,
+    '-o',
+    `ConnectTimeout=${connectTimeoutS}`,
+    '-o',
+    'ServerAliveInterval=15',
+    '-o',
+    'ServerAliveCountMax=4',
+    '-o',
+    'LogLevel=ERROR',
+  ];
+  const env: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir };
+  if (t.key_secret) {
+    const key = join(dir, 'id');
+    // A PKCS#8 Ed25519 key (as VibeMachine generates them) in OpenSSH's own format, which every OpenSSH reads.
+    const value = openSshPrivateKey(secret(t.key_secret).trim());
+    writeFileSync(key, value.endsWith('\n') ? value : `${value}\n`, { mode: 0o600 });
+    args.push(
+      '-i',
+      key,
+      '-o',
+      'IdentitiesOnly=yes',
+      '-o',
+      'IdentityAgent=none',
+      '-o',
+      'BatchMode=yes',
+      '-o',
+      'PasswordAuthentication=no',
+      '-o',
+      'KbdInteractiveAuthentication=no',
+    );
+  } else {
+    const secretFile = join(dir, 'password');
+    writeFileSync(secretFile, secret(t.password_secret!), { mode: 0o600 });
+    const askpass = join(dir, 'askpass');
+    writeFileSync(askpass, `#!/bin/sh\ncat ${shellQuote(secretFile)}\n`, { mode: 0o700 });
+    Object.assign(env, { SSH_ASKPASS: askpass, SSH_ASKPASS_REQUIRE: 'force', DISPLAY: 'none' });
+    args.push(
+      '-o',
+      'PubkeyAuthentication=no',
+      '-o',
+      'IdentityAgent=none',
+      '-o',
+      'PreferredAuthentications=password,keyboard-interactive',
+      '-o',
+      'NumberOfPasswordPrompts=1',
+    );
+  }
+  return { args, env };
+}
+
+/** One `ssh` with stdin closed: its exit code, stdout head and stderr tail; killed after `timeoutMs` or on abort. */
+export function sshOnce(
   bin: string,
   args: string[],
   env: Record<string, string>,
   timeoutMs: number,
   signal?: AbortSignal,
-): Promise<{ code: number | null; stderr: string }> {
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, { env, stdio: ['ignore', 'ignore', 'pipe'], detached: true });
+    const child = spawn(bin, args, { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    let stdout = '';
     let stderr = '';
     const kill = () => {
       try {
@@ -486,6 +495,9 @@ function sshOnce(
     };
     const timer = setTimeout(kill, timeoutMs);
     signal?.addEventListener('abort', kill, { once: true });
+    child.stdout.setEncoding('utf8').on('data', (d: string) => {
+      if (stdout.length < STDERR_TAIL) stdout += d;
+    });
     child.stderr.setEncoding('utf8').on('data', (d: string) => {
       stderr = (stderr + d).slice(-STDERR_TAIL);
     });
@@ -499,7 +511,14 @@ function sshOnce(
     });
     child.on('close', (code) => {
       done();
-      resolve({ code, stderr });
+      resolve({ code, stdout: stdout.slice(0, STDERR_TAIL), stderr });
     });
   });
 }
+
+/** ssh's own refusal of a login (not the remote command's). */
+export const SSH_LOGIN_REFUSED =
+  /permission denied \((?:publickey|password|keyboard-interactive|[a-z,-]+)\)|authentication fail|too many authentication failures|no supported authentication/i;
+/** ssh could not reach the host at all. */
+export const SSH_UNREACHABLE =
+  /could not resolve hostname|connection refused|connection timed out|operation timed out|no route to host|network is unreachable/i;
