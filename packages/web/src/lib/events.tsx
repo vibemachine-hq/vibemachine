@@ -5,6 +5,9 @@
  * loses nothing); when the master asks for a resync, every query is refetched. When the socket keeps failing while the
  * master answers over REST (a proxy without WebSocket upgrades, VM-2094), the state is `degraded`: the shell names the
  * cause and the shown queries are refetched every {@link POLL_MS} until the socket opens again.
+ * Views kept live from raw events outside the query cache (a run's or a controller chat's transcript, VM-2177) read
+ * again on {@link useResync}: after a reconnect (live-only `run.event` entries are not replayed) and on every poll while
+ * degraded, so a chat never misses a reply until it is left and opened again.
  */
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -103,6 +106,35 @@ function invalidate(client: QueryClient, roots: Iterable<string>): void {
 
 const LiveContext = createContext<LiveState>('connecting');
 
+/**
+ * What a live view (a running transcript, a controller chat) says instead of "live" while the socket is down (VM-2177):
+ * `reconnecting` (dropped, reconnecting), `polling` (refused, refetched every {@link POLL_MS}), else null.
+ */
+export function notLiveMark(state: LiveState): 'reconnecting' | 'polling' | null {
+  return state === 'reconnecting' ? 'reconnecting' : state === 'degraded' ? 'polling' : null;
+}
+
+/** Counts the times live-only data must be read again: a reopened socket, a poll while degraded (VM-2177). */
+const ResyncContext = createContext(0);
+
+/**
+ * Calls `fn` whenever what the socket streams live-only may have been missed (VM-2177): the socket reopened after a drop,
+ * or a poll tick while it is refused. Not on mount (the view loads by itself).
+ */
+export function useResync(fn: () => void): void {
+  const tick = useContext(ResyncContext);
+  const ref = useRef(fn);
+  useEffect(() => {
+    ref.current = fn;
+  });
+  const seen = useRef(tick);
+  useEffect(() => {
+    if (seen.current === tick) return;
+    seen.current = tick;
+    ref.current();
+  }, [tick]);
+}
+
 export function useLiveState(): LiveState {
   return useContext(LiveContext);
 }
@@ -140,6 +172,7 @@ export function useEventListener(handler: Listener): void {
 export function EventsProvider({ children, enabled }: { children: ReactNode; enabled: boolean }) {
   const client = useQueryClient();
   const [state, setState] = useState<LiveState>('connecting');
+  const [resync, setResync] = useState(0);
   const [listeners] = useState(() => new Set<Listener>());
 
   useEffect(() => {
@@ -154,7 +187,12 @@ export function EventsProvider({ children, enabled }: { children: ReactNode; ena
     // Socket refused, master up (VM-2094): poll the shown queries instead of waiting for events.
     let poll: ReturnType<typeof setInterval> | undefined;
     const degrade = (on: boolean) => {
-      if (on && poll === undefined) poll = setInterval(() => void client.refetchQueries({ type: 'active' }), POLL_MS);
+      if (on && poll === undefined) {
+        poll = setInterval(() => {
+          void client.refetchQueries({ type: 'active' });
+          setResync((n) => n + 1);
+        }, POLL_MS);
+      }
       if (!on && poll !== undefined) {
         clearInterval(poll);
         poll = undefined;
@@ -165,7 +203,11 @@ export function EventsProvider({ children, enabled }: { children: ReactNode; ena
       socket = new WebSocket(eventsUrl(location, lastSeq));
       socket.onopen = () => {
         // After a drop the cached data may be stale (events while away are replayed, but be sure).
-        if (attempt > 0) void client.invalidateQueries();
+        // Live-only `run.event` entries are not replayed: transcripts read what they missed (VM-2177).
+        if (attempt > 0) {
+          void client.invalidateQueries();
+          setResync((n) => n + 1);
+        }
         attempt = 0;
         degrade(false);
         setState('live');
@@ -239,7 +281,9 @@ export function EventsProvider({ children, enabled }: { children: ReactNode; ena
 
   return (
     <ListenersContext.Provider value={listeners}>
-      <LiveContext.Provider value={state}>{children}</LiveContext.Provider>
+      <LiveContext.Provider value={state}>
+        <ResyncContext.Provider value={resync}>{children}</ResyncContext.Provider>
+      </LiveContext.Provider>
     </ListenersContext.Provider>
   );
 }

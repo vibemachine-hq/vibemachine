@@ -576,7 +576,7 @@ test('chat: controller chat status bar and composer', { tag: ['@both'] }, async 
 });
 
 test('chat: controller send and queue', { tag: ['@smoke', '@both'] }, async ({ page }, info) => {
-  test.setTimeout(2 * 30_000);
+  test.setTimeout(3 * 30_000);
   await part(
     page,
     'controller chat: messages sent mid-turn wait in the Queued block, editable and removable (task VM-173)',
@@ -743,6 +743,114 @@ test('chat: controller send and queue', { tag: ['@smoke', '@both'] }, async ({ p
       await settle(page);
       await expect(page.getByText(TEXT)).toHaveCount(1);
       await check(page, w, info, 'controller-dup-reloaded');
+    },
+  );
+  await part(
+    page,
+    'replies show live with the service worker on — global, second chat, project — and after a dropped socket (VM-2177)',
+    async () => {
+      const w = watch(page);
+      const shop = await api<Item>(page, '/projects/shop');
+      const main = await api<Item>(page, '/controller');
+      const chats = await api<{ items: { id: string; title: string }[] }>(page, '/controller/chats');
+      const side = chats.items.find((c) => c.title === 'Node pi is slow')!;
+      const second = await api<Item>(page, `/controller?chat=${side.id}`);
+      const project = await api<Item>(page, '/projects/shop/controller');
+      // The events socket passes through; the test adds events, drops it and refuses reconnects while `down`.
+      const sockets: WebSocketRoute[] = [];
+      let down = false;
+      await page.routeWebSocket(/\/api\/v1\/events/, (ws) => {
+        if (down) return void ws.close({ code: 1011, reason: 'down' });
+        ws.connectToServer();
+        sockets.push(ws);
+      });
+      // Replies stored while the socket was down: served after the stored transcript (normalized format).
+      const missed = new Map<string, { seq: number; at: string; events: unknown[] }[]>();
+      await page.route('**/api/v1/runs/*/transcript**', async (r) => {
+        const url = new URL(r.request().url());
+        const extra = missed.get(url.pathname.split('/')[4] ?? '') ?? [];
+        if (url.searchParams.get('format') === 'raw' || !extra.length) return r.fallback();
+        const res = await r.fetch();
+        const body = (await res.json()) as {
+          items: { seq: number }[];
+          last_seq: number;
+          next_after_seq: number | null;
+        };
+        const after = Number(url.searchParams.get('after_seq') ?? 0);
+        const items = [...body.items, ...extra.filter((e) => e.seq > after)];
+        await r.fulfill({ response: res, json: { ...body, items, last_seq: extra.at(-1)!.seq, next_after_seq: null } });
+      });
+      const lastSeq = async (runId: string) =>
+        (await api<{ last_seq: number }>(page, `/runs/${runId}/transcript?format=normalized&limit=1`)).last_seq;
+      const reply = (seq: number, text: string) => ({
+        seq,
+        at: new Date().toISOString(),
+        events: [{ kind: 'text', text }],
+      });
+      const targets = [
+        { name: 'global', path: '/controller', run: main, projectId: main.project_id },
+        { name: 'second chat', path: `/controller?chat=${side.id}`, run: second, projectId: main.project_id },
+        { name: 'project', path: '/projects/shop/controller', run: project, projectId: shop.id },
+      ];
+      for (const t of targets) {
+        await page.goto(`${base()}${t.path}`);
+        await settle(page);
+        // The shipped service worker controls the page (127.0.0.1 is a secure context).
+        await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: loadMs(15_000) });
+        await expect.poll(() => sockets.length, { message: `${t.name}: events socket` }).toBeGreaterThan(0);
+        const transcript = page.getByRole('region', { name: 'Transcript' }).last();
+        const seq = (await lastSeq(t.run.id)) + 1;
+        const text = `Live reply in the ${t.name} chat.`;
+        sockets.at(-1)!.send(
+          JSON.stringify({
+            type: 'run.event',
+            project_id: t.projectId,
+            actor: 'system',
+            run_id: t.run.id,
+            data: { run_id: t.run.id, entries: [reply(seq, text)] },
+          }),
+        );
+        await expect(transcript.getByText(text), `${t.name}: reply without navigation`).toBeVisible({
+          timeout: loadMs(5000),
+        });
+      }
+      // Fetched through the controlling worker, the controller endpoints and an app path get the network's answer.
+      const fetched = await page.evaluate(async () =>
+        Promise.all(
+          ['/api/v1/controller', '/api/v1/projects/shop/controller', '/controller'].map(async (u) => {
+            const res = await fetch(u, { credentials: 'same-origin' });
+            return [res.status, (res.headers.get('content-type') ?? '').split(';')[0]];
+          }),
+        ),
+      );
+      expect(fetched).toEqual([
+        [200, 'application/json'],
+        [200, 'application/json'],
+        [200, 'text/html'],
+      ]);
+      // The socket drops (its reconnects refused): the chat says it is not live, and the reply stored meanwhile shows
+      // once the socket is back, without leaving the chat.
+      await page.goto(`${base()}/controller`);
+      await settle(page);
+      const transcript = page.getByRole('region', { name: 'Transcript' }).last();
+      await expect.poll(() => sockets.length).toBeGreaterThan(0);
+      down = true;
+      await sockets.at(-1)!.close({ code: 1011, reason: 'dropped' });
+      await expect(page.getByTestId('transcript-reconnecting').first()).toBeAttached({ timeout: loadMs(5000) });
+      const text = 'Stored while the socket was down.';
+      missed.set(main.id, [reply((await lastSeq(main.id)) + 1, text)]);
+      await expect(transcript.getByText(text)).toHaveCount(0);
+      down = false;
+      // Back online: the page reconnects at once instead of after its back-off.
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      // A reconnect attempt already under way waits for its back-off (at most 8 s); a refused socket polls every 15 s.
+      await expect(transcript.getByText(text), 'missed reply after the reconnect').toBeVisible({
+        timeout: loadMs(20_000),
+      });
+      await expect(page.getByTestId('transcript-reconnecting')).toHaveCount(0);
+      // The refused reconnects log WebSocket errors in the console: wanted here.
+      w.problems = w.problems.filter((p) => !p.includes('WebSocket'));
+      await check(page, w, info, 'controller-live-sw');
     },
   );
 });

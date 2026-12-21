@@ -1,9 +1,12 @@
 // VibeMachine service worker (task 85, SPEC §14): makes the web UI installable and gives it an offline shell.
 // - Never touches the API or the event stream: `/api/*` and non-GET requests go straight to the network (except the
-//   share target's POST /share, below).
+//   share target's POST /share, below). So do requests that are no static file (a path without a file extension that
+//   is no navigation), `only-if-cached` and range requests: the worker does not answer them at all (VM-2177: a fetch of
+//   an app path went through the static file cache and failed with ERR_CACHE_MISS). `route()` decides.
 // - Navigations: network first; offline, the cached app shell (index.html) loads and says the master is unreachable.
 // - Hashed bundles (`/assets/*`) are immutable: cache first, kept to the newest ASSETS_MAX entries.
 // - Other static files (icons, fonts, manifest): stale while revalidate.
+// - A request the worker answers and cannot serve (cache error, a failed read) goes to the network as it is.
 // Web Push (task 86): `push` shows the master's notification, a click opens (or focuses) its deep link; an open app
 // window routes there itself without a reload (task VM-935). Inbox items
 // carry up to two answer buttons (task 488): pressing one POSTs its signed one-time answer link and shows the result.
@@ -82,7 +85,9 @@ async function staticFile(request) {
       return res;
     })
     .catch(() => undefined);
-  return hit ?? (await fresh) ?? Response.error();
+  const res = hit ?? (await fresh);
+  if (!res) throw new Error('static file unreachable');
+  return res;
 }
 
 const formText = (form, name) => {
@@ -134,18 +139,37 @@ async function share(request) {
   }
 }
 
+/** Static files the worker caches outside `/assets/`: a file name with one of these extensions. */
+const STATIC_FILE = /\.(?:svg|png|ico|webp|jpe?g|gif|woff2?|ttf|otf|webmanifest|json|txt|css|js)$/i;
+
+/**
+ * How the worker answers a request (VM-2177): `share`, `navigation`, `asset`, `static`, or null = not at all (the
+ * browser fetches it from the network as if there were no worker). Only same-origin GETs of the app shell, the hashed
+ * bundles and static files are answered; never `/api/*`, the worker itself, app paths fetched as data, or requests the
+ * browser must serve itself (`only-if-cached`, ranges).
+ */
+function route(request) {
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return null;
+  if (request.method === 'POST' && url.pathname === '/share') return 'share';
+  if (request.method !== 'GET') return null;
+  if (url.pathname === '/api' || url.pathname.startsWith('/api/') || url.pathname === '/sw.js') return null;
+  if (request.cache === 'only-if-cached' || request.headers.has('range')) return null;
+  if (request.mode === 'navigate') return 'navigation';
+  if (url.pathname.startsWith('/assets/')) return 'asset';
+  if (STATIC_FILE.test(url.pathname)) return 'static';
+  return null;
+}
+
+const HANDLERS = { share, navigation, asset, static: staticFile };
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  const url = new URL(request.url);
-  if (request.method === 'POST' && url.origin === self.location.origin && url.pathname === '/share') {
-    return event.respondWith(share(request));
-  }
-  if (request.method !== 'GET') return;
-  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
-  if (request.mode === 'navigate') return event.respondWith(navigation(request));
-  if (url.pathname.startsWith('/assets/')) return event.respondWith(asset(request));
-  if (url.pathname === '/sw.js') return;
-  event.respondWith(staticFile(request));
+  const kind = route(request);
+  if (!kind) return;
+  // The share target reads the body: nothing to fall back to. Every other answer falls back to the network.
+  if (kind === 'share') return event.respondWith(share(request));
+  event.respondWith(HANDLERS[kind](request).catch(() => fetch(request)));
 });
 
 self.addEventListener('push', (event) => {

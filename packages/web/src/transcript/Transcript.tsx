@@ -36,7 +36,7 @@ import {
 import { chatRequestAnswerLines, type ChatRequestMessageVerb } from '@vibem/shared';
 import { createPortal } from 'react-dom';
 import { api, errorMessage } from '../lib/api.js';
-import { useEventListener } from '../lib/events.js';
+import { notLiveMark, useEventListener, useLiveState, useResync } from '../lib/events.js';
 import { DayDivider } from '../ui/DayDivider.js';
 import { ago, clock, fullTime, messageFullTime, messageTime, plural, tokens, usd } from '../ui/format.js';
 import { Chip, Pill, SCROLL_FADE } from '../ui/kit.js';
@@ -117,6 +117,11 @@ export function useRunTranscript(runId: string, live: boolean, fetchPage?: Fetch
       void store.loader.load('raw');
     }
   }, [live, store]);
+  // A dropped or refused events socket misses entries (they are not replayed): read them from the store (VM-2177).
+  useResync(() => {
+    void store.loader.load('normalized');
+    void store.loader.load('raw');
+  });
   useEventListener((e) => {
     if (e.type !== 'run.event') return;
     const data = e.data as { run_id?: string; entries?: unknown } | undefined;
@@ -243,7 +248,24 @@ function TranscriptToolbar({
   stats,
   compact,
 }: ToolbarProps) {
-  const liveDot = !live ? null : offline ? (
+  // The events socket is down or refused (VM-2177): the transcript is not live, say so instead of pulsing "live". A
+  // chat (compact) says it while its session sleeps too: a reply would not show until the socket is back or polled.
+  const socket = useLiveState();
+  const mark = live || compact ? notLiveMark(socket) : null;
+  const socketDown = mark !== null;
+  const markTitle =
+    mark === 'polling'
+      ? 'Not live: live updates are unavailable, new messages show within 15 s'
+      : 'Not live: reconnecting to the master, new messages show once it is back';
+  const liveDot = mark ? (
+    <span
+      className="inline-flex items-center gap-1 text-yellow"
+      data-testid="transcript-reconnecting"
+      title={markTitle}
+    >
+      <span className="size-1.5 rounded-full bg-yellow" aria-hidden="true" /> {mark}
+    </span>
+  ) : !live ? null : offline ? (
     <span className="inline-flex items-center gap-1 text-red" data-testid="transcript-offline">
       <span className="size-1.5 rounded-full bg-red" aria-hidden="true" /> node offline
     </span>
@@ -258,6 +280,18 @@ function TranscriptToolbar({
   if (compact) {
     return (
       <div className="flex min-w-0 items-center gap-1.5">
+        {/* The chat bar is full: a labelled dot; the shell's banner or status strip says it in words. */}
+        {socketDown ? (
+          <span
+            role="img"
+            aria-label={markTitle}
+            title={markTitle}
+            data-testid="transcript-reconnecting"
+            className="inline-flex size-4 shrink-0 items-center justify-center"
+          >
+            <span className="size-2 rounded-full bg-yellow" aria-hidden="true" />
+          </span>
+        ) : null}
         <StatsPopover live={live && !offline} summary={stats.cost !== null ? usd(stats.cost) : counted}>
           <p>{counted}</p>
           <p title="input / output tokens (cache read + write)">{usage}</p>
