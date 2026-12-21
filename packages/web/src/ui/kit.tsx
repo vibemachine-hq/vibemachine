@@ -4,6 +4,7 @@
  */
 import type { ReactNode } from 'react';
 import { errorField, errorMessage } from '../lib/api.js';
+import { plainTerm, useKitMode } from './simple.js';
 
 export type Tone = 'gray' | 'tx2' | 'tx3' | 'blue' | 'yellow' | 'teal' | 'green' | 'red' | 'ac';
 
@@ -168,12 +169,16 @@ export function NodeStatePill({ state }: { state: string }) {
   return <Pill tone={state === 'ready' ? 'green' : state === 'unreachable' ? 'red' : statusTone(state)}>{state}</Pill>;
 }
 
-/** Run mode in mono: dev blue, test yellow, merge teal, controller/chat gray. */
+/**
+ * Run mode: dev blue, test yellow, merge teal, controller/chat gray. Expert mode shows the mode token in mono; simple
+ * mode its plain word (Build, Check, Merge in; VM-2197) in the normal font.
+ */
 export function ModePill({ mode }: { mode: string }) {
   const tone: Tone = mode === 'dev' ? 'blue' : mode === 'test' ? 'yellow' : mode === 'merge' ? 'teal' : 'gray';
+  const simple = useKitMode() === 'simple';
   return (
-    <Pill tone={tone} mono>
-      {mode}
+    <Pill tone={tone} mono={!simple}>
+      {simple ? plainTerm(mode, 'simple') : mode}
     </Pill>
   );
 }

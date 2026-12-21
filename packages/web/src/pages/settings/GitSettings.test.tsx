@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { TestRemote } from './GitSettings.js';
+import { CheckPill, scopeLine, TestRemote } from './GitSettings.js';
 import { SECRETS_KEY } from './VaultSettings.js';
 
 describe('Test a remote credential picker', () => {
@@ -30,5 +30,25 @@ describe('Test a remote credential picker', () => {
     expect(html).not.toContain('VIBEM_VAPID_KEYS');
     expect(html).not.toContain('VIBEM_DEPLOY_KEY_SHOP');
     expect(html).not.toContain('VIBEM_ACCOUNT_CLAUDE');
+  });
+});
+
+describe('Git providers check pill (VM-2187)', () => {
+  it('a scope refusal reads "missing scope <x>" in yellow, not "unreachable"', () => {
+    const scope = renderToString(
+      <CheckPill
+        ok={false}
+        error="Gitea refused GET /orgs/vibem-it (403): token does not have at least one of required scope(s): [read:organization]"
+      />,
+    );
+    expect(scope).toContain('missing scope read:organization');
+    expect(scope).toContain('var(--yellow)');
+    expect(scope).not.toContain('unreachable');
+    expect(renderToString(<CheckPill ok={false} error="connect ECONNREFUSED" />)).toContain('unreachable');
+    expect(renderToString(<CheckPill ok error={null} />)).toContain('reachable');
+    expect(scopeLine('token does not have at least one of required scope(s): [write:repository]')).toMatch(
+      /^Missing scope write:repository: the server answers, the token may not do this/,
+    );
+    expect(scopeLine(null)).toBe('unreachable');
   });
 });

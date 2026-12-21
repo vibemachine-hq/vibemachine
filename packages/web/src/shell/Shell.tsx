@@ -56,6 +56,7 @@ import { CommandPalette } from './CommandPalette.js';
 import { Logo } from './Logo.js';
 import { useMoreBelow } from './moreBelow.js';
 import { NAV, NAV_LOW, PHONE_TABS, isActive, navFor, titleOf, type NavCounts, type NavItem } from './nav.js';
+import { UiModeProvider } from '../ui/simple.js';
 import { useSetUiMode, useUiMode } from '../ui/uiMode.js';
 import { PHONE_BAR_ROW, PhoneBarSlot } from './phoneBar.js';
 import { useKeyboardUp, usePhoneFrame } from '../ui/media.js';
@@ -162,6 +163,7 @@ export function Shell({ children }: { children: ReactNode }) {
   useEffect(() => listenForWorkerNavigation((url) => void navigate(url)), [navigate]);
 
   const [pageTitle, setPageTitle] = useState<string | null>(null);
+  const uiMode = useUiMode();
 
   // The command palette (task 72) lives here, outside the top bar: the bar switches between its desktop and phone
   // forms when the phone frame starts or ends (a resize, a rotation, a full-page capture), and an open palette
@@ -228,66 +230,71 @@ export function Shell({ children }: { children: ReactNode }) {
   );
 
   return (
-    <div className="flex h-full min-h-0 bg-bg text-tx">
-      <SkipLink />
-      <Sidebar rail={rail} onToggle={toggleRail} counts={counts} pathname={pathname} />
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {frame ? (
-          // The phone frame: one top bar (VM-1625) and one status strip instead of the banners (VM-1626); both slide
-          // away while #main scrolls down and come back on the way up (VM-1627). The danger strip always stays. Only a
-          // change of the hidden state slides; a height change of the hidden chrome moves it at once (VM-1838).
-          <>
-            <div
-              ref={chromeRef}
-              data-testid="phone-chrome"
-              data-hidden={chromeHidden ? '' : undefined}
-              inert={chromeHidden || undefined}
-              className={`relative z-10 flex shrink-0 flex-col ${chromeSliding ? 'transition-[margin-top] duration-200 ease-out motion-reduce:transition-none' : ''}`}
-              style={{ marginTop: chromeHidden ? -chromeHeight : 0 }}
-            >
+    // The simple mode kit (VM-2197) reads the mode from here: ExpertOnly, OnDemand, usePlain, ModePill.
+    <UiModeProvider mode={uiMode}>
+      <div className="flex h-full min-h-0 bg-bg text-tx">
+        <SkipLink />
+        <Sidebar rail={rail} onToggle={toggleRail} counts={counts} pathname={pathname} />
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          {frame ? (
+            // The phone frame: one top bar (VM-1625) and one status strip instead of the banners (VM-1626); both slide
+            // away while #main scrolls down and come back on the way up (VM-1627). The danger strip always stays. Only a
+            // change of the hidden state slides; a height change of the hidden chrome moves it at once (VM-1838).
+            <>
+              <div
+                ref={chromeRef}
+                data-testid="phone-chrome"
+                data-hidden={chromeHidden ? '' : undefined}
+                inert={chromeHidden || undefined}
+                className={`relative z-10 flex shrink-0 flex-col ${chromeSliding ? 'transition-[margin-top] duration-200 ease-out motion-reduce:transition-none' : ''}`}
+                style={{ marginTop: chromeHidden ? -chromeHeight : 0 }}
+              >
+                {topBar}
+                <PhoneStatus pathname={pathname} live={live} update={update} pages={pageStatus} />
+              </div>
+              <DangerBanner />
+            </>
+          ) : (
+            <>
               {topBar}
-              <PhoneStatus pathname={pathname} live={live} update={update} pages={pageStatus} />
-            </div>
-            <DangerBanner />
-          </>
-        ) : (
-          <>
-            {topBar}
-            {live === 'reconnecting' || live === 'degraded' ? <ReconnectBanner degraded={live === 'degraded'} /> : null}
-            {update.state !== 'current' ? <UpdateBanner state={update.state} onReload={update.reload} /> : null}
-            <DangerBanner />
-            {/* Task 530: where runs would start — the Dashboard and project pages. */}
-            {pathname === '/' ? (
-              <SchedulerBanner />
-            ) : pathname.startsWith('/projects/') && projectSlugOf(pathname) ? (
-              <SchedulerBanner projectSlug={projectSlugOf(pathname)!} />
-            ) : null}
-          </>
-        )}
-        <main
-          id="main"
-          // The skip link's target (VM-2054): focusable from script only, so the next Tab is the page's first control.
-          tabIndex={-1}
-          data-chrome={chromeHidden ? 'hidden' : undefined}
-          // Phone: the fixed bottom tabs (52 px + border) cover the end of #main. The bottom padding lets the content end
-          // above them; the scroll padding keeps a control scrolled into view by Tab above them too (VM-2060, WCAG 2.4.11).
-          className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] outline-none px-6 py-5 land:px-3 land:py-2 max-md:px-3 max-md:pt-3 max-md:pb-[calc(76px+env(safe-area-inset-bottom))] max-md:scroll-pb-[calc(64px+env(safe-area-inset-bottom))]"
-        >
-          <PhoneBarSlot.Provider value={projectBar ? barSlot : null}>
-            <StatusRegistry.Provider value={frame ? statusRegistry : null}>
-              <PageTitleContext.Provider value={setPageTitle}>
-                {/* A render error stays in the page body; the shell keeps working (VM-2095). */}
-                <ErrorBoundary scope="page" resetKey={pathname}>
-                  {children}
-                </ErrorBoundary>
-              </PageTitleContext.Provider>
-            </StatusRegistry.Provider>
-          </PhoneBarSlot.Provider>
-        </main>
+              {live === 'reconnecting' || live === 'degraded' ? (
+                <ReconnectBanner degraded={live === 'degraded'} />
+              ) : null}
+              {update.state !== 'current' ? <UpdateBanner state={update.state} onReload={update.reload} /> : null}
+              <DangerBanner />
+              {/* Task 530: where runs would start — the Dashboard and project pages. */}
+              {pathname === '/' ? (
+                <SchedulerBanner />
+              ) : pathname.startsWith('/projects/') && projectSlugOf(pathname) ? (
+                <SchedulerBanner projectSlug={projectSlugOf(pathname)!} />
+              ) : null}
+            </>
+          )}
+          <main
+            id="main"
+            // The skip link's target (VM-2054): focusable from script only, so the next Tab is the page's first control.
+            tabIndex={-1}
+            data-chrome={chromeHidden ? 'hidden' : undefined}
+            // Phone: the fixed bottom tabs (52 px + border) cover the end of #main. The bottom padding lets the content end
+            // above them; the scroll padding keeps a control scrolled into view by Tab above them too (VM-2060, WCAG 2.4.11).
+            className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] outline-none px-6 py-5 land:px-3 land:py-2 max-md:px-3 max-md:pt-3 max-md:pb-[calc(76px+env(safe-area-inset-bottom))] max-md:scroll-pb-[calc(64px+env(safe-area-inset-bottom))]"
+          >
+            <PhoneBarSlot.Provider value={projectBar ? barSlot : null}>
+              <StatusRegistry.Provider value={frame ? statusRegistry : null}>
+                <PageTitleContext.Provider value={setPageTitle}>
+                  {/* A render error stays in the page body; the shell keeps working (VM-2095). */}
+                  <ErrorBoundary scope="page" resetKey={pathname}>
+                    {children}
+                  </ErrorBoundary>
+                </PageTitleContext.Provider>
+              </StatusRegistry.Provider>
+            </PhoneBarSlot.Provider>
+          </main>
+        </div>
+        <BottomTabs counts={counts} pathname={pathname} hidden={keyboard} />
+        <CommandPalette open={palette} onClose={() => setPalette(false)} initialQuery={searchText} />
       </div>
-      <BottomTabs counts={counts} pathname={pathname} hidden={keyboard} />
-      <CommandPalette open={palette} onClose={() => setPalette(false)} initialQuery={searchText} />
-    </div>
+    </UiModeProvider>
   );
 }
 
