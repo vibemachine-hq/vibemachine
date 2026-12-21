@@ -73,9 +73,9 @@ export default tseslint.config(
     },
   },
   {
-    // Design runs' tool scripts (VM-1615): Node scripts whose page.evaluate callbacks run in the browser. Their
-    // `/* global document, window */` comments stay valid (no redeclare error for a built-in global).
-    files: ['docs/design/**/*.{js,mjs}'],
+    // Design and research runs' tool scripts (VM-1615, VM-2211): Node scripts whose page.evaluate callbacks run in the
+    // browser. Their `/* global document, window */` comments stay valid (no redeclare error for a built-in global).
+    files: ['docs/design/**/*.{js,mjs}', 'docs/research/**/*.{js,mjs}'],
     languageOptions: { globals: { ...globals.node, ...globals.browser } },
     rules: { 'no-redeclare': ['error', { builtinGlobals: false }] },
   },
