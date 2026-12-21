@@ -27,7 +27,7 @@ export function accessFix(r: RepoAccessResult): string | null {
     case 'auth_failed':
       return ssh
         ? 'Add the public key below on the remote as a deploy key with write access, or give another key.'
-        : 'Paste a credential that can read and push this repository (user:password or an access token), or check the one given.';
+        : 'Paste a credential that can read and push this repository (user:password or an access token), or check the one given; also check the owner and name in the URL (some hosts refuse unknown repositories this way).';
     case 'not_found':
       return ssh
         ? 'Check the owner and name in the URL. A private repository also answers this when the remote does not know the key.'
