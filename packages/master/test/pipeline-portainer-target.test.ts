@@ -278,3 +278,54 @@ describe('portainer target (VM-850)', () => {
     expect(requests).toEqual([]);
   });
 });
+
+describe('portainer dry-run login (VM-2192)', () => {
+  const pipeline = { id: 'P1', project_id: 'PRJ', name: 'x' };
+  const signal = () => new AbortController().signal;
+  const read =
+    (secrets: Record<string, string> = { PORTAINER_TOKEN: TOKEN }) =>
+    (name: string) => {
+      if (!(name in secrets)) throw new Error(`secret ${name} not found`);
+      return secrets[name]!;
+    };
+
+  it('lists the environments with the token and finds the step one by id or name; runs nothing', async () => {
+    const t = new PortainerTarget({
+      node: { runOnNode: () => Promise.reject(new Error('the dry-run runs nothing')) },
+      integration: () => integration(),
+    });
+    expect(await t.dryRun(step(), pipeline, signal(), read())).toEqual([
+      { check: 'login', status: 'ok', detail: `Portainer ${url} accepts the token; environment local (id 1)` },
+    ]);
+    expect(await t.dryRun(step({ endpoint: 'local' }), pipeline, signal(), read())).toMatchObject([{ status: 'ok' }]);
+    expect(requests).toEqual([
+      { method: 'GET', path: '/api/endpoints', key: TOKEN },
+      { method: 'GET', path: '/api/endpoints', key: TOKEN },
+    ]);
+    const other = await t.dryRun(step({ endpoint: 'prod' }), pipeline, signal(), read());
+    expect(other[1]).toMatchObject({ check: 'environment', status: 'error' });
+    expect(other[1]!.detail).toContain('no environment prod the token may see; it sees local (1). Fix:');
+    // Without a secret reader (the old callers) there is no login.
+    expect(await t.dryRun(step(), pipeline, signal())).toEqual([]);
+  });
+
+  it('a refused token, a missing or external secret, a wrong url and an unreachable Portainer', async () => {
+    const t = target();
+    const refused = await t.dryRun(step(), pipeline, signal(), read({ PORTAINER_TOKEN: 'wrong' }));
+    expect(refused).toMatchObject([{ check: 'login', status: 'error' }]);
+    expect(refused[0]!.detail).toContain('Portainer refused the API token PORTAINER_TOKEN (HTTP 401: Unauthorized)');
+    expect(refused[0]!.detail).toContain('Fix: create an access token in Portainer');
+    expect(refused[0]!.detail).not.toContain('wrong');
+    expect(await t.dryRun(step(), pipeline, signal(), read({}))).toEqual([
+      { check: 'login', status: 'error', detail: 'secret PORTAINER_TOKEN not found' },
+    ]);
+    expect(await t.dryRun(step(), pipeline, signal(), () => null)).toMatchObject([
+      { status: 'warn', detail: expect.stringContaining('external ref') },
+    ]);
+    const wrongUrl = await target(integration({ url: `${url}/api` })).dryRun(step(), pipeline, signal(), read());
+    expect(wrongUrl[0]).toMatchObject({ status: 'error', detail: expect.stringContaining('HTTP 404') });
+    expect(wrongUrl[0]!.detail).toContain('without /api');
+    const away = await target(integration({ url: 'http://127.0.0.1:1' })).dryRun(step(), pipeline, signal(), read());
+    expect(away[0]).toMatchObject({ status: 'warn', detail: expect.stringContaining('the master cannot reach') });
+  });
+});
