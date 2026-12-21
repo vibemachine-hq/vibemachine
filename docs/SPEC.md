@@ -3021,7 +3021,14 @@ dev|test|merge] [--global]`.
   type `merge`, priority 0, label `merge`, the branch's files and how to merge it) and seeds the project's
   agent-editable prompt `merge-rules` (the `merge.md` above), which merge runs get in their prompt. The run's tasks
   in `review` get a dependency on that merge task (VM-529): their work is not on `merge_to` until it is merged, so test
-  runs wait for it (a merge task in `review` or `done` satisfies it). **Test runs get only merged work (VM-529):**
+  runs wait for it (a merge task in `review` or `done` satisfies it). A merge the remote refuses (VM-2183,
+  `mergeRefusedByRemote`: branch protection, rulesets, a pre-receive hook, a credential without push to `merge_to`;
+  not a moved `merge_to` or a network error) files the same merge task in `backlog` with label `merge-blocked` (the
+  remote's message and the fixes; no run starts it before the owner makes it ready), the run's review tasks depend on
+  it and get a `merge blocked: <repo> — …` note on top of their handoff, and one `health` inbox item per repo (key
+  `merge-refused:<project>:<repo>`) names `merge_to`, the message and the fixes: let the VibeMachine user push to
+  `merge_to`, pull-request mode, or another `merge_to`. A failed merge's run-log hint names its merge task only when
+  there is one. **Test runs get only merged work (VM-529):**
   `tasks/next?mode=test` (also a test run's own task and its prompt's review queue) skips a review task whose newest
   work run is still active (its branch merges when that run ends) or was lost less than 24 h ago with no merge task
   it depends on in `review`/`done` (the salvaged branch becomes a merge task first, VM-528); the explain reason says
