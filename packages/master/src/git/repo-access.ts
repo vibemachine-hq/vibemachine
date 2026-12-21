@@ -24,21 +24,30 @@ import {
 
 type AccessError = NonNullable<RepoAccessResult['error']>;
 
-export interface RepoAccessDeps {
+/** What a test needs of a repo: its remote and project (null for a remote tested before its project exists, VM-2185). */
+export interface AccessTarget {
+  remote: string;
+  project_id: string | null;
+}
+
+export interface RepoAccessDeps<R extends AccessTarget = Repo> {
   /** Pinned host keys (the `known_hosts` table). */
   hosts: {
     get(host: string): KnownHostRow | undefined;
     pin(host: string, keys: string[]): KnownHostRow;
   };
   keyscan?: KeyScan;
-  /** The key an SSH repo connects with: its own vault secret (`secret`), else the project deploy key (`secret` null). */
-  sshKey(repo: Repo): { key: string; secret: string | null };
+  /**
+   * The key an SSH repo connects with: its own vault secret (`secret`), else the project deploy key (`secret` null).
+   * Null when there is none yet (a new project without a key, VM-2185): only the host key is checked (`no_key`).
+   */
+  sshKey(repo: R): { key: string; secret: string | null } | null;
   /** `git ls-remote` over SSH ({@link sshLsRemote}); rejects with git's message. */
   lsRemoteSsh(up: SshUpstream): Promise<{ heads: Record<string, string> }>;
   /** `git ls-remote` of an http(s) remote with the repo's credential (or the provider's); rejects with git's message. */
-  lsRemoteHttp(repo: Repo): Promise<{ heads: Record<string, string>; secret?: string }>;
+  lsRemoteHttp(repo: R): Promise<{ heads: Record<string, string>; secret?: string }>;
   /** A host key failure the pinned keys did not explain: the master's rescan + inbox flow (task 323). */
-  recheck?(remote: string, projectId: string): Promise<unknown>;
+  recheck?(remote: string, projectId: string | null): Promise<unknown>;
   events?: EventBus;
 }
 
@@ -67,6 +76,7 @@ export function classifyGitError(message: string): AccessError['code'] {
 
 const HINTS: Record<AccessError['code'], string> = {
   no_remote: 'the repo has no remote yet',
+  no_key: 'no SSH key given: the host is trusted, but access is tested only with a key',
   auth_failed: 'the remote refused the key or credential',
   host_key_unknown: 'the SSH host is not trusted yet',
   host_key_changed: 'the SSH host offers a key other than the pinned one',
@@ -137,10 +147,10 @@ const OPENSSH_BLOCK = /-----BEGIN OPENSSH PRIVATE KEY-----\s*([\s\S]*?)-----END 
 
 const sameKeys = (a: readonly string[], b: readonly string[]) => a.some((k) => b.includes(k));
 
-export async function testRepoAccess(
-  repo: Repo,
+export async function testRepoAccess<R extends AccessTarget>(
+  repo: R,
   body: RepoAccessTest,
-  deps: RepoAccessDeps,
+  deps: RepoAccessDeps<R>,
   actor = 'owner',
 ): Promise<RepoAccessResult> {
   const base = { remote: repo.remote, heads: 0, key: null, host_key: null };
@@ -159,9 +169,12 @@ export async function testRepoAccess(
     }
   }
 
-  const { key: privateKey, secret } = deps.sshKey(repo);
-  const pub = sshPublicKey(privateKey);
-  const key = { secret, public_key: pub?.public_key ?? null, fingerprint: pub?.fingerprint ?? null };
+  const given = deps.sshKey(repo);
+  const privateKey = given?.key ?? '';
+  const pub = given ? sshPublicKey(privateKey) : null;
+  const key = given
+    ? { secret: given.secret, public_key: pub?.public_key ?? null, fingerprint: pub?.fingerprint ?? null }
+    : null;
   const sshBase = { ...base, transport: 'ssh' as const, key };
   const host = hostPattern(ssh);
   const scan = () => (deps.keyscan ?? sshKeyScan)(ssh.host, ssh.port);
@@ -209,6 +222,7 @@ export async function testRepoAccess(
     }
     row = deps.hosts.get(host);
   }
+  if (!given) return { ...sshBase, ok: false, error: errorOf('no_key') };
 
   try {
     const { heads } = await deps.lsRemoteSsh({

@@ -16,8 +16,10 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { gitLsRemote, type LsRemote } from '../git/poll.js';
 import { parseCredential } from '../git/remote-creds.js';
-import { isDeployKeySecret } from '../git/ssh.js';
+import { testRepoAccess, type AccessTarget, type RepoAccessDeps } from '../git/repo-access.js';
+import { isDeployKeySecret, sshRemote } from '../git/ssh.js';
 import { pushEvents, type GitProviderService } from '../git/providers.js';
+import { providerHosts } from '../projects/service.js';
 import { actorOf } from './actor.js';
 import { ownerOnlyFields, permissionOpens } from './owner-only.js';
 import { pageList } from './list.js';
@@ -33,7 +35,12 @@ export interface GitRouteDeps {
   repos: Pick<Repositories, 'config'>;
   vault?: { get(name: string): unknown; reveal(name: string): string };
   lsRemote?: LsRemote;
+  /** Host keys and ssh ls-remote of `POST /git/remote-access` (VM-2185); without it the route answers 503. */
+  remoteAccess?: Pick<RepoAccessDeps<AccessTarget>, 'hosts' | 'keyscan' | 'lsRemoteSsh' | 'recheck' | 'events'>;
 }
+
+/** A private key block (the pattern, no key): never sent to an http(s) remote as a password. */
+const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----/; // secret-scan: allow (pattern)
 
 export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git: GitRouteDeps): void {
   const pollMinutes = () => {
@@ -110,6 +117,57 @@ export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git:
       ...(status.permissions_note ? { permissions_note: status.permissions_note } : {}),
       poll_minutes: poll,
     };
+  });
+
+  // A remote before its project exists (VM-2185): the credential the form holds, used for this test only.
+  registerRoute(api, routes.testRemoteAccess, deps, async ({ body, principal }) => {
+    if (!git.remoteAccess)
+      throw new HttpError(503, 'unavailable', 'remote access tests are not available on this master');
+    const c = body.credential ?? null;
+    const name = typeof c === 'string' ? c : c && 'secret' in c ? c.secret : null;
+    let value = c && typeof c === 'object' && 'value' in c ? c.value : null;
+    if (name) {
+      if (isDeployKeySecret(name)) {
+        throw new HttpError(400, 'validation_failed', `${name} is a project deploy key, not a repo credential`);
+      }
+      if (!git.vault?.get(name)) throw HttpError.notFound(`secret ${name} not found`);
+      value = git.vault.reveal(name);
+    }
+    const ssh = sshRemote(body.remote) !== null;
+    if (value !== null && PRIVATE_KEY.test(value) !== ssh) {
+      throw new HttpError(
+        400,
+        'validation_failed',
+        ssh ? 'an ssh remote needs an SSH private key' : 'an SSH key is not an http(s) credential',
+      );
+    }
+    let http = value !== null && !ssh ? parseCredential(value) : { username: '', password: '' };
+    if (value === null && !ssh) {
+      // A remote the project's provider hosts gets provider access at creation (task 414): runs use its credential.
+      const provider = git.providers?.forNewProject(body.git_provider).git ?? git.git;
+      if (await providerHosts(provider, body.remote).catch(() => false)) {
+        http = (await provider.gitCredential?.().catch(() => null)) ?? http;
+      }
+    }
+    return testRepoAccess(
+      { remote: body.remote, project_id: null },
+      body.accept_host_key ? { accept_host_key: body.accept_host_key } : {},
+      {
+        ...git.remoteAccess,
+        sshKey: () => (value !== null ? { key: value, secret: name } : null),
+        lsRemoteHttp: async (target) => {
+          try {
+            return { heads: await (git.lsRemote ?? gitLsRemote)(target.remote, http) };
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            // No `cause`: the original message holds the credential this one masks.
+            // eslint-disable-next-line preserve-caught-error
+            throw new Error(http.password ? msg.split(http.password).join('***') : msg);
+          }
+        },
+      },
+      actorOf(principal),
+    );
   });
 
   registerRoute(api, routes.testGitRemote, deps, async ({ body }) => {

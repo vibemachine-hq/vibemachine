@@ -290,6 +290,33 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
   );
   await step(
     page,
+    'new project: an existing repository is tested before creating; a failure shows the fix and Create anyway (VM-2185)',
+    async () => {
+      const w = watch(page);
+      const name = `remote-${info.project.name}`;
+      await page.goto(`${base()}/projects?new=1`);
+      const np = page.getByRole('dialog');
+      await np.getByLabel('Name').fill(name);
+      await np.getByText('Existing repository').click();
+      const url = np.getByPlaceholder('https://git.example.com/me/app.git');
+      await url.fill(`https://git.example.invalid/acme/${name}.git`);
+      await np.getByRole('button', { name: 'Create project' }).click();
+      // The master cannot reach the host: the answer and its fix under the URL, the project not created yet.
+      const result = np.getByTestId('remote-check');
+      await expect(result).toContainText(/cannot reach|failed/i, { timeout: loadMs(30_000) });
+      await expect(result).toContainText('Fix:');
+      await expect(np.getByRole('button', { name: 'Create anyway' })).toBeVisible();
+      await check(page, w, info, 'vm2185-new-project-remote-check');
+      // Another URL is not tested yet: the answer goes, the button is Create project again.
+      await url.fill(`https://git.example.invalid/acme/${name}-2.git`);
+      await expect(result).toHaveCount(0);
+      await np.getByRole('button', { name: 'Create project' }).click();
+      await np.getByRole('button', { name: 'Create anyway' }).click({ timeout: loadMs(30_000) });
+      await expect(page).toHaveURL(new RegExp(`/projects/${name}`));
+    },
+  );
+  await step(
+    page,
     'workbench files: binary and too-large files offer Download of the raw file, the hint says so (VM-692)',
     async () => {
       const w = watch(page);

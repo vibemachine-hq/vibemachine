@@ -33,6 +33,30 @@ export interface FirstProjectForm {
   sample: boolean;
 }
 
+/** The credential a remote is created (and tested, VM-2185) with, from what the form holds. */
+function remoteCredential(url: string, c: SecretInput | null): SecretInput | undefined {
+  const value = c && typeof c === 'object' && 'value' in c ? c.value.trim() : '';
+  // An ssh remote's key may also be a vault secret (picked or generated, VM-2176); an http(s) one is pasted only.
+  const named = typeof c === 'string' ? c : c && typeof c === 'object' && 'secret' in c ? c.secret : '';
+  const ssh = isSshRemoteUrl(url);
+  // A value typed for the other kind of remote (a token, then an ssh URL) is never sent as the wrong credential.
+  const fits = value !== '' && /PRIVATE KEY-----/.test(value) === ssh;
+  return fits ? { value } : ssh && named ? named : undefined;
+}
+
+/**
+ * What `POST /git/remote-access` tests before an existing repository becomes a project (VM-2185): its URL with the
+ * credential it is created with; null when there is nothing to test (another source, a URL not ready, a provider ref).
+ */
+export function remoteTestBody(f: FirstProjectForm): { remote: string; credential?: SecretInput } | null {
+  if (f.source !== 'existing') return null;
+  const url = f.url.trim();
+  if (!url || repoRemoteProblem(url)) return null;
+  if (!isSshRemoteUrl(url) && !/^https?:\/\//i.test(url)) return null;
+  const credential = remoteCredential(url, f.credential);
+  return { remote: url, ...(credential ? { credential } : {}) };
+}
+
 /** The `POST /projects` body of the first project, or why it cannot be sent yet. */
 export function firstProjectBody(f: FirstProjectForm): { body: Record<string, unknown> } | { problem: string } {
   const name = f.name.trim();
@@ -47,14 +71,7 @@ export function firstProjectBody(f: FirstProjectForm): { body: Record<string, un
     if (!url) return { problem: 'Paste the repository URL.' };
     const problem = repoRemoteProblem(url);
     if (problem) return { problem };
-    const c = f.credential;
-    const value = c && typeof c === 'object' && 'value' in c ? c.value.trim() : '';
-    // An ssh remote's key may also be a vault secret (picked or generated, VM-2176); an http(s) one is pasted only.
-    const named = typeof c === 'string' ? c : c && typeof c === 'object' && 'secret' in c ? c.secret : '';
-    const ssh = isSshRemoteUrl(url);
-    // A value typed for the other kind of remote (a token, then an ssh URL) is never sent as the wrong credential.
-    const fits = value !== '' && /PRIVATE KEY-----/.test(value) === ssh;
-    const credential = fits ? { value } : ssh && named ? named : undefined;
+    const credential = remoteCredential(url, f.credential);
     body.repos = [
       {
         name: repoNameFromUrl(url),
@@ -80,6 +97,7 @@ export function FirstProjectFields({
   autoFocusName = false,
   withDescription = false,
   nameErrorId,
+  remoteCheck,
 }: {
   form: FirstProjectForm;
   setForm: (f: FirstProjectForm) => void;
@@ -92,6 +110,8 @@ export function FirstProjectFields({
   withDescription?: boolean;
   /** Id of a message about the name (a refused save): the field is marked invalid and described by it. */
   nameErrorId?: string | undefined;
+  /** The access test of the repository URL (VM-2185), shown right under it. */
+  remoteCheck?: ReactNode;
 }) {
   const templates = useTemplates();
   const sample = showSample ? (templates.data?.find((t) => t.name === form.template)?.sample_task ?? null) : null;
@@ -192,6 +212,7 @@ export function FirstProjectFields({
             />
             {urlProblem ? <span className="text-red">{urlProblem}</span> : null}
           </label>
+          {remoteCheck}
           {ssh ? (
             <SshKeyField
               remote={url}

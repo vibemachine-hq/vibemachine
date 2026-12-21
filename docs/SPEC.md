@@ -6494,6 +6494,11 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
     `vibem chat request secret` that asks the owner). **Test access** (`POST …/repos/:repo/test-access`) runs
     `git ls-remote` from the master with that key against the pinned host keys only; a host not pinned yet (or whose
     key changed) is not connected to but answered with its fingerprints, pinned when the owner sends one back.
+    New project › Existing repository and the setup wizard's first project test the remote the same way before they
+    create the project (VM-2185, `POST /git/remote-access` with the form's credential or key, never stored; an
+    http(s) remote the project's provider hosts with the provider's credential; an ssh remote without a key only for
+    its host key, `no_key`): a failure (not found, authentication required, untrusted host, unreachable) is shown
+    under the URL with its fix and the button becomes **Create anyway**.
   - `gitea` (existing), `github` / `gitlab` with APIs (repo creation, PR mode, issue sync).
     Implemented (task VM-16): owners add them like Gitea instances (`POST /git/providers {kind: github|gitlab}`,
     Settings › Git, `vibem git provider add --kind`). GitHub: github.com or a GitHub Enterprise Server, a personal
