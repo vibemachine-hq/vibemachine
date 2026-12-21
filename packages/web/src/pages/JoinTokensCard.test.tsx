@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { expiryLabel, JOIN_TOKENS_KEY, JoinTokensCard } from './JoinTokensCard.js';
+import { expiryLabel, JOIN_TOKENS_KEY, JoinTokensCard, notJoinedYet } from './JoinTokensCard.js';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
 
@@ -42,5 +42,36 @@ describe('join tokens card', () => {
     expect(html).toContain('garage nuc — узел');
     expect(html).toContain('aria-label="Revoke garage nuc — узел"');
     expect(html).not.toContain('No unused join tokens');
+  });
+
+  it('a live token unused for 5 min is "not joined yet" (VM-2196)', () => {
+    const t = (minAgo: number, expires: string | null = '2099-01-01T00:00:00Z') => ({
+      created_at: new Date(NOW - minAgo * 60_000).toISOString(),
+      expires_at: expires,
+    });
+    expect(notJoinedYet(t(4), NOW)).toBe(false);
+    expect(notJoinedYet(t(5), NOW)).toBe(true);
+    expect(notJoinedYet(t(60, null), NOW)).toBe(true);
+    expect(notJoinedYet(t(60, '2026-12-01T11:59:00Z'), NOW)).toBe(false); // expired: its own label says so
+  });
+
+  it('an old unused token shows the pill and the hints; a fresh one neither (VM-2196)', () => {
+    const token = (name: string, createdAt: string) => ({
+      id: `01M8JOIN0000000000000000${name.length}`,
+      version: 1,
+      name,
+      scope: 'join',
+      expires_at: '2099-01-01T00:00:00Z',
+      created_at: createdAt,
+      last_used_at: null,
+    });
+    const fresh = render([token('fresh', new Date().toISOString())]);
+    expect(fresh).not.toContain('not joined yet');
+    const old = render([token('garage nuc', new Date(Date.now() - 12 * 60_000).toISOString())]);
+    expect(old).toContain('not joined yet');
+    expect(old).toContain('“garage nuc” was created 12 min ago and is still unused');
+    expect(old).toContain('docker compose -p vibem-node logs node');
+    expect(old).toContain('VIBEM_PUBLIC_HOSTS');
+    expect(old).toContain('VIBEM_JOIN_CA_SHA256');
   });
 });

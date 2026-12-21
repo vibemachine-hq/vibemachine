@@ -4,7 +4,8 @@
  * would) and a fake key scan; http a local server. The real sshd: test/pipeline-ssh.it.test.ts (scripts/ssh-it.sh).
  * Covers: outputs across targets, secrets never in logs, the first-use pin recorded on the pipeline (a new version)
  * with its public key, later runs without a key exchange (VM-1203), a changed host key failing the step before any
- * login, a fingerprint-only pin, the dry-run's key check, and save-time target checks.
+ * login, a fingerprint-only pin, the dry-run's key check and login with the vault's key (VM-2192), and save-time
+ * target checks.
  */
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -224,10 +225,12 @@ steps:
   it('the dry-run compares the key (and pins an unpinned one); save refuses what the targets cannot do', async () => {
     await call('POST', '/pipelines', { project: 'shop', yaml: yaml('dry') });
     const plan = (await call('POST', '/pipelines/dry/test?project=shop', {})).body as unknown as PipelinePlan;
+    // The service hands the target the vault (VM-2192): it logs in with the step's key and runs nothing else.
     expect(plan.steps[0]!.checks).toEqual([
       { check: 'host key', status: 'ok', detail: `pinned ${fp(offered[0]!)} of 192.0.2.10 (first use)` },
+      { check: 'login', status: 'ok', detail: 'logged in as deploy@192.0.2.10 (key DEPLOY_KEY)' },
     ]);
-    expect(existsSync(calledFile)).toBe(false);
+    expect(existsSync(calledFile)).toBe(true);
     offer([hostKey()]);
     const again = (await call('POST', '/pipelines/dry/test?project=shop', {})).body as unknown as PipelinePlan;
     expect(again.ok).toBe(false);
@@ -278,6 +281,11 @@ steps:
       check: 'host key',
       status: 'ok',
       detail: `pinned ${fp(offered[0]!)} of 192.0.2.40 (first use)`,
+    });
+    expect(plan.steps[0]!.checks).toContainEqual({
+      check: 'login',
+      status: 'ok',
+      detail: 'logged in as deploy@192.0.2.40; Docker engine answers',
     });
     const p = (await call('GET', '/pipelines/engine?project=shop')).body as unknown as Pipeline;
     expect(p.steps[0]!.target.docker).toEqual({

@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import type { PipelineStepContext, PipelineStepResult } from '../src/pipelines/targets.js';
 import { isKubeconfig, KubernetesTarget } from '../src/pipelines/targets/kubernetes.js';
 import type { StepIntegration } from '../src/pipelines/targets/portainer.js';
+import type { LoginAnswer, LoginRequest } from '../src/pipelines/targets/login-http.js';
 import { stepContext } from './pipeline-step-context.js';
 
 const KUBECONFIG =
@@ -173,5 +174,167 @@ describe('kubernetes target (VM-851)', () => {
     expect(isKubeconfig(KUBECONFIG)).toBe(true);
     expect(isKubeconfig('eyJhbGciOiJSUzI1NiJ9.e30.sig')).toBe(false);
     expect(isKubeconfig('clusters: []')).toBe(false);
+  });
+});
+
+describe('kubernetes dry-run login (VM-2192)', () => {
+  const pipeline = { id: 'P1', project_id: 'PRJ', name: 'x' };
+  const signal = () => new AbortController().signal;
+  const b64 = (v: string) => Buffer.from(v).toString('base64');
+  const kubeconfig = (user: string, cluster = `certificate-authority-data: ${b64('CA FROM CONFIG')}`) =>
+    [
+      'apiVersion: v1',
+      'kind: Config',
+      'current-context: prod',
+      'clusters:',
+      '- name: other',
+      '  cluster: {server: "https://192.0.2.9:6443"}',
+      '- name: c',
+      '  cluster:',
+      '    server: https://192.0.2.5:6443',
+      `    ${cluster}`,
+      'users:',
+      '- name: u',
+      '  user:',
+      `    ${user}`,
+      'contexts:',
+      '- name: prod',
+      '  context: {cluster: c, user: u}',
+    ].join('\n');
+  const read =
+    (extra: Record<string, string> = {}) =>
+    (name: string) => {
+      const all: Record<string, string> = { ...SECRETS, ...extra };
+      if (!(name in all)) throw new Error(`secret ${name} not found`);
+      return all[name]!;
+    };
+  function target(row: StepIntegration, answer: LoginAnswer = { status: 201, body: '{"status":{"allowed":true}}' }) {
+    const calls: { url: string; req: LoginRequest }[] = [];
+    const t = new KubernetesTarget({
+      node: { runOnNode: () => Promise.reject(new Error('the dry-run runs nothing')) },
+      integration: () => row,
+      http: (url, req) => {
+        calls.push({ url, req });
+        return Promise.resolve(answer);
+      },
+    });
+    return { t, calls };
+  }
+
+  it('a token: a SelfSubjectAccessReview of the step namespace with the bearer token and the CA', async () => {
+    const { t, calls } = target(tokenRow);
+    expect(await t.dryRun(step({ manifests: ['k8s/'] }), pipeline, signal(), read())).toEqual([
+      {
+        check: 'login',
+        status: 'ok',
+        detail: 'https://192.0.2.5:6443 accepts the token; it may create Deployments in namespace shop',
+      },
+    ]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe('https://192.0.2.5:6443/apis/authorization.k8s.io/v1/selfsubjectaccessreviews');
+    expect(calls[0]!.req).toMatchObject({
+      method: 'POST',
+      headers: { authorization: 'Bearer fake-k8s-token-value' },
+      ca: 'CA PEM',
+    });
+    expect(JSON.parse(calls[0]!.req.body!)).toEqual({
+      apiVersion: 'authorization.k8s.io/v1',
+      kind: 'SelfSubjectAccessReview',
+      spec: { resourceAttributes: { namespace: 'shop', verb: 'create', group: 'apps', resource: 'deployments' } },
+    });
+    // Helm keeps its releases in Secrets.
+    const helm = target(tokenRow);
+    await helm.t.dryRun(step({ helm: { release: 'shop', chart: 'charts/shop' } }), pipeline, signal(), read());
+    expect(JSON.parse(helm.calls[0]!.req.body!).spec.resourceAttributes).toMatchObject({
+      group: '',
+      resource: 'secrets',
+    });
+    // Without a secret reader (the old callers) there is no login.
+    expect(await t.dryRun(step({}), pipeline, signal())).toEqual([]);
+  });
+
+  it('a kubeconfig: its current context, inline CA, a token or a client certificate; plugins are not checked', async () => {
+    const row = { ...kubeconfigRow, secret: 'KC' };
+    const tok = target(row);
+    const ok = await tok.t.dryRun(step({}), pipeline, signal(), read({ KC: kubeconfig('token: kc-token') }));
+    expect(ok[0]).toMatchObject({
+      status: 'ok',
+      detail: expect.stringContaining('accepts the token of the kubeconfig'),
+    });
+    expect(tok.calls[0]!.url).toMatch(/^https:\/\/192\.0\.2\.5:6443\//);
+    expect(tok.calls[0]!.req).toMatchObject({ headers: { authorization: 'Bearer kc-token' }, ca: 'CA FROM CONFIG' });
+
+    const cert = target(row);
+    const certConfig = kubeconfig(
+      `client-certificate-data: ${b64('CERT')}\n    client-key-data: ${b64('KEY')}`,
+      'insecure-skip-tls-verify: true',
+    );
+    await cert.t.dryRun(step({}), pipeline, signal(), read({ KC: certConfig }));
+    expect(cert.calls[0]!.req).toMatchObject({ cert: 'CERT', key: 'KEY', insecure: true });
+    expect(cert.calls[0]!.req.ca).toBeUndefined();
+
+    const plugin = target(row);
+    const viaExec = await plugin.t.dryRun(
+      step({}),
+      pipeline,
+      signal(),
+      read({ KC: kubeconfig('exec: {command: aws, apiVersion: client.authentication.k8s.io/v1beta1}') }),
+    );
+    expect(viaExec).toMatchObject([{ status: 'warn', detail: expect.stringContaining('through a plugin') }]);
+    expect(plugin.calls).toHaveLength(0);
+
+    const none = await target(row).t.dryRun(step({}), pipeline, signal(), read({ KC: kubeconfig('{}') }));
+    expect(none).toMatchObject([
+      { status: 'error', detail: expect.stringContaining('has no credential for its user') },
+    ]);
+    // A broken kubeconfig names the line, never its text.
+    const broken = await target(row).t.dryRun(
+      step({}),
+      pipeline,
+      signal(),
+      read({ KC: 'apiVersion: v1\nclusters:\n- name: c\n  token: "leaked-2192\n  x: [' }),
+    );
+    expect(broken[0]).toMatchObject({ status: 'error', detail: expect.stringContaining('is not valid YAML') });
+    expect(broken[0]!.detail).not.toContain('leaked-2192');
+  });
+
+  it('a refused credential, missing rights, a bad CA and an unreachable API server', async () => {
+    const refused = await target(tokenRow, {
+      status: 401,
+      body: '{"kind":"Status","message":"Unauthorized"}',
+    }).t.dryRun(step({}), pipeline, signal(), read());
+    expect(refused).toMatchObject([{ check: 'login', status: 'error' }]);
+    expect(refused[0]!.detail).toContain('refused the token of integration k8s (HTTP 401: Unauthorized)');
+    expect(refused[0]!.detail).toContain('Fix: store a valid kubeconfig or service-account token as K8S_TOKEN');
+
+    const denied = { status: 201, body: '{"status":{"allowed":false,"reason":"no RBAC policy matched"}}' };
+    const manifests = await target(tokenRow, denied).t.dryRun(step({}), pipeline, signal(), read());
+    expect(manifests[1]).toMatchObject({ check: 'rights', status: 'warn' });
+    expect(manifests[1]!.detail).toContain('may not create Deployments in namespace shop (no RBAC policy matched)');
+    const helm = await target(tokenRow, denied).t.dryRun(
+      step({ helm: { release: 'r', chart: 'c' } }),
+      pipeline,
+      signal(),
+      read(),
+    );
+    expect(helm[1]).toMatchObject({ check: 'rights', status: 'error' });
+
+    const tls = await target(tokenRow, { kind: 'tls', message: 'self-signed certificate' }).t.dryRun(
+      step({}),
+      pipeline,
+      signal(),
+      read(),
+    );
+    expect(tls[0]).toMatchObject({ status: 'error', detail: expect.stringContaining("Fix: give the cluster's CA") });
+    const away = await target(tokenRow, { kind: 'unreachable', message: 'connect ECONNREFUSED' }).t.dryRun(
+      step({}),
+      pipeline,
+      signal(),
+      read(),
+    );
+    expect(away[0]).toMatchObject({ status: 'warn', detail: expect.stringContaining('the step calls it from a node') });
+    expect(await target(tokenRow).t.dryRun(step({}), pipeline, signal(), () => null)).toMatchObject([
+      { status: 'warn', detail: expect.stringContaining('external ref') },
+    ]);
   });
 });

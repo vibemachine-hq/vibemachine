@@ -17,13 +17,16 @@
  * deploys like any step. Other resources (ConfigMaps, Services, …) keep what the deploy applied.
  * Outputs: `applied` (the manifests' objects) or `revision` (the release's).
  */
-import type { PipelineStep } from '@vibem/shared';
+import type { PipelineCheck, PipelineStep } from '@vibem/shared';
+import { parse as parseYaml } from 'yaml';
 import type {
+  DryRunSecret,
   PipelineStepContext,
   PipelineStepResult,
   PipelineTargetPipeline,
   PipelineTargetRunner,
 } from '../targets.js';
+import { answerMessage, loginHttp, type LoginHttp, type LoginRequest } from './login-http.js';
 import { DEFAULT_TIMEOUT_MIN, MAX_TIMEOUT_S, type NodeTarget } from './node.js';
 import type { StepIntegration } from './portainer.js';
 import { outputMarker, parseOutputsText, RECORD_ENV, RECORD_FN, recordingLog } from './shell.js';
@@ -32,6 +35,8 @@ export interface KubernetesTargetOptions {
   node: Pick<NodeTarget, 'runOnNode'>;
   /** The integration by id or name, undefined when missing or not allowed for the project (`null`: global). */
   integration(ref: string, projectId: string | null): StepIntegration | undefined;
+  /** The dry-run's request to the API server (VM-2192): {@link loginHttp}, a fake in tests. */
+  http?: LoginHttp;
 }
 
 type KubernetesSettings = NonNullable<PipelineStep['target']['kubernetes']>;
@@ -186,6 +191,100 @@ export class KubernetesTarget implements PipelineTargetRunner {
     return out;
   }
 
+  /**
+   * The dry-run's login (VM-2192): from the master, with the integration's kubeconfig or token, a
+   * SelfSubjectAccessReview (`kubectl auth can-i`) of what the step needs in its namespace: create Deployments for
+   * manifests, create Secrets for Helm (where it keeps its releases). A refused credential is an error with its fix;
+   * a denied Helm right too; a denied Deployment right a warning (the manifests may hold none); an API server the
+   * master cannot reach a warning (the step calls it from a node).
+   */
+  async dryRun(
+    step: PipelineStep,
+    pipeline: PipelineTargetPipeline,
+    signal?: AbortSignal,
+    secret?: DryRunSecret,
+  ): Promise<PipelineCheck[]> {
+    const t = settings(step);
+    const row = this.opts.integration(t.integration, pipeline.project_id);
+    if (!secret || !row?.secret || row.provider !== 'kubernetes') return [];
+    const login = (status: PipelineCheck['status'], detail: string): PipelineCheck[] => [
+      { check: 'login', status, detail },
+    ];
+    let conn: KubeConnection | string;
+    try {
+      const credential = secret(row.secret);
+      if (credential === null)
+        return login('warn', `not checked: ${row.secret} is an external ref, read only by a run`);
+      conn = kubeConnection(t.integration, row, credential, secret);
+    } catch (err) {
+      return login('error', err instanceof Error ? err.message : String(err));
+    }
+    if (typeof conn === 'string') return login('warn', `not checked: ${conn}`);
+    const attrs = t.helm
+      ? { verb: 'create', group: '', resource: 'secrets', what: 'create Secrets (Helm keeps its releases in them)' }
+      : { verb: 'create', group: 'apps', resource: 'deployments', what: 'create Deployments' };
+    const body = JSON.stringify({
+      apiVersion: 'authorization.k8s.io/v1',
+      kind: 'SelfSubjectAccessReview',
+      spec: {
+        resourceAttributes: { namespace: t.namespace, verb: attrs.verb, group: attrs.group, resource: attrs.resource },
+      },
+    });
+    const res = await (this.opts.http ?? loginHttp)(
+      `${conn.server.replace(/\/+$/, '')}/apis/authorization.k8s.io/v1/selfsubjectaccessreviews`,
+      { ...conn.request, method: 'POST', body, ...(signal ? { signal } : {}) },
+    );
+    if ('kind' in res) {
+      if (res.kind === 'unreachable') {
+        return login(
+          'warn',
+          `not checked: the master cannot reach ${conn.server} (${res.message}); the step calls it from a node`,
+        );
+      }
+      return login(
+        'error',
+        `${conn.server}: ${res.message}. Fix: give the cluster's CA certificate (auth.extra.ca, or certificate-authority-data in the kubeconfig)`,
+      );
+    }
+    if (res.status === 401) {
+      return login(
+        'error',
+        `${conn.server} refused the ${conn.what} of integration ${t.integration} (HTTP 401: ${answerMessage(res.body)}). Fix: store a valid kubeconfig or service-account token as ${row.secret} (an expired token: create a new one, kubectl create token <account>)`,
+      );
+    }
+    if (res.status === 403) {
+      return login(
+        'warn',
+        `${conn.server} accepts the ${conn.what}, but it may not ask what it may do (HTTP 403: ${answerMessage(res.body)})`,
+      );
+    }
+    if (res.status !== 200 && res.status !== 201) {
+      return login(
+        'error',
+        `${conn.server} answered HTTP ${res.status}: ${answerMessage(res.body)}. Fix: check the API server's url`,
+      );
+    }
+    let review: { status?: { allowed?: boolean; reason?: string } };
+    try {
+      review = JSON.parse(res.body) as typeof review;
+    } catch {
+      return login('error', `${conn.server} is not a Kubernetes API server (the answer is not JSON)`);
+    }
+    const ok: PipelineCheck = { check: 'login', status: 'ok', detail: `${conn.server} accepts the ${conn.what}` };
+    if (review.status?.allowed) {
+      return [{ ...ok, detail: `${ok.detail}; it may ${attrs.what} in namespace ${t.namespace}` }];
+    }
+    const reason = review.status?.reason ? ` (${review.status.reason})` : '';
+    return [
+      ok,
+      {
+        check: 'rights',
+        status: t.helm ? 'error' : 'warn',
+        detail: `the ${conn.what} may not ${attrs.what} in namespace ${t.namespace}${reason}. Fix: bind it to a Role there that allows it (kubectl create rolebinding … --clusterrole=edit --namespace ${t.namespace})`,
+      },
+    ];
+  }
+
   async run(ctx: PipelineStepContext): Promise<PipelineStepResult> {
     const t = settings(ctx.step);
     const problems = this.validate(ctx.step, { id: ctx.run.pipeline_id, project_id: ctx.run.project_id, name: '' });
@@ -289,4 +388,97 @@ export class KubernetesTarget implements PipelineTargetRunner {
     for (const key of [...this.recorded.keys()]) if (key.startsWith(`${runId}|`)) this.recorded.delete(key);
     return Promise.resolve();
   }
+}
+
+/** How the dry-run talks to the API server: its url and the TLS/auth parts of the request. */
+interface KubeConnection {
+  server: string;
+  /** `token`, `client certificate`, … (for messages). */
+  what: string;
+  request: Pick<LoginRequest, 'headers' | 'ca' | 'cert' | 'key' | 'insecure'>;
+}
+
+type KubeEntry<K extends string, V> = { name?: unknown } & Partial<Record<K, V>>;
+interface KubeConfig {
+  'current-context'?: unknown;
+  clusters?: KubeEntry<'cluster', Record<string, unknown>>[];
+  users?: KubeEntry<'user', Record<string, unknown>>[];
+  contexts?: KubeEntry<'context', Record<string, unknown>>[];
+}
+
+const b64 = (v: unknown) => (typeof v === 'string' && v ? Buffer.from(v, 'base64').toString('utf8') : undefined);
+const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+
+/**
+ * The dry-run's connection from the integration's credential (VM-2192): a kubeconfig (current context; inline
+ * certificate data, a token or a user name and password) or a token with `url` and `auth.extra.ca`. A string: what
+ * the master cannot check (a file path or an exec plugin of the kubeconfig, which only exist where kubectl runs).
+ * Throws on a credential the step could not use either.
+ */
+function kubeConnection(
+  name: string,
+  row: StepIntegration,
+  credential: string,
+  secret: DryRunSecret,
+): KubeConnection | string {
+  if (!isKubeconfig(credential)) {
+    if (!row.url) throw new Error(`integration ${name} has a token but no url (the API server)`);
+    if (!row.extra.ca) {
+      throw new Error(
+        `integration ${name} has a token but no CA certificate (auth.extra.ca); or store a kubeconfig as auth.secret`,
+      );
+    }
+    const ca = secret(row.extra.ca);
+    if (ca === null) return `the CA certificate ${row.extra.ca} is an external ref, read only by a run`;
+    return {
+      server: row.url,
+      what: 'token',
+      request: { headers: { authorization: `Bearer ${credential.trim()}` }, ca },
+    };
+  }
+  let cfg: KubeConfig;
+  try {
+    cfg = parseYaml(credential) as KubeConfig;
+  } catch (err) {
+    // Only the line: the parser's message quotes the text around it, which may hold a credential.
+    const line = (err as { linePos?: { line: number }[] }).linePos?.[0]?.line;
+    throw new Error(`the kubeconfig of integration ${name} is not valid YAML${line ? ` (line ${line})` : ''}`, {
+      cause: err,
+    });
+  }
+  const byName = <K extends string, V>(list: KubeEntry<K, V>[] | undefined, n: unknown, key: K): V | undefined =>
+    (list ?? []).find((e) => e.name === n)?.[key];
+  const current = cfg['current-context'] ?? cfg.contexts?.[0]?.name;
+  const context = byName(cfg.contexts, current, 'context');
+  if (!context) throw new Error(`the kubeconfig of integration ${name} has no current context`);
+  const cluster = byName(cfg.clusters, context.cluster, 'cluster');
+  const server = str(cluster?.server);
+  if (!cluster || !server) throw new Error(`the kubeconfig of integration ${name} has no server for its context`);
+  const user = byName(cfg.users, context.user, 'user') ?? {};
+  const request: KubeConnection['request'] = { headers: {} };
+  if (cluster['insecure-skip-tls-verify'] === true) request.insecure = true;
+  const ca = b64(cluster['certificate-authority-data']);
+  if (ca) request.ca = ca;
+  else if (str(cluster['certificate-authority'])) return `the kubeconfig names its CA certificate by a file path`;
+  let what: string;
+  if (str(user.token)) {
+    request.headers!.authorization = `Bearer ${str(user.token)!.trim()}`;
+    what = 'token';
+  } else if (b64(user['client-certificate-data']) && b64(user['client-key-data'])) {
+    request.cert = b64(user['client-certificate-data']);
+    request.key = b64(user['client-key-data']);
+    what = 'client certificate';
+  } else if (str(user.username) && typeof user.password === 'string') {
+    request.headers!.authorization = `Basic ${Buffer.from(`${str(user.username)}:${user.password}`).toString('base64')}`;
+    what = 'user and password';
+  } else if (user.exec || user['auth-provider']) {
+    return `the kubeconfig logs in through a plugin (exec/auth-provider), which only runs where kubectl does`;
+  } else if (str(user['client-certificate']) || str(user['token-file'])) {
+    return `the kubeconfig names its credential by a file path`;
+  } else {
+    throw new Error(
+      `the kubeconfig of integration ${name} has no credential for its user (token or client certificate)`,
+    );
+  }
+  return { server, what: `${what} of the kubeconfig`, request };
 }
