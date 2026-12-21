@@ -25,6 +25,7 @@ import { EGRESS_PROXY_SCRIPT } from '../egress/script.js';
 import { DockerApiError, DockerEngine, FrameDecoder, tarFiles, type ContainerSummary } from './engine.js';
 import { captureCloneSnapshot, dockerSnapshotSource, type CloneSnapshotOptions } from '../clone-snapshot.js';
 import { streamLines } from '../lines.js';
+import { FifoInput, relayArgv } from '../stdin-relay.js';
 
 /** The label keys the runtime enforces (the full contract is `VIBEM_LABELS`, SPEC §17.28). */
 export const RUN_LABELS = VIBEM_LABELS;
@@ -161,10 +162,11 @@ export class DockerRuntime implements Runtime {
     const d = this.opts.defaultLimits ?? { memoryMb: 2048, cpus: 2, pids: 1024 };
     const memory = Math.round((spec.limits?.memoryMb ?? d.memoryMb) * MB);
     const secrets = hasSecrets(spec);
-    const stdin = spec.stdin !== undefined || spec.stdinOpen === true || secrets;
+    // With a stdin relay (VM-1673) the container's own stdin carries the secrets line only; input goes through the relay.
+    const stdin = spec.stdinRelay ? secrets : spec.stdin !== undefined || spec.stdinOpen === true || secrets;
     return {
       Image: spec.image,
-      Cmd: [...spec.argv],
+      Cmd: spec.stdinRelay ? relayArgv(spec.stdinRelay.target, spec.argv) : [...spec.argv],
       // Docker's init (Init: true) is PID 1 and the run image's own tini entrypoint runs below it: as a subreaper it
       // still reaps zombies and stops warning on stderr (task 248). Images without tini ignore the variable.
       // Secrets never go into Env (task 252): the entrypoint reads them from the first stdin line.
@@ -619,12 +621,25 @@ export class DockerRuntime implements Runtime {
         await this.engine.putArchive(id, '/', tarFiles(spec.files, this.opts.filesOwner ?? {}));
       }
       const secrets = hasSecrets(spec);
-      const withStdin = spec.stdin !== undefined || spec.stdinOpen === true || secrets;
+      const relay = spec.stdinRelay;
+      const withStdin = relay ? secrets : spec.stdin !== undefined || spec.stdinOpen === true || secrets;
       const stream = await this.engine.attach(id, withStdin);
       const { lines, oomReported, tail } = wireOutput(stream);
       await this.engine.json('POST', `/containers/${id}/start`);
       if (spec.limits?.memoryHighMb !== undefined) await this.applyMemoryHigh(spec.runId, id, spec.limits.memoryHighMb);
       if (secrets) stream.write(secretsLine(spec.secretEnv!));
+      if (relay) {
+        if (secrets) stream.end();
+        const handle = this.handle(
+          id,
+          lines,
+          spec.egress ? spec.runId : undefined,
+          oomReported,
+          this.projectNetOf(spec),
+          tail,
+        );
+        return withRelayInput(handle, relay.dir, spec, this.opts.log);
+      }
       // A session with live input (steer, task 316) keeps stdin open until `endInput`.
       if (spec.stdinOpen) {
         if (spec.stdin) stream.write(spec.stdin);
@@ -736,11 +751,15 @@ export class DockerRuntime implements Runtime {
    * Re-adopts a run container a previous node process started (VM-1661, SPEC §6.1 step 4): running, or exited while
    * no node watched it (its exit code is still there). Output comes from the container's log — everything it wrote,
    * so the stderr tail keeps the entrypoint's markers — and `output()` skips the first `skipLines` lines the previous
-   * process already consumed. Stdin cannot be adopted: Docker closed it with the previous attach (`StdinOnce`, the
-   * EOF a session's CLI needs), so the handle has no `write`. Egress sidecar and project network are released with
+   * process already consumed. The container's own stdin cannot be adopted: Docker closed it with the previous attach
+   * (`StdinOnce`, the EOF a session's CLI needs); a session started with a stdin relay (`stdinDir`, VM-1673) takes
+   * input again through it while its input is open, else the handle has no `write`. Egress sidecar and project network are released with
    * it as for a started run. Throws when the container is gone or not one of this runtime's run containers.
    */
-  async adopt(id: string, opts: { skipLines?: number } = {}): Promise<RuntimeHandle & { running: boolean }> {
+  async adopt(
+    id: string,
+    opts: { skipLines?: number; stdinDir?: string } = {},
+  ): Promise<RuntimeHandle & { running: boolean }> {
     const info = await this.engine.json<{
       Id: string;
       State?: { Running?: boolean; Status?: string };
@@ -771,7 +790,9 @@ export class DockerRuntime implements Runtime {
       throw err;
     }
     const { lines, oomReported, tail } = wireOutput(stream);
-    const handle = this.handle(info.Id, lines, egress ? runId : undefined, oomReported, projectNet, tail);
+    const plain = this.handle(info.Id, lines, egress ? runId : undefined, oomReported, projectNet, tail);
+    // A session with a stdin relay whose input is still open takes input again (VM-1673).
+    const handle = opts.stdinDir ? withRelayInput(plain, opts.stdinDir, { stdinOpen: true }, this.opts.log) : plain;
     const skip = Math.max(0, Math.floor(opts.skipLines ?? 0));
     return {
       ...handle,
@@ -1364,4 +1385,26 @@ export function sharePlan(spec: RuntimeSpec): SharePlan | string {
     cpus: spec.limits?.cpus ?? null,
   });
   return { mounts: [...fixed, { source: root.source, target: root.target, readonly: false }], compat };
+}
+
+/**
+ * A run handle whose stdin goes through the session's stdin relay (VM-1673): the prompt, then live input until
+ * `endInput` for a session with `stdinOpen`. The node's end of the pipe is let go when the session ends. A relay whose
+ * input was ended before gives a handle without `write`.
+ */
+export function withRelayInput(
+  handle: RuntimeHandle,
+  dir: string,
+  spec: Pick<RuntimeSpec, 'stdin' | 'stdinOpen'>,
+  log?: (msg: string) => void,
+): RuntimeHandle {
+  const input = new FifoInput(dir, { ...(log ? { log } : {}) });
+  void handle.wait().then(
+    () => input.detach(),
+    () => input.detach(),
+  );
+  if (spec.stdin !== undefined) input.write(spec.stdin);
+  if (!spec.stdinOpen) input.end();
+  if (!input.open) return handle;
+  return { ...handle, write: (data: string) => input.write(data), endInput: () => input.end() };
 }

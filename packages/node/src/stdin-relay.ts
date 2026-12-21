@@ -23,22 +23,31 @@ export const STDIN_EOF = 'stdin.eof';
 /**
  * `sh -c STDIN_RELAY vibem-stdin <io dir> <argv…>`: runs argv in the foreground (signals as for a plain command; the
  * shell notes INT/TERM/HUP and waits) with its stdin from a private pipe that a background loop fills from
- * `<io dir>/stdin` until `<io dir>/stdin.eof` exists. Exits with the command's status. A `cat` still waiting for a
- * writer when the command ended is released (a writer that opens and closes at once); whatever is left is ended with
- * the session (its unit's or container's processes).
+ * `<io dir>/stdin` until `<io dir>/stdin.eof` exists. Exits with the command's status. When the command ended first,
+ * the loop is told (`$p.done`) and a `cat` waiting for a writer is released (a writer that opens and closes at once,
+ * tried for up to 2 s); a `cat` still reading from the node is left to end with the session (its unit's or
+ * container's processes). The loop holds neither the session's stdout nor its stderr.
  */
 export const STDIN_RELAY = [
   'io=$1; shift',
   'p=/tmp/vibem-stdin.$$',
-  'rm -f "$p"; mkfifo -m 600 "$p" || { echo "vibem: no stdin relay (mkfifo failed)" >&2; exit 125; }',
-  `( while [ ! -e "$io/${STDIN_EOF}" ]; do cat "$io/${STDIN_FIFO}" || break; done ) >"$p" &`,
+  'rm -f "$p" "$p.done" "$p.end"',
+  'mkfifo -m 600 "$p" || { echo "vibem: no stdin relay (mkfifo failed)" >&2; exit 125; }',
+  `( while [ ! -e "$io/${STDIN_EOF}" ] && [ ! -e "$p.done" ]; do cat "$io/${STDIN_FIFO}" || break; done; : >"$p.end" ) >"$p" 2>/dev/null &`,
   'r=$!',
   'trap : INT TERM HUP',
   '"$@" <"$p"',
   'status=$?',
+  ': >"$p.done"',
+  'n=0',
+  'while [ ! -e "$p.end" ] && [ "$n" -lt 20 ]; do',
+  `  { exec 3<>"$io/${STDIN_FIFO}"; exec 3>&-; } 2>/dev/null`,
+  '  [ -e "$p.end" ] && break',
+  '  sleep 0.1 2>/dev/null || sleep 1',
+  '  n=$((n + 1))',
+  'done',
   'kill "$r" 2>/dev/null',
-  `{ exec 3<>"$io/${STDIN_FIFO}"; exec 3>&-; } 2>/dev/null`,
-  'rm -f "$p"',
+  'rm -f "$p" "$p.done" "$p.end"',
   'exit "$status"',
 ].join('\n');
 

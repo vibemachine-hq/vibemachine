@@ -1,7 +1,7 @@
 // Host runtime (task 466) with a fake systemd: the wrapped command runs locally under /bin/sh with the unit's -E env;
 // `systemctl` answers come from a table. The real systemd behaviour is covered by scripts/host-it.sh on the Pi.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, statSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OOM_MARKER } from '../docker/runtime.js';
 import {
   HOST_HOME,
+  HOST_IO_DIR,
   HostRuntime,
   envFileLine,
   literalCommand,
@@ -130,39 +131,93 @@ describe('hostUnitArgs', () => {
   });
 });
 
-/** A fake systemd: runs `/bin/sh -c WRAPPER vibem-run argv…` locally with the -E env; systemctl from `show`. */
+/**
+ * A fake systemd: `systemd-run` starts `/bin/sh -c WRAPPER vibem-run argv…` locally with the -E env, its stdout and
+ * stderr appended to the unit's StandardOutput/StandardError files and `/vibem/io` mapped to its BindPaths source;
+ * `systemctl show` reports the process (running, failed with its status, gone after exit 0), `show` overrides it.
+ * `kill` and `stop` do nothing (the commands end by themselves).
+ */
 function fakeSystemd(
-  show: (unit: string) => Record<string, string> = () => ({ LoadState: 'loaded' }),
+  show: (unit: string, live: boolean) => Partial<Record<string, string>> = () => ({}),
   /** `systemctl --version` output; below 254 the command line is unescaped (`$$` -> `$`) as systemd does (VM-714). */
   version = '',
 ) {
   const calls: string[][] = [];
   const spawned: string[][] = [];
+  const units = new Map<
+    string,
+    { child: ChildProcess; exit?: { code: number | null; signal: NodeJS.Signals | null } }
+  >();
+  const startUnit = (argv: readonly string[]) => {
+    const unit = argv[argv.indexOf('--unit') + 1]!;
+    const at = argv.indexOf('--');
+    const env: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin' };
+    const props: string[] = [];
+    for (let i = 0; i < at; i++) {
+      if (argv[i] === '-E') {
+        const kv = argv[i + 1]!;
+        env[kv.slice(0, kv.indexOf('='))] = kv.slice(kv.indexOf('=') + 1);
+      }
+      if (argv[i] === '-p') props.push(argv[i + 1]!);
+    }
+    const prop = (k: string) => props.find((p) => p.startsWith(`${k}=`))?.slice(k.length + 1);
+    const io = props.find((p) => p.startsWith('BindPaths=') && p.endsWith(`:${HOST_IO_DIR}`));
+    const ioDir = io?.slice('BindPaths='.length, -`:${HOST_IO_DIR}`.length);
+    const old = (parseSystemdVersion(version) ?? 999) < 254;
+    const cmd = argv
+      .slice(at + 1)
+      .map((a) => (old ? a.replaceAll('$$', '$') : a))
+      .map((a) => (a === HOST_IO_DIR && ioDir ? ioDir : a));
+    const out = openSync(prop('StandardOutput')!.replace(/^append:/, ''), 'a');
+    const err = openSync(prop('StandardError')!.replace(/^append:/, ''), 'a');
+    const child = spawn(cmd[0]!, cmd.slice(1), { stdio: ['ignore', out, err], env, cwd: tmpdir() });
+    closeSync(out);
+    closeSync(err);
+    const u: { child: ChildProcess; exit?: { code: number | null; signal: NodeJS.Signals | null } } = { child };
+    units.set(unit, u);
+    child.on('exit', (code, signal) => (u.exit = { code, signal }));
+  };
+  const state = (unit: string): Record<string, string> => {
+    const u = units.get(unit);
+    if (!u) return { LoadState: 'not-found', ActiveState: 'inactive' };
+    if (!u.exit) return { LoadState: 'loaded', ActiveState: 'active', MainPID: '4242' };
+    if (u.exit.signal) {
+      const signo = { SIGINT: 2, SIGKILL: 9, SIGTERM: 15 }[u.exit.signal as string] ?? 9;
+      return {
+        LoadState: 'loaded',
+        ActiveState: 'failed',
+        Result: 'signal',
+        ExecMainCode: '2',
+        ExecMainStatus: `${signo}`,
+      };
+    }
+    if (u.exit.code === 0) return { LoadState: 'not-found', ActiveState: 'inactive' };
+    return {
+      LoadState: 'loaded',
+      ActiveState: 'failed',
+      Result: 'exit-code',
+      ExecMainCode: '1',
+      ExecMainStatus: `${u.exit.code}`,
+    };
+  };
   const commands: HostCommands = {
     spawn(argv) {
       spawned.push([...argv]);
-      if (argv[0] === 'nsenter') {
-        const at = argv.indexOf('--');
-        return spawn(argv[at + 1]!, argv.slice(at + 2), { stdio: 'pipe' });
-      }
       const at = argv.indexOf('--');
-      const env: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin' };
-      for (let i = 0; i < at; i++) {
-        if (argv[i] === '-E') {
-          const kv = argv[i + 1]!;
-          env[kv.slice(0, kv.indexOf('='))] = kv.slice(kv.indexOf('=') + 1);
-        }
-      }
-      const old = (parseSystemdVersion(version) ?? 999) < 254;
-      const cmd = argv.slice(at + 1).map((a) => (old ? a.replaceAll('$$', '$') : a));
-      return spawn(cmd[0]!, cmd.slice(1), { stdio: 'pipe', env, cwd: tmpdir() });
+      return spawn(argv[at + 1]!, argv.slice(at + 2), { stdio: 'pipe' });
     },
     async run(argv) {
       calls.push([...argv]);
+      if (argv[0] === 'systemd-run') {
+        spawned.push([...argv]);
+        startUnit(argv);
+        return { code: 0, stdout: '', stderr: '' };
+      }
       if (argv[1] === '--version') return { code: 0, stdout: version, stderr: '' };
+      const unit = argv[2]?.replace(/\.service$/, '') ?? '';
       if (argv[1] === 'show') {
-        const unit = argv[2]!.replace(/\.service$/, '');
-        const s = { MainPID: '4242', ActiveState: 'active', ...show(unit) };
+        const u = units.get(unit);
+        const s = { ...state(unit), ...show(unit, !!u && !u.exit) };
         return {
           code: 0,
           stdout: Object.entries(s)
@@ -171,30 +226,32 @@ function fakeSystemd(
           stderr: '',
         };
       }
+      if (argv[1] === 'reset-failed' && units.get(unit)?.exit) units.delete(unit);
       return { code: 0, stdout: '', stderr: '' };
     },
   };
-  return { commands, calls, spawned };
+  return { commands, calls, spawned, units };
 }
 
-/** {@link fakeSystemd} that keeps the spawned run children and waits for a condition (VM-1972, no fixed sleeps). */
-function watchedSystemd() {
-  const fake = fakeSystemd();
-  const children: ChildProcess[] = [];
-  const spawnRun = fake.commands.spawn.bind(fake.commands);
-  fake.commands.spawn = (argv) => {
-    const child = spawnRun(argv);
-    if (argv[0] === 'systemd-run') children.push(child);
-    return child;
+/** Commands of a node process that dies on `die()`: its calls never answer any more (a restart in a test). */
+function gone(commands: HostCommands) {
+  let dead = false;
+  return {
+    die: () => (dead = true),
+    commands: {
+      spawn: (argv: readonly string[]) => commands.spawn(argv),
+      run: (argv: readonly string[]) => (dead ? new Promise<never>(() => undefined) : commands.run(argv)),
+    } satisfies HostCommands,
   };
-  const until = async (ok: () => boolean, ms = 10_000) => {
-    const end = Date.now() + ms;
-    while (!ok()) {
-      if (Date.now() > end) throw new Error('condition not met in time');
-      await new Promise((r) => setImmediate(r));
-    }
-  };
-  return { fake, children, until };
+}
+
+/** Waits for a condition (no fixed sleeps). */
+async function until(ok: () => boolean, ms = 10_000) {
+  const end = Date.now() + ms;
+  while (!ok()) {
+    if (Date.now() > end) throw new Error('condition not met in time');
+    await new Promise((r) => setTimeout(r, 5));
+  }
 }
 
 async function collect(h: { output(): AsyncIterable<string> }): Promise<string[]> {
@@ -206,8 +263,8 @@ async function collect(h: { output(): AsyncIterable<string> }): Promise<string[]
 describe('HostRuntime', () => {
   it('runs the command with env, stdin and staged files; the exit code and labels come back', async () => {
     // Still activating: the secrets file stays until the unit is up (it is deleted at the end at the latest).
-    const fake = fakeSystemd(() => ({ LoadState: 'loaded', ActiveState: 'activating' }));
-    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands, startTimeoutMs: 100 });
+    const fake = fakeSystemd((_unit, live) => (live ? { ActiveState: 'activating' } : {}));
+    const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands: fake.commands, startTimeoutMs: 100 });
     const h = await rt.start({
       ...base,
       argv: ['sh', '-c', 'sleep 0.3; echo "hi $GREETING"; read x; echo "got $x"; echo oops >&2; exit 3'],
@@ -219,15 +276,12 @@ describe('HostRuntime', () => {
     });
     expect(h.id).toBe('vibem-run-01run0000000000000000000ab');
     const argv = fake.spawned[0]!;
-    expect(argv.slice(0, 7)).toEqual([
-      'systemd-run',
-      '--unit',
-      h.id,
-      '--service-type=exec',
-      '--wait',
-      '--pipe',
-      '--quiet',
-    ]);
+    // Not tied to this process (VM-1673): no --wait/--pipe; stdin through the relay, output into files.
+    expect(argv.slice(0, 5)).toEqual(['systemd-run', '--unit', h.id, '--service-type=exec', '--quiet']);
+    expect(argv).toContain('StandardInput=null');
+    expect(argv).toContain(`BindPaths=${join(dir, 'runs', h.id, 'io')}:${HOST_IO_DIR}`);
+    expect(argv).toContain(`StandardOutput=append:${join(dir, 'runs', h.id, 'out.log')}`);
+    expect(argv).toContain(`StandardError=append:${join(dir, 'runs', h.id, 'err.log')}`);
     // Literal command line: systemd must not expand `$` / `%` in the wrapper or a prompt.
     expect(argv).toContain('--expand-environment=no');
     const fileBind = argv.find((a) => a.startsWith('BindReadOnlyPaths=') && a.endsWith(':/tmp/vibem-mcp.json'))!;
@@ -253,7 +307,7 @@ describe('HostRuntime', () => {
 
   it('systemd < 254 (VM-714): no --expand-environment, every $ of the command line escaped as $$', async () => {
     const fake = fakeSystemd(() => ({ LoadState: 'loaded' }), 'systemd 252 (252.39-1~deb12u2)\n+PAM +AUDIT');
-    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands, startTimeoutMs: 100 });
+    const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands: fake.commands, startTimeoutMs: 100 });
     const h = await rt.start({
       ...base,
       argv: ['sh', '-c', 'echo "hi $GREETING ${GREETING} 100%"'],
@@ -290,11 +344,10 @@ describe('HostRuntime', () => {
     // A transient unit is `loaded` + `inactive` before systemd starts it; deleting the file then made the start fail.
     const states = ['inactive', 'inactive', 'inactive', 'active'];
     let shows = 0;
-    const fake = fakeSystemd(() => ({
-      LoadState: 'loaded',
-      ActiveState: states[Math.min(shows++, states.length - 1)]!,
-    }));
-    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands, startTimeoutMs: 5_000 });
+    const fake = fakeSystemd((_unit, live) =>
+      live ? { LoadState: 'loaded', ActiveState: states[Math.min(shows++, states.length - 1)]! } : {},
+    );
+    const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands: fake.commands, startTimeoutMs: 5_000 });
     let envFile = '';
     const seenWhileInactive: boolean[] = [];
     const origRun = fake.commands.run.bind(fake.commands);
@@ -317,20 +370,17 @@ describe('HostRuntime', () => {
   });
 
   it('a failed unit reports its exit status, signal and OOM result', async () => {
-    const fake = fakeSystemd(() => ({
-      LoadState: 'loaded',
-      Result: 'oom-kill',
-      ExecMainCode: '2',
-      ExecMainStatus: '9',
-    }));
-    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands });
+    const fake = fakeSystemd((_unit, live) =>
+      live ? {} : { LoadState: 'loaded', Result: 'oom-kill', ExecMainCode: '2', ExecMainStatus: '9' },
+    );
+    const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands: fake.commands });
     const h = await rt.start({ ...base, argv: ['sh', '-c', 'exit 1'] });
     await collect(h);
     expect(await h.wait()).toEqual({ exitCode: 137, killed: false, signal: 'SIGKILL', oom: true });
   });
 
   it('an OOM-killed child is reported by the wrapper marker only for a failed exit', async () => {
-    const rt = new HostRuntime({ stateDir: dir, commands: fakeSystemd().commands });
+    const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands: fakeSystemd().commands });
     const failed = await rt.start({ ...base, argv: ['sh', '-c', `echo "${OOM_MARKER}1 process(es)" >&2; exit 137`] });
     await collect(failed);
     expect((await failed.wait()).oom).toBe(true);
@@ -341,7 +391,7 @@ describe('HostRuntime', () => {
 
   it('live stdin stays open until endInput; stop sends SIGINT to the cgroup, then SIGKILL after the grace', async () => {
     const fake = fakeSystemd();
-    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands });
+    const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands: fake.commands });
     const h = await rt.start({ ...base, argv: ['sh', '-c', 'while read l; do echo "echo $l"; done'], stdinOpen: true });
     const it = h.output()[Symbol.asyncIterator]();
     expect(h.write!('one\n')).toBe(true);
@@ -369,59 +419,101 @@ describe('HostRuntime', () => {
     expect(exit).toMatchObject({ killed: true, signal: 'SIGKILL' });
   });
 
-  it('a stalled reader holds the command: output stays bounded, nothing is lost (VM-1972)', async () => {
-    const { fake, children, until } = watchedSystemd();
-    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands });
+  it('a stalled reader holds nothing: the command ends, its output waits in the files (VM-1972, VM-1673)', async () => {
+    const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands: fakeSystemd().commands });
     const big = 8 << 20;
     const h = await rt.start({
       ...base,
       stdinOpen: true,
       argv: ['sh', '-c', `echo ready; read x; head -c ${big} /dev/zero | tr "\\000" x; echo; echo end`],
     });
-    const child = children[0]!;
-    let seen = 0;
-    child.stdout!.on('data', (d: Buffer) => (seen += d.length));
     const it = h.output()[Symbol.asyncIterator]();
     expect((await it.next()).value).toBe('ready');
     h.write!('go\n');
     h.endInput!();
-    // The reader stalls after its first line: the pipes pause with about two buffers taken, the command waits.
-    await until(() => child.stdout!.isPaused() && child.stderr!.isPaused());
-    expect(seen).toBeLessThan(4 << 20);
-    let exited = false;
-    void h.wait().then(() => (exited = true));
-    expect(exited).toBe(false);
-    // Pulling again resumes it: every byte arrives, then the command ends cleanly.
+    // The reader stalls after its first line: the command still ends (nothing of it waits for this process).
+    const exit = await h.wait();
+    expect(exit.exitCode).toBe(0);
+    // Pulling again reads the rest from the open files, although the unit's dir is gone.
     const line = (await it.next()).value as string;
     expect(line.length).toBe(big);
     expect(/^x+$/.test(line)).toBe(true);
     expect((await it.next()).value).toBe('end');
     expect((await it.next()).done).toBe(true);
-    expect((await h.wait()).exitCode).toBe(0);
-    expect(seen).toBe(big + 'ready\n'.length + '\nend\n'.length);
+    expect(await readdir(join(dir, 'runs'))).toEqual([]);
   });
 
-  it('a reader that leaves resumes both pipes: the command ends and is cleaned up (VM-1972)', async () => {
-    const { fake, children, until } = watchedSystemd();
-    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands });
-    const h = await rt.start({
-      ...base,
-      argv: ['sh', '-c', 'echo ready; head -c 8388608 /dev/zero | tr "\\000" y >&2; echo done'],
-    });
-    const child = children[0]!;
+  it('a reader that leaves early: the unit ends and is cleaned up (VM-1972)', async () => {
+    const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands: fakeSystemd().commands });
+    const h = await rt.start({ ...base, argv: ['sh', '-c', 'echo ready; echo more; echo done'] });
     const it = h.output()[Symbol.asyncIterator]();
     expect((await it.next()).value).toBe('ready');
-    await until(() => child.stderr!.isPaused());
-    expect(child.stdout!.isPaused()).toBe(true); // one buffer: both pipes wait for it
     await it.return!(undefined);
-    expect(child.stdout!.isPaused() || child.stderr!.isPaused()).toBe(false);
     expect((await h.wait()).exitCode).toBe(0);
     expect(await readdir(join(dir, 'units')).catch(() => [])).toEqual([]);
   });
 
+  it('re-adopts a unit after a node restart (VM-1673): output after the cursor, input through the relay', async () => {
+    const fake = fakeSystemd();
+    const old = gone(fake.commands);
+    const first = new HostRuntime({ stateDir: dir, pollMs: 10, commands: old.commands });
+    const h = await first.start({
+      ...base,
+      stdinOpen: true,
+      stdin: 'one\n',
+      argv: ['sh', '-c', 'echo out-start; echo err-start >&2; while read l; do echo "got $l"; done; echo bye'],
+      labels: { 'vibem.node': 'N1' },
+    });
+    const it = h.output()[Symbol.asyncIterator]();
+    const seen: string[] = [];
+    while (!seen.includes('got one')) seen.push((await it.next()).value as string);
+    expect(seen.sort()).toEqual(['err-start', 'got one', 'out-start']);
+    const cursor = h.cursor!();
+    expect(cursor).toBe(`${'out-start\ngot one\n'.length}:${'err-start\n'.length}`);
+    // The node process goes: this one's handle is dropped without ending the input; the unit keeps running.
+    old.die();
+    (h as unknown as { input: { detach(): void } }).input.detach();
+    expect(fake.units.get(h.id)?.exit).toBeUndefined();
+    // A new node process with the same state dir takes it over from the cursor.
+    const second = new HostRuntime({ stateDir: dir, pollMs: 10, commands: fake.commands });
+    expect((await second.list()).map((u) => [u.id, u.state])).toEqual([[h.id, 'running']]);
+    const again = await second.adopt(h.id, { cursor });
+    expect(again.running).toBe(true);
+    expect(again.write!('two\n')).toBe(true);
+    again.endInput!();
+    expect(await collect(again)).toEqual(['got two', 'bye']);
+    expect(await again.wait()).toEqual({ exitCode: 0, killed: false, stderrTail: 'err-start' });
+    expect(await readdir(join(dir, 'units'))).toEqual([]);
+    await expect(second.adopt(h.id)).rejects.toThrow(/not a VibeMachine run unit/);
+  });
+
+  it('re-adopts a unit that ended while no node watched it: the rest of its output and its exit (VM-1673)', async () => {
+    const fake = fakeSystemd();
+    const old = gone(fake.commands);
+    const first = new HostRuntime({ stateDir: dir, pollMs: 10, commands: old.commands });
+    const h = await first.start({
+      ...base,
+      argv: ['sh', '-c', 'echo a; read x; echo b; echo oops >&2; exit 5'],
+      stdinOpen: true,
+    });
+    const it = h.output()[Symbol.asyncIterator]();
+    expect((await it.next()).value).toBe('a');
+    const cursor = h.cursor!();
+    (h as unknown as { input: { end(): void } }).input.end();
+    old.die();
+    await until(() => !!fake.units.get(h.id)?.exit);
+    const second = new HostRuntime({ stateDir: dir, pollMs: 10, commands: fake.commands });
+    const again = await second.adopt(h.id, { cursor });
+    expect(again.running).toBe(false);
+    // Its input was ended before: nothing more goes in.
+    expect(again.write).toBeUndefined();
+    expect((await collect(again)).sort()).toEqual(['b', 'oops']);
+    expect(await again.wait()).toEqual({ exitCode: 5, killed: false, stderrTail: 'oops' });
+  });
+
   it('exec enters the unit as its user with the run env', async () => {
     const fake = fakeSystemd();
-    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands });
+    const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands: fake.commands });
     const h = await rt.start({ ...base, argv: ['sh', '-c', 'sleep 0.2'], user: '1000:1000', env: { V: '1' } });
     expect(await h.exec!(['sh', '-c', 'echo "v=$V home=$HOME"'])).toBe(`v=1 home=${HOST_HOME}\n`);
     const ns = fake.spawned.find((a) => a[0] === 'nsenter')!;
@@ -431,7 +523,7 @@ describe('HostRuntime', () => {
 
   it('every run gets the push-denied git helper on its PATH (task 468)', async () => {
     const fake = fakeSystemd();
-    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands });
+    const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands: fake.commands });
     const h = await rt.start({ ...base, argv: ['sh', '-c', 'sleep 0.3'] });
     const argv = fake.spawned[0]!;
     const bind = argv.find((a) => a.endsWith(':/vibem/bin/git-remote-vibem-push-denied'))!;
@@ -447,7 +539,7 @@ describe('HostRuntime', () => {
 
   it('chownRw hands read-write mounts to the run user when someone else owns them (task 468)', async () => {
     const fake = fakeSystemd();
-    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands, chownRw: true });
+    const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands: fake.commands, chownRw: true });
     const me = `${process.getuid!()}:${process.getgid!()}`;
     const h = await rt.start({
       ...base,
@@ -491,7 +583,7 @@ describe('HostRuntime', () => {
     expect(props).toContain('TemporaryFileSystem=/data:ro');
     expect(props).not.toContain('TemporaryFileSystem=/srv:ro');
     const fake = fakeSystemd();
-    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands, chownRw: true });
+    const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands: fake.commands, chownRw: true });
     await (
       await rt.start({
         ...base,
@@ -505,7 +597,7 @@ describe('HostRuntime', () => {
 
   it('reapOrphans stops units of inactive runs and this node’s jobs, keeps active runs and other nodes', async () => {
     const fake = fakeSystemd();
-    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands });
+    const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands: fake.commands });
     const start = (runId: string, labels: Record<string, string>) =>
       rt.start({ ...base, runId, argv: ['sh', '-c', 'sleep 0.3'], labels });
     const handles = [
@@ -540,7 +632,7 @@ describe('HostRuntime', () => {
       if (argv[0] === 'ls') return { code: 0, stdout: (await readdir(argv.at(-1)!)).join('\n'), stderr: '' };
       return run(argv);
     };
-    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands, sudoersDir: sudoers });
+    const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands: fake.commands, sudoersDir: sudoers });
     const h = await rt.start({ ...base, user: '1000:1000', fullAccess: true, argv: ['sh', '-c', 'sleep 0.2'] });
     const file = join(sudoers, `vibem-full-${h.id}`);
     expect(await readFile(file, 'utf8')).toContain('#1000 ALL=(ALL:ALL) NOPASSWD: ALL');

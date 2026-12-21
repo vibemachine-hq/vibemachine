@@ -6064,3 +6064,18 @@ owner-only routes all name a project object, so it never got `repos.known_hosts`
 unlike every other owner-only project route. The route now has its own owner-only capability `repos.test_access`
 (as `inbox.acknowledge_many`, VM-1928): `allow_all` opens it to the project's own controller; an owner who allowed
 `repos.known_hosts` explicitly allows `repos.test_access` too to keep the test open.
+
+### 2026-12-21 — Host runs and live input survive a node agent restart (VM-1673)
+
+Follow-up of VM-1661. A session's stdin now comes from a relay inside the session (a `sh` loop that copies a named
+pipe in a dir shared with the node into the command), not from a pipe of the node process. A plain pipe cannot work:
+when its writer goes the reader sees EOF, which ends the CLI. Docker's `StdinOnce=false` keeps stdin open across
+attaches, but then there is no way at all to send the EOF that ends a session. The relay opens the pipe again when the
+writer goes, and only an end marker file, written by the node before it closes its end on purpose, ends the loop.
+The node opens the pipe non-blocking and retries while nobody reads (`ENXIO`), so neither side waits on the other.
+Host runs write their output to files (`StandardOutput=append:`) instead of `systemd-run --pipe`, so the unit no
+longer dies with the node's pipes; a re-adopting node reads on from saved byte offsets. The cost is that a stalled
+reader no longer holds the command (VM-1972): output waits on disk instead of in memory, and the files go with the
+unit. The relay needs the pipe on the same kernel, so it is on for Docker on Linux only (`VIBEM_STDIN_RELAY=0` turns
+it off) and never in a shared session container. Browser sessions still live in the node process and are drained.
+

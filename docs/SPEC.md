@@ -451,8 +451,8 @@ one project.
   shedding); host runs have no live limits and are skipped.
   The node daemon is `vibem-node` (`join`, `run`) from `packages/node`; its config with the node token lives in
   `~/.config/vibemachine/node.json` (0600, `$VIBEM_NODE_CONFIG`). Runs → `lost` after the grace period arrives with
-  the runtime (task 36/39). Only Docker runs outlive their node process (re-adopted at the next start, VM-1661, §6.1
-  step 4): at start a node removes its other orphan run/job containers, the session dirs of runs without a running
+  the runtime (task 36/39). Docker runs and host runs outlive their node process (re-adopted at the next start, VM-1661,
+  VM-1673, §6.1 step 4): at start a node removes its other orphan run/job containers and units, the session dirs of runs without a running
   container and treats spooled transcripts of earlier runs as closed (replayed, then deleted once acknowledged; task
   274). **Lost runs' work is salvaged first (task VM-155,
   owner 2026-11-30):** while a run's session lives the node keeps its bookkeeping (`<data>/terminals/runs/<id>.json`:
@@ -1341,7 +1341,8 @@ protocol mismatch, or when it lacks the master's run image (`VIBEM_RUN_IMAGE`, f
 anyway. The master's in-process node is never updated (`hello.capabilities.in_process`: a no-op job). Images (VM-1581):
 the published refs the master runs itself, `VIBEM_IMAGE` and `VIBEM_RUN_IMAGE` (GHCR, digest-pinned, multi-arch,
 pulled anonymously); nothing is looked up or built in a registry. A master on a local (unpublished) build answers 409
-`local_build` ("this master runs a local build … nodes are updated with the deploy scripts") and builds nothing. The node is cordoned and its active runs awaited (`force` does not wait; up to 6 h) — except the runs its heartbeat lists as `adoptable_runs` (VM-1661: Docker runs the restarted node re-adopts, §6.1 step 4), which go on across the update; host runs, interactive sessions and runs with Docker-in-run are still drained. A connected node
+`local_build` ("this master runs a local build … nodes are updated with the deploy scripts") and builds nothing. The node is cordoned and its active runs awaited (`force` does not wait; up to 6 h) — except the runs its heartbeat lists as `adoptable_runs` (VM-1661: Docker runs the restarted node re-adopts, §6.1 step 4), which go on across the update; only runs the node cannot re-adopt (an attached browser session, an interactive session
+without a stdin relay, the macOS host runtime, older nodes) are still drained. A connected node
 gets `node.self_update` with the run image as well (pulled and tagged `VIBEM_RUN_IMAGE`'s name); a node refused for its
 protocol is reached through the **update offer**: the master remembers the mismatch and, while the job waits (20 min),
 puts `update {v, image, registry, username, password, run_image?, run_image_local?}` on the `protocol_mismatch` error
@@ -2107,16 +2108,37 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
    time limit (still counted from the container's start), the time-left warning, the egress sidecar and project
    network, and finishes the run as usual (exit report, post-run git). The run log gets a `session` warning naming
    the restart, the line the transcript continues after and the gap. Docker closed the session's stdin with the old
-   attach (`StdinOnce`: the EOF a CLI needs to end), so an adopted session takes no steer or live input; its turn's
-   result arms the exit timer as for a closed stdin (VM-966). A master that ended the run meanwhile (lost after the
+   attach (`StdinOnce`: the EOF a CLI needs to end), so an adopted session without a stdin relay (below) takes no steer
+   or live input; its turn's result arms the exit timer as for a closed stdin (VM-966). A master that ended the run meanwhile (lost after the
    grace, stopped) refuses: the container is stopped and its work salvaged (VM-155). A master too old for `adopt`
    gets the run stopped and finished normally (post-run git). Docker-in-run (task 97): the proxy socket lives in a
    directory of its own (`<session>/docker/docker.sock`, else `<data>/sock/<run>/docker.sock`) that the container
    mounts at `/run/vibem-docker` (`DOCKER_HOST=unix:///run/vibem-docker/docker.sock`; the socket file is also mounted
    at `/var/run/docker.sock` for tools that ignore `DOCKER_HOST`, which loses it at a restart): a re-adopting node
-   starts the run's proxy again on the same path, with the tags the run created (VM-884). Not adopted, and reaped +
-   salvaged as before: host runs (systemd units), interactive sessions (they resume from idle), runs with an attached
-   browser session, and runs whose container is gone. The heartbeat lists the
+   starts the run's proxy again on the same path, with the tags the run created (VM-884).
+   **Stdin relay (VM-1673):** a session with live input (steer, chat messages) reads its stdin from a relay inside the
+   session instead of a pipe of the node process: the node prepares an io dir (`<session>/io`, mounted at
+   `/run/vibem-io`) with a named pipe `stdin`, and the command runs as `sh -c <relay> vibem-stdin <io dir> <argv…>`,
+   which copies the pipe into the command's stdin with `cat` in a loop: when the node process goes, its end of the
+   pipe closes, `cat` ends and the loop opens the pipe again for the next node process; only the end marker
+   `stdin.eof`, which the node writes before it closes its end on purpose (`endInput`), ends the loop and gives the
+   command its EOF. The container's own stdin then carries the secrets line only. A re-adopted session with a relay
+   takes input again (steer, chat messages; its message and result counts are in the adoption state), and an
+   interactive session with one is adopted like any run. Linux nodes only (the pipe is shared through a bind mount, so
+   the containers must run on the node's kernel; `VIBEM_STDIN_RELAY=0` turns it off); a shared session container
+   (the global controller's chats, VM-2121) has none.
+   **Host runs (VM-1673):** a host run's systemd unit no longer depends on the node process: `systemd-run` starts it
+   without `--wait`/`--pipe`, its stdout and stderr are appended to files in the unit's dir
+   (`<data>/runtime/host/runs/<unit>/out.log`, `err.log`; `StandardOutput=append:`), its stdin is the relay above
+   (the io dir bound at `/vibem/io`, `StandardInput=null`), and the node polls the unit's state for its end (a unit
+   that exited 0 is unloaded, which reads as exit 0; a failed one keeps its exit status or signal). Output is read
+   from the files as the reader asks for it, so a stalled reader holds nothing and the command never waits for it.
+   The adoption state of a host run names its unit and the byte offsets of both files the transcript has
+   (`cursor`); a re-adopting node reads on from there (no repeated lines) and keeps the unit's terminals (its user and
+   workspace). The unit's state file keeps what `exec` needs (user, cwd, plain env; no secrets).
+   Not adopted, and reaped + salvaged as before: runs with an attached browser session (it lives in the node process),
+   interactive sessions without a stdin relay (they resume from idle), runs of a runtime whose sessions are node
+   child processes (the macOS host runtime), and runs whose container or unit is gone. The heartbeat lists the
    adoptable runs (`adoptable_runs`): a node update waits only for the others (§4.7.0).
 5. Adapter starts the CLI with the assembled prompt (§6.3); events stream to the master.
 6. On exit: push agent branches, report commits, usage, progress; master merges (§6.5), updates tasks, decides next.

@@ -355,6 +355,11 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     ...(input.runPeaks ? { runPeaks: input.runPeaks } : {}),
     // Docker-in-run (task 97): only with the Docker runtime, through the daemon socket the node itself uses.
     ...(dockerRuntime ? { dockerInRun: { daemonSocket: engine(1000).socketPath } } : {}),
+    // Live input of run containers through a stdin relay that survives a node restart (VM-1673): a named pipe in the
+    // session dir needs the containers on this kernel (Linux; VIBEM_STDIN_RELAY=0 turns it off).
+    ...(dockerRuntime && process.platform === 'linux' && input.env.VIBEM_STDIN_RELAY !== '0'
+      ? { stdinRelay: true }
+      : {}),
     deployTargets,
     // Open workspace terminals survive a node restart as bookkeeping (task 498).
     terminalStateDir: input.dataDir.path('terminals'),

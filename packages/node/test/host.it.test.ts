@@ -8,7 +8,7 @@ import { createServer } from 'node:https';
 import { afterAll, describe, expect, it } from 'vitest';
 import { NodeTls } from '../../master/src/tls/node-tls.js';
 import { listenOnTestPort } from '../../master/test/ports.js';
-import { HostRuntime, hostCommands } from '../src/host/runtime.js';
+import { HostRuntime, hostCommands, type HostCommands } from '../src/host/runtime.js';
 import { HostSetups } from '../src/host/setup.js';
 import { localGitVersion, readProxyBase } from '../src/master-tls.js';
 import { RUN_MASTER_CA_PATH } from '../src/runs.js';
@@ -182,6 +182,37 @@ describe.skipIf(!enabled)('host runtime on systemd (task 466)', () => {
       ]),
     );
     expect((await h.wait()).exitCode).toBe(0);
+  });
+
+  it('a unit outlives its node process and a new runtime re-adopts it: output after the cursor, input again (VM-1673)', async () => {
+    // The first node process: once "dead" its calls never answer (its handle neither cleans up nor reads on).
+    let dead = false;
+    const dying: HostCommands = {
+      spawn: (argv) => commands.spawn(argv),
+      run: (argv) => (dead ? new Promise<never>(() => undefined) : commands.run(argv)),
+    };
+    const first = new HostRuntime({ stateDir: join(root, 'state'), commands: dying });
+    const h = await first.start({
+      runId: 'it-adopt',
+      argv: ['sh', '-c', 'read a; echo "got:$a"; read b; echo "got:$b"; echo done; exit 4'],
+      env: {},
+      cwd: '/',
+      user: `${uid}:${uid}`,
+      stdin: 'one\n',
+      stdinOpen: true,
+    });
+    const it = h.output()[Symbol.asyncIterator]();
+    expect((await it.next()).value).toBe('got:one');
+    const cursor = h.cursor!();
+    dead = true;
+    (h as unknown as { input: { detach(): void } }).input.detach();
+    const second = new HostRuntime({ stateDir: join(root, 'state'), commands });
+    expect((await second.list()).find((u) => u.runId === 'it-adopt')?.state).toBe('running');
+    const again = await second.adopt(h.id, { cursor });
+    expect(again.running).toBe(true);
+    expect(again.write!('two\n')).toBe(true);
+    expect(await lines(again)).toEqual(['got:two', 'done']);
+    expect(await again.wait()).toMatchObject({ exitCode: 4, killed: false });
   });
 
   it('runs as root when asked', async () => {

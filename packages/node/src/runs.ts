@@ -15,6 +15,7 @@ import {
 } from './clone-plan.js';
 import { exitPeak, type RunPeaks } from './run-peaks.js';
 import { checkNodeMounts } from './node-mounts.js';
+import { prepareStdinDir } from './stdin-relay.js';
 import type { SheddableRun } from './shedding.js';
 import { readRepoSetup, REPO_SETUP_FILE, type HostSetupKind, type HostSetups } from './host/setup.js';
 import { harnessOf, renderMcpConfig, type McpFormat, type RenderedMcpConfig } from '@vibem/agent-adapters';
@@ -42,6 +43,7 @@ import type {
   RuntimeSpec,
   RuntimeExit,
   RuntimeHandle,
+  RuntimeInstance,
   ScriptRunResult,
   RegistryAccess,
 } from '@vibem/shared';
@@ -332,6 +334,11 @@ export interface RunExecutorOptions {
    * ask for `docker_in_run` start without it (logged).
    */
   dockerInRun?: { daemonSocket: string };
+  /**
+   * Live input of Docker run containers through a stdin relay in the session dir (VM-1673): a re-adopted session
+   * takes steer and chat messages again. Needs a named pipe shared with the container (Linux, same kernel).
+   */
+  stdinRelay?: boolean;
   /**
    * Node deploy targets (task VM-231): a `script.run` with `deploy_target` gets that target's scoped Docker socket
    * (`DeployDockerProxy`, through `dockerInRun.daemonSocket`); absent = such scripts are refused.
@@ -899,20 +906,29 @@ export class RunExecutor {
    * salvaged as before. Returns the adopted run ids.
    */
   async adoptRuns(): Promise<string[]> {
-    const runtime = this.opts.runtime;
     const channel = this.channel;
-    if (!channel || typeof runtime.adopt !== 'function') return [];
-    const states = (await this.loadRunStates()).filter((s) => s.adopt && !this.active.has(s.run.id));
+    if (!channel) return [];
+    const states = (await this.loadRunStates()).filter(
+      (s) => s.adopt && !this.active.has(s.run.id) && typeof this.adoptRuntime(s.adopt)?.adopt === 'function',
+    );
     if (states.length === 0) return [];
-    const containers = await runtime.list().catch((err: Error) => {
-      this.opts.log?.(`listing run containers for re-adoption failed: ${err.message}`);
-      return null;
-    });
-    if (!containers) return [];
+    const listed = new Map<Runtime, RuntimeInstance[] | null>();
     const adopted: string[] = [];
     for (const state of states) {
       const id = state.run.id;
       const a = state.adopt!;
+      const runtime = this.adoptRuntime(a)!;
+      if (!listed.has(runtime)) {
+        listed.set(
+          runtime,
+          await runtime.list().catch((err: Error) => {
+            this.opts.log?.(`listing ${runtime.name} runs for re-adoption failed: ${err.message}`);
+            return null;
+          }),
+        );
+      }
+      const containers = listed.get(runtime);
+      if (!containers) continue;
       const c = containers.find((x) => x.id === a.container);
       const mine = !this.opts.nodeId || c?.labels[VIBEM_LABELS.node] === this.opts.nodeId;
       if (!c || c.runId !== id || !mine) {
@@ -931,6 +947,7 @@ export class RunExecutor {
           ? { maxLoadPerCore: a.run.resources.max_load_per_core }
           : {}),
         adopted: true,
+        ...(a.host ? { host: true, hostShell: a.host } : {}),
       };
       this.active.set(id, entry);
       channel.adoptTranscript?.(id);
@@ -967,7 +984,9 @@ export class RunExecutor {
     }
     if (!secrets) {
       this.opts.log?.(`run ${id}: not re-adopted (${refused!}); its container is stopped and its work salvaged`);
-      const handle = await this.opts.runtime.adopt!(a.container).catch(() => undefined);
+      const handle = await this.adoptRuntime(a)!.adopt!(a.container, a.cursor ? { cursor: a.cursor } : {}).catch(
+        () => undefined,
+      );
       await handle?.stop(this.closing.signal.aborted ? 0 : (this.opts.stopGraceMs ?? 10_000)).catch(() => undefined);
       this.active.delete(id);
       if (this.closing.signal.aborted) return; // the next node process adopts or salvages it
@@ -1000,7 +1019,13 @@ export class RunExecutor {
     report: (step: RunLogStep, state: RunLogState, extra: { detail?: string }) => void,
   ): Promise<RuntimeHandle> {
     const { state } = adoption;
-    const handle = await this.opts.runtime.adopt!(state.container, { skipLines: state.lines });
+    const handle = await this.adoptRuntime(state)!.adopt!(state.container, {
+      skipLines: state.lines,
+      ...(state.cursor ? { cursor: state.cursor } : {}),
+      ...(state.stdinDir ? { stdinDir: state.stdinDir } : {}),
+    });
+    // A session without live input whose prompt the previous process may not have ended (VM-1673): ended now.
+    if (!state.stdinOpen) handle.endInput?.();
     entry.handle = handle;
     entry.adopted = true;
     // Docker-in-run: a new proxy on the same socket path; the session sees it through its mounted directory.
@@ -1017,11 +1042,17 @@ export class RunExecutor {
     const down = Number.isFinite(since) ? `${Math.max(0, Math.round((this.now() - since) / 1000))} s` : 'a while';
     report('session', 'warn', {
       detail:
-        `the node agent restarted: this run's container ${handle.id.slice(0, 12)} was re-adopted ` +
+        `the node agent restarted: this run's ${state.host ? 'systemd unit' : 'container'} ` +
+        `${state.host ? handle.id : handle.id.slice(0, 12)} was re-adopted ` +
         `(${handle.running ? 'still running' : 'it ended while the agent was down'}). The transcript continues after ` +
         `output line ${state.lines}: what the session wrote while the agent was down (${down}) follows now from the ` +
-        `container log; lines of the last ${Math.round((this.opts.adoptSaveMs ?? ADOPT_SAVE_MS) / 1000)} s before ` +
-        'the restart may repeat. Its stdin is closed: no steer or live input for this session.',
+        `${state.host ? "unit's output files" : 'container log'}; lines of the last ` +
+        `${Math.round((this.opts.adoptSaveMs ?? ADOPT_SAVE_MS) / 1000)} s before the restart may repeat. ` +
+        (!state.stdinOpen
+          ? 'It had no live input.'
+          : handle.write
+            ? 'Its stdin relay takes input again (steer, messages).'
+            : 'Its stdin is closed: no steer or live input for this session.'),
     });
     this.opts.log?.(`run ${run.id}: re-adopted after line ${state.lines}`);
     // A stop that came while the env was fetched.
@@ -1048,12 +1079,23 @@ export class RunExecutor {
     });
   }
 
+  /** The runtime that re-adopts a saved session (VM-1673: a host run's unit through the host runtime). */
+  private adoptRuntime(a: Pick<AdoptState, 'host'>): Runtime | undefined {
+    return a.host ? this.opts.hostRuntime : this.opts.runtime;
+  }
+
   /** Why a later node process could not take this run's session over (VM-1661), or null when it could. */
-  private notAdoptable(run: RunStart, entry: ActiveRun, runtime: Runtime, browser: boolean): string | null {
+  private notAdoptable(
+    run: RunStart,
+    entry: ActiveRun,
+    runtime: Runtime,
+    browser: boolean,
+    relayed: boolean,
+  ): string | null {
     if (!this.opts.runStateDir) return 'no run state dir';
-    if (entry.host) return 'host runtime: its systemd unit is not re-adopted yet';
     if (typeof runtime.adopt !== 'function') return `the ${runtime.name} runtime's sessions end with the node process`;
-    if (run.interactive) return 'an interactive session resumes from idle instead';
+    // Its stdin must outlive this process (VM-1673): a session without the relay resumes from idle instead.
+    if (run.interactive && !relayed) return 'an interactive session without a stdin relay resumes from idle instead';
     if (entry.dockerProxy && !entry.docker) return 'its Docker-in-run socket proxy lives in the node process';
     if (browser) return 'its browser session lives in the node process';
     return null;
@@ -1077,6 +1119,7 @@ export class RunExecutor {
     track.dirty = false;
     const st = track.state;
     st.results = entry.input?.results ?? st.results;
+    if (entry.input) st.written = entry.input.written;
     if (typeof entry.control.max_run_minutes === 'number') st.maxRunMinutes = entry.control.max_run_minutes;
     if (entry.warn?.sent) st.warnSent = true;
     if (st.docker && entry.dockerProxy) st.docker = { ...st.docker, tags: [...entry.dockerProxy.createdTags] };
@@ -1092,6 +1135,8 @@ export class RunExecutor {
     const track = entry.track;
     if (!track) return;
     track.state.lines++;
+    const cursor = entry.handle?.cursor?.();
+    if (cursor !== undefined) track.state.cursor = cursor;
     if (threadId) track.state.threadId = threadId;
     track.dirty = true;
   }
@@ -3661,10 +3706,27 @@ export class RunExecutor {
             });
           }
         }
+        // Live input of a container of its own through a stdin relay (VM-1673): a session dir pipe the session reads
+        // across node agent restarts, so a re-adopted session still takes steer and chat messages.
+        const shared = !!run.share_key && !entry.host && dockerMounts.length === 0;
+        let stdinRelay: RuntimeSpec['stdinRelay'];
+        if (command.stdinOpen && !shared && !entry.host && runtime.name === 'docker' && this.opts.stdinRelay) {
+          const dir = join(dirname(ws.dir), 'io');
+          try {
+            await prepareStdinDir(dir);
+            stdinRelay = { dir, target: RUN_STDIN_DIR };
+            dockerMounts.push({ source: dir, target: RUN_STDIN_DIR, readonly: false });
+          } catch (err) {
+            this.opts.log?.(
+              `run ${run.id}: no stdin relay (${(err as Error).message}); its input ends with this process`,
+            );
+          }
+        }
         const spec: RuntimeSpec = {
           runId: run.id,
           image,
           argv: command.argv,
+          ...(stdinRelay ? { stdinRelay } : {}),
           // Later layers win: worker counts from the CPU limit (VM-1041) < node env (task VM-135) < workspace git env <
           // node data dir < master env (secrets) < MCP server env < network < the CLI's own. Secrets travel apart from
           // Env (task 252); a key a later layer sets is left to that layer. The MCP servers' resolved env may hold
@@ -3716,7 +3778,7 @@ export class RunExecutor {
           ...(run.full_access ? { fullAccess: true } : {}),
           ...(plan.egress ? { egress: plan.egress } : plan.network ? { network: plan.network } : {}),
           // The global controller's chats share one worker container (VM-2121); Docker-in-run keeps a container each.
-          ...(run.share_key && !entry.host && dockerMounts.length === 0 ? { share: { key: run.share_key } } : {}),
+          ...(shared ? { share: { key: run.share_key! } } : {}),
         };
         // Host setup scripts (tasks VM-33, VM-35), once per node and script hash before the session: the owner's root
         // setup as root, the owner's host_setup and the repo's .vibemachine/setup.sh as the run user.
@@ -3802,7 +3864,7 @@ export class RunExecutor {
         if (entry.stopReason) void handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
         launched = { runtime, spec, commandSpec, stdinOpen: command.stdinOpen === true };
         // A later node process may take the container over (VM-1661) when nothing of the session lives in this one.
-        const notAdoptable = this.notAdoptable(run, entry, runtime, !!browser);
+        const notAdoptable = this.notAdoptable(run, entry, runtime, !!browser, !!(stdinRelay || entry.host));
         if (notAdoptable) {
           this.opts.log?.(`run ${run.id}: not re-adoptable after a node restart (${notAdoptable})`);
         } else {
@@ -3814,6 +3876,8 @@ export class RunExecutor {
             tally,
             results: 0,
             stdinOpen: command.stdinOpen === true,
+            ...(stdinRelay ? { stdinDir: stdinRelay.dir } : {}),
+            ...(entry.hostShell ? { host: entry.hostShell } : {}),
             ...(lease ? { leaseKey: await this.accountKey(run.account!) } : {}),
             ...(codexHome ? { codexHome } : {}),
             ...(entry.docker ? { docker: entry.docker } : {}),
@@ -3840,7 +3904,10 @@ export class RunExecutor {
         logHold: (detail) => report('session', 'info', { detail }),
       });
       if (launched?.stdinOpen && handle.write) entry.input = liveInput(1);
-      // A re-adopted session's stdin is closed (VM-1661): it finishes its turn; its result arms the exit timer.
+      // A re-adopted session with a stdin relay takes input again (VM-1673): where its messages and results stood.
+      else if (adoption?.state.stdinOpen && handle.write)
+        entry.input = { ...liveInput(adoption.state.written ?? 1), results: adoption.state.results };
+      // Without one its stdin is closed (VM-1661): it finishes its turn; its result arms the exit timer.
       else if (adoption?.state.stdinOpen)
         entry.input = { ...liveInput(1), open: false, results: adoption.state.results };
       if (run.interactive && entry.input) {
@@ -3861,6 +3928,8 @@ export class RunExecutor {
         entry.control.max_run_minutes = adoption.state.maxRunMinutes;
       }
       this.arm(entry, adoption?.state.maxRunMinutes !== undefined ? adoption.state.maxRunMinutes : run.max_run_minutes);
+      // A re-adopted session that had answered everything (VM-1673): its idle or end timers again, as after a result.
+      if (adoption && entry.input?.open && entry.input.results >= entry.input.written) this.settleInput(entry);
       // A resumed session keeps its id even before the CLI reports it again (VM-1677: kept again on a limit).
       // A re-adopted session (VM-1661) keeps the id it reported before the node restarted (VM-1984: its rollout).
       let threadId: string | undefined = run.resume_session ?? adoption?.state.threadId ?? undefined;
@@ -4714,9 +4783,19 @@ export interface AdoptState {
   lines: number;
   tally: Tally;
   threadId?: string;
-  /** Results seen and whether the session had live input (an adopted one continues with stdin closed). */
+  /**
+   * Results seen, messages written and whether the session had live input: an adopted one takes input again through
+   * its stdin relay (`stdinDir`, VM-1673), else it continues with stdin closed.
+   */
   results: number;
+  written?: number;
   stdinOpen: boolean;
+  /** The session's stdin relay dir on this node (VM-1673; Docker runs; host units keep theirs in the unit's dir). */
+  stdinDir?: string;
+  /** A host run (VM-1673): its systemd unit is re-adopted through the host runtime; the shell of its terminals. */
+  host?: { user: string; cwd: string };
+  /** Where the consumed output ends in the runtime's terms ({@link RuntimeHandle.cursor}), instead of `lines`. */
+  cursor?: string;
   /** The account login lease (`accounts/<key>/`) and the Codex home of the session. */
   leaseKey?: string;
   codexHome?: string;
@@ -5138,6 +5217,9 @@ const UNIX_SOCKET_MAX = 107;
 
 /** Where a Docker-in-run session finds its proxy socket's directory (VM-1661; `DOCKER_HOST` points into it). */
 export const RUN_DOCKER_DIR = '/run/vibem-docker';
+
+/** Where a run container sees its stdin relay dir (VM-1673). */
+export const RUN_STDIN_DIR = '/run/vibem-io';
 
 /**
  * Host path of a run's Docker-in-run socket (task VM-109): the session dir when its path fits a unix socket, else
