@@ -44,6 +44,7 @@ const row = (name: string, o: Partial<Integration> = {}) =>
     kinds: ['notify'],
     source: 'owner',
     enabled: true,
+    health: { state: 'ok', error: null, checked_at: null, since: null, failures: 0 },
     ...o,
   }) as Integration;
 
@@ -87,6 +88,45 @@ describe('notification routing by integration name (VM-1353)', () => {
     const cells = table.match(cell) ?? [];
     expect(cells).toHaveLength(NOTIFY_EVENTS.length);
     expect(cells.filter((c) => c.includes('checked'))).toHaveLength(1);
+  });
+
+  it("the last delivery row shows each channel's; a failed one is named under the table with its error (VM-2188)", () => {
+    const at = new Date(Date.now() - 3 * 60_000).toISOString();
+    const html = render(doc({ inbox_blocking: ['webpush', 'ntfy', 'ntfy-phone', 'pager'] }), [
+      row('ntfy', {
+        health: {
+          state: 'degraded',
+          error: '403',
+          checked_at: at,
+          since: at,
+          failures: 1,
+          delivery: { at, ok: false, error: 'ntfy answered 403 forbidden' },
+        },
+      }),
+      row('ntfy-phone', {
+        health: {
+          state: 'ok',
+          error: null,
+          checked_at: at,
+          since: at,
+          failures: 0,
+          delivery: { at, ok: true, error: null },
+        },
+      }),
+      row('pager'),
+    ]);
+    const table = html.slice(html.indexOf('aria-label="Notification routing"'));
+    expect(table).toContain('Last delivery');
+    const cell = (key: string) =>
+      (new RegExp(`data-delivery="${key}"[^>]*>(.*?)</td>`).exec(table)?.[1] ?? '').replace(/<[^>]+>/g, '');
+    expect(cell('ntfy')).toBe('failed3 min ago');
+    expect(cell('ntfy-phone')).toBe('ok3 min ago');
+    expect(cell('pager')).toBe('none yet');
+    expect(html).toContain('role="alert"');
+    expect(html.replace(/<!-- -->/g, '')).toContain(
+      'ntfy: the last notification (3 min ago) was not delivered: ntfy answered 403 forbidden. Fix it under',
+    );
+    expect(html).not.toContain('ntfy-phone: the last notification');
   });
 
   it('a disabled integration that is still routed keeps its column, struck through', () => {

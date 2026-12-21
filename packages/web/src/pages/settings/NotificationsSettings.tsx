@@ -126,17 +126,22 @@ async function enableHere(): Promise<string> {
   return json.endpoint;
 }
 
+/** The owner's web push devices (shared by the devices card and the table's last delivery). */
+function usePushSubscriptions() {
+  return useQuery({
+    queryKey: PUSH_KEY,
+    queryFn: async () =>
+      (await api.ops.listPushSubscriptions({ query: { limit: 100 } as never })).items as PushSubscription[],
+  });
+}
+
 function WebPushCard() {
   const qc = useQueryClient();
   const support = pushSupport();
   const denied = pushDenied();
   const [here, setHere] = useThisEndpoint();
   const [result, setResult] = useState<string | null>(null);
-  const list = useQuery({
-    queryKey: PUSH_KEY,
-    queryFn: async () =>
-      (await api.ops.listPushSubscriptions({ query: { limit: 100 } as never })).items as PushSubscription[],
-  });
+  const list = usePushSubscriptions();
   const refresh = () => void qc.invalidateQueries({ queryKey: PUSH_KEY });
   const enable = useMutation({
     mutationFn: enableHere,
@@ -360,6 +365,73 @@ export function notifyColumns(
 
 const APPROVALS = 'notifications.approvals';
 
+/** The last notification sent through a column (VM-2188); `unknown` = still loading or nothing is sent through it. */
+export type LastDelivery =
+  | { state: 'ok'; at: string | null; error: null }
+  | { state: 'failed'; at: string | null; error: string }
+  | { state: 'none'; at: null; error: null; note: string }
+  | { state: 'unknown' };
+
+/**
+ * A column's last delivery (VM-2188): a channel's from its integration's health (`health.delivery`, stamped by every
+ * send and test message); web push from the devices (a failing device fails it, else the newest delivered push).
+ */
+export function lastDelivery(
+  col: Pick<NotifyColumn, 'key' | 'integration' | 'off'>,
+  integrations:
+    readonly Pick<Integration, 'name' | 'provider' | 'kinds' | 'enabled' | 'source' | 'health'>[] | undefined,
+  devices: readonly Pick<PushSubscription, 'label' | 'last_ok_at' | 'last_error' | 'failures'>[] | undefined,
+): LastDelivery {
+  if (col.off) return { state: 'unknown' };
+  if (col.key === 'webpush') {
+    if (!devices) return { state: 'unknown' };
+    if (devices.length === 0) return { state: 'none', at: null, error: null, note: 'no device' };
+    const failing = devices.find((d) => d.failures > 0);
+    if (failing) {
+      return {
+        state: 'failed',
+        at: null,
+        error: `${failing.label}: ${failing.last_error ?? 'the push service refused it'}`,
+      };
+    }
+    const at =
+      devices
+        .map((d) => d.last_ok_at)
+        .filter((x): x is string => !!x)
+        .sort()
+        .at(-1) ?? null;
+    return at ? { state: 'ok', at, error: null } : { state: 'none', at: null, error: null, note: 'none yet' };
+  }
+  if (!integrations) return { state: 'unknown' };
+  const row = col.integration
+    ? integrations.find((i) => i.name === col.key)
+    : channelIntegration(integrations, col.key);
+  const d = row?.health.delivery;
+  if (!row) return { state: 'unknown' };
+  if (!d) return { state: 'none', at: null, error: null, note: 'none yet' };
+  return d.ok
+    ? { state: 'ok', at: d.at, error: null }
+    : { state: 'failed', at: d.at, error: d.error ?? 'not delivered' };
+}
+
+/**
+ * A last delivery: "ok" / "failed" over "5 min ago" in a table cell, on one line in the phone list (`inline`); the
+ * time and the error are in the title. "none yet" = nothing sent through it so far.
+ */
+function DeliveryCell({ d, inline = false }: { d: LastDelivery; inline?: boolean }) {
+  if (d.state === 'unknown') return <span className="text-tx3">—</span>;
+  if (d.state === 'none') return <span className="text-[12px] text-tx3">{d.note}</span>;
+  return (
+    <span
+      className={`text-[12px] ${inline ? 'whitespace-nowrap' : 'inline-flex flex-col items-center leading-tight'}`}
+      title={[d.at ? fullTime(d.at) : null, d.error].filter(Boolean).join(' · ') || undefined}
+    >
+      <span className={d.state === 'ok' ? 'text-green' : 'text-red'}>{d.state}</span>
+      {d.at ? <span className="text-tx3">{inline ? ` · ${ago(d.at)}` : ago(d.at)}</span> : null}
+    </span>
+  );
+}
+
 /** Warning shown while any channel may answer approvals (decision 66, task 488). */
 export const APPROVALS_WARNING =
   'Anyone who controls an allowed channel — a hijacked Telegram account, someone reading your ntfy topic, an ' +
@@ -408,6 +480,12 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
   const holder = (flag: AnsweringChannel) =>
     shown.find((c) => !c.integration && c.answers === flag) ?? shown.find((c) => c.answers === flag);
   const flagged = shown.filter((c) => c.answers !== null && holder(c.answers) === c);
+  const devices = usePushSubscriptions().data;
+  const delivery = (col: NotifyColumn) => lastDelivery(col, integrations, devices);
+  const failed = shown.flatMap((col) => {
+    const d = delivery(col);
+    return d.state === 'failed' ? [{ col, d }] : [];
+  });
   const allowed = shown.filter((c) => c.answers !== null && c.off === null && approves(c.answers));
   const cell = (e: NotifyEvent, col: NotifyColumn) => {
     const on = routeOf(e).includes(col.key);
@@ -520,6 +598,24 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
               </span>
             </li>
           ) : null}
+          <li className="flex min-w-0 flex-col gap-1.5 px-4 py-3 text-[13px]" data-event="delivery">
+            <span>
+              <span className="block font-[600]">Last delivery</span>
+              <span className="block text-[12px] text-tx3">the newest notification sent through the channel</span>
+            </span>
+            <span className="flex min-w-0 flex-col gap-1">
+              {shown.map((col) => (
+                <span key={col.key} className="flex min-w-0 items-center gap-2" data-delivery={col.key}>
+                  <span
+                    className={`truncate ${col.integration ? 'max-w-[160px] font-mono text-[12px]' : ''} ${col.off ? 'line-through' : ''}`}
+                  >
+                    {col.header}
+                  </span>
+                  <DeliveryCell d={delivery(col)} inline />
+                </span>
+              ))}
+            </span>
+          </li>
         </ul>
       ) : (
         <ScrollX hint="Swipe the table for more channels">
@@ -578,11 +674,36 @@ export function NotificationTableCard({ rows, editing }: { rows: readonly Config
                   </td>
                 ))}
               </tr>
+              <tr className="border-t border-bd">
+                <th scope="row" className="px-4 py-2 text-start font-normal">
+                  <span className="block">Last delivery</span>
+                  <span className="block text-[12px] text-tx3">the newest notification sent through the channel</span>
+                </th>
+                {shown.map((col) => (
+                  <td key={col.key} className="px-2 py-2 text-center" data-delivery={col.key}>
+                    <DeliveryCell d={delivery(col)} />
+                  </td>
+                ))}
+              </tr>
             </tfoot>
           </table>
         </ScrollX>
       )}
       <div className="flex flex-col gap-2 border-t border-bd px-4 py-2.5 text-[12px] text-tx3">
+        {failed.length ? (
+          <ul role="alert" className="flex max-w-[calc(72ch+1.5rem)] flex-col gap-1 break-words text-red">
+            {failed.map(({ col, d }) => (
+              <li key={col.key}>
+                {`${col.header}: the last notification${d.at ? ` (${ago(d.at)})` : ''} was not delivered: ${d.error.replace(/[.\s]+$/, '')}. `}
+                {col.key === 'webpush' ? 'Check the devices' : 'Fix it'} under{' '}
+                <Link to="/integrations/notifications" className="text-blue hover:underline">
+                  Integrations › Notifications
+                </Link>
+                .
+              </li>
+            ))}
+          </ul>
+        ) : null}
         {allowed.length ? (
           <p
             role="note"
