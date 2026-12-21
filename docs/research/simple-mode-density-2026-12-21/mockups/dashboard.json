@@ -1,0 +1,15 @@
+[
+  { "text": "^Tokens today$", "up": 1, "kind": "expert", "why": "Token totals are an expert measure; the Accounts card already says how much of the limit is left", "width": 1280 },
+  { "sel": "p[aria-label='Today at a glance'] > span:last-child", "text": "tok$", "up": 0, "kind": "expert", "why": "Phone line: the token total, same as the Tokens today tile", "width": 390 },
+  { "text": "^(Code and password|AI account|First project|First task)$", "up": 2, "kind": "demand", "why": "Done steps of the checklist: '4 of 5 done' says it; the open step stays" },
+  { "text": "^run [a-z0-9]{8}$", "up": 0, "kind": "expert", "why": "Raw run id (already hidden on phones); the card itself opens the run (VM-2156)", "width": 1280 },
+  { "text": "^\\d+(\\.\\d+)?[kM]? tok$", "up": 2, "kind": "expert", "why": "Live run meta row: node, account, model, tokens, commits" },
+  { "text": "^\\d+ runs? · \\d+ sessions?$", "up": 0, "kind": "expert", "why": "Run/session count per node; the Runs tile has the total" },
+  { "text": "^Temp$", "up": 3, "kind": "expert", "why": "CPU/RAM/Temp meters and last-seen: machine telemetry" },
+  { "text": "^(claude|codex)$", "up": 0, "kind": "expert", "why": "Provider slug next to the account name" },
+  { "text": "^\\d+(\\.\\d+)?[kM]? tok · ", "up": 1, "kind": "expert", "why": "'5 h' window label and tokens · cost of the window; the % bar and the pace line answer 'will it last'" },
+  { "text": "^weekly lasts", "up": 0, "kind": "demand", "why": "Second pace line; the 5 h line is the one that matters today" },
+  { "text": "^(preferences|probe|config|node|integration|doctor|auth|job|backup|token|session)\\.", "up": 4, "kind": "expert", "why": "System events (probe sessions, config edits, health checks) in Recent activity" },
+  { "text": "^[a-z_]+\\.[a-z_.…]+$", "up": 1, "kind": "expert", "why": "Event type chip (inbox.created, milestone.done); the sentence says it" },
+  { "sel": "section li span.font-mono.truncate", "text": "^(system|owner|admin:local)$", "up": 0, "kind": "expert", "why": "Actor of the event" }
+]

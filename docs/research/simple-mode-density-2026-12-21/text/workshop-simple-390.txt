@@ -1,6 +1,6 @@
 workshop
 Where we left off
-summary of the last chat · 5 min ago
+summary of the last chat · 3 min ago
 More
 All summaries
 
@@ -44,6 +44,6 @@ fetched when a chat starts
 MEMORY · CHAT SUMMARIES
 All
 the ads are back after the update
-5 min ago
+3 min ago
 
 Asked: the ads came back after last night's update. Found 4 removed packages re-enabled by firmware V8-T658T02 and removed them again; saved the steps as the runbook Re-apply debloat. Open: YouTube shows a first-run screen once. Files: debloat.txt, notes.md.

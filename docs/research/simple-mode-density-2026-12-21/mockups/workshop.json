@@ -1,0 +1,53 @@
+[
+ {
+  "text": "^tcl-tv-cleanup · ",
+  "up": 0,
+  "kind": "expert",
+  "why": "Slug and repo count; 'wakes on your next message' moves into the dormant pill's plain text ('asleep — wakes on your next message')",
+  "width": 1280
+ },
+ {
+  "sel": "button[aria-label='Promote to product…']",
+  "up": 0,
+  "kind": "demand",
+  "why": "One-way conversion into a product project: rare, belongs in the project's ⋯ menu, not next to the title (on phones it already sits in the header menu)",
+  "width": 1280
+ },
+ {
+  "text": "^ask first$",
+  "up": 2,
+  "kind": "demand",
+  "why": "Per-runbook 'ask first | auto' switch: a setting, edit it under Manage"
+ },
+ {
+  "text": "^last run never$|^last run ",
+  "up": 0,
+  "kind": "demand",
+  "why": "'last run never' on every runbook; show only once a runbook ran"
+ },
+ {
+  "text": "^github\\.com/",
+  "up": 0,
+  "kind": "expert",
+  "why": "Remote URL of the attached repo"
+ },
+ {
+  "text": "^fetched when a chat starts$|^fetched ",
+  "up": 1,
+  "kind": "expert",
+  "why": "Branch and fetch time of the attached repo"
+ },
+ {
+  "text": "^(MEMORY|Memory) · ",
+  "up": 0,
+  "kind": "demand",
+  "why": "Chat summaries card repeats 'Where we left off' (same summary); its 'All summaries' link is already in the strip",
+  "sel": "main section.rounded-lg"
+ },
+ {
+  "text": "^Wakes the workshop",
+  "up": 0,
+  "kind": "demand",
+  "why": "'files auto-committed after each turn' is git wording; plain: 'Your files are saved after every reply' as a tooltip of Send"
+ }
+]

@@ -1,0 +1,96 @@
+[
+ {
+  "sel": "dl[aria-label='Run facts'] > div",
+  "text": "^(node|account|model)\\b",
+  "up": 0,
+  "kind": "demand",
+  "width": 1280,
+  "why": "Where and with what it runs: behind Details"
+ },
+ {
+  "sel": "dl[aria-label='Run facts'] > div",
+  "text": "^cost\\b",
+  "up": 0,
+  "kind": "demand",
+  "width": 1280,
+  "why": "Cost: Details tab / Usage"
+ },
+ {
+  "sel": "dl[aria-label='Run facts'] > div",
+  "text": "^(gpu|tokens|image|peak memory|commits)\\b",
+  "up": 0,
+  "kind": "expert",
+  "width": 1280,
+  "why": "GPU, tokens in/out/cache, image: engineering detail"
+ },
+ {
+  "sel": "a",
+  "text": "^Terminal$",
+  "up": 0,
+  "kind": "expert",
+  "why": "Terminal into the run container"
+ },
+ {
+  "sel": "button",
+  "text": "^Take over$",
+  "up": 0,
+  "kind": "expert",
+  "why": "Continue the agent's session yourself: expert workflow"
+ },
+ {
+  "sel": "[role=radiogroup] button, [role=tablist] button, button",
+  "text": "^Live$",
+  "up": 0,
+  "kind": "expert",
+  "why": "Live tab: raw live control view"
+ },
+ {
+  "sel": "button",
+  "text": "^Log$",
+  "up": 0,
+  "kind": "expert",
+  "why": "Log tab: raw system log"
+ },
+ {
+  "sel": "button",
+  "text": "^Expand all tool calls$",
+  "up": 0,
+  "kind": "expert",
+  "why": "Tool-call debugging"
+ },
+ {
+  "sel": "button",
+  "text": "^Tools\\s*\\d*$",
+  "up": 0,
+  "kind": "expert",
+  "why": "Tools filter chip"
+ },
+ {
+  "sel": "p",
+  "text": "\\d+ msg \u00b7 ",
+  "up": 0,
+  "kind": "expert",
+  "why": "Stats line msg/tools/in/out/cache/cost"
+ },
+ {
+  "sel": "p",
+  "text": "^session [0-9a-f-]+ \u00b7 started",
+  "up": 0,
+  "kind": "expert",
+  "why": "Session id line"
+ },
+ {
+  "sel": "[data-testid='usage-line']",
+  "up": 0,
+  "kind": "expert",
+  "why": "Per-turn usage: model, tokens, cache, cost"
+ },
+ {
+  "sel": "aside[aria-label='Run context'] > *",
+  "text": "^Branches",
+  "up": 0,
+  "kind": "expert",
+  "width": 1280,
+  "why": "Branches card: git branch / local commits"
+ }
+]

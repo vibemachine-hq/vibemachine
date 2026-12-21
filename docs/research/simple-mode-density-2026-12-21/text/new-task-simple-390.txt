@@ -1,0 +1,15 @@
+New task
+Title
+Description
+Acceptance
+
+One criterion per line.
+
+Priority
+P0 urgent
+P1
+P2
+P3
+More fields
+Cancel
+Create task

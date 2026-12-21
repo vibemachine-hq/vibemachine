@@ -1,0 +1,116 @@
+[
+ {
+  "sel": "header p[aria-live=polite]",
+  "up": 0,
+  "kind": "expert",
+  "why": "'3 to answer 8 FYI 3 urgent' repeats the All / To answer / FYI counts right below",
+  "width": 1280
+ },
+ {
+  "text": "^Select$",
+  "up": 0,
+  "kind": "expert",
+  "why": "Bulk selection mode (x key): power-user workflow",
+  "width": 1280
+ },
+ {
+  "sel": "div[role=group][aria-label=Types]",
+  "up": 0,
+  "kind": "expert",
+  "why": "14 type chips (Questions ... Notices), most at 0; To answer / FYI is the simple split",
+  "width": 1280
+ },
+ {
+  "sel": "select",
+  "text": "^Most urgent first",
+  "up": 0,
+  "kind": "demand",
+  "why": "Sort order: default is right; behind a Filter button like on phones",
+  "width": 1280
+ },
+ {
+  "sel": "select",
+  "text": "^Open",
+  "up": 0,
+  "kind": "demand",
+  "why": "Open / Answered / Archive: history, behind the Filter button",
+  "width": 1280
+ },
+ {
+  "sel": "[data-testid=task-counts]",
+  "up": 0,
+  "kind": "expert",
+  "why": "'n items · oldest x' per task group: queue statistics"
+ },
+ {
+  "sel": "section[data-testid=inbox-task] > div > button",
+  "text": "^Not tied to a (task|project)",
+  "up": 1,
+  "kind": "expert",
+  "why": "Group heading 'Not tied to a task/project' says nothing useful; the cards stay under their project",
+  "width": 1280
+ },
+ {
+  "text": "^low$",
+  "up": 0,
+  "kind": "expert",
+  "why": "'low' urgency pill: only urgent/blocking matter to a non-expert"
+ },
+ {
+  "sel": "[data-testid=option-line]",
+  "text": "default$",
+  "up": 0,
+  "kind": "expert",
+  "why": "'Read [default]' line on reports/digests: the default option of an FYI item is internal"
+ },
+ {
+  "text": "^gate$",
+  "up": 0,
+  "kind": "expert",
+  "why": "Pipeline gate name ('gate deploy')"
+ },
+ {
+  "text": "^Approvals never auto-answer$|^No default · waits for you$",
+  "up": 1,
+  "kind": "demand",
+  "why": "Rule text, true for every item of the kind: tooltip on the clock"
+ },
+ {
+  "sel": "[data-testid=inbox-refs]",
+  "up": 0,
+  "kind": "demand",
+  "why": "Digest's chips of every named item and its status: open the digest for them"
+ },
+ {
+  "text": "^by controller:|^by run:|^by ",
+  "sel": "[data-testid=inbox-expanded] div.flex-wrap > span.break-words",
+  "up": 0,
+  "kind": "expert",
+  "why": "'by controller:demo' / 'by run:<id>': who created the item, internal actor names"
+ },
+ {
+  "sel": "[data-testid=inbox-expanded] a[data-entity=project]",
+  "up": 1,
+  "kind": "expert",
+  "why": "Project name in the open card repeats the project group heading right above it",
+  "width": 1280
+ },
+ {
+  "text": "^An option sends it with your note",
+  "up": 0,
+  "kind": "expert",
+  "why": "Keyboard hint under the note field"
+ },
+ {
+  "text": "^The agent assumed the default|^An agent decided this on its own",
+  "up": 0,
+  "kind": "demand",
+  "why": "Long explanation of defaults and 'Revisit assumption' tasks: a (?) tooltip next to Options"
+ },
+ {
+  "text": "^Thread \\(0\\)$|^THREAD \\(0\\)$",
+  "up": 1,
+  "kind": "demand",
+  "why": "Empty thread section ('No messages yet.') plus its reply box: show only when the thread has messages, Discuss starts one"
+ }
+]

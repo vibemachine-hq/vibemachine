@@ -43,24 +43,24 @@ claude-max
 claude
 Max 20x
 5 h window
-16% · resets 17:13
+16% · resets 17:26
 $4.18 via VibeMachine · holds about $26
 At this pace it resets first
 Weekly window
-74% · resets Fri 15:13
+74% · resets Fri 15:26
 $9.00 via VibeMachine · holds about $12
-At this pace it runs out Tue 16:37
+At this pace it runs out Tue 16:47
 Never at its limit in this range
 100%
 14 Dec 15:00
-21 Dec 15:18
+21 Dec 15:29
 5 h
 weekly
 at its limit
 codex-pi
 codex
 plan unknown
-limited until 16:23
+limited until 16:36
 5 h window
 unknown
 $0.00 via VibeMachine
@@ -70,7 +70,7 @@ $0.00 via VibeMachine
 At its limit 5 min in this range
 100%
 14 Dec 15:00
-21 Dec 15:18
+21 Dec 15:29
 5 h
 weekly
 at its limit
@@ -80,10 +80,10 @@ pi5-master
 unreachable
 hover a chart for a moment and its runs
 CPU
-35% now
+33% now
 100%
 Memory
-3.7 GB used · 1.1 GB reserved
+3.6 GB used · 1022 MB reserved
 7.9 GB
 Disk
 37% · 176 GB of 469 GB
@@ -222,51 +222,51 @@ $0.44
 Top runs by cost in the range
 CSV
 dev
-Sync Music…3ftjwj
+Sync Music…egd0b2
 claude-max
 $1.80
 test
-Sync Music…ecwfpf
+Sync Music…nr3bja
 claude-max
 $1.28
 dev
-Shop…m9s9jp
+Shop…q4qc17
 SHO-1
 claude-max
 $0.96
 dev
-Sync Music…hhndx3
+Sync Music…agzm3x
 SM-1
 lane A
 claude-max
 $0.84
 test
-Sync Music…4zppd3
+Sync Music…mafavq
 claude-max
 $0.62
 research
-Sync Music…4z4a2p
+Sync Music…swby68
 claude-max
 $0.60
 dev
-Sync Music…s9t2fb
+Sync Music…dqgrh4
 SM-3
 lane A
 claude-max
 $0.60
 design
-Sync Music…9j4vgg
+Sync Music…0ejv6e
 SM-10
 claude-max
 $0.52
 dev
-Sync Music…9fk707
+Sync Music…j93ea7
 SM-5
 lane B
 claude-max
 $0.50
 test
-Квартирна бухгалтерія — облік комунальних платежів і лічильників…qksd79
+Квартирна бухгалтерія — облік комунальних платежів і лічильників…325kt6
 KB-1
 claude-max
 $0.44
@@ -300,11 +300,11 @@ CSV
 Failed runs
 $1.282 runs
 test
-Sync Music…ecwfpf
+Sync Music…nr3bja
 failed
 $1.28
 dev
-Квартирна бухгалтерія — облік комунальних платежів і лічильників…kcg4h1
+Квартирна бухгалтерія — облік комунальних платежів і лічильників…vstwfk
 KB-1
 failed
 $0.00

@@ -1,0 +1,63 @@
+Shop
+active
+shop · prio 0 · 0 repos
+Needs you
+3
+Pause
+Run now
+
+Running: dev run · node pi5-master unreachable · last seen 6 min ago
+
+Dev phase · 40 min of 4 h: more dev work
+
+Limits
+claude-max weekly lasts until ~Tue 16:52 at this pace
+·codex-pi limited until 16:36
+
+Controller
+Board2
+Runs1 live
+Workbench
+Memory
+Automation
+Settings
+Kanban
+List
+Lanes
+Milestones
+Filters
+2 tasks
+Board
+Task
+Lanes: 0 open
+0 of 8
+parallel lanes
+(owner-set)
+
+To do
+1
+SHO-2
+P2
+owner
+
+Cart badge shows stale count after login
+
+NOT READY YET (BACKLOG)
+0
+No backlog
+In progress
+1
+SHO-1
+P2
+owner
+
+Checkout: apply VAT per country
+
+node offline · dev run s4q4qc17
+$0.96
+Review
+0
+Empty
+Done
+0
+Empty

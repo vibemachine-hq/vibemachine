@@ -1,0 +1,3 @@
+[
+  {"sel": "[role=dialog] label, [role=dialog] div", "text": "^Acceptance$", "up": 1, "kind": "demand", "why": "optional: fold under 'Add done-when checks'; title and description are enough to start, the agent proposes criteria"}
+]

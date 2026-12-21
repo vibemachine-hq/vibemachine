@@ -11,7 +11,7 @@ Terminal
 Settings
 More
 Where we left off
-summary of the last chat · 4 min ago
+summary of the last chat · 2 min ago
 More
 All summaries
 
@@ -55,6 +55,6 @@ fetched when a chat starts
 MEMORY · CHAT SUMMARIES
 All
 the ads are back after the update
-4 min ago
+2 min ago
 
 Asked: the ads came back after last night's update. Found 4 removed packages re-enabled by firmware V8-T658T02 and removed them again; saved the steps as the runbook Re-apply debloat. Open: YouTube shows a first-run screen once. Files: debloat.txt, notes.md.

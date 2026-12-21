@@ -1,0 +1,47 @@
+[
+ {
+  "sel": "[data-lane-tone]",
+  "up": 0,
+  "kind": "expert",
+  "why": "Lane badge, while lanes are hidden in simple mode"
+ },
+ {
+  "sel": "dl[aria-label='Run facts'] > div",
+  "text": "^(node|account|model)\\b",
+  "up": 0,
+  "kind": "demand",
+  "width": 1280,
+  "why": "Where and with what it ran: behind Details"
+ },
+ {
+  "sel": "dl[aria-label='Run facts'] > div",
+  "text": "^cost\\b",
+  "up": 0,
+  "kind": "demand",
+  "width": 1280,
+  "why": "Cost: Details tab / Usage"
+ },
+ {
+  "sel": "dl[aria-label='Run facts'] > div",
+  "text": "^(gpu|tokens|image|peak memory|commits)\\b",
+  "up": 0,
+  "kind": "expert",
+  "width": 1280,
+  "why": "Tokens, peak memory: engineering detail"
+ },
+ {
+  "sel": "button",
+  "text": "^Log$",
+  "up": 0,
+  "kind": "expert",
+  "why": "Log tab: raw system log"
+ },
+ {
+  "sel": "aside[aria-label='Run context'] > *",
+  "text": "^Branches",
+  "up": 0,
+  "kind": "expert",
+  "width": 1280,
+  "why": "Branches card"
+ }
+]

@@ -1,0 +1,74 @@
+[
+ {
+  "sel": "div[class*='max-md:order-last']",
+  "up": 0,
+  "kind": "expert",
+  "why": "Work cycle, Models and Flaky tests panels are engineering analytics, not 'what is working on what'"
+ },
+ {
+  "sel": "select[aria-label='Mode']",
+  "up": 0,
+  "kind": "expert",
+  "why": "Mode filter lists internal run modes (dev/test/merge/controller/chat)",
+  "width": 1280
+ },
+ {
+  "sel": "th:nth-child(3), td:nth-child(3)",
+  "up": 0,
+  "kind": "demand",
+  "width": 1280,
+  "why": "Node \u00b7 account: where it ran; the run view shows it"
+ },
+ {
+  "sel": "th:nth-child(4), td:nth-child(4)",
+  "up": 0,
+  "kind": "expert",
+  "width": 1280,
+  "why": "Model + effort: tuning detail"
+ },
+ {
+  "sel": "th:nth-child(8), td:nth-child(8)",
+  "up": 0,
+  "kind": "expert",
+  "width": 1280,
+  "why": "Tokens in/out: provider accounting"
+ },
+ {
+  "sel": "th:nth-child(9), td:nth-child(9)",
+  "up": 0,
+  "kind": "demand",
+  "width": 1280,
+  "why": "Cost: in the run view and Usage"
+ },
+ {
+  "sel": "li > div > span[class*='font-mono'][class*='items-center']",
+  "up": 0,
+  "kind": "demand",
+  "width": 390,
+  "why": "Model \u00b7 node \u00b7 account line of the phone card"
+ },
+ {
+  "sel": "li span span",
+  "text": "^peak ",
+  "up": 0,
+  "kind": "expert",
+  "width": 390,
+  "why": "Peak memory against the limit"
+ },
+ {
+  "sel": "li span span",
+  "text": " in \u00b7 .* out$",
+  "up": 0,
+  "kind": "expert",
+  "width": 390,
+  "why": "Tokens in/out"
+ },
+ {
+  "sel": "li span span",
+  "text": "^\\$[0-9.]+$",
+  "up": 0,
+  "kind": "demand",
+  "width": 390,
+  "why": "Cost: in the run view"
+ }
+]

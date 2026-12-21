@@ -1,0 +1,70 @@
+4 projects · 4 active · 0 paused
+
+New
+Product
+repos, backlog, autonomous loop
+Workshop
+chat-first, ad-hoc or rare work
+Import an archive
+a project exported from a master
+
+Import a folder as a workshop: vibem project import-folder <folder>
+
+All
+4
+Active
+4
+Paused
+0
+Done
+0
+Archived
+0
+Trash
+0
+Sort
+Priority
+Name
+Newest
+PROJECT
+STATUS
+CURRENT TASK
+MILESTONE
+LAST RUN
+TODAY
+Sync Music
+SM · P0
+active
+SM-1 Playlist sync: resume after network loss
+no milestone
+design
+succeeded
+3 h ago
+406k
+Shop
+SHO · P0
+active
+SHO-1 Checkout: apply VAT per country
+no milestone
+chat
+stopped
+just now
+94k
+TCL TV cleanup
+TTC · P0
+workshop
+dormant
+active
+no task in progress
+no milestone
+no runs yet
+0
+Квартирна бухгалтерія — облік комунальних платежів і лічильників
+KB · P0
+active
+KB-1 Імпорт показників лічильників з фото (OCR) та перевірка аномалій
+no milestone
+dev
+failed
+just now
+26k

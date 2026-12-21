@@ -5,9 +5,9 @@
 
 Status · 2 open causes
 The master was unreachable for 12 min
-for 4 min
+for 2 min
 Node pi5-master is offline
-for 3 min · seen 3 min ago
+for 1 min · seen 1 min ago
 Get to the first run
 4 of 5 done
 Code and password
@@ -32,24 +32,24 @@ urgent question
 Як округлювати суми до сплати: до копійок чи до гривні? This decides the invoice layout for every month.
 Квартирна бухгалтерія — облік комунальних платежів і лічильників
 ·
-4 min ago
+2 min ago
 Got it
 urgent system health
 The master was unreachable for 12 min
 global
 ·
-4 min ago
+2 min ago
 Got it
 urgent system health
 Node pi5-master is offline
 global
 ·
-3 min ago
+1 min ago
 Live runs
 4
 Sync Music
 dev
-35 min
+33 min
 SM-1 Playlist sync: resume after network loss
 pi5-master
 claude-max
@@ -57,10 +57,10 @@ claude-max
 claude-opus-5-5
 50k tok
 0
-Node pi5-master unreachable · last seen 4 min ago — the run is lost if it does not come back.
+Node pi5-master unreachable · last seen 3 min ago — the run is lost if it does not come back.
 Global controller
 controller
-16 min
+14 min
 Controller session
 pi5-master
 claude-max
@@ -68,10 +68,10 @@ claude-max
 claude-sonnet-5-5
 7.2k tok
 0
-Node pi5-master unreachable · last seen 4 min ago — the run is lost if it does not come back.
+Node pi5-master unreachable · last seen 3 min ago — the run is lost if it does not come back.
 Квартирна бухгалтерія — облік комунальних платежів і лічильників
 test
-105 min
+103 min
 KB-1 Імпорт показників лічильників з фото (OCR) та перевірка аномалій
 pi5-master
 claude-max
@@ -79,10 +79,10 @@ claude-max
 claude-sonnet-5-5
 26k tok
 0
-Node pi5-master unreachable · last seen 4 min ago — the run is lost if it does not come back.
+Node pi5-master unreachable · last seen 3 min ago — the run is lost if it does not come back.
 Shop
 dev
-38 min
+36 min
 SHO-1 Checkout: apply VAT per country
 pi5-master
 claude-max
@@ -90,7 +90,7 @@ claude-max
 claude-opus-5-5
 58k tok
 0
-Node pi5-master unreachable · last seen 4 min ago — the run is lost if it does not come back.
+Node pi5-master unreachable · last seen 3 min ago — the run is lost if it does not come back.
 Nodes
 all
 pi5-master
@@ -103,7 +103,7 @@ RAM
 4.5/8 GB
 Temp
 64°C
-last seen 4 min ago
+last seen 3 min ago
 Accounts · 5 h window
 all
 claude-max
@@ -112,68 +112,72 @@ claude
 5 h
 878k tok · $4.18
 
-5 h lasts until the reset (17:13)
-weekly lasts until ~Tue 16:36 at this pace
+5 h lasts until the reset (17:26)
+weekly lasts until ~Tue 16:47 at this pace
 
 codex-pi
 codex
 limited
 unknown
 5 h
-0 tok · until 16:23
+0 tok · until 16:36
 
-limited until 16:23
+limited until 16:36
 
 Recent activity
 all
 TODAY
-15:16
-preferences.changed
-
-Pinned projects changed (1 pinned)
-
-owner
-15:16
-preferences.changed
-
-Pinned projects changed (1 pinned)
-
-owner
-15:14
+15:27
 doctor.completed
 
 self-test (first start): 1 failing, 0 warnings, 14 ok
 
 system
-15:14
+15:27
 inbox.updated
 
 Node pi5-master is offline
 
 system
 open →
-15:14
+15:27
+inbox.created
+Квартирна бухгалтерія — облік комунальних платежів і лічильників
+
+Weekly report: Квартирна бухгалтерія — облік комунальних платежів і лічиль… — nothing done · $0.44
+
+system
+open →
+15:27
+inbox.created
+Shop
+
+Weekly report: Shop — nothing done · $1.56
+
+system
+open →
+15:27
 integration.health
 
 integration codex-pi is ok
 
 system
 integration →
-15:14
+15:27
 integration.health
 
 integration claude-max is ok
 
 system
 integration →
-15:14
+15:27
 integration.health
 
 integration webpush is ok
 
 system
 integration →
-15:14
+15:27
 integration.health
 
 integration builtin is ok

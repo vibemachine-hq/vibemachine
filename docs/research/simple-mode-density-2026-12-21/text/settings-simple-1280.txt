@@ -9,12 +9,9 @@ Settings
 /
 General
 
-The 19 settings most owners change. Expert mode shows every setting.
+The 7 settings most owners change. Expert mode shows every setting.
 
 How agents work
-
-Providers, models and effort per mode, model policy, context limits and the rules of research and design tasks. Also: Prompt builder.
-
 Models and effort
 models
 
@@ -141,11 +138,6 @@ Work cycle
 
 How work flows: direct or parallel, how tasks are tested and verified, what dev runs check, how many runs go at once, run limits (how long runs, the dev phase and a busy project may take), and review and merge. Also: Prompt builder.
 
-Preset
-Balanced
-Thorough
-Cheap
-direct mode: a dev phase of at most 4 h
 Cycle
 
 Lanes (optional, per project on Board › Lanes) fix owned paths or an order. Cluster cap: 2 runs at once across all projects.
@@ -158,20 +150,6 @@ Direct
 Parallel
 Direct: Dev, merge and test take turns: one dev run (or one per lane), then merge, then test.
 Parallel: Everything at once: dev runs up to the maximum, merge and test runs beside them.
-Max dev runs
-workflow.max_dev_runs
-careful
-DEFAULT
-Max merge and test runs
-workflow.max_merge_test_runs
-careful
-DEFAULT
-Review queue limit
-workflow.max_review_tasks
-careful
-DEFAULT
-tasks
-(0–500)
 VERIFICATION
 
 The level sets how strictly dev and test runs check work. The settings below it are exceptions a layer sets; they win over the level.
@@ -186,18 +164,6 @@ Thorough
 Quick: Only what the task touched; test passes verify their queue.
 Standard: Also the covering tests and browser checks; test passes run the full suites.
 Thorough: Also the full quality gate with e2e before each review.
-RUN LIMITS
-
-How long runs, the dev phase and one busy project may take, and when a task waiting in review is flagged. The finish limit is one value; a mode listed with its own value is an exception.
-
-Longest dev phase
-cycle.max_hours
-DEFAULT
-hours
-days
-1h
-4h
-1d
 Limits, accounts and budget
 
 What happens at a usage limit and how much may be spent. Which account a run gets is its priority (Accounts).
@@ -214,19 +180,6 @@ dangerous
 DEFAULT
 Off
 Turn on
-Account priority
-change on Accounts →
-1
-claude-max
-claude · subscription
-ok
-2
-codex-pi
-codex · subscription
-limited
-
-Runs take the usable account of their provider with the lowest priority; of several with the same priority, the one with the most headroom. On a limit the next one is used per the limit policy; the model table’s other provider is the fallback.
-
 Run access
 Container
 
@@ -261,19 +214,6 @@ Safety and isolation
 
 Run access (one ladder: container, Docker in runs, test machines, host, full access), network access, approvals, gates, runaway guards, and the secret and dependency scans of merged code.
 
-Network (default)
-network.default.policy
-dangerous
-DEFAULT
-full
-allowlist
-none
-
-+ exception for…
-dev
-test
-merge
-
 Guard level
 guards.level
 careful
@@ -281,27 +221,6 @@ DEFAULT
 normal
 strict
 loose
-Resources and parallelism
-
-CPU, memory and disk per run, node placement, and how many runs and lanes go at once.
-
-Parallel runs
-cluster.max_parallel_runs
-DEFAULT
-runs
-Start runs automatically
-cluster.scheduler
-GLOBAL
-Reset
-on
-off
-on
-
-now off
-
-Changed 4 min ago by system
-Revert
-
 Schedule
 
 Your timezone and every time of day in one place: when runs may start, quiet hours, the morning digest, and when unanswered inbox items resolve themselves. Every time is in your timezone.
@@ -732,14 +651,6 @@ Pacific/Wallis
 
 Not set: every time in this block is UTC.
 
-Work windows
-schedule.work_windows
-DEFAULT
-none — any time
-Add window
-
-Times in UTC — no timezone set
-
 Quiet hours
 schedule.quiet_hours
 DEFAULT
@@ -747,22 +658,70 @@ DEFAULT
 
 Times in UTC — no timezone set
 
+Notifications
+What notifies, where
+Event	
+Web push
+
+
+Inbox · blocking or urgent
+a question that holds work, or anything urgent
+	
+
+
+Inbox · approval
+a gated action waits for you
+	
+
+
+Inbox · question (non-blocking)
+answer when convenient
+	
+
+
+Inbox · agent decision
+an agent assumed something; OK it when convenient
+	
+
+
+Run failed
+a dev, test or merge run ended failed
+	
+
+
+Milestone done
+all its tasks done and acceptance checked
+	
+
+
+Account login invalid
+an account must log in again on a node
+	
+
+
+Node offline
+a node stopped sending heartbeats
+	
+
+
+System health
+a check failed or something became unavailable (not low urgency)
+	
+
+
 Morning digest
-notifications.digest
-careful
-DEFAULT
+what happened since the previous digest, once a day
+	
 
-Times in UTC — no timezone set
 
-Interface
+Approve from here
+approval items get Approve/Reject buttons in this channel · owner only
+	
 
-Preferences of the web UI.
+Web push can answer approvals. Anyone who controls an allowed channel — a hijacked Telegram account, someone reading your ntfy topic, an unlocked phone — can approve deploys, package installs and other gated actions.
 
-Send messages with
-ui.send_with
-DEFAULT
-Enter
-Ctrl+Enter
+A channel is on where a row ticks it. Each notification opens what it is about. Quiet hours and the morning digest are in the Schedule block under General. A channel connected under Integrations › Notifications (a built-in one, or another notify integration by its name) gets a column here.
+
 Trusted networks
 
 Requests from trusted networks sign in automatically, and X-Forwarded-For is honoured only from trusted proxies. Both are set on the master (VIBEM_TRUSTED_CIDRS, VIBEM_TRUSTED_PROXIES), not here, so a settings change cannot lock you out.
@@ -774,10 +733,10 @@ History & undo
 Repo host
 integrations.roles.repo_host
 not set in this layer → Built-in
-system · 4 min ago
+system · 1 min ago
 Revert
 Start runs automatically
 cluster.scheduler
 not set in this layer → off
-system · 4 min ago
+system · 1 min ago
 Revert

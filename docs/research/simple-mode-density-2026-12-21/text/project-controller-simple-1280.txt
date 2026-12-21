@@ -2,17 +2,17 @@ Shop
 active
 shop · prio 0 · 0 repos
 Needs you
-3
+2
 Pause
 Run now
 
-Running: dev run · node pi5-master unreachable · last seen 4 min ago
+Running: dev run · node pi5-master unreachable · last seen 2 min ago
 
-Dev phase · 38 min of 4 h: more dev work
+Dev phase · 35 min of 4 h: more dev work
 
 Limits
-claude-max weekly lasts until ~Tue 16:35 at this pace
-·codex-pi limited until 16:23
+claude-max weekly lasts until ~Tue 16:45 at this pace
+·codex-pi limited until 16:36
 
 Controller
 Board2
@@ -25,11 +25,11 @@ New
 Rename the CLI flag --dry to --dry-run and keep the old one as an alias
 stopped
 claude · claude-sonnet-5-5
-3 min ago
+1 min ago
 Why does the checkout page reload twice after paying with a saved card?
 sleeping
 claude · claude-sonnet-5-5
-3 min ago
+1 min ago
 sleeping
 node offline
 context
@@ -43,17 +43,17 @@ Problems 0
 Show earlier session (2 more)
 Today
 
-owner · 15:13:31
+owner · 15:26:42
 
 Plan the checkout milestone: what is missing before we can ship v1.4? Start with SHO-1 and SHO-2.
 
-session ab830ce3-7e86 · started 3 min ago
+session ab830ce3-7e86 · started 1 min ago
 
 Read
 /workspace/note.txt
 ok · 2 lines
 
-15:13:36
+15:26:47
 
 pineapple
 
@@ -65,9 +65,9 @@ claude-haiku-5-5
 $0.0017
 
 turn finished
-15:13:37
+15:26:48
 
-15:13:38
+15:26:49
 
 Before v1.4 ships: SHO-1 (VAT per country) is in progress, SHO-2 is ready; SHO-999 does not exist.
 
