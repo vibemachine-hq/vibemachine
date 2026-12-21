@@ -619,10 +619,25 @@ function ProviderDialog({
  * A provider check's pill (VM-2187): reachable, unreachable, or — when the provider answered but refused a scope —
  * yellow `missing scope <x>`: the server is there, the token lacks a right.
  */
-export function CheckPill({ ok, error }: { ok: boolean; error: string | null | undefined }) {
+export function CheckPill({
+  ok,
+  error,
+  short = false,
+}: {
+  ok: boolean;
+  error: string | null | undefined;
+  /** Without the scope names (a card header; its error line names them). */
+  short?: boolean;
+}) {
   if (ok) return <Pill tone="green">reachable</Pill>;
   const scopes = missingScopesOf(error);
-  if (scopes.length) return <Pill tone="yellow">{`missing scope ${scopes.join(', ')}`}</Pill>;
+  if (scopes.length) {
+    return (
+      <span title={scopes.join(', ')}>
+        <Pill tone="yellow">{short ? 'missing scope' : `missing scope ${scopes.join(', ')}`}</Pill>
+      </span>
+    );
+  }
   return <Pill tone="red">unreachable</Pill>;
 }
 
@@ -652,7 +667,7 @@ function ProviderCard() {
         right={
           <span className="flex items-center gap-1.5">
             <Pill tone="tx3">owner-only</Pill>
-            {p ? <CheckPill ok={p.ok} error={p.error} /> : null}
+            {p ? <CheckPill ok={p.ok} error={p.error} short /> : null}
           </span>
         }
       />
@@ -673,7 +688,11 @@ function ProviderCard() {
               </Pill>
             ) : null}
           </div>
-          {p.error ? <p className="text-red [overflow-wrap:anywhere]">{p.error}</p> : null}
+          {p.error ? (
+            <p className={`${missingScopesOf(p.error).length ? 'text-yellow' : 'text-red'} [overflow-wrap:anywhere]`}>
+              {missingScopesOf(p.error).length ? scopeLine(p.error) : p.error}
+            </p>
+          ) : null}
           {(p.mode === 'regular' || (!p.mode && p.kind !== 'gitea')) && p.degraded && p.degraded.length > 0 ? (
             <div className="rounded-md border border-bd bg-s2 px-3 py-2 text-[12px] text-tx2" role="note">
               <p className="font-[650] text-tx">
