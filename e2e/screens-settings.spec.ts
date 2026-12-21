@@ -2017,6 +2017,77 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await page.setViewportSize({ width: 1280, height: 860 });
     },
   );
+
+  await step(
+    page,
+    'settings: simple mode shows plain rows on Settings and Project settings › General, expert the keys (VM-2206) — 1280 and 390 px',
+    async () => {
+      // Task VM-2206 (research VM-2180 E): simple mode drops raw keys, provenance badges, careful pills, group notes,
+      // Trusted networks and the versioned line; folds the rarer model kinds, access steps, notification events,
+      // Recent changes and the project's template/export actions. Expert mode shows all of it as before.
+      const w = watch(page);
+      const setMode = async (mode: 'simple' | 'expert') => {
+        const res = await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode: mode } });
+        expect(res.ok(), `PATCH /preferences ${mode}`).toBe(true);
+      };
+      // Only what is on screen: a closed fold's content is not rendered text.
+      const shown = () => page.locator('#main').innerText();
+      const SIMPLE_HIDDEN = [
+        'workflow.mode',
+        'Trusted networks',
+        'Every change is versioned',
+        'Nodes decide too',
+        'Details: runtime per mode',
+        'A channel is on where a row ticks it',
+        'from built-in',
+      ];
+      try {
+        for (const [width, height] of [
+          [1280, 860],
+          [390, 844],
+        ] as const) {
+          await page.setViewportSize({ width, height });
+          for (const mode of ['simple', 'expert'] as const) {
+            await setMode(mode);
+            await page.goto(`${base()}/settings`);
+            await settle(page);
+            await expect(page.locator('[data-setting="workflow.mode"]').first()).toBeVisible();
+            const general = await shown();
+            if (mode === 'simple') {
+              for (const t of SIMPLE_HIDDEN) expect(general, `simple Settings shows "${t}"`).not.toContain(t);
+              for (const t of ['More kinds of work', 'More access levels', 'Recent changes'])
+                expect(general, `simple Settings lacks "${t}"`).toContain(t);
+            } else {
+              for (const t of ['workflow.mode', 'Trusted networks', 'Nodes decide too', 'Models and effort'])
+                expect(general, `expert Settings lacks "${t}"`).toContain(t);
+              expect(general).not.toContain('More kinds of work');
+            }
+            await check(page, w, info, `settings-general-${mode}-${width}`);
+
+            await page.goto(`${base()}/projects/shop/settings`);
+            await settle(page);
+            await expect(page.getByText('Created', { exact: true }).first()).toBeVisible();
+            const project = await shown();
+            if (mode === 'simple') {
+              for (const t of ['Slug · key prefix', 'Memory from data', 'Overridden here', 'workflow.mode'])
+                expect(project, `simple Project settings shows "${t}"`).not.toContain(t);
+              expect(project).toContain('More: save as template, export');
+              expect(project).toMatch(/settings? set for this project|this project uses the platform settings/);
+            } else {
+              for (const t of ['Slug · key prefix', 'Overridden here', 'workflow.mode'])
+                expect(project, `expert Project settings lacks "${t}"`).toContain(t);
+              expect(project).not.toContain('More: save as template, export');
+            }
+            await check(page, w, info, `project-settings-general-${mode}-${width}`);
+          }
+        }
+      } finally {
+        await setMode('expert');
+        await page.setViewportSize({ width: 1280, height: 860 });
+      }
+      expect(w.problems).toEqual([]);
+    },
+  );
 });
 
 test('settings: model picker and renames', async ({ page }, info) => {

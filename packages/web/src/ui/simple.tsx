@@ -45,7 +45,7 @@ export const PLAIN_TERMS = {
   phase: 'stage',
   gate: 'checks',
   'pre-merge gate': 'checks before merging',
-  effort: 'thinking effort',
+  effort: 'thinking depth',
   // Session and item states.
   sleeping: 'idle',
   active: 'working',
@@ -87,15 +87,18 @@ export function OnDemand({
   label,
   children,
   className = '',
+  open = false,
 }: {
   /** The fold's summary ("Details", "Cost"). */
   label: ReactNode;
   children: ReactNode;
   className?: string;
+  /** Start open (VM-2206: the fold holds something in use, e.g. a value set at this layer). */
+  open?: boolean;
 }) {
   if (useKitMode() !== 'simple') return <>{children}</>;
   return (
-    <details data-on-demand className={`group min-w-0 ${className}`}>
+    <details data-on-demand open={open} className={`group min-w-0 ${className}`}>
       <summary className="inline-flex min-h-11 cursor-pointer select-none items-center gap-1 rounded text-sm text-tx2 hover:text-tx focus-visible:outline-2 focus-visible:outline-ac md:min-h-0 md:py-1">
         <span aria-hidden className="inline-block transition-transform group-open:rotate-90">
           ›
