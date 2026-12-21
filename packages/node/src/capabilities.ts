@@ -356,9 +356,9 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     // Docker-in-run (task 97): only with the Docker runtime, through the daemon socket the node itself uses.
     ...(dockerRuntime ? { dockerInRun: { daemonSocket: engine(1000).socketPath } } : {}),
     // Live input of run containers through a stdin relay that survives a node restart (VM-1673): a named pipe in the
-    // session dir needs the containers on this kernel (Linux; VIBEM_STDIN_RELAY=0 turns it off).
+    // session dir needs the containers on this kernel (Linux, not Docker Desktop's VM; VIBEM_STDIN_RELAY=0 turns it off).
     ...(dockerRuntime && process.platform === 'linux' && input.env.VIBEM_STDIN_RELAY !== '0'
-      ? { stdinRelay: true }
+      ? { stdinRelay: sameKernelDocker(() => engine(5_000).json<{ OperatingSystem?: unknown }>('GET', '/info')) }
       : {}),
     deployTargets,
     // Open workspace terminals survive a node restart as bookkeeping (task 498).
@@ -765,4 +765,17 @@ function adoptableRun(runStateDir: string, holder: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether the Docker daemon runs run containers on this node's kernel (VM-1673: the stdin relay's named pipe is shared
+ * through a bind mount): not Docker Desktop, whose containers live in a VM. Asked once; unknown counts as no.
+ */
+export function sameKernelDocker(info: () => Promise<{ OperatingSystem?: unknown }>): () => Promise<boolean> {
+  let answer: Promise<boolean> | undefined;
+  return () =>
+    (answer ??= info().then(
+      (i) => !/docker desktop/i.test(typeof i.OperatingSystem === 'string' ? i.OperatingSystem : ''),
+      () => false,
+    ));
 }

@@ -2125,7 +2125,8 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
    command its EOF. The container's own stdin then carries the secrets line only. A re-adopted session with a relay
    takes input again (steer, chat messages; its message and result counts are in the adoption state), and an
    interactive session with one is adopted like any run. Linux nodes only (the pipe is shared through a bind mount, so
-   the containers must run on the node's kernel; `VIBEM_STDIN_RELAY=0` turns it off); a shared session container
+   the containers must run on the node's kernel: not with a daemon that says it is Docker Desktop;
+   `VIBEM_STDIN_RELAY=0` turns it off); a shared session container
    (the global controller's chats, VM-2121) has none.
    **Host runs (VM-1673):** a host run's systemd unit no longer depends on the node process: `systemd-run` starts it
    without `--wait`/`--pipe`, its stdout and stderr are appended to files in the unit's dir

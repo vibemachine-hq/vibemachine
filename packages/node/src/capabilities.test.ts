@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { NODE_CAPABILITIES, nodeCapabilities } from './capabilities.js';
+import { NODE_CAPABILITIES, nodeCapabilities, sameKernelDocker } from './capabilities.js';
 import { NodeDataDir } from './data-dir.js';
 import type { RunExecutorOptions } from './runs.js';
 import { ToolManager, ToolSets, type ToolInstaller } from './tools.js';
@@ -81,5 +81,20 @@ describe('nodeCapabilities (task 254)', () => {
     const linux = nodeCapabilities({ dataDir, env: {}, hostRuntime, hostToolPlatform: 'linux' });
     expect(opts(linux).hostTools).toBeUndefined();
     expect(linux.tools).toBeInstanceOf(ToolManager);
+  });
+});
+
+describe('sameKernelDocker (VM-1673)', () => {
+  it('the stdin relay is for daemons on this kernel: not Docker Desktop, not an unknown daemon; asked once', async () => {
+    let asked = 0;
+    const engine = sameKernelDocker(() => {
+      asked++;
+      return Promise.resolve({ OperatingSystem: 'Debian GNU/Linux 13 (trixie)' });
+    });
+    expect(await engine()).toBe(true);
+    expect(await engine()).toBe(true);
+    expect(asked).toBe(1);
+    expect(await sameKernelDocker(() => Promise.resolve({ OperatingSystem: 'Docker Desktop' }))()).toBe(false);
+    expect(await sameKernelDocker(() => Promise.reject(new Error('no daemon')))()).toBe(false);
   });
 });

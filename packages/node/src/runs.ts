@@ -338,7 +338,7 @@ export interface RunExecutorOptions {
    * Live input of Docker run containers through a stdin relay in the session dir (VM-1673): a re-adopted session
    * takes steer and chat messages again. Needs a named pipe shared with the container (Linux, same kernel).
    */
-  stdinRelay?: boolean;
+  stdinRelay?: boolean | (() => Promise<boolean>);
   /**
    * Node deploy targets (task VM-231): a `script.run` with `deploy_target` gets that target's scoped Docker socket
    * (`DeployDockerProxy`, through `dockerInRun.daemonSocket`); absent = such scripts are refused.
@@ -3710,7 +3710,14 @@ export class RunExecutor {
         // across node agent restarts, so a re-adopted session still takes steer and chat messages.
         const shared = !!run.share_key && !entry.host && dockerMounts.length === 0;
         let stdinRelay: RuntimeSpec['stdinRelay'];
-        if (command.stdinOpen && !shared && !entry.host && runtime.name === 'docker' && this.opts.stdinRelay) {
+        const relayOn = this.opts.stdinRelay;
+        if (
+          command.stdinOpen &&
+          !shared &&
+          !entry.host &&
+          runtime.name === 'docker' &&
+          (typeof relayOn === 'function' ? await relayOn() : relayOn === true)
+        ) {
           const dir = join(dirname(ws.dir), 'io');
           try {
             await prepareStdinDir(dir);
