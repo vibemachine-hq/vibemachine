@@ -16,6 +16,7 @@ import { DRAFT_DOT_CLASS, useHasDraft } from '../../ui/drafts.js';
 import { usePhoneFrame } from '../../ui/media.js';
 import { ago } from '../../ui/format.js';
 import { Card, EmptyState, ErrorLine, Note, RunStatusPill } from '../../ui/kit.js';
+import { ExpertOnly } from '../../ui/simple.js';
 import { ModelPicker } from '../../ui/ModelPicker.js';
 import { ControllerChat } from '../controller/ControllerChat.js';
 import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
@@ -180,7 +181,10 @@ function ChatItems({ project, rows, chatId }: { project: Project; rows: readonly
           <RunStatusPill status={run.status} />
         </span>
         <span className="flex min-w-0 items-center gap-2 text-[12px] text-tx3">
-          <span className="min-w-0 truncate font-mono">{`${run.provider} · ${run.model}`}</span>
+          {/* Provider and model are expert detail (VM-2203); simple mode keeps the age. */}
+          <ExpertOnly>
+            <span className="min-w-0 truncate font-mono">{`${run.provider} · ${run.model}`}</span>
+          </ExpertOnly>
           <span className="ml-auto shrink-0">{ago(run.created_at)}</span>
         </span>
       </Link>

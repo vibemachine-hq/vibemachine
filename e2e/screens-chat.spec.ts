@@ -573,6 +573,56 @@ test('chat: controller chat status bar and composer', { tag: ['@both'] }, async 
     await grow(300);
     await expect.poll(fromEnd, { timeout: loadMs(3000) }).toBeLessThan(2);
   });
+  await part(
+    page,
+    'simple mode shows the conversation, not the session: hidden detail, ⋯ menu, n steps (VM-2203)',
+    async () => {
+      const w = watch(page);
+      const phone = info.project.name === 'phone';
+      const bar = page.getByTestId('chat-status-bar');
+      const main = page.locator('#main');
+      try {
+        for (const mode of ['expert', 'simple'] as const) {
+          await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode: mode } });
+          for (const path of ['/projects/shop/controller', '/controller']) {
+            await page.goto(`${base()}${path}`);
+            await settle(page);
+            await expect(bar).toBeVisible();
+            const simple = mode === 'simple';
+            // Session detail: the meter, usage lines, "turn finished" and Expand all exist only in expert mode.
+            await expect(bar.locator('[title^="Current context"]')).toHaveCount(simple ? 0 : 1);
+            if (simple) {
+              await expect(main.getByTestId('usage-line')).toHaveCount(0);
+              await expect(main.getByText('turn finished', { exact: true })).toHaveCount(0);
+              await expect(page.getByRole('button', { name: 'Expand all tool calls' })).toHaveCount(0);
+              await expect(main.getByText(/^session [0-9a-f]{8}/)).toHaveCount(0);
+              await expect(main.getByText(/Shift\+Enter/)).toHaveCount(0);
+              await expect(main.getByText(/^\d+ steps?$/).first()).toBeVisible();
+              // Housekeeping, stats and the model sit in the ⋯ menu at every width.
+              await bar.getByRole('button', { name: 'Session actions' }).click();
+              await expect(page.getByTestId('session-facts')).toBeVisible();
+              await page.keyboard.press('Escape');
+            } else {
+              await expect(page.getByRole('button', { name: 'Expand all tool calls' })).toHaveCount(1);
+              if (!phone) await expect(main.getByText(/Shift\+Enter/).first()).toBeVisible();
+            }
+            if (path === '/controller' && !phone) {
+              await expect(main.getByText('Main · inbox and notices')).toHaveCount(simple ? 0 : 1);
+              await expect(main.getByText(/^\d+ of \d+$/)).toHaveCount(simple ? 0 : 1);
+            }
+            await check(
+              page,
+              w,
+              info,
+              `vm2203-${path === '/controller' ? 'controller' : 'project-controller'}-${mode}`,
+            );
+          }
+        }
+      } finally {
+        await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode: 'expert' } });
+      }
+    },
+  );
 });
 
 test('chat: controller send and queue', { tag: ['@smoke', '@both'] }, async ({ page }, info) => {

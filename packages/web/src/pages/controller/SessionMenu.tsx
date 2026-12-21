@@ -15,7 +15,17 @@ export interface SessionMenuItem {
  * The session actions of a narrow chat card (task VM-967): one "⋯" button instead of a row of icon buttons, so the
  * state pill stays readable on phones and Sleep is still reachable. Closes on an outside tap, Escape and a choice.
  */
-export function SessionMenu({ items }: { items: SessionMenuItem[] }) {
+export function SessionMenu({
+  items,
+  footer = null,
+  dense = false,
+}: {
+  items: SessionMenuItem[];
+  /** Read-only facts under the actions (simple mode's stats and model, VM-2203). */
+  footer?: ReactNode;
+  /** A desktop-sized button from md up (simple mode uses the menu at every width, VM-2203). */
+  dense?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -33,7 +43,7 @@ export function SessionMenu({ items }: { items: SessionMenuItem[] }) {
       document.removeEventListener('keydown', esc);
     };
   }, [open]);
-  if (items.length === 0) return null;
+  if (items.length === 0 && !footer) return null;
   return (
     <div ref={box} className="relative shrink-0">
       <button
@@ -43,7 +53,7 @@ export function SessionMenu({ items }: { items: SessionMenuItem[] }) {
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="inline-flex size-11 items-center justify-center rounded-md border border-bd bg-s2 text-tx hover:bg-s3"
+        className={`inline-flex size-11 items-center justify-center rounded-md border border-bd bg-s2 text-tx hover:bg-s3 ${dense ? 'md:size-8' : ''}`}
       >
         <MoreHorizontal size={16} aria-hidden="true" />
       </button>
@@ -76,6 +86,7 @@ export function SessionMenu({ items }: { items: SessionMenuItem[] }) {
               </span>
             </button>
           ))}
+          {footer ? <div className={items.length ? 'mt-1 border-t border-bd' : ''}>{footer}</div> : null}
         </div>
       ) : null}
     </div>
