@@ -31,6 +31,7 @@ import { openInboxByProject } from '../lib/inbox.js';
 import { LONG_PRESS_MS, TOUCH_SLOP, usePointerDrag } from '../ui/dnd.js';
 import { recentProjects, usePins, usePreferences } from '../ui/pins.js';
 import { LATEST_RUNS_KEY, latestRunPerProject, useProjects } from '../ui/projects.js';
+import { useKitMode } from '../ui/simple.js';
 import { badgeText } from './nav.js';
 
 /** Sidebar projects (DESIGN §3 Shell, task 378): at most this many unpinned ones, by recency and priority. */
@@ -104,8 +105,15 @@ export interface SidebarProject {
 /** Short forms of the modes too long for the row's mode column (VM-2048: 44 px, about 6 mono characters). */
 const SHORT_META: Readonly<Record<string, string>> = { controller: 'ctrl', research: 'rsrch', terminal: 'term' };
 
-/** The row's mode column text: the mode in full when it fits (dev, test, paused…), else its short form. */
-export function sidebarMetaLabel(meta: string): string {
+/** Row states that are not a run mode. */
+const STATE_META = new Set(['paused', 'done', 'idle']);
+
+/**
+ * The row's mode column text: the mode in full when it fits (dev, test, paused…), else its short form. Simple mode
+ * (VM-2198) shows no run mode: a project with a live run reads "working"; paused, done and idle stay.
+ */
+export function sidebarMetaLabel(meta: string, simple = false): string {
+  if (simple) return STATE_META.has(meta) ? meta : 'working';
   return SHORT_META[meta] ?? meta;
 }
 
@@ -290,6 +298,8 @@ export function SidebarProjects({
     refetchInterval: 30_000,
   });
   const prefs = usePreferences();
+  // Simple mode (VM-2198): the mode column says working / idle / paused, never a run mode.
+  const simple = useKitMode() === 'simple';
   const inbox = useOpenInboxByProject();
   const pins = usePins();
   // Read once per page load (task VM-47): clicking projects in the sidebar must not reorder it under the pointer.
@@ -528,10 +538,11 @@ export function SidebarProjects({
           <span className="min-w-0 flex-1 truncate">{p.name}</span>
           {counts[p.id] ? <Badge n={counts[p.id]} small /> : null}
           <span
-            className="w-11 shrink-0 truncate text-right font-mono text-[11px] text-tx3"
-            title={sidebarMetaLabel(p.meta) === p.meta ? undefined : p.meta}
+            data-testid="sidebar-project-meta"
+            className={`w-11 shrink-0 truncate text-right text-[11px] text-tx3 ${simple ? '' : 'font-mono'}`}
+            title={simple || sidebarMetaLabel(p.meta) === p.meta ? undefined : p.meta}
           >
-            {sidebarMetaLabel(p.meta)}
+            {sidebarMetaLabel(p.meta, simple)}
           </span>
         </Link>
         <button
@@ -655,8 +666,8 @@ export function SidebarProjects({
                 style={{ background: `var(--${dnd.drag.item.dot})` }}
               />
               <span className="min-w-0 flex-1 truncate">{dnd.drag.item.name}</span>
-              <span className="w-11 shrink-0 truncate text-right font-mono text-[11px] text-tx3">
-                {sidebarMetaLabel(dnd.drag.item.meta)}
+              <span className={`w-11 shrink-0 truncate text-right text-[11px] text-tx3 ${simple ? '' : 'font-mono'}`}>
+                {sidebarMetaLabel(dnd.drag.item.meta, simple)}
               </span>
             </div>
           </div>

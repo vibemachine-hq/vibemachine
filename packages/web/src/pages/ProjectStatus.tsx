@@ -9,6 +9,7 @@ import { usePageStatus } from '../ui/StatusStrip.js';
 import { runsOnDownNodes, useNodesQuery } from '../ui/nodeDown.js';
 import { ProjectSchedulerLine, useSchedulerStatus } from '../ui/scheduler.js';
 import { phaseText, reviewQueueText, reviewSkippedText, useNextMode } from '../ui/phase.js';
+import { useKitMode } from '../ui/simple.js';
 import { useRunsOverview } from '../ui/slots.js';
 import { projectStatusItems, schedulerIsOff } from '../ui/status.js';
 import { ProjectBlockerLine, type ProjectBlocker } from './ProjectBlocker.js';
@@ -30,7 +31,8 @@ export function useProjectStatusStrip(
   // VM-1834: an account of the project limited or near its limit (the page leaves its pace line out in the strip).
   const limits = workshop ? null : limitsStatusItem(useProjectSubscriptions(project.id));
   const nextMode = useNextMode(project.id).data;
-  const phase = phaseText(nextMode);
+  // Simple mode (VM-2198): no phase item; the running item says what happens.
+  const phase = useKitMode() === 'simple' ? null : phaseText(nextMode);
   const items = projectStatusItems({
     slug: project.slug,
     entry: workshop ? undefined : scheduler.data?.projects.find((p) => p.project_id === project.id),
