@@ -78,11 +78,25 @@ export interface PipelineTargetRunner {
   /** Problems of a step only the target knows (at save, beside the schema and the service's checks); none = []. */
   validate?(step: PipelineStep, pipeline: PipelineTargetPipeline): string[];
   /**
-   * The dry-run's checks of a step (§17.45.5): nothing runs and nothing is sent (ssh: a key exchange only, which
-   * pins an unpinned host key). Never throws: a problem is an `error` check.
+   * The dry-run's checks of a step (§17.45.5): the step's command never runs. Host keys are checked (a key exchange,
+   * which pins an unpinned host key) and, with `secret` (VM-2192), the target logs in as the step would and does
+   * nothing else: ssh runs `true`, docker asks the engine's version, kubernetes asks whether it may deploy (a
+   * SelfSubjectAccessReview), portainer lists its environments. Never throws: a problem is an `error` check (a login
+   * the target refused, with its fix), a place the master cannot reach but a node might is a `warn`.
    */
-  dryRun?(step: PipelineStep, pipeline: PipelineTargetPipeline, signal: AbortSignal): Promise<PipelineCheck[]>;
+  dryRun?(
+    step: PipelineStep,
+    pipeline: PipelineTargetPipeline,
+    signal: AbortSignal,
+    secret?: DryRunSecret,
+  ): Promise<PipelineCheck[]>;
 }
+
+/**
+ * A vault secret's value for a dry-run login (VM-2192), under the rules a run reads it with (the pipeline's project);
+ * throws when it is missing or not allowed. External refs (`<integration>:…`) are not read by a dry-run: `null`.
+ */
+export type DryRunSecret = (name: string) => string | null;
 
 /** Runners by target kind; a kind without one fails its step with a clear message. */
 export type PipelineTargets = Partial<Record<PipelineTargetKind, PipelineTargetRunner>>;

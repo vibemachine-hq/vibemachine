@@ -237,6 +237,48 @@ describe('SshTarget', () => {
   });
 });
 
+describe('dry-run login (VM-2192)', () => {
+  const offered = [sshKey('ssh-ed25519')];
+  const target = () => new SshTarget({ pins: pins(), keyscan: () => Promise.resolve(offered), sshBin: fakeSsh });
+  const pipeline = { id: 'P1', project_id: null, name: 'x' };
+  const signal = () => new AbortController().signal;
+
+  it('logs in as the step would and runs only `true`; a refused login names the fix', async () => {
+    const secrets: Record<string, string> = { DEPLOY_KEY: 'fake key material', DEPLOY_PW: 'pw-2192' }; // secret-scan: allow (fake)
+    const read = (name: string) => {
+      if (!(name in secrets)) throw new Error(`secret ${name} not found`);
+      return secrets[name]!;
+    };
+    const ok = await target().dryRun(step({}), pipeline, signal(), read);
+    expect(ok[1]).toEqual({ check: 'login', status: 'ok', detail: 'logged in as deploy@192.0.2.10 (key DEPLOY_KEY)' });
+    const args = readFileSync(argsFile, 'utf8').trim().split('\n');
+    expect(args.slice(-3)).toEqual(['--', 'deploy@192.0.2.10', 'true']);
+    expect(args).toContain('BatchMode=yes');
+
+    const pw = await target().dryRun(
+      step({ key_secret: undefined, password_secret: 'DEPLOY_PW' }),
+      pipeline,
+      signal(),
+      read,
+    );
+    expect(pw[1]).toMatchObject({ status: 'ok', detail: expect.stringContaining('password DEPLOY_PW') });
+    expect(readFileSync(join(dir, 'pw'), 'utf8')).toBe('pw-2192');
+
+    const refused = await target().dryRun(step({ host: 'fail-auth' }), pipeline, signal(), read);
+    expect(refused[1]).toMatchObject({ check: 'login', status: 'error' });
+    expect(refused[1]!.detail).toContain('fail-auth refused the login of deploy with key DEPLOY_KEY');
+    expect(refused[1]!.detail).toContain('Fix: check the user and the secret');
+    expect(refused[1]!.detail).toContain('~deploy/.ssh/authorized_keys');
+
+    const missing = await target().dryRun(step({ key_secret: 'NOPE' }), pipeline, signal(), read);
+    expect(missing[1]).toEqual({ check: 'login', status: 'error', detail: 'secret NOPE not found' });
+    const external = await target().dryRun(step({}), pipeline, signal(), () => null);
+    expect(external[1]).toMatchObject({ status: 'warn', detail: expect.stringContaining('external ref') });
+    // Without a secret reader (the old callers) only the host key is checked.
+    expect(await target().dryRun(step({}), pipeline, signal())).toHaveLength(1);
+  });
+});
+
 describe('PerSourcePenalties-friendly host keys (VM-1203)', () => {
   const run = (target: SshTarget, s: PipelineStep, runId = '01JRUN0000000000000000000A') => {
     const ctx = stepContext(s, { secrets: { DEPLOY_KEY: 'k' }, run: { id: runId } });
