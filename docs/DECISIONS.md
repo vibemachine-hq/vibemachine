@@ -6129,3 +6129,11 @@ allowed for the pipeline's project); external refs are not read by a dry-run (`w
 check is "may create Deployments" as a `warn` when denied (the manifests may hold no Deployment); Helm's "may create
 Secrets" is an `error`, since Helm cannot store a release without it. Error messages never quote a credential (a
 broken kubeconfig names the line only).
+
+### 2026-12-21 — Missing role scopes degrade integration health (VM-2187)
+VM-1341 kept health `ok` when a Test found only missing scopes ("the integration answers, it just cannot do
+everything"). Research VM-2178 showed the cost: a Gitea token that cannot push and an ntfy token that may not publish
+stayed green until runs failed at the push or alerts never arrived. Now the scopes a kind's role needs
+(`ROLE_CAPABILITIES`, shared with the setup dialogs' Test connection, VM-2186) make health `degraded` with one inbox item
+`integration-scope:<id>`; other missing scopes stay informational. Only capabilities that fail for a **named scope**
+count, so setups that are merely not finished (web push without a device, an anonymous registry) do not raise items.

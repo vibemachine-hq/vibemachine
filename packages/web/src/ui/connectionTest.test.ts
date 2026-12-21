@@ -7,6 +7,7 @@ import {
   fromIntegrationTest,
   fromMcpChecks,
   fromRepoAccess,
+  missingScopesOf,
   roleNeeding,
 } from './connectionTest.js';
 
@@ -148,5 +149,18 @@ describe('fromRepoAccess, fromMcpChecks, fromError (VM-2186)', () => {
     expect(fromError('network down')).toEqual({ ok: false, summary: 'Network down', checks: [], tested_at: null });
     expect(anywayLabel('Add', true)).toBe('Add anyway');
     expect(anywayLabel('Save', false)).toBe('Save');
+  });
+});
+
+describe('missingScopesOf (VM-2187)', () => {
+  it('reads the scopes of a Gitea/Forgejo refusal and a generic one; other errors name none', () => {
+    expect(
+      missingScopesOf(
+        'Gitea refused GET /orgs/vibem-it (403): token does not have at least one of required scope(s): [read:organization]',
+      ),
+    ).toEqual(['read:organization']);
+    expect(missingScopesOf('missing scopes: write:repository, read:user')).toEqual(['write:repository', 'read:user']);
+    expect(missingScopesOf('connect ECONNREFUSED 192.0.2.1:3000')).toEqual([]);
+    expect(missingScopesOf(null)).toEqual([]);
   });
 });

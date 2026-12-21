@@ -264,6 +264,7 @@ import { registerPipelineHooks, registerPipelineRoutes } from './api/pipelines.j
 import { PIPELINE_APPROVAL_KEY, PIPELINE_RUN_JOB, PipelineRunService } from './pipelines/executor.js';
 import { PipelineTriggers } from './pipelines/triggers.js';
 import { PipelineService } from './pipelines/service.js';
+import { pipelineSecretUses, renamePipelineSecret } from './pipelines/secret-uses.js';
 import type { PipelineTargets } from './pipelines/targets.js';
 import { KubernetesTarget } from './pipelines/targets/kubernetes.js';
 import { PortainerTarget } from './pipelines/targets/portainer.js';
@@ -2398,6 +2399,16 @@ export async function buildApp({
         }
       },
     );
+    // Pipelines (task VM-2190): step credentials, secret headers, `secrets` and webhook trigger keys.
+    inlineSecrets.addSource(
+      () => pipelineSecretUses(db.repos.pipelines.list(), (id) => db.repos.projects.get(id)?.slug),
+      (from, to) => {
+        for (const p of db.repos.pipelines.list()) {
+          const next = renamePipelineSecret(p, from, to);
+          if (next) db.repos.pipelines.update(p.id, next);
+        }
+      },
+    );
   }
   // Automation scripts (task 356): built once the node service exists; the session secrets and the automation service
   // reach them lazily.
@@ -3707,7 +3718,34 @@ export async function buildApp({
       if (queued) app.log.info({ queued }, 'queued run merges left by the previous master process');
     });
   }
-  if (nodeService && mcpService) mcpService.nodes = nodeService;
+  if (nodeService && mcpService) {
+    mcpService.nodes = nodeService;
+    // The daily MCP re-check (VM-2193): servers runs get, on connected nodes whose last check is a day old. Hourly
+    // ticks (a node that was offline is caught up within the hour), the first 20 min after the start.
+    const mcp = mcpService;
+    let recheckTimer: NodeJS.Timeout | undefined;
+    let rechecking = false;
+    const recheckTick = () => {
+      if (rechecking) return;
+      rechecking = true;
+      void mcp
+        .recheckDue((msg, err) => app.log.warn({ err }, msg))
+        .then((ran) => {
+          if (ran.length) app.log.info({ checks: ran.length }, 'MCP servers re-checked');
+        })
+        .catch((err: unknown) => app.log.warn({ err }, 'MCP re-check failed'))
+        .finally(() => (rechecking = false));
+    };
+    app.addHook('onReady', async () => {
+      recheckTimer = setTimeout(() => {
+        recheckTick();
+        recheckTimer = setInterval(recheckTick, 3_600_000);
+        recheckTimer.unref();
+      }, 20 * 60_000);
+      recheckTimer.unref();
+    });
+    app.addHook('onClose', async () => clearTimeout(recheckTimer));
+  }
   // MCP installs on nodes run as jobs (task 257).
   if (jobs && mcpService) jobs.register(MCP_INSTALL_JOB, mcpInstallRunner(mcpService));
   // Device logins on nodes (task 281): completion updates the account's node login state.
