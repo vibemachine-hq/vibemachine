@@ -107,6 +107,15 @@ export interface IntegrationViewer {
 
 /** The next health after one check (§17.44.3): one failure degraded, two in a row (or a revoked credential) failing. */
 export function nextHealth(prev: IntegrationHealth, outcome: IntegrationHealthOutcome, at: string): IntegrationHealth {
+  if (outcome.ok && outcome.unchecked) {
+    return {
+      state: 'unknown',
+      error: null,
+      checked_at: at,
+      since: prev.state === 'unknown' ? prev.since : at,
+      failures: 0,
+    };
+  }
   if (outcome.ok) {
     return { state: 'ok', error: null, checked_at: at, since: prev.state === 'ok' ? prev.since : at, failures: 0 };
   }
