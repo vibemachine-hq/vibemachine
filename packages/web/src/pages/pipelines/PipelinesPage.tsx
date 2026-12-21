@@ -191,6 +191,7 @@ function PipelineRow({
             <Pill tone="ac">global</Pill>
           )}
           {p.enabled ? null : <Pill tone="gray">disabled</Pill>}
+          <NeedsSecrets names={p.missing_secrets} />
         </span>
       }
       summary={p.description ? <span title={p.description}>{p.description}</span> : undefined}
@@ -389,6 +390,7 @@ function PipelineScreen({
         <h2 className="min-w-0 font-mono text-[15px] font-semibold break-all">{title}</h2>
         {pipeline ? <span className="text-[12px] text-tx3">v{pipeline.version}</span> : null}
         {pipeline && !pipeline.enabled ? <Pill tone="gray">disabled</Pill> : null}
+        <NeedsSecrets names={pipeline?.missing_secrets} />
         {dirty ? <Pill tone="yellow">unsaved</Pill> : null}
         <span className="ml-auto flex flex-wrap gap-2 max-md:ml-0 max-md:w-full">
           <Button
@@ -413,6 +415,15 @@ function PipelineScreen({
           ) : null}
         </span>
       </div>
+      {pipeline?.missing_secrets?.length ? (
+        <p role="alert" className="rounded-md border border-red/50 px-3 py-2 text-[12px] break-words text-red">
+          {`N${needsText(pipeline.missing_secrets).slice(1)}: ${pipeline.missing_secrets.length === 1 ? 'it is' : 'they are'} not in the vault, so its runs fail. Set ${pipeline.missing_secrets.length === 1 ? 'it' : 'them'} again under `}
+          <Link to="/settings/secrets" className="text-blue hover:underline">
+            Settings › Secrets
+          </Link>
+          {', or pick other secrets below.'}
+        </p>
+      ) : null}
       {save.error ? (
         <div role="alert" className="rounded-md border border-red/50 px-3 py-2 text-[12px] text-red">
           {problems && problems.length > 0 ? (
@@ -461,6 +472,21 @@ function PipelineScreen({
         <DeleteDialog pipeline={pipeline} base={base} onClose={() => setDialog(null)} />
       ) : null}
     </section>
+  );
+}
+
+/** "needs secret X" / "needs secrets X, Y" (VM-2190). */
+export function needsText(names: readonly string[]): string {
+  return `needs secret${names.length === 1 ? '' : 's'} ${names.join(', ')}`;
+}
+
+/** A pipeline whose secrets are gone from the vault (VM-2190): its runs fail until they are set. */
+function NeedsSecrets({ names }: { names: readonly string[] | undefined }) {
+  if (!names?.length) return null;
+  return (
+    <span className="min-w-0 break-all" title="Not in the vault: its runs fail until they are set">
+      <Pill tone="red">{needsText(names)}</Pill>
+    </span>
   );
 }
 

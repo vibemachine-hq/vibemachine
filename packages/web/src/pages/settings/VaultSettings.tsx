@@ -104,7 +104,13 @@ export function Secrets({
   const setOpen = onAdding ?? setOwnAdding;
   const [replacing, setReplacing] = useState<Secret | null>(null);
   const [renaming, setRenaming] = useState<Secret | null>(null);
-  const [removing, setRemoving] = useState<string | null>(null);
+  const [removing, setRemovingName] = useState<string | null>(null);
+  // Deleting a secret something uses names every user and needs a tick (VM-2190).
+  const [removeConfirmed, setRemoveConfirmed] = useState(false);
+  const setRemoving = (name: string | null) => {
+    setRemovingName(name);
+    setRemoveConfirmed(false);
+  };
   const del = useMutation({
     mutationFn: (n: string) => api.ops.deleteSecret({ params: { name: n } }),
     onSuccess: () => {
@@ -113,6 +119,8 @@ export function Secrets({
     },
   });
   const list = project ? (q.data ?? []).filter((s) => s.project_ids.includes(project.id)) : q.data;
+  const removingSecret = removing ? (q.data ?? []).find((s) => s.name === removing) : undefined;
+  const removingUsers = removingSecret ? usedBy(removingSecret, accounts.data ?? []) : [];
   return (
     <div className="flex flex-col gap-3">
       {project ? null : (
@@ -284,16 +292,41 @@ export function Secrets({
           actions={
             <>
               <Button onClick={() => setRemoving(null)}>Cancel</Button>
-              <Button kind="danger" disabled={del.isPending} onClick={() => del.mutate(removing)}>
+              <Button
+                kind="danger"
+                disabled={
+                  del.isPending || (removingUsers.length > 0 && !removeConfirmed && !GENERATED_SECRETS[removing])
+                }
+                onClick={() => del.mutate(removing)}
+              >
                 {GENERATED_SECRETS[removing] ? 'Rotate' : 'Delete'}
               </Button>
             </>
           }
         >
-          <p>
-            {GENERATED_SECRETS[removing]?.rotate ??
-              'Runs, accounts and repos that use this secret stop working until it is set again.'}
-          </p>
+          {GENERATED_SECRETS[removing] ? (
+            <p>{GENERATED_SECRETS[removing].rotate}</p>
+          ) : removingUsers.length ? (
+            <>
+              <p>{`${removingUsers.length === 1 ? 'This user stops' : `These ${removingUsers.length} users stop`} working until it is set again:`}</p>
+              <ul className="mt-1 max-h-48 list-disc overflow-y-auto pl-5 break-words" aria-label="Used by">
+                {removingUsers.map((u) => (
+                  <li key={u}>{u}</li>
+                ))}
+              </ul>
+              <label className="mt-3 flex items-start gap-2 max-md:min-h-11">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 size-4 accent-[var(--ac)]"
+                  checked={removeConfirmed}
+                  onChange={(e) => setRemoveConfirmed(e.target.checked)}
+                />
+                <span>{`Delete it anyway: ${removingUsers.length === 1 ? 'it fails' : 'they fail'} until a secret named ${removing} is set again`}</span>
+              </label>
+            </>
+          ) : (
+            <p>Nothing uses this secret.</p>
+          )}
           {del.error ? <ErrorLine className="mt-2">{errorMessage(del.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
