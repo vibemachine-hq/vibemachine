@@ -5449,6 +5449,56 @@ describe('salvage of lost runs after a node restart (VM-155)', () => {
       await until(() => second.activeRuns().length === 0);
     });
 
+    it('interactive sessions (VM-1673): adopted with a stdin relay and take chat messages after the restart', async () => {
+      const boxes = new Containers();
+      const sessions = join(tmp, 'chat-sessions');
+      const withRelay = (relay: boolean) => {
+        const ex = executorWith(boxes, { adoptSaveMs: 5, adoptRetryMs: 5, stdinRelay: relay });
+        const opts = (ex as unknown as { opts: RunExecutorOptions }).opts;
+        const prepare = opts.workspace.prepare.bind(opts.workspace);
+        return new RunExecutor({
+          ...opts,
+          workspace: {
+            ...opts.workspace,
+            prepare: async (input) => ({
+              ...(await prepare(input)),
+              dir: join(sessions, input.sessionId, 'ws'),
+              metaDir: join(sessions, input.sessionId, 'meta'),
+            }),
+          },
+        });
+      };
+      const chat = run({
+        repos: [repo, ref],
+        provider: 'claude',
+        model: 'claude-haiku-5-5',
+        interactive: { idle_minutes: 30 },
+      });
+      const first = withRelay(true);
+      first.attach(channel);
+      await first.start(chat);
+      await until(() => boxes.boxes.size === 1 && adoptState() !== undefined);
+      expect(first.adoptableRuns()).toEqual([RUN]);
+      die(first, boxes);
+      const second = withRelay(true);
+      second.attach({ ...channel, requestSecrets: () => Promise.resolve(freshCreds) });
+      expect(await second.adoptRuns()).toEqual([RUN]);
+      await until(() => second.adoptableRuns().length === 1);
+      await second.input(RUN, 'hello again');
+      expect(boxes.boxes.get('c1')!.input.at(-1)).toContain('hello again');
+      boxes.finish('c1', 0);
+      await until(() => second.activeRuns().length === 0);
+
+      // Without the relay an interactive session is not adoptable: it resumes from idle instead.
+      await rm(join(tmp, 'run-state'), { recursive: true, force: true });
+      const plain = withRelay(false);
+      plain.attach(channel);
+      await plain.start({ ...chat, id: '01M8A0000000000000000000R3' });
+      await until(() => boxes.boxes.size === 2);
+      expect(plain.adoptableRuns()).toEqual([]);
+      await plain.stop('01M8A0000000000000000000R3', 'test', true);
+    });
+
     it('a container that is gone is not adopted (salvaged by the reaping), and runtimes without adoption record none', async () => {
       const boxes = new Containers();
       await runningThenDead(boxes);
