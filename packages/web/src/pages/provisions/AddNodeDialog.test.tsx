@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { JOIN_TOKENS_KEY } from '../JoinTokensCard.js';
 import {
   AddNodeDialog,
   defaultMethod,
@@ -10,6 +11,7 @@ import {
   certWarning,
   isLoopbackOrigin,
   joinWarning,
+  JoinProgress,
   lineOrigin,
   manualCommand,
   QEMU_CHECK,
@@ -153,5 +155,33 @@ describe('Add node dialog (task 422)', () => {
     expect(signed).toMatch(/role="radio" aria-checked="true"[^>]*>Autonomous/);
     expect(signed).toContain('Autonomous (recommended)');
     expect(signed).not.toContain('Autonomous needs a signed-in AI account');
+  });
+
+  it('the manual join says joined once the token is used, else "not joined yet" with hints after 5 min (VM-2196)', () => {
+    const token = (minAgo: number) => ({
+      id: '01M8JOIN000000000000000042',
+      version: 1,
+      name: 'nuc',
+      scope: 'join',
+      expires_at: '2099-01-01T00:00:00Z',
+      created_at: new Date(Date.now() - minAgo * 60_000).toISOString(),
+      last_used_at: null,
+    });
+    const render = (minAgo: number, list: unknown[]) => {
+      const qc = new QueryClient();
+      qc.setQueryData(JOIN_TOKENS_KEY, list);
+      const created = { secret: 'vbm_x', ca_fingerprint: null, token: token(minAgo) } as never;
+      return renderToString(
+        <QueryClientProvider client={qc}>
+          <JoinProgress created={created} masterUrl="http://192.0.2.10:3100" />
+        </QueryClientProvider>,
+      );
+    };
+    expect(render(1, [token(1)])).toContain('within seconds of its first start');
+    const waiting = render(6, [token(6)]);
+    expect(waiting).toContain('not joined yet');
+    expect(waiting).toMatch(/curl -sS<\/span>(<!-- -->)? http:\/\/192\.0\.2\.10:3100\/api\/v1\/health/);
+    expect(waiting).toContain('VIBEM_PUBLIC_HOSTS');
+    expect(render(6, [])).toContain('Joined: the token is used up');
   });
 });

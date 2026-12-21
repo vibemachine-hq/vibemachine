@@ -5,13 +5,95 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ApiToken } from '@vibem/shared';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../lib/api.js';
+import { useNow } from '../ui/activity.js';
 import { ago } from '../ui/format.js';
 import { Card, CardHeader, Note, Pill } from '../ui/kit.js';
 import { Button, Dialog } from './controls.js';
 
 export const JOIN_TOKENS_KEY = ['tokens', 'join'] as const;
+
+/** The unused join tokens (the list and the Add node dialog share it: a token is gone once its node joined). */
+export const joinTokensQuery = {
+  queryKey: JOIN_TOKENS_KEY,
+  queryFn: async () =>
+    (await api.ops.listTokens({ query: { filter: { scope: { eq: 'join' } }, limit: 500 } as never }))
+      .items as ApiToken[],
+};
+
+/** After how long an unused join token counts as "not joined yet" (task VM-2196): a join takes seconds. */
+export const NOT_JOINED_AFTER_MS = 5 * 60_000;
+
+/** A live token created over {@link NOT_JOINED_AFTER_MS} ago whose node has not joined. */
+export function notJoinedYet(t: Pick<ApiToken, 'created_at' | 'expires_at'>, now = Date.now()): boolean {
+  if (t.expires_at && Date.parse(t.expires_at) <= now) return false;
+  return now - Date.parse(t.created_at) >= NOT_JOINED_AFTER_MS;
+}
+
+/**
+ * What to check when a machine has not joined (task VM-2196): its own log names the cause (`vibem-node join` since
+ * VM-2196), then reachability, the address the master gives (VIBEM_PUBLIC_HOSTS) and the CA pin.
+ */
+export function joinHints(masterUrl?: string): ReactNode[] {
+  const url = masterUrl?.replace(/\/+$/, '');
+  return [
+    <>
+      Read the node&apos;s log on the machine (
+      <code className="font-mono [overflow-wrap:anywhere]">docker compose -p vibem-node logs node</code>
+      ): a failed join names the master URL, the cause and the next step.
+    </>,
+    <>
+      Check the machine reaches the master:{' '}
+      <code className="font-mono [overflow-wrap:anywhere]" data-testid="join-health-check">
+        <span className="whitespace-nowrap">{`curl -sS${!url || /^https:/i.test(url) ? 'k' : ''}`}</span>
+        {` ${url ?? '<master URL of the line>'}/api/v1/health`}
+      </code>{' '}
+      there. Refused, a timeout or an unknown name means it does not (another network, NAT, a firewall, DNS).
+    </>,
+    <>
+      If the line&apos;s address is not one the machine can use, set{' '}
+      <code className="font-mono">VIBEM_PUBLIC_HOSTS</code> (or <code className="font-mono">VIBEM_RUN_MASTER_URL</code>)
+      on the master, restart it and create a new token.
+    </>,
+    <>
+      A TLS or <code className="font-mono">ca_mismatch</code> error: copy the whole line again, with its CA pin{' '}
+      <code className="font-mono">VIBEM_JOIN_CA_SHA256</code>.
+    </>,
+  ];
+}
+
+/** "Not joined yet" with the hints of {@link joinHints}, in the dialog and under the tokens list. */
+export function NotJoinedHints({
+  masterUrl,
+  lead,
+  boxed = false,
+}: {
+  masterUrl?: string;
+  lead: ReactNode;
+  /** In a dialog: a bordered box; in a card: a padded row. */
+  boxed?: boolean;
+}) {
+  return (
+    <div
+      role="status"
+      data-testid="not-joined"
+      className={`flex flex-col gap-1.5 text-[13px] text-tx2 ${boxed ? 'rounded-md border border-bd bg-s1 px-3 py-2.5' : 'border-t border-bd px-4 py-3'}`}
+    >
+      <p className="flex flex-wrap items-center gap-2">
+        <Pill tone="yellow">not joined yet</Pill>
+        <span className="min-w-0">{lead}</span>
+      </p>
+      <ul className="ml-4 list-disc space-y-1 text-[12px] text-tx2">
+        {joinHints(masterUrl).map((h, i) => (
+          <li key={i} className="break-words">
+            {h}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 /** "expires in 3 h" / "expired 2 d ago" / "never expires" (tokens without an expiry). */
 export function expiryLabel(expiresAt: string | null, now = Date.now()): { text: string; expired: boolean } {
@@ -27,12 +109,8 @@ export function expiryLabel(expiresAt: string | null, now = Date.now()): { text:
 
 export function JoinTokensCard() {
   const qc = useQueryClient();
-  const q = useQuery({
-    queryKey: JOIN_TOKENS_KEY,
-    queryFn: async () =>
-      (await api.ops.listTokens({ query: { filter: { scope: { eq: 'join' } }, limit: 500 } as never }))
-        .items as ApiToken[],
-  });
+  const q = useQuery(joinTokensQuery);
+  const now = useNow(30_000);
   const [revoking, setRevoking] = useState<ApiToken | null>(null);
   const revoke = useMutation({
     mutationFn: (id: string) => api.ops.deleteToken({ params: { id } }),
@@ -42,6 +120,7 @@ export function JoinTokensCard() {
     },
   });
   const tokens = [...(q.data ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const waiting = tokens.filter((t) => notJoinedYet(t, now));
   return (
     <Card>
       <CardHeader title="Join tokens" right={<span className="font-mono">{q.data ? tokens.length : ''}</span>} />
@@ -61,7 +140,8 @@ export function JoinTokensCard() {
                 <span className="min-w-0 flex-1 basis-40 break-words font-medium text-tx">
                   {t.name || 'join token'}
                 </span>
-                <span className="text-[12px] text-tx3">created {ago(t.created_at)}</span>
+                {notJoinedYet(t, now) ? <Pill tone="yellow">not joined yet</Pill> : null}
+                <span className="text-[12px] text-tx3">created {ago(t.created_at, now)}</span>
                 {exp.expired ? (
                   <Pill tone="gray">{exp.text}</Pill>
                 ) : (
@@ -74,6 +154,15 @@ export function JoinTokensCard() {
             );
           })}
         </ul>
+      ) : null}
+      {waiting.length > 0 ? (
+        <NotJoinedHints
+          lead={
+            waiting.length === 1
+              ? `“${waiting[0]!.name || 'join token'}” was created ${ago(waiting[0]!.created_at, now)} and is still unused — a join takes seconds.`
+              : `${waiting.length} tokens were created minutes ago and are still unused — a join takes seconds.`
+          }
+        />
       ) : null}
       {revoking ? (
         <Dialog
