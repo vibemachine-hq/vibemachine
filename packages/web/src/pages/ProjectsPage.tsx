@@ -3,7 +3,7 @@
  * (name + priority, status, current task, milestone progress, last run, tokens today) and cards on phones; the
  * New project dialog shares the guided setup's new or existing repository form, provider choice and templates.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { MilestoneView, Project, Run, RunStats, Task } from '@vibem/shared';
 import { slugify, uniqueSlug } from '@vibem/shared/light';
 import { ChevronDown, MoreHorizontal, Pin, Plus, X } from 'lucide-react';
@@ -23,6 +23,7 @@ import {
   useProjects,
 } from '../ui/projects.js';
 import { usePins } from '../ui/pins.js';
+import { useKitMode } from '../ui/simple.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { startOfToday } from './DashboardPage.js';
 import { TrashList, useTrash } from './settings/DeleteProject.js';
@@ -66,6 +67,45 @@ export function visibleProjects(
   const order = by[sort] ?? by.priority;
   return [...shown].sort((a, b) => pin(a) - pin(b) || order(a, b));
 }
+
+/** The list's columns: expert mode has six; simple mode (VM-2204) four, plus Milestone when a project has one. */
+export type ProjectColumn = 'project' | 'status' | 'task' | 'milestone' | 'run' | 'today';
+export function projectColumns(simple: boolean, anyMilestone: boolean): ProjectColumn[] {
+  if (!simple) return ['project', 'status', 'task', 'milestone', 'run', 'today'];
+  return anyMilestone ? ['project', 'status', 'task', 'milestone', 'run'] : ['project', 'status', 'task', 'run'];
+}
+
+/** The desktop grid of a column set (static class names, so Tailwind sees them; phones stack the row). */
+export function projectGrid(columns: readonly ProjectColumn[]): string {
+  if (columns.includes('today')) {
+    return 'grid-cols-[minmax(0,2fr)_112px_minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1.1fr)_64px]';
+  }
+  return columns.includes('milestone')
+    ? 'grid-cols-[minmax(0,2fr)_112px_minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1.1fr)]'
+    : 'grid-cols-[minmax(0,2fr)_112px_minmax(0,2.2fr)_minmax(0,1.1fr)]';
+}
+
+/** The status chips shown: every one in expert mode; in simple mode (VM-2204) only those with a project, and the active one. */
+export function shownFilters(
+  simple: boolean,
+  active: ProjectFilter,
+  count: (f: ProjectFilter) => number | undefined,
+): ProjectFilter[] {
+  if (!simple) return [...PROJECT_FILTERS];
+  return PROJECT_FILTERS.filter((f) => f === 'all' || f === active || (count(f) ?? 0) > 0);
+}
+
+/** A project's milestones (the list rows and simple mode's column choice share the query). */
+export const milestonesQuery = (projectId: string) => ({
+  queryKey: milestonesKey(projectId),
+  queryFn: async () =>
+    (
+      (await api.ops.listMilestones({ params: { id: projectId }, query: { limit: 100 } as never })) as {
+        items: MilestoneView[];
+      }
+    ).items,
+  staleTime: 60_000,
+});
 
 /** The milestone being worked on: the first one in order that is not done. */
 export function currentMilestone(ms: MilestoneView[]): MilestoneView | undefined {
@@ -129,6 +169,16 @@ export function ProjectsPage() {
   const all = projects.data ?? [];
   const pins = usePins();
   const list = visibleProjects(all, filter, sort, pins.pinned);
+  // Simple mode (VM-2204, research VM-2180 A): four columns (Milestone only when a project has one), no zero-count
+  // chips, Sort behind a button, no key · priority, task key, mode pill or tokens.
+  const simple = useKitMode() === 'simple';
+  const [sorting, setSorting] = useState(false);
+  const anyMilestone = useQueries({
+    queries: simple && filter !== 'trash' ? list.map((p) => milestonesQuery(p.id)) : [],
+    combine: (rs) => rs.some((r) => currentMilestone(r.data ?? []) !== undefined),
+  });
+  const columns = projectColumns(simple, anyMilestone);
+  const grid = projectGrid(columns);
   const trash = useTrash();
   // Counts only of a loaded list (VM-2087): no zeros while it loads or after a failed read.
   const count = (s: ProjectFilter): number | undefined =>
@@ -164,25 +214,36 @@ export function ProjectsPage() {
         <NewMenu onPick={setCreating} />
       </header>
       <div className="flex flex-wrap items-center gap-1.5">
-        {PROJECT_FILTERS.map((f) => (
+        {shownFilters(simple, filter, count).map((f) => (
           <Chip key={f} active={filter === f} onClick={() => set('status', f === 'all' ? null : f)} count={count(f)}>
             {f === 'all' ? 'All' : f[0]!.toUpperCase() + f.slice(1)}
           </Chip>
         ))}
-        <label className="ml-auto flex items-center gap-1.5 text-[12px] text-tx2">
-          Sort
-          <select
-            value={sort}
-            onChange={(e) => set('sort', e.target.value === 'priority' ? null : e.target.value)}
-            className="h-8 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11"
+        {simple && !sorting && sort === 'priority' ? (
+          <button
+            type="button"
+            aria-expanded={false}
+            onClick={() => setSorting(true)}
+            className="ml-auto inline-flex h-8 items-center gap-1 rounded-md border border-bd px-2.5 text-[12px] text-tx2 hover:bg-s2 max-md:h-11"
           >
-            {Object.entries(PROJECT_SORTS).map(([k, label]) => (
-              <option key={k} value={k}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
+            Sort
+          </button>
+        ) : (
+          <label className="ml-auto flex items-center gap-1.5 text-[12px] text-tx2">
+            Sort
+            <select
+              value={sort}
+              onChange={(e) => set('sort', e.target.value === 'priority' ? null : e.target.value)}
+              className="h-8 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11"
+            >
+              {Object.entries(PROJECT_SORTS).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
       {filter === 'trash' ? (
         <TrashList />
@@ -203,14 +264,14 @@ export function ProjectsPage() {
         <Card>
           <div
             role="row"
-            className="grid grid-cols-[minmax(0,2fr)_112px_minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1.1fr)_64px] gap-3 border-b border-bd px-4 py-2 text-[11px] font-semibold tracking-wide text-tx3 uppercase max-lg:hidden"
+            className={`grid ${grid} gap-3 border-b border-bd px-4 py-2 text-[11px] font-semibold tracking-wide text-tx3 uppercase max-lg:hidden`}
           >
             <span>Project</span>
             <span>Status</span>
             <span>Current task</span>
-            <span>Milestone</span>
+            {columns.includes('milestone') ? <span>Milestone</span> : null}
             <span>Last run</span>
-            <span className="text-right">Today</span>
+            {columns.includes('today') ? <span className="text-right">Today</span> : null}
           </div>
           <ul className="divide-y divide-bd">
             {list.map((p) => (
@@ -221,6 +282,7 @@ export function ProjectsPage() {
                 today={today.get(p.id) ?? 0}
                 pinned={pins.isPinned(p.id)}
                 onTogglePin={() => pins.toggle(p.id)}
+                columns={columns}
               />
             ))}
           </ul>
@@ -241,6 +303,8 @@ type NewKind = 'product' | 'workshop' | 'import';
  */
 function NewMenu({ onPick }: { onPick: (kind: NewKind) => void }) {
   const [open, setOpen] = useState(false);
+  const simple = useKitMode() === 'simple';
+  const [more, setMore] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -278,17 +342,37 @@ function NewMenu({ onPick }: { onPick: (kind: NewKind) => void }) {
       >
         <Plus size={14} aria-hidden="true" /> New <ChevronDown size={14} aria-hidden="true" />
       </button>
-      {open && (
-        <div role="menu" className="absolute right-0 z-30 mt-1 w-64 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
-          {item('product', 'Product', 'repos, backlog, autonomous loop')}
-          {item('workshop', 'Workshop', 'chat-first, ad-hoc or rare work')}
-          {item('import', 'Import an archive', 'a project exported from a master')}
-          <p className="border-t border-bd px-3 py-2 text-[12px] text-tx3">
-            Import a folder as a workshop:{' '}
-            <code className="font-mono text-tx2">vibem project import-folder &lt;folder&gt;</code>
-          </p>
-        </div>
-      )}
+      {open &&
+        (simple ? (
+          // Simple mode (VM-2204): plain descriptions, the archive import under More options, no CLI hint.
+          <div role="menu" className="absolute right-0 z-30 mt-1 w-64 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
+            {item('product', 'Product', 'Software project: agents plan, build and test it')}
+            {item('workshop', 'Workshop', 'Chat workspace: ask an agent for one-off jobs')}
+            {more ? (
+              item('import', 'Restore an exported project…', 'a project exported from another install')
+            ) : (
+              <button
+                type="button"
+                role="menuitem"
+                aria-expanded={false}
+                onClick={() => setMore(true)}
+                className="flex w-full items-center gap-1 border-t border-bd px-3 py-2 text-start text-[12px] text-tx2 hover:bg-s2"
+              >
+                <span aria-hidden>›</span> More options
+              </button>
+            )}
+          </div>
+        ) : (
+          <div role="menu" className="absolute right-0 z-30 mt-1 w-64 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
+            {item('product', 'Product', 'repos, backlog, autonomous loop')}
+            {item('workshop', 'Workshop', 'chat-first, ad-hoc or rare work')}
+            {item('import', 'Import an archive', 'a project exported from a master')}
+            <p className="border-t border-bd px-3 py-2 text-[12px] text-tx3">
+              Import a folder as a workshop:{' '}
+              <code className="font-mono text-tx2">vibem project import-folder &lt;folder&gt;</code>
+            </p>
+          </div>
+        ))}
     </div>
   );
 }
@@ -299,13 +383,16 @@ function ProjectRow({
   today,
   pinned,
   onTogglePin,
+  columns = projectColumns(false, true),
 }: {
   project: Project;
   lastRun: Run | undefined;
   today: number;
   pinned: boolean;
   onTogglePin: () => void;
+  columns?: readonly ProjectColumn[];
 }) {
+  const simple = !columns.includes('today');
   const task = useQuery({
     queryKey: currentTaskKey(project.id),
     queryFn: async () =>
@@ -317,22 +404,13 @@ function ProjectRow({
       ).items[0] ?? null,
     staleTime: 30_000,
   });
-  const ms = useQuery({
-    queryKey: milestonesKey(project.id),
-    queryFn: async () =>
-      (
-        (await api.ops.listMilestones({ params: { id: project.id }, query: { limit: 100 } as never })) as {
-          items: MilestoneView[];
-        }
-      ).items,
-    staleTime: 60_000,
-  });
+  const ms = useQuery(milestonesQuery(project.id));
   const m = currentMilestone(ms.data ?? []);
   const href = `/projects/${encodeURIComponent(project.slug)}`;
   return (
     <li
       {...rowProps()}
-      className={`${ROW} grid grid-cols-[minmax(0,2fr)_112px_minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1.1fr)_64px] items-center gap-3 px-4 py-3 text-[13px] max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-1.5`}
+      className={`${ROW} grid ${projectGrid(columns)} items-center gap-3 px-4 py-3 text-[13px] max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-1.5`}
     >
       <div className="min-w-0">
         {/* VM-384: the name has the room (up to two lines), the kind/dormant pills sit on the meta line. */}
@@ -349,9 +427,11 @@ function ProjectRow({
           ) : null}
         </div>
         <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-          <span className="truncate font-mono text-[11px] text-tx3">
-            {project.key_prefix} · P{project.priority}
-          </span>
+          {simple ? null : (
+            <span className="truncate font-mono text-[11px] text-tx3">
+              {project.key_prefix} · P{project.priority}
+            </span>
+          )}
           <KindPill kind={project.kind} />
           <DormantPill project={project} />
         </div>
@@ -363,19 +443,26 @@ function ProjectRow({
       <div className="line-clamp-2 min-w-0 text-tx2 [overflow-wrap:anywhere] max-lg:col-span-2">
         {task.data ? (
           <>
-            <span className="font-mono text-tx3">{task.data.key}</span> {task.data.title}
+            {simple ? null : (
+              <>
+                <span className="font-mono text-tx3">{task.data.key}</span>{' '}
+              </>
+            )}
+            {task.data.title}
           </>
         ) : (
           <span className="text-tx3">{task.isPending ? '…' : 'no task in progress'}</span>
         )}
       </div>
-      <div className="min-w-0 max-lg:col-span-2">
-        {m ? <MilestoneBar m={m} /> : <span className="text-[12px] text-tx3">no milestone</span>}
-      </div>
+      {columns.includes('milestone') ? (
+        <div className="min-w-0 max-lg:col-span-2">
+          {m ? <MilestoneBar m={m} /> : <span className="text-[12px] text-tx3">no milestone</span>}
+        </div>
+      ) : null}
       <div className="min-w-0 text-[12px] text-tx3">
         {lastRun ? (
           <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-            <ModePill mode={lastRun.mode} />
+            {simple ? null : <ModePill mode={lastRun.mode} />}
             <StatusPill status={lastRun.status} />
             <span className="whitespace-nowrap lg:basis-full">
               {ago(lastRun.ended_at ?? lastRun.started_at ?? lastRun.created_at)}
@@ -385,10 +472,12 @@ function ProjectRow({
           'no runs yet'
         )}
       </div>
-      <div className="text-right font-mono text-[12px] text-tx2 max-lg:text-start">
-        {tokens(today)}
-        <span className="text-tx3 lg:hidden"> tok today</span>
-      </div>
+      {columns.includes('today') ? (
+        <div className="text-right font-mono text-[12px] text-tx2 max-lg:text-start">
+          {tokens(today)}
+          <span className="text-tx3 lg:hidden"> tok today</span>
+        </div>
+      ) : null}
     </li>
   );
 }
