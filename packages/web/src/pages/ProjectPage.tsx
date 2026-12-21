@@ -737,11 +737,8 @@ function ProjectHeader({
       {/* Simple mode (VM-2198): no work cycle pill and no meta line (slug, priority, milestone, repos: setup facts). */}
       {workshop || simple ? null : <CyclePill projectId={project.id} />}
       <ProjectFullAccess projectId={project.id} />
-      {simple ? (
-        workshop && project.dormant_since ? (
-          <span className="min-w-0 truncate text-[12px] text-tx3">wakes on your next message</span>
-        ) : null
-      ) : (
+      {/* Simple mode (VM-2204): "wakes on your next message" is the asleep pill's tooltip. */}
+      {simple ? null : (
         <span data-testid="project-meta" className="min-w-0 truncate font-mono text-[12px] text-tx3">
           {[
             project.slug,
@@ -832,7 +829,9 @@ function ProjectHeader({
     // Design VM-1426/VM-1598: the state shows only when it is not the usual "active".
     const stateText =
       project.dormant_since && project.status === 'active'
-        ? 'dormant'
+        ? simple
+          ? 'asleep' // VM-2204: the plain word of DormantPill
+          : 'dormant'
         : draining && project.status === 'active'
           ? simple
             ? 'stopping after current work'
