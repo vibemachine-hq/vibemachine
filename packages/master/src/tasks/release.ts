@@ -7,7 +7,14 @@
  * holds (master restarts, runs that vanished), at startup and periodically.
  */
 import { claimIds, superseded } from './claims.js';
-import { PLACEMENT_REFUSED_PREFIX, type JsonObject, type Run, type RunStatus, type Task } from '@vibem/shared';
+import {
+  PLACEMENT_REFUSED_PREFIX,
+  PUSH_DENIED_PREFIX,
+  type JsonObject,
+  type Run,
+  type RunStatus,
+  type Task,
+} from '@vibem/shared';
 import { TERMINAL_RUN_STATUSES } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
@@ -32,7 +39,12 @@ function release(
   countAttempts = true,
 ) {
   // A node refusing the run at start (a required mount gone since its heartbeat, VM-226) is not the task's fault.
-  const counts = countAttempts && run?.status === 'failed' && !reason.includes(PLACEMENT_REFUSED_PREFIX);
+  // Nor is a push the remote refused for the repo's credential (VM-2182).
+  const counts =
+    countAttempts &&
+    run?.status === 'failed' &&
+    !reason.includes(PLACEMENT_REFUSED_PREFIX) &&
+    !reason.startsWith(PUSH_DENIED_PREFIX);
   const at = new Date((deps.now ?? Date.now)()).toISOString();
   const line = run
     ? `Released from run ${run.id} (${run.status}: ${reason}) at ${at}; continue from this handoff.`

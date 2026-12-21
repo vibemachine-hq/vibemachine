@@ -6090,3 +6090,15 @@ reader no longer holds the command (VM-1972): output waits on disk instead of in
 unit. The relay needs the pipe on the same kernel, so it is on for Docker on Linux only (`VIBEM_STDIN_RELAY=0` turns
 it off) and never in a shared session container. Browser sessions still live in the node process and are drained.
 
+
+### 2026-12-21 — A push the remote refuses fails the run and holds the project like a setup failure (VM-2182)
+
+From research VM-2178 (case R2): with a read-only repo credential every dev run did its work, its post-run push got a
+403, the run still ended `succeeded`, the task went back to `ready` and the scheduler started the next run about every
+5 s. The master now reads the node's `git_errors`: a push the remote refuses for auth/permission ends the run `failed`
+with the remote's message, and it counts as a setup failure, so the second one in a row holds the project with one
+inbox item naming the repo and the fix. The task's assumption said its task should go to `review` with a "push
+blocked" note. It goes back to `ready` instead, without an attempt counted, with the reason at the top of its handoff:
+in `review` a test run would verify work that never reached the remote, and the hold already stops the loop. The
+detection is on the master (older nodes report the same error text) and limited to `git push failed` entries, so the
+node's own refusals (VM-675), non-fast-forward pushes and network errors are not holds.

@@ -6,10 +6,15 @@
  * inbox item with the error and a fix hint. The hold ends when the owner answers the item (any answer but `wait`) or
  * resolves it, resumes the project (pause → resume), or a run of the project gets past setup (a manual run after the
  * fix). Runs before the last hold do not count again.
+ *
+ * A work run whose post-run push the remote refused for auth/permission (task VM-2182, push-denied.ts) counts as a
+ * setup failure too, though its agent ran: the repo's credential cannot write, so every run would end the same way.
+ * Its item names the repo and the fix (a token or key with write access), and such a run does not end a hold.
  */
 import type { InboxCreate, InboxItem, JsonObject, Project, Run } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
+import { isPushDenied, pushDeniedRepos } from './push-denied.js';
 
 const WORK_MODES = new Set(['dev', 'test', 'merge']);
 export const SETUP_HOLD_EVENT = 'project.setup_held';
@@ -24,8 +29,11 @@ export interface SetupHoldOptions {
 }
 
 /** A run that failed before its agent started. */
-export function isSetupFailure(run: Pick<Run, 'mode' | 'status' | 'started_at'>): boolean {
-  return WORK_MODES.has(run.mode) && run.status === 'failed' && !run.started_at;
+export function isSetupFailure(
+  run: Pick<Run, 'mode' | 'status' | 'started_at'> & Partial<Pick<Run, 'reason'>>,
+): boolean {
+  if (!WORK_MODES.has(run.mode) || run.status !== 'failed') return false;
+  return !run.started_at || isPushDenied({ status: run.status, reason: run.reason ?? null });
 }
 
 /** The error without what differs between runs of the same failure (ids, numbers, temp paths). */
@@ -57,6 +65,15 @@ export function fixHint(reason: string): string | null {
   if (/install|tool/i.test(reason)) return 'Check the tool install on the node (Nodes page, tools).';
   if (/node|placement|dispatch/i.test(reason)) return 'Check that a suitable node is connected (Nodes page).';
   return null;
+}
+
+/** The fix for a credential the remote refuses a push (VM-2182). */
+export function pushDeniedFix(repos: readonly string[]): string {
+  return (
+    `Give ${repos.join(', ')} a credential with write access: a token with push rights (GitHub fine-grained: ` +
+    'Contents read and write; GitLab: write_repository; Gitea/Forgejo: write:repository) or a deploy key with write ' +
+    'access, on the Repos page (or `vibem repo set <repo> --credential-value -`).'
+  );
 }
 
 /** {@link fixHint} for the setup-hold inbox item, with a generic fallback. */
@@ -95,7 +112,7 @@ export class SetupHoldMonitor {
     // count (VM-1300): they get a new started_at each time they wake from sleep, whatever the setup state.
     const past = repos.runs
       .list({ project_id: project.id })
-      .some((r) => WORK_MODES.has(r.mode) && r.started_at && r.started_at > hold.at);
+      .some((r) => WORK_MODES.has(r.mode) && r.started_at && r.started_at > hold.at && !isPushDenied(r));
     if (past) return null;
     return hold;
   }
@@ -125,18 +142,27 @@ export class SetupHoldMonitor {
       return { held: false };
     }
     const reason = (ended.reason ?? 'setup failed').slice(0, 2000);
+    const denied = isPushDenied(ended) ? pushDeniedRepos(ended.reason) : [];
     let item: InboxItem | null;
     try {
       item =
         this.opts.createItem?.({
           type: 'blocked',
           project_id: project.id,
-          title: `${project.name}: runs fail before the agent starts`,
-          context:
-            `The last ${SETUP_HOLD_AFTER} runs failed in setup with the same error, so the scheduler holds this ` +
-            `project (no new runs) instead of retrying every few seconds.\n\nError: ${reason}\n\n` +
-            `${setupFixHint(reason)}\n\nAnswer "Resume" once it is fixed (or start a run by hand: a run that gets ` +
-            `past setup ends the hold).\n\nRuns: ${recent.map((r) => r.id).join(', ')}`,
+          title: denied.length
+            ? `${project.name}: the credential of ${denied.join(', ')} cannot push`
+            : `${project.name}: runs fail before the agent starts`,
+          context: denied.length
+            ? `The last ${SETUP_HOLD_AFTER} runs did their work, but the remote refused to take the run branch of ` +
+              `${denied.join(', ')}: the repo's credential may read but not write (a read-only token or deploy ` +
+              `key). Nothing of those runs was merged, so the scheduler holds this project (no new runs) instead ` +
+              `of starting the same work again.\n\nError: ${reason}\n\n${pushDeniedFix(denied)}\n\nAnswer ` +
+              `"Resume" once it is fixed. The tasks went back to ready without losing an attempt.\n\n` +
+              `Runs: ${recent.map((r) => r.id).join(', ')}`
+            : `The last ${SETUP_HOLD_AFTER} runs failed in setup with the same error, so the scheduler holds this ` +
+              `project (no new runs) instead of retrying every few seconds.\n\nError: ${reason}\n\n` +
+              `${setupFixHint(reason)}\n\nAnswer "Resume" once it is fixed (or start a run by hand: a run that gets ` +
+              `past setup ends the hold).\n\nRuns: ${recent.map((r) => r.id).join(', ')}`,
           options: [
             { key: 'resume', label: 'Resume' },
             { key: 'wait', label: 'Keep holding' },
