@@ -590,7 +590,8 @@
   "Secrets global and per project: add, replace by name, delete (used, scoped, webhook secret), the 'Runs are held' banner with its Add",
   "Integrations > Trackers and Deploy: cards made through the API; Test, Edit, Remove, rename and switch off (Portainer), draft test (Jira stand-in)",
   "Eighth run: Add repo with a token and then an ssh address, deploy key card after a load and from the Board",
-  "Tenth run: setup wizard, first project from an existing repository: Skip and Back are disabled while the access test runs, so the case of RE1 does not exist there"
+  "Tenth run: setup wizard, first project from an existing repository: Skip and Back are disabled while the access test runs, so the case of RE1 does not exist there",
+  "Sixteenth run: one-way mirror and its Push now, two mirrors with 110 jobs, 111 pull request links"
  ],
  "not_covered": [
   "Simple mode: nothing checked in this area",

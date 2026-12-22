@@ -1826,7 +1826,8 @@
   "Twelfth run: chat request cards of every kind (form, questions, plan tried; the others read), bulk actions of the inbox, long press on a phone, queued messages, dialogs of pipeline rows (1280 light and 390 dark, expert)",
   "Thirteenth run: Needs me with the project filter at both widths. Read: NeedsMePage, QuestionGroup, ReasonDialog, Confirmations, SessionMenu, Composer, AccountAddLogin, FirstProjectFields, ModelPicker, scheduler.",
   "Fourteenth run: Runs tab, Flaky tests card with 13 seeded tests, and the old links into the Automation tab, both at 1280 light and 390 dark. Read: ProjectFrame, AuthGate, CycleMetrics, FlakyTests, ModelScorecard, Reviews, RepoAccess, UiShots, DesignScreens, activity, RunProfile, limitPace, commands, markdown, Transcript.",
-  "Fifteenth run, both masters (1280 light, 390 dark): reload after an update in five editors, a runbook from its form to its chat, a pipeline run on a node with Cancel and its page, type filter chips of the inbox, Stop dialog, attachments and Annotate; edit round trips (all fields set through the API, one changed in the form, then compared) of pipelines, runbooks, tasks and lanes"
+  "Fifteenth run, both masters (1280 light, 390 dark): reload after an update in five editors, a runbook from its form to its chat, a pipeline run on a node with Cancel and its page, type filter chips of the inbox, Stop dialog, attachments and Annotate; edit round trips (all fields set through the API, one changed in the form, then compared) of pipelines, runbooks, tasks and lanes",
+  "Sixteenth run: a controller chat with 230 and 530 owner messages, chat titles after 500 newer messages"
  ],
  "not_covered": [
   "Runbook runs; workbench terminal, browser and containers with a live node (need Docker); workbench Files with a copy of a repo",

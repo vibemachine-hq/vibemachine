@@ -485,10 +485,6 @@
  ],
  "suspicions": [
   {
-   "title": "Join tokens card keeps a used token after its node joined and later calls it 'not joined yet'",
-   "why_unconfirmed": "Only read in the code: node events refresh ['nodes'], not ['tokens'] (packages/web/src/lib/events.tsx). A window focus refetches the list, so it may rarely be seen. Not tried with a joining node."
-  },
-  {
    "title": "Nodes: '... and N more (System tab)' under pending updates may name the wrong tab",
    "why_unconfirmed": "Read in NodesPage.tsx PendingUpdatesCard only; the test node has no pending OS updates. The other half of this old suspicion is in WO16."
   },

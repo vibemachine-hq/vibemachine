@@ -702,6 +702,60 @@
     "packages/web/src/pages/FirstRunChecklist.tsx"
    ],
    "dup": "vibem task similar found only the finished VM-1750."
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "WO26",
+   "title": "Workbench > Terminal: after 'Open terminal' the keyboard stays on the button: typed text goes nowhere and Enter opens a second terminal",
+   "screen": "Project > Workbench > Terminal",
+   "steps": "1. Choose 'Node shell - <node>' and press Open terminal. 2. When the prompt appears, type 'echo hello' and press Enter, without clicking into the terminal.",
+   "expected": "The new terminal has the focus. At least on a computer; on a phone it may stay without, so that the keyboard does not cover the screen.",
+   "actual": "Nothing appears at the prompt, and Enter presses 'Open terminal' again: a second terminal of the same node opens.",
+   "cause": "packages/web/src/pages/workbench/TerminalPane.tsx calls term.focus() only for the extra keys (:568) and the search bar (:646), not when a terminal was opened or chosen.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p16-term-second-desktop.png",
+    ".playwright-mcp/hunt/shots/p16-term-second-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/workbench/TerminalPane.tsx"
+   ],
+   "dup": "vibem task similar found nothing about the focus."
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "390"
+   ],
+   "themes": [
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "WO27",
+   "title": "Workbench > Terminal on a phone: the Paste key runs every pasted line at once, while a normal paste waits for Enter",
+   "screen": "Project > Workbench > Terminal, key row",
+   "steps": "1. Copy two lines of shell commands. 2. Open a node shell at 390 px and press Paste in the key row. 3. Compare with the paste of the browser (Ctrl+Shift+V).",
+   "expected": "The pasted lines stand at the prompt and wait for Enter, as with the paste of the browser.",
+   "actual": "With the Paste key both commands ran at once. With the paste of the browser both lines stay at the prompt. On a node shell, which can be root, a wrong clipboard is executed without a chance to look at it.",
+   "cause": "packages/web/src/pages/workbench/TerminalPane.tsx:563 sends the text of the clipboard over the socket as typed input. term.paste() of xterm would mark it as pasted (bracketed paste), as the browser's paste does.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p16-term-paste-phone.png",
+    ".playwright-mcp/hunt/shots/p16-term-bracket-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/workbench/TerminalPane.tsx"
+   ],
+   "dup": "vibem task similar found nothing."
   }
  ],
  "suspicions": [
@@ -728,14 +782,6 @@
   {
    "title": "Workbench > Terminal: Ctrl+Shift+C copies the selection but may also open the browser's developer tools",
    "why_unconfirmed": "Measured on two masters that the page does not stop the browser's own action for this key (TerminalPane.tsx:485 returns false without preventDefault). Headless Chromium shows no developer tools, so the effect was not seen."
-  },
-  {
-   "title": "Workbench > Terminal: after 'Open terminal' the focus is not in the terminal, so typing goes nowhere until it is clicked",
-   "why_unconfirmed": "Seen once on each master (1280: the focus stays on the button, 390: on the page). On a phone it may be intended, because it keeps the keyboard closed."
-  },
-  {
-   "title": "Workbench > Terminal on a phone: the Paste key sends several lines as typed input, so a shell runs each line at once",
-   "why_unconfirmed": "Only read: TerminalPane.tsx:563 sends the clipboard text itself and not through the paste function of xterm, which marks it as pasted."
   }
  ],
  "covered": [
@@ -750,7 +796,8 @@
   "Usage in three other time zones (1280 light)",
   "Sixth run: milestone check (pass, failure with a note), done by its last task, deleted elsewhere while its drawer is open; task deleted elsewhere; project in the trash; inbox mute form (read, not sent)",
   "Thirteenth run: Workbench > Browser with a real Chromium behind the page (1280 light and dark): typing, clicks, tabs shown, lost connection, failed close, failed read; the terminal target list; Usage > Nodes charts. Read: BrowserPane, cdp, TerminalPane (first part), WorkspaceHelpers, FileViewer, the usage sections, RunArtifacts, RunLog, ReadyCheck, FirstRunChecklist, WorkshopSide.",
-  "Fourteenth run: Workbench > Terminal with a real node shell on a joined node (1280 light, 390 dark), also over a link with 150 ms delay: open, type, scroll back, reconnects. Run and container terminals and workspace terminals were not opened. Read: TerminalPane (rest), FirstRunChecklist, NodeSystemCard, NodeHistoryCard, usage AccountsSection."
+  "Fourteenth run: Workbench > Terminal with a real node shell on a joined node (1280 light, 390 dark), also over a link with 150 ms delay: open, type, scroll back, reconnects. Run and container terminals and workspace terminals were not opened. Read: TerminalPane (rest), FirstRunChecklist, NodeSystemCard, NodeHistoryCard, usage AccountsSection.",
+  "Sixteenth run: wizard from the setup code to the Ready check with a refused project, the first run card with a backlog task only, node shell opened and typed into, paste of two lines both ways"
  ],
  "not_covered": [
   "Expert mode: nothing in this area",

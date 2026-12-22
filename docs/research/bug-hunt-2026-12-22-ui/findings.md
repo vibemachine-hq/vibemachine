@@ -1,11 +1,12 @@
 # Web UI bug hunt, 22 December 2026 · VM-2223
 
 <!-- BEGIN summary -->
-**192 bug tasks filed** in the backlog of M33 (labels `ui`, `bug-hunt`) for 197 confirmed findings: 0 P1, 55 P2, 137 P3. 38 unconfirmed suspicions are listed apart and not filed.
+**195 bug tasks filed** in the backlog of M33 (labels `ui`, `bug-hunt`) for 200 confirmed findings: 0 P1, 55 P2, 140 P3. 34 unconfirmed suspicions are listed apart and not filed.
 <!-- END summary -->
 
-**This hunt is not finished.** Fifteen runs worked on it so far (`01MAFDTB`, `01MAFEXD`, `01MAFG6G`, `01MAFGVP`, `01MAFHFX`,
-`01MAFJYF`, `01MAFM6S`, `01MAFNWN`, `01MAFQ81`, `01MAFRS5`, `01MAFT5E`, `01MAFVMR`, `01MAFWJB`, `01MAFXCX`, `01MAFY7X`, builds `28f1b59ed` to `7c0857af0`, the same product code);
+**This hunt is not finished.** Sixteen runs worked on it so far (`01MAFDTB`, `01MAFEXD`, `01MAFG6G`, `01MAFGVP`, `01MAFHFX`,
+`01MAFJYF`, `01MAFM6S`, `01MAFNWN`, `01MAFQ81`, `01MAFRS5`, `01MAFT5E`, `01MAFVMR`, `01MAFWJB`, `01MAFXCX`, `01MAFY7X`, `01MAFZC0`,
+builds `28f1b59ed` to `c03e13bc5`, the same product code);
 all stopped early on their context limit. The section "Not covered yet" says what a next run has to
 do. Every task is in the backlog: the owner reviews the list before any of them becomes ready (decision of 2026-12-22).
 This report contains no product changes.
@@ -72,6 +73,11 @@ Two more findings are described only in their tasks: VM-2567 (P2, second run) an
   page that reloads itself after an update (FL55), the service worker (ER19), and edit round trips, where an object with every field set
   through the API is changed in its form and compared (FL58, FL59). All 13 findings were seen on both masters, at 1280 light and 390 dark, in
   expert mode. Test causes: a refused request (FL53, SE20), a changed build id in the health answer (FL55).
+- **Sixteenth run.** No helpers, two masters at the same time (1280 light, 390 dark), later each with two replay nodes. Three things were new:
+  axe-core over every screen (`axescan.mjs`: expert mode on both, simple mode at 390) and a look at forced colours (LE8, LE9); fixed
+  row limits that make a page say something wrong (FL61, RE20); errors of one action that stay after another one worked (SE22). The rest came
+  from the list of suspicions (RE19, WO24 to WO27, FL60). Test causes: messages, mirror jobs and pull request links written into the test
+  database (FL61, RE20), refused requests (WO24, SE22). WO27 and the chat titles of FL61 were seen at one width only.
 - **Each finding** has its steps, its cause in the code (file and line) and screenshots in its task. Findings of the
   earlier rounds (VM-1222, VM-1722, VM-1959, VM-1994) and of the core hunt VM-2222 were excluded with
   `vibem task similar --all`.
@@ -115,6 +121,8 @@ Two more findings are described only in their tasks: VM-2567 (P2, second run) an
   the live view works without Docker on a node. Its head says how to start it.
 - `lag.mjs <listen-port> <master-port> <ms>`: a slow link in front of a master (WO23). A node joined with `live-node.sh` also gives a real node
   shell in Workbench > Terminal, without Docker.
+- `axescan.mjs <master-port> <axe.min.js> <out.json> [view] [theme] [mode] [forced]`: axe-core over every screen, grouped by rule; axe-core is
+  installed outside the repo. `forced` takes screenshots in forced colours instead.
 - `sheet.mjs`: contact sheets of screenshots.
 - `lib.mjs launch()` shares four browser slots between all scripts. The run container has 7.4 GB: without the slots,
   masters were killed by the memory limit three times. Start masters with `NODE_OPTIONS=--max-old-space-size=700`.
@@ -170,6 +178,11 @@ Two more findings are described only in their tasks: VM-2567 (P2, second run) an
   pipeline run; the runbook form names an input that the steps use but nobody added; the drawers of jobs, tools, MCP servers and lanes and the
   inbox keys do not react to keys meant for a dialog or a select (read). Dropped: 'changes requested' of GitHub is translated by the master.
 
+- Sixteenth run: time, size, token and money texts at their rounding limits (about 25 helpers; only the one of FL60 is wrong); deleting an MCP
+  server takes it out of the projects' lists; Pause and its two choices in the
+  phone's project menu. Dropped: a palette hit of the Controller opens its run page, which has 'Open controller'; the password hint calls itself
+  rough; the board's chip for a deleted milestone can be cleared. The used join token that stays listed is a note on VM-2550.
+
 ## Not covered yet
 
 In this order. The areas' own lists at the end of this report have the details.
@@ -193,10 +206,15 @@ In this order. The areas' own lists at the end of this report have the details.
 
 9. **Source files**: the list of unopened files is done after the fourteenth run. What was only read there and looks wrong is among the
    suspicions below; the quickest to try is the tools tab of a node.
-10. **Usage, left open more than a minute**: the reads of the 7 and 30 day ranges carry the current minute in their key (usage/period.tsx), so the
-   lists may flash 'Loading…' each minute. The watch for it gave no result in the thirteenth run.
-11. **Round trips** still to do as in the fifteenth run: integrations, schedules, repos, nodes and accounts, and every field of the milestone form.
+10. **Fixed row limits** (new): `limit: 50` to `limit: 500` without `next_cursor` in the web code. FL61 and RE20 came from there. Not tried: more
+   than 100 milestones on the board, 100 nodes or accounts in pickers, 200 secrets, 500 open inbox items on the board, 500 log lines of a
+   node update.
+11. **Round trips**: the forms of schedules, repos, accounts, integrations and milestones were read in the sixteenth run (what is wrong there is
+   VM-2577 and VM-2555); not tried in the browser. The settings of a node are open.
    Notification taps need a browser that grants the permission.
+12. **Usage, left open more than a minute**: the reads of the 7 and 30 day ranges carry the current minute in their key (usage/period.tsx), so
+   the lists may flash 'Loading…' each minute. A watch in the sixteenth run saw no flash, but its length was not measured: watch it for at
+   least three minutes.
 
 ## Findings
 
@@ -306,6 +324,7 @@ In this order. The areas' own lists at the end of this report have the details.
 | SE19 | VM-2672 | P3 | Settings > Diagnostics (/settings/diagnostics), node page > Self-test | 1280, 390 | light, dark | expert | Diagnostics and node page: opened while a self-test runs, the button says 'Running...' for ever and the new result never shows | `01MAFY315PNSVDYXV94TPXCKMB`, `01MAFY319F1M7WFCGT6SBYA6VA` |
 | SE20 | VM-2677 | P3 | Projects > New > Import an archive | 1280, 390 | light, dark | expert | Import a project: a key prefix typed for one archive is used for the next one picked, and the error of a failed import stays below a check that passed | `01MAFYK4VYQ0GECRE50CNJ45GV`, `01MAFYK5BNAZAFTEJGZCXHRQ26`, `01MAFYK5H7DD2NBTHH446S5D8M` |
 | SE21 | VM-2685 | P2 | Settings > Skills; Project > Automation > a pipeline; Settings > Prom… | 1280, 390 | light, dark | expert | Skill editor, pipeline editor and Prompt builder: unsaved changes are lost without a question when another skill, section or page is opened | `01MAFYZ1P31SXYWM27RKBZHJHW`, `01MAFYZ1SXTBTNFRYNE5PR047W`, `01MAFYZ1XPQ36RZPN20MN0B3NN` |
+| SE22 | VM-2697 | P3 | Project header (Pause, Resume, Run now), Node > Tools, and the places… | 1280, 390 | light, dark | expert | Project header and node Tools: the red error of a refused action stays after another action worked, also on the other tabs of the project | `01MAG0FRPQCMME1RNMCBE0TRM2`, `01MAG0FRTGM92PGTETP4EE8STN`, `01MAG0FRYA61ATXAYEBGYA8BJK` |
 | WO1 | VM-2524 | P3 | Setup wizard, step 4 First task | 1280, 390 | light, dark | simple | Setup wizard: a page reload on the First task step loses the suggested task title and, without saying so, the project description the first task should carry | — |
 | WO2 | VM-2525 | P3 | Setup wizard, steps 3 to 5 | 1280 | light | simple | Setup wizard: Skip marks a project or task that was already created as skipped | — |
 | WO3 | VM-2526 | P3 | Projects (/projects) | 1280 | light | simple | Projects page: with an archived project the summary line says '5 projects' while the All chip next to it says 4 | `01MAFERTT44JHM51G906RP1CM2` |
@@ -331,6 +350,8 @@ In this order. The areas' own lists at the end of this report have the details.
 | WO23 | VM-2673 | P2 | Project > Workbench > Terminal (/projects/shop/workbench/terminal) | 1280, 390 | light, dark | expert | Workbench > Terminal: an open terminal drops its connection and reconnects every 15 seconds, so typed characters are lost and scrolling back jumps to the end | `01MAFY3225NWXY6D5B07KMJ8CD`, `01MAFY32656QPA5KYJ5SH429F6` |
 | WO24 | VM-2690 | P3 | Setup wizard, steps First project and Ready check | 1280, 390 | light, dark | simple | Setup wizard: the red error of a refused project stays on the Ready check after Skip, below 'Start the first run' | `01MAG03GJJ6HDB32SQC49NT7N7`, `01MAG03GPAX1MDBYPJ72DQQG91` |
 | WO25 | VM-2691 | P3 | Dashboard (/), first run card | 1280, 390 | light, dark | simple | Dashboard, 'Get to the first run': when the only task is in the backlog, the last step has no button and does not say what is missing | `01MAG03HQY8JEEPX52DSR81MGX`, `01MAG03HVP0K0K0CNJ1AS717SK` |
+| WO26 | VM-2698 | P3 | Project > Workbench > Terminal | 1280, 390 | light, dark | expert | Workbench > Terminal: after 'Open terminal' the keyboard stays on the button: typed text goes nowhere and Enter opens a second terminal | `01MAG0FSGS3Y9DH4BVNCEZ9BPG`, `01MAG0FSMHQA4EAJ32VK91ZGHZ` |
+| WO27 | VM-2699 | P3 | Project > Workbench > Terminal, key row | 390 | dark | expert | Workbench > Terminal on a phone: the Paste key runs every pasted line at once, while a normal paste waits for Enter | `01MAG0FTSNRT7NJGKK78KQN9ZQ`, `01MAG0FTXB53HV8D0C6Z7MECDD` |
 | FL1 | VM-2576 | P2 | Project > Memory > Project state (/projects/<slug>/memory?entry=state) | 1280, 390 | light, dark | both | Memory > Project state: saving an edit silently overwrites what a run or the controller wrote to the state meanwhile | `01MAFGK3R2JZM3J4ZXTJKMY3EX`, `01MAFGK3VTYSHECBHM6AMDBCKD`, `01MAFGK3ZJEX77491H8PMJ699S` |
 | FL2 | VM-2577 | P3 | Project > Automation > Schedules > Edit (/projects/<slug>/automation) | 1280 | light | expert | Schedules: editing a schedule in the UI silently removes the priority of the task it creates | `01MAFGK5MNBK1W9V7QR66F7SRE`, `01MAFGK5RE34H3DS5KC6JVZCQ1` |
 | FL3 | VM-2578 | P3 | Project > Automation > Schedules > Edit | 1280 | light | expert | Schedules: an edit is refused with 'Stale version: expected 1, current is 2.' when the schedule fires while the dialog is open | `01MAFGK6QQXTB8AP8NEQBQ2WT0` |
@@ -408,7 +429,6 @@ In this order. The areas' own lists at the end of this report have the details.
 - **simple** · New: phone Dashboard says '0/2 slots' in simple mode with two machines ready, where the other states of the line say 'working' — Seen once at 390 light in the tenth run (this confirms the older entry from code); whether simple mode should avoid the word was not looked up.
 - **repos** · Install webhooks again with an empty address (after a reload the field is empty) may point the hooks back to the default URL — The empty field after a reload was not checked against a hook with an own address; the server's PATCH was not compared.
 - **repos** · 'Use existing secret' offers the master's own keys (VIBEM_VAPID_KEYS) as a repo credential — Seen in the list; it was not tried whether the master accepts it.
-- **nodes** · Join tokens card keeps a used token after its node joined and later calls it 'not joined yet' — Only read in the code: node events refresh ['nodes'], not ['tokens'] (packages/web/src/lib/events.tsx). A window focus refetches the list, so it may rarely be seen. Not tried with a joining node.
 - **nodes** · Nodes: '... and N more (System tab)' under pending updates may name the wrong tab — Read in NodesPage.tsx PendingUpdatesCard only; the test node has no pending OS updates. The other half of this old suspicion is in WO16.
 - **nodes** · Lanes: only the newest 50 closed lanes can be listed (board/LanesTab.tsx:151), as the lists of VM-2537 — Only read.
 - **links** · LI3 at 390 px — The page stayed at the top right after the click, but the position of the note was not measured at that width.
@@ -416,15 +436,12 @@ In this order. The areas' own lists at the end of this report have the details.
 - **settings** · A setting that is being edited and is changed elsewhere meanwhile is overwritten without a warning: 30 staged, 99 saved through the API, the live update refreshed the version, Save stored 30 — Seen once. The row does say 'Changed just now by owner', and it may be intended; no decision was looked up.
 - **settings** · Version conflict while saving: with a change through the API just before the PATCH, one try answered 409, a second try ended without a conflict message — The two tries disagree and the test intercepted the request, so the script may be the reason. The 409 message of the save bar was never seen.
 - **settings** · While a save is running the model table and the run access ladder stay enabled, although the ordinary rows are disabled — Seen once; a ladder click during the save stayed as an unsaved change afterwards, so no loss was found.
-- **settings** · Node page > Tools: the error of an earlier action stays after a later one worked, and 'Updating <tool>...' is never taken back — Only read: tools/NodeToolsTab.tsx:185 and :84.
 - **work** · Pipeline runs (50) and earlier controller sessions (50) stop silently like History and Jobs (WO9) — Read in the code only; named in the task of WO9 as places to check.
 - **work** · Workbench > Browser on a phone: after Take control no keyboard opens, because the live view is no text field — Only read: the view is a div with tabIndex (BrowserPane.tsx:467). It needs a real phone.
 - **work** · Workbench > Browser, Take control: Tab and Escape go to the remote page, so a keyboard user cannot leave the view — Seen on two masters, but it may be intended: the head says that keys go to the browser. The SPEC names no way out.
 - **work** · Usage > Nodes: '22% now' is the last value of a node that is unreachable — Seen with a node that was gone for minutes; that it also holds after days is only read (NodesSection.tsx lastOf).
 - **work** · Ready check (wizard and dashboard): a machine that runs sessions without Docker (native install, host runtime) is called 'Docker is not running: runs cannot start there', and 'Start the first run' stays disabled — Only read: ReadyCheck.tsx:51 and :87 look at docker_ok and not at runtimes, as the master's own checks do too. Not tried with such a node.
 - **work** · Workbench > Terminal: Ctrl+Shift+C copies the selection but may also open the browser's developer tools — Measured on two masters that the page does not stop the browser's own action for this key (TerminalPane.tsx:485 returns false without preventDefault). Headless Chromium shows no developer tools, so the effect was not seen.
-- **work** · Workbench > Terminal: after 'Open terminal' the focus is not in the terminal, so typing goes nowhere until it is clicked — Seen once on each master (1280: the focus stays on the button, 390: on the page). On a phone it may be intended, because it keeps the keyboard closed.
-- **work** · Workbench > Terminal on a phone: the Paste key sends several lines as typed input, so a shell runs each line at once — Only read: TerminalPane.tsx:563 sends the clipboard text itself and not through the paste function of xterm, which marks it as pasted.
 - **flows** · Runbooks: an edit is refused after the runbook was started while the dialog was open (as FL3) — Only read: runbooks/service.ts:194 and 211 update the row when a run starts and ends; named in the task of FL3.
 - **flows** · Run page: text typed into Steer while the previous note is being sent may be erased (as FL9) — Tried once with a replaced answer and the text stayed; the try is not conclusive because the first send was not verified. The code clears the draft in onSuccess.
 - **flows** · Workbench > Files: a refusal that starts with a path gets a capital letter ('Src is not a file.' for src), and a binary file reads '2.9 KB' in the head and '3 KB' in the body — Seen once each at 1280, cosmetic.
@@ -500,6 +517,7 @@ In this order. The areas' own lists at the end of this report have the details.
 - Integrations > Trackers and Deploy: cards made through the API; Test, Edit, Remove, rename and switch off (Portainer), draft test (Jira stand-in)
 - Eighth run: Add repo with a token and then an ssh address, deploy key card after a load and from the Board
 - Tenth run: setup wizard, first project from an existing repository: Skip and Back are disabled while the access test runs, so the case of RE1 does not exist there
+- Sixteenth run: one-way mirror and its Push now, two mirrors with 110 jobs, 111 pull request links
 - not covered: Simple mode: nothing checked in this area
 - not covered: SSH host key trust (Trust, changed key), a pasted or uploaded valid SSH key, and Test access against a real sshd
 - not covered: New project: 'Create anyway' after a failed test, credentials, git provider choice; the setup wizard
@@ -584,6 +602,7 @@ In this order. The areas' own lists at the end of this report have the details.
 - Thirteenth run: tool drawer (a tool pin and a Nix pin saved together are both kept), Advanced (Nix), Updates & backups at both widths. Read: ToolDrawer, ToolsSection, AdvancedNix, NodeToolsTab, HeldUpdates, RegistryUsageCard, DatabaseCard, MasterUpdateCard, SecretsTransfer, RunAccessLadder, DeleteProject, Templates, NodeMountsPanel, McpSettings, McpImport, McpForAgents.
 - Fourteenth run: Config as code (on, Sync now, off) and Diagnostics while a self-test runs, both at 1280 light and 390 dark. Read: GlobalSettings, AboutSettings, DiagnosticsSettings, SecuritySettings, WhatsNewCard, MemoryStatsCard, ConfigSyncPanel, ConfigChanges, ProjectArchive, PromptOverrides, NodeToolsTab.
 - Fifteenth run: import dialog, backups delete dialog, leaving the skill editor and the Prompt builder with unsaved changes
+- Sixteenth run: project header Pause after a refused run, node Tools with a refused sync, MCP table after a server was deleted
 - not covered: A look at the screenshots of every section except General; layout at 390 px and dark theme of all sections; simple mode everywhere, including the switch of the mode with unsaved changes (the script failed there)
 - not covered: Recent changes and its Revert, History & undo, the settings search, ?group= links, unknown and old section names
 - not covered: Model table, run access ladder, verification level, guard level and notification table beyond one click; JSON editor (only opened and cancelled)
@@ -606,6 +625,7 @@ In this order. The areas' own lists at the end of this report have the details.
 - Sixth run: milestone check (pass, failure with a note), done by its last task, deleted elsewhere while its drawer is open; task deleted elsewhere; project in the trash; inbox mute form (read, not sent)
 - Thirteenth run: Workbench > Browser with a real Chromium behind the page (1280 light and dark): typing, clicks, tabs shown, lost connection, failed close, failed read; the terminal target list; Usage > Nodes charts. Read: BrowserPane, cdp, TerminalPane (first part), WorkspaceHelpers, FileViewer, the usage sections, RunArtifacts, RunLog, ReadyCheck, FirstRunChecklist, WorkshopSide.
 - Fourteenth run: Workbench > Terminal with a real node shell on a joined node (1280 light, 390 dark), also over a link with 150 ms delay: open, type, scroll back, reconnects. Run and container terminals and workspace terminals were not opened. Read: TerminalPane (rest), FirstRunChecklist, NodeSystemCard, NodeHistoryCard, usage AccountsSection.
+- Sixteenth run: wizard from the setup code to the Ready check with a refused project, the first run card with a backlog task only, node shell opened and typed into, paste of two lines both ways
 - not covered: Expert mode: nothing in this area
 - not covered: Bulk data (100+ items, long and right-to-left text): never started
 - not covered: Tasks: all New task fields saved, attachments, dependencies, subtasks, edit, status actions, undo, delete
@@ -639,6 +659,7 @@ In this order. The areas' own lists at the end of this report have the details.
 - Thirteenth run: Needs me with the project filter at both widths. Read: NeedsMePage, QuestionGroup, ReasonDialog, Confirmations, SessionMenu, Composer, AccountAddLogin, FirstProjectFields, ModelPicker, scheduler.
 - Fourteenth run: Runs tab, Flaky tests card with 13 seeded tests, and the old links into the Automation tab, both at 1280 light and 390 dark. Read: ProjectFrame, AuthGate, CycleMetrics, FlakyTests, ModelScorecard, Reviews, RepoAccess, UiShots, DesignScreens, activity, RunProfile, limitPace, commands, markdown, Transcript.
 - Fifteenth run, both masters (1280 light, 390 dark): reload after an update in five editors, a runbook from its form to its chat, a pipeline run on a node with Cancel and its page, type filter chips of the inbox, Stop dialog, attachments and Annotate; edit round trips (all fields set through the API, one changed in the form, then compared) of pipelines, runbooks, tasks and lanes
+- Sixteenth run: a controller chat with 230 and 530 owner messages, chat titles after 500 newer messages
 - not covered: Runbook runs; workbench terminal, browser and containers with a live node (need Docker); workbench Files with a copy of a repo
 - not covered: Pipelines: tag, CI, milestone and schedule triggers that really fire
 - not covered: A message to a sleeping chat whose node is unreachable (the second way into FL29)
@@ -654,6 +675,7 @@ In this order. The areas' own lists at the end of this report have the details.
 - Keyboard walk with Tab: 22 screens at 1280, expert mode: every stop has a name and a visible focus ring, none is covered
 - Second run: sweep at 390 px in dark (simple and expert mode, 151 screens each) and in light in simple mode (151 screens): no page scrolls sideways, no broken images, no cut text; contact sheets looked at for all 390 dark screens in simple mode
 - Eighth run: chat drafts while a sent message is edited, project switch during a send and during an edit (nothing mixes), shortcuts with a Cyrillic layout
+- Sixteenth run: axe-core over about 145 screens (expert at 1280 light and 390 dark, simple at 390 light); forced colours: 12 screens looked at, the switches and the usage chart on both masters
 - not covered: Controller chats: rename, close, limit of 5, drafts with attachments
 - not covered: Reduced motion, zoom 200 %, real screen reader
 - not covered: Second run: the 390 px dark screenshots of expert mode were checked by the script only, not looked at

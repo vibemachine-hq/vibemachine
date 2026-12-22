@@ -591,6 +591,37 @@
    ],
    "dup": "VM-2588 is the same for Permissions and Rules, VM-2589 is about a change made elsewhere, VM-2682 about the reload after an update. A shared draft store would solve all of them.",
    "not_duplicate": "other pages and another way to lose the text than VM-2588, VM-2589 and VM-2682"
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "SE22",
+   "title": "Project header and node Tools: the red error of a refused action stays after another action worked, also on the other tabs of the project",
+   "screen": "Project header (Pause, Resume, Run now), Node > Tools, and the places named under Cause",
+   "steps": "1. Project header: press Run now and let it be refused (the test answered with 409 'No node is ready for this run.'). 2. Press Pause > Pause now. 3. Open another tab of the project. 4. Node > Tools: let Sync now fail once, then press Collect garbage.",
+   "expected": "The next action of the owner takes the old error away, and a note says what became of the action.",
+   "actual": "The project is paused, but 'No node is ready for this run.' stays in red under the header, on every tab, until the project is left. On the node 'The node did not answer.' stays below 'Garbage collection queued - results in Jobs.', and this note does not change when the job has ended. The step with Pause was finished at 1280 only; at 390 the error was seen, the pause was not.",
+   "cause": "The page shows a.error ?? b.error ?? c.error of independent mutations, and a mutation keeps its error until it runs again: packages/web/src/pages/ProjectPage.tsx:700, pages/tools/NodeToolsTab.tsx:185 (and setNote at :84). The same pattern, only read: automations/SchedulesSection.tsx:231, tools/AdvancedNix.tsx:313, tools/ToolDrawer.tsx:114, tools/HeldUpdates.tsx:87, settings/SecuritySettings.tsx:262, skills/SkillsPanel.tsx:335.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p16-stale-error-desktop.png",
+    ".playwright-mcp/hunt/shots/p16-nodetools-desktop.png",
+    ".playwright-mcp/hunt/shots/p16-nodetools-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/ProjectPage.tsx",
+    "packages/web/src/pages/tools/NodeToolsTab.tsx"
+   ],
+   "dup": "VM-2679 is about dialogs that open with an old error, VM-2690 about the wizard.",
+   "not_duplicate": "VM-2679 and VM-2690 name other places with other fixes (reset on open)"
   }
  ],
  "suspicions": [
@@ -605,10 +636,6 @@
   {
    "title": "While a save is running the model table and the run access ladder stay enabled, although the ordinary rows are disabled",
    "why_unconfirmed": "Seen once; a ladder click during the save stayed as an unsaved change afterwards, so no loss was found."
-  },
-  {
-   "title": "Node page > Tools: the error of an earlier action stays after a later one worked, and 'Updating <tool>...' is never taken back",
-   "why_unconfirmed": "Only read: tools/NodeToolsTab.tsx:185 and :84."
   }
  ],
  "covered": [
@@ -626,7 +653,8 @@
   "Eleventh run: leaving the settings while a save runs; the built-in registry's address form; project settings in simple mode at 390 dark (General, Repos & Git, Secrets, Danger zone: read; one setting saved, Reset offered)",
   "Thirteenth run: tool drawer (a tool pin and a Nix pin saved together are both kept), Advanced (Nix), Updates & backups at both widths. Read: ToolDrawer, ToolsSection, AdvancedNix, NodeToolsTab, HeldUpdates, RegistryUsageCard, DatabaseCard, MasterUpdateCard, SecretsTransfer, RunAccessLadder, DeleteProject, Templates, NodeMountsPanel, McpSettings, McpImport, McpForAgents.",
   "Fourteenth run: Config as code (on, Sync now, off) and Diagnostics while a self-test runs, both at 1280 light and 390 dark. Read: GlobalSettings, AboutSettings, DiagnosticsSettings, SecuritySettings, WhatsNewCard, MemoryStatsCard, ConfigSyncPanel, ConfigChanges, ProjectArchive, PromptOverrides, NodeToolsTab.",
-  "Fifteenth run: import dialog, backups delete dialog, leaving the skill editor and the Prompt builder with unsaved changes"
+  "Fifteenth run: import dialog, backups delete dialog, leaving the skill editor and the Prompt builder with unsaved changes",
+  "Sixteenth run: project header Pause after a refused run, node Tools with a refused sync, MCP table after a server was deleted"
  ],
  "not_covered": [
   "A look at the screenshots of every section except General; layout at 390 px and dark theme of all sections; simple mode everywhere, including the switch of the mode with unsaved changes (the script failed there)",
