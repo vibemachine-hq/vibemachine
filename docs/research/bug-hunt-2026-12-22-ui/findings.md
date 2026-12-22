@@ -1,12 +1,12 @@
 # Web UI bug hunt, 22 December 2026 · VM-2223
 
 <!-- BEGIN summary -->
-**207 bug tasks filed** in the backlog of M33 (labels `ui`, `bug-hunt`) for 212 confirmed findings: 0 P1, 60 P2, 147 P3. 34 unconfirmed suspicions are listed apart and not filed.
+**207 bug tasks filed** in the backlog of M33 (labels `ui`, `bug-hunt`) for 212 confirmed findings: 0 P1, 60 P2, 147 P3. 28 unconfirmed suspicions are listed apart and not filed.
 <!-- END summary -->
 
-**This hunt is not finished.** Seventeen runs worked on it so far (`01MAFDTB`, `01MAFEXD`, `01MAFG6G`, `01MAFGVP`, `01MAFHFX`,
+**This hunt is not finished.** Eighteen runs worked on it so far (`01MAFDTB`, `01MAFEXD`, `01MAFG6G`, `01MAFGVP`, `01MAFHFX`,
 `01MAFJYF`, `01MAFM6S`, `01MAFNWN`, `01MAFQ81`, `01MAFRS5`, `01MAFT5E`, `01MAFVMR`, `01MAFWJB`, `01MAFXCX`, `01MAFY7X`, `01MAFZC0`,
-`01MAG0MH`, builds `28f1b59ed` to `78b80d7f8`, the same product code);
+`01MAG0MH`, `01MAG1MR`, builds `28f1b59ed` to `31aabd603`, the same product code);
 all stopped early on their context limit. The section "Not covered yet" says what a next run has to
 do. Every task is in the backlog: the owner reviews the list before any of them becomes ready (decision of 2026-12-22).
 This report contains no product changes.
@@ -82,6 +82,11 @@ Two more findings are described only in their tasks: VM-2567 (P2, second run) an
   the pipeline triggers were tried on a real milestone (FL62), and the add dialogs of Trackers, Deploy and Registry were saved against a small stub
   server (CO10, CO11). All five were seen on both masters, in expert mode. Test causes: scroll anchoring switched off for the lost place in WO28, a
   stub as Jira and Portainer (CO10, CO11).
+- **Eighteenth run.** No helpers, up to six masters at the same time (1280 light, 390 dark). A new scan compared every screen, left open for three hours
+  of browser clock, with its own reload (`clockscan.mjs`; it found more places of WO29, no new cause). Two fresh installs with a plain node without
+  Docker gave FL63, NO19 and SE23. The rest came from the suspicions (FL64, LE10), from the fixed row limits (FL65) and from reading the deletion dialog
+  (FL66). All seven were seen on both masters; LE10 only at phone width. Test causes: the node's check for systemd was answered with yes (FL63, NO19),
+  the hidden, suspended and ended page came from Chromium's own controls (FL64), the 105 milestones were made through the API (FL65).
 - **Each finding** has its steps, its cause in the code (file and line) and screenshots in its task. Findings of the
   earlier rounds (VM-1222, VM-1722, VM-1959, VM-1994) and of the core hunt VM-2222 were excluded with
   `vibem task similar --all`.
@@ -127,6 +132,8 @@ Two more findings are described only in their tasks: VM-2567 (P2, second run) an
   shell in Workbench > Terminal, without Docker.
 - `axescan.mjs <master-port> <axe.min.js> <out.json> [view] [theme] [mode] [forced]`: axe-core over every screen, grouped by rule; axe-core is
   installed outside the repo. `forced` takes screenshots in forced colours instead.
+- `clockscan.mjs <port> <simple|expert> <hours> <regex> [tabs]`: opens screens, moves the browser clock ahead, lets the page's timers run and prints what
+  differs from the same page reloaded. Stops after 35 s: give it 10 to 15 screens and run three or four at once. The master keeps its real clock.
 - `sheet.mjs`: contact sheets of screenshots.
 - `lib.mjs launch()` shares four browser slots between all scripts. The run container has 7.4 GB: without the slots,
   masters were killed by the memory limit three times. Start masters with `NODE_OPTIONS=--max-old-space-size=700`.
@@ -192,21 +199,29 @@ Two more findings are described only in their tasks: VM-2567 (P2, second run) an
   answered with a raw error; Dashboard and Usage agree on today's cost and tokens; the built-in registry's namespace can be cleared; editing a Jira,
   Portainer and OCI integration changes only what was edited; the settings of a node send only the changed keys (read).
 
+- Eighteenth run: project settings Rules (typed, saved twice, reloaded, also Cyrillic), Registry (switched to none), Permissions (a cell set and put
+  back to inherit); a project skill created and switched on; a tag trigger fires on a pushed tag; the failed-read scan on the pipeline
+  pages, Add node and, in simple mode, on 90 of the 392 reads of the project settings; the global chat list reads again when a run starts and ends
+  (measured), and the events the terminal's target list waits for do arrive under their names (that list itself was not watched). Dropped: '... and N more (System tab)' names
+  a tab that exists; a deleted skill's name in the mode lists is cleaned up by the master (read, VM-234).
+
 ## Not covered yet
 
 In this order. The areas' own lists at the end of this report have the details.
 
 1. **Work flows** (`work`, `flows`): workspace, run and container terminals (they need Docker on the node; the node shell is done), undo of
-   an attachment through History, pipeline triggers tag, CI and schedule (saved and shown, but never fired).
-2. **Settings** (`settings`): project settings beyond General, Integrations, Repos, Tools and MCP.
+   an attachment through History, pipeline triggers CI and schedule (a schedule of every minute had not fired after about a minute; the test
+   masters run with the scheduler off, so this says nothing yet).
+2. **Settings** (`settings`): project settings: Prompts (read only), presets and archive; the rest was used in the browser.
 3. **Errors** (`errors`): E7 and E10 of VM-1994. Slow saves: leaving a page while a save runs was tried in the chats (FL33) and the
-   settings (SE14); the editors of pipelines, prompts and rules are open. The scan for one failed read covered about 100 of 150 screens; open: provisioning pages, pipeline pages,
-   project settings in simple mode.
-4. **Nodes and connections**: MCP install, macOS card. The edit forms of
+   settings (SE14); the editors of pipelines, prompts and rules are open. The scan for one failed read covered about 100 of 150 screens; open: provisioning pages,
+   302 reads of the project settings in simple mode.
+4. **Nodes and connections**: MCP install, macOS card (its facts come from another read than `GET /nodes`, so the try of the eighteenth run
+   did not show it). The edit forms of
    schedules, rules, runbooks, repos, accounts and integrations keep the version they were opened with (read), so a change made elsewhere is
    refused there and not overwritten.
 5. **Live updates**: page listeners that compare `e.type` with a type the master wraps as `activity` (FL30, VM-2550). Still only
-   read: GlobalChats.tsx:106 and TerminalPane.tsx:123.
+   read: TerminalPane.tsx:123.
 6. **Simple mode** (`simple`): more actions in the project settings, the areas above. The scans `typescan.mjs` and `dialogscan.mjs` ran in simple
    mode on about 45 screens; at 1280 px the run pages, `set-advanced` and the project pages of the other projects are only partly done.
 7. **Time zones**: Usage (VM-2540, VM-2549); the other pages with dates showed nothing wrong at a first look, AI accounts label UTC days as UTC.
@@ -214,14 +229,15 @@ In this order. The areas' own lists at the end of this report have the details.
    seen again, only with the replay node.
 
 9. **Source files**: the list of unopened files is done after the fourteenth run. What was only read there and looks wrong is among the
-   suspicions below; the quickest to try is the tools tab of a node.
-10. **Fixed row limits** (new): `limit: 50` to `limit: 500` without `next_cursor` in the web code. FL61 and RE20 came from there. Not tried: more
-   than 100 milestones on the board, 100 nodes or accounts in pickers, 200 secrets, 500 open inbox items on the board, 500 log lines of a
+   suspicions below.
+10. **Fixed row limits** (new): `limit: 50` to `limit: 500` without `next_cursor` in the web code. FL61, RE20 and FL65 came from there. Not tried:
+   100 nodes or accounts in pickers, 200 secrets, 500 open inbox items on the board, 500 log lines of a
    node update.
 11. **Round trips**: the forms of schedules, repos, accounts and milestones were read in the sixteenth run (what is wrong there is
    VM-2577 and VM-2555); not tried in the browser. Notification taps need a browser that grants the permission.
-12. **Pages left open** (new): WO28 and WO29 came from watching pages against the clock. Not tried: a page open over midnight ('today', 'Tasks
-   done today'), limits and pauses whose end passes while the page is open, and a laptop that wakes from sleep.
+12. **Pages left open** (new): WO28 and WO29 came from watching pages against the clock. The eighteenth
+   run did this for every screen with a moved clock; the master's clock stood still, so what the master ends itself (a limit, a danger switch, midnight) was
+   not seen. Not tried: a laptop that wakes from sleep.
 
 ## Findings
 
@@ -448,8 +464,7 @@ In this order. The areas' own lists at the end of this report have the details.
 - **simple** · New: phone Dashboard says '0/2 slots' in simple mode with two machines ready, where the other states of the line say 'working' — Seen once at 390 light in the tenth run (this confirms the older entry from code); whether simple mode should avoid the word was not looked up.
 - **repos** · Install webhooks again with an empty address (after a reload the field is empty) may point the hooks back to the default URL — The empty field after a reload was not checked against a hook with an own address; the server's PATCH was not compared.
 - **repos** · 'Use existing secret' offers the master's own keys (VIBEM_VAPID_KEYS) as a repo credential — Seen in the list; it was not tried whether the master accepts it.
-- **nodes** · Nodes: '... and N more (System tab)' under pending updates may name the wrong tab — Read in NodesPage.tsx PendingUpdatesCard only; the test node has no pending OS updates. The other half of this old suspicion is in WO16.
-- **nodes** · Lanes: only the newest 50 closed lanes can be listed (board/LanesTab.tsx:151), as the lists of VM-2537 — Only read.
+- **nodes** · A Mac whose Docker cannot be reached is told to run 'systemctl restart docker' — Seen on two masters, but only with macOS facts put into the answer of GET /nodes; the text is fixed in packages/master/src/doctor/checks.ts:310. No Mac was available.
 - **links** · LI3 at 390 px — The page stayed at the top right after the click, but the position of the note was not measured at that width.
 - **errors** · History > Undo deletes a task of a project that is in the trash, although such a project should be frozen — Seen once: HG-1 of the trashed project was in the plan as 'delete' and answered 404 afterwards. A master matter, not looked up.
 - **settings** · A setting that is being edited and is changed elsewhere meanwhile is overwritten without a warning: 30 staged, 99 saved through the API, the live update refreshed the version, Save stored 30 — Seen once. The row does say 'Changed just now by owner', and it may be intended; no decision was looked up.
@@ -459,22 +474,17 @@ In this order. The areas' own lists at the end of this report have the details.
 - **work** · Workbench > Browser on a phone: after Take control no keyboard opens, because the live view is no text field — Only read: the view is a div with tabIndex (BrowserPane.tsx:467). It needs a real phone.
 - **work** · Workbench > Browser, Take control: Tab and Escape go to the remote page, so a keyboard user cannot leave the view — Seen on two masters, but it may be intended: the head says that keys go to the browser. The SPEC names no way out.
 - **work** · Usage > Nodes: '22% now' is the last value of a node that is unreachable — Seen with a node that was gone for minutes; that it also holds after days is only read (NodesSection.tsx lastOf).
-- **work** · Ready check (wizard and dashboard): a machine that runs sessions without Docker (native install, host runtime) is called 'Docker is not running: runs cannot start there', and 'Start the first run' stays disabled — Only read: ReadyCheck.tsx:51 and :87 look at docker_ok and not at runtimes, as the master's own checks do too. Not tried with such a node.
 - **work** · Workbench > Terminal: Ctrl+Shift+C copies the selection but may also open the browser's developer tools — Measured on two masters that the page does not stop the browser's own action for this key (TerminalPane.tsx:485 returns false without preventDefault). Headless Chromium shows no developer tools, so the effect was not seen.
 - **flows** · Runbooks: an edit is refused after the runbook was started while the dialog was open (as FL3) — Only read: runbooks/service.ts:194 and 211 update the row when a run starts and ends; named in the task of FL3.
-- **flows** · Run page: text typed into Steer while the previous note is being sent may be erased (as FL9) — Tried once with a replaced answer and the text stayed; the try is not conclusive because the first send was not verified. The code clears the draft in onSuccess.
 - **flows** · Workbench > Files: a refusal that starts with a path gets a capital letter ('Src is not a file.' for src), and a binary file reads '2.9 KB' in the head and '3 KB' in the body — Seen once each at 1280, cosmetic.
 - **flows** · Workbench > Terminal: the provider account list offers accounts whose login is invalid, without a word — Seen once; it was not tried whether opening such a terminal says so.
 - **flows** · Phone board: while a card is held over the status chips, the lifted card covers the chips, so the target cannot be read — Seen on one screenshot (390 dark); the drop itself was not finished on an allowed column.
 - **flows** · Pipeline run page: a run that waits for approval shows only 'waiting approval' and Cancel, no link to the inbox item and no Approve — Seen once at 1280; whether a link belongs there was not looked up.
 - **flows** · Notification channel > 'Send these here' after Add may be refused with 'Stale version' when a setting changed meanwhile — Only read: integrations/RouteAfterAdd.tsx sends the version of a cached config (the class of VM-2578). Not tried.
-- **flows** · Inbox: an answer that is still held for Undo may be lost when a phone suspends or ends the app in those seconds — Only read: inbox/pending.ts sends held answers on beforeunload and pagehide, not when the page becomes hidden, as ui/drafts.ts does. It needs a real phone.
-- **flows** · Pipeline > Merge or Tag trigger: a repo that does not exist is saved without a word, and the pipeline then never starts — Seen at 1280 with a pipeline for all projects: the form took 'no-such-repo'. A pipeline of one project is refused with a clear message (seventeenth run); whether the page warns later was not tried.
 - **flows** · Automation, 'Execution log: N today' counts the UTC day, so around local midnight it shows the day before or after — Only read: AutomationsPanel.tsx:72. The same line is in VM-2621 (it never counts more than 20).
 - **flows** · CSV exports have no byte order mark, so Excel on Windows may show Cyrillic and Chinese names garbled — Only read: ui/csv.tsx writes plain UTF-8. Excel was not available.
 - **flows** · Chat, card of a followed job or run: Stop ends the run with one click, while the run page asks first — Only read: transcript/ProgressRequestCard.tsx. It may be intended; SPEC section 10 was not compared.
 - **flows** · Chat, button of the waiting requests: its name reads '1 follow-ups armed, 1 requests open' — Only read: transcript/RequestsButton.tsx label. Cosmetic, also the tooltip.
-- **lead** · Phones, expert mode: node, account and project links inside cards are 16 to 19 px high (Runs cards, Jobs cards, Board list, History task link); beside them the whole card opens something else, so a near miss opens the run or job — Measured once by the sweep with the e2e touch-target function at 390 light; not reproduced a second time and not checked by tapping. DESIGN section 6 asks for 44 px; ENTITY_HIT (ui/EntityLink.tsx) exists for this and is not used there.
 - **lead** · Simple mode: a controller chat that is awake but does nothing reads 'working', the same word as a chat that works on a turn — The words come from the design table of VM-2180 (active -> working), so it is a wording question for the owner.
 - **lead** · After 'Make main chat' the former main chat keeps the title 'Main chat' although it is no longer the main one — Seen twice; titles move with the sessions by design of VM-2120, and the chat can be renamed.
 

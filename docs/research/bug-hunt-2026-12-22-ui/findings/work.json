@@ -840,10 +840,6 @@
    "why_unconfirmed": "Seen with a node that was gone for minutes; that it also holds after days is only read (NodesSection.tsx lastOf)."
   },
   {
-   "title": "Ready check (wizard and dashboard): a machine that runs sessions without Docker (native install, host runtime) is called 'Docker is not running: runs cannot start there', and 'Start the first run' stays disabled",
-   "why_unconfirmed": "Only read: ReadyCheck.tsx:51 and :87 look at docker_ok and not at runtimes, as the master's own checks do too. Not tried with such a node."
-  },
-  {
    "title": "Workbench > Terminal: Ctrl+Shift+C copies the selection but may also open the browser's developer tools",
    "why_unconfirmed": "Measured on two masters that the page does not stop the browser's own action for this key (TerminalPane.tsx:485 returns false without preventDefault). Headless Chromium shows no developer tools, so the effect was not seen."
   }

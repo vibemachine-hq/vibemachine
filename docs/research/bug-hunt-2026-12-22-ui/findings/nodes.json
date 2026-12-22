@@ -516,12 +516,8 @@
  ],
  "suspicions": [
   {
-   "title": "Nodes: '... and N more (System tab)' under pending updates may name the wrong tab",
-   "why_unconfirmed": "Read in NodesPage.tsx PendingUpdatesCard only; the test node has no pending OS updates. The other half of this old suspicion is in WO16."
-  },
-  {
-   "title": "Lanes: only the newest 50 closed lanes can be listed (board/LanesTab.tsx:151), as the lists of VM-2537",
-   "why_unconfirmed": "Only read."
+   "title": "A Mac whose Docker cannot be reached is told to run 'systemctl restart docker'",
+   "why_unconfirmed": "Seen on two masters, but only with macOS facts put into the answer of GET /nodes; the text is fixed in packages/master/src/doctor/checks.ts:310. No Mac was available."
   }
  ],
  "covered": [

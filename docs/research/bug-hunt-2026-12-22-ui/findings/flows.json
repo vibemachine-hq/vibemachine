@@ -1914,10 +1914,6 @@
    "why_unconfirmed": "Only read: runbooks/service.ts:194 and 211 update the row when a run starts and ends; named in the task of FL3."
   },
   {
-   "title": "Run page: text typed into Steer while the previous note is being sent may be erased (as FL9)",
-   "why_unconfirmed": "Tried once with a replaced answer and the text stayed; the try is not conclusive because the first send was not verified. The code clears the draft in onSuccess."
-  },
-  {
    "title": "Workbench > Files: a refusal that starts with a path gets a capital letter ('Src is not a file.' for src), and a binary file reads '2.9 KB' in the head and '3 KB' in the body",
    "why_unconfirmed": "Seen once each at 1280, cosmetic."
   },
@@ -1936,14 +1932,6 @@
   {
    "title": "Notification channel > 'Send these here' after Add may be refused with 'Stale version' when a setting changed meanwhile",
    "why_unconfirmed": "Only read: integrations/RouteAfterAdd.tsx sends the version of a cached config (the class of VM-2578). Not tried."
-  },
-  {
-   "title": "Inbox: an answer that is still held for Undo may be lost when a phone suspends or ends the app in those seconds",
-   "why_unconfirmed": "Only read: inbox/pending.ts sends held answers on beforeunload and pagehide, not when the page becomes hidden, as ui/drafts.ts does. It needs a real phone."
-  },
-  {
-   "title": "Pipeline > Merge or Tag trigger: a repo that does not exist is saved without a word, and the pipeline then never starts",
-   "why_unconfirmed": "Seen at 1280 with a pipeline for all projects: the form took 'no-such-repo'. A pipeline of one project is refused with a clear message (seventeenth run); whether the page warns later was not tried."
   },
   {
    "title": "Automation, 'Execution log: N today' counts the UTC day, so around local midnight it shows the day before or after",

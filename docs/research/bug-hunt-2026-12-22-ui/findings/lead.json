@@ -263,10 +263,6 @@
  ],
  "suspicions": [
   {
-   "title": "Phones, expert mode: node, account and project links inside cards are 16 to 19 px high (Runs cards, Jobs cards, Board list, History task link); beside them the whole card opens something else, so a near miss opens the run or job",
-   "why_unconfirmed": "Measured once by the sweep with the e2e touch-target function at 390 light; not reproduced a second time and not checked by tapping. DESIGN section 6 asks for 44 px; ENTITY_HIT (ui/EntityLink.tsx) exists for this and is not used there."
-  },
-  {
    "title": "Simple mode: a controller chat that is awake but does nothing reads 'working', the same word as a chat that works on a turn",
    "why_unconfirmed": "The words come from the design table of VM-2180 (active -> working), so it is a wording question for the owner."
   },
