@@ -161,13 +161,38 @@
     "light"
    ],
    "mode": "expert"
+  },
+  {
+   "id": "CO7",
+   "severity": "P3",
+   "title": "Add a notification channel, ntfy: a wrong topic is refused with a raw pattern, an empty one with 'Settings.topic is not set'; the form marks nothing",
+   "screen": "Integrations > Notifications > Add (/integrations/notifications)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Integrations > Notifications > Add, provider ntfy. 2. Topic 'my topic!', Add. 3. Empty the topic, Add.",
+   "expected": "A sentence at the Topic field: which characters are allowed (letters, digits, - and _, at most 64), and that the topic is required.",
+   "actual": "'Invalid string: must match pattern /^[-_A-Za-z0-9]{1,64}$/.' and 'Settings.topic is not set'. The Topic field is not marked as required and gets no error of its own.",
+   "cause": "packages/master/src/integrations/notify-ntfy.ts:127 has the pattern without a message of its own, and the dialog (packages/web/src/pages/integrations/IntegrationsPage.tsx) shows the master's text as it comes.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/ntfy-bad-topic-1280-dark.png",
+    ".playwright-mcp/hunt/shots/ntfy-empty-topic-1280-dark.png"
+   ],
+   "paths": [
+    "packages/master/src/integrations/notify-ntfy.ts",
+    "packages/web/src/pages/integrations/IntegrationsPage.tsx"
+   ],
+   "not_duplicate": true,
+   "dup": "A suspicion of the second run, seen again at 1280 dark. VM-1250 (done) was about other texts of the same dialog."
   }
  ],
  "suspicions": [
-  {
-   "title": "Integrations > Notifications > Add, ntfy: a bad topic is refused with a raw pattern ('Invalid string: must match pattern /^[-_A-Za-z0-9]{1,64}$/'), and an empty topic is not marked as required although the test then says 'Settings.topic is not set' and sending needs one",
-   "why_unconfirmed": "Seen in the browser, but each case in one page load only (bad topic 1280 light, shot ntfy-1280-light-badtopic.png; empty topic 390 light, shot ntfynotopic-390-light-notopic.png); not repeated. Cause: packages/master/src/integrations/notify-ntfy.ts:127 (schema) and :190"
-  },
   {
    "title": "Integrations > Deploy > Add, Docker host: the help text ends with an internal task number '(VM-1157)'",
    "why_unconfirmed": "Text seen once (1280 dark); source packages/shared/src/schemas/integration.ts:260. Cosmetic."

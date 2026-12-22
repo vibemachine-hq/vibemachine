@@ -493,6 +493,10 @@
   {
    "title": "Command palette: a transcript hit of the Controller opens /projects/<id>/runs/<id> instead of /controller, which Search does",
    "why_unconfirmed": "Code reading only: paletteOptions() calls hitHref() without the `internal` argument (shell/CommandPalette.tsx)."
+  },
+  {
+   "title": "Dates in some tooltips and in the import dialog follow the browser's language ('22/12/2026, 20:49:44') while all other dates read '22 Dec, 20:41'",
+   "why_unconfirmed": "One place seen (import dialog); the others only read: toLocaleString() without a locale in NodesPage.tsx:1332, InboxPage.tsx:1936 and 2757, InboxGroups.tsx:144, DangerSwitches.tsx:177 to 204, HealthStrip.tsx:53. Cosmetic."
   }
  ],
  "covered": [
@@ -506,7 +510,8 @@
   "Suspicions of the first run: (a), (b), (c) and (d) confirmed in ER6, ER6, ER5 and ER13",
   "Fourth run (1280 light, expert): note, Mark done, pause point and a card move answered with 500 all say so and keep the text; a session ended elsewhere shows the sign-in layer, and the form under it is kept, also after Escape and a wrong password (VM-2089 holds); a note sent offline says that nothing was sent and keeps the text (VM-2090 holds)",
   "Sixth run: every write refused with 403 on about 30 pages at 1280 (silent.mjs; some runs hit their time limit, so not every control was clicked): only the pin of a project (VM-2513) and the account switch (NO7) say nothing; refused WebSocket: the page says polling and catches up within 40 s",
-  "Eighth run: failed background refresh of Dashboard, Usage, Activity, Settings and a pipeline run page, share page without a project list, links with a deleted account, secret, lane or milestone"
+  "Eighth run: failed background refresh of Dashboard, Usage, Activity, Settings and a pipeline run page, share page without a project list, links with a deleted account, secret, lane or milestone",
+  "Ninth run (1280 light, expert; the failed reads also in simple mode on 17 screens): all reads of 62 screens failing at once and, on 61, hanging at once; then one read at a time, failed and hanging, on about 50 screens"
  ],
  "not_covered": [
   "Part 3 for the most part: failed and slow writes on the pages changed since 2026-12-15 (only Sign out was tried), 403, timeouts, a session that ends, offline and back, a refused WebSocket; whether the fixes of E1 to E10 hold on newer pages was not checked",

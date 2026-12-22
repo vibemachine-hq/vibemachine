@@ -231,5 +231,11 @@
  ".playwright-mcp/hunt/shots/one-pset-integrations500-390-dark.png": "01MAFR5A6GBYD94QZ0XXB4GKJ7",
  ".playwright-mcp/hunt/shots/one-rules-executions500.png": "01MAFR5ABBQ3DN6DH7HCJRF0WT",
  ".playwright-mcp/hunt/shots/trigger-webhook-no-address.png": "01MAFR8S2JFJ58TPJF5G0K679N",
- ".playwright-mcp/hunt/shots/trigger-webhook-390-dark.png": "01MAFR8S6C9VRD4SSHAXQ48EQA"
+ ".playwright-mcp/hunt/shots/trigger-webhook-390-dark.png": "01MAFR8S6C9VRD4SSHAXQ48EQA",
+ ".playwright-mcp/hunt/shots/ntfy-bad-topic-1280-dark.png": "01MAFRJN7T4Q5QR4Y6A5R250AG",
+ ".playwright-mcp/hunt/shots/ntfy-empty-topic-1280-dark.png": "01MAFRJNBPC76KNE46V7XS2WS4",
+ ".playwright-mcp/hunt/shots/chat-queued-390-before-stop.png": "01MAFRJNXA3BD2HR82NV58PV94",
+ ".playwright-mcp/hunt/shots/chat-queued-390-after-stop.png": "01MAFRJP156MARQ7QS533RVD58",
+ ".playwright-mcp/hunt/shots/ws-stop-3-reload.png": "01MAFRJP4ZQDVFM2ZKP23NZ88S",
+ ".playwright-mcp/hunt/shots/chatlist-stale-1280-dark.png": "01MAFRMGSW6AERYJP995NBZXS3"
 }

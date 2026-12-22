@@ -763,6 +763,66 @@
     "packages/web/src/pages/pipelines/PipelineEditor.tsx"
    ],
    "dup": "Nothing on it with vibem task similar --all. Seen on two pipelines, one made in the form and one through the API."
+  },
+  {
+   "id": "FL29",
+   "severity": "P2",
+   "title": "Chat: a message that still waits is hidden once the session sleeps (only '1 queued' is left) and looks delivered once the session has ended, although the agent never got it",
+   "screen": "Workshop chat (/projects/<slug>/chats/<id>), Project > Controller",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "A. 1. Workshop > write a message, Send. 2. While the agent works, send a second one: it stands above the box as QUEUED with Edit and Remove. 3. Press Stop within the first seconds (before the provider has named its session).\nB. 1. As A.1 and A.2, but let the session end on its own (here the replay node: about 45 s). 2. Reload the page; in a controller chat open 'Show earlier session'.",
+   "expected": "A message the agent has not got stays visible with its state and can be edited, removed or sent again. After the end it says 'not delivered', as dropped messages already do.",
+   "actual": "A. The chat says 'Sleeping - it wakes on your next message' and the second message is gone from the page, also after a reload. Only a chip '1 queued' by the box is left: no text, no Edit, no Remove. In this state the next message is refused too ('This session can't be resumed (the provider recorded no session); start a new one.'), so the hint is wrong as well.\nB. GET /runs/:id/inputs still says 'queued' for the message, but after a reload it stands in the conversation like every delivered one, without a mark. Before the reload the workshop chat shows '1 queued' and no text; the controller chat shows nothing.",
+   "cause": "A. packages/web/src/transcript/owner.ts:85 leaves queued messages to the block above the box, but packages/web/src/pages/controller/ControllerChat.tsx:944 draws that block only for LIVE_STATUSES (queued, starting, running); an idle session is left out, although line 261 reads its queue. A failed wake-up keeps messages queued in an idle session by design (packages/master/src/runs/service.ts:3632), so an unreachable node may lead to the same view (read in the code, not tried).\nB. For an ended session the queue is not read (ControllerChat.tsx:261), and ownerBlocks() takes a message without a 'delivered' or 'dropped' event as delivered. The master leaves it queued because deliverHeld() (service.ts:2325) puts a refused message back after endRecord() has already dropped the queue.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/chat-queued-390-before-stop.png",
+    ".playwright-mcp/hunt/shots/chat-queued-390-after-stop.png",
+    ".playwright-mcp/hunt/shots/ws-stop-3-reload.png",
+    ".playwright-mcp/hunt/shots/ws-chat-queued-reload.png",
+    ".playwright-mcp/hunt/shots/ctl-ended-earlier-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/controller/ControllerChat.tsx",
+    "packages/web/src/transcript/owner.ts",
+    "packages/web/src/transcript/QueuedInputs.tsx"
+   ],
+   "not_duplicate": true,
+   "dup": "VM-2352, VM-2354 and VM-2363 are about messages the master loses in other cases (Compact, usage limit, refresh); this one is what the page shows. A was seen twice (1280 light, 390 dark), B twice (workshop chat, project controller), all with a replay node whose sessions end after about 45 s; how often a real session ends with a waiting message was not measured."
+  },
+  {
+   "id": "FL30",
+   "severity": "P3",
+   "title": "Workshop > Chat: the chat list keeps saying 'running' after the chat went to sleep, while the header of the same page says 'sleeping'",
+   "screen": "Workshop chat (/projects/<slug>/chats/<id>), card Chats",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Workshop > write a message, Send. 2. While the agent works, press Stop. 3. Compare the state in the chat's header with its row in the Chats card.",
+   "expected": "Both say 'sleeping' within a second or two.",
+   "actual": "The header changes at once, the row still says 'running' 28 s later. A reload shows 'sleeping'.",
+   "cause": "packages/web/src/pages/chats/ChatsPage.tsx:93 refreshes the list when e.type starts with 'run.', but run.idle is not in EVENT_TYPES (packages/shared/src/schemas/event.ts), so the master sends it as {type: 'activity', data: {type: 'run.idle'}} and the test never matches. The same test stands in pages/controller/GlobalChats.tsx:106 and pages/workbench/TerminalPane.tsx:123 (run.idle, run.takeover, run.released); those two were only read. domainTypeOf() in lib/events.tsx unwraps the type. The note on VM-2550 lists four more listeners with this mistake.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/chatlist-stale-1280-dark.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/chats/ChatsPage.tsx",
+    "packages/web/src/lib/events.tsx"
+   ],
+   "not_duplicate": true,
+   "dup": "VM-2550 is about lists whose query key does not match the event's domain; here the page's own listener does not match. One fix (listeners get the unwrapped type) may solve both. Seen twice at 1280: light in the test of FL29, dark with a timed check."
   }
  ],
  "suspicions": [
@@ -805,6 +865,14 @@
   {
    "title": "Share page: after a draft was created but its files failed to attach, a changed title or text is ignored by the retry",
    "why_unconfirmed": "Only read: SharePage.tsx reuses created.current.task and only attaches the files again. Not tried."
+  },
+  {
+   "title": "Pipeline > Merge or Tag trigger: a repo that does not exist is saved without a word, and the pipeline then never starts",
+   "why_unconfirmed": "Seen at 1280 with a pipeline for all projects: the form took 'no-such-repo'. A pipeline of one project, where the repos are known, was not tried, nor whether the page warns later."
+  },
+  {
+   "title": "Automation, 'Execution log: N today' counts the UTC day, so around local midnight it shows the day before or after",
+   "why_unconfirmed": "Only read: AutomationsPanel.tsx:72. The same line is in VM-2621 (it never counts more than 20)."
   }
  ],
  "covered": [
@@ -819,14 +887,13 @@
   "Fourth run (1280 light, expert): New workshop with a failing repo and with no ready node; pipeline Run dialog with lines it cannot read (noted on VM-2580); the run page while the first step runs",
   "Fifth run (1280 light and dark, 390 dark, expert): pipeline run page with a failed step and rollback, rerun, cancel, Test dialog; runbook run with a missing input; milestone create, key check, reorder by mouse, keys and touch; ordered lane and pinned projects by touch; task delete; inbox swipe right with Undo and long press; workbench with a scripted run: tree, search, diff, big, binary, empty and non-Latin files, node shell, reload and exit of a terminal; project delete and restore; Usage, Dashboard, Automation and Activity in Los Angeles time",
   "Sixth run (1280 light, expert): workshop promotion, project export and import as a new project, pipeline triggers (task verified and done), approval from the inbox, saving a pipeline with seven trigger types and rules (nothing lost)",
-  "Eighth run (1280 and 390, light and dark, expert): rule edit with commas and digits, typing in the pipeline editor, workshop start box, live limits, execution count, notes across tasks, a task with markup and Arabic or Japanese text, a runbook with an empty default, unknown addresses below each page"
+  "Eighth run (1280 and 390, light and dark, expert): rule edit with commas and digits, typing in the pipeline editor, workshop start box, live limits, execution count, notes across tasks, a task with markup and Arabic or Japanese text, a runbook with an empty default, unknown addresses below each page",
+  "Ninth run (1280 and 390, light and dark, expert, with a replay node): rules on a real run, workshop chat and project controller with a second message, Stop, drafts across tabs, note into a dev run, inbox mute and unmute, import into an existing project (merge and replace), webhook and merge triggers, pressing Enter twice in the lane and milestone dialogs"
  ],
  "not_covered": [
-  "Workshops, runbook runs, rules that really fire; workbench terminal, browser and containers with a live node",
-  "Pipelines: Test, Run with variables, run page, rerun, approval, delete, triggers and target fields",
-  "Sidebar: collapsed rail, drag; Inbox: mute result, swipe; task delete and undo, attachments, milestone create, reorder and close",
-  "Simple mode in this area; 390 px beyond the cases named above",
-  "Fourth run: the run page after a failure, rollback, cancel and rerun, approval, the Test dialog, delete; workbench Files with a copy of a repo on the node, terminal, browser, containers",
-  "Pipeline triggers and approval cards; rules that react to a real run; workshop chats and promotion; Browser and Containers of the workbench, workspace and run terminals (need Docker); milestone check and close; inbox mute; attachments; project import and export"
+  "Runbook runs; workbench terminal, browser and containers with a live node (need Docker); workbench Files with a copy of a repo",
+  "Pipelines: tag, CI, milestone and schedule triggers that really fire",
+  "A message to a sleeping chat whose node is unreachable (the second way into FL29)",
+  "Undo of an attachment through History; simple mode of these pages"
  ]
 }
