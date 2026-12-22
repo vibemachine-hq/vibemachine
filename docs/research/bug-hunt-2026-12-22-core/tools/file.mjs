@@ -58,11 +58,8 @@ if (cmd === 'check') {
         `  ${t.split('/').pop()}: ${(/Tests {2}.*/.exec(log) ?? ['no tests'])[0]}\n    ${[...new Set(errs)].join('\n    ')}`,
       );
     }
-    const o = near[k].stdout.trim().split('
-').slice(0, 4);
-    console.log(`  similar:
-    ${o.map((l) => l.slice(0, 190)).join('
-    ')}`);
+    const o = near[k].stdout.trim().split('\n').slice(0, 4);
+    console.log(`  similar:\n    ${o.map((l) => l.slice(0, 190)).join('\n    ')}`);
   }
 } else if (cmd === 'file') {
   const store = existsSync(STORE) ? JSON.parse(readFileSync(STORE, 'utf8')) : [];

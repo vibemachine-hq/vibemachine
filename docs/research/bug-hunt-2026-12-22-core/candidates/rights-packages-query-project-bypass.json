@@ -1,0 +1,22 @@
+{
+ "title": "A project controller can change another project's package list: POST /packages and /packages/remove with `?project=<own>` pass the project guard and then act on the `project` in the body",
+ "area": "rights / project isolation",
+ "priority": "1",
+ "where": "packages/master/src/auth/authorize.ts:99 `resolveTarget()` (`?project=` wins over the body's project, also on routes that define no query) with packages/master/src/api/packages.ts:28 `listProject()` and :93, :96 (trust the guard and pass `body.project` on) → packages/master/src/packages/service.ts:949 `edit()`, :961 `config.patchProject()`, no caller check",
+ "repro": [
+  "docs/research/bug-hunt-2026-12-22-core/repro/rights-packages-query-project-bypass.test.ts"
+ ],
+ "fail": "AssertionError: expected { status: 200, …(1) } to deeply equal { status: 403, blog: [ 'ripgrep' ] }\n- Expected\n+ Received\n  {\n    \"blog\": [\n      \"ripgrep\",\n+     \"jq\",\n    ],\n-   \"status\": 403,\n+   \"status\": 200,\n  }\n---\nAssertionError: expected { status: 200, blog: [] } to deeply equal { status: 403, blog: [ 'ripgrep' ] }\n- Expected\n+ Received\n  {\n-   \"blog\": [\n-     \"ripgrep\",\n-   ],\n-   \"status\": 403,\n+   \"blog\": [],\n+   \"status\": 200,\n  }",
+ "reach": "1. A `controller:<shop>` token (every project controller session has one). 2. It sends POST /api/v1/packages?project=shop with body {attrs, project: \"blog\"}. The route has no query schema, so the extra parameter is not refused. 3. The guard resolves the target from the query (its own project) and lets the call through. 4. The handler uses the body's project. The CLI never sends the query, so this takes a hand-made request (an agent with curl, or one steered by untrusted content).",
+ "impact": "A controller confined to one project adds packages to, or removes them from, `packages.project` of any other project. The control test without the query gets 403, so the isolation is meant to hold here.",
+ "expected": "docs/API.md, scopes: a controller:<project> token reaching another project's object (path `:id`, `?project=`, body) is refused with 403; comment of `listProject` (VM-895): \"Naming another project is refused by the route guard.\"",
+ "fix_hint": "In resolveTarget() check every project a request names (path, query, body) and refuse when one is not the caller's; besides, let listProject() compare the resolved project with grant.project. createSchedule, createPipeline and callIntegrationOp also take a project in the body and were not checked for the same hole.",
+ "dup_check": "grep -i 'package|tool list' in bugs-dec.txt and vibem task similar \"project controller edits another project's package list\" --all: closest VM-895 (the shared list without a project, done)",
+ "regression_of": "VM-895",
+ "evidence": "none",
+ "paths": [
+  "packages/master/src/auth/authorize.ts",
+  "packages/master/src/api/packages.ts",
+  "packages/master/src/packages/service.ts"
+ ]
+}

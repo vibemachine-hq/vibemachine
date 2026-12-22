@@ -2,7 +2,7 @@
   "title": "A notification channel whose failed send was cleared by a passing Test stays degraded (then failing) after any later single failed check, although every following check passes",
   "area": "integrations / notification health",
   "priority": "3",
-  "where": "packages/master/src/integrations/service.ts:206 (healthAfter: `via === 'check' && outcome.ok && delivery && !delivery.ok && prev.state !== 'ok'`)",
+  "where": "packages/master/src/integrations/service.ts:204 (healthAfter: `via === 'check' && outcome.ok && delivery && !delivery.ok && prev.state !== 'ok'`)",
   "repro": [
     "docs/research/bug-hunt-2026-12-22-core/repro/integ-health-recovery.test.ts (test 'a failed send cleared by a passing Test \u2026')"
   ],
@@ -16,6 +16,6 @@
   "evidence": "none",
   "paths": [
     "packages/master/src/integrations/service.ts",
-    "packages/shared/src/entities/integration.ts"
+    "packages/shared/src/schemas/integration.ts"
   ]
 }

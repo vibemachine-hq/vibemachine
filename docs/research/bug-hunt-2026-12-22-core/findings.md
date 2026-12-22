@@ -1,8 +1,20 @@
 # Core bug hunt, 22 December 2026 (VM-2222)
 
-Status: in progress. **2 confirmed findings** so far (0 P1, 1 P2, 1 P3), each filed as a bug task in M30 with the
-label `bug-hunt`, **all in the backlog**: the owner reviews the list before any of them becomes ready (decision of
-2026-12-22). No product code was changed.
+Status: **not finished**. The first run stopped early on the platform's context limit; the next run continues from here.
+**2 findings are filed** (0 P1, 1 P2, 1 P3) as bug tasks in M30 with the label `bug-hunt`, **all in the backlog**: the
+owner reviews the list before any of them becomes ready (decision of 2026-12-22). **20 more are proven by a failing test
+but not yet read a second time or filed** (table "Proven candidates"). No product code was changed.
+
+## Method
+
+- Tree: develop `7355a4834`. Ten reviewer agents, one area each, worked from `reviewer-brief.md`: accounts and limits,
+  the node runtime, install and release scripts, the scheduler, the run lifecycle, git, pipelines and integrations,
+  rights, config and data, the CLI with the node service. They were stopped after about 15 minutes of a planned two
+  hours, so no area is covered completely.
+- A candidate counts as proven only with a test in `repro/` that asserts the correct behaviour and fails on its own
+  assertion; `tools/file.mjs check <slug>` runs it again and lists similar tasks.
+- The reproduction tests of the last round (VM-1993) were run again on this tree: no fixed finding has come back in
+  them. The ones that still fail are its unconfirmed suspicions and five tests whose setup the fixes made out of date.
 
 ## Findings
 
@@ -10,6 +22,33 @@ label `bug-hunt`, **all in the backlog**: the owner reviews the list before any 
 |---|---|---|---|---|---|
 | VM-2226 | P2 | Chat follow-ups / controller delivery after a master restart | A due chat follow-up or progress card is lost when the sleeping controller session cannot wake (its node is not connected yet), e.g. at every master start | `repro/run-sleeping-session-followup-lost.test.ts` | `01MAEQ5Z2SCNC1PFJ8Z7NVWY13` |
 | VM-2227 | P3 | Git webhooks and provider polling | A push the poller already reported is reported again when its webhook delivery arrives late: a merge pipeline deploys the same commit twice | `repro/lead-late-webhook-push-reported-twice.test.ts` | `01MAEQ68FKNCZETAHKWGEKBX5N` |
+
+## Proven candidates (not filed yet)
+
+Each has `candidates/<slug>.json` with every field of the task. The priority is the reviewer's.
+
+| Candidate | Prio | Finding |
+|---|---|---|
+| `inst-macos-curl-pipe-install-stops` | P1 | install.sh on macOS: the documented `curl … \| sh` stops after "Pulling the images" with exit code 0 and starts nothing, because `docker compose run` eats the rest of the script |
+| `integ-history-revert-bypasses-pipeline-rules` | P1 | `POST /history/revert` on a pipeline skips the pipeline rules: the global controller rewrites and re-enables the owner's global pipeline, and a project controller with `pipelines.edit: deny` changes its project's pipeline |
+| `rights-packages-query-project-bypass` | P1 | A project controller can change another project's package list: POST /packages and /packages/remove with `?project=<own>` pass the project guard and then act on the `project` in the body |
+| `rights-terminal-survives-signout` | P1 | An attached terminal (owner shell, root on a node) stays usable after its session signed out or its API token was revoked: keystrokes still reach the shell and output still streams |
+| `git-provider-refusal-taken-as-conflict` | P2 | A merge that GitHub, GitLab or Gitea refuses through its merge API (rulesets, required checks or reviews, branch protection) is not treated as refused: on GitHub it becomes a merge conflict and merge runs repeat, on GitLab and Gitea the unmerged task goes to test runs |
+| `inst-rerun-resets-port` | P2 | Running install.sh again without --port moves a master installed on another port back to 3100: the port is not read back from .env, and the busy-port check is skipped because the master runs |
+| `integ-health-item-never-resolved-with-scope-gap` | P2 | The "Integration X is failing" inbox item stays open for ever when the integration also lacks a role scope: recovery lands on `degraded`, and only `ok` resolves it |
+| `integ-job-cancel-bypasses-global-pipeline-rule` | P2 | The global controller can still stop the owner's global pipeline run: `POST /jobs/:id/cancel` on the run's job skips the owner-only rule VM-1800 added to `/pipeline-runs/:id/cancel` |
+| `integ-job-cancel-leaves-pipeline-run-queued` | P2 | Cancelling a waiting pipeline_run job on the Jobs page leaves its pipeline run `queued`; a `concurrency: skip` pipeline then skips every later trigger until the master restarts |
+| `integ-secret-rename-breaks-pinned-pipeline-runs` | P2 | Renaming a vault secret makes every waiting pipeline run and every rerun of an earlier run fail with "secret <old name> not found" |
+| `node-relay-continuation-no-input` | P2 | Steer messages queued after a Docker session's input closed are dropped when the node resumes the session: the stdin relay's end marker is still there, so the new process gets EOF |
+| `rights-confirm-replay-drops-if-match` | P2 | A call the owner approves later is executed without its If-Match: it overwrites a change made between the request and the approval |
+| `sched-delete-last-open-subtask` | P2 | Deleting the last open subtask never completes its parent: the finished container goes back to the dev queue as ordinary work |
+| `sched-merge-status-cancelled-holds-review` | P2 | Cancelling a merge task by a status edit (vibem task set --status cancelled, PATCH status) keeps it as a dependency of the run's review tasks: no test run ever takes them and a rejected one is no dev work |
+| `sched-owner-wait-dependency-deadlock` | P2 | A review task whose dependency waits for the owner (owner check, open approval) still counts as test work: direct mode deadlocks past cycle.max_hours, the review-queue limit pauses dev and pause-after-cycle never ends |
+| `sched-recurring-pause-point-restart` | P2 | A recurring pause point pauses the project again after every master restart although its condition never stopped holding |
+| `integ-health-old-failed-send-blocks-recovery` | P3 | A notification channel whose failed send was cleared by a passing Test stays degraded (then failing) after any later single failed check, although every following check passes |
+| `rights-confirm-running-after-restart` | P3 | An approved call whose execution a master restart interrupts blocks that call for ever: every repeat answers "the owner already approved this call: the master executes it", nothing runs and the owner is never asked again |
+| `sched-device-runbook-run-now-paused` | P3 | The owner's Run now on a device-triggered runbook's question is refused in a paused project (VM-2019 fixed only scheduled runbooks) |
+| `sched-snooze-lost` | P3 | 'Ask again in 24 h' on a scheduled runbook's question is lost with the next config change or master restart: the question comes back at the next cron time, days later |
 
 ## Details
 
@@ -36,6 +75,11 @@ label `bug-hunt`, **all in the backlog**: the owner reviews the list before any 
 - **Verification:** Confirmed with the real poller and webhook handler, P3: it needs a delivery later than a poll pass. Was an unconfirmed suspicion of VM-1993.
 - **Duplicate check:** grep twice/repo.pushed/webhook in the December bugs; closest VM-1273 (a redelivery with the same delivery id, done) and VM-1288 (force-push back, done)
 
+## Unconfirmed leads (not filed)
+
+The reviewers' leads, from reading only, are kept per area with what they found sound and what they did not reach:
+`parts/notes/<area>-notes.md`. The next run starts there.
+
 ## The unconfirmed suspicions of VM-1993, one by one
 
 | Suspicion | Verdict |
@@ -59,3 +103,8 @@ label `bug-hunt`, **all in the backlog**: the owner reviews the list before any 
 | Revert of `limits.account_order` | Dropped: a retired key; `restoreLayer` runs the same retired-key mapping as a patch and names it in the answer |
 | Schedules ignore the project time zone | Dropped: `schedule.timezone` is the owner's time zone; SPEC §17.24 and §8 name no project zone for schedules |
 | Pipeline agent steps start in a paused project (VM-1721) | Dropped: SPEC §4.1 lists the starts a pause stops (scheduler, OOM retries, schedules, automations, scheduled runbooks) and says everything else works |
+
+## Coverage
+
+Every area was started and none was finished. What was read, found sound and not reached is in `parts/notes/`.
+The VM-1993 suspicions are settled (table above).
