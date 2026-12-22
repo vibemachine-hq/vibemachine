@@ -62,14 +62,17 @@ run_image_ensure() {
 }
 
 run_image_of() {
-  docker inspect "$1" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null |
+  # No such container (a first deploy) prints nothing and is no error, also under pipefail.
+  { docker inspect "$1" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null || true; } |
     sed -n 's/^VIBEM_RUN_IMAGE=//p' | head -n 1
 }
 
 run_image_prune() {
   local instance=$1 t keep
   shift
-  docker images "$RUN_IMAGE_REPO" --format '{{.Repository}}:{{.Tag}}' | grep "^${RUN_IMAGE_REPO}:${instance}-" |
+  # No match is fine (an installation on published images has no local ones): grep's 1 would fail a pipefail caller.
+  docker images "$RUN_IMAGE_REPO" --format '{{.Repository}}:{{.Tag}}' |
+    { grep "^${RUN_IMAGE_REPO}:${instance}-" || true; } |
     while read -r t; do
       for keep in "$@"; do [ "$t" = "$keep" ] && continue 2; done
       docker rmi "$t" >/dev/null 2>&1 || true
