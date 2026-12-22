@@ -194,19 +194,27 @@ export const MODEL_SUGGESTIONS: Readonly<Record<Provider, readonly string[]>> = 
 };
 
 /** The catalog entry of a model id or alias (case-insensitive), optionally of one provider. */
-export function findModel(value: string, provider?: Provider | null): CatalogModel | undefined {
+export function findModel(
+  value: string,
+  provider?: Provider | null,
+  catalog: readonly CatalogModel[] = MODEL_CATALOG,
+): CatalogModel | undefined {
   const v = value.trim().toLowerCase();
   if (!v) return undefined;
-  return MODEL_CATALOG.find((m) => (!provider || m.provider === provider) && (m.id === v || m.aliases.includes(v)));
+  return catalog.find((m) => (!provider || m.provider === provider) && (m.id === v || m.aliases.includes(v)));
 }
 
 /**
  * Catalog models matching a search (task 560): every word of the query must occur in the id, name, alias, hint or
  * provider; an empty query lists all. Limited to one provider when given.
  */
-export function searchModels(query: string, provider?: Provider | null): CatalogModel[] {
+export function searchModels(
+  query: string,
+  provider?: Provider | null,
+  catalog: readonly CatalogModel[] = MODEL_CATALOG,
+): CatalogModel[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return MODEL_CATALOG.filter((m) => {
+  return catalog.filter((m) => {
     if (provider && m.provider !== provider) return false;
     const hay = [m.id, m.name, m.hint, m.provider, ...m.aliases].join(' ').toLowerCase();
     return words.every((w) => hay.includes(w));
