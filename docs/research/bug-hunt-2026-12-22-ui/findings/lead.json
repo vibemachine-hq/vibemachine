@@ -227,6 +227,38 @@
     "packages/web/src/pages/UsagePage.tsx"
    ],
    "dup": "vibem task similar found nothing."
+  },
+  {
+   "id": "LE10",
+   "severity": "P3",
+   "viewports": [
+    "390"
+   ],
+   "title": "Phones: node, account, project and run links inside the cards of Runs, Jobs and the board's List are only 14 to 18 px high; a tap just beside one opens the run, job or task instead",
+   "screen": "Project > Runs, Activity > Jobs, Project > Board > List",
+   "steps": "1. Open the page on a phone. 2. Tap a node's name in a card: the node opens. 3. Go back and tap 9 px below the name.",
+   "expected": "A touch area of 44 px, as DESIGN section 6 asks for and as the inbox and the Dashboard give their links.",
+   "actual": "The links are 63 x 18 px (Jobs), 63 x 16 px (List) and 70 x 16 px (Runs). 9 px below the name the whole card takes the tap: on Runs the run opens, on Jobs the job drawer, in the List the task drawer. The names of accounts, projects and tasks in the same cards are as small.",
+   "cause": "ENTITY_HIT (packages/web/src/ui/EntityLink.tsx:105), the invisible 44 px area for such links, is used only on the inbox and the Dashboard, not in packages/web/src/pages/runs/RunsPage.tsx, pages/JobsPage.tsx and the list view of the board.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p18-touch-0-phone.png",
+    ".playwright-mcp/hunt/shots/p18-touch-1-phone.png",
+    ".playwright-mcp/hunt/shots/p18-touch-0-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/EntityLink.tsx",
+    "packages/web/src/pages/runs/RunsPage.tsx",
+    "packages/web/src/pages/JobsPage.tsx",
+    "packages/web/src/pages/board/**"
+   ],
+   "dup": "VM-367 enlarged other targets, VM-2160 added the hit area to the inbox.",
+   "not_duplicate": "VM-367 and VM-2160 are done and cover other controls",
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
   }
  ],
  "suspicions": [

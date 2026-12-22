@@ -481,6 +481,37 @@
     "packages/web/src/pages/containers/ContainersPanel.tsx"
    ],
    "dup": "Nothing on it (VM-1019 built the dialog). The answer of the clean-up job was injected."
+  },
+  {
+   "id": "NO19",
+   "severity": "P2",
+   "mode": "both",
+   "title": "Linux machine without Docker (documented native install, host runtime): claude, codex and all other tools are installed only through Docker, so every run fails with 'installing claude failed'",
+   "screen": "Dashboard, Needs me, run page, node page > Tools",
+   "steps": "1. Install natively on Linux without Docker as docs/INSTALL-NATIVE.md describes (--no-docker --user root --allow-root-runs); the node reports docker_ok false and the runtimes docker and host. 2. Look at the Dashboard and Needs me after the node has joined. 3. Set runtime.dev to host for a project and start a dev run on the node.",
+   "expected": "The tools are installed natively, as on a Mac without Docker (VM-2169), and the run starts on the host runtime. Or the installer and the pages say that a Linux machine needs Docker for its tools.",
+   "actual": "Six cards 'Tool preinstall failed: claude / codex / playwright / ... on bare-metal' stand in Needs me. The run ends as failed before any session starts: 'installing claude failed: installing @anthropic-ai/claude-code@2.1.356 failed: connect ENOENT .../none.sock' (the Docker socket). Its hint 'Check the tool install on the node (Nodes page, tools)' leads to a page that says 'installing' (VM-2709). There is no way out in the UI.",
+   "cause": "packages/node/src/capabilities.ts:278-290: the native tool set (nativeToolInstaller) exists only where hostPlatform is not 'linux', that is on macOS. On Linux host runs use the common tool set, whose installer is containerToolInstaller (:429-435) and needs a Docker daemon. Test cause: the container of the test has no systemd, so the node's check for /run/systemd/system was answered with yes; the run failed before anything of systemd was used. A machine whose tools were installed while Docker was there was not tried.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p18-nodocker-run-desktop.png",
+    ".playwright-mcp/hunt/shots/p18-nodocker-run-phone.png",
+    ".playwright-mcp/hunt/shots/p18-ready-desktop.png"
+   ],
+   "paths": [
+    "packages/node/src/capabilities.ts",
+    "docs/INSTALL-NATIVE.md"
+   ],
+   "dup": "VM-2494 is the start-up clean-up of such a node, VM-2705 what the ready check says about it, VM-1848 (done) the missing run image of native installs with Docker.",
+   "not_duplicate": "VM-2494, VM-2705 and VM-2709 are other parts of the same setup; none is about the tool install itself",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "repro": 2
   }
  ],
  "suspicions": [

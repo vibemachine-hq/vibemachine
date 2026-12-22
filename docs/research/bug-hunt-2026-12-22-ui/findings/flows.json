@@ -1783,6 +1783,129 @@
    ],
    "dup": "VM-2020 fixed the milestone filter of the task trigger only.",
    "not_duplicate": "VM-2020 fixed the task trigger; the milestone_done trigger has its own comparison"
+  },
+  {
+   "id": "FL63",
+   "severity": "P2",
+   "mode": "both",
+   "title": "A machine that runs sessions without Docker (native install with the host runtime) is called broken: 'runs cannot start there', and 'Start the first run' stays disabled for ever",
+   "screen": "Dashboard > Get to the first run, setup wizard > Ready check, Nodes, node page, Settings > Diagnostics",
+   "steps": "1. Install natively on a machine without Docker as docs/INSTALL-NATIVE.md describes (--no-docker --user root --allow-root-runs); its node reports docker_ok false and the runtimes docker and host. 2. Add an account, a project whose development runs use the host runtime (runtime.dev: host) and a ready task. 3. Open the Dashboard and look at the ready check. 4. Open Nodes and the node page.",
+   "expected": "A machine whose runs can start on the host runtime counts as ready, and the first run can be started from the card. Docker is named as missing only where a run needs it.",
+   "actual": "The card contradicts itself: 'Node ready' is red with 'Docker on bare-metal is not running: runs cannot start there.', and three rows below 'Run can start' is green with 'dev run on bare-metal with claude'. The summary says '1 missing' and 'Start the first run' is disabled; nothing on this machine can ever make it green. The node carries a red 'docker down' pill and the error 'Docker unavailable' for good, and the self-test reports an urgent failure 'Container runtime' in Needs me. The start preview of the master itself chooses this node without a complaint.",
+   "cause": "packages/web/src/pages/ReadyCheck.tsx:51 (nodeReady) and :87 look only at last_heartbeat.docker_ok and not at last_heartbeat.runtimes; canStart() then needs every row green. The master's own checks do the same: packages/master/src/nodes/problems.ts:314 (docker_unavailable) and packages/master/src/doctor/checks.ts:306 (node.runtime). packages/master/src/runs/placement.ts:171 looks at runtimes and accepts the node.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p18-nodocker-ready-desktop.png",
+    ".playwright-mcp/hunt/shots/p18-nodocker-ready-phone.png",
+    ".playwright-mcp/hunt/shots/p18-nodocker-node-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/ReadyCheck.tsx",
+    "packages/master/src/nodes/problems.ts",
+    "packages/master/src/doctor/checks.ts"
+   ],
+   "dup": "VM-2494 is about the clean-up of such a node, not about what the pages say.",
+   "not_duplicate": "VM-2494 is the start-up clean-up of the node; no task covers the ready check, the node problem and the self-test",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "repro": 2
+  },
+  {
+   "id": "FL64",
+   "severity": "P2",
+   "title": "Inbox on a phone: an answer given on a card is not sent when the app is left within 5 seconds; the card already says 'Answered', but the question stays open",
+   "screen": "Inbox (list cards)",
+   "steps": "1. Open the inbox on a phone. 2. Tap an answer on a question card: the card says 'Answered A - Ship it - you - just now' with Undo for 5 seconds. 3. Within these seconds switch to another app or lock the phone, so that the system suspends the page and later ends it. 4. Look at the question on another device.",
+   "expected": "The answer is sent when the page is hidden, as message drafts are saved at that moment, so that what the card says is true.",
+   "actual": "No request is sent when the page is hidden or suspended. When the page is then ended the answer is gone and the item is still open without an answer, so the run that asked keeps waiting. If the page is only suspended, the timer that sends the answer cannot run before the owner comes back to the app.",
+   "cause": "packages/web/src/pages/inbox/pending.ts:167-170 sends held answers on beforeunload and pagehide only. A phone that suspends a page sends visibilitychange (hidden) and may end the page later without pagehide. packages/web/src/ui/drafts.ts:241-245 listens to visibilitychange for the same reason. The bulk answers (inbox/bulk-pending.ts:319-325, 10 seconds) have the same listeners; read only.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p18-held-phone.png",
+    ".playwright-mcp/hunt/shots/p18-held-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/inbox/pending.ts",
+    "packages/web/src/pages/inbox/bulk-pending.ts"
+   ],
+   "dup": "VM-1055 made the held send survive a closed tab and a reload. Test cause: the hidden state, the suspension and the end of the page were sent through Chromium's own controls, no real phone was used.",
+   "not_duplicate": "VM-1055 covers closing and reloading the page, not a suspended page",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
+  },
+  {
+   "id": "FL65",
+   "severity": "P3",
+   "title": "A project with more than 100 milestones: the newest ones are missing from the Milestones view and all pickers, and a task of such a milestone says 'Milestone: none'",
+   "screen": "Project > Board > Milestones, task page, New task",
+   "steps": "1. Give a project 105 milestones (M0 to M104) and put a task into M104. 2. Open Board > Milestones and scroll to the end. 3. Open the task's page. 4. Open New task and look at the milestone list.",
+   "expected": "All milestones, or a word that there are more and a way to them. A task never says that it has no milestone when it has one.",
+   "actual": "The view ends with M99, its head counts 100, and nothing says that five are missing. The task page says 'Milestone none' although the task is in M104, the card on the board has no milestone tag, and New task offers M99 as the last one. Finished milestones count too, so a project that has finished 100 milestones no longer shows the current one.",
+   "cause": "packages/web/src/pages/board/BoardPage.tsx:186 (useMilestones, used by the board, the task page, the Milestones view, lanes and the project page), pages/milestones/model.ts:291 and pages/ProjectsPage.tsx:103 read one page with limit 100 and ignore next_cursor.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p18-ms-list-desktop.png",
+    ".playwright-mcp/hunt/shots/p18-ms-task-desktop.png",
+    ".playwright-mcp/hunt/shots/p18-ms-list-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/BoardPage.tsx",
+    "packages/web/src/pages/milestones/model.ts",
+    "packages/web/src/pages/ProjectsPage.tsx"
+   ],
+   "dup": "VM-2537 and VM-2696 are other lists with a fixed limit; neither names milestones.",
+   "not_duplicate": "VM-2537 is History, Jobs and lists of runs; milestones have their own query and make a task say something false",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
+  },
+  {
+   "id": "FL66",
+   "severity": "P3",
+   "title": "Delete project: the dialog goes on saying '1 run still live - stop it before deleting' after the run has ended, and 'Delete project' stays disabled until the dialog is opened again",
+   "screen": "Project > Settings > Danger zone > Delete project",
+   "steps": "1. Open Delete project while a run of the project is live: the dialog says '1 run still live - stop it before deleting.' 2. Stop the run (in another tab, on another device, or let it end). 3. Go back to the dialog and type the slug.",
+   "expected": "The dialog notices that no run is live any more and lets the owner go on, as it asked for exactly that.",
+   "actual": "The master answers live_runs 0, but the red line stays and 'Delete project' is disabled with the right slug typed. Nothing says that the dialog has to be closed and opened again.",
+   "cause": "packages/web/src/pages/settings/DeleteProject.tsx:61 reads the deletion plan once, under the key ['projects', id, 'deletion-plan']; the events of runs refresh only lists that begin with 'runs', and the query has no refetchInterval.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p18-delete-live-desktop.png",
+    ".playwright-mcp/hunt/shots/p18-delete-live-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/DeleteProject.tsx"
+   ],
+   "dup": "VM-427 is a done cosmetics task on the same dialog.",
+   "not_duplicate": "VM-427 is done and was about looks",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
   }
  ],
  "suspicions": [

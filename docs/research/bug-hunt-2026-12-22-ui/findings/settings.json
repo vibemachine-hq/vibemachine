@@ -622,6 +622,38 @@
    ],
    "dup": "VM-2679 is about dialogs that open with an old error, VM-2690 about the wizard.",
    "not_duplicate": "VM-2679 and VM-2690 name other places with other fixes (reset on open)"
+  },
+  {
+   "id": "SE23",
+   "severity": "P3",
+   "title": "Settings > Tools and the node's Tools tab: a tool or MCP server whose install failed is shown as 'installing' for ever, and 'Problems' counts 0",
+   "screen": "Settings > Tools, tool drawer, node page > Tools",
+   "steps": "1. Let the install of a tool of the every-node list fail on a node (here all six: the node has no Docker; a registry that cannot be reached does the same). 2. Wait until the job has ended and the inbox has 'Tool preinstall failed: claude on bare-metal'. 3. Open Settings > Tools, the drawer of claude and the Tools tab of the node.",
+   "expected": "A red 'failed on bare-metal' with the reason, as Nix entries have it and as DESIGN describes the dots (green converged, blue installing, red failed), and the tool counted under Problems.",
+   "actual": "Minutes after the only install job ended ('tool_preinstall', no job is running) all three places say 'installing' in blue for claude, codex, playwright and the MCP servers. The chip 'Problems' says 0 and the drawer names no error. Only the inbox item tells that it failed.",
+   "cause": "packages/web/src/pages/tools/model.ts:136-144 nodeCells(): for tool and mcp entries every wanted tool that is not there gets the state 'installing'; there is no failed state, because GET /nodes/:id/tools returns only {current: null, versions: []} without an error. profileCell() (:273) has a failed state for Nix entries.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p18-tools-installing-desktop.png",
+    ".playwright-mcp/hunt/shots/p18-tools-drawer-desktop.png",
+    ".playwright-mcp/hunt/shots/p18-tools-installing-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/tools/model.ts",
+    "packages/web/src/pages/tools/ToolsSection.tsx",
+    "packages/web/src/pages/tools/ToolDrawer.tsx"
+   ],
+   "dup": "VM-2662 is the Nix update dialog.",
+   "not_duplicate": "VM-2662 is the Nix update dialog that waits for a cancelled job",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
   }
  ],
  "suspicions": [
