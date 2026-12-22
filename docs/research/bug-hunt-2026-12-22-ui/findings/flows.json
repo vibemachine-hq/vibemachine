@@ -1364,6 +1364,35 @@
    "mode": "expert",
    "repro": 2,
    "not_duplicate": "Other tasks only share words such as pipeline and dialog"
+  },
+  {
+   "id": "FL49",
+   "severity": "P2",
+   "title": "Needs me: after the last item of the filtered project is answered the page is blank, while its filter says 'Every project' and other projects still wait",
+   "screen": "Needs me (/needs-me), project filter",
+   "steps": "1. Needs me with items of several projects: pick a project that has one item in the project filter. 2. Answer that item.",
+   "expected": "The filter goes back to every project and shows the other items, or keeps the project's name and says that nothing waits there.",
+   "actual": "The card disappears and the page is empty, without a message. The head still says '6 owner actions across projects', the filter shows 'Every project', the only chip reads 'All 0', and the address still has ?project=<slug>. 'Every project' is already the shown choice, so picking it again should change nothing in a real browser (from how a select works, not tried by hand); picking another project first, or opening the page again from the menu, helps.",
+   "cause": "pages/NeedsMePage.tsx:144 to 160 builds the options from the items that are left (projectsOf(all)), so the select's value (?project) has no option any more and the browser shows the first one; the list stays filtered by the parameter, and the empty state is only shown when all.length is 0 (:181).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p13-needsme-blank-1280-3101.png",
+    ".playwright-mcp/hunt/shots/p13-needsme-blank-390-3102.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/NeedsMePage.tsx"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "Others only share the words filter, project and inbox"
   }
  ],
  "suspicions": [
@@ -1452,7 +1481,8 @@
   "Ninth run (1280 and 390, light and dark, expert, with a replay node): rules on a real run, workshop chat and project controller with a second message, Stop, drafts across tabs, note into a dev run, inbox mute and unmute, import into an existing project (merge and replace), webhook and merge triggers, pressing Enter twice in the lane and milestone dialogs",
   "Tenth run: Workbench > Files with a real node and a live run (1280 light): tree, big, long, binary, empty, non-Latin and missing files, diff with 30,000 lines, name filter, search in contents with a jump to line 29,999, downloads, switching the repository; a message to a chat whose node is gone is refused and the text stays",
   "Eleventh run: typing with real key presses into about 590 fields of the screens and their New/Add/Edit dialogs (1280 light, expert); opening, tabbing through and closing about 80 dialogs and menus with the keyboard; attachments of a task (add, remove, non-Latin names); push devices",
-  "Twelfth run: chat request cards of every kind (form, questions, plan tried; the others read), bulk actions of the inbox, long press on a phone, queued messages, dialogs of pipeline rows (1280 light and 390 dark, expert)"
+  "Twelfth run: chat request cards of every kind (form, questions, plan tried; the others read), bulk actions of the inbox, long press on a phone, queued messages, dialogs of pipeline rows (1280 light and 390 dark, expert)",
+  "Thirteenth run: Needs me with the project filter at both widths. Read: NeedsMePage, QuestionGroup, ReasonDialog, Confirmations, SessionMenu, Composer, AccountAddLogin, FirstProjectFields, ModelPicker, scheduler."
  ],
  "not_covered": [
   "Runbook runs; workbench terminal, browser and containers with a live node (need Docker); workbench Files with a copy of a repo",

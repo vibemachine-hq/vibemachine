@@ -447,6 +447,176 @@
     "packages/web/src/pages/InboxPage.tsx"
    ],
    "dup": "Nothing on it. 1 to 4 read on the pages (2: the target was opened), 5 only in the code."
+  },
+  {
+   "id": "WO17",
+   "severity": "P2",
+   "title": "Workbench > Browser, Take control: pasting does nothing and a double click selects no word, so a password or a link cannot be pasted into the page",
+   "screen": "Workbench > Browser (/projects/<slug>/workbench/browser)",
+   "steps": "1. Open a browser session, press 'Take control', click a text field in the page. 2. Copy a text and press Ctrl+V (or Shift+Insert). 3. Double click a word of the page.",
+   "expected": "The copied text is inserted, as the code intends (onPaste sends Input.insertText); the word is selected.",
+   "actual": "Typed letters arrive, but nothing is pasted with Ctrl+V or Shift+Insert. In the URL field of the same page Ctrl+V works. The page in the browser gets two single clicks (detail 1 and 1) and selects nothing; the same two clicks sent with clickCount 2 select the word. The browser session was a real headless Chromium that the test put behind the page (no Docker on the node).",
+   "cause": "pages/workbench/BrowserPane.tsx key() calls preventDefault() on every keydown, also on Ctrl+V, so the browser never fires the paste event that onPaste waits for; the context menu is blocked too. mouse() always sends clickCount 1 instead of the event's detail.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p13-browser-control.png",
+    ".playwright-mcp/hunt/shots/p13-browser-dark-control.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/workbench/BrowserPane.tsx",
+    "packages/web/src/pages/workbench/cdp.ts"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "Others only share the words workbench and browser"
+  },
+  {
+   "id": "WO18",
+   "severity": "P3",
+   "title": "Workbench > Browser: an address that is being typed is replaced when the page in the browser moves on, and Enter would open the other address",
+   "screen": "Workbench > Browser, URL field",
+   "steps": "1. Open a browser session that an agent uses. 2. Click the URL field and type an address, do not press Enter. 3. The agent (or the page itself) opens another page.",
+   "expected": "The typed text stays until it is sent or the field is left.",
+   "actual": "The field changes to the new page's address while it still has the focus; what was typed is gone. The pane is meant for watching an agent work, so pages change by themselves. The navigation was made by the test. The browser session was a real headless Chromium that the test put behind the page (no Docker on the node).",
+   "cause": "pages/workbench/BrowserPane.tsx:211 calls setUrl() on every Page.frameNavigated of the main frame. The state editingUrl exists, but only changes the text colour (:459).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p13-browser-url-lost.png",
+    ".playwright-mcp/hunt/shots/p13-browser-dark-url-lost.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/workbench/BrowserPane.tsx"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "Another page and cause than the search and date fields"
+  },
+  {
+   "id": "WO19",
+   "severity": "P3",
+   "title": "Workbench > Browser: when 'Close browser' fails, the page switches to another session, and pressing the button again closes that one",
+   "screen": "Workbench > Browser with two sessions",
+   "steps": "1. Two browser sessions are open; choose the second one. 2. Press 'Close browser' while the node does not answer (the test answered 502). 3. Press 'Close browser' again.",
+   "expected": "The chosen session stays selected with the error, so a second press tries the same one again.",
+   "actual": "The error is shown, but the list has jumped to the first session. The second press closes the first session, which nobody wanted to close; there is no question before it.",
+   "cause": "pages/workbench/BrowserPane.tsx:60: close.onSettled runs setChosen(null) after a failure too, so session falls back to list[0].",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p13-browser-close-failed.png",
+    ".playwright-mcp/hunt/shots/p13-browser-dark-close-failed.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/workbench/BrowserPane.tsx"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "Others only share the words close and session"
+  },
+  {
+   "id": "WO20",
+   "severity": "P3",
+   "title": "Workbench > Browser: after a lost connection it still says 'You are driving' with a dead 'Hand back', and after a failed first read there is no way to try again",
+   "screen": "Workbench > Browser",
+   "steps": "A: 1. Take control. 2. The connection to the browser closes. B: 1. Open the page while the browser does not answer (502). 2. The browser answers again.",
+   "expected": "A: the page says that control is lost, or Hand back works. B: a Retry, as other failed reads have, or the page tries again.",
+   "actual": "A: the head keeps 'You are driving · clicks, scrolling and keys go to the browser' and the foot 'input: forwarded', although nothing is connected; Hand back is disabled. Only the small 'reconnect' in the foot helps. B: 'No live view' with 'The browser did not answer (502)' stays, also 6 s after it answers again; there is no Retry and no reconnect, only leaving the page or a reload helps. Both were made by the test. The browser session was a real headless Chromium that the test put behind the page (no Docker on the node).",
+   "cause": "pages/workbench/BrowserPane.tsx: control is not cleared when the socket closes, and the button is disabled unless status is 'live' (:388). loadTargets() runs once per session (:165), its interval only while 'live' (:183), and 'reconnect' is shown for 'closed' but not for 'error' (:519).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p13-browser-closed-driving.png",
+    ".playwright-mcp/hunt/shots/p13-browser-dark-closed-driving.png",
+    ".playwright-mcp/hunt/shots/p13-browser-error-no-retry.png",
+    ".playwright-mcp/hunt/shots/p13-browser-dark-error-no-retry.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/workbench/BrowserPane.tsx"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "Others only share the words connection and browser"
+  },
+  {
+   "id": "WO21",
+   "severity": "P3",
+   "title": "Workbench > Terminal: when the chosen run ends, the list shows 'Workspace · new branch' but 'Open terminal' stays disabled without a reason",
+   "screen": "Workbench > Terminal, New terminal (/projects/<slug>/workbench/terminal)",
+   "steps": "1. Choose a live run under Where. 2. The run ends (the page reads the runs again every 30 s).",
+   "expected": "The choice falls back to Workspace with its options and an enabled button, or the page says that the run ended.",
+   "actual": "The list shows 'Workspace · new branch', the provider account and root shell options of a workspace are missing, and Open terminal is disabled. Another entry has to be chosen first. The test answered the node as ready and the run as gone.",
+   "cause": "pages/workbench/TerminalPane.tsx:297: choice keeps the value of the run; value has no option any more, so the browser shows the first one while selected is null (:299) and the button is disabled (:384).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p13-terminal-target.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/workbench/TerminalPane.tsx"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "VM-401 (done) is about no ready node; VM-2479 about closing"
+  },
+  {
+   "id": "WO22",
+   "severity": "P3",
+   "title": "Usage > Nodes: the run list under a chart closes as soon as the mouse leaves the chart, so its run, task and project links and Hide cannot be clicked",
+   "screen": "Usage (/usage), Nodes",
+   "steps": "1. Point at a chart of a node at a time with runs: the list 'Runs active ...' opens under the card. 2. Move the mouse to one of its links.",
+   "expected": "The list stays while the mouse goes to it, or a click on the chart keeps it open.",
+   "actual": "The list is gone before the mouse reaches it, from each of the four charts. It is full of links and has a Hide button that a mouse can never press. On a touch screen it stays.",
+   "cause": "pages/usage/NodesSection.tsx:199: onPointerLeave of the chart calls onHover(null) for a mouse. The comment at RunsPanel (VM-1741) says so on purpose, to close the floating list, but the list holds the links.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p13-usage-runs-shown-1280.png",
+    ".playwright-mcp/hunt/shots/p13-usage-runs-gone-1280.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/usage/NodesSection.tsx"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "VM-1011 (done) built the section; nothing on this"
   }
  ],
  "suspicions": [
@@ -465,6 +635,22 @@
   {
    "title": "Pipeline runs (50) and earlier controller sessions (50) stop silently like History and Jobs (WO9)",
    "why_unconfirmed": "Read in the code only; named in the task of WO9 as places to check."
+  },
+  {
+   "title": "Workbench > Browser on a phone: after Take control no keyboard opens, because the live view is no text field",
+   "why_unconfirmed": "Only read: the view is a div with tabIndex (BrowserPane.tsx:467). It needs a real phone."
+  },
+  {
+   "title": "Workbench > Browser, Take control: Tab and Escape go to the remote page, so a keyboard user cannot leave the view",
+   "why_unconfirmed": "Seen on two masters, but it may be intended: the head says that keys go to the browser. The SPEC names no way out."
+  },
+  {
+   "title": "Usage > Nodes: '22% now' is the last value of a node that is unreachable",
+   "why_unconfirmed": "Seen with a node that was gone for minutes; that it also holds after days is only read (NodesSection.tsx lastOf)."
+  },
+  {
+   "title": "Ready check (wizard and dashboard): a machine that runs sessions without Docker (native install, host runtime) is called 'Docker is not running: runs cannot start there', and 'Start the first run' stays disabled",
+   "why_unconfirmed": "Only read: ReadyCheck.tsx:51 and :87 look at docker_ok and not at runtimes, as the master's own checks do too. Not tried with such a node."
   }
  ],
  "covered": [
@@ -477,7 +663,8 @@
   "Milestones: list, drawer and its four dialogs; lanes: open, rename, order, add, remove, close, a run start with a bad node",
   "Inbox with 130 items: answer, undo, leave or reload within 5 seconds, bulk accept with confirmation, bulk resolve with a reason, answered and archive lists, open card at 390",
   "Usage in three other time zones (1280 light)",
-  "Sixth run: milestone check (pass, failure with a note), done by its last task, deleted elsewhere while its drawer is open; task deleted elsewhere; project in the trash; inbox mute form (read, not sent)"
+  "Sixth run: milestone check (pass, failure with a note), done by its last task, deleted elsewhere while its drawer is open; task deleted elsewhere; project in the trash; inbox mute form (read, not sent)",
+  "Thirteenth run: Workbench > Browser with a real Chromium behind the page (1280 light and dark): typing, clicks, tabs shown, lost connection, failed close, failed read; the terminal target list; Usage > Nodes charts. Read: BrowserPane, cdp, TerminalPane (first part), WorkspaceHelpers, FileViewer, the usage sections, RunArtifacts, RunLog, ReadyCheck, FirstRunChecklist, WorkshopSide."
  ],
  "not_covered": [
   "Expert mode: nothing in this area",

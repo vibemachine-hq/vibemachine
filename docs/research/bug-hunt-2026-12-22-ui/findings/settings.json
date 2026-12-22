@@ -415,6 +415,61 @@
    ],
    "mode": "expert",
    "repro": 2
+  },
+  {
+   "id": "SE16",
+   "severity": "P3",
+   "title": "Settings > Tools > Advanced (Nix), Update...: after the check was cancelled or cannot be read, the dialog says 'Comparing package versions' for ever",
+   "screen": "Settings > Tools > Advanced (Nix) (/settings/tools?view=nix)",
+   "steps": "1. Press 'Update...'. 2. Cancel the nixpkgs_preview job (Activity > Jobs, or the job runs into an error of the read).",
+   "expected": "The dialog says that the check was cancelled, or that its state could not be read.",
+   "actual": "It keeps 'Comparing package versions with the newest revision of the channel...' with Cancel as the only button. A real cancel ended the job as cancelled a little later; the dialog was then watched with the cancelled state, and with a 500 for 9 s, both answered by the test.",
+   "cause": "pages/tools/AdvancedNix.tsx:224 knows only 'failed'; 'cancelled' stops the polling (:160) and falls into the waiting text, and job.error is shown nowhere.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p13-nix-cancelled.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/tools/AdvancedNix.tsx"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "Others only share the words job and cancelled"
+  },
+  {
+   "id": "SE17",
+   "severity": "P3",
+   "title": "Settings > Updates & backups: after the number of kept backups is saved, the sentence above still names the old number until a reload",
+   "screen": "Settings > Updates & backups (/settings/updates)",
+   "steps": "1. Change backups.keep from 7 to 5 and press Save. 2. Read the Backups card.",
+   "expected": "'the newest 5 kept'.",
+   "actual": "The field shows 5 and 5 is stored, but the card says 'Every 24 h into ..., the newest 7 kept.' 3 s later. After a reload it says 5. The same after a change made elsewhere (seen once, 5 s). The interval and the folder in the sentence come from the same answer (read).",
+   "cause": "pages/settings/BackupsSettings.tsx:84 reads GET /backups under the key ['backups'], which neither a save nor a config event refreshes.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p13-backups-stale.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/BackupsSettings.tsx"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "VM-2384 and VM-2414 are about the backups and schedules themselves"
   }
  ],
  "suspicions": [
@@ -429,6 +484,10 @@
   {
    "title": "While a save is running the model table and the run access ladder stay enabled, although the ordinary rows are disabled",
    "why_unconfirmed": "Seen once; a ladder click during the save stayed as an unsaved change afterwards, so no loss was found."
+  },
+  {
+   "title": "Settings > Updates & backups: the Delete dialog shows the error of the last try again after Cancel",
+   "why_unconfirmed": "Only read: Cancel does not call remove.reset() (BackupsSettings.tsx:332); the class of the run page's Stop dialog."
   }
  ],
  "covered": [
@@ -443,7 +502,8 @@
   "Sixth run: permission presets (No git push, Full with an expiry), a dangerous grant with an expiry and taking it back, notification table with staged ticks, Diagnostics page, secrets import with a broken file",
   "Ninth run: secrets export and import (wrong file, wrong passphrase, skip, replace), 1280 light",
   "Tenth run: a held tool update can be skipped; Install is off while its node is unreachable; the skill editor half of VM-2589 seen in the browser",
-  "Eleventh run: leaving the settings while a save runs; the built-in registry's address form; project settings in simple mode at 390 dark (General, Repos & Git, Secrets, Danger zone: read; one setting saved, Reset offered)"
+  "Eleventh run: leaving the settings while a save runs; the built-in registry's address form; project settings in simple mode at 390 dark (General, Repos & Git, Secrets, Danger zone: read; one setting saved, Reset offered)",
+  "Thirteenth run: tool drawer (a tool pin and a Nix pin saved together are both kept), Advanced (Nix), Updates & backups at both widths. Read: ToolDrawer, ToolsSection, AdvancedNix, NodeToolsTab, HeldUpdates, RegistryUsageCard, DatabaseCard, MasterUpdateCard, SecretsTransfer, RunAccessLadder, DeleteProject, Templates, NodeMountsPanel, McpSettings, McpImport, McpForAgents."
  ],
  "not_covered": [
   "A look at the screenshots of every section except General; layout at 390 px and dark theme of all sections; simple mode everywhere, including the switch of the mode with unsaved changes (the script failed there)",
