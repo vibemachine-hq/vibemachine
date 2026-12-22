@@ -1,0 +1,21 @@
+{
+  "title": "A notification channel whose failed send was cleared by a passing Test stays degraded (then failing) after any later single failed check, although every following check passes",
+  "area": "integrations / notification health",
+  "priority": "3",
+  "where": "packages/master/src/integrations/service.ts:206 (healthAfter: `via === 'check' && outcome.ok && delivery && !delivery.ok && prev.state !== 'ok'`)",
+  "repro": [
+    "docs/research/bug-hunt-2026-12-22-core/repro/integ-health-recovery.test.ts (test 'a failed send cleared by a passing Test \u2026')"
+  ],
+  "fail": "AssertionError: expected { state: 'degraded', \u2026(5) } to match object { state: 'ok', failures: +0 }\n-   \"failures\": 0,  \"state\": \"ok\"\n+   \"failures\": 1,  \"state\": \"degraded\"",
+  "reach": "1. A send through an ntfy/Slack/SMTP channel fails (403): health.delivery = {ok: false}. 2. The owner fixes the token and presses Test: full pass, state `ok`; healthAfter keeps the old `delivery {ok: false}`. 3. No notification is routed to the channel for a while (quiet channel, digest only). 4. One periodic check times out: `degraded`, failures 1. 5. Every later check passes, but the guard sees `delivery.ok === false` and `prev.state !== 'ok'` and returns `prev`: failures never go back to 0. 6. A second single timeout days later makes failures 2 = `failing`, item and push \"failed 2 health checks in a row\".",
+  "impact": "A healthy channel is shown as degraded until the next real notification, and two unrelated one-off timeouts (days apart, many good checks between) raise a false \"is failing\" alarm. Only channels that once had a failed send since their last delivered one are affected.",
+  "expected": "SPEC \u00a717.44.3: a failed send is resolved by \"a later delivered send (or a passing Test without missing scopes)\"; the code comment of healthAfter: \"the state stays until a send arrives or a full Test passes\". After the Test the old failure must not count; \"two in a row -> failing\".",
+  "fix_hint": "Remember that the failed send was cleared (e.g. a passing `test` sets `delivery.cleared_at`, or compare `delivery.at` with the time of the last full Test) and apply the guard only to an uncleared failed send.",
+  "dup_check": "grep bugs-dec.txt for delivery/ntfy/health: closest VM-2188 (feature that added the guard)",
+  "regression_of": "VM-2188",
+  "evidence": "none",
+  "paths": [
+    "packages/master/src/integrations/service.ts",
+    "packages/shared/src/entities/integration.ts"
+  ]
+}

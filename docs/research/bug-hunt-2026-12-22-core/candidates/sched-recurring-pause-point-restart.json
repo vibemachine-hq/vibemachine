@@ -1,0 +1,20 @@
+{
+  "title": "A recurring pause point pauses the project again after every master restart although its condition never stopped holding",
+  "area": "Pause points",
+  "priority": "2",
+  "where": "packages/master/src/projects/pause-points.ts:73 (in-memory `holding` set, never seeded at start), :226 (check)",
+  "repro": [
+    "docs/research/bug-hunt-2026-12-22-core/repro/sched-recurring-pause-point-restart.test.ts"
+  ],
+  "fail": "AssertionError: the milestone was done before the restart and nothing changed in it: expected 'paused' to be 'active'\nExpected: \"active\"  Received: \"paused\"\nControl without a restart passes.",
+  "reach": "1. The owner sets a recurring point (`every time` in the milestone or task drawer, `vibem pause-point add --recurring`). 2. It fires; the owner resumes the project. The condition keeps holding (the milestone's tasks are still done). 3. The master restarts (every update or deploy). `holding` is empty. 4. The first task or milestone event of the project calls check(): the condition holds and `was` is false, so the point fires again. The repro does this through buildApp and the API on the same database.",
+  "impact": "After each master restart the project pauses itself on the next task event: no automatic run starts and a new 'Paused: … check and resume' question opens, until the owner resumes. Overnight that costs the whole night's work, and it repeats with every update.",
+  "expected": "pause-points.ts header: 'recurring ones fire again the next time the condition turns true'; the comment on `holding`: 'they fire again only after it stops holding'. SPEC §6.2 Pause points: recurring is the only exception to one-shot, not a restart.",
+  "fix_hint": "Persist the state (a `holding` column on pause_points, written in check() and create()), or seed the set at start from the points whose condition holds. Seeding alone would miss a condition that turned true while the master was down, but tasks do not change then. Seed before the first event is handled.",
+  "dup_check": "bugs-dec.txt (recurring, pause point): only VM-306/VM-307 (unrelated tests). `vibem task similar`: VM-95, VM-174, VM-175 are the feature itself.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+    "packages/master/src/projects/pause-points.ts"
+  ]
+}

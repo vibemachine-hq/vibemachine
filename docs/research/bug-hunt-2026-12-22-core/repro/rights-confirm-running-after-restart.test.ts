@@ -30,6 +30,14 @@ async function call<T>(app: App, method: string, url: string, token: string, bod
   return { status: res.statusCode, body: res.json() as T & Err };
 }
 
+async function until(cond: () => boolean, ms = 5000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > end) throw new Error('timed out');
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
 describe('a master restart while an approved call is being executed', () => {
   it('the same call asks the owner again instead of waiting for an execution that will never come', async () => {
     const mdb = memoryDb();
@@ -48,7 +56,7 @@ describe('a master restart while an approved call is being executed', () => {
     expect([asked.status, asked.body.error?.code]).toEqual([409, 'confirmation_required']);
     const id = asked.body.error!.details!.inbox_item_id!;
     await call(first, 'POST', `/inbox/${id}/answer`, owner, { option: 'approve' });
-    expect(mdb.repos.confirmations.get(id)?.state).toBe('running');
+    await until(() => mdb.repos.confirmations.get(id)?.state === 'running');
     await first.close();
 
     // Second master on the same database.

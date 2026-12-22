@@ -1,0 +1,22 @@
+{
+ "title": "An approved call whose execution a master restart interrupts blocks that call for ever: every repeat answers \"the owner already approved this call: the master executes it\", nothing runs and the owner is never asked again",
+ "area": "rights / confirmations",
+ "priority": "3",
+ "where": "packages/master/src/confirmations/service.ts `execute()` (state `running` before the await) and `required()` (reuses a row in state `running` with no expiry); `expireDue()`/`pendingRequests()` look at `pending` only and nothing settles `running` rows at startup",
+ "repro": [
+  "docs/research/bug-hunt-2026-12-22-core/repro/rights-confirm-running-after-restart.test.ts"
+ ],
+ "fail": "AssertionError: expected { sameCard: true, status: 'answered' } to deeply equal { sameCard: false, status: 'open' }\n(second buildApp on the same database: the same call names the old, already answered card)",
+ "reach": "1. A controller's destructive or `ask` call was approved; the master moved the confirmation to `running` and replays the request. 2. The master stops before the replay answered: a deploy, self-update, crash or OOM during a long call (move of a git provider, archive or delete of a project with many repos, a git or integration call waiting on a slow provider). 3. After the start the row is still `running`. 4. The same call without X-Vibem-Confirm reuses that row (`r.state === 'running'`) and gets 409 confirmation_required with the answered card; with X-Vibem-Confirm it gets 409 confirmation_invalid \"was not executed (it was interrupted)\". Both for ever.",
+ "impact": "The controller can never make that exact call again and the owner cannot help: the card is answered, so there is nothing left to approve. GET /confirmations/:id says `running` for ever, so a CLI wait runs into its timeout, and the outcome is never delivered to the controller. Rare (needs a restart inside the execution), but there is no way out except changing the request.",
+ "expected": "docs/API.md \"Executed on approval\": a confirmation ends as done, failed, rejected, expired or invalid and its outcome is delivered; \"already used, expired → 409 confirmation_invalid\" and the caller may ask again.",
+ "fix_hint": "At startup move every `running` row to `failed` or `invalid` with the reason \"interrupted by a master restart; it may have run partly\", put that on the card and wake/deliver it; `required()` then raises a new card.",
+ "dup_check": "grep -i 'confirm|approval' in bugs-dec.txt: closest VM-1270 (pending for ever when the card is resolved or expires, fixed for `pending` only); vibem task similar \"confirmation stays running after a master restart\" --all: VM-1277 (runs, not confirmations)",
+ "regression_of": "VM-1270",
+ "evidence": "none",
+ "paths": [
+  "packages/master/src/confirmations/**",
+  "packages/master/src/db/repositories/confirmations.ts",
+  "packages/master/src/app.ts"
+ ]
+}

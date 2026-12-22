@@ -1,5 +1,8 @@
 # Core bug hunt 2026-12-22 (VM-2222): reviewer brief
 
+Setup (the lead, once per run): `pnpm install --frozen-lockfile`, then `tools/setup.sh`. It writes the lists under
+`/tmp/hunt/`. Continuing this hunt? Read `findings.md`, `candidates/` and the leads in `parts/unconfirmed.md` first.
+
 You hunt **real defects** in VibeMachine's core (master `packages/master`, node `packages/node`, CLI `packages/cli`,
 `packages/shared`, `packages/agent-adapters`, install and release scripts) in **one area**, given in your prompt. Not
 the web UI. Wanted: wrong results, races, stuck states, lost work, missing permission checks, state a restart loses,
@@ -14,6 +17,7 @@ contradicts SPEC, API, DECISIONS, a code comment that states the intent, or the 
 
 Four hunts ran before this one and everything they filed is **fixed**. Do not report those again. A fix that is broken
 again, or that closed one path and left a sibling path open, **is** a finding: name the old key in `regression_of`.
+
 - `/tmp/hunt/known-1993.txt`: titles of the last hunt (VM-1995..VM-2042); details, by key, in
   `docs/research/bug-hunt-2026-12-15-core/findings.md` (long: grep the key, do not read it whole)
 - `docs/research/BACKEND-BUG-HUNT-2026-12-08.md` (VM-1269..VM-1302), `docs/research/bug-hunt-2026-12-13/findings.md`
@@ -30,7 +34,7 @@ changes to delicate code and nobody has hunted in them yet. Then go through the 
 1. Take the riskiest code first: recent large changes and complex state (timers, retries, restarts, concurrent
    writers, in-memory maps that must survive a restart, multi-step operations that can stop half-way), then the error
    paths. For each change ask: which sibling path did it miss, what happens on a retry, after a restart, with two at once?
-2. **Prove** each candidate with a reproduction test that asserts the *correct* behaviour, so it FAILS while the bug
+2. **Prove** each candidate with a reproduction test that asserts the _correct_ behaviour, so it FAILS while the bug
    is there, for the reason you claim (an `AssertionError`, not an import error or a timeout). Add a control test that
    passes where that is cheap. Path: `docs/research/bug-hunt-2026-12-22-core/repro/<prefix>-<slug>.test.ts`, with the
    prefix of your prompt. Start it with a 2-5 line comment: VM-2222, the defect, the expected behaviour and its source.
@@ -39,7 +43,7 @@ changes to delicate code and nobody has hunted in them yet. Then go through the 
    `buildApp()` plus `app.inject`, the fake node transport and runtimes, real `git` in a temp dir);
    `docs/research/bug-hunt-2026-12-15-core/repro/*.test.ts` has worked examples. Fake clocks, never fixed sleeps.
    For shell scripts a test may run the script with stub commands on PATH in a temp dir.
-3. Run tests only with `/tmp/hunt/vt [-t <name>] <file>...`. It runs every file you name as its own process, at the
+3. Run tests only with `docs/research/bug-hunt-2026-12-22-core/tools/vt.sh [-t <name>] <file>...`. It runs every file you name as its own process, at the
    same time, at most 4 across all reviewers, 120 s each. So pass several files in one call instead of one call each.
    It prints a short result and keeps the full log in `/tmp/hunt/logs/`. It works for product tests too.
 4. **Try to refute it** before you report. Can production reach the state your test sets up, through the real
@@ -51,7 +55,9 @@ changes to delicate code and nobody has hunted in them yet. Then go through the 
 ## Report as you go
 
 Write each finding the moment it is proven, so nothing is lost if you stop early: one file
-`/tmp/hunt/out/<prefix>-<slug>.json` (create it complete, in one write) with these string fields:
+`docs/research/bug-hunt-2026-12-22-core/candidates/<prefix>-<slug>.json` (create it complete, in one write) with these
+string fields:
+
 - `title`: one line, the defect and its effect, in plain words
 - `area`; `priority` ("1", "2" or "3", see below)
 - `where`: `file:line` with the function, on this tree
@@ -70,10 +76,10 @@ Severity: 1 = authorization bypass, cross-project access, secret leaks, or lost 
 
 ## Rules
 
-- Write only under `docs/research/bug-hunt-2026-12-22-core/repro/` and `/tmp/hunt/out/`, plus your own temp dirs.
+- Write only under `repro/` and `candidates/` of `docs/research/bug-hunt-2026-12-22-core/`, plus your own temp dirs.
   Change no product code. No `git` command that changes the tree, index or branches: the lead commits.
 - Do not file tasks, notes, memory, inbox items or requests: the lead does. Only read-only `vibem` commands: `task
-  show|ls|similar`, `search`, `activity`, `run ls|show`, `memory search`, `config get`. Never write to the real master.
+show|ls|similar`, `search`, `activity`, `run ls|show`, `memory search`, `config get`. Never write to the real master.
 - No provider calls, no Docker containers, no network services beyond a test's own in-process servers. Prefer
   `app.inject` to a port; if a test must listen, `freeTestPort()` (`packages/master/test/ports.ts`). No `pnpm install`,
   build, gate, full suite or Playwright. Do not start other agents.
@@ -81,7 +87,7 @@ Severity: 1 = authorization bypass, cross-project access, secret leaks, or lost 
   is shared: 8 CPUs, 7 GB of memory, ten reviewers.
 - The repo is public: no personal names, real host names or addresses in test files. A fake secret gets a
   `secret-scan: allow (fake)` comment on its line.
-- **Stop at 13:20 UTC** (`date -u`) and report what you have. A few proven findings beat many guesses.
+- **Stop at the time your prompt gives** (`date -u`) and report what you have. A few proven findings beat many guesses.
 
 ## Final message (short; the findings are in the files)
 
