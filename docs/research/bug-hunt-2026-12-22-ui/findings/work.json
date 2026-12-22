@@ -617,6 +617,35 @@
    "mode": "expert",
    "repro": 2,
    "not_duplicate": "VM-1011 (done) built the section; nothing on this"
+  },
+  {
+   "severity": "P2",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "WO23",
+   "title": "Workbench > Terminal: an open terminal drops its connection and reconnects every 15 seconds, so typed characters are lost and scrolling back jumps to the end",
+   "screen": "Project > Workbench > Terminal (/projects/shop/workbench/terminal)",
+   "steps": "1. Open a terminal (a node shell was used) and print 300 lines. 2. Scroll up and wait. 3. Type without a pause for about 40 seconds into a command such as cat > file, over a link with some delay (150 ms each way here), and compare the file with what was typed.",
+   "expected": "The terminal keeps one connection while it is open; the scroll position stays and every key arrives.",
+   "actual": "The browser closes the connection and opens a new one every 15 seconds, also when nothing is typed (measured: opened at 3.9, 18.9, 33.9 and 48.9 s). Each time the screen is cleared and filled again: a view scrolled up to row 126 was at row 276 afterwards. Over the slow link 5 and 6 of 311 typed characters never reached the shell. On the same machine none were lost. Opening a terminal makes two connections at once.",
+   "cause": "pages/workbench/TerminalPane.tsx: the effect that attaches the socket has the whole terminal object in its dependencies (line 551). useTerminals (line 46) reads the list every 15 s, and last_used_at and clients differ in every answer because the node sets lastUsed when a client attaches or leaves (packages/node/src/terminals.ts:483 and 501). So each read gives a new object, the effect closes the socket and attaches again, and that changes last_used_at for the next read. onopen resets the screen, and send() drops input while the socket is not open.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p14-term-scroll-desktop.png",
+    ".playwright-mcp/hunt/shots/p14-term-scroll-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/workbench/TerminalPane.tsx"
+   ],
+   "dup": "None found. VM-2479 and VM-2482 are about the work of a terminal that ends, in the master.",
+   "not_duplicate": "nothing on reconnecting while a terminal is open"
   }
  ],
  "suspicions": [
@@ -651,6 +680,22 @@
   {
    "title": "Ready check (wizard and dashboard): a machine that runs sessions without Docker (native install, host runtime) is called 'Docker is not running: runs cannot start there', and 'Start the first run' stays disabled",
    "why_unconfirmed": "Only read: ReadyCheck.tsx:51 and :87 look at docker_ok and not at runtimes, as the master's own checks do too. Not tried with such a node."
+  },
+  {
+   "title": "Workbench > Terminal: Ctrl+Shift+C copies the selection but may also open the browser's developer tools",
+   "why_unconfirmed": "Measured on two masters that the page does not stop the browser's own action for this key (TerminalPane.tsx:485 returns false without preventDefault). Headless Chromium shows no developer tools, so the effect was not seen."
+  },
+  {
+   "title": "Workbench > Terminal: after 'Open terminal' the focus is not in the terminal, so typing goes nowhere until it is clicked",
+   "why_unconfirmed": "Seen once on each master (1280: the focus stays on the button, 390: on the page). On a phone it may be intended, because it keeps the keyboard closed."
+  },
+  {
+   "title": "Workbench > Terminal on a phone: the Paste key sends several lines as typed input, so a shell runs each line at once",
+   "why_unconfirmed": "Only read: TerminalPane.tsx:563 sends the clipboard text itself and not through the paste function of xterm, which marks it as pasted."
+  },
+  {
+   "title": "First run checklist: when the only tasks are in the backlog, blocked or failed, the last step 'Ready check and first run' is the next one but has no button",
+   "why_unconfirmed": "Only read: FirstRunChecklist.tsx:272 and :283 need an active run or a ready task."
   }
  ],
  "covered": [
@@ -664,7 +709,8 @@
   "Inbox with 130 items: answer, undo, leave or reload within 5 seconds, bulk accept with confirmation, bulk resolve with a reason, answered and archive lists, open card at 390",
   "Usage in three other time zones (1280 light)",
   "Sixth run: milestone check (pass, failure with a note), done by its last task, deleted elsewhere while its drawer is open; task deleted elsewhere; project in the trash; inbox mute form (read, not sent)",
-  "Thirteenth run: Workbench > Browser with a real Chromium behind the page (1280 light and dark): typing, clicks, tabs shown, lost connection, failed close, failed read; the terminal target list; Usage > Nodes charts. Read: BrowserPane, cdp, TerminalPane (first part), WorkspaceHelpers, FileViewer, the usage sections, RunArtifacts, RunLog, ReadyCheck, FirstRunChecklist, WorkshopSide."
+  "Thirteenth run: Workbench > Browser with a real Chromium behind the page (1280 light and dark): typing, clicks, tabs shown, lost connection, failed close, failed read; the terminal target list; Usage > Nodes charts. Read: BrowserPane, cdp, TerminalPane (first part), WorkspaceHelpers, FileViewer, the usage sections, RunArtifacts, RunLog, ReadyCheck, FirstRunChecklist, WorkshopSide.",
+  "Fourteenth run: Workbench > Terminal with a real node shell on a joined node (1280 light, 390 dark), also over a link with 150 ms delay: open, type, scroll back, reconnects. Run and container terminals and workspace terminals were not opened. Read: TerminalPane (rest), FirstRunChecklist, NodeSystemCard, NodeHistoryCard, usage AccountsSection."
  ],
  "not_covered": [
   "Expert mode: nothing in this area",

@@ -470,6 +470,65 @@
    "mode": "expert",
    "repro": 2,
    "not_duplicate": "VM-2384 and VM-2414 are about the backups and schedules themselves"
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "SE18",
+   "title": "Config as code: after 'Sync now' the panel keeps that answer: switched off and saved, it still says 'error' or 'in sync' and offers Sync now",
+   "screen": "Project > Settings > Config as code (/projects/shop/settings?setting=config_sync.enabled)",
+   "steps": "1. Turn Config as code on and save. 2. Press 'Sync now'. 3. Turn it off and save.",
+   "expected": "The panel says 'off' and 'Turn the switch on and save'.",
+   "actual": "The switch is off and the master says off, but the panel still shows 'error - the project has no workspace repo' with a working Sync now button until the page is loaded again. The same happens to every later change: a conflict that is solved, or a new one, does not show (read). Also seen: right after turning it on, and before any sync, the panel says 'in sync' and 'Never synced' next to each other, in a project without a workspace repo.",
+   "cause": "pages/settings/ConfigSyncPanel.tsx:98: the status shown is the read status overwritten by the answer of the last Sync now ({...q.data, ...sync.data}), and that answer is never dropped. The status ok before the first sync comes from the master.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p14-sync-off-desktop.png",
+    ".playwright-mcp/hunt/shots/p14-sync-off-phone.png",
+    ".playwright-mcp/hunt/shots/p14-sync-off-reloaded-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/ConfigSyncPanel.tsx"
+   ],
+   "dup": "None found.",
+   "not_duplicate": "nothing on the sync panel"
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "SE19",
+   "title": "Diagnostics and node page: opened while a self-test runs, the button says 'Running...' for ever and the new result never shows",
+   "screen": "Settings > Diagnostics (/settings/diagnostics), node page > Self-test",
+   "steps": "1. Open Settings > Diagnostics while a self-test is running (the daily one, one started in another tab, or one the page was reloaded in). 2. Wait.",
+   "expected": "The page reads again until the self-test is done, as the ready check does every 3 seconds.",
+   "actual": "The button stays disabled with 'Running...' and the old report stays. After 45 seconds the page had not read a second time. Only leaving the window and coming back, or a reload, helps. The running state was put into the first answer by the test: a self-test takes 0.2 to 0.3 seconds on the test master, longer with real nodes.",
+   "cause": "pages/settings/DiagnosticsSettings.tsx:20 useDoctor() has no refetchInterval, and no live event covers the self-test. pages/ReadyCheck.tsx:253 reads the same answer with refetchInterval 3 s while running.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p14-selftest-desktop.png",
+    ".playwright-mcp/hunt/shots/p14-selftest-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/DiagnosticsSettings.tsx"
+   ],
+   "dup": "None found.",
+   "not_duplicate": "VM-352 and VM-415 (done) are about other texts of the self-test"
   }
  ],
  "suspicions": [
@@ -488,6 +547,18 @@
   {
    "title": "Settings > Updates & backups: the Delete dialog shows the error of the last try again after Cancel",
    "why_unconfirmed": "Only read: Cancel does not call remove.reset() (BackupsSettings.tsx:332); the class of the run page's Stop dialog."
+  },
+  {
+   "title": "Import a project: after a failed import the red error stays under a later check that passed; the key prefix typed for one archive is kept when another one is picked",
+   "why_unconfirmed": "Only read: projects/ProjectArchive.tsx:330 (error = check.error ?? run.error) and :309 (pick resets the name, not the prefix)."
+  },
+  {
+   "title": "Node page > Tools: the error of an earlier action stays after a later one worked, and 'Updating <tool>...' is never taken back",
+   "why_unconfirmed": "Only read: tools/NodeToolsTab.tsx:185 and :84."
+  },
+  {
+   "title": "Settings > Security: a new password of 16 equal letters is called 'strong'",
+   "why_unconfirmed": "Only read: SecuritySettings.tsx:25 counts only length and kinds of characters. Cosmetic."
   }
  ],
  "covered": [
@@ -503,7 +574,8 @@
   "Ninth run: secrets export and import (wrong file, wrong passphrase, skip, replace), 1280 light",
   "Tenth run: a held tool update can be skipped; Install is off while its node is unreachable; the skill editor half of VM-2589 seen in the browser",
   "Eleventh run: leaving the settings while a save runs; the built-in registry's address form; project settings in simple mode at 390 dark (General, Repos & Git, Secrets, Danger zone: read; one setting saved, Reset offered)",
-  "Thirteenth run: tool drawer (a tool pin and a Nix pin saved together are both kept), Advanced (Nix), Updates & backups at both widths. Read: ToolDrawer, ToolsSection, AdvancedNix, NodeToolsTab, HeldUpdates, RegistryUsageCard, DatabaseCard, MasterUpdateCard, SecretsTransfer, RunAccessLadder, DeleteProject, Templates, NodeMountsPanel, McpSettings, McpImport, McpForAgents."
+  "Thirteenth run: tool drawer (a tool pin and a Nix pin saved together are both kept), Advanced (Nix), Updates & backups at both widths. Read: ToolDrawer, ToolsSection, AdvancedNix, NodeToolsTab, HeldUpdates, RegistryUsageCard, DatabaseCard, MasterUpdateCard, SecretsTransfer, RunAccessLadder, DeleteProject, Templates, NodeMountsPanel, McpSettings, McpImport, McpForAgents.",
+  "Fourteenth run: Config as code (on, Sync now, off) and Diagnostics while a self-test runs, both at 1280 light and 390 dark. Read: GlobalSettings, AboutSettings, DiagnosticsSettings, SecuritySettings, WhatsNewCard, MemoryStatsCard, ConfigSyncPanel, ConfigChanges, ProjectArchive, PromptOverrides, NodeToolsTab."
  ],
  "not_covered": [
   "A look at the screenshots of every section except General; layout at 390 px and dark theme of all sections; simple mode everywhere, including the switch of the mode with unsaved changes (the script failed there)",

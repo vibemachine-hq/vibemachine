@@ -1393,6 +1393,64 @@
    "mode": "expert",
    "repro": 2,
    "not_duplicate": "Others only share the words filter, project and inbox"
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "FL50",
+   "title": "Flaky tests card: it says '2 quarantined' but neither shows them nor lets the owner lift a quarantine when the test is calm or not among the first ten",
+   "screen": "Project > Runs (/projects/shop/runs), Flaky tests card",
+   "steps": "1. Have 12 tests with flaky reports in the last 30 days, the twelfth quarantined, and one quarantined test whose last report is 45 days old. 2. Open Runs and the Flaky tests card.",
+   "expected": "Every quarantined test can be seen and its quarantine lifted, above all one that has been calm for weeks.",
+   "actual": "The head says '90 reports of 12 tests - 2 quarantined'. The list shows ten tests, none of them quarantined, without a word that there are more, and no 'Lift quarantine' button exists anywhere in the UI. Only the command vibem test quarantine --off is left. With no report in the last 30 days the list is empty although the head still counts the quarantined test (read).",
+   "cause": "pages/runs/FlakyTests.tsx: flakyWindow() keeps only tests reported in the window (line 53) and FlakyList cuts at FLAKY_TOP = 10 (line 144), while quarantined counts all records (line 60). SPEC asks for the ten most flaky tests and a toggle per test; it does not say how a quarantined test outside the list is lifted.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p14-flaky-desktop.png",
+    ".playwright-mcp/hunt/shots/p14-flaky-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/runs/FlakyTests.tsx"
+   ],
+   "dup": "None found. VM-1671 (done) built the card.",
+   "not_duplicate": "VM-1671 built the card; nothing on lifting"
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "FL51",
+   "title": "Automation: old links to Runbooks and links with #runbooks, #rules or #schedules open the page at its top instead of at the section",
+   "screen": "Project > Automation (/projects/shop/automation#runbooks)",
+   "steps": "1. Open /projects/shop/runbooks (the old address) or /projects/shop/automation#runbooks in a new tab.",
+   "expected": "The page scrolls to the Runbooks section.",
+   "actual": "The page stays at the top. The Runbooks section starts at 852 of 860 px at 1280 and at 942 of 844 px at 390, so it is out of view, and the page could have scrolled by 157 and 395 px. The message says that Runbooks moved to the Automation tab, but they are not to be seen.",
+   "cause": "pages/ProjectFrame.tsx:203: the scroll runs once, when the page is mounted and the lists above are still loading, so there is nothing to scroll yet. Nothing scrolls again when they arrive.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p14-runbooks-link-desktop.png",
+    ".playwright-mcp/hunt/shots/p14-runbooks-link-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/ProjectFrame.tsx"
+   ],
+   "dup": "None found. VM-1445 (done) built the page.",
+   "not_duplicate": "VM-1445 built the page; nothing on the anchors"
   }
  ],
  "suspicions": [
@@ -1463,6 +1521,22 @@
   {
    "title": "Usage > Efficiency writes days as 'Dec 22', all other pages as '22 Dec'",
    "why_unconfirmed": "Only read: usage/EfficiencySection.tsx:58 uses en-US. Cosmetic."
+  },
+  {
+   "title": "Chat and inbox texts: a link written as <https://...> is shown with its brackets and cannot be clicked, a link whose address holds parentheses is cut at the first one, and ~~struck~~, ***bold italic*** and tables with single dashes (|-|-|) show their marks",
+   "why_unconfirmed": "Only read: transcript/markdown.tsx:35, 226, 235 and 251. The head of the file names what is supported; the first two are links and should work, the others may be intended."
+  },
+  {
+   "title": "Transcript, group of tool calls: a duration just under two minutes reads '1 min 60 s'",
+   "why_unconfirmed": "Only read: Transcript.tsx:692 rounds the seconds after the minutes were cut. Cosmetic."
+  },
+  {
+   "title": "Pull requests and issues card: 'Open pull requests - N' counts only among the first 100 links of the project",
+   "why_unconfirmed": "Only read: repos/Reviews.tsx:36 (limit 100). The class of VM-2537; not tried with more than 100, nor was the order of the answer looked up."
+  },
+  {
+   "title": "Pull requests card: 'changes requested' is yellow only for the word REQUEST_CHANGES (Gitea), GitHub says CHANGES_REQUESTED",
+   "why_unconfirmed": "Only read: repos/Reviews.tsx:266. Whether the master translates the word was not looked up."
   }
  ],
  "covered": [
@@ -1482,7 +1556,8 @@
   "Tenth run: Workbench > Files with a real node and a live run (1280 light): tree, big, long, binary, empty, non-Latin and missing files, diff with 30,000 lines, name filter, search in contents with a jump to line 29,999, downloads, switching the repository; a message to a chat whose node is gone is refused and the text stays",
   "Eleventh run: typing with real key presses into about 590 fields of the screens and their New/Add/Edit dialogs (1280 light, expert); opening, tabbing through and closing about 80 dialogs and menus with the keyboard; attachments of a task (add, remove, non-Latin names); push devices",
   "Twelfth run: chat request cards of every kind (form, questions, plan tried; the others read), bulk actions of the inbox, long press on a phone, queued messages, dialogs of pipeline rows (1280 light and 390 dark, expert)",
-  "Thirteenth run: Needs me with the project filter at both widths. Read: NeedsMePage, QuestionGroup, ReasonDialog, Confirmations, SessionMenu, Composer, AccountAddLogin, FirstProjectFields, ModelPicker, scheduler."
+  "Thirteenth run: Needs me with the project filter at both widths. Read: NeedsMePage, QuestionGroup, ReasonDialog, Confirmations, SessionMenu, Composer, AccountAddLogin, FirstProjectFields, ModelPicker, scheduler.",
+  "Fourteenth run: Runs tab, Flaky tests card with 13 seeded tests, and the old links into the Automation tab, both at 1280 light and 390 dark. Read: ProjectFrame, AuthGate, CycleMetrics, FlakyTests, ModelScorecard, Reviews, RepoAccess, UiShots, DesignScreens, activity, RunProfile, limitPace, commands, markdown, Transcript."
  ],
  "not_covered": [
   "Runbook runs; workbench terminal, browser and containers with a live node (need Docker); workbench Files with a copy of a repo",

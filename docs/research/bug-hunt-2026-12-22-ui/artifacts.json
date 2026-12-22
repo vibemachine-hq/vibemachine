@@ -317,5 +317,16 @@
  ".playwright-mcp/hunt/shots/p13-usage-runs-shown-1280.png": "01MAFX8PWM8191R9ABETTZVA7V",
  ".playwright-mcp/hunt/shots/p13-usage-runs-gone-1280.png": "01MAFX8Q0DYK0YE371HZ4PTVBE",
  ".playwright-mcp/hunt/shots/p13-needsme-blank-1280-3101.png": "01MAFX8RMWA2W8Y7PJVNYKK79W",
- ".playwright-mcp/hunt/shots/p13-needsme-blank-390-3102.png": "01MAFX8RRP9QXRYGWECT5SF3RX"
+ ".playwright-mcp/hunt/shots/p13-needsme-blank-390-3102.png": "01MAFX8RRP9QXRYGWECT5SF3RX",
+ ".playwright-mcp/hunt/shots/p14-sync-off-desktop.png": "01MAFY2Z3AEFRN3MF44QF9GHJD",
+ ".playwright-mcp/hunt/shots/p14-sync-off-phone.png": "01MAFY2ZWK4XXV81X58WFPGWAN",
+ ".playwright-mcp/hunt/shots/p14-sync-off-reloaded-desktop.png": "01MAFY300P9SG6SMAWT679YVDK",
+ ".playwright-mcp/hunt/shots/p14-selftest-desktop.png": "01MAFY315PNSVDYXV94TPXCKMB",
+ ".playwright-mcp/hunt/shots/p14-selftest-phone.png": "01MAFY319F1M7WFCGT6SBYA6VA",
+ ".playwright-mcp/hunt/shots/p14-term-scroll-desktop.png": "01MAFY3225NWXY6D5B07KMJ8CD",
+ ".playwright-mcp/hunt/shots/p14-term-scroll-phone.png": "01MAFY32656QPA5KYJ5SH429F6",
+ ".playwright-mcp/hunt/shots/p14-flaky-desktop.png": "01MAFY34HWM9Z8T12PD9AHEBYD",
+ ".playwright-mcp/hunt/shots/p14-flaky-phone.png": "01MAFY34NV7TRHXAZN7H4A6Q8P",
+ ".playwright-mcp/hunt/shots/p14-runbooks-link-desktop.png": "01MAFY35ERSVJ4KHGEDC97Y00E",
+ ".playwright-mcp/hunt/shots/p14-runbooks-link-phone.png": "01MAFY35JJG62GC9T128MX8RCR"
 }
