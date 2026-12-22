@@ -4751,5 +4751,653 @@
   "verdict": "confirmed",
   "size": "M",
   "verification": "I read the sync loop, its guard, the adapters and the webhook receiver: nothing remembers a posted comment when the close fails, and the receiver does not leave out the master's own comments. Outside the repo, Gitea's source (1.22) answers 412 \"cannot close this issue because it still has open dependencies\", and Atlassian describes transitions refused for a missing resolution when a workflow rule demands it. The Jira repro fails as claimed. I added a second repro with the real Gitea adapter, sync and webhook receiver, which turned the untested loop claim into a proof: 31 reports in one minute. GitHub and GitLab share the code, but I know no common case in which they refuse. No open task has this cause."
+ },
+ {
+  "slug": "auth-budget-lowered-again-not-held",
+  "task": "VM-2428",
+  "artifact": "01MAF8AZP35W9JBR3ZJFFPTZMX",
+  "title": "A daily budget that was raised or switched off for a while and then set back no longer holds: runs go on past it, without a message, for up to 24 hours",
+  "area": "usage / budgets",
+  "priority": "2",
+  "where": "packages/master/src/usage/budget.ts:156 BudgetMonitor.overridden (a resolved item without an answer counts as dismissed) with :222 liftEnded, which resolves items itself without leaving a trace",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/auth-budget-lowered-again-not-held.test.ts"
+  ],
+  "fail": "Three cases (project budget 10 → 20 → 10, 10 → off → 10, global 10 → 20 → 10), $21 spent of $10: `expected null not to be null` for holdUntil, the running run is not in the stopped list, no open limit item. The control (budget 10, $12 spent) holds.",
+  "reach": "1. budget.daily_usd is reached: the runs stop, one limit item opens with the hold end. 2. The owner raises the budget or switches it off (Settings › Limits, vibem config set): config.changed → onEvent → liftEnded sets the item to resolved. 3. The owner sets the old value again within the 24 h (the raise was for one job, or a mistake). 4. breaches() finds the spend above the budget and asks overridden(): the newest item is resolved and has no answer, and its hold end is not earlier than the new one, so the hold counts as dismissed by the owner. New spend does not end that: the hold end moves only when the spend after the first big minutes reaches the budget by itself.",
+  "impact": "The owner sees the budget set and exceeded on the Usage page, yet the scheduler keeps starting runs and running ones are not stopped; no card says so. In the worst case the project spends twice its daily budget before the hold comes back. The same holds for the global budget, for every project.",
+  "expected": "SPEC 6.4 budgets (docs/SPEC.md:2861-2870): at the budget the active runs are stopped and the scheduler skips the project; `continue` or dismissing the item lifts that hold; 'raising/removing the budget ends it'. Nothing lets a hold lapse because the budget was higher for a while.",
+  "fix_hint": "Tell the two apart: liftEnded marks its items (a marker in the context, or an answer/by field `system`), and overridden() counts only items the owner resolved; report() then opens a new item for the renewed hold.",
+  "dup_check": "grep budget in bugs-dec.txt, vibem task similar 'daily budget raised and lowered again does not hold' --all: closest VM-2246 (off/no limit lost on import) and the fixed tasks 318/327, which added liftEnded",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/usage/budget.ts",
+   "packages/master/src/usage/budget.test.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "Read by a second person: the monitor resolves the limit item by itself as soon as the budget is raised or removed, and the later check takes every resolved item without an answer for one the owner dismissed. The hold end depends only on the spend, so it is the same when the old value comes back, and the hold stays lifted. Nothing records who resolved the item. The repro fails for the project and the global budget; the control (budget never changed) passes. SPEC names only two ways to lift a hold: the answer continue and a dismissal by the owner."
+ },
+ {
+  "slug": "security-41",
+  "task": "VM-2429",
+  "artifact": "01MAF8BGRHEGCA0DH35TR2894D",
+  "title": "Security finding, details only in the task until it is fixed",
+  "area": "security",
+  "priority": "1",
+  "repro": [
+   "attached to the task"
+  ],
+  "private": true
+ },
+ {
+  "slug": "repo-transcript-stops-after-full-disk",
+  "task": "VM-2430",
+  "artifact": "01MAF8BJ32QG3DG7HMQHWZABAX",
+  "title": "One transcript write that fails on the master, as on a full disk, ends that session's transcript for good: a chat shows no more answers, usage and limits are no longer counted",
+  "area": "master / transcripts",
+  "priority": "2",
+  "where": "packages/master/src/nodes/service.ts onMessage(), `run.event`: when ingest() throws, the whole batch is acknowledged and dropped (VM-630). packages/master/src/transcripts/service.ts ingest(): `if (e.seq !== last + 1) break`: the store still waits for the first entry of the dropped batch and refuses everything after it",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/repo-transcript-stops-after-full-disk.test.ts"
+  ],
+  "fail": "goes on after the disk of the master was full for a moment: expected [ 'before' ] to deeply equal ArrayContaining [ 'before', 'after 1', 'after 2' ]\ngoes on after a power loss of the master that took the last acknowledged line: the same\nBoth controls (no failed write; an ordinary restart) pass.",
+  "reach": "Every entry of a transcript has a number, and the master stores only the one that follows the last. Way 1: the master's disk is full for a moment and one append fails. The master tells the node that it has the batch, although it stored nothing, so that one bad entry cannot block the connection. The node deletes the batch. The next entry no longer follows the last stored one and is refused, and so is every later one, also after a restart. Way 2: the master's machine loses power. Transcript lines are not forced to disk, so the last seconds are gone, but they were acknowledged. Sessions on other nodes go on, and their next entries are refused in the same way.",
+  "impact": "The session itself works on, but the master sees nothing more of it: the run page and the chat stay at the last stored line, a controller's answers do not appear, the usage of the session is not counted, and a usage limit it reports is not noticed. Freeing the disk or restarting the master does not help; only a new session does. There is no message in the UI, and one line per failed write in the master's log. The node keeps the refused entries on its disk for good. It hits every session that was writing at that moment.",
+  "expected": "A lost batch costs that batch and nothing else. DECISIONS (VM-630): \"losing a transcript entry beats losing the node\". TranscriptService, on a gap: \"the node replays from the ack\", which it cannot do once it was told that the batch is stored.",
+  "fix_hint": "When a batch is dropped, let the store go on after it: remember the acknowledged number and write one error entry in its place. Also accept a gap when the node no longer has the missing entries, that is when a new connection starts after the master's last number, and mark it in the transcript. For a full disk it is better still not to acknowledge and to let the node send again later.",
+  "dup_check": "vibem task similar --all \"transcript of a run ends after a full disk entries acknowledged but not stored gap\", \"transcript stops for good after the master could not store a batch\"; bugs-dec.txt and findings.json for transcript, spool, full disk. Closest: VM-630 (done), whose fix opened this path; repo-transcript-torn-line is about one entry after a half-written line.",
+  "regression_of": "VM-630",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/nodes/service.ts",
+   "packages/master/src/nodes/run-event-poison.test.ts",
+   "packages/master/src/transcripts/**",
+   "packages/node/src/spool.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "M",
+  "verification": "A second person, who had not written it, read the master and node side: when storing a batch throws, the master acknowledges the whole batch; the node then drops it; the store still waits for the first lost number and stops at every later entry, whose answer is always the old number. Nothing closes the gap, also not a restart. The repro runs the real node channel, transcript service, file store and the node's own spool; only the full disk is simulated (the write throws ENOSPC once), and the power loss by cutting the last line off the file before a restart. It sends everything the node still has each time, which is more generous than the real node. The test of VM-630 does not see this, because it replaces the transcript service by a stand-in that accepts any number. I looked for a place that closes such a gap (service, store, node spool, reconnect) and found none."
+ },
+ {
+  "slug": "repo-transcript-torn-line",
+  "task": "VM-2431",
+  "artifact": "01MAF8BJ3A9YD6YW7G4RMA1H53",
+  "title": "After a power loss in the middle of a transcript write, the entry the node sends again is glued to the half line and lost, although the code promises that it is replayed",
+  "area": "master / transcripts",
+  "priority": "3",
+  "where": "packages/master/src/transcripts/store.ts, FileTranscriptStore.append(): appends behind a torn last line without a line break",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/repo-transcript-torn-line.test.ts"
+  ],
+  "fail": "has the entry the node sent again: AssertionError: expected [ 1, 3 ] to deeply equal [ 1, 2, 3 ]\nThe control (no torn line) passes.",
+  "reach": "1. The master's machine loses power or crashes while a transcript line is written, and the file ends in half a line. Killing only the master process does not normally do this. 2. The session runs on another node and goes on. After the restart its node sends the entry again that was never acknowledged. 3. The master appends it right behind the half line, without a line break. Both are now one line that cannot be read, and reading skips it.",
+  "impact": "One entry is missing from the transcript for good, without a message. It can be an answer or the result line of a run. Rare.",
+  "expected": "The entry is there. The comment in readAll() of the same file: \"A torn last line (crash mid-append) is skipped; the node replays it (it was never acked)\". The node's own spool handles the same case and cuts a torn last line off (spool.ts, readDisk()).",
+  "fix_hint": "Before the first append of a process to a file, and after a failed append, cut the file back to its last line break, as the node's spool does. Fix it together with repo-transcript-stops-after-full-disk, which is the more frequent damage of the same events.",
+  "dup_check": "vibem task similar \"torn transcript line replay lost\" --all: VM-630, VM-1501, VM-1771 are other defects. findings.json has none for this.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/transcripts/store.ts",
+   "packages/master/src/transcripts/transcripts.test.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "I read the store, the service that calls it, the node's answer to an acknowledgement and the node's spool: nothing repairs or detects the half line. The repro cuts the file by hand, which matches a half-written line, and fails as claimed; its control passes. I took the full disk out of the title: there the master acknowledges the failed batch, so the node does not send it again, and the damage is larger. That case has its own candidate now, repo-transcript-stops-after-full-disk. No open task has this cause."
+ },
+ {
+  "slug": "repo-job-error-after-success",
+  "task": "VM-2432",
+  "artifact": "01MAF8BKECK773AKM4QRW5MFTS",
+  "title": "A job that succeeds on a retry keeps the error of its failed attempt: the Jobs page and chat follow-ups show a finished job with a red error",
+  "area": "master / jobs",
+  "priority": "3",
+  "where": "packages/master/src/jobs/service.ts finish(): the patch of a successful outcome sets status, result, ended_at and progress, not error",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/repo-job-error-after-success.test.ts"
+  ],
+  "fail": "has no error: AssertionError: expected 'registry not reachable' to be null (status is succeeded, the result is there)\nThe control (a job that succeeds at once) passes.",
+  "reach": "A master job fails, for example because a registry or a git server cannot be reached for a moment, and is tried again (three attempts are the default). A later attempt succeeds. The job is then marked succeeded with its result, and the message of the failed attempt stays in its error field.",
+  "impact": "The job's details in Activity › Jobs print the old error in red under a succeeded job, and the list of recent Nix jobs shows it too. A chat that waits for the job is told \"job … succeeded: <old error>\". The error is also in the API, in `vibem job show`, on progress cards and in the text for a diagnosis. The owner or a controller looks for a problem that is over. No work is lost.",
+  "expected": "A succeeded job has no error. Two other places in the same service clear it already (a job put off until later, and Retry). The failed attempt stays readable in the job's log. SPEC 17.20 and API.md do not say what the field means after a success.",
+  "fix_hint": "Set error to null in the patch of a successful outcome.",
+  "dup_check": "vibem task similar \"job error kept after a successful retry\" --all: nothing on this. findings.json has none for this.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/jobs/service.ts",
+   "packages/master/src/jobs/service.test.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "I read finish(), retry() and every reader of the field in the master, the CLI and the web UI. Most ask for the status failed first; the places named in the impact do not. No comment, SPEC text or test wants the old error kept: the one product test that looks at the field after a success covers a job without a retry. The repro fails as claimed and its control passes. No open task has this cause."
+ },
+ {
+  "slug": "nodb-du-timeout-counts-as-empty",
+  "task": "VM-2433",
+  "artifact": "01MAF8D5DM09XZ44PDXZ5702C7",
+  "title": "A folder that takes longer than two minutes to measure counts as empty: on slow or very full disks the node reports 0 MB, and neither the cleanup nor a run's disk limit works",
+  "area": "node disk cleanup",
+  "priority": "3",
+  "where": "packages/node/src/disk.ts hostDiskFs().du(): a `du` killed at its 120 s limit has printed nothing, and that resolves 0 like a missing path; used by measureDisk() for caches, workspaces, the Nix store and every session folder",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-du-timeout-counts-as-empty.test.ts"
+  ],
+  "fail": "a du that does not finish in time is not taken for 0 MB: Expected \"no measurement\", Received \"reports 0 MB in use\"",
+  "reach": "1. A node keeps its data on a hard disk, an SD card or a network disk, or holds very many small files (package stores, node_modules of kept sessions). 2. Measuring the whole cache or workspace folder with `du` takes more than 120 seconds when the file list is not in memory, or while builds keep the disk busy. 3. The command is killed. It prints its sum only at the end, so there is no output, and the folder counts as 0 MB. 4. The report with 0 replaces the last good one. The next measurement starts at once and usually ends the same way.",
+  "impact": "The node page shows 0 MB for caches or workspaces. The node's disk budget seems almost unused, so the cleanup at 90 % does not start, and the disk fills until less than 10 % of the host's disk is free, which stops new runs. The disk limit of a run whose own folder takes that long is not enforced. Only nodes with slow disks or millions of files are affected.",
+  "expected": "The comment on DiskFs.du: \"0 when it does not exist\", and only then. SPEC 4.7.1: over 90 % the node cleans up, and a run is stopped at 100 % of its limit. An unknown size is no measurement; the heartbeat already keeps the last finished one when a measurement fails.",
+  "fix_hint": "Reject when `du` was killed, so that the measurement fails as a whole and the last good report stays, and log it once. Give the two big folders a much longer limit: the measurement runs in the background, one at a time. The same function takes a Docker that does not answer within 60 seconds for \"no images\" (read, not tested); tell that apart from a node without Docker.",
+  "dup_check": "grep du/disk in bugs-dec.txt; vibem task similar --all \"du timeout disk usage 0 MB\", \"disk usage measurement timeout node reports empty caches\"; findings.json: VM-2421 (the cleanup deletes a cache in use) is another defect. VM-607 is the same kind of mistake (a failed check shown as a clean result) elsewhere.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/node/src/disk.ts",
+   "packages/node/src/disk.test.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "I read du(), measureDisk(), the cleanup, the heartbeat's collector and the master's disk monitor. A rejected measurement is caught there and the last report stays, so the fix is safe; a resolved 0 is taken as it is, and nothing on the master doubts it. The repro uses a real child process with a shortened limit and fails as claimed; its control passes. I dropped one quote: \"over- rather than under-estimated\" in SPEC 4.7.1 is about image layers. How long `du` takes on a slow disk is an estimate, not measured here. No open task has this cause."
+ },
+ {
+  "slug": "nodb-probe-dead-connection",
+  "task": "VM-2434",
+  "artifact": "01MAF8D5EAPMGSSN3Q6P7B7V31",
+  "title": "A machine being added stays offline for good when its connection to the master dies silently: its setup service never notices and does not connect again",
+  "area": "node provisioning probe",
+  "priority": "3",
+  "where": "packages/node/src/probe/client.ts connect(): no ping, no time limit for silence; packages/node/src/probe/ws.ts; the master side (packages/master/src/nodes/probes.ts attach()) sends no pings either and goes on showing the probe as connected",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-probe-dead-connection.test.ts"
+  ],
+  "fail": "a connection that has been silent for an hour is opened again: expected 1 to be greater than 1; the control with a closed connection passes",
+  "reach": "1. A machine runs the line from Nodes › Add node; its setup service (the probe) holds a connection to the master. 2. The connection dies without a goodbye: the master's machine loses power, the new machine suspends or changes its network, or a router or VPN drops the idle connection. Nothing is sent between two setup commands, so idle times are long. 3. The probe only waits. With nothing to send it never gets an error, so its reconnect never starts. 4. The master shows the machine as connected until it sends a command, which then waits for its full time limit plus 15 seconds.",
+  "impact": "The machine cannot be set up any further until someone restarts the `vibem-probe` service on it or runs a new line from Add node. The UI gives no hint. It happens only while machines are being added, or while a finished one still has its probe.",
+  "expected": "The header of probe/client.ts: \"Reconnects with back-off\". The node agent got a time limit for silence for the same reason (VM-601), and the master already pings the browsers' event connections.",
+  "fix_hint": "Master: ping every probe connection every 30 seconds and end one that does not answer, as events/ws.ts does. Probe: close and connect again when neither a message nor a ping has come for about 90 seconds. Start that limit only after the first ping, so that a probe on an older master does not reconnect for nothing.",
+  "dup_check": "grep probe in bugs-dec.txt; vibem task similar --all \"provisioning probe dead connection never reconnects\", \"provisioning probe reconnect ping\"; findings.json. Closest: VM-601 (done; the node agent's connection, never covered the probe) and VM-176 (done; other ends of the probe).",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/node/src/probe/**",
+   "packages/master/src/nodes/probes.ts",
+   "packages/master/src/nodes/probes.test.ts",
+   "packages/master/src/api/provision.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "I read the probe's client, its entry point and service file, the master's probe service and the route: no ping, no time limit and no watchdog on either side. I opened a real TLS connection with the probe's WebSocket library and looked at the socket: TCP keep-alive is off on both ends, so the system does not notice either. The repro fails as claimed, and its control (a closed connection is opened again) passes. VM-601 fixed only the node agent, so this is a sibling and not a regression; I corrected that field. No open task has this cause."
+ },
+ {
+  "slug": "nodb-probe-df-partial",
+  "task": "VM-2435",
+  "artifact": "01MAF8D5EFQVEZF958RM8H2Z2B",
+  "title": "The inventory of a machine being added lists no disks at all when one of its mounts is broken, for example a network folder whose server is gone",
+  "area": "node provisioning probe",
+  "priority": "3",
+  "where": "packages/node/src/probe/inventory.ts collectInventory(): `filesystems: df.code === 0 ? parseDf(df.stdout) : []`",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-probe-df-partial.test.ts"
+  ],
+  "fail": "one broken mount does not hide the others: expected [] to deeply equal [ { mount: '/', fs: 'ext4', size_gb: 457.3, free_gb: 251.5 } ]\nThe control (every mount answers) passes.",
+  "reach": "1. A machine that is being added has a mount that answers with an error: a network folder that no longer exists on its server (\"Stale file handle\"), an sshfs or rclone mount whose helper program died (\"Transport endpoint is not connected\"), or a failing disk (\"Input/output error\"). 2. The setup service runs `df`. It prints all healthy filesystems, complains about the broken one and exits with 1. 3. The service throws the whole output away because of the exit code. Unlike for the list of block devices, it adds no note.",
+  "impact": "The setup page shows \"—\" for the disks, and the agent that sets the machine up gets no free space for its plan and has to find it out by itself. Nothing else fails. Only machines with a broken mount are affected.",
+  "expected": "The inventory reports the machine's filesystems; only \"a missing tool leaves its field empty\" (inventory.ts). The node's own disk check handles the same behaviour of `du` (disk.ts: \"exits 1 when it cannot read some entries but still prints a total\").",
+  "fix_hint": "Read the output whatever the exit code is (parseDf() gives an empty list for empty text), and add a note when the code is not 0.",
+  "dup_check": "grep probe/df in bugs-dec.txt; vibem task similar --all \"probe inventory filesystems empty df exit code\"; findings.json: nothing close.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/node/src/probe/inventory.ts",
+   "packages/node/src/probe/probe.test.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "The first version was wrong about the cause: it blamed the desktop mounts of a logged-in user. The probe runs as root, and for root the kernel answers such a mount with success and size 0, which `df` leaves out with exit code 0. I checked that in the sources of the kernel and of `df`, and by running the real `df` with simulated answers: size 0 and \"Permission denied\" give exit 0, while a stale network folder, a dead helper and a disk error give exit 1 with all other filesystems printed. So the defect is real, but rarer than claimed. I rewrote the title, the way there and the test's comment. The repro fails and its control passes."
+ },
+ {
+  "slug": "runx-peak-memory-of-resumed-work-run",
+  "task": "VM-2436",
+  "artifact": "01MAF8FGZVTY9293TN4M99BSZC",
+  "title": "A work run that was resumed after a usage limit records only the peak memory of its last part, so its run page is wrong and later runs may get too low a memory default",
+  "area": "runs, memory statistics",
+  "priority": "3",
+  "where": "packages/master/src/runs/dispatch.ts:757 (NodeRunDispatcher.onExit: the earlier value is read only for mode controller and chat; every other run.exit replaces resources_used). The pids peak in the same object is replaced for every mode, controllers and chats too.",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/runx-peak-memory-of-resumed-work-run.test.ts"
+  ],
+  "fail": "work run: AssertionError: expected 300 to be 6000 (resources_used.peak_memory_mb)\ndefault limit of the mode after five such runs: AssertionError: expected 384 to be greater than or equal to 6000\nControl: a controller with the same two exits keeps 6000.",
+  "reach": "1. A dev, test or merge run hits its usage limit after more than 5 minutes of work. Its node keeps the session and reports the peak memory of that container; the master stores it and the run waits. 2. After the reset, or on another account, the run goes on in a new container. 3. The node measures that container from zero and reports its peak at the end. The master writes this value over the first one, and the note that something was killed for memory with it. The same happens to a run the owner took over: every answer is a part of its own.",
+  "impact": "The run page, `vibem run show` and the memory statistics show the memory of the last part only. This is not rare: on the project's own installation 20 runs were resumed after a limit in two weeks, 8 of them among the 215 runs of the last week, and one of those shows 104 MB for a dev run. The second effect is weaker: where the config leaves memory unset, the newest 50 runs of a mode set the default request and limit of the next ones. A few wrong values among 50 hardly move them; in a young project with 5 to 20 measured runs the largest one sets the limit, and it can come out too low. A run killed for that is started again with more memory by itself, so work is delayed, not lost.",
+  "expected": "SPEC, 'Peak memory per run' (VM-441) and 'Per-mode memory from data' (VM-974): sessions with several parts report a peak on each part's run.exit and 'the master keeps the highest peak and any OOM'. The sentence names controllers and chats, the only sessions with several parts before VM-1677 let work runs resume.",
+  "fix_hint": "Merge with the stored value for every run that already had an earlier part, not by mode; take the highest pids peak too. The last assertion of 'keeps its highest peak' in dispatch.test.ts (a work run's single exit is stored as reported) was written before work runs could resume and has to change.",
+  "dup_check": "grep memory|peak in bugs-dec.txt and findings.json; vibem task similar --all \"peak memory of a resumed run overwritten\": VM-441, VM-442, VM-974, VM-1311 (all done, built it), none about work runs with several segments",
+  "regression_of": "VM-974",
+  "evidence": "Activity log of the real installation: 21 run.limit_resumed events of 20 runs since 2026-12-08; run 01M9WB1XA33FHW3FVWFMBF2EN3 (dev, resumed) shows a peak of 103.6 MB.",
+  "paths": [
+   "packages/master/src/runs/dispatch.ts",
+   "packages/master/src/runs/dispatch.test.ts",
+   "docs/SPEC.md"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "Read onExit, the node's exit path (it forgets the peak after each run.exit and keeps the session only after 5 minutes of work), the measured defaults and all readers of the value; nothing merges the parts later. The repro fails on 300 instead of 6000 through the real resume path, and the controller control passes. Lowered from P2 to P3: the wrong number is common, but the default moves only when many runs or the largest of a few are affected, and a run killed for memory is retried with more. No open task covers it (VM-1805 is about progress, VM-2332 about the status)."
+ },
+ {
+  "slug": "nrem-root-plan-on-namesake",
+  "task": "VM-2437",
+  "artifact": "01MAF8FH0986AFQRQNG76VN676",
+  "title": "Root commands the owner approved for one node (OS updates, repairs) run on another machine that is just being added, when both machines have the same host name",
+  "area": "nodes / diagnostics and update plans",
+  "priority": "3",
+  "where": "packages/master/src/doctor/diagnostics.ts probeOfNode(): the last fallback takes any connected probe whose host name equals the node's name; it checks neither the architecture nor whether that probe is being set up as another node. Used by inspect(), fix() and the brief there and by packages/master/src/nodes/update-plan.ts apply(), which also removes that probe afterwards",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/nrem-root-plan-on-namesake.test.ts"
+  ],
+  "fail": "2 failed, 2 passed (controls)\nfix: expected { answer: 'no_probe', ran: [] }, received { answer: 'ran', ran: ['living room: apt-get -y dist-upgrade'] }\nupdate plan: the same, and removed: ['01JPROBE…'], the probe of the machine that is being set up",
+  "reach": "1. A machine joined as `raspberrypi` (`vibem-node join` takes the host name when no name is given; `debian` or `ubuntu` are as common). A joined node has no probe any more. 2. The owner adds a second machine with the same host name under another name, \"living room\". Its probe stays connected during the setup, which can wait for hours or days for his approval. 3. The global controller proposes OS updates or a repair for the node `raspberrypi`; the owner approves the card, which names the node. 4. Without a probe on the node the call should answer 409 `no_probe`. Instead the host name matches the other machine, and the steps run there as root.",
+  "impact": "A package upgrade, a service restart or a reboot happens on the wrong machine in the middle of its setup, and after an update plan that machine's probe is uninstalled, so its setup stops. The node that needed the change gets nothing, but the result says \"all steps ok\". `vibem diag inspect` reads the wrong machine's logs, so the controller draws wrong conclusions. Rare: two machines with one host name, both actions at the same time.",
+  "expected": "SPEC 17.37: inspect and fix go \"through the machine's connected probe\". SPEC 17.36 and API.md: an update plan runs \"through the connected probe on the node's machine\", else 409 `no_probe`. DECISIONS (VM-30) matches the probe \"by name/hostname\" to find the node's own machine, not another one.",
+  "fix_hint": "Take the host name only as a last hint: skip a probe that has an open setup session for another node name, whose architecture differs from the node's, or when several nodes or probes share the host name. Then answer `no_probe` and name the skipped probe, so that the caller can pass `--probe`.",
+  "dup_check": "bugs-dec.txt: probe, hostname, wrong machine; `vibem task similar --all \"fix plan or inspect runs on the wrong machine: probe matched to node by hostname\"`: nothing close (VM-136, VM-196 and VM-30 are the features).",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/doctor/diagnostics.ts",
+   "packages/master/src/nodes/update-plan.ts",
+   "packages/master/src/doctor/diagnostics.test.ts",
+   "packages/master/src/nodes/update-plan.test.ts"
+  ],
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "Read probeOfNode and its four callers, the join code (host name as the default node name), the join token code (a second node of the same name is refused, so the owner must choose another one, and only the host name collides) and SPEC, API and DECISIONS. No caller checks the match again, and neither the approval nor the call shows which probe was taken; only the result names it. Both tests fail as claimed, both controls pass. Not a security hole: both machines are the owner's, only the owner and the global controller can call this, and the owner approved the commands, so it stays out of private/. No duplicate (VM-2358 is about plans that are always refused)."
+ },
+ {
+  "slug": "cfgx-needs-secrets-holds-too-much",
+  "task": "VM-2438",
+  "artifact": "01MAF8H127EHW4W84230079CB4",
+  "title": "A missing secret holds runs that do not need it: one of a global automation stops every project, one of a switched-off automation or MCP server stops its project",
+  "area": "projects / needs secrets",
+  "priority": "2",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. One notification webhook without its secret stops all dev, test and merge work of all projects, although runs do not use it; the rule itself would only fail its own delivery. With N projects the owner gets N cards that say the project needs the secret, and none says that the rule is a global one.\n2. All dev, test and merge runs of the project stand still for something no run uses. Switching the thing off, the natural reaction to the inbox card, does not clear the hold; only deleting the server/rule or storing a dummy secret does. The card does not say that.",
+  "reach": "\n1. 1. Settings › Automations has a global webhook rule signed with a vault secret. 2. The owner deletes that secret (DELETE /secrets/:name answers 200 although it is used), or imports the global settings on a new master, where secrets do not travel. 3. The secret.* / automation.* event calls reconcileAll(): every project gets its own card, holdMessage() is non-null for each, RunService answers 409 and the scheduler starts nothing.\n2. 1. A project has an MCP server (or a webhook automation) with a vault secret. 2. The owner switches it off and deletes the secret (DELETE /secrets/:name answers 200), or imports the project onto another master without that secret and switches the server off instead of adding it. 3. holdMessage() stays non-null: RunService refuses starts with 409 needs_secrets and the scheduler skips the project.",
+  "where": "\n1. packages/master/src/projects/secret-needs.ts:72 ProjectSecretNeeds.missing(): automations.list({ project_id }) also returns the global rules (db/repositories/automations.ts:46 list, `or(eq(project_id), isNull(project_id))`); the other callers (projects/trash.ts:185, projects/config-sync.ts:198) filter them out, this one does not\n2. packages/master/src/projects/secret-needs.ts ProjectSecretNeeds.missing(): the loops over mcpCatalog.list() and automations.list() do not look at `enabled`",
+  "fail": "\n1. 1 failed, 1 passed (control: a project rule holds its project only). Two projects, one global webhook rule, its secret deleted: `expected [ 'needs_secrets', 'needs_secrets' ] to not include 'needs_secrets'`: a dev run of both projects is refused with 409.\n2. 2 failed, 1 passed (control). `expected [ { name: 'SHOP_MCP_TOKEN', where: ['MCP server shop-tools'] } ] to deeply equal []` for a server with enabled: false; the same with SHOP_HOOK / `automation notify` for a rule with enabled: false.",
+  "expected": "\n1. docs/API.md GET /projects/:id/secret-needs and docs/SPEC.md \"Needs secrets\" (VM-1517): what the project uses, \"its MCP servers and automations\". For MCP servers the code filters by project.\n2. docs/API.md GET /projects/:id/secret-needs: \"what the project uses that this master lacks\". A disabled server is not used: runs/dispatch.ts:1694 and :1705 render only enabled entries, and automations/service.ts:294 runs only enabled rules.",
+  "fix_hint": "\n1. Filter `rule.project_id === project.id` in missing(). A missing secret of a global rule can be reported by the rule itself (its failed execution already raises an item).\n2. Skip servers with enabled === false and rules with enabled === false in missing(). The mcp.* and automation.* events already trigger reconcile(), so enabling one again raises the hold.",
+  "verification": "\n1. Read by a second person: the list function returns the project rules and the global ones, as its own comment says, and this caller does not filter, while it does filter MCP servers by project. The repro fails for a global rule; the control (a rule of one project holds that project only) passes.\n2. Read by a second person: neither the loop over MCP servers nor the one over automations looks at the enabled switch. The repro fails for both; the control passes.",
+  "dup_check": "See the task.",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/cfgx-global-automation-secret-holds-all.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/cfgx-disabled-needs-secrets.test.ts"
+  ],
+  "paths": [
+   "packages/master/src/projects/secret-needs.ts",
+   "packages/master/test/project-secret-needs.test.ts"
+  ],
+  "regression_of": "",
+  "evidence": "none",
+  "acceptance": [
+   "docs/API.md GET /projects/:id/secret-needs and docs/SPEC.md \"Needs secrets\" (VM-1517): what the project uses, \"its MCP servers and automations\". For MCP servers the code filters by project.",
+   "docs/API.md GET /projects/:id/secret-needs: \"what the project uses that this master lacks\". A disabled server is not used: runs/dispatch.ts:1694 and :1705 render only enabled entries, and automations/service.ts:294 runs only enabled rules."
+  ]
+ },
+ {
+  "slug": "security-42",
+  "task": "VM-2439",
+  "artifact": "01MAF8H909M4750TC6E3R54W0P",
+  "title": "Security finding, details only in the task until it is fixed",
+  "area": "security",
+  "priority": "2",
+  "repro": [
+   "attached to the task"
+  ],
+  "private": true
+ },
+ {
+  "slug": "runx-agent-step-run-survives-crash",
+  "task": "VM-2440",
+  "artifact": "01MAF8H9P8SGM4Y5Q9AWQN1BEQ",
+  "title": "After a master crash the agent run of a pipeline step works on although its pipeline run has ended as failed: its token cap is off, and a rerun starts a second run beside it",
+  "area": "pipelines, agent steps",
+  "priority": "3",
+  "where": "packages/master/src/pipelines/executor.ts:741 (PipelineRunService.recover() ends or requeues the pipeline run and does not look for the step's run); packages/master/src/pipelines/targets/agent.ts:163 (run(): the cap, timeout and stop live only in this loop)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/runx-agent-step-run-survives-crash.test.ts"
+  ],
+  "fail": "AssertionError: expected { agent_run: 'running', stopping: false } to match object { stopping: true }\n(the pipeline run is already 'failed: interrupted by a master restart: rerun it from the step')",
+  "reach": "1. A pipeline with an agent step runs: the step has started an agent run and looks every 2 s whether it is done. 2. The master process dies (crash, out of memory, power cut, kill). A normal stop or an update is not affected: the step is aborted, and a stop that cannot be sent waits for the node. 3. At the next start the pipeline run ends as failed, or goes back to the queue when the step is marked resume_after_restart. 4. The agent run is still alive on its node, which reconnects and keeps it. Only the step's loop in the dead process would have stopped it.",
+  "impact": "The run works on until it is done or its mode's time limit ends it. The step's token cap no longer counts, and its verdict goes nowhere. A rerun from that step, or the automatic resume, starts a second run with the same instruction (from reading; the repro shows only that the first is not stopped). The loss is the usage of one run and one run slot for that time; no work is lost, and the runs list shows the run. Rare: it needs a crash during an agent step. The project's own installation has none among its 1320 runs of December.",
+  "expected": "SPEC 17.45.10: 'Timeout, cancel and shutdown stop the run', and its tokens are watched during the run: past the cap it is stopped. A crash is not named, but the recovery itself treats the step as interrupted.",
+  "fix_hint": "When the start-up recovery ends or requeues a pipeline run, stop the active agent runs that belong to it (their pipeline_step names the pipeline run). The stop can be left pending until the node is back, as it is at a normal shutdown. VM-2258 (scripts on nodes) needs a similar step at the same place.",
+  "dup_check": "vibem task similar --all \"agent step run goes on after master crash\": VM-2258 (open) is the same for scripts on a node, a different mechanism (script.stop), and its paths do not cover agent runs; VM-2261 and VM-2036 are other defects",
+  "regression_of": "",
+  "evidence": "none; 0 of the 1320 runs since 2026-12-01 on the real installation are agent steps",
+  "paths": [
+   "packages/master/src/pipelines/executor.ts",
+   "packages/master/src/pipelines/targets/agent.ts",
+   "packages/master/src/app.ts",
+   "packages/master/src/pipelines/*.test.ts",
+   "packages/master/test/scenarios-pipeline-agent.e2e.test.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "Read the recovery, the agent step, the soft and hard stop of a run and every use of pipeline_step: nothing else ends or adopts the run after a crash. Objection tried: does a normal restart, as with every update, leave it behind too, like the scripts of VM-2258? By reading no: the stop is stored as pending and sent when the node is back (VM-2014). The repro starts the real app on the database a crash leaves and fails on `stopping: false`, while the pipeline run is already failed. Lowered from P2 to P3: a crash at that moment is rare, no work is lost, and the cost is bounded by the mode's time limit."
+ },
+ {
+  "slug": "runx-takeover-reply-unpauses-loop",
+  "task": "VM-2441",
+  "artifact": "01MAF8H9PN45W21RN6KE7RM9Q9",
+  "title": "While a run the owner took over answers a message, the scheduler starts other runs in the project: the promised pause holds only between the answers",
+  "area": "scheduler, takeover",
+  "priority": "3",
+  "where": "packages/master/src/scheduler/service.ts:349 (tick()), :647 (sidePass()) and :798 (status()): taken-over runs are looked for among the runs with status idle only",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/runx-takeover-reply-unpauses-loop.test.ts"
+  ],
+  "fail": "AssertionError: expected [ { mode: 'dev', project: 'shop', run: '01M8...' } ] to deeply equal []\nControl: with the same run in status idle nothing starts.",
+  "reach": "1. A project where more than one run may work: `workflow.mode` parallel with max_dev_runs above 1 (the repro), or the default mode with open lanes (from reading: a dev run per free lane starts). 2. The owner takes over a run and sends it a message. 3. The message resumes the session: its status goes from idle to starting and running, the takeover mark stays. 4. The next pass, every 15 s, looks for taken-over runs only among the idle ones, finds none, and starts runs for the next free tasks.",
+  "impact": "The owner took the run over to work alone in the project. While he waits for an answer, new runs start, use the accounts and merge into the same branch. When the answer is there nothing new starts, but the runs that were started go on. The scheduler status does not say 'taken over' during the answer either. A project with one run at a time (default mode, no lanes) is not affected, except that design variants can start there.",
+  "expected": "SPEC 6.6: 'the scheduler starts nothing in the project meanwhile', until `Release`. The comment at the check says 'pauses its project's loop until release, idle or not'; the code looks at idle runs only.",
+  "fix_hint": "Collect the projects with a taken-over run from all runs that have not ended (queued, starting, running, idle) in one helper and use it at the three places: the pass, the design variant pass and the status.",
+  "dup_check": "grep takeover in bugs-dec.txt and findings.json; vibem task similar --all \"takeover pause project loop while answering\": nothing on the scheduler; step-takeover-message-ends-run is about the message ending the run",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/scheduler/service.ts",
+   "packages/master/src/scheduler/service.test.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "Read the scheduler's pass, the design variant pass, the status, the start of a run and the owner's message path: the message sets starting without clearing the mark, and no other place holds the project back. SPEC and the code comment both state the intent, and no decision limits it. The repro fails with a second dev run started beside the answering one; the control with the idle run passes. I corrected the reach: the default mode is affected too once lanes are open. No task covers it."
+ },
+ {
+  "slug": "runx-full-disk-on-master",
+  "task": "VM-2442",
+  "artifact": "01MAF8NQ1B3322JASCF6DJA0CT",
+  "title": "Full disk on the master: a cut-short artifact is stored as complete, and building the package index or attaching an uploaded text file ends the whole master process",
+  "area": "artifacts, attachments, CLI downloads",
+  "priority": "3",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. A test report, screenshot or log is damaged although the run was told that it is stored. It shows only when somebody opens it, and the original may be gone with the run's container by then. In the same way a chat attachment on the node or a file downloaded with the CLI can be cut short (read, not tested). Rare: the disk has to run full within the last piece.\n2. All open connections, chats and jobs of the master stop until its supervisor starts it again. An index job has two attempts, so it runs once more after the restart and ends the master a second time if the disk is still full; so does every later search. Rare: it needs a full disk at that moment. But that is when the owner needs the UI to clean up.",
+  "reach": "\n1. 1. The disk of the master's data folder has less room left than the next piece of the artifact needs. 2. The system then writes what still fits and says how much that was; the code does not look at this number. Only the next write would fail. 3. When the short write is the last piece, no next one comes: always for a file handed over in one piece (small attachments, CI logs), for a streamed upload only when it happens in its last piece of about 64 KB. 4. The artifact is recorded with the size and checksum of the whole file. The record itself also needs the disk; it succeeds as long as the database can reuse space in its own files, else the upload fails as it should.\n2. Way 1: somebody searches a package for a nixpkgs revision without an index yet, or asks for the update preview, and a job writes the index on the master. Way 2: somebody sends a message with an uploaded text file (a log); the master writes a second copy with the secrets taken out. When the disk of the master's data folder is full or its quota is used up, the write fails. The file stream reports the error to a listener that is not there, and Node ends the process. The code's own error path, which removes the partial file, comes too late.",
+  "where": "\n1. packages/master/src/artifacts/local-store.ts:48 (put(): `await fh.write(chunk)` ignores bytesWritten); the same line in packages/node/src/attachments.ts:106 (saveStreamed(), counts chunk.length) and packages/cli/src/io.ts:104 (writeStream())\n2. packages/master/src/packages/nixpkgs.ts:123 (writeIndex(): createWriteStream without an 'error' listener; the wait for 'drain' at :144 would also never end after an error) and packages/master/src/runs/attachments.ts:286 (redactFile(): the same for the redacted copy of an uploaded text file)",
+  "fail": "\n1. AssertionError: expected { stored: { size: 307200, sha256: 'def8...' }, on_disk: 102400 } to deeply equal { error: Any<String> }\nControl: without a limit all 307200 bytes are on disk.\n2. Index: AssertionError: expected [ 'ENOSPC: no space left on device, write' ] to deeply equal []\nUploaded log: the same with 'ENOENT: no such file or directory, open ...'\n(the list holds the exceptions nobody caught; the master has no handler for them, so Node ends it)\nControls: with room on the disk the index is written and the log is attached.",
+  "expected": "\n1. The header of local-store.ts: a failed write 'aborts the write and removes the partial file'. The stored size and checksum describe the stored content (SPEC 17.5).\n2. Both functions have an error path of their own (close the file, remove it, pass the error on), so the job fails with the reason or the message is refused, and the master goes on (SPEC 17.32: search and preview are jobs).",
+  "fix_hint": "\n1. Use `fh.writeFile(chunk)` or `fh.appendFile(chunk)`, which repeat until all bytes are written, or loop over bytesWritten. The same change in the two other places. 2. Write the index through `pipeline()` from an async generator, and give the copy's stream an 'error' listener (its write callbacks already pass the error on). The other file streams of the master use `pipeline()` already;",
+  "verification": "\n1. Read the store, the upload service and the two sibling writers: nothing compares the bytes on disk with the size afterwards, also not with the Content-Length. Node's FileHandle.write() is a single write and returns the count; writeFile() and streams repeat it. The repro limits the file size of a child process, which shortens a write exactly as a full disk does: 100 of 300 KB stored, success reported; the control passes. Objection tried: the database entry would fail on a full disk too; not always, so the reach is narrower than first written. Keep P3.\n2. Read writeIndex, its job and every createWriteStream in the master, node and CLI: all others go through pipeline() or have a listener, except the redacted copy of an uploaded file, which I added with a test. The master registers no handler for uncaught exceptions. The repro fails on the list of uncaught errors in both cases, both controls pass; a device that is always full stands in for the disk, and for the copy a missing folder, which gives an error on the same stream. The preview job has one attempt and so ends the master only once.",
+  "dup_check": "See the task.",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/runx-artifact-cut-short-on-full-disk.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/runx-nixpkgs-index-full-disk-crash.test.ts"
+  ],
+  "paths": [
+   "packages/master/src/artifacts/local-store.ts",
+   "packages/master/src/artifacts/*.test.ts",
+   "packages/node/src/attachments.ts",
+   "packages/node/src/attachments.test.ts",
+   "packages/cli/src/io.ts",
+   "packages/master/src/packages/nixpkgs.ts",
+   "packages/master/src/packages/nixpkgs.test.ts",
+   "packages/master/src/runs/attachments.ts",
+   "packages/master/src/runs/attachments.test.ts"
+  ],
+  "regression_of": "",
+  "evidence": "none",
+  "acceptance": [
+   "The header of local-store.ts: a failed write 'aborts the write and removes the partial file'. The stored size and checksum describe the stored content (SPEC 17.5).",
+   "Both functions have an error path of their own (close the file, remove it, pass the error on), so the job fails with the reason or the message is refused, and the master goes on (SPEC 17.32: search and preview are jobs)."
+  ]
+ },
+ {
+  "slug": "gitx-gitea-open-pull-taken-as-merged",
+  "task": "VM-2443",
+  "artifact": "01MAF8NQ1NQTQKJ75H3T4ERGQY",
+  "title": "On Gitea a release merge can report success without merging when over 50 pull requests are open: the older one for the same branches is not found, and the old commit is released",
+  "area": "git providers / Gitea merges",
+  "priority": "3",
+  "where": "packages/master/src/git/gitea.ts mergeBranch (after a create refused with \"already\" it answers `up_to_date` when findOpenPull finds nothing) and findOpenPull (reads one page, `pulls?state=open&limit=50`); openPullRequest uses the same lookup",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/gitx-gitea-open-pull-taken-as-merged.test.ts"
+  ],
+  "fail": "1 failed, 1 passed (the control: 10 younger pull requests, merged)\nAssertionError: {\"succeeded\":true,\"merged\":false}: expected true to be false",
+  "reach": "1. A project on Gitea or Forgejo has a pipeline that merges develop into main, and a pull request for the same two branches is open: a standing release pull request, or one that an earlier merge left open (mergePull gives up after 30 seconds without closing it). 2. 50 or more younger pull requests are open, for example from a dependency bot or from runs that integrate by pull request. 3. The merge step asks Gitea for a new pull request; Gitea refuses, because one exists. VibeMachine looks for it on the first page of 50, newest first, and does not find it. 4. It takes that for \"nothing to merge\"; the step logs \"main already contains develop: nothing merged\" and ends green.",
+  "impact": "The next steps (tag, deploy) release the old state of main, and the pipeline is green. It repeats until somebody closes the older pull request. A run's end merge uses the same answer and would count as merged (read, not tested). A run that should update its open pull request fails with \"Gitea refused the pull request\" instead (read, not tested). Rare: it needs more than 50 open pull requests.",
+  "expected": "The comment in mergeBranch says that \"a pull request for them is already open\", and the code then merges it. The pipeline step treats `up_to_date` as \"already contains\" (pipelines/targets/git.ts), so a merge that did not happen must not get that answer.",
+  "fix_hint": "Ask Gitea for the pull request of the two branches (`GET /repos/{owner}/{repo}/pulls/{base}/{head}`) or read all pages. When none is found, answer `up_to_date` only if a compare shows that the base has every commit of the head, else fail.",
+  "dup_check": "See the task.",
+  "evidence": "none; the 409 text and the newest-first order are not in a recorded fixture, they come from comments in gitea.ts",
+  "paths": [
+   "packages/master/src/git/gitea.ts",
+   "packages/master/src/git/git.test.ts"
+  ],
+  "regression_of": "",
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "Read mergeBranch, mergePull, findOpenPull, listPullRequests and the pipeline's git step. The branch heads are compared only for equality before the create, so nothing corrects the wrong answer afterwards. Test: the real provider and the real pipeline step against a hand-made Gitea; the control with 10 younger requests merges, with 50 the step ends green and main has not moved. No recorded answer of Gitea backs the 409 text and the order of the list; both follow the code's own comments and pattern (\"already open\", \"newest first (Gitea's default order)\"). GitHub asks for the exact pair of branches and is not affected."
+ },
+ {
+  "slug": "auth-node-env-secret-rename",
+  "task": "VM-2445",
+  "artifact": "01MAF8NQ2BKETMBENZBRPVEXSV",
+  "title": "Renaming a vault secret breaks the node env variables that take their value from it: the rename reports success, and later runs on that node start without the variable",
+  "area": "secrets / node env",
+  "priority": "3",
+  "where": "packages/master/src/app.ts:1008-1050, 1126 and 2329-2430 (the list of places that use a secret has no entry for the env of nodes); packages/master/src/secrets/inline.ts InlineSecrets.rename() moves only listed references; readers: app.ts:2563 (runs) and app.ts:6202 (terminals)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/auth-node-env-secret-rename.test.ts"
+  ],
+  "fail": "used_by of a secret a node env var names: expected [] to deeply equal [ ObjectContaining{ label: 'pi' } ]. After the rename (200): expected {} to deeply equal { HUB_LOGIN: 'fake-…' } (nothing reaches the run any more).",
+  "reach": "1. The owner passes a secret into runs through a node: a node env variable HUB_LOGIN that takes its value from the secret HF_TOKEN (node page or `vibem node env`). 2. He renames the secret (Settings › Secrets, or `vibem secret rename`). Nothing names the node as a user of it, and the rename succeeds. 3. The node still says HF_TOKEN. At the next session start the master does not find that secret, writes a warning into its own log and leaves the variable out.",
+  "impact": "Every run and terminal in the variable's scope on that node misses the credential, until the owner sets the variable again. The agent sees a failed login or download; the reason stands only in the master's log. The secrets list also names no user of this secret, so the owner may take it for unused and delete it. Rare: it needs a node env variable with a secret, and a rename.",
+  "expected": "API.md PATCH /secrets/:name (VM-105): 'every reference follows in the same transaction', and a reference that cannot follow refuses the whole rename (409 in_use). SPEC on renames: 'a secret is renamed with all its used_by references in one transaction'.",
+  "fix_hint": "Register the env of nodes as one more place that uses secrets, with a label such as `env HUB_LOGIN of node pi`, and rewrite the name there on a rename, next to the MCP and pipeline entries. Extend the rename test that uses a secret everywhere, and the lists in API.md.",
+  "dup_check": "grep secret/rename in bugs-dec.txt, vibem task similar 'renaming a secret leaves node env variables behind' --all. Closest: VM-2190 (done, pipelines were the last forgotten source), VM-2296 (pipeline runs and old versions), VM-2322 (renaming the Vault integration, external refs)",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/app.ts",
+   "packages/master/src/secrets/inline.ts",
+   "packages/master/test/secret-rename.test.ts",
+   "docs/API.md"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "Compared every place that reads a secret by its name with the list of registered users: accounts, git providers, integrations, settings, repos, mirrors, automations, MCP servers and pipelines are there, the env of nodes is the one that is missing. API.md's list of what follows does not name it either, but nothing says it is left out on purpose, and the rename does not refuse. The repro goes through the real routes; both tests fail (no user listed; the variable is gone after a rename that answered 200). VM-2190 fixed the same gap for pipelines, VM-2322 is about renaming an integration."
+ },
+ {
+  "slug": "gitx-registry-cleanup-both-ways",
+  "task": "VM-2444",
+  "artifact": "01MAF8NQ20S7223ZJJJW22EZA3",
+  "title": "Built-in registry cleanup: the disk of deleted buildx images and of replaced tags is never freed, while a push that runs during the cleanup can lose its layers and fail",
+  "area": "registry / built-in store",
+  "priority": "2",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. For such projects the master's data disk grows by the changed layers of every push, without limit; a full disk stops the master. The cleanup lists the versions as deleted and counts them as freed, only its log and `gc_bytes` say that nothing went. The per-project numbers do not show the lost space, only the store's total on the Usage page does. The owner can free it only by deleting files by hand or by asking the registry for each digest.\n2. The push of a deploy or run image fails with \"unknown upload\" or \"unknown blobs\", which does not point to the cleanup. Nothing stays broken: a second push sends the layer again from the start and works. Rare, because the cleanup must fall into the push.",
+  "reach": "\n1. 1. The built-in registry is the default. 2. A project pushes its image with `docker buildx build --push` or for several architectures: the registry gets the image by its digest and an index under the tag. Or it pushes one moving tag such as `latest`, or the same tag again after a rebuild. 3. The daily cleanup (03:30, keep 2) deletes the index. The image below it has no tag, so nothing lists or deletes it, and the garbage collection keeps its layers because its manifest is still there. After a re-push of a tag the former image is in the same state, and no cleanup ever sees it. The recipe of the SPEC (a plain `docker build` in a run, one tag per commit) is not affected.\n2. The cleanup runs daily at 03:30, on `POST /registry/cleanup` and from the Prune dialog, and ends with the garbage collection. Case 1: a node pushes a large layer over a slow line for more than an hour; the collection removes the upload's state file, and the request that ends the upload answers 404. Case 2: the push asks for a layer, hears that the registry has it and skips it; only the old version that this cleanup deletes still had that layer, so the layer goes too, and the manifest is refused with 400.",
+  "where": "\n1. packages/master/src/registry/builtin/store.ts collect(): every manifest of a repository counts as in use, with or without a tag or an index naming it; deleteManifest() removes only the one manifest; packages/master/src/registry/cleanup.ts versions() lists tags only, so nothing ever asks for the others\n2. packages/master/src/registry/builtin/store.ts collect(): an upload is judged by its state file, written once in startUpload(); a layer by its link's age, which is not renewed when a push asks for the layer (http.ts, HEAD blob)",
+  "fail": "\n1. 2 failed, 1 passed (the control: images pushed straight under their tag are freed)\nbuildx: deleted is [['v1']] as expected, then the layers still stored: expected ['v1','v2','v3'] to deeply equal ['v2','v3']\ntag pushed four times: expected ['build-1','build-2',…(2)] to not include 'build-1'\n2. 2 failed, 1 passed (the control: an upload that began 50 minutes ago)\n70 minutes: promise rejected \"RegistryError: unknown upload\" (404 BLOB_UPLOAD_UNKNOWN)\nskipped layer: promise rejected \"RegistryError: the manifest references unknown blobs\" (400 MANIFEST_BLOB_UNKNOWN)",
+  "expected": "\n1. SPEC 17.40: \"The policy keeps current + previous per image: job `registry.cleanup` deletes the rest\"; \"On the built-in registry a cleanup ends with a garbage collection: blobs no manifest references any more (older than 1 h) go\". The comment in cleanup.ts says of it: \"that is what frees the disk\".\n2. SPEC 17.40: \"blobs no manifest references any more (older than 1 h, so a running push is safe) and abandoned uploads go\". An upload that still gets data is not abandoned.",
+  "fix_hint": "\n1. Start the collection from the tags: a manifest is in use when a tag names it, when an index in use lists it, or when it is younger than the grace time; remove the other manifests first, then count the layers. Decide and document two things: whether the former image of a moving tag counts as \"previous\", and that an image somebody pins by digest goes once it has no tag. Fix it together with gitx-registry-cleanup-breaks-long-push (same function).\n2. Judge an upload by the newer of its two files, and never remove one that is being written. Renew the time of the layer link and of the blob when a client with push access asks for the layer, mounts it or uploads it again. Do it with gitx-registry-cleanup-frees-nothing: once untagged images are collected, case 2 becomes more likely.",
+  "verification": "\n1. Read the store, its HTTP layer, the cleanup job, SPEC 17.40 and VM-292/VM-317. Nothing else removes an untagged manifest: no sweep, no other job, and deleting the index does not touch its images. No document says that untagged manifests are kept on purpose. The repro pushes over the real `/v2/` routes and runs the real job; the control (one tag per image) is freed, both other cases are not. I corrected the reach (the SPEC's own build recipe is not affected) and the impact (the Usage page does show the store's total). VM-2262 (which version is deleted) is another cause.\n2. Read the store and all upload and blob routes: nothing renews the state file or the link, and the cleanup job does not wait for running pushes. Docker sends a layer in one request, so the state file keeps the start time during the whole upload, as in the test. Both cases fail with the claimed errors, the control (50 minutes) passes. I checked in the code that a second push works, because the registry then says the layer is missing, and lowered the impact accordingly. No duplicate.",
+  "dup_check": "\n1. bugs-dec.txt for registry, cleanup, untagged, garbage; findings.json: VM-2262 (cleanup deletes the newest index image) and VM-2403 (cleanup of another project) are about which version is chosen, not about freed disk. The prov notes had it as an unproven lead.\n2. bugs-dec.txt and findings.json for upload, registry, cleanup: nothing on this. The prov notes had case 1 as an unproven lead.",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/gitx-registry-cleanup-frees-nothing.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/gitx-registry-cleanup-breaks-long-push.test.ts"
+  ],
+  "paths": [
+   "packages/master/src/registry/builtin/store.ts",
+   "packages/master/src/registry/cleanup.ts",
+   "packages/master/test/builtin-registry.test.ts",
+   "packages/master/src/registry/builtin/http.ts"
+  ],
+  "regression_of": "",
+  "evidence": "none",
+  "acceptance": [
+   "SPEC 17.40: \"The policy keeps current + previous per image: job `registry.cleanup` deletes the rest\"; \"On the built-in registry a cleanup ends with a garbage collection: blobs no manifest references any more (older than 1 h) go\". The comment in cleanup.ts says of it: \"that is what frees the disk\".",
+   "SPEC 17.40: \"blobs no manifest references any more (older than 1 h, so a running push is safe) and abandoned uploads go\". An upload that still gets data is not abandoned."
+  ]
+ },
+ {
+  "slug": "runx-failed-resume-keeps-device",
+  "task": "VM-2446",
+  "artifact": "01MAF8NTG38E45F9K3KW1B0TYE",
+  "title": "When a run kept on a usage limit cannot be resumed, it goes back to sleep but keeps its exclusive device locked, so other runs wait for a device that nobody uses",
+  "area": "runs, devices",
+  "priority": "3",
+  "where": "packages/master/src/runs/dispatch.ts:527 (resume() locks the devices in attachDevices()) and :534-544 (startOnNode(): on an error it takes back the git credentials and tokens, not the devices)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/runx-failed-resume-keeps-device.test.ts"
+  ],
+  "fail": "AssertionError: expected '01M86FZ90GBC4S4JYZWQBDYV0F' to be null (lock_run_id of the device after the failed resume)\nControl: a resume that works holds the device.",
+  "reach": "1. A dev run whose task needs a device hits its usage limit after some work. Its node keeps the session, the device is given back and the run waits. 2. The master resumes it later: it locks the device first and then sends the start to the node. 3. The node refuses it or does not answer in time, for example because its connection drops at that moment. The run goes back to waiting. 4. The lock stays, and it counts, because a waiting run has not ended. From reading, not tested: the same for GPUs, for a run the owner took over when the resume for his message fails, and when the device is locked but the GPU asked for in the same step is taken.",
+  "impact": "Tasks that need the device wait with 'in use by run ...' while that run sleeps. The next try comes after 5 minutes and usually ends it. It lasts longer when the account hits its limit again or the node stays away: until a resume works or the run ends, 36 hours after the limit at most. A run the owner took over keeps the device until his next message or `Release`. Rare: a device task, a usage limit or takeover, and a failed resume together.",
+  "expected": "The comment where a run goes to sleep (dispatch.ts onExit, task 519): 'An idle interactive session keeps no device: the next message acquires them again'. A failed start already gives back its git credentials and tokens (VM-688).",
+  "fix_hint": "Give the run's devices back when a resume fails, also when only the GPU step fails. Mind the case that the node did start the run and only its answer was late: the master then keeps the run as active, and the lock has to stay.",
+  "dup_check": "grep device in bugs-dec.txt; vibem task similar --all \"exclusive device stays locked idle run\" and \"device in use by a sleeping run\": nothing close (VM-2034 is about account locks on the node, VM-2358 about update plans)",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/runs/dispatch.ts",
+   "packages/master/src/runs/dispatch.test.ts",
+   "packages/master/test/devices.test.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "Read the resume, the device service, the limit resumer and app.ts, where a lock counts until its run has ended. Nothing frees it in between: the device service releases only at a run's exit or end. A failed first start is not affected, because that run ends and its lock is stale. The repro uses the real device service, dispatcher and resume with a node that refuses; it fails with the run's id as lock holder, and the control (a resume that works) holds the device. No task covers it."
+ },
+ {
+  "slug": "runx-automation-action-lost-in-crash",
+  "task": "VM-2447",
+  "artifact": "01MAF8NTG99ZV5FG8X07QDABRK",
+  "title": "If the master crashes while an automation calls its webhook or starts its run, the action is lost: its execution shows 'running' for ever and no failure item appears",
+  "area": "automations",
+  "priority": "3",
+  "where": "packages/master/src/automations/service.ts:333-340 (execute(): claim() returns nothing for an existing row and the event counts as handled, also when that row is still `running`); no start-up sweep of automation_executions",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/runx-automation-action-lost-in-crash.test.ts"
+  ],
+  "fail": "AssertionError: expected { status: 'running', reported_or_repeated: 0 } to deeply equal { status: StringMatching /failed|succeeded/, reported_or_repeated: 1 }\nControl: an action that fails is recorded as failed and reported once.",
+  "reach": "1. An event matches a rule. The master stores the execution as running and calls the webhook (10 s at most by default) or starts a run. 2. The master process dies at that moment: a crash, out of memory, a kill, a power cut. A normal stop waits for the action, and the compose file gives it 40 s. 3. After the restart the event is delivered again, because it was not marked as done. 4. The master finds the execution of the first try, takes the event for handled and goes on.",
+  "impact": "The owner relies on the rule (tell somebody, start the next run). The action may not have happened, and nothing tells him: no failure item, no event, only an execution that says 'running' for good. It also counts towards the rule's hourly limit for an hour. Actions that create a task or an inbox item are done in one moment and practically not affected. Rare: a crash within those seconds.",
+  "expected": "SPEC 17.11: 'Every execution is logged as an event; failures create inbox items.' SPEC 5104 (outbox): events 'are delivered at least once (handlers must be idempotent)', so that a crash loses nothing.",
+  "fix_hint": "When a repeated event finds its execution still running and this process did not start it, end that execution as failed ('interrupted by a master restart') the usual way, so that the event and the failure item come. Do not simply repeat the action: the webhook may have arrived, the run may have started.",
+  "dup_check": "vibem task similar --all \"automation execution stays running after crash\": nothing; VM-2401 (open) is about a failure card that stays open; lead 5 of repo-notes.md is this one",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/automations/service.ts",
+   "packages/master/src/db/repositories/automations.ts",
+   "packages/master/src/automations/*.test.ts",
+   "packages/master/test/automations.test.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "Read the automation service, its table access, the outbox and the shutdown order: nothing else reads or sweeps an execution left running, at the start or later. SPEC says a rule runs at most once per event, so not repeating is intended; the silence is not. The repro delivers the event to a second service on the same database, as a restart does, and fails with status running, nothing reported and nothing repeated; the control (an action that fails) is reported once. The crash is simulated by a call that never answers. No task covers it."
+ },
+ {
+  "slug": "auth-remote-access-redacts-stored-credential",
+  "task": "VM-2448",
+  "artifact": "01MAF8NTFVMVBHVYDFQ639NPWS",
+  "title": "New project with an existing repository calls a correct pasted token or SSH key wrong when the vault already holds the same value: the test sends the text [REDACTED] instead",
+  "area": "secrets / request redaction",
+  "priority": "3",
+  "where": "packages/master/src/secrets/inline.ts:263 SECRET_INPUT_FIELDS (no entry for /api/v1/git/remote-access), applied in packages/master/src/app.ts:4283 (preValidation hook); route in packages/master/src/api/git.ts:128 testRemoteAccess",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/auth-remote-access-redacts-stored-credential.test.ts"
+  ],
+  "fail": "Token: expected { ok: true, error: null }, received { ok: false, error: { code: 'auth_failed', message: 'the remote refused the key or credential …' } }; git got the password '[REDACTED]'. SSH key: 400 'an ssh remote needs an SSH private key'. Control: the same token with an empty vault answers ok.",
+  "reach": "1. The owner stored an access token or SSH key before, for another repo, a git provider or an integration. From then on the master replaces this value by [REDACTED] in every request, except in the fields it knows as secret inputs. 2. He creates a project from an existing repository (New project, or the first project in the setup wizard) and pastes the same token. The form first tests the access. 3. The field of this test is not on the list of secret inputs, so the test runs with the text [REDACTED].",
+  "impact": "One token for all repos of a host is common, so the second project already meets it. The form says that the remote refused the credential, or that the SSH key is no key, and advises to paste another one. The owner looks for a mistake that is not there or makes a new token. No harm is done: `Create anyway` works, because the creation itself takes the value, and so does choosing the stored secret by name.",
+  "expected": "The comment at the list of secret inputs (secrets/inline.ts): 'a pasted secret must reach the vault intact even when the same value is already registered'. API.md /git/remote-access: the test uses 'the given vault secret or pasted value'.",
+  "fix_hint": "Add the route with its field `credential` to SECRET_INPUT_FIELDS, and a guard test that compares this list with the body of every route that takes a pasted secret. By the first reader's check this route is the only one missing.",
+  "dup_check": "grep redact/remote-access/VM-2185 in bugs-dec.txt and the candidates; vibem task similar 'pasted credential redacted in remote access test' --all: nothing close (VM-296 was the same mistake for join tokens)",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/secrets/inline.ts",
+   "packages/master/src/secrets/inline.test.ts",
+   "packages/master/test/*remote-access*.test.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "Read the request hook, the list of exempt fields, the route and the form in the web UI, which sends the pasted value as it is. No other exemption covers the route. The repro goes through the real app: the token arrives as [REDACTED] and answers auth_failed, the SSH key answers 400; the control with a value the vault does not know passes. The error text shows no secret, so this is no leak. VM-296 was the same mistake for join tokens; no open task covers this route."
+ },
+ {
+  "slug": "security-43",
+  "task": "VM-2449",
+  "artifact": "01MAF8PR6AE9HY1P1RDDY5FQGQ",
+  "title": "Security finding, details only in the task until it is fixed",
+  "area": "security",
+  "priority": "3",
+  "repro": [
+   "attached to the task"
+  ],
+  "private": true
+ },
+ {
+  "slug": "auth-vuln-scan-gaps",
+  "task": "VM-2450",
+  "artifact": "01MAF8PRYQ21GK7QCFMCKSW9SH",
+  "title": "Dependency vulnerability scan: lockfiles it never read are reported as free of vulnerabilities, and projects in the trash are still scanned and get new tasks",
+  "area": "security / dependency scan",
+  "priority": "3",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. Known vulnerable versions stay unreported, while the job says that the file was scanned (case 1) or that there is nothing to scan (case 2). The owner switched the scan on to be told. Case 1 is common in Python repos, case 2 is rare.\n2. A notice about a project the owner has just deleted arrives in the inbox, although its other items were closed on purpose (VM-677). With reports as tasks, bug tasks appear in the frozen project and are there after a restore. It happens once with the weekly scan and up to seven times with the daily one, then the project is gone. The scan also costs time and memory on a small master for nothing.",
+  "reach": "\n1. The scan is switched on (`security.vuln_scan`, off by default). Case 1: a Python repo keeps its versions in requirements-dev.txt, requirements-prod.txt or a similar file. The master copies the file and names it in the job's result, but the scanner (trivy) reads only files called exactly requirements.txt, unless it is told other names. Case 2: a lockfile lies below a folder such as `küche/` or one with a Japanese name. Git prints such a path in quotes with escaped letters, so the master does not see a lockfile in it. When it is the only one, the job ends with 'no lockfiles: nothing to scan'.\n2. 1. The scan is switched on (`security.vuln_scan` daily or weekly, off by default) for all projects or was on in this one. 2. The owner deletes a project. It stays in the trash for 7 days by default. 3. The hourly check leaves out archived projects, but not deleted ones, and queues a scan for each http(s) repo. The scan itself does not look at the project's state either: it fetches the repo and files what it finds.",
+  "where": "\n1. packages/master/src/security/vuln-scan.ts:165 hostTrivy.scan (no --file-patterns for the names REQUIREMENTS accepts) and :267 vulnScanRunner (`git ls-tree -r --name-only` without -z, so git quotes the path)\n2. packages/master/src/security/vuln-scan.ts:383 queueVulnScans (skips only `archived` and internal projects)",
+  "fail": "\n1. requirements-dev.txt: lockfiles [ 'api/requirements-dev.txt' ], expected findings 1, received 0. küche/requirements.txt: expected lockfiles [ 'küche/requirements.txt' ] and findings 1, received [] and 0. Control: api/requirements.txt gives 1 finding.\n2. AssertionError: expected 1 to be +0 (jobs queued for a project with status `deleted`). Control: 1 for an active project, 0 for an archived one.",
+  "expected": "\n1. SPEC 17.33.1: the job copies the lockfiles of the branch, `requirements*.txt` among them, and only those below `node_modules` are left out, and runs the scanner over them.\n2. SPEC 4.1, Delete: a project in the trash is 'hidden, frozen, no runs'. The scan leaves out archived projects already; schedules and the review watchdog leave out archived and deleted ones alike.",
+  "fix_hint": "\n1. Tell the scanner the other names (`--file-patterns` with a pattern for requirements*.txt) and read the file list from git with NUL separators (`ls-tree -z`), which prints paths as they are.\n2. Skip deleted projects where archived ones are skipped, and let a queued scan end without work when its project was archived or deleted meanwhile.",
+  "verification": "\n1. Read the scan from the file list to the report. The claim about trivy rests on its own source and documentation (main branch, read today): the file name is compared exactly, and other names need --file-patterns, which the master never passes. The real program was not run; the stand-in in the test follows this rule. The repro scans real git repos over HTTP: requirements-dev.txt is listed with 0 findings, the file below `küche/` is not listed; the control finds 1. No open task covers the scan's files.\n2. Read the hourly check, the scan, the way a project goes to the trash and the creation of notices and tasks: the trash changes only the project's state, its repos stay listed, and neither creation refuses a deleted project (VM-2360 found the same for tasks). The repro uses the real tables and job service: one job is queued for a deleted project, none for an archived one (control). The scan of such a job was read, not run. VM-2423 is the same oversight for pipelines, other code.",
+  "dup_check": "\n1. grep vuln/trivy/lockfile in bugs-dec.txt (none); vibem task similar --all 'lockfile path with umlaut skipped by vulnerability scan' and 'vulnerability scan skips requirements-dev.txt': no open task covers this file; VM-1134 (done) is the feature\n2. grep trash/deleted project in bugs-dec.txt and findings.json; vibem task similar 'vulnerability scan keeps running for a project in the trash' --all. Closest: the finding 'Pipelines of an archived project, or of one in the trash, go on' (pipelines only)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/auth-vuln-scan-skips-lockfiles.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/auth-vuln-scan-deleted-project.test.ts"
+  ],
+  "paths": [
+   "packages/master/src/security/vuln-scan.ts",
+   "packages/master/src/security/vuln-scan.test.ts"
+  ],
+  "regression_of": "",
+  "evidence": "trivy source, pkg/fanal/analyzer/language/python/pip/pip.go: the base name must equal `requirements.txt` (types.PipRequirements); trivy docs, 'Customizing file handling': other names need --file-patterns",
+  "acceptance": [
+   "SPEC 17.33.1: the job copies the lockfiles of the branch, `requirements*.txt` among them, and only those below `node_modules` are left out, and runs the scanner over them.",
+   "SPEC 4.1, Delete: a project in the trash is 'hidden, frozen, no runs'. The scan leaves out archived projects already; schedules and the review watchdog leave out archived and deleted ones alike."
+  ]
+ },
+ {
+  "slug": "gitx-mirror-push-ignores-cancel",
+  "task": "VM-2451",
+  "artifact": "01MAF8PRZ57S0PB20J1TN7JR0J",
+  "title": "Cancelling a mirror push does not stop it: the commits still go out to the mirror, and the job then says \"cancelled\"",
+  "area": "git mirrors / jobs",
+  "priority": "3",
+  "where": "packages/master/src/git/mirrors.ts mirrorPushRunner: the runner never reads the job's abort signal; there is no check between fetch, scan and push",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/gitx-mirror-push-ignores-cancel.test.ts"
+  ],
+  "fail": "1 failed, 1 passed (the control: a push nobody cancels)\nexpected { status: 'cancelled', onMirror: 'main' } to match { status: 'cancelled', onMirror: '' }",
+  "reach": "1. A mirror push runs, after a merge or from `vibem repo push-mirror`. Fetching and scanning a large history can take minutes. 2. The owner sees that something must not go out and cancels the job (`POST /jobs/:id/cancel`, `vibem job cancel`). 3. The job service signals the cancel; the runner does not look, finishes the scan and pushes. 4. The job service records `cancelled`, because a cancel was asked for.",
+  "impact": "The owner believes that the commits were held back while they are on the mirror; on a public mirror that cannot be undone. The job shows no commit; only the `repo.mirrored` event tells. A cancelled reset of a mirror still drops the mirror's own commits. Rare: somebody must cancel while the push runs, and with the approval gate on (`push_public`) an automatic push to a public mirror waits for the owner first.",
+  "expected": "jobs/service.ts, JobContext.signal: \"Aborted on cancel or master shutdown: stop promptly and throw/return\". API.md, `POST /jobs/:id/cancel`: \"the runner is aborted and the job ends `cancelled`\".",
+  "fix_hint": "Check the signal after each step, at the latest right before the push, and give it to the git and gitleaks processes. When the push itself was already under way, say in the job that the commits went out. The runners of the dependency scan, the package sync and the MCP install ignore the signal too, but nothing they do is hard to undo (read).",
+  "dup_check": "See the task.",
+  "paths": [
+   "packages/master/src/git/mirrors.ts",
+   "packages/master/src/git/mirrors.test.ts"
+  ],
+  "regression_of": "",
+  "evidence": "none",
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "Read the runner and the job service's cancel() and finish(), and searched the other runners for the signal: finish() writes `cancelled` for any outcome once a cancel was asked for, and the result with the commit is dropped. The test uses the real job service and real git repositories on disk; a cancel during the scan ends `cancelled`, and the branch is on the mirror. The control passes. Nothing in SPEC or DECISIONS says that a mirror push cannot be cancelled. No duplicate."
  }
 ]
