@@ -529,6 +529,35 @@
    ],
    "dup": "None found.",
    "not_duplicate": "VM-352 and VM-415 (done) are about other texts of the self-test"
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "SE20",
+   "title": "Import a project: a key prefix typed for one archive is used for the next one picked, and the error of a failed import stays below a check that passed",
+   "screen": "Projects > New > Import an archive",
+   "steps": "1. Pick an archive (alpha) and type the key prefix ALF. 2. Pick another archive (beta, prefix BET) in the same dialog. 3. Check it and import while the request fails (the test answered 500 'Disk is full.'). 4. Change the prefix and press Check archive again.",
+   "expected": "Another archive starts with its own name and prefix. After a check that passed no error is shown.",
+   "actual": "The name changes to Beta, the prefix stays ALF, so Beta would be imported with the task keys of Alpha. After step 4 the plan is shown and the button says 'Import project', but 'Disk is full.' is still there in red.",
+   "cause": "packages/web/src/pages/projects/ProjectArchive.tsx: pick() (:309) sets the name but not the prefix; :330 shows check.error ?? run.error, and a new check does not reset run.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p15-import-prefix-phone.png",
+    ".playwright-mcp/hunt/shots/p15-import-error-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-import-error-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/projects/ProjectArchive.tsx"
+   ],
+   "dup": "None found."
   }
  ],
  "suspicions": [
@@ -543,14 +572,6 @@
   {
    "title": "While a save is running the model table and the run access ladder stay enabled, although the ordinary rows are disabled",
    "why_unconfirmed": "Seen once; a ladder click during the save stayed as an unsaved change afterwards, so no loss was found."
-  },
-  {
-   "title": "Settings > Updates & backups: the Delete dialog shows the error of the last try again after Cancel",
-   "why_unconfirmed": "Only read: Cancel does not call remove.reset() (BackupsSettings.tsx:332); the class of the run page's Stop dialog."
-  },
-  {
-   "title": "Import a project: after a failed import the red error stays under a later check that passed; the key prefix typed for one archive is kept when another one is picked",
-   "why_unconfirmed": "Only read: projects/ProjectArchive.tsx:330 (error = check.error ?? run.error) and :309 (pick resets the name, not the prefix)."
   },
   {
    "title": "Node page > Tools: the error of an earlier action stays after a later one worked, and 'Updating <tool>...' is never taken back",

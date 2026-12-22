@@ -190,13 +190,38 @@
    ],
    "not_duplicate": true,
    "dup": "A suspicion of the second run, seen again at 1280 dark. VM-1250 (done) was about other texts of the same dialog."
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "CO8",
+   "title": "Notification channel saved with 'Add anyway': the promised step 'After Add you pick the events it gets' never comes, so the channel gets nothing",
+   "screen": "Integrations > Notifications > Add",
+   "steps": "1. Add an ntfy channel whose server does not answer just now (http://127.0.0.1:9). 2. Test connection fails. 3. Press Add anyway.",
+   "expected": "The step where the events are ticked follows, as the first line of the dialog says and as it does after a test that passed. The events do not depend on whether the server answers now.",
+   "actual": "The dialog closes. The channel is routed to nothing; only 'Used by: not routed' far down on its card says so. When the server is back it still stays silent.",
+   "cause": "packages/web/src/pages/integrations/IntegrationsPage.tsx:790: setRouteStep only runs when test.ok; the next line closes the dialog when the draft test had failed.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p15-add-anyway-before-phone.png",
+    ".playwright-mcp/hunt/shots/p15-add-anyway-after-phone.png",
+    ".playwright-mcp/hunt/shots/p15-add-anyway-after-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/integrations/IntegrationsPage.tsx"
+   ],
+   "dup": "VM-2194 (done) built the routing step."
   }
  ],
  "suspicions": [
-  {
-   "title": "Notification channel added with 'Add anyway': the promised step 'After Add you pick the events it gets' never comes",
-   "why_unconfirmed": "Only read in the code: IntegrationsPage.tsx save.onSuccess offers RouteAfterAdd only when the test passed. May be intended (the card has a routing hint)."
-  },
   {
    "title": "Project settings > MCP: a name under 'Enabled but not in the catalog' can only be removed by Reset, which also drops the project's other choices of that mode",
    "why_unconfirmed": "Only read: ProjectMcp.tsx lists the missing names as text, and toggled() keeps them."

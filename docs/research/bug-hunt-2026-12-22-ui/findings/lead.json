@@ -177,10 +177,6 @@
    "why_unconfirmed": "Measured once by the sweep with the e2e touch-target function at 390 light; not reproduced a second time and not checked by tapping. DESIGN section 6 asks for 44 px; ENTITY_HIT (ui/EntityLink.tsx) exists for this and is not used there."
   },
   {
-   "title": "Inbox, expert mode: the 'Owner checks' filter chip holds a glossary button inside the chip button (nested click targets)",
-   "why_unconfirmed": "Seen by the sweep on every Inbox screen at 1280; the effect of a click or Enter on the inner button was not tested."
-  },
-  {
    "title": "Glossary and Share pages have two h1 headings (the class of VM-2056)",
    "why_unconfirmed": "Sweep result only, effect not judged."
   },

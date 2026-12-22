@@ -502,6 +502,35 @@
     "packages/web/src/pages/HistoryPage.tsx"
    ],
    "dup": "VM-2543 (changes made after the preview) and VM-2537 (lists that stop at a fixed number) are near, but this one is a choice that lacks its entries. Seen at 1280 light and 390 dark."
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "ER19",
+   "title": "App opened without a connection: 'Cannot reach the master' stays after the connection is back, until Retry is pressed or the tab is left",
+   "screen": "Every page, when it is opened offline (the installed app on a phone)",
+   "steps": "1. Use the app once (the service worker keeps its shell). 2. Go offline and open or reload a page. After 7 s of 'Loading...' it says 'Cannot reach the master - You are offline'. 3. Go online and wait.",
+   "expected": "The page loads by itself, as an open page does when the connection returns.",
+   "actual": "It still says 'You are offline: nothing was sent.' 22 s after the connection was back (watched on both masters). Retry works, and so does leaving the tab and coming back.",
+   "cause": "packages/web/src/auth/AuthGate.tsx:17 reads /auth/me once with its retries and has no timer. TanStack Query's online manager starts as 'online' also when the page is loaded offline, so the browser's 'online' event is no change for it and refetchOnReconnect does not run (read, matches what was seen).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p15-online-again-phone.png",
+    ".playwright-mcp/hunt/shots/p15-online-again-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/auth/AuthGate.tsx",
+    "packages/web/src/App.tsx"
+   ],
+   "dup": "None found. VM-2090 (done) is about notes sent offline."
   }
  ],
  "suspicions": [

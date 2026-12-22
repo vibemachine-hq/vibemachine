@@ -1451,6 +1451,184 @@
    ],
    "dup": "None found. VM-1445 (done) built the page.",
    "not_duplicate": "VM-1445 built the page; nothing on the anchors"
+  },
+  {
+   "severity": "P2",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "FL52",
+   "title": "Inbox: pressing the 'Owner checks' filter chip shows a glossary text instead of filtering; only the small count at its end filters",
+   "screen": "Inbox (/inbox), the type chips; on a phone the Filters sheet",
+   "steps": "1. Open the inbox in expert mode (on a phone press Filters). 2. Press the chip 'Owner checks' on its words.",
+   "expected": "The list shows only owner checks, as every other type chip does (Questions, Approvals, Health ...).",
+   "actual": "A hint opens ('An owner check asks you to confirm something ...') and the list does not change. At 390 px the first 100 of the chip's 121 px open the hint, only the count at the right end filters. At 1280 px the 82 px of the words do, the rest of the 121 px filters. With the keyboard the chip has two tab stops, one inside the other.",
+   "cause": "packages/web/src/pages/InboxPage.tsx:1122 puts <GlossaryTerm> (ui/Glossary.tsx:67, a <button> of its own that keeps the click) inside the <Chip> button. A button in a button is not valid HTML. Since commit 765f133a3 (VM-1753). It is the only chip that does it.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p15-owner-chip-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-owner-chip-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/InboxPage.tsx",
+    "packages/web/src/ui/Glossary.tsx"
+   ],
+   "dup": "None found. VM-1753 (done) brought the glossary hints."
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "FL53",
+   "title": "Stop run and Delete backup: a dialog that is opened again still shows the error of the last failed try",
+   "screen": "Run page > Stop; Settings > Updates & backups > Delete",
+   "steps": "1. Open a running run and press Stop, then Stop gracefully while the request fails (the test answered 500 'The node did not answer.'). 2. Press Cancel. 3. Press Stop again. The same with Delete on a backup.",
+   "expected": "The dialog opens clean: nothing has been tried yet.",
+   "actual": "The dialog opens with the old red error, as if stopping had just failed again. It stays until the next try. In Delete backup only Cancel leaves it; closing with Escape or the X clears it.",
+   "cause": "packages/web/src/pages/runs/RunStop.tsx: StopButton closes with setOpen(false) and never calls stop.reset(); StopControls has the same shape (read, not tried). packages/web/src/pages/settings/BackupsSettings.tsx:332: Cancel only calls setConfirming(false), onClose above it also calls remove.reset().",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p15-stop-error-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-stop-error-phone.png",
+    ".playwright-mcp/hunt/shots/p15-backup-error-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/runs/RunStop.tsx",
+    "packages/web/src/pages/settings/BackupsSettings.tsx"
+   ],
+   "dup": "VM-2590 has the same pattern in the API token dialogs; other places."
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "FL54",
+   "title": "Links in chat, inbox and task texts: an address with parentheses is cut and opens the wrong page, <https://...> is no link at all",
+   "screen": "Every text shown as Markdown: chats, inbox items, task descriptions, handoffs, memory (tried on a task page)",
+   "steps": "1. Give a task the description: [wiki](https://en.wikipedia.org/wiki/Foo_(bar)) and https://en.wikipedia.org/wiki/Foo_(bar) and <https://example.com/docs/one>. 2. Open the task and look at the links.",
+   "expected": "All three are links to the whole address, as on GitHub.",
+   "actual": "The first links to .../Foo_(bar and leaves a stray ')' in the text, the second links to .../Foo_ and leaves '(bar)' as text, so both open a page that does not exist. The third is plain text with its brackets and cannot be clicked. Also ***bold italic*** keeps one pair of asterisks.",
+   "cause": "packages/web/src/transcript/markdown.tsx:226 ends a link target at the first ')', :252 stops a bare address at any parenthesis, and there is no rule for <https://...>; :235 takes the first two of three asterisks.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p15-md-links-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-md-links-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/transcript/markdown.tsx"
+   ],
+   "dup": "None found."
+  },
+  {
+   "severity": "P2",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "FL55",
+   "title": "After an update of VibeMachine an open page reloads itself and throws away unsaved text in the pipeline editor, Rules, the skill editor and task notes, without asking",
+   "screen": "Project > Automation > a pipeline; Settings > Rules; Settings > Skills > New; a task page (note)",
+   "steps": "1. Open Settings > Rules and type a rule. 2. Click beside the field (or press a switch or a button of the page), so that the field has no focus. 3. The master is updated. The test changed only the build id in the answer of GET /api/v1/health. 4. Come back to the tab, or wait up to 2 minutes.",
+   "expected": "The page waits as VM-343 says ('no reload while the owner is editing'): the bar 'VibeMachine was updated - Reload' shows until the edit is saved or dropped.",
+   "actual": "The page reloads at once and the typed text is gone. No question, no bar. Seen in all four places on both masters. While the cursor is still in the field the reload does wait.",
+   "cause": "packages/web/src/lib/update.ts editInProgress(): an edit counts only inside [role=dialog] or [data-edit-scope], in a composer, or in the field that has the focus. [data-edit-scope] is set in one place only (pages/mcp/McpDrawer.tsx:200), so editors that are a page and no dialog are not known to it. The settings rows keep their draft in sessionStorage and survive.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p15-reload-before-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-reload-after-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-reload-before-phone.png",
+    ".playwright-mcp/hunt/shots/p15-reload-after-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/lib/update.ts",
+    "packages/web/src/pages/pipelines/PipelineEditor.tsx",
+    "packages/web/src/pages/prompts/RulesPanel.tsx",
+    "packages/web/src/pages/skills/SkillsPanel.tsx"
+   ],
+   "dup": "VM-343 (done) built the reload and its rule. VM-2588 and VM-2589 lose the same texts for other reasons (opening another section, a change elsewhere).",
+   "not_duplicate": "VM-343 built the reload; this is a gap in its rule"
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "FL56",
+   "title": "Attachments: one empty file blocks all picked files with 'Data: must not be empty.', which names no file, while the list shows it as '1 KB'",
+   "screen": "Task page and task drawer > Attach files",
+   "steps": "1. Pick three files on a task page, one of them empty (0 bytes). 2. Press 'Attach 3'. 3. Press it again.",
+   "expected": "The empty file is marked in the list with its name and a reason, as files of a wrong type or size are, and the others can be attached.",
+   "actual": "Nothing is attached. The line 'Data: must not be empty.' says neither which file is meant nor what to do. The list gives no hint either: the empty file and a file of 5 bytes both read '1 KB'. Every further press fails the same way.",
+   "cause": "packages/web/src/ui/Attachments.tsx takes the file without looking at its size, the size is rounded up to 1 KB, and all files go in one request (pages/board/TaskAttachments.tsx:98), which the master refuses as a whole. Chats, New task and notes use the same component (read, not tried).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p15-empty-file-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-empty-file-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/Attachments.tsx",
+    "packages/web/src/pages/board/TaskAttachments.tsx"
+   ],
+   "dup": "None found."
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "FL57",
+   "title": "Picture editor (Annotate): Escape does nothing, and a click beside it closes it and drops all marks without a question",
+   "screen": "Any attachment list with a picture > Annotate (tried on a task page)",
+   "steps": "1. Attach a picture and press its Annotate button. 2. Draw a rectangle. 3. Press Escape. 4. Click beside the dialog. 5. Open Annotate again.",
+   "expected": "Escape closes this dialog as it does every other one. Drawn marks are not lost without a question.",
+   "actual": "Escape does nothing, with and without marks. The click beside the dialog closes it at once, and all marks are gone when it is opened again.",
+   "cause": "packages/web/src/ui/AnnotateDialog.tsx:125: the wrapper stops every key event (onKeyDown={isolate}), so the Escape listener of the dialog on window (pages/controls.tsx:252) never gets it. onClose is passed to the dialog as it is, without a look at marks.length.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p15-annotate-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-annotate-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/AnnotateDialog.tsx"
+   ],
+   "dup": "VM-2585 lists other dialogs that lose what was typed; it does not name this one, and Escape does close those."
   }
  ],
  "suspicions": [
@@ -1499,16 +1677,8 @@
    "why_unconfirmed": "Only read: ui/csv.tsx writes plain UTF-8. Excel was not available."
   },
   {
-   "title": "Picture editor (annotate): Escape or a click beside it drops all marks without a question (the class of VM-2585)",
-   "why_unconfirmed": "Only read: ui/AnnotateDialog.tsx."
-  },
-  {
    "title": "Integrations: 'Used by' and the Remove dialog look at the roles of the first 50 projects only, so with more projects an integration in use may read as unused",
    "why_unconfirmed": "Only read in the code: integrations/IntegrationsPage.tsx:119 and :152 (projects.slice(0, 50)). Not tried with 51 projects, nor whether the master refuses the removal."
-  },
-  {
-   "title": "Run page: a stop that failed leaves its error in the dialog, and it shows again when the dialog is opened anew",
-   "why_unconfirmed": "Only read: runs/RunStop.tsx StopButton and StopControls never call stop.reset()."
   },
   {
    "title": "Chat, card of a followed job or run: Stop ends the run with one click, while the run page asks first",
@@ -1523,20 +1693,12 @@
    "why_unconfirmed": "Only read: usage/EfficiencySection.tsx:58 uses en-US. Cosmetic."
   },
   {
-   "title": "Chat and inbox texts: a link written as <https://...> is shown with its brackets and cannot be clicked, a link whose address holds parentheses is cut at the first one, and ~~struck~~, ***bold italic*** and tables with single dashes (|-|-|) show their marks",
-   "why_unconfirmed": "Only read: transcript/markdown.tsx:35, 226, 235 and 251. The head of the file names what is supported; the first two are links and should work, the others may be intended."
-  },
-  {
    "title": "Transcript, group of tool calls: a duration just under two minutes reads '1 min 60 s'",
    "why_unconfirmed": "Only read: Transcript.tsx:692 rounds the seconds after the minutes were cut. Cosmetic."
   },
   {
    "title": "Pull requests and issues card: 'Open pull requests - N' counts only among the first 100 links of the project",
    "why_unconfirmed": "Only read: repos/Reviews.tsx:36 (limit 100). The class of VM-2537; not tried with more than 100, nor was the order of the answer looked up."
-  },
-  {
-   "title": "Pull requests card: 'changes requested' is yellow only for the word REQUEST_CHANGES (Gitea), GitHub says CHANGES_REQUESTED",
-   "why_unconfirmed": "Only read: repos/Reviews.tsx:266. Whether the master translates the word was not looked up."
   }
  ],
  "covered": [
