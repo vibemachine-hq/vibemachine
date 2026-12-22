@@ -38,6 +38,9 @@ const load = (s) => {
   const r = { ...JSON.parse(readFileSync(`${DIR}/${hidden ? 'private' : 'candidates'}/${s}.json`, 'utf8')), slug: s };
   r.private = hidden;
   r.repro = (Array.isArray(r.repro) ? r.repro : [r.repro]).filter(Boolean);
+  // Some hunters write only steps: the test named after the candidate is its repro all the same.
+  const own = `${DIR}/${hidden ? 'private' : 'repro'}/${s}.test.ts`;
+  if (!r.repro.some((x) => x.includes('.test.ts')) && existsSync(own)) r.repro.unshift(own);
   r.paths = (Array.isArray(r.paths) ? r.paths : String(r.paths ?? '').split(/[,\s]+/)).filter(Boolean);
   r.priority = String(r.priority);
   return r;
@@ -217,6 +220,8 @@ if (cmd === 'merge') {
     }
     const task = JSON.parse(t.stdout);
     console.log(`${f.slug}: ${task.key} P${task.priority} ${task.status} evidence ${evidence}`);
+    // Read again: another process may have filed something since the start.
+    store.splice(0, store.length, ...(existsSync(STORE) ? JSON.parse(readFileSync(STORE, 'utf8')) : []));
     if (f.private) {
       const n = store.filter((x) => x.private).length + 1;
       store.push({
