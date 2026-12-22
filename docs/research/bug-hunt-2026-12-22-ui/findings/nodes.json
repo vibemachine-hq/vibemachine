@@ -357,7 +357,8 @@
   "Node update dialog with an active run (1280 light, 390 dark); Update packages; pending updates and logs with patched answers",
   "AI accounts: Add with a refused key (422 patched), Replace token, Edit, on/off switch during replayed runs",
   "Code read: NodesPage, NodeSettingsCard, NodeMountsPanel, NodeHistoryCard, NodeLogsCard, NodePackagesCard, NodeSystemCard, NodeUpdateCard, JoinTokensCard, AddNodeDialog, AccountAdd, AccountAddLogin, AccountLogins, AccountsPage; ProvisionPages about half",
-  "Fourth run, with a replay node (1280 light, expert): Resources and Settings edits over a tab switch, Remove node dialog, Drain with a run on the node, uncordon through the API"
+  "Fourth run, with a replay node (1280 light, expert): Resources and Settings edits over a tab switch, Remove node dialog, Drain with a run on the node, uncordon through the API",
+  "Sixth run: pool order with six accounts, Check login (test masters answer from a fake), drain with a live run to cordoned, node removal (offline with runs: VM-2330; online with a run: refused)"
  ],
  "not_covered": [
   "MCP (pages/mcp/**): nothing, neither code nor browser",

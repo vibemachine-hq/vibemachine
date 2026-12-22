@@ -346,13 +346,33 @@
    ],
    "dup": "checked: nothing similar; related to VM-1779",
    "regression_of": null
+  },
+  {
+   "id": "SI13",
+   "severity": "P3",
+   "title": "Runs list in simple mode: a sort by a column that simple mode hides (Cost, Tokens, Node, Model) stays active without any sign, so the runs stand in an order nobody can explain",
+   "screen": "Project > Runs, simple mode",
+   "steps": "1. In expert mode open the Runs of a project and click the Cost header, the most expensive run is first (?sort=-cost). 2. Switch Expert mode off. 3. Look at the order and the headers (Run, Status, Started, Duration).",
+   "expected": "Simple mode sorts only by a column it shows (or falls back to the newest first), or it says how the list is sorted.",
+   "actual": "The rows keep the cost order (runs from 4 h, 3 h, 48 min, 5 h, 2 h ago), the address keeps ?sort=-cost and no header is marked as sorted. The same when a link or bookmark with ?sort=-cost is opened in simple mode. Seen once each way; the row order was compared only in the first.",
+   "cause": "packages/web/src/ui/sort.tsx keeps the sort in the address and RunsPage.tsx sorts with all columns, also those the simple table does not render.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r6-hidsort.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/runs/RunsPage.tsx",
+    "packages/web/src/ui/sort.tsx"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "simple"
   }
  ],
  "suspicions": [
-  {
-   "title": "Runs list: a sort by a column simple mode hides (?sort= cost, tokens, node, model) stays active with no header marking it",
-   "why_unconfirmed": "From code only (ui/sort.tsx:84-98 keeps the sort in the URL, RunsPage sorts with all columns); not tried in the browser."
-  },
   {
    "title": "Board card 'waits for N' counts finished dependencies too",
    "why_unconfirmed": "From code only (board/model.ts cardMeta uses depends_on.length); not tried with a done dependency."
@@ -382,7 +402,8 @@
   "Switch from another client with the New task form open (typed title kept)",
   "Failed switch (HTTP 500)",
   "Task drawer menus and dialogs, New task and More fields, board ?view=milestones, at 1280",
-  "Links to expert-only pages collected from the 29 pages at 1280 (addresses only, not all opened)"
+  "Links to expert-only pages collected from the 29 pages at 1280 (addresses only, not all opened)",
+  "Sixth run (390 dark): project Settings, Automation, Memory and Workbench, Integrations (Notifications, MCP, Deploy), Nodes, Pipelines, Updates, API tokens: text and layout heuristics only; at 1280 light the command palette and five of its setting links"
  ],
  "not_covered": [
   "Dark theme: nothing checked",

@@ -407,6 +407,29 @@
    ],
    "dup": "vibem task similar: VM-2322 (renaming a Vault integration) is another case",
    "regression_of": null
+  },
+  {
+   "id": "RE15",
+   "severity": "P3",
+   "title": "Integrations: editing the address of a GitHub integration: as soon as the URL field is empty it disappears, so a new address cannot be typed",
+   "screen": "Integrations > Git > card of a GitHub integration with an own address > Edit",
+   "steps": "1. Have a GitHub integration with the URL https://github.example.com. 2. Edit, click into URL, select all, press Backspace. 3. Type the new address.",
+   "expected": "The field stays and takes the new address.",
+   "actual": "With the last character the URL field is removed from the dialog, the focus falls back to the page and the typed text goes nowhere. Only Cancel and a new Edit brings the field back; Save at this point would store the integration without its address (read in the code, not saved). Seen twice.",
+   "cause": "packages/web/src/pages/integrations/IntegrationsPage.tsx:935 renders the field on `needsUrl || url`, and GitHub does not need an URL. GitLab has the same setting (not tried).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r6-urlgone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/integrations/IntegrationsPage.tsx"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
   }
  ],
  "suspicions": [
@@ -433,10 +456,6 @@
   {
    "title": "'Use existing secret' offers the master's own keys (VIBEM_VAPID_KEYS) as a repo credential",
    "why_unconfirmed": "Seen in the list; it was not tried whether the master accepts it."
-  },
-  {
-   "title": "Integrations > Edit GitHub or GitLab: emptying the URL may remove the URL field while typing",
-   "why_unconfirmed": "Only read in the code: the field renders on 'needsUrl || url' and both providers have needs_url false."
   }
  ],
  "covered": [

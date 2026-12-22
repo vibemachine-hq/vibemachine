@@ -336,6 +336,34 @@
    ],
    "dup": "vibem task similar --all: VM-1242 and VM-1012 (done) are about the hourly axis and the period switcher; earlier hunts ran in UTC only",
    "regression_of": null
+  },
+  {
+   "id": "WO13",
+   "severity": "P3",
+   "title": "A project in the trash opens as a normal project page: '+ Task' and the controller chat are offered, but nothing says it is in the trash or how to restore it",
+   "screen": "Project page of a trashed project (old link, open tab, Recent)",
+   "steps": "1. Delete a project (it goes to the trash), or have it deleted in another window. 2. Open /projects/<slug>/board. 3. Press + Task, fill the form in and press Create task. 4. Open Settings of the project, General and Danger zone.",
+   "expected": "A line on the page says that the project is in the trash and until when, with Restore; creating tasks is not offered.",
+   "actual": "The page looks like any project with a small 'deleted' pill, 'Idle: no work in any mode' and a disabled Run now without a reason. + Task opens the whole form and only Create answers 'The project is in the trash; restore it first.' No page of the project has a Restore button or a link to the trash (Projects > Trash); Settings opens like that of any project (saving there was not tried).",
+   "cause": "packages/web/src/pages/ProjectPage.tsx: ProjectHeader knows Resume for paused, archived and done projects (reactivateLabel, VM-2099) but has no case for status 'deleted'; BoardPage offers + Task without looking at the status.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r6-projdel.png",
+    ".playwright-mcp/hunt/shots/r6-projdel-390.png",
+    ".playwright-mcp/hunt/shots/r6-projdel-task.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/ProjectPage.tsx",
+    "packages/web/src/pages/board/BoardPage.tsx"
+   ],
+   "dup": "vibem task similar --all: VM-2099 (done) did this for archived projects only.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "any"
   }
  ],
  "suspicions": [
@@ -346,10 +374,6 @@
   {
    "title": "New project: the name hint is wrong when a project in the trash holds the slug",
    "why_unconfirmed": "Seen once at 1280, simple. With hunt-demo-test in the trash the hint promised 'Folder and repos: hunt-demo-test', the project became hunt-demo-test-2. The other half (existing repository) is confirmed as RE2."
-  },
-  {
-   "title": "A project in the trash opens as a normal project page with '+ Task' and 'Add one with + Task', without Restore or a link to the trash; the refusal comes only after the form is filled",
-   "why_unconfirmed": "No Restore control at 1280 and 390, Create task refused once with 'The project is in the trash; restore it first.' The cause in the code was not looked up. Shots: proj-trashed-desktop.png, proj-trashed-phone.png, proj-trashed-task.png (not reviewed by eye)"
   },
   {
    "title": "Setup wizard, AI account step: the footnote says 'Settings > Accounts', which may not exist (accounts are under Integrations > AI)",
@@ -389,7 +413,8 @@
   "Board: keyboard moves over all columns, card menu, Block with a note, mouse drag, Filters panel opened, list view with search kept over a reload, empty result",
   "Milestones: list, drawer and its four dialogs; lanes: open, rename, order, add, remove, close, a run start with a bad node",
   "Inbox with 130 items: answer, undo, leave or reload within 5 seconds, bulk accept with confirmation, bulk resolve with a reason, answered and archive lists, open card at 390",
-  "Usage in three other time zones (1280 light)"
+  "Usage in three other time zones (1280 light)",
+  "Sixth run: milestone check (pass, failure with a note), done by its last task, deleted elsewhere while its drawer is open; task deleted elsewhere; project in the trash; inbox mute form (read, not sent)"
  ],
  "not_covered": [
   "Expert mode: nothing in this area",

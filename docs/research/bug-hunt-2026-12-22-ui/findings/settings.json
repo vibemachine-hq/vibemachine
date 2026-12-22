@@ -329,7 +329,8 @@
   "Work windows and quiet hours: typing with the keyboard, 1280, light and dark",
   "All 16 global and 12 project sections opened once at 1280 light expert: no failed requests and no console errors; screenshots taken, but only two of the three images of General were looked at",
   "Fourth run (1280 light, expert): Permissions, Rules, Prompt builder, API tokens, Preview DNS and project Tools with unsaved or invalid input; Security, Notifications, Tools and Diagnostics opened; code of Templates, Backups, Security, Notifications table and Skills read",
-  "Fifth run (1280 and 390): Settings search with the link of all 371 keys, password form, danger switches with a wrong password, banner and Turn off now, preset dialog, permissions during a slow save, save as template, taking a backup, Revert of a version with a danger switch (refused as the spec says)"
+  "Fifth run (1280 and 390): Settings search with the link of all 371 keys, password form, danger switches with a wrong password, banner and Turn off now, preset dialog, permissions during a slow save, save as template, taking a backup, Revert of a version with a danger switch (refused as the spec says)",
+  "Sixth run: permission presets (No git push, Full with an expiry), a dangerous grant with an expiry and taking it back, notification table with staged ticks, Diagnostics page, secrets import with a broken file"
  ],
  "not_covered": [
   "A look at the screenshots of every section except General; layout at 390 px and dark theme of all sections; simple mode everywhere, including the switch of the mode with unsaved changes (the script failed there)",

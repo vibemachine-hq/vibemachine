@@ -378,6 +378,90 @@
     "dark"
    ],
    "mode": "expert"
+  },
+  {
+   "id": "FL15",
+   "severity": "P2",
+   "title": "Promoting a workshop to a product breaks the open project page: 'Something went wrong here - Cannot read properties of undefined (reading 'length')'",
+   "screen": "Workshop page, 'Promote to product...' (every tab; 1280 px button in the header, 390 px Project menu > Promote...)",
+   "steps": "1. Open a workshop (/projects/<slug>, Chat or Settings). 2. Press 'Promote to product...' and confirm with Promote. 3. Look at the page.",
+   "expected": "The page turns into the product page (board, runs, milestones) without an error; also in other windows that have the workshop open.",
+   "actual": "The promotion itself works, but the whole page is replaced by 'Something went wrong here. This page could not be shown. ... Cannot read properties of undefined (reading 'length')'. 'Try again' shows the product. The action cannot be undone, so at that moment it looks as if the promotion had destroyed the workshop. Seen 4 times on two masters: Chat and Settings at 1280 light, Chat at 390 dark.",
+   "cause": "packages/web/src/pages/ProjectStatus.tsx:32 calls hooks conditionally: `const limits = workshop ? null : limitsStatusItem(useProjectSubscriptions(project.id))`. When the kind of the shown project changes from workshop to product, two more queries appear in the middle of the hook list and React throws. ESLint has no react-hooks rules, so nothing reports it; a search found no second place like this.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r6-promoted.png",
+    ".playwright-mcp/hunt/shots/r6-promoted-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/ProjectStatus.tsx"
+   ],
+   "dup": "vibem task similar --all: only VM-2095 (done, the error boundary itself).",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "FL16",
+   "severity": "P3",
+   "title": "Milestones: after 'Record failure' the milestone says 'Acceptance not checked yet', and the note typed for the failure is shown nowhere on it",
+   "screen": "Board > Milestones, milestone row and drawer",
+   "steps": "1. Open a milestone with acceptance criteria. 2. 'Check acceptance...', type a note ('Export misses VAT'), press Record failure. 3. Look at the row and the drawer. 4. The same on a milestone whose check had passed.",
+   "expected": "The milestone says that its last check failed, when, by whom and with which note, so the owner sees what is left to fix (also when a test run recorded it).",
+   "actual": "It says 'Acceptance not checked yet', exactly as before any check; the note is gone from the page. Only the Activity feed keeps it ('milestone M0 acceptance failed: Export misses VAT'), and nothing leads there. Seen at 1280 light and 390 dark.",
+   "cause": "packages/master/src/milestones/service.ts:115 stores a failed check only as checked = null plus a milestone.checked event; packages/web/src/pages/milestones/MilestoneTable.tsx:444 shows 'Acceptance not checked yet' for every milestone without `checked`.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r6-msfail.png",
+    ".playwright-mcp/hunt/shots/r6-msfail-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/milestones/**",
+    "packages/master/src/milestones/service.ts",
+    "packages/shared/src/schemas/milestone.ts"
+   ],
+   "dup": "vibem task similar --all: VM-2408 is the opposite case (a revert keeps a passed check).",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "FL17",
+   "severity": "P2",
+   "title": "Pipeline editor: a new 'Task status' trigger is set to 'verified', a status ordinary tasks never get, so the pipeline never starts and nothing says why",
+   "screen": "Project > Automation > Pipelines, editor (new pipeline, Triggers)",
+   "steps": "1. Project > Automation > + Pipeline, set Trigger 1 to 'Task status' and leave the rest as offered ('verified'). Add a step, Create. 2. Take a normal task to review and verify it (a test run's 'vibem task verify', or POST /tasks/<key>/verify). 3. Look at the pipeline's Runs. 4. For comparison: the same with a task that has 'Owner review' ticked, and a pipeline with 'done'.",
+   "expected": "The offered choice works for normal tasks (for example 'done', or 'verified' also fires when a verified task goes straight to done), or the editor says that 'verified' exists only for tasks with owner review.",
+   "actual": "The verified task goes from review straight to done, and the pipeline has 'No runs yet. Press Run, or wait for a trigger.' for good. The empty list of pipelines itself promises that a pipeline runs when 'a verified task' happens. The task with Owner review stops at verified and starts it; the pipeline with 'done' starts for the normal task. Seen with two normal tasks; the two comparisons were tried once each (1280 light).",
+   "cause": "packages/web/src/pages/pipelines/model.ts:381 makes a new task trigger with to: 'verified'; PipelineEditor.tsx:584 offers 'verified | done' without a word. Without the task's owner_review (default off) verify moves review -> done (SPEC: 'verified (test passed, only when owner_review)'), and the trigger compares data.to only.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r6-pipe-trigger.png",
+    ".playwright-mcp/hunt/shots/r6-pipe-new.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/pipelines/model.ts",
+    "packages/web/src/pages/pipelines/PipelineEditor.tsx",
+    "packages/web/src/pages/pipelines/PipelinesPage.tsx",
+    "packages/master/src/pipelines/triggers.ts"
+   ],
+   "dup": "vibem task similar --all: nothing about the task trigger (VM-2423, VM-1998 and VM-2016 are about other triggers).",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
   }
  ],
  "suspicions": [
@@ -428,6 +512,14 @@
   {
    "title": "Phone board: while a card is held over the status chips, the lifted card covers the chips, so the target cannot be read",
    "why_unconfirmed": "Seen on one screenshot (390 dark); the drop itself was not finished on an allowed column."
+  },
+  {
+   "title": "Pipeline run page: a run that waits for approval shows only 'waiting approval' and Cancel, no link to the inbox item and no Approve",
+   "why_unconfirmed": "Seen once at 1280; whether a link belongs there was not looked up."
+  },
+  {
+   "title": "Memory: sorting by title with more than one page",
+   "why_unconfirmed": "Tried once with 60 entries: the first six titles were on the first page, so it neither confirms nor drops the entry above."
   }
  ],
  "covered": [
@@ -440,7 +532,8 @@
   "Settings: Recent changes and Revert of one setting while another was changed through the API (1280 light): correct; skill editor with unsaved text",
   "A failed background refresh (503 for 10 s) on 14 pages at 1280 light; Inbox kept its content",
   "Fourth run (1280 light, expert): New workshop with a failing repo and with no ready node; pipeline Run dialog with lines it cannot read (noted on VM-2580); the run page while the first step runs",
-  "Fifth run (1280 light and dark, 390 dark, expert): pipeline run page with a failed step and rollback, rerun, cancel, Test dialog; runbook run with a missing input; milestone create, key check, reorder by mouse, keys and touch; ordered lane and pinned projects by touch; task delete; inbox swipe right with Undo and long press; workbench with a scripted run: tree, search, diff, big, binary, empty and non-Latin files, node shell, reload and exit of a terminal; project delete and restore; Usage, Dashboard, Automation and Activity in Los Angeles time"
+  "Fifth run (1280 light and dark, 390 dark, expert): pipeline run page with a failed step and rollback, rerun, cancel, Test dialog; runbook run with a missing input; milestone create, key check, reorder by mouse, keys and touch; ordered lane and pinned projects by touch; task delete; inbox swipe right with Undo and long press; workbench with a scripted run: tree, search, diff, big, binary, empty and non-Latin files, node shell, reload and exit of a terminal; project delete and restore; Usage, Dashboard, Automation and Activity in Los Angeles time",
+  "Sixth run (1280 light, expert): workshop promotion, project export and import as a new project, pipeline triggers (task verified and done), approval from the inbox, saving a pipeline with seven trigger types and rules (nothing lost)"
  ],
  "not_covered": [
   "Workshops, runbook runs, rules that really fire; workbench terminal, browser and containers with a live node",

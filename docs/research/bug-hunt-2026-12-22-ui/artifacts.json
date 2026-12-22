@@ -173,5 +173,16 @@
  ".playwright-mcp/hunt/shots/r5-ms-touch-hold.png": "01MAFJBMB00MNMYXG7H44JZY3Y",
  ".playwright-mcp/hunt/shots/r5-ms-touch-drag.png": "01MAFJBMEP09ZZRSVXNCC3HA6Y",
  ".playwright-mcp/hunt/shots/r5-lane-hold.png": "01MAFJBMJF212ZD1N75RW07SQZ",
- ".playwright-mcp/hunt/shots/r5-proj-mcp-409.png": "01MAFJSF2V103VTFBSA4690AAR"
+ ".playwright-mcp/hunt/shots/r5-proj-mcp-409.png": "01MAFJSF2V103VTFBSA4690AAR",
+ ".playwright-mcp/hunt/shots/r6-projdel.png": "01MAFKGAK0GKE22KHT8C8G0H2V",
+ ".playwright-mcp/hunt/shots/r6-projdel-390.png": "01MAFKGAPQ69FAS45FXKNKP9SQ",
+ ".playwright-mcp/hunt/shots/r6-projdel-task.png": "01MAFKGATGYQJEKS5335Y9X0C1",
+ ".playwright-mcp/hunt/shots/r6-promoted.png": "01MAFKGBV1ETSZ78GJ9WGR13VK",
+ ".playwright-mcp/hunt/shots/r6-promoted-390.png": "01MAFKGBYXSY3N8RP7XBP1F061",
+ ".playwright-mcp/hunt/shots/r6-msfail.png": "01MAFKGDN68BD4FM37YEQ556XJ",
+ ".playwright-mcp/hunt/shots/r6-msfail-390.png": "01MAFKGDRXT1BB8VZ4EYDGMFX9",
+ ".playwright-mcp/hunt/shots/r6-pipe-trigger.png": "01MAFKWXFAYRQSB756J2YXQ8B5",
+ ".playwright-mcp/hunt/shots/r6-pipe-new.png": "01MAFKWXK6S024C1GRNVB4EECC",
+ ".playwright-mcp/hunt/shots/r6-hidsort.png": "01MAFM2V2RQN9ZF5PDK7JMQZ43",
+ ".playwright-mcp/hunt/shots/r6-urlgone.png": "01MAFM2W68N7R4S6B6NS6JCJB5"
 }
