@@ -18,3 +18,10 @@ Files of the area its commands never opened:
 - `packages/cli/src/commands`: chat-requests, containers, core, doctor, forge, index, knowledge, system, test-machines
 - `packages/cli/src`: bin, bundle-entry, command-lint
 - `packages/shared/src/client`: uuid
+
+## Fifth run (the lead's own reading)
+
+- Sound: `packages/shared/src/wait.ts` (end statuses of jobs and pipeline runs match their schemas; an artifact wait looks
+  at the newest 200 only), `packages/shared/src/client/core.ts`.
+- Lead: `client/core.ts` reads the body (`res.text()`) outside the try, so a connection cut in the middle of an answer
+  throws a plain error instead of `ApiError` status 0. Missing: does the CLI's retry treat it differently?
