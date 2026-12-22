@@ -250,6 +250,70 @@
    ],
    "dup": "VM-2560 (Remove of an integration in use is always refused) and VM-2562 (a pipeline's deploy target shows 'Used by -') have other causes.",
    "not_duplicate": "other cause: only the first 50 projects are asked"
+  },
+  {
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "severity": "P2",
+   "id": "CO10",
+   "title": "Integrations > Deploy: no deploy target can pass its test ('No adapter for provider portainer ... yet'), so a working target stands as 'failing' with a health alert that cannot be cleared",
+   "screen": "Integrations > Deploy (/integrations/deploy), Add and Test; Needs me, Dashboard",
+   "steps": "1. Integrations > Deploy > Add, provider Portainer (or Docker host, Kubernetes, SSH host), fill in address and token. 2. Test connection. 3. Add anyway. 4. Edit the card, change its projects, Save (this tests again), or press Test. 5. Look at the card, Needs me and the Dashboard.",
+   "expected": "The test reaches the target with its credential, as pipelines do. As long as there is no test for a provider, the page says so in plain words and does not count it as a failure.",
+   "actual": "The test never contacts the target; it always answers 'No adapter for provider portainer on this master yet (planned in the integrations milestones)', and the button becomes 'Add anyway'. The card first reads 'degraded', after the second test 'failing', the inbox gets 'Integration port-x is failing' and the Dashboard lists it as an open cause. No change to the card can make it pass. All four providers of the Deploy tab answer the same; the other providers tried have a test.",
+   "cause": "packages/master/src/integrations/service.ts:1493-1504 (runTest) records ok: false when the provider has no adapter, and no adapter exists for docker, kubernetes, portainer and ssh, although pipelines have used these targets since VM-849 to VM-851 and VM-1157. The decision of 2026-12-06 (VM-817) lets such rows be recorded and says they get no health checks; the result of a manual test still changes their health.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p17-add-deploy-desktop.png",
+    ".playwright-mcp/hunt/shots/p17-add-deploy-phone.png",
+    ".playwright-mcp/hunt/shots/p17-deploy-failing-desktop.png",
+    ".playwright-mcp/hunt/shots/p17-deploy-failing-phone.png"
+   ],
+   "paths": [
+    "packages/master/src/integrations/service.ts",
+    "packages/web/src/pages/integrations/IntegrationsPage.tsx"
+   ],
+   "dup": "VM-2393 is about registries, VM-2562 about Used by and Remove of deploy targets.",
+   "not_duplicate": "The similar ones are about registries (VM-2393) and about Used by and Remove (VM-2562), not about the test of deploy targets"
+  },
+  {
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "severity": "P3",
+   "id": "CO11",
+   "title": "Integrations > Trackers: a Jira tracker without a project key tests as 'Works' and shows green 'ok', although it can read no issue; the card does not say why its capability pills are yellow",
+   "screen": "Integrations > Trackers (/integrations/trackers)",
+   "steps": "1. Trackers > Add, provider Jira, address and token, leave Project key empty. 2. Test connection, Add. 3. Look at the card and tick 'Issue source'.",
+   "expected": "The test and the card say that no project key is set, at least once the tracker is used as an issue source.",
+   "actual": "The test says 'Works - as Hunt' with 'issues.read X' below it; the reason 'no project key set (setting project)' is only a tooltip, which a phone does not show. The card reads 'ok' and 'Last test ok', with yellow pills issues.read, labels and webhooks and no reason, not even as a tooltip. 'Issue source' can be ticked without a word. Labels and webhooks are yellow too, although the master means 'not used' there.",
+   "cause": "packages/web/src/pages/integrations/IntegrationsPage.tsx:381 puts only missing_scopes into the title of a pill and drops the detail the master sends (packages/master/src/integrations/tracker-jira.ts:531). The test summary counts only capabilities a role needs (packages/web/src/ui/connectionTest.ts:58), and issues.read of a tracker is not among those that failed it. A repo can set its own project key, so an empty key alone may be meant.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p17-jira-dialog-desktop.png",
+    ".playwright-mcp/hunt/shots/p17-jira-dialog-phone.png",
+    ".playwright-mcp/hunt/shots/p17-jira-role-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/integrations/IntegrationsPage.tsx",
+    "packages/web/src/ui/connectionTest.ts",
+    "packages/master/src/integrations/tracker-jira.ts"
+   ],
+   "dup": "VM-2516 is the same class for git providers (missing scopes shown green).",
+   "not_duplicate": "VM-2516 is about scopes of git providers; this is a missing setting of a tracker whose reason is dropped"
   }
  ],
  "suspicions": [],
@@ -262,7 +326,8 @@
   "Fifth run (1280): MCP import with broken JSON, secrets and skipped servers, Check, Delete with its secret, project matrix",
   "Sixth run: adding a notification channel (test-only provider) with its routing step, provider switch in the add dialog, Add dialogs of Deploy, Trackers and Registry (opened and read), MCP Check all without a node",
   "Eighth run: Add dialogs of Trackers, Deploy, Registry and Secrets opened; switching the sign-in method and the provider with a typed token (kept for the method, dropped for another provider)",
-  "Fifteenth run: notification channel with Add, Add anyway and the routing step; integrations with 54 projects"
+  "Fifteenth run: notification channel with Add, Add anyway and the routing step; integrations with 54 projects",
+  "Seventeenth run: a Jira tracker, a Portainer target and an OCI registry added, tested, edited and compared before and after (a stub as the server); the Jira card used as issue source"
  ],
  "not_covered": [
   "Simple mode: nothing checked",
@@ -276,6 +341,6 @@
   "Integrations: edit, rename, enable switch and delete on a card, roles, issue intake, secrets integration refs, + Provider dialog",
   "Error answers 500 and slow of the save calls; 400 seen only for the ntfy topic, 409 only for the Gitea name",
   "Fourth run: MCP Check, Install, Import, Delete, rename and the project matrix in the browser",
-  "Fifth run: MCP Check all, install; model pickers, Check login, add dialogs of Trackers, Deploy, Registry and Notifications"
+  "Fifth run: MCP Check all, install; model pickers, Check login, add dialog of Notifications"
  ]
 }

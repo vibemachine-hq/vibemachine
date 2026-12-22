@@ -1,12 +1,12 @@
 # Web UI bug hunt, 22 December 2026 · VM-2223
 
 <!-- BEGIN summary -->
-**195 bug tasks filed** in the backlog of M33 (labels `ui`, `bug-hunt`) for 200 confirmed findings: 0 P1, 55 P2, 140 P3. 34 unconfirmed suspicions are listed apart and not filed.
+**200 bug tasks filed** in the backlog of M33 (labels `ui`, `bug-hunt`) for 205 confirmed findings: 0 P1, 57 P2, 143 P3. 34 unconfirmed suspicions are listed apart and not filed.
 <!-- END summary -->
 
-**This hunt is not finished.** Sixteen runs worked on it so far (`01MAFDTB`, `01MAFEXD`, `01MAFG6G`, `01MAFGVP`, `01MAFHFX`,
+**This hunt is not finished.** Seventeen runs worked on it so far (`01MAFDTB`, `01MAFEXD`, `01MAFG6G`, `01MAFGVP`, `01MAFHFX`,
 `01MAFJYF`, `01MAFM6S`, `01MAFNWN`, `01MAFQ81`, `01MAFRS5`, `01MAFT5E`, `01MAFVMR`, `01MAFWJB`, `01MAFXCX`, `01MAFY7X`, `01MAFZC0`,
-builds `28f1b59ed` to `c03e13bc5`, the same product code);
+`01MAG0MH`, builds `28f1b59ed` to `78b80d7f8`, the same product code);
 all stopped early on their context limit. The section "Not covered yet" says what a next run has to
 do. Every task is in the backlog: the owner reviews the list before any of them becomes ready (decision of 2026-12-22).
 This report contains no product changes.
@@ -78,6 +78,10 @@ Two more findings are described only in their tasks: VM-2567 (P2, second run) an
   row limits that make a page say something wrong (FL61, RE20); errors of one action that stay after another one worked (SE22). The rest came
   from the list of suspicions (RE19, WO24 to WO27, FL60). Test causes: messages, mirror jobs and pull request links written into the test
   database (FL61, RE20), refused requests (WO24, SE22). WO27 and the chat titles of FL61 were seen at one width only.
+- **Seventeenth run.** No helpers, two masters at the same time (1280 light, 390 dark). Pages left open were watched against the clock (WO28, WO29),
+  the pipeline triggers were tried on a real milestone (FL62), and the add dialogs of Trackers, Deploy and Registry were saved against a small stub
+  server (CO10, CO11). All five were seen on both masters, in expert mode. Test causes: scroll anchoring switched off for the lost place in WO28, a
+  stub as Jira and Portainer (CO10, CO11).
 - **Each finding** has its steps, its cause in the code (file and line) and screenshots in its task. Findings of the
   earlier rounds (VM-1222, VM-1722, VM-1959, VM-1994) and of the core hunt VM-2222 were excluded with
   `vibem task similar --all`.
@@ -183,17 +187,22 @@ Two more findings are described only in their tasks: VM-2567 (P2, second run) an
   phone's project menu. Dropped: a palette hit of the Controller opens its run page, which has 'Open controller'; the password hint calls itself
   rough; the board's chip for a deleted milestone can be cleared. The used join token that stays listed is a note on VM-2550.
 
+- Seventeenth run: E4 (eight sections of the project settings), E8 and E9 of VM-1994 hold; eleven links of the kinds the master writes into
+  notifications and digests open the right page; every CLI command named in the UI exists; odd text (quotes, markup, spaces) in twelve add dialogs, none
+  answered with a raw error; Dashboard and Usage agree on today's cost and tokens; the built-in registry's namespace can be cleared; editing a Jira,
+  Portainer and OCI integration changes only what was edited; the settings of a node send only the changed keys (read).
+
 ## Not covered yet
 
 In this order. The areas' own lists at the end of this report have the details.
 
-1. **Work flows** (`work`, `flows`): workspace, run and container terminals (they need Docker on the node; the node shell is done), runbook runs, undo of
-   an attachment through History, pipeline triggers tag, CI, milestone and schedule.
+1. **Work flows** (`work`, `flows`): workspace, run and container terminals (they need Docker on the node; the node shell is done), undo of
+   an attachment through History, pipeline triggers tag, CI and schedule (saved and shown, but never fired).
 2. **Settings** (`settings`): project settings beyond General, Integrations, Repos, Tools and MCP.
-3. **Errors** (`errors`): E4 and E7 to E10 of VM-1994. Slow saves: leaving a page while a save runs was tried in the chats (FL33) and the
+3. **Errors** (`errors`): E7 and E10 of VM-1994. Slow saves: leaving a page while a save runs was tried in the chats (FL33) and the
    settings (SE14); the editors of pipelines, prompts and rules are open. The scan for one failed read covered about 100 of 150 screens; open: provisioning pages, pipeline pages,
    project settings in simple mode.
-4. **Nodes and connections**: MCP install, macOS card, saving in the add dialogs of Trackers, Deploy and Registry. The edit forms of
+4. **Nodes and connections**: MCP install, macOS card. The edit forms of
    schedules, rules, runbooks, repos, accounts and integrations keep the version they were opened with (read), so a change made elsewhere is
    refused there and not overwritten.
 5. **Live updates**: page listeners that compare `e.type` with a type the master wraps as `activity` (FL30, VM-2550). Still only
@@ -209,12 +218,10 @@ In this order. The areas' own lists at the end of this report have the details.
 10. **Fixed row limits** (new): `limit: 50` to `limit: 500` without `next_cursor` in the web code. FL61 and RE20 came from there. Not tried: more
    than 100 milestones on the board, 100 nodes or accounts in pickers, 200 secrets, 500 open inbox items on the board, 500 log lines of a
    node update.
-11. **Round trips**: the forms of schedules, repos, accounts, integrations and milestones were read in the sixteenth run (what is wrong there is
-   VM-2577 and VM-2555); not tried in the browser. The settings of a node are open.
-   Notification taps need a browser that grants the permission.
-12. **Usage, left open more than a minute**: the reads of the 7 and 30 day ranges carry the current minute in their key (usage/period.tsx), so
-   the lists may flash 'Loading…' each minute. A watch in the sixteenth run saw no flash, but its length was not measured: watch it for at
-   least three minutes.
+11. **Round trips**: the forms of schedules, repos, accounts and milestones were read in the sixteenth run (what is wrong there is
+   VM-2577 and VM-2555); not tried in the browser. Notification taps need a browser that grants the permission.
+12. **Pages left open** (new): WO28 and WO29 came from watching pages against the clock. Not tried: a page open over midnight ('today', 'Tasks
+   done today'), limits and pauses whose end passes while the page is open, and a laptop that wakes from sleep.
 
 ## Findings
 
@@ -244,6 +251,8 @@ In this order. The areas' own lists at the end of this report have the details.
 | CO7 | VM-2630 | P3 | Integrations > Notifications > Add (/integrations/notifications) | 1280, 390 | light, dark | expert | Add a notification channel, ntfy: a wrong topic is refused with a raw pattern, an empty one with 'Settings.topic is not set'; the form marks nothing | `01MAFRJN7T4Q5QR4Y6A5R250AG`, `01MAFRJNBPC76KNE46V7XS2WS4` |
 | CO8 | VM-2676 | P3 | Integrations > Notifications > Add | 1280, 390 | light, dark | expert | Notification channel saved with 'Add anyway': the promised step 'After Add you pick the events it gets' never comes, so the channel gets nothing | `01MAFYK3ANH1NG3P8FRSPG2ZX9`, `01MAFYK3EGSEKZJ8WGNPWYXJQH`, `01MAFYK3JC1C3WPNT0EYN66E8E` |
 | CO9 | VM-2688 | P3 | Integrations > any tab (tried on Registry), card and Remove dialog | 1280, 390 | light, dark | expert | Integrations: with more than 50 projects a card says 'Used by -' and Remove says 'No project uses it' for an integration that a later project uses | `01MAFZ82D1R3B8BB53K4MYSE56`, `01MAFZ82J1JV6B5NRK5Z20RTDW`, `01MAFZ82P6VWYNF2H249NKM16W` |
+| CO10 | VM-2703 | P2 | Integrations > Deploy (/integrations/deploy), Add and Test; Needs me,… | 1280, 390 | light, dark | expert | Integrations > Deploy: no deploy target can pass its test ('No adapter for provider portainer ... yet'), so a working target stands as 'failing' with a health alert that cannot be cleared | `01MAG1GECERWZCWC9GGRPV29XP`, `01MAG1GF70PBNQDS86VTCAQATX`, `01MAG1GFAW1RFPFSTT70EB49GJ` |
+| CO11 | VM-2700 | P3 | Integrations > Trackers (/integrations/trackers) | 1280, 390 | light, dark | expert | Integrations > Trackers: a Jira tracker without a project key tests as 'Works' and shows green 'ok', although it can read no issue; the card does not say why its capability pills are yellow | `01MAG1GFK0E4MAYFDWSCKQBBRC`, `01MAG1GFPXG81K91EG4GNSH055`, `01MAG1GFTPG6XG30J2H9GXZ18F` |
 | RE1 | VM-2552 | P2 | Projects > New project (/projects?new=1), Existing repository | 1280 | light | expert | New project, existing repository: Cancel or Escape while 'Testing access…' runs does not stop it; the project is created anyway, and an edited URL is created without a test | `01MAFFYHBSXSWVENJAGBTH3WJY`, `01MAFFYHFKZ2VV1597EEPX12H5`, `01MAFFYHKESDH87JF875RH3F2Y` |
 | RE2 | VM-2553 | P3 | Projects > New project (/projects?new=1), Existing repository | 1280 | light | expert | New project, existing repository: with a used name the hint only says 'The repository will be attached to this project', then a second project of that name is created as shop-2 | `01MAFFYJJJPRWRN2YMBTBEST83` |
 | RE3 | VM-2554 | P3 | Project settings > Repos & Git > Add repo, Credential (and every othe… | 1280 | light | expert | Secret fields, 'Use existing secret': when the vault list cannot be loaded the picker says 'The vault is empty: paste the value instead.' | `01MAFFYKKAPNDR9FJCWXCZE7S6` |
@@ -352,6 +361,8 @@ In this order. The areas' own lists at the end of this report have the details.
 | WO25 | VM-2691 | P3 | Dashboard (/), first run card | 1280, 390 | light, dark | simple | Dashboard, 'Get to the first run': when the only task is in the backlog, the last step has no button and does not say what is missing | `01MAG03HQY8JEEPX52DSR81MGX`, `01MAG03HVP0K0K0CNJ1AS717SK` |
 | WO26 | VM-2698 | P3 | Project > Workbench > Terminal | 1280, 390 | light, dark | expert | Workbench > Terminal: after 'Open terminal' the keyboard stays on the button: typed text goes nowhere and Enter opens a second terminal | `01MAG0FSGS3Y9DH4BVNCEZ9BPG`, `01MAG0FSMHQA4EAJ32VK91ZGHZ` |
 | WO27 | VM-2699 | P3 | Project > Workbench > Terminal, key row | 390 | dark | expert | Workbench > Terminal on a phone: the Paste key runs every pasted line at once, while a normal paste waits for Enter | `01MAG0FTSNRT7NJGKK78KQN9ZQ`, `01MAG0FTXB53HV8D0C6Z7MECDD` |
+| WO28 | VM-2701 | P2 | Usage (/usage) | 1280, 390 | light, dark | expert | Usage, 7 days (the default), 24 hours and 30 days: once a minute five cards fall back to 'Loading...' and the page loses half its height, so the reader can be thrown to another place | `01MAG1GGDA6ERXBG8GCT7MVG8S`, `01MAG1GGH5EKB5GX6AP9ZA27JQ`, `01MAG1GGN6JKMFXC4CBAPF83QD` |
+| WO29 | VM-2704 | P3 | Needs me, Inbox, Activity > Jobs and History, Projects > Runs, run pa… | 1280, 390 | light, dark | expert | Relative times stand still while a page stays open: 'just now' and '7 min ago' remain until something on the page changes (Needs me, Inbox, Jobs, History, Runs, node page, Controller) | `01MAG1GHRGG0BMGFSJ7XQ3KW3F`, `01MAG1GHWEJVNXCCN7F5X7QP63`, `01MAG1GJ0NREK7PPTBSD6MDN39` |
 | FL1 | VM-2576 | P2 | Project > Memory > Project state (/projects/<slug>/memory?entry=state) | 1280, 390 | light, dark | both | Memory > Project state: saving an edit silently overwrites what a run or the controller wrote to the state meanwhile | `01MAFGK3R2JZM3J4ZXTJKMY3EX`, `01MAFGK3VTYSHECBHM6AMDBCKD`, `01MAFGK3ZJEX77491H8PMJ699S` |
 | FL2 | VM-2577 | P3 | Project > Automation > Schedules > Edit (/projects/<slug>/automation) | 1280 | light | expert | Schedules: editing a schedule in the UI silently removes the priority of the task it creates | `01MAFGK5MNBK1W9V7QR66F7SRE`, `01MAFGK5RE34H3DS5KC6JVZCQ1` |
 | FL3 | VM-2578 | P3 | Project > Automation > Schedules > Edit | 1280 | light | expert | Schedules: an edit is refused with 'Stale version: expected 1, current is 2.' when the schedule fires while the dialog is open | `01MAFGK6QQXTB8AP8NEQBQ2WT0` |
@@ -413,6 +424,7 @@ In this order. The areas' own lists at the end of this report have the details.
 | FL59 | VM-2687 | P3 | Task page or drawer > Edit | 1280, 390 | light, dark | expert | Edit task: changing one acceptance criterion splits another one that has several lines into separate criteria | `01MAFZ628AAQKZ5VKH3P0S4SJ6`, `01MAFZ62C6FT8BKYPK3Q7QGZS6` |
 | FL60 | VM-2692 | P3 | Usage > Efficiency, Inbox (tooltips), Import a project, run transcript | 1280, 390 | light, dark | both | Dates and durations are written differently in a few places: 'Dec 15' beside '15 Dec' on Usage, '22/12/2026, 22:56:14' in tooltips, '1 min 60 s' in transcripts | `01MAG03QVC142C5C3SSYNSC4S9`, `01MAG03QZ60MPTM7V9VBNRPB8J` |
 | FL61 | VM-2695 | P2 | Controller chat, project chats, run page transcript (/controller, /pr… | 1280, 390 | light, dark | both | Long chats lose the owner's messages: only the newest 200 of a session are shown, older ones vanish and only the agent's answers stay; chats lose their titles after 500 messages in the project | `01MAG06K7C6CX8NFYCYRGWC77A`, `01MAG06KB3E2BQMR9WPK51N5ZH`, `01MAG06KEXZTWB4Q9KDFFYBNPQ` |
+| FL62 | VM-2702 | P3 | Project > Automation > a pipeline > Triggers | 1280, 390 | light, dark | expert | Pipeline trigger 'Milestone done': a milestone given by its title or in lower case is saved without a word, and the pipeline then never starts | `01MAG1GJZYDDTJ875X7QJTSNT4`, `01MAG1GK44WR2QH9HH8H56VBF2`, `01MAG1GK8KCR2WJDYFXBD5S95E` |
 | LE1 | VM-2527 | P2 | Controller with several chats (/controller, /controller?chat=<id>) | 1280, 390 | light | both | Controller chats: after 'Make main chat' the unsent text of the two chats changes places, so a message typed for one conversation is sent to the other | `01MAFERWDC06TAFS8R0VDJ8CB5`, `01MAFERWH64WHPRZH7K5A9Y5HP`, `01MAFERWMYWPRBSYSQF04EKTW6` |
 | LE2 | VM-2531 | P3 | Integrations > AI, 'When an account hits its limit' (/integrations/ai) | 1280 | light | both | Keyboard: picking an option with the arrow keys in a choice that saves at once (for example 'When an account hits its limit') throws the focus back to the top of the page | `01MAFERXMP8G4TV0AQ0VWQ4T81` |
 | LE3 | VM-2528 | P3 | Project controller and Controller side chat without a session (/proje… | 1280 | light, dark | simple | Simple mode: a controller chat without a session shows the internal name 'controller:<project>' or 'controller:global' in its header | `01MAFERXWMNA6ETBPKD6ZYRYM9`, `01MAFERY0M1FB4FTX1YJ7C4HRR` |
@@ -450,7 +462,7 @@ In this order. The areas' own lists at the end of this report have the details.
 - **flows** · Pipeline run page: a run that waits for approval shows only 'waiting approval' and Cancel, no link to the inbox item and no Approve — Seen once at 1280; whether a link belongs there was not looked up.
 - **flows** · Notification channel > 'Send these here' after Add may be refused with 'Stale version' when a setting changed meanwhile — Only read: integrations/RouteAfterAdd.tsx sends the version of a cached config (the class of VM-2578). Not tried.
 - **flows** · Inbox: an answer that is still held for Undo may be lost when a phone suspends or ends the app in those seconds — Only read: inbox/pending.ts sends held answers on beforeunload and pagehide, not when the page becomes hidden, as ui/drafts.ts does. It needs a real phone.
-- **flows** · Pipeline > Merge or Tag trigger: a repo that does not exist is saved without a word, and the pipeline then never starts — Seen at 1280 with a pipeline for all projects: the form took 'no-such-repo'. A pipeline of one project, where the repos are known, was not tried, nor whether the page warns later.
+- **flows** · Pipeline > Merge or Tag trigger: a repo that does not exist is saved without a word, and the pipeline then never starts — Seen at 1280 with a pipeline for all projects: the form took 'no-such-repo'. A pipeline of one project is refused with a clear message (seventeenth run); whether the page warns later was not tried.
 - **flows** · Automation, 'Execution log: N today' counts the UTC day, so around local midnight it shows the day before or after — Only read: AutomationsPanel.tsx:72. The same line is in VM-2621 (it never counts more than 20).
 - **flows** · CSV exports have no byte order mark, so Excel on Windows may show Cyrillic and Chinese names garbled — Only read: ui/csv.tsx writes plain UTF-8. Excel was not available.
 - **flows** · Chat, card of a followed job or run: Stop ends the run with one click, while the run page asks first — Only read: transcript/ProgressRequestCard.tsx. It may be intended; SPEC section 10 was not compared.
@@ -495,6 +507,7 @@ In this order. The areas' own lists at the end of this report have the details.
 - Sixth run: adding a notification channel (test-only provider) with its routing step, provider switch in the add dialog, Add dialogs of Deploy, Trackers and Registry (opened and read), MCP Check all without a node
 - Eighth run: Add dialogs of Trackers, Deploy, Registry and Secrets opened; switching the sign-in method and the provider with a typed token (kept for the method, dropped for another provider)
 - Fifteenth run: notification channel with Add, Add anyway and the routing step; integrations with 54 projects
+- Seventeenth run: a Jira tracker, a Portainer target and an OCI registry added, tested, edited and compared before and after (a stub as the server); the Jira card used as issue source
 - not covered: Simple mode: nothing checked
 - not covered: SSH key field, host key trust, Test access, Add repo, repo settings, New project (VM-2176, VM-2185)
 - not covered: Install webhooks and deliveries on Repos & Git (VM-2195)
@@ -506,7 +519,7 @@ In this order. The areas' own lists at the end of this report have the details.
 - not covered: Integrations: edit, rename, enable switch and delete on a card, roles, issue intake, secrets integration refs, + Provider dialog
 - not covered: Error answers 500 and slow of the save calls; 400 seen only for the ntfy topic, 409 only for the Gitea name
 - not covered: Fourth run: MCP Check, Install, Import, Delete, rename and the project matrix in the browser
-- not covered: Fifth run: MCP Check all, install; model pickers, Check login, add dialogs of Trackers, Deploy, Registry and Notifications
+- not covered: Fifth run: MCP Check all, install; model pickers, Check login, add dialog of Notifications
 
 **repos**
 
@@ -626,6 +639,7 @@ In this order. The areas' own lists at the end of this report have the details.
 - Thirteenth run: Workbench > Browser with a real Chromium behind the page (1280 light and dark): typing, clicks, tabs shown, lost connection, failed close, failed read; the terminal target list; Usage > Nodes charts. Read: BrowserPane, cdp, TerminalPane (first part), WorkspaceHelpers, FileViewer, the usage sections, RunArtifacts, RunLog, ReadyCheck, FirstRunChecklist, WorkshopSide.
 - Fourteenth run: Workbench > Terminal with a real node shell on a joined node (1280 light, 390 dark), also over a link with 150 ms delay: open, type, scroll back, reconnects. Run and container terminals and workspace terminals were not opened. Read: TerminalPane (rest), FirstRunChecklist, NodeSystemCard, NodeHistoryCard, usage AccountsSection.
 - Sixteenth run: wizard from the setup code to the Ready check with a refused project, the first run card with a backlog task only, node shell opened and typed into, paste of two lines both ways
+- Seventeenth run: Usage watched over full minutes in five ranges, relative times of nine pages against a fresh page
 - not covered: Expert mode: nothing in this area
 - not covered: Bulk data (100+ items, long and right-to-left text): never started
 - not covered: Tasks: all New task fields saved, attachments, dependencies, subtasks, edit, status actions, undo, delete
@@ -660,6 +674,7 @@ In this order. The areas' own lists at the end of this report have the details.
 - Fourteenth run: Runs tab, Flaky tests card with 13 seeded tests, and the old links into the Automation tab, both at 1280 light and 390 dark. Read: ProjectFrame, AuthGate, CycleMetrics, FlakyTests, ModelScorecard, Reviews, RepoAccess, UiShots, DesignScreens, activity, RunProfile, limitPace, commands, markdown, Transcript.
 - Fifteenth run, both masters (1280 light, 390 dark): reload after an update in five editors, a runbook from its form to its chat, a pipeline run on a node with Cancel and its page, type filter chips of the inbox, Stop dialog, attachments and Annotate; edit round trips (all fields set through the API, one changed in the form, then compared) of pipelines, runbooks, tasks and lanes
 - Sixteenth run: a controller chat with 230 and 530 owner messages, chat titles after 500 newer messages
+- Seventeenth run: 'Milestone done' trigger on a real milestone (exact key, lower case, title, unknown key), odd text in twelve add dialogs, over-long titles of tasks and milestones (taken)
 - not covered: Runbook runs; workbench terminal, browser and containers with a live node (need Docker); workbench Files with a copy of a repo
 - not covered: Pipelines: tag, CI, milestone and schedule triggers that really fire
 - not covered: A message to a sleeping chat whose node is unreachable (the second way into FL29)

@@ -384,5 +384,20 @@
  ".playwright-mcp/hunt/shots/p16-term-second-desktop.png": "01MAG0FSGS3Y9DH4BVNCEZ9BPG",
  ".playwright-mcp/hunt/shots/p16-term-second-phone.png": "01MAG0FSMHQA4EAJ32VK91ZGHZ",
  ".playwright-mcp/hunt/shots/p16-term-paste-phone.png": "01MAG0FTSNRT7NJGKK78KQN9ZQ",
- ".playwright-mcp/hunt/shots/p16-term-bracket-phone.png": "01MAG0FTXB53HV8D0C6Z7MECDD"
+ ".playwright-mcp/hunt/shots/p16-term-bracket-phone.png": "01MAG0FTXB53HV8D0C6Z7MECDD",
+ ".playwright-mcp/hunt/shots/p17-add-deploy-desktop.png": "01MAG1GECERWZCWC9GGRPV29XP",
+ ".playwright-mcp/hunt/shots/p17-add-deploy-phone.png": "01MAG1GF70PBNQDS86VTCAQATX",
+ ".playwright-mcp/hunt/shots/p17-deploy-failing-desktop.png": "01MAG1GFAW1RFPFSTT70EB49GJ",
+ ".playwright-mcp/hunt/shots/p17-jira-dialog-desktop.png": "01MAG1GFK0E4MAYFDWSCKQBBRC",
+ ".playwright-mcp/hunt/shots/p17-jira-dialog-phone.png": "01MAG1GFPXG81K91EG4GNSH055",
+ ".playwright-mcp/hunt/shots/p17-jira-role-desktop.png": "01MAG1GFTPG6XG30J2H9GXZ18F",
+ ".playwright-mcp/hunt/shots/p17-usage-loading-desktop.png": "01MAG1GGDA6ERXBG8GCT7MVG8S",
+ ".playwright-mcp/hunt/shots/p17-usage-loading-phone.png": "01MAG1GGH5EKB5GX6AP9ZA27JQ",
+ ".playwright-mcp/hunt/shots/p17-usage-before-desktop.png": "01MAG1GGN6JKMFXC4CBAPF83QD",
+ ".playwright-mcp/hunt/shots/p17-ago-needs-me-open-desktop.png": "01MAG1GHRGG0BMGFSJ7XQ3KW3F",
+ ".playwright-mcp/hunt/shots/p17-ago-needs-me-fresh-desktop.png": "01MAG1GHWEJVNXCCN7F5X7QP63",
+ ".playwright-mcp/hunt/shots/p17-ago-activityjobs-open-phone.png": "01MAG1GJ0NREK7PPTBSD6MDN39",
+ ".playwright-mcp/hunt/shots/p17-ms-list-desktop.png": "01MAG1GJZYDDTJ875X7QJTSNT4",
+ ".playwright-mcp/hunt/shots/p17-ms-list-phone.png": "01MAG1GK44WR2QH9HH8H56VBF2",
+ ".playwright-mcp/hunt/shots/p17-ms-form-ui-title-desktop.png": "01MAG1GK8KCR2WJDYFXBD5S95E"
 }

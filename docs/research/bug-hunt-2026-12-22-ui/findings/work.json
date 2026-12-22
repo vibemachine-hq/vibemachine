@@ -756,6 +756,70 @@
     "packages/web/src/pages/workbench/TerminalPane.tsx"
    ],
    "dup": "vibem task similar found nothing."
+  },
+  {
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "severity": "P2",
+   "id": "WO28",
+   "title": "Usage, 7 days (the default), 24 hours and 30 days: once a minute five cards fall back to 'Loading...' and the page loses half its height, so the reader can be thrown to another place",
+   "screen": "Usage (/usage)",
+   "steps": "1. Open Usage with the default range 7 days and scroll to 'Where the money goes'. 2. Keep reading until the clock reaches the next full minute, then the one after it. 3. Compare with the ranges Today and Custom.",
+   "expected": "The page refreshes its numbers in place, as Today does.",
+   "actual": "At every full minute Breakdown, Most expensive runs, Where the money goes, Most expensive tasks and Top runs show 'Loading...', the tiles show dots and the page shrinks from 3837 to 1883 px (390 px: 6004 to 3017). With a fast answer it takes 0.1 to 0.3 s, on a slow link as long as the answers take. Chromium puts the place back by itself (scroll anchoring); with that switched off, as in a browser without it, the reader ends 946 px higher (771 px on the phone) every minute. Today and Custom do not do it.",
+   "cause": "packages/web/src/pages/usage/period.tsx periodOf() moves the start of the 24h, 7d and 30d ranges with every minute, and since is part of the query keys in packages/web/src/pages/UsagePage.tsx:231, 248 and 260. Each minute is a new key without data and the queries have no placeholderData, so the cards start from nothing.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p17-usage-loading-desktop.png",
+    ".playwright-mcp/hunt/shots/p17-usage-loading-phone.png",
+    ".playwright-mcp/hunt/shots/p17-usage-before-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/usage/period.tsx",
+    "packages/web/src/pages/UsagePage.tsx"
+   ],
+   "dup": "None found."
+  },
+  {
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "severity": "P3",
+   "id": "WO29",
+   "title": "Relative times stand still while a page stays open: 'just now' and '7 min ago' remain until something on the page changes (Needs me, Inbox, Jobs, History, Runs, node page, Controller)",
+   "screen": "Needs me, Inbox, Activity > Jobs and History, Projects > Runs, run page, node page, Controller",
+   "steps": "1. Open Needs me when a question has just come in ('just now'). 2. Leave the page open and do nothing. 3. After two minutes open the same page in a second tab and compare.",
+   "expected": "The times go on, as they do on the join tokens card and in the waiting list of a run.",
+   "actual": "After 91 s the page left open still says 'just now' and '7 min ago', the fresh one '2 min ago' and '8 min ago'; the same on eight pages. With the browser's clock moved on by hours the old texts were still there. On a page left open overnight an urgent item looks new. A change in the list writes the times anew, so a busy page is wrong for a shorter time.",
+   "cause": "ago() and until() (packages/web/src/ui/format.ts) read the clock only when the component renders. The pages have no ticking clock (useNow in packages/web/src/ui/activity.tsx is used in seven places only), and a refresh that brings the same data does not render again.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p17-ago-needs-me-open-desktop.png",
+    ".playwright-mcp/hunt/shots/p17-ago-needs-me-fresh-desktop.png",
+    ".playwright-mcp/hunt/shots/p17-ago-activityjobs-open-phone.png",
+    ".playwright-mcp/hunt/shots/p17-ago-activityjobs-fresh-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/format.ts",
+    "packages/web/src/ui/activity.tsx",
+    "packages/web/src/pages/NeedsMePage.tsx",
+    "packages/web/src/pages/InboxPage.tsx",
+    "packages/web/src/pages/JobsPage.tsx"
+   ],
+   "dup": "None found."
   }
  ],
  "suspicions": [
@@ -797,7 +861,8 @@
   "Sixth run: milestone check (pass, failure with a note), done by its last task, deleted elsewhere while its drawer is open; task deleted elsewhere; project in the trash; inbox mute form (read, not sent)",
   "Thirteenth run: Workbench > Browser with a real Chromium behind the page (1280 light and dark): typing, clicks, tabs shown, lost connection, failed close, failed read; the terminal target list; Usage > Nodes charts. Read: BrowserPane, cdp, TerminalPane (first part), WorkspaceHelpers, FileViewer, the usage sections, RunArtifacts, RunLog, ReadyCheck, FirstRunChecklist, WorkshopSide.",
   "Fourteenth run: Workbench > Terminal with a real node shell on a joined node (1280 light, 390 dark), also over a link with 150 ms delay: open, type, scroll back, reconnects. Run and container terminals and workspace terminals were not opened. Read: TerminalPane (rest), FirstRunChecklist, NodeSystemCard, NodeHistoryCard, usage AccountsSection.",
-  "Sixteenth run: wizard from the setup code to the Ready check with a refused project, the first run card with a backlog task only, node shell opened and typed into, paste of two lines both ways"
+  "Sixteenth run: wizard from the setup code to the Ready check with a refused project, the first run card with a backlog task only, node shell opened and typed into, paste of two lines both ways",
+  "Seventeenth run: Usage watched over full minutes in five ranges, relative times of nine pages against a fresh page"
  ],
  "not_covered": [
   "Expert mode: nothing in this area",

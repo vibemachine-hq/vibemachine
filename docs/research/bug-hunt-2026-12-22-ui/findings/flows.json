@@ -1751,6 +1751,38 @@
    ],
    "dup": "The class of VM-2537 (lists that stop at a fixed number of rows), but here a conversation loses its content.",
    "not_duplicate": "VM-2537 names lists; this is the text of a conversation and needs another fix"
+  },
+  {
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "severity": "P3",
+   "id": "FL62",
+   "title": "Pipeline trigger 'Milestone done': a milestone given by its title or in lower case is saved without a word, and the pipeline then never starts",
+   "screen": "Project > Automation > a pipeline > Triggers",
+   "steps": "1. A project has the milestone M7 'Beta ready'. 2. Automation > Pipeline, trigger 'Milestone done', type 'Beta ready' (or 'm7') into the milestone field, Create. 3. Finish the milestone: all tasks done, acceptance passed. 4. Look at the pipelines list.",
+   "expected": "The pipeline starts, as the 'Task status' trigger with the same milestone field does for a title and for any case; or Create says that no such milestone exists, as it does for an unknown repo.",
+   "actual": "It is saved without a hint and the list reads 'milestone Beta ready done' and 'milestone m7 done', but both stay at 'never run'. A pipeline with exactly 'M7' ran. A milestone that does not exist (M99) is taken as well.",
+   "cause": "packages/master/src/pipelines/service.ts:929 compares the text with data.key, data.title and data.id of the event exactly, but the milestone.done event has no title (packages/master/src/milestones/service.ts:153 sends id, key, progress) and the case is not ignored. The task trigger does both right (taskMilestoneMatches, service.ts:973, VM-2020). The trigger check (service.ts:460-483) looks at repo, secret and cron, not at the milestone.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p17-ms-list-desktop.png",
+    ".playwright-mcp/hunt/shots/p17-ms-list-phone.png",
+    ".playwright-mcp/hunt/shots/p17-ms-form-ui-title-desktop.png"
+   ],
+   "paths": [
+    "packages/master/src/pipelines/service.ts",
+    "packages/master/src/milestones/service.ts",
+    "packages/web/src/pages/pipelines/PipelineEditor.tsx"
+   ],
+   "dup": "VM-2020 fixed the milestone filter of the task trigger only.",
+   "not_duplicate": "VM-2020 fixed the task trigger; the milestone_done trigger has its own comparison"
   }
  ],
  "suspicions": [
@@ -1788,7 +1820,7 @@
   },
   {
    "title": "Pipeline > Merge or Tag trigger: a repo that does not exist is saved without a word, and the pipeline then never starts",
-   "why_unconfirmed": "Seen at 1280 with a pipeline for all projects: the form took 'no-such-repo'. A pipeline of one project, where the repos are known, was not tried, nor whether the page warns later."
+   "why_unconfirmed": "Seen at 1280 with a pipeline for all projects: the form took 'no-such-repo'. A pipeline of one project is refused with a clear message (seventeenth run); whether the page warns later was not tried."
   },
   {
    "title": "Automation, 'Execution log: N today' counts the UTC day, so around local midnight it shows the day before or after",
@@ -1827,7 +1859,8 @@
   "Thirteenth run: Needs me with the project filter at both widths. Read: NeedsMePage, QuestionGroup, ReasonDialog, Confirmations, SessionMenu, Composer, AccountAddLogin, FirstProjectFields, ModelPicker, scheduler.",
   "Fourteenth run: Runs tab, Flaky tests card with 13 seeded tests, and the old links into the Automation tab, both at 1280 light and 390 dark. Read: ProjectFrame, AuthGate, CycleMetrics, FlakyTests, ModelScorecard, Reviews, RepoAccess, UiShots, DesignScreens, activity, RunProfile, limitPace, commands, markdown, Transcript.",
   "Fifteenth run, both masters (1280 light, 390 dark): reload after an update in five editors, a runbook from its form to its chat, a pipeline run on a node with Cancel and its page, type filter chips of the inbox, Stop dialog, attachments and Annotate; edit round trips (all fields set through the API, one changed in the form, then compared) of pipelines, runbooks, tasks and lanes",
-  "Sixteenth run: a controller chat with 230 and 530 owner messages, chat titles after 500 newer messages"
+  "Sixteenth run: a controller chat with 230 and 530 owner messages, chat titles after 500 newer messages",
+  "Seventeenth run: 'Milestone done' trigger on a real milestone (exact key, lower case, title, unknown key), odd text in twelve add dialogs, over-long titles of tasks and milestones (taken)"
  ],
  "not_covered": [
   "Runbook runs; workbench terminal, browser and containers with a live node (need Docker); workbench Files with a copy of a repo",
