@@ -1301,6 +1301,69 @@
    "mode": "expert",
    "repro": 2,
    "not_duplicate": "Other tasks only share words"
+  },
+  {
+   "id": "FL47",
+   "severity": "P3",
+   "title": "Chat: while the owner edits a queued message, the message is delivered with its old text and the edit disappears without a word",
+   "screen": "Controller chat (and other chats): Queued > Edit queued message",
+   "steps": "1. While the agent works, send a message: it shows as Queued. 2. Edit it and take longer than the agent's turn. 3. The turn ends (in the test the list of messages was replaced by one that says 'delivered').",
+   "expected": "The typed text stays, with a word that the message has already gone out, and a way to send it as a new message or as an edit of the sent one.",
+   "actual": "The whole Queued block goes away together with the open text field. The agent got the old text, the new one is lost, nothing on the page says so.",
+   "cause": "transcript/QueuedInputs.tsx: QueuedItem keeps the draft in component state (editing) and QueuedInputs renders only messages in state 'queued', so the 4 s poll or the live event removes the open editor.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p12-queued-edit-1280.png",
+    ".playwright-mcp/hunt/shots/p12-queued-gone-1280.png",
+    ".playwright-mcp/hunt/shots/p12-queued-edit-390.png",
+    ".playwright-mcp/hunt/shots/p12-queued-gone-390.png"
+   ],
+   "paths": [
+    "packages/web/src/transcript/QueuedInputs.tsx"
+   ],
+   "dup": "VM-2631 is about waiting messages that are hidden while the session sleeps, not about an edit.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "VM-2631 and VM-2354 are about messages that are not shown or not acted on; this is a lost edit"
+  },
+  {
+   "id": "FL48",
+   "severity": "P2",
+   "title": "Pipelines list: a click on any text inside the Run, Test or Delete dialog opens the pipeline's page and closes the dialog, typed variables are lost",
+   "screen": "Pipelines (/pipelines) and project > Automation, a pipeline row",
+   "steps": "1. Press 'Run...' on a pipeline row (or the menu > Test... or Delete...). 2. Click the dialog's title or a line of its text.",
+   "expected": "Nothing happens, the dialog stays.",
+   "actual": "The page of the pipeline opens and the dialog is gone with what was typed in it. 12 of 12 tries: three dialogs, two pages, 1280 light and 390 dark. Only buttons, fields and labels inside the dialog are safe.",
+   "cause": "automations/AutomationRow.tsx renders the dialogs as children of the clickable row (rowProps on the li when 'opens' is set, PipelinesPage.tsx:166), and ui/rowlink.tsx rowClick() forwards every click that is not on a control to the row's link. A dialog is not in its INTERACTIVE list, and nothing marks it data-row-stop.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p12-row-dialog-Rundeployshop.png",
+    ".playwright-mcp/hunt/shots/p12-row-dialog-Delete.png",
+    ".playwright-mcp/hunt/shots/p12-row-dialog390-Rundeployshop.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/rowlink.tsx",
+    "packages/web/src/pages/automations/AutomationRow.tsx",
+    "packages/web/src/pages/pipelines/PipelinesPage.tsx"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "Other tasks only share words such as pipeline and dialog"
   }
  ],
  "suspicions": [
@@ -1355,6 +1418,22 @@
   {
    "title": "Integrations: 'Used by' and the Remove dialog look at the roles of the first 50 projects only, so with more projects an integration in use may read as unused",
    "why_unconfirmed": "Only read in the code: integrations/IntegrationsPage.tsx:119 and :152 (projects.slice(0, 50)). Not tried with 51 projects, nor whether the master refuses the removal."
+  },
+  {
+   "title": "Run page: a stop that failed leaves its error in the dialog, and it shows again when the dialog is opened anew",
+   "why_unconfirmed": "Only read: runs/RunStop.tsx StopButton and StopControls never call stop.reset()."
+  },
+  {
+   "title": "Chat, card of a followed job or run: Stop ends the run with one click, while the run page asks first",
+   "why_unconfirmed": "Only read: transcript/ProgressRequestCard.tsx. It may be intended; SPEC section 10 was not compared."
+  },
+  {
+   "title": "Chat, button of the waiting requests: its name reads '1 follow-ups armed, 1 requests open'",
+   "why_unconfirmed": "Only read: transcript/RequestsButton.tsx label. Cosmetic, also the tooltip."
+  },
+  {
+   "title": "Usage > Efficiency writes days as 'Dec 22', all other pages as '22 Dec'",
+   "why_unconfirmed": "Only read: usage/EfficiencySection.tsx:58 uses en-US. Cosmetic."
   }
  ],
  "covered": [
@@ -1372,7 +1451,8 @@
   "Eighth run (1280 and 390, light and dark, expert): rule edit with commas and digits, typing in the pipeline editor, workshop start box, live limits, execution count, notes across tasks, a task with markup and Arabic or Japanese text, a runbook with an empty default, unknown addresses below each page",
   "Ninth run (1280 and 390, light and dark, expert, with a replay node): rules on a real run, workshop chat and project controller with a second message, Stop, drafts across tabs, note into a dev run, inbox mute and unmute, import into an existing project (merge and replace), webhook and merge triggers, pressing Enter twice in the lane and milestone dialogs",
   "Tenth run: Workbench > Files with a real node and a live run (1280 light): tree, big, long, binary, empty, non-Latin and missing files, diff with 30,000 lines, name filter, search in contents with a jump to line 29,999, downloads, switching the repository; a message to a chat whose node is gone is refused and the text stays",
-  "Eleventh run: typing with real key presses into about 590 fields of the screens and their New/Add/Edit dialogs (1280 light, expert); opening, tabbing through and closing about 80 dialogs and menus with the keyboard; attachments of a task (add, remove, non-Latin names); push devices"
+  "Eleventh run: typing with real key presses into about 590 fields of the screens and their New/Add/Edit dialogs (1280 light, expert); opening, tabbing through and closing about 80 dialogs and menus with the keyboard; attachments of a task (add, remove, non-Latin names); push devices",
+  "Twelfth run: chat request cards of every kind (form, questions, plan tried; the others read), bulk actions of the inbox, long press on a phone, queued messages, dialogs of pipeline rows (1280 light and 390 dark, expert)"
  ],
  "not_covered": [
   "Runbook runs; workbench terminal, browser and containers with a live node (need Docker); workbench Files with a copy of a repo",

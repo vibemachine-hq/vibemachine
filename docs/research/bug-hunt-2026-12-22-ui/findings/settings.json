@@ -384,6 +384,37 @@
    "mode": "expert",
    "repro": 2,
    "not_duplicate": "VM-2073 (done) added the draft, VM-2637 is about chat messages, VM-2591 and VM-2594 are about losing edits; this one keeps an edit that was already saved"
+  },
+  {
+   "id": "SE15",
+   "severity": "P3",
+   "title": "Settings > Recent changes: Revert never works for a key that contains a dot (a pin of a package such as python312Packages.requests)",
+   "screen": "Settings > General > Recent changes (/settings?section=general)",
+   "steps": "1. Pin the nix package python312Packages.requests to one commit, then to another (Settings > Tools, or PATCH /config tools.pins). 2. Settings > General > Recent changes > Revert on that change, confirm.",
+   "expected": "The pin goes back to the first commit, as the dialog says.",
+   "actual": "The dialog stays with 'Python312Packages: must be a string.' and the pin does not change. Each try fails the same way. The request was {\"tools\":{\"pins\":{\"python312Packages\":{\"requests\":\"aaaa...\"}}}}.",
+   "cause": "packages/web/src/ui/configChangesModel.ts leafValues() joins keys with dots and revertPatch() hands that path to buildPatch() (ui/config.ts:360), which splits it at every dot. tools.pins allows keys with dots (NIX_ATTR, packages/shared/src/config/schema.ts). tools.exclude, keyed by node name, allows them too (read in the code, not tried).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p12-revert-dot-1280.png",
+    ".playwright-mcp/hunt/shots/p12-revert-dot-after-1280.png",
+    ".playwright-mcp/hunt/shots/p12-revert-dot-after-390.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/configChangesModel.ts",
+    "packages/web/src/ui/config.ts"
+   ],
+   "dup": "None found.",
+   "not_duplicate": "VM-2075 (done) is about the text of the dialog; the others only share words",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
   }
  ],
  "suspicions": [

@@ -292,5 +292,14 @@
  ".playwright-mcp/hunt/shots/p12-bulk-failed.png": "01MAFW74CKDSJ4A9KACF8A191K",
  ".playwright-mcp/hunt/shots/p12-note-before.png": "01MAFW74Y1YVS0HTZAS16M4PS2",
  ".playwright-mcp/hunt/shots/p12-note-longpress.png": "01MAFW7521G2PC43NV85B43MYP",
- ".playwright-mcp/hunt/shots/p12-note-light-before.png": "01MAFW755YB28N3Q2YRCJ3DSYX"
+ ".playwright-mcp/hunt/shots/p12-note-light-before.png": "01MAFW755YB28N3Q2YRCJ3DSYX",
+ ".playwright-mcp/hunt/shots/p12-queued-edit-1280.png": "01MAFWB97PWXVA0DASZSSG7EFS",
+ ".playwright-mcp/hunt/shots/p12-queued-gone-1280.png": "01MAFWB9C16KVNBYEPY0AGC3KK",
+ ".playwright-mcp/hunt/shots/p12-queued-edit-390.png": "01MAFWB9GASF1PB3J4SNR14AJA",
+ ".playwright-mcp/hunt/shots/p12-row-dialog-Rundeployshop.png": "01MAFWBA45BD87PAXSMGBR397B",
+ ".playwright-mcp/hunt/shots/p12-row-dialog-Delete.png": "01MAFWBA7VB5KB7CNZWTRQ8V9Y",
+ ".playwright-mcp/hunt/shots/p12-row-dialog390-Rundeployshop.png": "01MAFWBABJACXN4P3BXNB4HVEG",
+ ".playwright-mcp/hunt/shots/p12-revert-dot-1280.png": "01MAFWCSD5664DXX6WAC7PGE3T",
+ ".playwright-mcp/hunt/shots/p12-revert-dot-after-1280.png": "01MAFWCSJ9JC2RK9CYB0QQYWXV",
+ ".playwright-mcp/hunt/shots/p12-revert-dot-after-390.png": "01MAFWCSPN4YBC87K64EHB2Q9T"
 }
