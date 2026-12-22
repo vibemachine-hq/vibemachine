@@ -1,0 +1,90 @@
+# Core bug hunt 2026-12-22 (VM-2222): reviewer brief
+
+You hunt **real defects** in VibeMachine's core (master `packages/master`, node `packages/node`, CLI `packages/cli`,
+`packages/shared`, `packages/agent-adapters`, install and release scripts) in **one area**, given in your prompt. Not
+the web UI. Wanted: wrong results, races, stuck states, lost work, missing permission checks, state a restart loses,
+unsafe edges, contract mismatches: things a precise bug task can fix.
+
+Repo = the current working directory. Read `CLAUDE.md` (rules) first, then the `docs/SPEC.md`, `docs/API.md` and
+`docs/DECISIONS.md` sections of your area (grep them, they are long). **The spec is the contract.** A behaviour that
+contradicts SPEC, API, DECISIONS, a code comment that states the intent, or the acceptance of a done task
+(`vibem task show <KEY>`) is a bug. A behaviour the spec chose on purpose is not.
+
+## What is known already
+
+Four hunts ran before this one and everything they filed is **fixed**. Do not report those again. A fix that is broken
+again, or that closed one path and left a sibling path open, **is** a finding: name the old key in `regression_of`.
+- `/tmp/hunt/known-1993.txt`: titles of the last hunt (VM-1995..VM-2042); details, by key, in
+  `docs/research/bug-hunt-2026-12-15-core/findings.md` (long: grep the key, do not read it whole)
+- `docs/research/BACKEND-BUG-HUNT-2026-12-08.md` (VM-1269..VM-1302), `docs/research/bug-hunt-2026-12-13/findings.md`
+  (VM-1788..VM-1807), `docs/research/bug-hunt-2026-12-14-core/findings.md` (VM-1960..VM-1976): read their tables and
+  their "unconfirmed" lists, which are good leads
+- `/tmp/hunt/bugs-dec.txt`: every bug task since 2026-12-01 with its status. Grep it before you report.
+
+Start with what changed since the last hunt: `git log --since=2026-12-14T18:00 --no-merges --stat -- <paths>`, and
+`/tmp/hunt/changed.txt` (files by number of recent commits). The fixes of VM-1995..VM-2042 are themselves large recent
+changes to delicate code and nobody has hunted in them yet. Then go through the rest of your area.
+
+## Method
+
+1. Take the riskiest code first: recent large changes and complex state (timers, retries, restarts, concurrent
+   writers, in-memory maps that must survive a restart, multi-step operations that can stop half-way), then the error
+   paths. For each change ask: which sibling path did it miss, what happens on a retry, after a restart, with two at once?
+2. **Prove** each candidate with a reproduction test that asserts the *correct* behaviour, so it FAILS while the bug
+   is there, for the reason you claim (an `AssertionError`, not an import error or a timeout). Add a control test that
+   passes where that is cheap. Path: `docs/research/bug-hunt-2026-12-22-core/repro/<prefix>-<slug>.test.ts`, with the
+   prefix of your prompt. Start it with a 2-5 line comment: VM-2222, the defect, the expected behaviour and its source.
+   Import product code by relative path (`../../../../packages/master/src/...js`) and helpers from
+   `../../../../packages/master/test/...js`. Copy the setup of the nearest existing test (`memoryDb()` plus services,
+   `buildApp()` plus `app.inject`, the fake node transport and runtimes, real `git` in a temp dir);
+   `docs/research/bug-hunt-2026-12-15-core/repro/*.test.ts` has worked examples. Fake clocks, never fixed sleeps.
+   For shell scripts a test may run the script with stub commands on PATH in a temp dir.
+3. Run tests only with `/tmp/hunt/vt [-t <name>] <file>...`. It runs every file you name as its own process, at the
+   same time, at most 4 across all reviewers, 120 s each. So pass several files in one call instead of one call each.
+   It prints a short result and keeps the full log in `/tmp/hunt/logs/`. It works for product tests too.
+4. **Try to refute it** before you report. Can production reach the state your test sets up, through the real
+   callers? Is there a guard elsewhere (route, service, startup sweep, a later tick)? Is it documented as intended?
+   What you cannot reproduce or show line by line is "unconfirmed", not a finding.
+5. Duplicates: `grep -i <word> /tmp/hunt/bugs-dec.txt`, `vibem task similar "<a few words>"` (open tasks; `--all` adds
+   done ones), `vibem task show <KEY>` for a close match.
+
+## Report as you go
+
+Write each finding the moment it is proven, so nothing is lost if you stop early: one file
+`/tmp/hunt/out/<prefix>-<slug>.json` (create it complete, in one write) with these string fields:
+- `title`: one line, the defect and its effect, in plain words
+- `area`; `priority` ("1", "2" or "3", see below)
+- `where`: `file:line` with the function, on this tree
+- `repro`: list of test paths, or exact manual steps when a test is impractical (say why)
+- `fail`: the failing assertion output, 2-5 lines
+- `reach`: how production gets into this state, step by step, through which callers
+- `impact`: who sees what, and how often
+- `expected`: with its source (SPEC, API, DECISIONS, comment or task)
+- `fix_hint`: one or two sentences
+- `dup_check`: what you searched and the closest key; `regression_of`: a key or ""
+- `evidence`: live ids if any, else "none"; `paths`: list of globs a fix would change
+
+Severity: 1 = authorization bypass, cross-project access, secret leaks, or lost work and stuck states in normal use.
+2 = lost or duplicated work, stuck states that need the owner, wrong merges, wrong results in realistic cases.
+3 = edges. One root cause = one finding, with several repro files if needed.
+
+## Rules
+
+- Write only under `docs/research/bug-hunt-2026-12-22-core/repro/` and `/tmp/hunt/out/`, plus your own temp dirs.
+  Change no product code. No `git` command that changes the tree, index or branches: the lead commits.
+- Do not file tasks, notes, memory, inbox items or requests: the lead does. Only read-only `vibem` commands: `task
+  show|ls|similar`, `search`, `activity`, `run ls|show`, `memory search`, `config get`. Never write to the real master.
+- No provider calls, no Docker containers, no network services beyond a test's own in-process servers. Prefer
+  `app.inject` to a port; if a test must listen, `freeTestPort()` (`packages/master/test/ports.ts`). No `pnpm install`,
+  build, gate, full suite or Playwright. Do not start other agents.
+- Keep commands short: aim for under a minute each, and run independent ones at the same time in one call. The machine
+  is shared: 8 CPUs, 7 GB of memory, ten reviewers.
+- The repo is public: no personal names, real host names or addresses in test files. A fake secret gets a
+  `secret-scan: allow (fake)` comment on its line.
+- **Stop at 13:20 UTC** (`date -u`) and report what you have. A few proven findings beat many guesses.
+
+## Final message (short; the findings are in the files)
+
+- the finding files you wrote, one line each
+- **unconfirmed** candidates: one line each, with the place in the code and why it is not proven
+- **coverage**: what you reviewed (files, functions), what you found sound, what you did not reach

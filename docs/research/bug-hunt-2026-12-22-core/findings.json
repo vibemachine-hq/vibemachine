@@ -1,0 +1,54 @@
+[
+ {
+  "slug": "run-sleeping-session-followup-lost",
+  "task": "VM-2226",
+  "artifact": "01MAEQ5Z2SCNC1PFJ8Z7NVWY13",
+  "title": "A due chat follow-up or progress card is lost when the sleeping controller session cannot wake (its node is not connected yet), e.g. at every master start",
+  "area": "Chat follow-ups / controller delivery after a master restart",
+  "priority": "2",
+  "where": "packages/master/src/app.ts:6286-6296 (ChatRequests `deliver`: `if (sessionOpen(run)) return runs.controllerInput(...)` returns before `hold_if_unavailable` is set); packages/master/src/runs/service.ts:2133-2137 input() -> 3758-3786 wakeElsewhere() throws 409 resume_blocked; packages/master/src/runs/chat-requests.ts checkFollowUp()/finishProgress() store `answered` first and only log the failed delivery; app.ts:6349-6358 the onReady sweeps run before any node has reconnected",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/run-sleeping-session-followup-lost.test.ts"
+  ],
+  "fail": "AssertionError: follow-up of a sleeping session: expected { state: 'answered', reachedOrHeld: false, logged: [\"the session can't wake: its node pi is not connected, and a new session can't start (no node can take the run: pi: not connected); it stays asleep\"] } to deeply equal { state: 'answered', reachedOrHeld: true, logged: [] }; progress card: held 0 instead of 1. The control test (same follow-up, ended session) passes: VM-2018 holds it.",
+  "reach": "1. A controller (project or global) registers `vibem chat follow-up --when task_done/time/run_ended/...` or posts a progress card, answers, and goes to sleep (idle) as it always does between messages. 2. The master restarts (every update/deploy). What it waited for becomes true while the master is down, or in the seconds before the node agent has reconnected. 3. app.ready(): startFollowUps() and sweepProgress() run at once, no node channel is up yet. 4. checkFollowUp() marks the request answered, deliver() sees an open (idle) session and calls controllerInput -> input -> wakeBlocker 'its node pi is not connected' -> wakeElsewhere -> no other node can take a fresh session -> 409 resume_blocked -> caught and logged. The same happens at any other time while the node of the sleeping session is briefly away (node update) on an installation where no other node/account can take it. Chats (mode chat) lose theirs the same way.",
+  "impact": "The controller never gets the instruction it asked to be woken with (check the deploy, tell the owner, continue the chain) and the chat card says fired/answered: silent lost work, on every master restart that crosses a due follow-up. Single-node installations hit it every time.",
+  "expected": "SPEC §4.3 follow-ups and DECISIONS 2026-12-15 (VM-2018): messages nobody sends again are held in controller_pending 'when the controller cannot take them now: its session is queued or starting or a fresh session is refused (a 409/503 such as no node)' and go in once a controller session runs; VM-1002: the master delivers the instruction to the session.",
+  "fix_hint": "For actor system and a controller session, deliver through controllerSay/controllerSend with hold_if_unavailable (chat = run.chat_id) also when the session is open, instead of controllerInput; and let the queue retry when a node connects (now only run.started, an account change or the 15 min timer). Chats have no queue: keep the follow-up pending (or retry undelivered ones by delivered_to = null) until it reached the session.",
+  "dup_check": "grep follow-up in bugs-dec.txt; vibem task similar: closest VM-2018 (done, fixes only the ended-session branch; its verification note even names 'the onReady sweep after a master restart before nodes reconnect'), VM-2045 (diagnoses), VM-959 (waking elsewhere).",
+  "regression_of": "VM-2018",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/app.ts",
+   "packages/master/src/runs/service.ts",
+   "packages/master/src/runs/chat-requests.ts"
+  ],
+  "verification": "Confirmed, P2 kept. app.ts deliver() returns runs.controllerInput() for any open session (idle included) before hold_if_unavailable is set, so only ended sessions get the VM-2018 queue; startFollowUps() and sweepProgress() run in onReady, before any node channel is up, and the request is already stored as answered when the delivery fails."
+ },
+ {
+  "slug": "lead-late-webhook-push-reported-twice",
+  "task": "VM-2227",
+  "artifact": "01MAEQ68FKNCZETAHKWGEKBX5N",
+  "title": "A push the poller already reported is reported again when its webhook delivery arrives late: a merge pipeline deploys the same commit twice",
+  "area": "Git webhooks and provider polling",
+  "priority": "3",
+  "where": "packages/master/src/webhooks/git.ts:658 GitWebhooks.pushed (checks only ownMergeShas); the check exists on the other side: packages/master/src/integrations/git-poll.ts:812 IntegrationPoller.reported",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/lead-late-webhook-push-reported-twice.test.ts"
+  ],
+  "fail": "AssertionError: one push, one repo.pushed: expected [ 'main@b', 'main@b' ] to deeply equal [ 'main@b' ]. The control (webhook first, then the poll) passes.",
+  "reach": "1. An integration polls: events=poll with webhooks installed too, or events=auto and the project had no delivery in the last 24 h (after a quiet day, or after a master restart, because the last delivery is kept in memory). 2. Somebody pushes to merge_to; the next pass publishes repo.pushed (via poll). 3. The git server's delivery for the same push arrives after that pass: delayed, retried after a failure, or inside the 5 s settle wait of the webhook. 4. GitWebhooks.pushed publishes a second repo.pushed; its delivery id is new, so the duplicate check of VM-1273 does not apply.",
+  "impact": "Every pipeline with a merge trigger on that branch, and every automation on repo.pushed, runs twice for one push. Rare: it needs a delivery that is later than a poll pass.",
+  "expected": "One push is one repo.pushed: the poller skips pushes a webhook already reported (SPEC §17.44.3 Events, VM-859), and VM-1273 states why a repeated push event is wrong (tag and merge pipelines would deploy twice).",
+  "fix_hint": "Move IntegrationPoller.reported() next to publishRefUpdates in git/ref-events.ts and call it in GitWebhooks.pushed too (latest repo.pushed of that repo and branch within 24 h already has this head).",
+  "dup_check": "grep twice/repo.pushed/webhook in the December bugs; closest VM-1273 (a redelivery with the same delivery id, done) and VM-1288 (force-push back, done)",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/webhooks/git.ts",
+   "packages/master/src/git/ref-events.ts",
+   "packages/master/src/integrations/git-poll.ts"
+  ],
+  "verification": "Confirmed with the real poller and webhook handler, P3: it needs a delivery later than a poll pass. Was an unconfirmed suspicion of VM-1993."
+ }
+]
