@@ -101,7 +101,13 @@ describe('POST /wait (VM-809)', () => {
   it('a node that has not joined yet is pending, not an error', async () => {
     const r = await wait({ kind: 'node', id: 'ghost', timeout_s: 0 });
     expect(r.body).toMatchObject({ outcome: 'timeout', state: 'node ghost not joined yet', item: null });
-    mdb.repos.nodes.create({ name: 'ghost', arch: 'arm64' } as never);
+    const node = mdb.repos.nodes.create({ name: 'ghost', arch: 'arm64' } as never);
+    // Joined, but its agent never connected: not online yet (VM-2375).
+    expect((await wait({ kind: 'node', id: 'ghost', timeout_s: 0 })).body).toMatchObject({
+      outcome: 'timeout',
+      state: 'node ghost unreachable',
+    });
+    mdb.repos.nodes.recordHeartbeat(node.id, { at: new Date().toISOString() } as never);
     expect((await wait({ kind: 'node', id: 'ghost' })).body).toMatchObject({ outcome: 'reached' });
   });
 

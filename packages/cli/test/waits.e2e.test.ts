@@ -114,10 +114,16 @@ describe('vibem run wait', () => {
 });
 
 describe('vibem node wait', () => {
+  /** A joined node whose agent connected: one that never did reads `unreachable` (VM-2375). */
+  const connectedNode = (name: string) => {
+    const node = m.db.repos.nodes.create({ name, arch: 'amd64' } as never);
+    m.db.repos.nodes.recordHeartbeat(node.id, { at: new Date().toISOString() } as never);
+  };
+
   it('waits until a node joined and is online', async () => {
     const r = await vibem(['node', 'wait', 'deck', '--timeout', '60'], {
       at: 2,
-      change: () => void m.db.repos.nodes.create({ name: 'deck', arch: 'amd64' } as never),
+      change: () => connectedNode('deck'),
     });
     expect(r.code, r.err.join('\n')).toBe(0);
     expect(r.out).toEqual(['node deck ready']);
@@ -128,7 +134,7 @@ describe('vibem node wait', () => {
     const never = await vibem(['node', 'wait', 'ghost', '--timeout', '5']);
     expect(never.code).toBe(1);
     expect(never.err.at(-1)).toBe('vibem: not reached after 5s: node ghost not joined yet');
-    m.db.repos.nodes.create({ name: 'pier', arch: 'amd64' } as never);
+    connectedNode('pier');
     const status = await vibem(['node', 'wait', 'pier', '--status', 'cordoned', '--timeout', '5']);
     expect(status.code).toBe(1);
     expect(status.out).toEqual(['node pier ready']);
