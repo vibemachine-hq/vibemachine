@@ -4718,7 +4718,7 @@
   ],
   "verdict": "confirmed",
   "size": "M",
-  "verification": "A second person, who had not written it, read syncStatus() and the Jira adapter line by line: the first pass stores ready as the agreed status although the issue still maps to backlog, and the next pass takes that difference for a move made in Jira. The repro uses the project's own scripted Jira and Plane sites without changes, runs four passes in which nobody touches the issue, and fails on the second one. The control with a Jira status mapped to ready passes; the existing product test uses such a mapping, which is why it never saw this. SPEC 17.13 names the mapping as optional and gives no reason to move a task whose issue did not move."
+  "verification": "A second reader (an agent that had not written it) read syncStatus() and the Jira adapter line by line: the first pass stores ready as the agreed status although the issue still maps to backlog, and the next pass takes that difference for a move made in Jira. The repro uses the project's own scripted Jira and Plane sites without changes, runs four passes in which nobody touches the issue, and fails on the second one. The control with a Jira status mapped to ready passes; the existing product test uses such a mapping, which is why it never saw this. SPEC 17.13 names the mapping as optional and gives no reason to move a task whose issue did not move."
  },
  {
   "slug": "prov-tracker-close-refused-comments-every-pass",
@@ -4777,7 +4777,7 @@
   ],
   "verdict": "confirmed",
   "size": "S",
-  "verification": "Read by a second person: the monitor resolves the limit item by itself as soon as the budget is raised or removed, and the later check takes every resolved item without an answer for one the owner dismissed. The hold end depends only on the spend, so it is the same when the old value comes back, and the hold stays lifted. Nothing records who resolved the item. The repro fails for the project and the global budget; the control (budget never changed) passes. SPEC names only two ways to lift a hold: the answer continue and a dismissal by the owner."
+  "verification": "Read by a second reader: the monitor resolves the limit item by itself as soon as the budget is raised or removed, and the later check takes every resolved item without an answer for one the owner dismissed. The hold end depends only on the spend, so it is the same when the old value comes back, and the hold stays lifted. Nothing records who resolved the item. The repro fails for the project and the global budget; the control (budget never changed) passes. SPEC names only two ways to lift a hold: the answer continue and a dismissal by the owner."
  },
  {
   "slug": "security-41",
@@ -4818,7 +4818,7 @@
   ],
   "verdict": "confirmed",
   "size": "M",
-  "verification": "A second person, who had not written it, read the master and node side: when storing a batch throws, the master acknowledges the whole batch; the node then drops it; the store still waits for the first lost number and stops at every later entry, whose answer is always the old number. Nothing closes the gap, also not a restart. The repro runs the real node channel, transcript service, file store and the node's own spool; only the full disk is simulated (the write throws ENOSPC once), and the power loss by cutting the last line off the file before a restart. It sends everything the node still has each time, which is more generous than the real node. The test of VM-630 does not see this, because it replaces the transcript service by a stand-in that accepts any number. I looked for a place that closes such a gap (service, store, node spool, reconnect) and found none."
+  "verification": "A second reader (an agent that had not written it) read the master and node side: when storing a batch throws, the master acknowledges the whole batch; the node then drops it; the store still waits for the first lost number and stops at every later entry, whose answer is always the old number. Nothing closes the gap, also not a restart. The repro runs the real node channel, transcript service, file store and the node's own spool; only the full disk is simulated (the write throws ENOSPC once), and the power loss by cutting the last line off the file before a restart. It sends everything the node still has each time, which is more generous than the real node. The test of VM-630 does not see this, because it replaces the transcript service by a stand-in that accepts any number. I looked for a place that closes such a gap (service, store, node spool, reconnect) and found none."
  },
  {
   "slug": "repo-transcript-torn-line",
@@ -5029,7 +5029,7 @@
   "fail": "\n1. 1 failed, 1 passed (control: a project rule holds its project only). Two projects, one global webhook rule, its secret deleted: `expected [ 'needs_secrets', 'needs_secrets' ] to not include 'needs_secrets'`: a dev run of both projects is refused with 409.\n2. 2 failed, 1 passed (control). `expected [ { name: 'SHOP_MCP_TOKEN', where: ['MCP server shop-tools'] } ] to deeply equal []` for a server with enabled: false; the same with SHOP_HOOK / `automation notify` for a rule with enabled: false.",
   "expected": "\n1. docs/API.md GET /projects/:id/secret-needs and docs/SPEC.md \"Needs secrets\" (VM-1517): what the project uses, \"its MCP servers and automations\". For MCP servers the code filters by project.\n2. docs/API.md GET /projects/:id/secret-needs: \"what the project uses that this master lacks\". A disabled server is not used: runs/dispatch.ts:1694 and :1705 render only enabled entries, and automations/service.ts:294 runs only enabled rules.",
   "fix_hint": "\n1. Filter `rule.project_id === project.id` in missing(). A missing secret of a global rule can be reported by the rule itself (its failed execution already raises an item).\n2. Skip servers with enabled === false and rules with enabled === false in missing(). The mcp.* and automation.* events already trigger reconcile(), so enabling one again raises the hold.",
-  "verification": "\n1. Read by a second person: the list function returns the project rules and the global ones, as its own comment says, and this caller does not filter, while it does filter MCP servers by project. The repro fails for a global rule; the control (a rule of one project holds that project only) passes.\n2. Read by a second person: neither the loop over MCP servers nor the one over automations looks at the enabled switch. The repro fails for both; the control passes.",
+  "verification": "\n1. Read by a second reader: the list function returns the project rules and the global ones, as its own comment says, and this caller does not filter, while it does filter MCP servers by project. The repro fails for a global rule; the control (a rule of one project holds that project only) passes.\n2. Read by a second reader: neither the loop over MCP servers nor the one over automations looks at the enabled switch. The repro fails for both; the control passes.",
   "dup_check": "See the task.",
   "repro": [
    "docs/research/bug-hunt-2026-12-22-core/repro/cfgx-global-automation-secret-holds-all.test.ts",
@@ -5584,7 +5584,7 @@
   "fail": "\n1. 1. AssertionError: the fingerprint of the project's deploy key on the new master is not the one of the old master. 2. AssertionError: expected 409 to be 200 (DELETE /secrets/VIBEM_DEPLOY_KEY_<old id>). Control: an ordinary secret of the same project arrives, scoped to the project of the new master.\n2. AssertionError: expected [ 'GATE_HOOK_CI', 'GATE_HOOK_CI_2' ] to deeply equal [ 'GATE_HOOK_CI' ] (vault names after a new value and `secret cleanup`). Control: on one master the same paste rotates GATE_HOOK_CI.",
   "expected": "\n1. API.md POST /secrets/export: 'deploy keys go along'; POST /secrets/import: 'Projects are matched by slug, then id'. INSTALL.md promises that projects and secrets are taken along.\n2. SPEC 12 'Inline secrets': the master 'rotates it on a new value and offers to delete it once unused'.",
   "fix_hint": "\n1. Export the project (id, slug) of a deploy key with it (project_ids is empty today), and store it on import as deployKeySecret(<id of the matched project>); without a matching project report it as missing instead of storing it. A key the new project has generated before the import is there under the new name: say `exists`, and replace it with `replace`. Let DELETE pass for a deploy key whose project does not exist. transfer.test.ts:95 uses a name with the slug, which hides the defect. VIBEM_WEBHOOK_<project id> has the same kind of name; there a new one is made when the webhook is set up again.\n2. Put created_for into the payload and store it on import (optional field, so older files still load). Kinds that name a row by id (integration:<ulid>, see integrations/service.ts:801) need the row's name in the file or a match by the reference: a secret whose only user on this master is the one that rotates it.",
-  "verification": "\n1. Read by a second person: the import stores each secret under the name in the file and passes no other owner data, while a project looks for its deploy key under its own new id and the delete route refuses every name of that form. The repro moves a project and its secrets with the real export and import: another key is used and the old one answers 409 on delete; the control passes.\n2. Read by a second person: the import calls the vault without created_for, and the code that rotates or cleans up an inline secret compares exactly that field. The repro shows the second secret with _2 after a new value; the control without a move passes.",
+  "verification": "\n1. Read by a second reader: the import stores each secret under the name in the file and passes no other owner data, while a project looks for its deploy key under its own new id and the delete route refuses every name of that form. The repro moves a project and its secrets with the real export and import: another key is used and the old one answers 409 on delete; the control passes.\n2. Read by a second reader: the import calls the vault without created_for, and the code that rotates or cleans up an inline secret compares exactly that field. The repro shows the second secret with _2 after a new value; the control without a move passes.",
   "dup_check": "\n1. bugs-dec.txt and findings.json for 'deploy key': none; vibem task similar 'deploy keys do not move to a new master with the secrets export import' --all and 'SSH deploy key lost after project import on another master' --all: closest VM-1481 (done, the feature), VM-1541 (done, notes and pipelines).\n2. vibem task similar 'imported secrets are no longer auto-created: a new value makes a second secret instead of rotating' --all and 'created_for lost secrets import' --all; bugs-dec.txt (export, import, rotate): none. Closest VM-1481 (done, the feature).",
   "repro": [
    "docs/research/bug-hunt-2026-12-22-core/repro/auth-secrets-import-deploy-key-orphan.test.ts",
@@ -6807,5 +6807,123 @@
   "verdict": "confirmed",
   "verification": "I ran the test: with three entries saved in another project after the first page, a search leaves out two matches or shows four twice; the control without a save passes. The cursor holds the search rank of the last entry, and that rank is counted over the entries of all projects. I looked for the same mistake in the other lists that share the paging code: the list of facts due for review uses the position in the list as its key, so I added a case. Whoever confirms a page of four and asks for the next passes over the next ones: four of twelve facts were never shown. That is the normal way to work through this list. Objection tried: the web and the command line both follow the cursor the master gives, so no caller corrects it; a search that fits on one page (25 entries for agents, 100 for the owner) is not affected. The search over everything has the same class of defect with another cursor (VM-2473); nothing covers these two.",
   "size": "M"
+ },
+ {
+  "slug": "salv-failed-chat-turn-loses-files",
+  "task": "VM-2499",
+  "artifact": "01MAFA339JVEDCBB84A9V191B0",
+  "title": "A Codex chat turn that ends with an error (usage limit, lost connection) loses every file the agent changed in it, and so does a Claude chat whose program is killed",
+  "area": "Node agent / end of a chat session",
+  "priority": "2",
+  "where": "packages/node/src/runs.ts:4340-4344 execute(): commitAfterExit() runs only for a session without live input whose turn `succeeded`; every other end with an exited container (`limited`, `failed`) goes straight to postRun(), which pushes commits only, and to workspace.release() in the finally block",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/salv-failed-chat-turn-loses-files.test.ts"
+  ],
+  "fail": "a Codex chat that hits its usage limit keeps the files of the turn\nAssertionError: expected 'lost' not to be 'lost'\na Codex chat whose turn fails with a provider error keeps the files of the turn\nAssertionError: expected 'lost' not to be 'lost'\na Claude chat whose CLI is killed keeps the files of the turn\nAssertionError: expected 'lost' not to be 'lost'\n(control: an answered turn is committed and pushed)",
+  "reach": "1. The owner works with a Codex chat (a project's chat, a workshop) or a Codex controller; each message is one `codex exec` process. 2. In the middle of a turn, with files already changed, the account reaches its usage limit or the connection to the provider breaks for good. Codex exits with an error. 3. The chat ends as `limited` or `failed`. The node pushes what was committed and deletes the folder. A Claude session stays alive at a limit and commits before it sleeps, so there it takes a program that dies: out of memory, killed, crashed.",
+  "impact": "What the agent wrote in that turn and had not committed is gone, and nothing says so: the chat shows the limit or the error only. Earlier turns are safe, they were committed and pushed at their end. For owners with Codex chats a usage limit is an everyday event; with Claude it is seldom.",
+  "expected": "SPEC 10 (task 501): 'Nothing an interactive session (chat, controller) leaves uncommitted is lost'. The text then names sleep and stop; an end by an error is the case it forgets. For runs whose node died the owner decided the same (VM-155: a WIP commit on the branch).",
+  "fix_hint": "Call commitAfterExit() before postRun() for every end of an interactive session whose container is gone and whose leftovers were not committed already; not after a kill by the owner or a takeover. The branch of a `limited` chat is merged as today; that of a `failed` one is only pushed, so the chat should name it. The same helper fits work runs that end `limited` or `failed` (their uncommitted files go the same way) and VM-2285.",
+  "dup_check": "vibem task similar 'Codex chat turn that fails loses the files it changed: uncommitted work of an interactive session is not committed'; bugs-dec.txt, findings.json (uncommitted). Closest: VM-2285 (machine reboot or Docker restart, work runs), VM-2283 (commits that were not pushed), VM-2354 (what happens to the message at a limit): none commits the files of a failed chat turn.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/node/src/runs.ts",
+   "packages/node/src/runs.test.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "Read execute() from the end of the process to the release of the folder, commitAfterExit(), the commit at sleep and stop, and postRun(). Objections tried: a failed turn is left out on purpose (the commit and test of task 523 speak of answered turns only, and a test says that a failed turn ends the session; none says that its files may go); the folder is kept at a limit (only for work runs, keepOnLimit() excludes chats); a Claude chat at its limit loses files too (no, it commits when it is let go). The repro uses real git, the real commit script and the recorded limit message of Codex: 3 of 4 cases fail with the file neither pushed nor on the node, the control is pushed. P2 is right for owners who chat with Codex; the live installation has none (33 sessions, all Claude), so there is no live case. VM-2477 is about a wake-up that fails before the agent starts and does not cover this."
+ },
+ {
+  "slug": "last-crlf-ssh-key",
+  "task": "VM-2500",
+  "artifact": "01MAFA91HTX1H4JA4MZ89JCBQ3",
+  "title": "An SSH key file with Windows line ends is accepted and saved, but no git or deploy step can use it: ssh cannot load it, and the message blames the remote",
+  "area": "Git / SSH remotes, pipelines",
+  "priority": "3",
+  "where": "packages/node/src/ssh-key.ts:21-22 openSshPrivateKey(): everything that is not PKCS#8 is returned unchanged; accepted by packages/master/src/git/ssh.ts:58 sshPrivateKeyProblem(), which strips white space before it looks at the key. Written to disk by git/ssh-git.ts:50, git/ssh-bridge.ts:205, pipelines/targets/ssh.ts:302+441, pipelines/targets/docker.ts:491",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/last-crlf-ssh-key.test.ts"
+  ],
+  "fail": "the same key with \\r\\n is accepted, so it loads too\nAssertionError: expected 'Load key <file>: error in libcrypto' to be 'ssh-ed25519 AAAA...'\n(control: the same key with \\n is accepted and loads)",
+  "reach": "1. The owner has the private key in a file with CRLF line ends (saved by a Windows editor, or checked out by git with autocrlf). 2. He adds an SSH repo and uploads the file in the \"SSH key\" field (web SecretField.tsx readFile() keeps the text as it is), or uses `vibem repo add --credential-value @key` or `vibem secret set K --file key` (admin.ts strips only the last line end). 3. projects/service.ts checks the secret with sshPrivateKeyProblem(): no problem, it is saved. 4. Every use (Test access, clone, push, merge, mirror, ssh and docker steps) writes the file with \\r\\n; OpenSSH wants \"-----BEGIN OPENSSH PRIVATE KEY-----\\n\" and cannot load it. Text pasted into the form is not affected, the browser turns it into \\n.",
+  "impact": "The repo does not work and the owner looks in the wrong place: ssh goes on without the key, the remote answers \"Permission denied\", and Test access says \"the remote refused the key or credential\". Once per such key file.",
+  "expected": "SPEC, SSH remotes, owner keys (VM-833): the key is \"checked on save\", so a key that passes the check works. ssh-key.ts: the node writes the key in a form \"which every OpenSSH since 6.5 reads\".",
+  "fix_hint": "In openSshPrivateKey() turn \\r\\n (and a lone \\r) into \\n before anything else, for every key that is passed through; all five writers go through it. Then keys saved already work too.",
+  "dup_check": "vibem task similar 'SSH key file with Windows line endings CRLF is accepted but ssh cannot load it' --all; bugs-dec.txt, known-1993.txt, findings.json (crlf, carriage, windows line). Closest: VM-129 (PKCS#8 keys, done) and the finding of this hunt about line breaks of secrets in host runs: other causes.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/node/src/ssh-key.ts",
+   "packages/node/src/ssh-key.test.ts",
+   "packages/master/src/git/ssh.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "A second reader read both places: the check on save strips all white space before it looks at the key, while the code that writes the key for ssh returns everything that is not PKCS#8 unchanged. The repro lets the real ssh-keygen load the written file: it answers 'error in libcrypto', the same key with Unix line ends works."
+ },
+ {
+  "slug": "last-cli-names-and-comments",
+  "task": "VM-2501",
+  "artifact": "01MAFA91J0DHEQ8S0AK8X34N0H",
+  "title": "CLI: vibem schedule show, set, run and rm do not find a global schedule by its name, and vibem inbox show leaves out every HTML comment of an item's text",
+  "area": "CLI / schedules",
+  "priority": "3",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. Owner scripts and the owner must look up the id of every global schedule; the advice in the message leads nowhere. The id works.\n2. The reader answers a question with a hole in it and nothing says that something is missing. Rare: only items about HTML, Markdown or templates.",
+  "reach": "\n1. 1. The owner adds a global schedule, for example the nightly live smoke test that SPEC describes: `vibem schedule add smoke --global --cron @daily --do integration_smoke`. 2. `vibem schedule ls` lists it as \"smoke  global\". 3. `vibem schedule run smoke` is refused with \"give the project with -p <slug>\"; with any project it says \"not found\", and points to the name in `vibem schedule ls` again.\n2. 1. A run asks a question or files an owner check whose text quotes an HTML or Markdown comment (`<!-- prettier-ignore -->`, a template placeholder, a generated-file header). 2. The owner or the controller that answers for him reads it with `vibem inbox show <id>`. 3. The comment is gone, and when the text names `<!--` and `-->` apart, everything between them too. `--json` has the full text.",
+  "where": "\n1. packages/cli/src/commands/by-name.ts:12-15 idOrName(): refuses a name without a project; :23-27 with a project it lists only the schedules of that project (repositories/schedules.ts:55 list(projectId))\n2. packages/shared/src/format/markers.ts:7 hideMarkers(): /<!--[\\s\\S]*?-->/g; only caller: packages/cli/src/commands/inbox.ts:96",
+  "fail": "\n1. a global schedule is found by its name without a project\nAssertionError: expected 'vibem: smoke is not a schedule id; to use a name, give the project with -p <slug> ...' to be ''\nwhat the refusal advises works: the name with -p\nAssertionError: expected 'vibem: schedule smoke not found in shop (use the id or name from `vibem schedule ls`) ...' to be ''\n(control: a project's schedule is found by name, and `schedule ls` prints the global one with its name)\n2. a comment the question is about stays\nAssertionError: expected 'inbox: Which one? ... context: May I delete the line `` in README.md?' to contain '`<!-- prettier-ignore -->`'\nthe text between a quoted opening and closing mark stays\nAssertionError: expected '... context: Files open with ``.' to contain 'B: drop all 40 headers'\n(control: a vibem-budget marker is hidden)",
+  "expected": "\n1. DECISIONS 2026-11-29 (VM-103): \"Schedule names are now unique per project / among global schedules (409 on create and rename) because the CLI addresses them by name\"; the same reason is in schedules/service.ts checkNameFree().\n2. The comment of hideMarkers(): it hides \"machine markers (`<!-- vibem-...: ... -->`) the master keeps in inbox item contexts\"; schemas/inbox.ts:431: \"hideMarkers hides it like every `<!-- vibem-... -->`\". Other comments are the text of the item.",
+  "fix_hint": "\n1. For schedules without a project, list all and take the one with `project_id` null and that name (also through its schedule.renamed event); with a project look there first, then among the global ones. Keep the message for a name that is neither.\n2. Match only the own markers, which all start with `vibem-` or `vibem:` (packages/service.ts): /<!-- vibem[-:][^>]*-->/g, or without `[^>]` but not across a line end.",
+  "verification": "\n1. A second reader read the lookup: without a project it refuses every name, with one it lists only the schedules of that project, so a global schedule is found by id only. Both cases of the repro fail, the control with a project schedule passes.\n2. A second reader read the function: its comment speaks of VibeMachine's own markers, the pattern removes every HTML comment. The repro shows a question that loses one of its options; the control passes.",
+  "dup_check": "See the task.",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/last-global-schedule-by-name.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/last-inbox-show-drops-comments.test.ts"
+  ],
+  "paths": [
+   "packages/cli/src/commands/by-name.ts",
+   "packages/cli/test/schedules.e2e.test.ts",
+   "packages/shared/src/format/markers.ts",
+   "packages/cli/src/commands/inbox.ts"
+  ],
+  "regression_of": "VM-103",
+  "evidence": "none",
+  "acceptance": [
+   "DECISIONS 2026-11-29 (VM-103): \"Schedule names are now unique per project / among global schedules (409 on create and rename) because the CLI addresses them by name\"; the same reason is in schedules/service.ts checkNameFree().",
+   "The comment of hideMarkers(): it hides \"machine markers (`<!-- vibem-...: ... -->`) the master keeps in inbox item contexts\"; schemas/inbox.ts:431: \"hideMarkers hides it like every `<!-- vibem-... -->`\". Other comments are the text of the item."
+  ]
+ },
+ {
+  "slug": "last-run-stats-kept-run",
+  "task": "VM-2502",
+  "artifact": "01MAFA91J6DV9HXF0KDYZVY9NT",
+  "title": "Run statistics misread runs kept on a usage limit: a waiting run counts as ended without success, and a resumed one as \"ended within a minute\" although it worked for hours",
+  "area": "Runs / statistics",
+  "priority": "3",
+  "where": "packages/master/src/runs/stamps.ts groupRuns(): :109-113 (a status that is not queued/starting/running, succeeded or failed is `other`, so `idle` work runs too), :78-80 + :121-128 (duration and quick_ends from `started_at`, which is the start of the last segment)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/last-run-stats-kept-run.test.ts"
+  ],
+  "fail": "a run that waits for the reset of its usage limit has not ended\nAssertionError: other ended outcomes: expected 1 to be +0\na run of two hours that finished 40 s after its resume is no quick end\nAssertionError: ended within a minute of their start: expected 1 to be +0\n(control: a run of two hours without a limit is counted right)",
+  "reach": "1. A dev or test run works for more than 5 minutes and hits the usage limit: the master keeps it as `idle` (VM-1677). 2. GET /runs/stats (Usage page, `vibem run stats`) counts it in `other` until it goes on, up to 36 hours. 3. After the reset the node reports the run as running; dispatch.ts:623-631 onStatus() sets a new `started_at` and leaves the first one in `stamps.first_started_at`. 4. The run ends: only the last segment counts as its duration, and if that took less than a minute the run is a quick end.",
+  "impact": "While runs wait for a reset, the success rate on the Usage page (UsagePage.tsx successRate: succeeded / (succeeded + failed + other)) is too low and says more runs ended than did. Afterwards the summed and average run time lacks everything before the limit, and \"ended <1 min\", the number that shows whether limit-aware placement works (VM-1655), counts runs that did hours of work. No work is lost.",
+  "expected": "schemas/run.ts RunGroup and API.md GET /runs/stats: `other` = \"other ended outcomes (stopped, limited, lost, ...)\", `quick_ends` = runs \"that ended within a minute of their start\", `duration_ms` = started to ended. VM-1794: a kept work run has not ended. VM-2040: the first start is `stamps.first_started_at`.",
+  "fix_hint": "Count an `idle` work run as `active` (use runEnded() of shared wait.ts) and say so in RunGroup and API.md. Decide quick_ends from `stamps.first_started_at ?? started_at`. For `duration_ms` either use the first start too (it then includes the wait for the reset) or add up the segments; name the choice in API.md.",
+  "dup_check": "vibem task similar 'run stats quick ends resumed run kept on a usage limit' --all; bugs-dec.txt (quick, kept, stats, success rate), findings.json (segment, duration, stats). Closest: VM-1794 (waits), VM-2040 (dev phase clock, test pass), VM-1805 (stall check), VM-2332 (a resumed run ends as limited): none covers the statistics.",
+  "regression_of": "VM-2040",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/runs/stamps.ts",
+   "packages/master/src/runs/stamps.test.ts",
+   "packages/shared/src/schemas/run.ts",
+   "docs/API.md"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "A second reader read the counting: a kept work run is idle, which is neither active nor ended, and falls into 'other ended outcomes'; the duration is taken from started_at, the start of the last part. Both cases of the repro fail, the control passes."
  }
 ]
