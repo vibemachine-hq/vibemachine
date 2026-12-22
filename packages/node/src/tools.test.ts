@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readlink, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeDataDir } from './data-dir.js';
 import { compareVersions, npmRegistry, ToolManager, toolSessionEnv, type ToolInstaller } from './tools.js';
 
@@ -169,7 +169,7 @@ describe('ToolManager (task 211)', () => {
     await expect(tools.update('vim')).rejects.toMatchObject({ code: 'unknown_tool' });
     await expect(tools.update('claude', '../x')).rejects.toMatchObject({ code: 'bad_version' });
     const first = tools.update('claude');
-    await new Promise((r) => setTimeout(r, 20));
+    await vi.waitFor(() => expect(release).toBeDefined());
     await expect(tools.update('claude')).rejects.toMatchObject({ code: 'busy' });
     release();
     expect((await first).current).toBe('3.0.0');

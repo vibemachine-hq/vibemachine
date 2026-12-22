@@ -2459,7 +2459,7 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
       await expect(
         dialog.getByRole('combobox', { name: 'Effort' }).locator('option', { hasText: 'ultra' }),
       ).toHaveCount(0);
-      await dialog.getByRole('combobox', { name: 'Model' }).fill('claude-opus-5-5');
+      await dialog.getByRole('combobox', { name: 'Model' }).fill('claude-opus-5-6');
       await dialog.getByRole('combobox', { name: 'Effort' }).selectOption('high');
       await dialog.getByRole('checkbox', { name: /Fall back to another account/ }).check();
       await check(page, w, info, 'vm1913-run-profile-dialog');
@@ -2469,7 +2469,7 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
       const saved = await api<{ run_profile: unknown }>(page, `/tasks/${task.id}`);
       expect(saved.run_profile).toEqual({
         account: 'provider:claude',
-        model: 'claude-opus-5-5',
+        model: 'claude-opus-5-6',
         effort: 'high',
         allow_fallback: true,
       });
