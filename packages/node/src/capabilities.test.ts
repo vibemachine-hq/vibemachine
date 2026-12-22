@@ -1,7 +1,8 @@
-import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { FakeRuntime } from '@vibem/shared/testing';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NODE_CAPABILITIES, nodeCapabilities, sameKernelDocker } from './capabilities.js';
 import { NodeDataDir } from './data-dir.js';
 import type { RunExecutorOptions } from './runs.js';
@@ -32,6 +33,49 @@ describe('nodeCapabilities (task 254)', () => {
     const caps = nodeCapabilities({ dataDir, env: {} });
     expect(await caps.wipeAccounts()).toEqual({ removed: ['codex-pi'], busy: [] });
     expect(await readdir(dataDir.path('accounts'))).toEqual([]);
+  });
+
+  it('writes what happened to the sessions of the previous node process to the node log (VM-2232)', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'vibem-caps-'));
+    const dataDir = new NodeDataDir(join(dir, 'node'));
+    await dataDir.init();
+    const [idle, lost, stray] = ['1', '2', '3'].map((n) => `01M8A0000000000000000RVN0${n}`) as [string, string, string];
+    const states = join(dataDir.path('terminals'), 'runs');
+    await mkdir(states, { recursive: true });
+    for (const id of [idle, lost, stray]) {
+      const sessionDir = join(dataDir.path('workspaces'), 'alpha', 'sessions', id);
+      await mkdir(sessionDir, { recursive: true });
+      if (id === stray) continue; // no bookkeeping: a leftover dir
+      await writeFile(
+        join(states, `${id}.json`),
+        JSON.stringify({
+          run: { id, project_id: 'P1', project_slug: 'alpha', branch: `vibem/run-${id}`, repos: [], memory_mb: 512 },
+          ws: { dir: sessionDir, repos: [], mounts: [], env: {}, user: '1000:1000' },
+        }),
+      );
+    }
+    const logs: string[] = [];
+    const caps = nodeCapabilities({ dataDir, env: {}, runtime: new FakeRuntime(), log: (m) => logs.push(m) });
+    caps.runs.attach({
+      requestSecrets: (id) =>
+        Promise.reject(
+          Object.assign(new Error(`run ${id} is ${id === idle ? 'idle' : 'done'}`), { code: 'forbidden' }),
+        ),
+      runEvent: () => Promise.resolve(),
+      closeRun: () => Promise.resolve(),
+      reportRun: () => undefined,
+    });
+    await caps.runs.reapOrphans();
+    await vi.waitFor(() => {
+      expect(logs).toContain(`removed 1 leftover session dir(s): ${stray}`);
+      expect(logs).toContain(
+        `run ${idle}: its session ended with the previous node process; kept for its next message`,
+      );
+      expect(logs).toContain(`run ${lost}: not salvaged (run ${lost} is done); removing its session dir`);
+    });
+    await vi.waitFor(async () =>
+      expect(await readdir(join(dataDir.path('workspaces'), 'alpha', 'sessions'))).toEqual([idle]),
+    );
   });
 
   it('a macOS host runtime gets its own darwin tool set, installed natively (VM-2169); Linux host runs share tools/', async () => {

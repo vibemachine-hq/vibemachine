@@ -315,8 +315,11 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       join(input.dataDir.path('runtime'), 'run-image'),
       input.log,
     );
+  const log = input.log ? { log: input.log } : {};
   const runs = new RunExecutor({
-    runtime: input.runtime ?? new DockerRuntime({ engine: engine(120_000) }),
+    // Run-session lines (kept, salvaged, removed, failed pushes) belong in the node log (VM-2232).
+    ...log,
+    runtime: input.runtime ?? new DockerRuntime({ engine: engine(120_000), ...log }),
     ...(hostRuntime
       ? { hostRuntime, hostSetups: new HostSetups(join(input.dataDir.path('runtime'), 'host-setup')) }
       : {}),
@@ -378,7 +381,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     // A finished session that does not exit (VM-966): which background jobs still have a process, what a stop kills.
     processes: (runId) =>
       monitor.snapshot(runId).then((s) => (s.error || s.container?.state !== 'running' ? null : s.processes)),
-    worktreeContext: WorktreeContext.forGit(hostGit(60_000)),
+    worktreeContext: WorktreeContext.forGit(hostGit(60_000), input.log),
     // Runs attach to their project's open browser session (task 358); `browsers` is built below.
     browsers: {
       attach: (projectId) => (browsers instanceof BrowserManager ? browsers.attach(projectId) : Promise.resolve(null)),
