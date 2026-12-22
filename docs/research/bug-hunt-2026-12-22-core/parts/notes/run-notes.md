@@ -26,22 +26,17 @@ S = packages/master/src/runs/service.ts, D = packages/master/src/runs/dispatch.t
    while the resume was in flight. Check: hold dispatcher.resume, stop or lose the run, reject; expect it stays ended.
 6. D:534 `startOnNode`: no check that the run is still `starting` after awaiting git credentials and known hosts, so
    `run.start` can go out for an ended run. secrets/session.ts:88 refuses secrets to runs not starting/running, so the
-   session probably fails there. Check what the node does then, and whether the credentials issued late are released.
-   Sibling VM-1276.
+   session probably fails there. Check what the node does then. Sibling VM-1276.
 7. S:2082 `compact()` goes through input(): during a turn `/compact` is queued and S:2326 `deliverHeld` joins it with other
    queued messages. Joining is documented; whether `/compact` still works when joined is not. Check with two queued items.
 8. S:2726 `controllerSend`: held messages are listed, delivered (await), then deleted, without a lock. Check two
    concurrent sends into a running session for a double delivery.
 9. runs/global-controller.ts:367 `openChat` creates the chat before its first message is sent; when that is refused the
    chat may stay open and count to the limit of 5. Check docs/API.md for the intent.
-10. S:2743 + confirmations/service.ts:721 `takeNotes('controller:global')`: one actor for all global chats, so the outcome
-    of an approved call may go to whichever chat the owner writes in next. Check whether a confirmation knows its chat.
-11. runs/resume-block.ts:154 `openFollowups`: matches `controller:global` too, so the block of one global chat may list
-    follow-ups another chat set. Check with two chats.
-12. S:1241 and S:1591 end a run without an exit report ("node unreachable", "not running on its node"). Check that
-    `afterEnd` (app.ts:2954) releases its git grants (D:1402 `endGit`) and devices like D:731 `onExit` does.
-13. D:627 `started_at` is overwritten on every resume (`first_started_at` kept). Check durations in summary.ts and stats.
-14. db/repositories/controller-pending.ts:63 `setLimit` works per project, not per chat: wrong limit shown for other chats?
+10. S:1241 and S:1591 end a run without an exit report ("node unreachable", "not running on its node"). Check that
+    `afterEnd` (app.ts:2954) releases its devices like D:731 `onExit` does.
+11. D:627 `started_at` is overwritten on every resume (`first_started_at` kept). Check durations in summary.ts and stats.
+12. db/repositories/controller-pending.ts:63 `setLimit` works per project, not per chat: wrong limit shown for other chats?
 
 ## Read, no defect found (reading only, no tests of mine)
 - D all; S all but place() (~4150-4346) and the tail; global-controller, controller-queue, chat-requests, chat-follow-ups,
@@ -54,7 +49,7 @@ S = packages/master/src/runs/service.ts, D = packages/master/src/runs/dispatch.t
   past the unreachable grace loses its runs; queued messages are joined by `---`.
 
 ## Not reached
-- runs/: salvage, summary, context, diagnoses, attachments, uploads (quota, expiry, ownership), test-machines, side-modes,
+- runs/: salvage, summary, context, diagnoses, attachments, uploads, test-machines, side-modes,
   chat-progress, chat-files, stall, setup-hold, setup-retry, push-denied, owner-only-cards; api/runs.ts; transcripts/;
   tasks/followups.ts; auth/tokens.ts.
 - `git show` of VM-2008, 2012, 2013, 2015, 2045, 2047, 2051, 2106, 2121, 2182, 1970; the "unconfirmed" lists of the

@@ -10,7 +10,7 @@ room() { [ "$(awk '/^anon /{print int($2/1048576)}' /sys/fs/cgroup/memory.stat 2
 one() {
   local f="$1" cfg=() i rc log
   log="/tmp/hunt/logs/$(basename "$f" .test.ts).log"
-  case "$f" in docs/research/*/repro/*) cfg=(-c "$(dirname "$(dirname "$f")")/vitest.config.ts");; esac
+  case "$f" in docs/research/*/repro/* | docs/research/*/private/*) cfg=(-c "$(dirname "$(dirname "$f")")/vitest.config.ts");; esac
   while :; do
     if room; then for i in 1 2 3 4; do
       exec 9>"/tmp/hunt/slot.$i"

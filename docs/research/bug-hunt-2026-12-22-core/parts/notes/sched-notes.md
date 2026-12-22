@@ -41,14 +41,12 @@ Most promising first.
    runs file such tasks by hand too, so they may use up the daily cap or be joined. Check what marks a registry task.
 9. `tasks/service.ts:2016` setStatus never calls cycleMoved (doAct does, `:2614`). Check whether a stored cycle
    (VM-1607) then never ends or only its statistics are off.
-10. `tasks/review-gate.ts:227` isRunsOwnTask uses `task_ids`, not claims (VM-2021): a task withdrawn from a run still
-    passes the full gate for it. Check whether the claim check in `start` refuses it anyway.
-11. `tasks/service.ts:1649` designReviewed(approve false) does not withdraw active holders. Check whether a run can
+10. `tasks/service.ts:1649` designReviewed(approve false) does not withdraw active holders. Check whether a run can
     still hold the design at that point.
-12. `tasks/service.ts:594` dev selection accepts dependencies in done/review but not `verified`, so work that could start
+11. `tasks/service.ts:594` dev selection accepts dependencies in done/review but not `verified`, so work that could start
     while A was in review cannot once A waits for the owner's approval. SPEC §4.3 literally says done or review: probably
     intended, look for a decision first.
-13. `/tmp/hunt/logs/sched-drain-untestable-review.log` (not my run, not read) shows an AssertionError. If it is the
+12. `/tmp/hunt/logs/sched-drain-untestable-review.log` (not my run, not read) shows an AssertionError. If it is the
     2026-12-15 repro of VM-2037, check whether that fix still holds.
 
 ## Reviewed and found sound (reading only, unless a control is named)

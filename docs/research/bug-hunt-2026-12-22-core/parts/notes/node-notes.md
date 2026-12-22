@@ -23,7 +23,7 @@ run yet: check them with a passing control first.
 10. docker/runtime.ts:761-807 `adopt` skips by line count of `docker logs`; createBody (152-255) sets no LogConfig: with log rotation in the daemon, new output may be skipped. To check: what SPEC/OPERATIONS say about log drivers. Likely priority 3.
 11. runs.ts:1341-1363 `salvageLostRun`: any error code other than the retried ones counts as a refusal and drops the work, incl. the master's internal `failed` (master nodes/service.ts ~2889) and the agent's `insecure`. To check: requestSecrets rejecting `{code:'failed'}` once, expect no release before a push.
 
-Weaker, not thought through: an exception in the output loop (e.g. ENOSPC in the spool) skips post-run git (runs.ts:4293-4300); a refused adoption may leave Docker-in-run siblings (`RunDockerProxy.cleanup`); background processes of an ended shared-container session (docker/runtime.ts:820-1066); setTimeout overflow above 24.8 days for minute limits (check schema maxima); a torn JSON line in the stdin pipe when the node dies mid-write.
+Weaker, not thought through: an exception in the output loop (e.g. ENOSPC in the spool) skips post-run git (runs.ts:4293-4300); a refused adoption may leave Docker-in-run siblings (`RunDockerProxy.cleanup`); setTimeout overflow above 24.8 days for minute limits (check schema maxima); a torn JSON line in the stdin pipe when the node dies mid-write.
 
 ## Refuted
 
@@ -37,4 +37,4 @@ runs.ts, stdin-relay.ts, spool.ts, lines.ts, docker/runtime.ts, host/runtime.ts 
 
 ## Not reached
 
-docker/engine.ts, socket-proxy.ts, proxy-policy.ts, deploy-proxy.ts; workspace.ts, clone-plan.ts, clone-snapshot.ts; attachments.ts (VM-2106), files.ts (path escapes); terminals.ts, node-exec.ts, tunnel.ts, test-machines.ts; images.ts, disk.ts, purge.ts, egress/; host/setup.ts, host/detect.ts; codex-limits.ts (VM-1984); data-dir.ts locks (VM-2034); node-protocol.ts; agent.ts 700-1420. Clock jumps and binary/partial UTF-8 output were not tested.
+docker/engine.ts, socket-proxy.ts, proxy-policy.ts, deploy-proxy.ts; workspace.ts, clone-plan.ts, clone-snapshot.ts; attachments.ts (VM-2106), files.ts; terminals.ts, node-exec.ts, tunnel.ts, test-machines.ts; images.ts, disk.ts, purge.ts, egress/; host/setup.ts, host/detect.ts; codex-limits.ts (VM-1984); data-dir.ts locks (VM-2034); node-protocol.ts; agent.ts 700-1420. Clock jumps and binary/partial UTF-8 output were not tested.

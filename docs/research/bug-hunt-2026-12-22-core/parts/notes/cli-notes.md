@@ -7,8 +7,7 @@ Every lead below comes from reading code. None has a repro.
 
 - `packages/master/src/api/nodes.ts:411` (deleteNode): active runs block a removal only while the node is connected. Removing an offline node inside the lost grace sets its runs' `node_id` to null (FK), and `sweepLost` (`nodes/service.ts:3143`) works per node, so the runs may stay `running` for good. Check: does anything end active runs without a node (`runs/dispatch.ts:984-1011`, start-up sweep)? Also what stays in `accounts.nodes`, `node_states` and queued jobs of the node.
 - `packages/master/src/nodes/service.ts:3107` (sweep) and `:3296` (heldCordon): nodes cordoned `protocol_mismatch`, `image_update`, `auto_update` or `update_plan` never become `unreachable`, and `sweepLost` needs that status. A node that never comes back from an update, or is two protocols behind after a master update, may keep its runs `running`. Sibling of VM-1278; the sweep comment leaves these cordons alone on purpose. Check: the failure path in `node-update.ts` (about 500-620), and runs that survive an agent restart (VM-1673).
-- `packages/master/src/nodes/service.ts:2042` (testMachineCopyIn): the request promise has no handler until the first chunk is sent. If the node disconnects before the first upload chunk arrives, its rejection is unhandled, and grep finds no `unhandledRejection` handler in the master, so Node would exit. Check: fake socket, a source that never yields, emit `close`, listen for `unhandledRejection`. Same function: a node error before the last chunk becomes "test machine ended before acknowledging the archive chunk"; check `copyInError` in `runs/test-machines.ts`.
-- `packages/master/src/nodes/service.ts:2330` (patch): `node.renamed` is published with actor `owner` although `actor` is a parameter and PATCH /nodes/:id is open to the global controller (`routes.ts:5068`). Wrong audit entry; needs a short test.
+- `packages/master/src/nodes/service.ts:2042` (testMachineCopyIn): a node error before the last chunk becomes "test machine ended before acknowledging the archive chunk". Check: `copyInError` in `runs/test-machines.ts`.
 - `packages/master/src/nodes/service.ts:2668` (onMessage) and `:2911` (onHello): no check that the socket is still the node's current one. A late hello of a replaced socket would call `runReports.lost` with an old `active_runs` list. Check: does `ws` still deliver messages after our `close()`, and can a node produce this order?
 - `packages/master/src/nodes/service.ts:1025` (pendingLogins): a device login is reported failed only at the node's next hello. Check what the account shows when the node never returns.
 
@@ -16,7 +15,7 @@ Every lead below comes from reading code. None has a repro.
 
 - `packages/cli/src/commands/tasks.ts:880-895` (task add --attach): the task exists before the attachments are sent; if they are refused, exit 1 without the new key, and a retry may file a duplicate. Check: which limits can refuse here, and whether the duplicate check stops the retry.
 - `packages/cli/src/commands/accounts.ts:179-201` (account login --wait): compares this machine's clock (minus 5 s) with the master's `last_login_at`. A clock that is ahead would wait 16 min and fail. It uses real timers, not `ctx.io`.
-- `packages/cli/src/commands/artifacts.ts` (artifact get, task files): the target path comes from the stored artifact name. Check: does the master refuse `/` and `..` in `name` at upload, and can two files of one task share a name (the second would overwrite the first)?
+- `packages/cli/src/commands/artifacts.ts` (artifact get, task files): can two files of one task share a name (the second would overwrite the first)?
 - `packages/cli/src/commands/runs.ts:994` (controller chat ls): `list: true` but `ctx.print`, so `--limit/--cursor/--all/--fields/--filter` are accepted and ignored.
 - `packages/cli/src/commands/ops.ts:508` (backup): returns before the result checks with `--json`, like `container prune`. Check whether a failure can hide there.
 - `packages/cli/src/commands/nodes.ts:886` (node gc --apply): item errors are printed, exit 0.
@@ -25,7 +24,7 @@ Every lead below comes from reading code. None has a repro.
 - `packages/cli/src/commands/inbox.ts` (inbox resolve --if-version): goes through the bulk route; check whether the version is sent.
 - `packages/cli/src/commands/accounts.ts` (setup-token finish --priority abc): `Number()` gives NaN, sent as null.
 - `packages/cli/src/raw.ts` (attachmentUploader): sends only `--project`, not `$VIBEM_PROJECT`.
-- approve-request `--opt yes=...`: check whether a custom option can count as approved. inbox wait `--json`: prints nothing on stdout at the timeout.
+- `packages/cli/src/commands/inbox.ts` (inbox wait `--json`): prints nothing on stdout at the timeout.
 
 ## Read, no defect found
 
