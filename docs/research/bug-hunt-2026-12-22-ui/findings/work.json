@@ -433,16 +433,8 @@
    "why_unconfirmed": "Seen once, with a refusal injected by the test script; the master itself gives a used name a -2 slug."
   },
   {
-   "title": "Inbox card, Add note: Escape closes the field and throws the typed note away without asking",
-   "why_unconfirmed": "Seen once at 1280 (bulk data); whether Escape means discard here was not looked up. Cause would be inbox/CardAnswers.tsx escape()."
-  },
-  {
    "title": "New task / Edit task: an emptied Max attempts field shows 0, and a typed 7 becomes '07'",
    "why_unconfirmed": "Seen once; 7 is saved, so it is cosmetic. TaskForm.tsx onChange uses Number(e.target.value); the class of VM-2522."
-  },
-  {
-   "title": "Automation: 'Execution log: N today' counts by the UTC day, the Dashboard's 'Tasks done today' by the local day",
-   "why_unconfirmed": "Read in the code only (automations/AutomationsPanel.tsx:72, DashboardPage.tsx:92); not tried in another time zone."
   },
   {
    "title": "Task attachments: an empty file and a 5-byte file both say '1 KB' before they are attached",

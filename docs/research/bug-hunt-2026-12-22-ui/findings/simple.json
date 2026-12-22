@@ -400,10 +400,6 @@
  ],
  "suspicions": [
   {
-   "title": "Workshop header: the '...' menu with 'Turn into a software project...' has no Escape handler, and its dialog then says 'Promote ... to a product?'",
-   "why_unconfirmed": "From code only (ProjectPage.tsx PromoteButton); not opened in the browser."
-  },
-  {
    "title": "Phone Dashboard line says 'slots' in simple mode when a machine is ready",
    "why_unconfirmed": "From code only (DashboardPage.tsx phone KPI line); the seed has no ready machine and no live node was joined."
   },

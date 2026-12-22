@@ -114,6 +114,61 @@
    ],
    "dup": "checked with vibem task similar --all: nothing similar.",
    "regression_of": null
+  },
+  {
+   "id": "LE6",
+   "severity": "P3",
+   "title": "Controller chat: 'Edit message' replaces the unsent draft for good when the page is left or reloaded, and the old message then stands in the box as a new one",
+   "screen": "Project > Controller (/projects/<slug>/controller), any chat with 'Edit message'",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. In a running controller chat type a text and do not send it. 2. Press 'Edit message' at your last message. 3. Open the Board and go back, or reload the page.",
+   "expected": "The unsent text is back, or the edit goes on with its bar and Cancel, which restores that text.",
+   "actual": "The box holds the old message, without the edit bar. The unsent text is gone. Send now sends the old message a second time as a new one instead of correcting it.",
+   "cause": "packages/web/src/pages/controller/ControllerChat.tsx:289: start() keeps the draft only in the component state (editing.draft) and calls setText(original), which useDraft stores under the chat's draft key. After a remount only that stored text is left.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/edit-draft-390-1.png",
+    ".playwright-mcp/hunt/shots/edit-draft-390-2.png",
+    ".playwright-mcp/hunt/shots/edit-draft-1280-2.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/controller/ControllerChat.tsx"
+   ],
+   "dup": "VM-2527 is another way to lose a draft (Make main chat). Seen at 390 light (Board and back) and 1280 dark (reload).",
+   "not_duplicate": "VM-2527 swaps the drafts of two chats; this one overwrites the draft by the edited message"
+  },
+  {
+   "id": "LE7",
+   "severity": "P3",
+   "title": "Keyboard shortcuts do nothing on a non-Latin keyboard layout: Ctrl+K, and in the inbox j, k, r, a, c, u and x (Ukrainian, Russian, Greek, ...)",
+   "screen": "Every page (Ctrl+K); Inbox (/inbox)",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "both",
+   "steps": "1. Switch the keyboard to a Cyrillic layout. 2. Press Ctrl+K on any page. 3. In the inbox press the keys j, k, x.",
+   "expected": "The command palette opens and the inbox keys work, as they do in other web apps, which fall back to the key's position (event.code) when the layout has no Latin letters.",
+   "actual": "Nothing happens. The browser sends key 'л' with code 'KeyK' and the pages compare only with 'k'. Tried with exactly these events; with key 'k' the same events open the palette, move the focus and select the card.",
+   "cause": "packages/web/src/shell/Shell.tsx:176 (e.key.toLowerCase() === 'k') and packages/web/src/pages/InboxPage.tsx:1659 and 1685 look only at event.key.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/cyr-ctrlk.png"
+   ],
+   "paths": [
+    "packages/web/src/shell/Shell.tsx",
+    "packages/web/src/pages/InboxPage.tsx"
+   ],
+   "dup": "Nothing on it. Sent as key events in Chromium, not typed on a real keyboard. Seen on two masters, light and dark."
   }
  ],
  "suspicions": [

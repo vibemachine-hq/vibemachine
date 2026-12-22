@@ -562,24 +562,186 @@
     "dark"
    ],
    "mode": "expert"
+  },
+  {
+   "id": "FL22",
+   "severity": "P3",
+   "title": "Automation rule: saving any edit rewrites its conditions: a value with a comma becomes a list and the text \"42\" becomes a number, so the rule never fires again",
+   "screen": "Settings > Automations > a rule > Edit; Project > Automation",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Create a rule through the API or CLI with if: {\"data.run.summary\": \"done, but slow\", \"data.task.key\": \"42\"}. 2. Settings > Automations > the rule > Edit, change only its name, Save. 3. Read the rule again.",
+   "expected": "Only the name changes. Values the field cannot write unambiguously are shown quoted (the parser already takes \"…\") and come back as they were.",
+   "actual": "The conditions are now {\"data.run.summary\": [\"done\", \"but slow\"], \"data.task.key\": 42}. The master compares with ===, so the text 42 no longer equals the number and the rule stays silent for good. The dialog shows 'data.task.key = 42' before and after, so nothing hints at it. An empty text value (\"\") is shown as 'data.run.error = ' and then refuses every Save with 'needs a value'.",
+   "cause": "packages/web/src/pages/automations/model.ts: show() writes texts without quotes, parseConditions() splits every value at commas and scalar() turns digits, true, false and null into other types. RuleDialog (AutomationsPanel.tsx) always sends the parsed text, also when the field was not touched. packages/master/src/automations/service.ts:130 compares with ===. The pipeline editor has a copy of the pair (pipelines/model.ts conditionsText, parseConditions), there only when the field is edited.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/rule-conditions-1280-edit.png",
+    ".playwright-mcp/hunt/shots/rule-conditions-390-edit.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/automations/model.ts",
+    "packages/web/src/pages/automations/AutomationsPanel.tsx"
+   ],
+   "dup": "VM-2580 is about lines without a separator in the pipeline editor; VM-2577 is the priority a schedule loses. Seen at both widths.",
+   "not_duplicate": "another dialog and another cause than VM-2580 (lines it cannot read) and VM-2577 (schedule priority)"
+  },
+  {
+   "id": "FL23",
+   "severity": "P2",
+   "title": "Pipeline editor rewrites its text fields while you type: 2.05 becomes 25, 0042ab becomes 42ab, and a variable with several lines (a certificate) is cut to its first line",
+   "screen": "Project > Automation > Pipelines > a pipeline > Definition: Conditions, Step env",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "A. Rules > Conditions: type 'data.version = 2.05' at normal speed (then 'data.sha = 0042ab'). B. A step whose env has CERT with three lines and B=2: click into Step env, go to the end and type one character. Save and read the pipeline.",
+   "expected": "The field keeps what was typed until it is left, and Save stores exactly that. A value with several lines survives an edit of another variable.",
+   "actual": "A. The field shows 'data.version = 25' and 'data.sha = 42ab', and that is what Save stores. B. With the first key press the lines 2 and 3 of CERT vanish from the field; after Save the pipeline has CERT = '-----BEGIN-----' and the step gets a broken certificate. A new line at the end of Step env disappears too, so the next variable is glued to the last one ('B=2C=3').",
+   "cause": "packages/web/src/pages/pipelines/PipelineEditor.tsx:367 TextLines puts the re-formatted value (conditionsText, kvText, headersText of the parsed text) back into the textarea on each change: '2.0' parses to 2, so the text becomes '2' before the 5 is typed. The effect compares only value with the last seen value and does not look whether the field has the focus. kvText (pipelines/model.ts) writes a value with line breaks as several lines, and parseKv drops the ones without '='.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/pipe-cond-1280-typed.png",
+    ".playwright-mcp/hunt/shots/pipe-env-390-1.png",
+    ".playwright-mcp/hunt/shots/pipe-env-390-2.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/pipelines/PipelineEditor.tsx",
+    "packages/web/src/pages/pipelines/model.ts"
+   ],
+   "dup": "VM-2580: lines without a separator are dropped without an error, the same parser, but there the typed text is wrong. VM-2582: variables with an empty value. Seen twice, at 1280 light and 390 dark.",
+   "not_duplicate": "VM-2580 and VM-2582 are about wrong lines and empty values; here a correct text is changed while it is typed (TextLines), which a fix of the parser alone does not cure"
+  },
+  {
+   "id": "FL24",
+   "severity": "P3",
+   "title": "Workshop start page: a text typed into the start box is lost when another tab of the project is opened, while every other chat box keeps its draft",
+   "screen": "Project (workshop) > Chat, start box (/projects/<slug>, /projects/<slug>/chats)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Open a workshop project and type a request into the box of its start page. 2. Open Memory, Runbooks or Files. 3. Go back to Chat (or press Back).",
+   "expected": "The text is still there, as in the chats and the controller chat (VM-83).",
+   "actual": "The box is empty. No warning before, nothing to restore after.",
+   "cause": "packages/web/src/pages/chats/ChatsPage.tsx keeps the text of the start box in useState; the chat composers use useDraft (ui/drafts.ts).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/ws-draft-390-1.png",
+    ".playwright-mcp/hunt/shots/ws-draft-390-2.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/chats/ChatsPage.tsx"
+   ],
+   "dup": "VM-2593 loses the request after a failed step of New workshop. Seen at 1280 light and 390 dark.",
+   "not_duplicate": "VM-2593 is the New workshop page after a failed step; this is the start box of an existing workshop"
+  },
+  {
+   "id": "FL25",
+   "severity": "P3",
+   "title": "Run page > Live limits: emptying the CPU or memory field and pressing Apply closes the dialog as if done, but the old limit stays",
+   "screen": "Run page > Live > Limits... (/projects/<slug>/runs/<id>?tab=live)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. A running run with its own limits (2 CPU, 2048 MB). 2. Live > Limits..., empty CPUs, Apply.",
+   "expected": "The CPU limit goes back to the node default, or Apply says that a limit cannot be removed while the run is on.",
+   "actual": "The dialog closes without an error. The request is {\"action\":\"limits\",\"memory_mb\":2048}: only the unchanged memory value, nothing about the CPU. The line still says 2 CPU. The same with the memory field.",
+   "cause": "packages/web/src/pages/runs/RunLive.tsx:416 LimitsDialog: 'changed' counts an emptied field as a change, submit() leaves it out. The API has no way to clear one limit (packages/shared/src/schemas/run.ts:493 has only optional numbers).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/limits-1.png",
+    ".playwright-mcp/hunt/shots/limits-2.png",
+    ".playwright-mcp/hunt/shots/limits-390-1.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/runs/RunLive.tsx",
+    "packages/shared/src/schemas/run.ts"
+   ],
+   "dup": "VM-2555 is the same class in Edit repo. The limits and the answer to the request were injected in the test (a replay node cannot change limits); the request itself is the real one. Seen at 1280 light and 390 dark.",
+   "not_duplicate": "VM-2555 is the Edit repo dialog; another form with its own request"
+  },
+  {
+   "id": "FL26",
+   "severity": "P3",
+   "title": "Automation: 'Execution log: N today' never counts more than 20 per rule, so a rule that ran 30 times today reads 20",
+   "screen": "Project > Automation, last line (/projects/<slug>/automation)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. A rule on task.created. 2. Create 30 tasks: GET /automations/<id>/executions has 30 entries of today. 3. Open the project's Automation tab.",
+   "expected": "30 today, or '20+ today'.",
+   "actual": "'Execution log: 20 today'. A rule that runs away looks as quiet as one that ran 20 times.",
+   "cause": "packages/web/src/pages/automations/AutomationsPanel.tsx: useRules asks for limit 20 per rule and ExecutionLogLine counts those. Read in the code, not tried: the day is cut from the UTC time (toISOString), while the Dashboard counts its 'today' by the local day.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/exec-log.png",
+    ".playwright-mcp/hunt/shots/exec-log-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/automations/AutomationsPanel.tsx"
+   ],
+   "dup": "Nothing on it. Seen at 1280 light and 390 dark."
+  },
+  {
+   "id": "FL27",
+   "severity": "P2",
+   "title": "Task drawer and task page: an unsent note stays in the box when another task is opened from there, and 'Add note' then puts it on the wrong task, where notes cannot be edited or removed",
+   "screen": "Board > task drawer (/projects/<slug>/board?task=<KEY>), task page (/projects/<slug>/tasks/<KEY>) > Notes",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Open SHO-1, which depends on SHO-2, and type a note. 2. Click the dependency SHO-2 in the same drawer (or on the task page). 3. Press Add note.",
+   "expected": "The box of SHO-2 is empty. The text for SHO-1 is there again when SHO-1 is opened, as with the chat drafts.",
+   "actual": "The drawer shows SHO-2 with the note typed for SHO-1 still in the box. Add note stores it on SHO-2 (GET /tasks/SHO-2/notes has 'Phone note for SHO-1'). The placeholder itself says that notes cannot be edited later, and agents read them as remarks on that task.",
+   "cause": "packages/web/src/pages/board/TaskNotes.tsx keeps the text in useState and neither TaskDrawer (BoardPage.tsx:537) nor TaskPage is keyed by the task, so the component lives on with the next task.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/note-carry-1.png",
+    ".playwright-mcp/hunt/shots/note-carry-2.png",
+    ".playwright-mcp/hunt/shots/note-carry-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/TaskNotes.tsx",
+    "packages/web/src/pages/board/BoardPage.tsx"
+   ],
+   "dup": "VM-2584 is the same box, but about text typed while a note is being sent. Seen at 1280 light (drawer) and 390 dark (task page, note really added).",
+   "not_duplicate": "VM-2584 loses text typed during a send; here the text goes to another task"
   }
  ],
  "suspicions": [
   {
-   "title": "Automation: 'Execution log: N today' counts at most 20 executions per rule, so a busy rule reads 20",
-   "why_unconfirmed": "Only read: automations/AutomationsPanel.tsx useRules asks for limit 20 per rule and ExecutionLogLine counts those. Not tried with a rule that ran more often."
-  },
-  {
-   "title": "Memory: sorting by title or time sorts only the entries loaded so far, before 'Load more'",
-   "why_unconfirmed": "Only read (useTableSort over the loaded pages); not tried with more than one page."
-  },
-  {
    "title": "Runbooks: an edit is refused after the runbook was started while the dialog was open (as FL3)",
    "why_unconfirmed": "Only read: runbooks/service.ts:194 and 211 update the row when a run starts and ends; named in the task of FL3."
-  },
-  {
-   "title": "Runbooks: an input whose default is the empty string shows the placeholder 'empty = required' in Edit, although it is optional",
-   "why_unconfirmed": "Only read: RunbooksPage.tsx RunbookDialog, hasDefault stays true with an empty default. Not tried."
   },
   {
    "title": "Run page: text typed into Steer while the previous note is being sent may be erased (as FL9)",
@@ -588,10 +750,6 @@
   {
    "title": "Usage: a failed background refresh replaces most of the page by about ten error lines",
    "why_unconfirmed": "Seen once in the pass over 14 pages of ER14; which cards keep their data was not looked at."
-  },
-  {
-   "title": "Pipeline run page: a failed background refresh of an active run shows 'Run not found' (as VM-2575)",
-   "why_unconfirmed": "Only read: PipelineRuns.tsx PipelineRunView returns on q.error before it looks at q.data."
   },
   {
    "title": "Workbench > Files: choosing another repository keeps the ref or run of the previous one, so the tree may answer with an error",
@@ -612,18 +770,6 @@
   {
    "title": "Pipeline run page: a run that waits for approval shows only 'waiting approval' and Cancel, no link to the inbox item and no Approve",
    "why_unconfirmed": "Seen once at 1280; whether a link belongs there was not looked up."
-  },
-  {
-   "title": "Memory: sorting by title with more than one page",
-   "why_unconfirmed": "Tried once with 60 entries: the first six titles were on the first page, so it neither confirms nor drops the entry above."
-  },
-  {
-   "title": "Run page > Live limits: emptying the CPU field and pressing Apply closes the dialog, but the old CPU limit stays",
-   "why_unconfirmed": "Only read: runs/RunLive.tsx LimitsDialog leaves an empty field out of the request and still counts it as a change (the class of VM-2555). Not tried on a live run."
-  },
-  {
-   "title": "Workshop start box ('What should we do?'): typed text is lost when another tab of the project is opened",
-   "why_unconfirmed": "Only read: chats/ChatsPage.tsx keeps it in component state, while the chat composers keep drafts. Not tried."
   },
   {
    "title": "Notification channel > 'Send these here' after Add may be refused with 'Stale version' when a setting changed meanwhile",

@@ -177,10 +177,6 @@
    "why_unconfirmed": "Only read in the code: IntegrationsPage.tsx save.onSuccess offers RouteAfterAdd only when the test passed. May be intended (the card has a routing hint)."
   },
   {
-   "title": "MCP server drawer: Escape closes it and throws typed text away without asking (as VM-2585)",
-   "why_unconfirmed": "Only read: McpDrawer.tsx closes on Escape whatever was typed. Not tried."
-  },
-  {
    "title": "Project settings > MCP: a name under 'Enabled but not in the catalog' can only be removed by Reset, which also drops the project's other choices of that mode",
    "why_unconfirmed": "Only read: ProjectMcp.tsx lists the missing names as text, and toggled() keeps them."
   }
