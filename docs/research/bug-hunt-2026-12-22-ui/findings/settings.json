@@ -1,0 +1,180 @@
+{
+ "area": "settings",
+ "findings": [
+  {
+   "id": "SE1",
+   "title": "Settings: changing a '(default)' row also overwrites the exceptions listed under it, although the page shows them unchanged until Save (a project loses 'test runs: no network')",
+   "severity": "P2",
+   "screen": "Settings > General > Advanced (/settings?advanced=1) and project Settings (/projects/shop/settings?advanced=1), every per-mode group with a (default) row",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "steps": "A. 1. On the platform set network.test.policy to none. 2. Open /projects/shop/settings?advanced=1&setting=network.default.policy: 'Network (default)' is full, 'Network (test)' is listed as an exception: none, GLOBAL. 3. Click allowlist on the default row. The page now shows test: none (unchanged) and says '1 unsaved change'. 4. Save. B. On a fresh platform open /settings?advanced=1&setting=inbox.auto_resolve_minutes.default.low (question and decision 1 day, proposal and blocked listed as 'never'), set the default to 2 days, Save.",
+   "expected": "What the page shows before Save is what is saved: listed exceptions stay (test: none; proposal and blocked: never), or the page says that they change too. Modes that follow the default show the new value.",
+   "actual": "A. After Save network.test.policy is allowlist/project: test runs that had no network get network, and the exception row is gone. B. proposal.low and blocked.low change from never to 2880 minutes, so proposals and blocked items apply their default option after 2 days. Before Save the page showed the opposite in both directions: the exceptions as unchanged, and the modes that follow the default (dev and merge, question and decision) as new exceptions with the old value. (Shots: the first shows dev: full listed as an exception after the default was staged; the row test: none is below the visible part, its text was read from the page. The third shows question: 1 day the same way.)",
+   "cause": "packages/web/src/ui/ConfigEditor.tsx:182 (editRow stages only <group>.default and resets the modes this layer sets) and packages/web/src/ui/config.ts:477,522 (foldModeRows compares each mode's old value with the staged default). A layer's default stands for every mode that layer does not name (packages/shared/src/config/mode-defaults.ts expandModeDefaults), so exceptions that come from a lower layer or the built-in defaults are overwritten on save; the page neither keeps them (stage the exception in this layer) nor shows it.",
+   "repro": 4,
+   "shots": [
+    ".playwright-mcp/hunt/shots/settings/b4-net-staged-desktop.png",
+    ".playwright-mcp/hunt/shots/settings/b4-net-saved-desktop.png",
+    ".playwright-mcp/hunt/shots/settings/se-default-staged-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/ConfigEditor.tsx",
+    "packages/web/src/ui/config.ts"
+   ],
+   "dup": "checked: nothing similar; related to VM-1682/VM-1685 (they introduced the default rows) The similarity check named VM-2522: another cause (an emptied number field), only the text '1 unsaved change' is shared.",
+   "regression_of": null,
+   "not_duplicate": true
+  },
+  {
+   "id": "SE2",
+   "title": "Settings: 'Auto-resolve default (urgent)' shows 0 min although the value is 'never', and no default row of the auto-resolve times can be set to 'never'",
+   "severity": "P3",
+   "screen": "Settings > General > Advanced > Schedule > Inbox (/settings?advanced=1&setting=inbox.auto_resolve_minutes.default.urgent)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "steps": "1. On default settings open the link. 2. Compare the row with GET /api/v1/config?effective=true&explain=true (inbox.auto_resolve_minutes.*.urgent). 3. Look for a way to set a default row (low, normal, urgent) to never.",
+   "expected": "The row says 'never' with the on/off switch, as the rows of single kinds (proposal, blocked) do; a default row can be switched to never.",
+   "actual": "The value is null (never) for all four kinds, but the row shows '0 min', which reads as 'resolve at once'; its own help says 'Default never'. The default rows have no switch, so 'never' can only be set kind by kind.",
+   "cause": "packages/shared/src/config/controls.ts:286 settingNullable -> settingSchema(path) finds no schema for the virtual '<group>.default' path (the schema has only the kinds), so it returns false; packages/web/src/ui/SettingField.tsx:1475 then renders DurationInput with value 0 for null. For the same reason validateSetting never checks a value of a default row in the page.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/settings/se-urgent-desktop.png",
+    ".playwright-mcp/hunt/shots/settings/se-urgent-phone.png"
+   ],
+   "paths": [
+    "packages/shared/src/config/controls.ts",
+    "packages/web/src/ui/SettingField.tsx"
+   ],
+   "dup": "checked: nothing similar",
+   "regression_of": null
+  },
+  {
+   "id": "SE3",
+   "title": "Settings > Work windows: typing a time loses the focus after the first number, so '05:30 PM' becomes 05:00 PM and the rest of the typing goes nowhere",
+   "severity": "P3",
+   "screen": "Settings > General > Advanced > Schedule > Work windows (/settings?setting=schedule.work_windows), also project Settings",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Open the link, click Add window. 2. Put the focus into the 'to' time and type 0530PM. 3. Do the same in Quiet hours, one row below.",
+   "expected": "The field takes the whole time (17:30), as Quiet hours does.",
+   "actual": "After the first complete part of the time the focus jumps to the page body: the field keeps 17:00 and the other keys are lost. A keyboard user has to Tab back to the field for every part of every time.",
+   "cause": "packages/web/src/ui/SettingField.tsx:929: the row's React key contains its value (key={`${r}-${i}`}), so each change mounts a new input.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/settings/se-window-typed.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/SettingField.tsx"
+   ],
+   "dup": "checked: nothing similar",
+   "regression_of": null
+  },
+  {
+   "id": "SE4",
+   "title": "Settings: a number field emptied with Backspace keeps its first digit staged, so Save stores that digit: 'keep task history 90 days' becomes 9 days",
+   "severity": "P2",
+   "screen": "Settings > General > Advanced (/settings?advanced=1), number and duration rows, e.g. history.retention_days.task and transcripts.keep_per_mode",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "steps": "1. Open /settings?advanced=1&setting=history.retention_days.task (90 days, default). 2. Click into the number and press Backspace until the field is empty. The bar says '1 unsaved change'. 3. Click Save.",
+   "expected": "An empty field is not a value: Save is blocked with a message, or the field returns to the value before the edit.",
+   "actual": "GET /api/v1/config returns history.retention_days.task = 9 (global) and the field shows 9. Nothing says that 9 was staged while the field was empty. On transcripts.keep_per_mode (100) the same steps stage 1. For retention settings a value that is too low can delete data the owner wanted to keep.",
+   "cause": "packages/web/src/ui/SettingField.tsx:263, NumberBox onChange: an empty text is ignored (the 'e.target.value.trim() !== \"\"' guard), so the edit staged by the keystroke before it ('9') stays pending; onBlur then drops the draft and shows it.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/settings/se-empty-number.png",
+    ".playwright-mcp/hunt/shots/settings/se-empty-number-saved.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/SettingField.tsx"
+   ],
+   "dup": "checked: nothing similar",
+   "regression_of": null
+  },
+  {
+   "id": "SE5",
+   "title": "Settings: after Reset on a '(default)' row the row shows an empty dropdown or '0' until it is saved, instead of the value it goes back to",
+   "severity": "P3",
+   "screen": "Settings > General > Advanced (/settings?advanced=1), rows network.default.policy and inbox.auto_resolve_minutes.default.low",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "steps": "1. Set network.default.policy to none and save. 2. Click Reset on 'Network (default)'. 3. Set inbox.auto_resolve_minutes.default.low to 2 hours, save, click Reset.",
+   "expected": "The row previews the value after the reset (full; 24 hours), as Reset does on ordinary rows such as workflow.max_review_tasks.",
+   "actual": "Network: the three buttons turn into an empty dropdown. Auto-resolve: the row shows 0 hours with the DEFAULT badge. After Save the right values appear (full, 24 hours).",
+   "cause": "packages/web/src/ui/config.ts:520: foldModeRows builds the default row with overridden: []; packages/web/src/ui/SettingField.tsx:1763 takes the value of a staged reset from the last overridden layer, which is undefined here.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/settings/b6-default-reset.png",
+    ".playwright-mcp/hunt/shots/settings/se-default-reset.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/config.ts",
+    "packages/web/src/ui/SettingField.tsx"
+   ],
+   "dup": "checked: nothing similar",
+   "regression_of": null
+  }
+ ],
+ "suspicions": [
+  {
+   "title": "Settings, secret rows (seen on controllers.danger_companion_credential): 'Paste value' followed by 'Use existing secret' without typing anything clears the chosen secret (HUNT_CRED became empty, '1 unsaved change')",
+   "why_unconfirmed": "Seen once at 1280, not repeated. The code explains it: SecretPicker in packages/web/src/ui/SettingField.tsx calls onChange(null) when leaving the paste mode, whether or not something was pasted. Shot: .playwright-mcp/hunt/shots/settings/se-secret-toggle.png"
+  },
+  {
+   "title": "A setting that is being edited and is changed elsewhere meanwhile is overwritten without a warning: 30 staged, 99 saved through the API, the live update refreshed the version, Save stored 30",
+   "why_unconfirmed": "Seen once. The row does say 'Changed just now by owner', and it may be intended; no decision was looked up."
+  },
+  {
+   "title": "Version conflict while saving: with a change through the API just before the PATCH, one try answered 409, a second try ended without a conflict message",
+   "why_unconfirmed": "The two tries disagree and the test intercepted the request, so the script may be the reason. The 409 message of the save bar was never seen."
+  },
+  {
+   "title": "While a save is running the model table and the run access ladder stay enabled, although the ordinary rows are disabled",
+   "why_unconfirmed": "Seen once; a ladder click during the save stayed as an unsaved change afterwards, so no loss was found."
+  }
+ ],
+ "covered": [
+  "Settings > General Advanced, 1280 light expert: 13 edits of different kinds (switch, number, slider, duration, chips, time, time range, tokens/share, feature on, default row, checklist, model rule) in one save, compared with GET /config?effective&explain and most of them again after a reload",
+  "Settings > General Advanced, 1280 expert: Reset of 5 keys, invalid numbers (Save blocked, message names the setting), Discard, a value equal to the default is not staged",
+  "Unsaved changes, 1280 expert: kept over section switch, Back, a sidebar link and Back, reload; shown on Integrations > Notifications too",
+  "Default rows of per-mode groups: global and project, 1280 and 390, light, expert",
+  "Work windows and quiet hours: typing with the keyboard, 1280, light and dark",
+  "All 16 global and 12 project sections opened once at 1280 light expert: no failed requests and no console errors; screenshots taken, but only two of the three images of General were looked at"
+ ],
+ "not_covered": [
+  "A look at the screenshots of every section except General; layout at 390 px and dark theme of all sections; simple mode everywhere, including the switch of the mode with unsaved changes (the script failed there)",
+  "Recent changes and its Revert, History & undo, the settings search, ?group= links, unknown and old section names",
+  "Model table, run access ladder, verification level, guard level and notification table beyond one click; JSON editor (only opened and cancelled)",
+  "Security (password, sessions, trusted networks), permissions, tools, automations and schedules, skills, prompts, rules, templates, notifications, preview DNS, secrets, API tokens, updates and backups, diagnostics, about: only opened, no action tried",
+  "Project settings: only General's network default row was changed; integrations, mcp, skills, prompts, rules, tools, registry, repos, secrets, permissions, danger zone, export, test machines, full access: only opened"
+ ]
+}

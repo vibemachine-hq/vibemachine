@@ -1,0 +1,153 @@
+{
+ "area": "lead",
+ "findings": [
+  {
+   "id": "LE1",
+   "title": "Controller chats: after 'Make main chat' the unsent text of the two chats changes places, so a message typed for one conversation is sent to the other",
+   "severity": "P2",
+   "screen": "Controller with several chats (/controller, /controller?chat=<id>)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "both",
+   "steps": "1. Open /controller, type 'DRAFT for the old main chat' and do not send it.\n2. Open the side chat (seed: 'Node pi is slow'), type 'DRAFT for the side chat', do not send it.\n3. Press the star button 'Make main chat'.",
+   "expected": "The conversation and its unsent text stay together: 'Node pi is slow', now the main chat, still has 'DRAFT for the side chat' in its message box.",
+   "actual": "The page opens 'Node pi is slow' as the main chat with 'DRAFT for the old main chat' in its box; the former main chat has 'DRAFT for the side chat'. Enter sends the text to the wrong conversation.",
+   "cause": "Drafts are kept per chat id (packages/web/src/pages/controller/GlobalChats.tsx globalChatDraft: 'controller:global' and 'controller:global:<id>'), and the master swaps the sessions of the two ids. The seen marks are swapped for that reason (swapSeen, called from promoted()), the drafts are not.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/live/draft-1-before-desktop.png",
+    ".playwright-mcp/hunt/shots/live/draft-2-after-desktop.png",
+    ".playwright-mcp/hunt/shots/live/draft-3-side-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/controller/GlobalChats.tsx",
+    "packages/web/src/ui/drafts.ts"
+   ],
+   "dup": "checked with vibem task similar --all: nothing similar (VM-2362 is about where the outcome of an approved call lands).",
+   "regression_of": null
+  },
+  {
+   "id": "LE2",
+   "title": "Keyboard: picking an option with the arrow keys in a choice that saves at once (for example 'When an account hits its limit') throws the focus back to the top of the page",
+   "severity": "P3",
+   "screen": "Integrations > AI, 'When an account hits its limit' (/integrations/ai)",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "both",
+   "steps": "1. Open /integrations/ai.\n2. Tab to the choice wait / fallback / ask.\n3. Press the right arrow key twice.",
+   "expected": "The first press picks 'fallback', the second 'ask'; the focus stays in the group.",
+   "actual": "The first press picks and saves 'fallback'; then the focus is on <body>, the second press does nothing, and the next Tab starts at the skip link at the top of the page.",
+   "cause": "packages/web/src/pages/AccountsPage.tsx OnLimitCard passes disabled={patch.isPending} to Segmented (pages/controls.tsx), which disables every radio while the save runs; a browser drops the focus of a disabled button. Same pattern: NodesPage.tsx (share), repos/ReposPage.tsx (integration), workshop/RunbooksPage.tsx (policy).",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/live/arrows-1.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/controls.tsx",
+    "packages/web/src/pages/AccountsPage.tsx"
+   ],
+   "dup": "checked: related to VM-2053 (done), which added the arrow keys; the lost focus after the save is new. The similarity check named VM-2511: that one is about wording, this one about keyboard focus.",
+   "regression_of": null,
+   "not_duplicate": true
+  },
+  {
+   "id": "LE3",
+   "title": "Simple mode: a controller chat without a session shows the internal name 'controller:<project>' or 'controller:global' in its header",
+   "severity": "P3",
+   "screen": "Project controller and Controller side chat without a session (/projects/<slug>/controller, /controller?chat=<id>)",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "simple",
+   "steps": "1. Switch to simple mode.\n2. Open the controller tab of a project whose controller never ran (seed: kvartyrna-bukhhalteriia), or a side chat whose session has ended.",
+   "expected": "Only the plain hint, for example 'Your first message starts the session.'; simple mode hides internal names (VM-2203).",
+   "actual": "The header starts with 'controller:kvartyrna-bukhhalteriia' (or 'controller:global') in monospace before the hint.",
+   "cause": "packages/web/src/pages/controller/ControllerChat.tsx:632 renders {scope} in both modes when there is no run; it is not wrapped in ExpertOnly.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/live/simplehead-long-desktop.png",
+    ".playwright-mcp/hunt/shots/live/chat-done.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/controller/ControllerChat.tsx"
+   ],
+   "dup": "checked with vibem task similar --all: nothing similar; VM-2203 (done) hid the other internal names of the chat.",
+   "regression_of": null
+  },
+  {
+   "id": "LE4",
+   "title": "New task: a click beside the dialog or Escape closes it and throws away everything typed, without asking",
+   "severity": "P2",
+   "screen": "Board > + Task (/projects/<slug>/board?new=1)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "both",
+   "steps": "1. Open the New task dialog, type a title and a 30-line description.\n2. Click the dimmed page beside the dialog (1280), or press Escape (1280 and 390).\n3. Open New task again.",
+   "expected": "The dialog asks before it drops typed text, or keeps it as a draft like the chat composers do.",
+   "actual": "The dialog closes at once; opened again, title and description are empty.",
+   "cause": "packages/web/src/pages/board/TaskForm.tsx:176 (Escape calls onClose) and :234 (onMouseDown on the scrim calls onClose); neither looks at the typed fields.",
+   "repro": 4,
+   "shots": [
+    ".playwright-mcp/hunt/shots/live/newtask-before-desktop.png",
+    ".playwright-mcp/hunt/shots/live/newtask-after-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/TaskForm.tsx"
+   ],
+   "dup": "checked with vibem task similar --all: nothing similar.",
+   "regression_of": null
+  }
+ ],
+ "suspicions": [
+  {
+   "title": "Phones, expert mode: node, account and project links inside cards are 16 to 19 px high (Runs cards, Jobs cards, Board list, History task link); beside them the whole card opens something else, so a near miss opens the run or job",
+   "why_unconfirmed": "Measured once by the sweep with the e2e touch-target function at 390 light; not reproduced a second time and not checked by tapping. DESIGN section 6 asks for 44 px; ENTITY_HIT (ui/EntityLink.tsx) exists for this and is not used there."
+  },
+  {
+   "title": "Inbox, expert mode: the 'Owner checks' filter chip holds a glossary button inside the chip button (nested click targets)",
+   "why_unconfirmed": "Seen by the sweep on every Inbox screen at 1280; the effect of a click or Enter on the inner button was not tested."
+  },
+  {
+   "title": "Glossary and Share pages have two h1 headings (the class of VM-2056)",
+   "why_unconfirmed": "Sweep result only, effect not judged."
+  },
+  {
+   "title": "Simple mode: a controller chat that is awake but does nothing reads 'working', the same word as a chat that works on a turn",
+   "why_unconfirmed": "The words come from the design table of VM-2180 (active -> working), so it is a wording question for the owner."
+  },
+  {
+   "title": "After 'Make main chat' the former main chat keeps the title 'Main chat' although it is no longer the main one",
+   "why_unconfirmed": "Seen twice; titles move with the sessions by design of VM-2120, and the chat can be renamed."
+  }
+ ],
+ "covered": [
+  "Sweep (sweep.mjs, layout, console, contrast, nested targets, names): every seeded screen at 1280, light and dark, simple and expert mode; run pages of every seeded mode and status at 1280 in expert mode",
+  "Sweep at 390, expert mode, light: about 112 of 138 screens (stopped for memory); contact sheets looked at for 28 of them",
+  "Live runs with a replay node: Dashboard, Runs, Board, drawer, run page, node page, Usage (1280, expert) and Dashboard, Runs, Board, run page, Projects, project controller (390, simple): each page equal to its reloaded version after the run",
+  "Controller with several chats: new chat, first message, unread mark, session end, make main (1280, and make main at 390)",
+  "Keyboard walk with Tab: 22 screens at 1280, expert mode: every stop has a name and a visible focus ring, none is covered"
+ ],
+ "not_covered": [
+  "390 dark in both modes, 390 light in simple mode, task and drawer screens at 390",
+  "Controller chats: rename, close, limit of 5, drafts with attachments",
+  "Reduced motion, zoom 200 %, real screen reader"
+ ]
+}

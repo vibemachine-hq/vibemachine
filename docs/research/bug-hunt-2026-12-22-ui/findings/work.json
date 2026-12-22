@@ -1,0 +1,120 @@
+{
+ "area": "work",
+ "findings": [
+  {
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "mode": "simple",
+   "repro": 3,
+   "regression_of": null,
+   "id": "WO1",
+   "title": "Setup wizard: a page reload on the First task step loses the suggested task title and, without saying so, the project description the first task should carry",
+   "severity": "P3",
+   "screen": "Setup wizard, step 4 First task",
+   "steps": "1. Fresh install, finish step 1, skip the AI account. 2. First project > From a description, name 'Notes app', describe it, Create project. 3. Step 4 shows 'Plan Notes app and build its first step'. 4. Reload the page (or let a phone browser reload the tab). 5. Type any title, Add task, open the task.",
+   "expected": "The wizard keeps its place across a reload (VM-1657/VM-1750), so the suggested title is still there and the task gets the description with the owner's text and the 'build the smallest useful first step' instructions.",
+   "actual": "The Task field is empty and Add task is disabled. A task typed by hand is created with an empty description: what the owner wrote about the project never reaches the first run's task. Seen twice at 1280 (empty field) and in the API after both the 1280 and the 390 pass (NA-1 and NA2-1 have an empty description).",
+   "cause": "packages/web/src/auth/SetupWizard.tsx:109 saveGuided() stores only step, project, task and skipped (GuidedState); taskTitle and taskDescription are useState('') (line 279) and only set in createProject.onSuccess, so a resumed step 4 starts empty.",
+   "shots": [],
+   "paths": [
+    "packages/web/src/auth/SetupWizard.tsx"
+   ],
+   "dup": "checked: VM-1858 kept the code and defaults of step 1 only; nothing similar"
+  },
+  {
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "mode": "simple",
+   "repro": 2,
+   "regression_of": null,
+   "id": "WO2",
+   "title": "Setup wizard: Skip marks a project or task that was already created as skipped",
+   "severity": "P3",
+   "screen": "Setup wizard, steps 3 to 5",
+   "steps": "A. 1. Create the project and the first task in the wizard. 2. On the Ready check press Back twice. 3. Press Skip on 'First project'. B. 1. First project: Create project is refused by the master. 2. Press Skip.",
+   "expected": "A. The step keeps its check mark, the project exists. B. The Ready check shows only its own state.",
+   "actual": "The stepper shows First project as skipped (dashed circle) although it was created; seen in both passes.",
+   "cause": "packages/web/src/auth/SetupWizard.tsx:379 skip() calls markSkipped(step, true) without checking whether the project or task exists.",
+   "shots": [],
+   "paths": [
+    "packages/web/src/auth/SetupWizard.tsx"
+   ],
+   "dup": "checked: nothing similar (VM-1855 introduced the skipped mark)"
+  },
+  {
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "mode": "simple",
+   "repro": 2,
+   "regression_of": null,
+   "id": "WO3",
+   "title": "Projects page: with an archived project the summary line says '5 projects' while the All chip next to it says 4",
+   "severity": "P3",
+   "screen": "Projects (/projects)",
+   "steps": "1. Archive one of five projects (its Settings > Danger zone > Archive). 2. Look at Projects, also after a fresh load.",
+   "expected": "Both numbers count the same projects, or the summary names the archived one.",
+   "actual": "'5 projects - 4 active - 0 paused' above 'All 4', 'Active 4', 'Archived 1': the fifth project is not in the All list and the line does not say why.",
+   "cause": "packages/web/src/pages/ProjectsPage.tsx:209 uses all.length (archived included), line 190 counts All without archived projects.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/work/proj-archived.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/ProjectsPage.tsx"
+   ],
+   "dup": "checked: related to VM-2087 (zero counts while loading) and VM-2204 (simple Projects page), neither covers this"
+  }
+ ],
+ "suspicions": [
+  {
+   "title": "Task dialog: using the scrollbar of the page behind the long form may close it and lose the text",
+   "why_unconfirmed": "Not tested, only read: the backdrop is the scroll container (983 px of content in 860 px) and closes on mousedown on itself (TaskForm.tsx:234); headless Chromium shows no scrollbars."
+  },
+  {
+   "title": "New project: the name hint is wrong when a project in the trash holds the slug, and says nothing about a used name for 'Existing repository'",
+   "why_unconfirmed": "Seen once each at 1280, simple. With hunt-demo-test in the trash the hint promised 'Folder and repos: hunt-demo-test', the project became hunt-demo-test-2. With Existing repository and the name Shop the hint only says 'The repository will be attached to this project.' (packages/web/src/pages/ProjectsPage.tsx, NewProjectNameHint returns early for source existing); that project was not created. That the project list lacks trashed ones is an assumption. Would be a gap of VM-2070. Shot: proj-exist-dup.png"
+  },
+  {
+   "title": "A project in the trash opens as a normal project page with '+ Task' and 'Add one with + Task', without Restore or a link to the trash; the refusal comes only after the form is filled",
+   "why_unconfirmed": "No Restore control at 1280 and 390, Create task refused once with 'The project is in the trash; restore it first.' The cause in the code was not looked up. Shots: proj-trashed-desktop.png, proj-trashed-phone.png, proj-trashed-task.png (not reviewed by eye)"
+  },
+  {
+   "title": "Setup wizard, AI account step: the footnote says 'Settings > Accounts', which may not exist (accounts are under Integrations > AI)",
+   "why_unconfirmed": "The text is in SetupWizard.tsx:536; whether Settings has or redirects an accounts section was not checked."
+  },
+  {
+   "title": "Setup wizard: the red error of a refused project stays on the Ready check after Skip (SetupWizard.tsx:405 shows createProject.error on every step)",
+   "why_unconfirmed": "Seen once, with a refusal injected by the test script; the master itself gives a used name a -2 slug."
+  }
+ ],
+ "covered": [
+  "Setup wizard: wrong code, short and differing passwords, reload on step 1, code without dashes, every Skip and Back, refused project, description project, reload on step 4, ready check; 1280 light and 390 dark, simple mode",
+  "Dashboard checklist with no node and no account (1280, 390), add an API key account, first run on a replay node until the checklist disappears (1280); simple mode. The run was started through the API: Start the first run stayed disabled because the replay node has no Docker",
+  "Projects, simple mode, 1280 light only: list, New menu, New project hints (used, emoji, CJK, long Cyrillic names), create, rename (empty, Arabic and emoji), pause now, resume from the row menu, archive, unarchive, delete, trash, restore",
+  "New workshop dialog: opened, not submitted"
+ ],
+ "not_covered": [
+  "Expert mode: nothing in this area",
+  "Bulk data (100+ items, long and right-to-left text): never started",
+  "Tasks: all New task fields saved, attachments, dependencies, subtasks, edit, status actions, undo, delete",
+  "Board: Kanban, List, Lanes, Milestones, drag and keyboard moves, filters and their URL, card menus, drawer and task page, Run now, review and waiting states",
+  "Milestones, lanes, memory, workbench (files, terminal, containers), runbooks, schedules and rules, workshop overview and promote",
+  "Needs me and Inbox: every card kind, answers, undo, snooze, mute, bulk, swipe, deep links, filters, archive",
+  "Sidebar projects (VM-2155): More, pin, reorder, context menu, collapsed rail; Projects sort and pinning",
+  "Projects on the phone (except the trashed project page) and in dark; templates other than Generic; creating a project from an existing repository; creating a workshop; pause when the work is done; Delete now",
+  "Setup wizard: rate limit after many wrong codes, malformed time zone or address, unfinished login, existing repository, Start the first run from the wizard; dark at 1280 and light at 390"
+ ]
+}

@@ -1,0 +1,140 @@
+{
+ "area": "connect",
+ "findings": [
+  {
+   "id": "CO1",
+   "title": "Integrations > Git > Add integration: the name the dialog suggests for Gitea ('gitea') is always refused, after the form is filled in",
+   "severity": "P3",
+   "screen": "Integrations > Git > Add integration (/integrations/git)",
+   "mode": "expert",
+   "steps": "1. Integrations > Git > Add integration. 2. Provider: Gitea. The name field is prefilled with 'gitea' and shows no problem. 3. Fill in URL and token, press Add.",
+   "expected": "A suggested name that can be saved (the same form's error proposes one: gitea-<host>), or the name field marks 'gitea' as reserved before saving, as the + Provider dialog does.",
+   "actual": "HTTP 409 'Git provider name gitea is reserved for the Gitea configured by the environment (VIBEM_GITEA_URL); choose another name' as the last line of the long dialog; the Name field at the top is not marked. It happens on every master without VIBEM_GITEA_URL too, so the default flow for Gitea always fails once. Seen once in the browser (1280, expert); the refusal does not depend on state according to the code.",
+   "cause": "packages/web/src/pages/integrations/model.ts suggestName() returns the provider id and nameProblem() does not know the reserved names; packages/master/src/git/providers.ts:258-264 reserves none/builtin/gitea always. GitSettings.tsx has RESERVED_PROVIDER_NAMES for its own dialog only. IntegrationsPage.tsx shows the 409 (details.field = name) only in saveRest at the bottom.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/connect/gitadd-1280-light-gitea-after.png",
+    ".playwright-mcp/hunt/shots/connect/co1rep-390-light-refused.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/integrations/model.ts",
+    "packages/web/src/pages/integrations/IntegrationsPage.tsx"
+   ],
+   "dup": "checked: nothing similar",
+   "regression_of": null,
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280",
+    "390"
+   ]
+  },
+  {
+   "id": "CO2",
+   "title": "Integrations > Git: a provider added with 'Add integration' does not appear until the page is reloaded, and the failed-test dialog sends the owner to a card that does not exist",
+   "severity": "P3",
+   "screen": "Integrations > Git (/integrations/git)",
+   "mode": "expert",
+   "steps": "1. Integrations > Git > Add integration, Gitea with a new name, URL and a token whose test fails (or passes). 2. Done. 3. Look at the Git providers list. 4. Reload. 5. Remove the provider in the Git providers list and look at the tab's count.",
+   "expected": "The new provider is in the Git providers list at once; the text names the place where it can be edited. After removing, the count of the tab goes down.",
+   "actual": "The tab count rises (Git 3) but the list still has the old rows and no card appears; only a reload shows the provider. The dialog says 'its card shows the problem until a test passes, and Edit on the card fixes it', but a Gitea added here never gets a card. In the other direction, after Remove in the list the tab goes on counting the removed one until a reload. The missing row was seen twice (1280 light, 390 dark), the stale count after Remove once (390 dark).",
+   "cause": "packages/web/src/pages/integrations/IntegrationsPage.tsx save.onSuccess invalidates INTEGRATIONS_KEY and SECRETS_KEY but not GIT_PROVIDERS_KEY / GIT_PROVIDER_KEY (ui/git.ts); packages/web/src/pages/settings/GitSettings.tsx refresh() (used by delete) invalidates only the git keys, not INTEGRATIONS_KEY. cardsFor()/needsIntegrationCard() (model.ts:107) leave out mirrored Gitea rows, the afterSave text assumes a card.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/connect/gitadd2-390-dark-after.png",
+    ".playwright-mcp/hunt/shots/connect/gitadd2-390-dark-saved.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/integrations/IntegrationsPage.tsx",
+    "packages/web/src/pages/settings/GitSettings.tsx"
+   ],
+   "dup": "checked: nothing similar (VM-1038 moved the panel here)",
+   "regression_of": null,
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "viewports": [
+    "1280",
+    "390"
+   ]
+  },
+  {
+   "id": "CO3",
+   "title": "Integrations > Git: a provider whose token cannot push or merge is shown as green 'reachable', also after Test, while the inbox says it lacks a scope",
+   "severity": "P2",
+   "screen": "Integrations > Git > Git providers (/integrations/git)",
+   "mode": "expert",
+   "steps": "1. Add a Gitea whose token is read-only (GET /user works, writes answer 403 'required scope(s): [write:repository]'). 2. Reload: its row has no warning. 3. Press Test in the row.",
+   "expected": "The row shows that the token cannot push or merge (yellow 'missing scope write:repository'), like the integration's own test and health (degraded) say; VM-2187 promised this.",
+   "actual": "The row shows nothing before Test and green 'reachable' plus green 'reachable - v1.23.4 - regular token' after it, while GET /integrations/<name> has health degraded with push/merge missing write:repository and the inbox has 'Integration gitea-hunt lacks a scope'. The row without a warning was seen at 1280 and 390, the green Test result twice (1280). Not tried: what a run does with this provider.",
+   "cause": "packages/web/src/pages/settings/GitSettings.tsx ProvidersCard shows only g.last_check of the legacy provider check (server and user reachable); the mirrored integration's health/capabilities (mirrorOf() is at hand in the same component) are never read. CheckPill knows missing scopes only from the error text of that check.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/connect/gitrow-1280-light-rowtested.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/GitSettings.tsx"
+   ],
+   "dup": "checked: VM-2187 (done) added 'missing scope' for refused checks only",
+   "regression_of": null,
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "viewports": [
+    "1280",
+    "390"
+   ]
+  }
+ ],
+ "suspicions": [
+  {
+   "title": "Integrations > Notifications > Add, ntfy: a bad topic is refused with a raw pattern ('Invalid string: must match pattern /^[-_A-Za-z0-9]{1,64}$/'), and an empty topic is not marked as required although the test then says 'Settings.topic is not set' and sending needs one",
+   "why_unconfirmed": "Seen in the browser, but each case in one page load only (bad topic 1280 light, shot ntfy-1280-light-badtopic.png; empty topic 390 light, shot ntfynotopic-390-light-notopic.png); not repeated. Cause: packages/master/src/integrations/notify-ntfy.ts:127 (schema) and :190"
+  },
+  {
+   "title": "Integrations > Deploy > Add, Docker host: the help text ends with an internal task number '(VM-1157)'",
+   "why_unconfirmed": "Text seen once (1280 dark); source packages/shared/src/schemas/integration.ts:260. Cosmetic."
+  },
+  {
+   "title": "Add a provider account: after a refused API key, Back and another API-key method keep the typed key and the 'refused' error, so the button already says 'Add anyway' and would store the key of one provider for the other unchecked",
+   "why_unconfirmed": "Only read in the code: packages/web/src/pages/AccountAdd.tsx chooseMethod() resets neither credential nor the create mutation. Not opened in the browser."
+  },
+  {
+   "title": "Replace token / Re-login of an account ends with the title '<name> added'",
+   "why_unconfirmed": "Only read in the code: AccountAdd.tsx CredentialDialog renders TestStep, whose title is always '<name> added'. Not opened in the browser."
+  },
+  {
+   "title": "New project with an existing repository: closing the dialog or editing the URL while the access test runs may still create the project, with the old values",
+   "why_unconfirmed": "Only read in the code: packages/web/src/pages/repos/RemoteCheck.tsx gate() returns the result of the URL it started with. The caller was not read and nothing was tried."
+  },
+  {
+   "title": "SecretField, 'Use existing secret': when the vault list cannot be loaded it says 'The vault is empty: paste the value instead.'",
+   "why_unconfirmed": "Only read in the code: packages/web/src/ui/SecretField.tsx handles isLoading but not the error of the query. Not provoked in the browser."
+  },
+  {
+   "title": "Notification channel added with 'Add anyway': the promised step 'After Add you pick the events it gets' never comes",
+   "why_unconfirmed": "Only read in the code: IntegrationsPage.tsx save.onSuccess offers RouteAfterAdd only when the test passed. May be intended (the card has a routing hint)."
+  }
+ ],
+ "covered": [
+  "Integrations: all eight tabs loaded at 1280 light and 390 dark, expert mode: overflow and raw-text heuristics and console clean; screenshots looked at only for Git (1280), Registry (1280) and AI (1280, 390)",
+  "Integrations > Git > Add integration with a Gitea stand-in (1280 light, partly 390 dark): test 401, missing scopes, edited after and during a test, double click on Test and Add, 409 on save, failed test after save, Remove from the Git providers list",
+  "Integrations > Notifications: ntfy add with stand-in (1280 light), routing step, failed and sent test message, Settings > Notifications table afterwards",
+  "Add dialogs of Registry (Harbor), Notifications (ntfy, Email, Telegram, Matrix), Trackers, Deploy, Secrets: text of the empty form read at 1280 dark, not submitted"
+ ],
+ "not_covered": [
+  "Simple mode: nothing checked",
+  "SSH key field, host key trust, Test access, Add repo, repo settings, New project (VM-2176, VM-2185)",
+  "Install webhooks and deliveries on Repos & Git (VM-2195)",
+  "Container registry card actions and test (VM-2191), only the page seen",
+  "Secrets sections global and per project, deletion with users, 'needs secret X' (VM-2190)",
+  "AI accounts: Check login, add account dialogs, model pickers, pool order, menus (VM-2209, VM-2218, VM-2189)",
+  "MCP: add, test, edit, import (VM-2186)",
+  "Nodes: Add node, join tokens, list, node page cards, macOS card, cordon, drain, remove (VM-2196, VM-2170)",
+  "Integrations: edit, rename, enable switch and delete on a card, roles, issue intake, secrets integration refs, + Provider dialog",
+  "Error answers 500 and slow of the save calls; 400 seen only for the ntfy topic, 409 only for the Gitea name"
+ ]
+}
