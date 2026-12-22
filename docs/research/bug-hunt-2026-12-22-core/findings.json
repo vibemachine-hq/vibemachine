@@ -4759,7 +4759,7 @@
   "title": "A daily budget that was raised or switched off for a while and then set back no longer holds: runs go on past it, without a message, for up to 24 hours",
   "area": "usage / budgets",
   "priority": "2",
-  "where": "packages/master/src/usage/budget.ts:156 BudgetMonitor.overridden (a resolved item without an answer counts as dismissed) with :222 liftEnded, which resolves items itself without leaving a trace",
+  "where": "packages/master/src/usage/budget.ts:134 BudgetMonitor.overridden (a resolved item without an answer counts as dismissed) with :183 liftEnded, which resolves items itself without leaving a trace",
   "repro": [
    "docs/research/bug-hunt-2026-12-22-core/repro/auth-budget-lowered-again-not-held.test.ts"
   ],
@@ -5399,5 +5399,522 @@
   "size": "S",
   "verdict": "confirmed",
   "verification": "Read the runner and the job service's cancel() and finish(), and searched the other runners for the signal: finish() writes `cancelled` for any outcome once a cancel was asked for, and the result with the commit is dropped. The test uses the real job service and real git repositories on disk; a cancel during the scan ends `cancelled`, and the branch is on the mirror. The control passes. Nothing in SPEC or DECISIONS says that a mirror push cannot be cancelled. No duplicate."
+ },
+ {
+  "slug": "security-44",
+  "task": "VM-2452",
+  "artifact": "01MAF8W8Y539ME5ZB4GG4TKR8N",
+  "title": "Security finding, details only in the task until it is fixed",
+  "area": "security",
+  "priority": "2",
+  "repro": [
+   "attached to the task"
+  ],
+  "private": true
+ },
+ {
+  "slug": "nrem-builtin-node-no-shedding",
+  "task": "VM-2453",
+  "artifact": "01MAF8W9NBMGEBYTWGM5DF9R46",
+  "title": "The master's built-in node (default install) never throttles runs on an overloaded machine and reports no peak memory, GPU use or pending OS updates, unlike a joined node",
+  "area": "master / built-in node",
+  "priority": "2",
+  "where": "packages/master/src/nodes/local.ts:119 startLocalNode(): no LoadShedder (packages/node/src/main.ts:541), no RunPeaks for run stats and executor (main.ts:301, 314, 337), a MetricsCollector without `gpuUsage` (main.ts:316), discoverDevices() without the GPU probe (main.ts:321), collectSystemInfo without `updates` (main.ts:292, 330), no `quickHeartbeat` (main.ts:450)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/nrem-builtin-node-no-shedding.test.ts"
+  ],
+  "fail": "AssertionError: expected [] to deeply equal [ 2 ] (the CPU limits set on the only running run, 4 CPUs, after 4 min with a load of 25 per core). The control puts the shedder of `vibem-node run` on the same executor in the same master: the run gets 2 CPUs.",
+  "reach": "1. `VIBEM_ROLE=master+node`, the default of docker-compose.yml and of the installer, starts the node inside the master (startLocalNode) instead of `vibem-node run`. 2. Six parts that later tasks added to `vibem-node run` were never added there. The missing throttling is proven by the test. The missing peak memory shows on a live installation: 0 of 119 ended runs on the node `master` (the name compose gives the built-in node) have a peak, against 197 of 197 on a joined node. GPU use, GPU facts, OS updates and the fresh numbers of a slow heartbeat are read in the code only.",
+  "impact": "On a single-machine installation, always: 1. Under sustained overload nothing lowers the CPU limit of the running sessions, on the one machine that also carries the master, its database and its UI. New runs are held back and runs have a lower CPU weight, so it gets slow rather than stops. 2. No run has a peak memory: the run page shows none, and the memory requests and limits measured from earlier runs (VM-442, VM-974) never apply. 3. `gpu.enforce_vram` has nothing to act on, and an NVIDIA card has no known memory size, so tasks that ask for GPU memory find no node. 4. The updates digest never names OS security updates or a due reboot of this machine.",
+  "expected": "SPEC, load shedding (VM-1048): \"the node itself looks at its 1-minute load every 10 s\" and halves the CPU limit of its newest running Docker run. SPEC 17.33 re-check (VM-37): \"every node checks its host read-only every 6 h\". local.ts itself: \"Same capabilities as `vibem-node run` (task 254)\". The documented exceptions of the built-in node are the master-down watchdog, the node log, the image update and the wipe; none of these six is among them.",
+  "fix_hint": "Build metrics, shedder, update checker and peaks in one function that `vibem-node run` and startLocalNode() both use, so that a later addition reaches both. The shedder's timer must end in stop(). A test that compares the heartbeat keys of both kinds of node keeps them equal.",
+  "dup_check": "bugs-dec.txt and findings.json: in-process, built-in node, shed, gpu, updates; `vibem task similar \"Built-in node of master+node never sheds load, halve CPU limit\"`: closest VM-2388 (limits left halved after a master restart; other direction), nothing on the built-in node.",
+  "regression_of": "",
+  "evidence": "Live (`vibem run ls`, 2026-12-22): on the node `master` 119 ended runs with resources_used, none with a peak memory; on a joined node of the same installation 197 of 197 with one.",
+  "paths": [
+   "packages/master/src/nodes/local.ts",
+   "packages/master/src/nodes/local*.test.ts",
+   "packages/node/src/main.ts",
+   "packages/node/src/index.ts",
+   "packages/node/src/capabilities.ts",
+   "packages/node/src/shedding.ts",
+   "packages/node/src/metrics.ts",
+   "packages/master/test/neutral-probe.ts"
+  ],
+  "size": "M",
+  "verdict": "confirmed",
+  "verification": "Compared startLocalNode() with `vibem-node run` line by line and searched the tree: the shedder, the peak store, the GPU use, the GPU probe and the update checker are created in packages/node/src/main.ts only. Read SPEC's exceptions for the built-in node: none covers these. The repro runs a real master with its built-in node and a run: no limit is lowered after 4 min of overload, while the same shedder on the same executor lowers it. The live run list confirms the missing peak memory. Objections tried: test machines and the log are handled by the master itself, so they are not part of this. Priority 2 stays: no work is lost, but it is the default installation, all the time. Toned down the claim that an overload takes the master with it."
+ },
+ {
+  "slug": "gitx-integration-rename-breaks-registry",
+  "task": "VM-2454",
+  "artifact": "01MAF8W9PT0RYKN8JQ1WP7YXP2",
+  "title": "Renaming the integration that serves as container registry switches the registry off without a word: runs and deploy scripts get no registry login any more",
+  "area": "integrations / container registry",
+  "priority": "3",
+  "where": "packages/master/src/registry/service.ts:151 effective(): `integrations.byName(name)` knows current names only (IntegrationService.find() follows `integration.renamed`); registry/service.ts:222 locate(): `providers.find((p) => p.name === r.provider)` for a row with `settings.git_provider` (registry-migration.ts writes it); app.ts:1104 onNameChange renames notification routes only, and patchLegacy() (a renamed Gitea) never calls it",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/gitx-integration-rename-breaks-registry.test.ts"
+  ],
+  "fail": "3 failed, 2 passed (controls). After PATCH /integrations/<ref> {name} the registry test of the project is expected to get as far as before (409 node_unavailable, no node is connected); received:\n- project role `images` renamed: not_configured, \"the registry role names the integration images, which does not exist\"\n- global role on the Gitea `home` renamed: not_configured\n- project with its own login (row `registry-shop` of the migration), Gitea renamed: no_gitea_provider, \"git provider home is not a Gitea with a URL\"\nControls: before the rename all three have their registry; after it GET /projects/docs/integrations shows the role as fine (the new name in `effective`, no warnings).",
+  "reach": "1. The registry role (global or of a project) names an integration: an added OCI registry, or the Gitea an older installation's registry setting was moved to. 2. The owner renames that integration (Integrations › Edit, or PATCH /integrations/:ref). The dialog says 'the old name keeps resolving for a while'; the answer is 200. 3. RegistryService.imageAccess() now answers `not_configured` for every project of that role.",
+  "impact": "Task runs start without registry access, so nodes neither pull the project's run image nor share the one they built; they build it again. Deploy scripts run without a login to the registry and the log does not say so, because the reason is taken for \"no registry wanted\": a push in the script then fails. Registry usage and clean-up leave these projects out. The project page still shows the registry as set. Naming the role again repairs the first two cases; for a project with its own registry login (`registry-<slug>`) the Gitea named in that integration has to be corrected. It only happens after a rename, which is rare.",
+  "expected": "SPEC 17.44.1: an integration is \"renameable with the usual alias (the old name resolves through the newest `integration.renamed` event, like git providers VM-46 and accounts)\". API.md, GET /projects/:id/integrations: \"a renamed integration's old name keeps resolving\". The rename dialog says the same.",
+  "fix_hint": "Best: rewrite `integrations.roles.*` of every config layer and `settings.git_provider` in the rename's transaction, as renameInLayers does for notification routes, because the old name stops working once another integration takes it. At least resolve both through the lookup that knows former names. Log a role that names nothing in registryEnv() instead of treating it like \"no registry\". VM-2322 (references to a Vault integration) needs the same rewrite: one helper can serve both.",
+  "dup_check": "bugs-dec.txt and findings.json for renam, registry, role; `vibem task similar` with three wordings. Closest: VM-2322 (backlog, this hunt): renaming a Vault integration breaks external secret references. Same family, other code (secrets resolver, save checks); its fix does not touch RegistryService. VM-2393: some registry providers cannot serve as the registry at all.",
+  "paths": [
+   "packages/master/src/registry/service.ts",
+   "packages/master/src/integrations/service.ts",
+   "packages/master/src/integrations/registry-migration.ts",
+   "packages/master/src/app.ts",
+   "packages/master/src/pipelines/node-scripts.ts",
+   "packages/master/test/registry.test.ts"
+  ],
+  "regression_of": "",
+  "evidence": "The effect on runs and deploy scripts is read, not tested (imageAccess() uses the same locate() the test reaches). Also read only: a saved pipeline step that names a renamed integration still runs, but the pipeline cannot be saved again ('integration <old name> not found', pipelines/service.ts:394).",
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "Read RegistryService.effective() and locate(), the integrations' find() (it knows former names) and rename, the name-change hook (notification routes only), and what runs and deploy scripts do with the answer. The repro uses the real app: after a rename through the API three registry tests answer `not_configured` or `no_gitea_provider`, both controls pass. Objections tried: no start-up step or later save rewrites the role; the project page resolves the name by another path, so it looks fine. VM-2322 is the same family in other code and does not cover it. Priority 3 is right: a rename is rare and naming the role again repairs it. The effect on runs and scripts is read from the code, not run."
+ },
+ {
+  "slug": "gitx-merge-conflict-closes-owners-pull",
+  "task": "VM-2455",
+  "artifact": "01MAF8W9NMJP4N14H07CQ9488W",
+  "title": "A merge that conflicts closes a pull request the owner had already open for the same two branches on Gitea, Forgejo and GitLab; on GitLab it also loses its title",
+  "area": "git providers / server-side merge",
+  "priority": "3",
+  "where": "packages/master/src/git/gitea.ts mergeBranch() :369-374 (takes the open pull request) and mergePull() :768-771 (closes it on a conflict; :712-715 also closes one without commits); packages/master/src/git/gitlab.ts:366-377 mergeBranch() (`state_event: close` on a conflict) with ensureMergeRequest() :653 (new title on a found merge request). bitbucket.ts:602,640 does it right (`opened`)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/gitx-merge-conflict-closes-owners-pull.test.ts"
+  ],
+  "fail": "2 failed, 2 passed (controls: the pull request opened for the merge itself is closed). An open pull request 'Release 2.0' (develop into main) and a merge of the two branches that conflicts: expected { state: open, title: 'Release 2.0' }; received\n- Gitea: { state: closed, title: 'Release 2.0' }\n- GitLab: { state: closed, title: 'Merge develop into main' }",
+  "reach": "1. A pull request is open for two branches, typically the owner's release request develop into main. 2. A pipeline step `merge` for the same branches, or a run-end merge of a run branch somebody opened a request for, asks the server for a merge; the server answers that a request exists, and the provider goes on with that one. 3. The branches conflict.",
+  "impact": "The owner's pull request disappears from the open ones, with its reviews, while the step only says \"conflict\" and that main is unchanged. On GitLab its title is replaced as well, also when the merge works. It can be reopened by hand. On Gitea a check for conflicts that takes longer than 10 s counts as a conflict (comment in mergePull), so a request without a conflict can be closed too.",
+  "expected": "SPEC 17.45, pipeline step merge: \"a conflict changes nothing\". SPEC, after a run (task 52): a conflict closes the pull request \"the admin account opens\" for the merge. bitbucket.test.ts:377: \"An owner's open pull request is left open.\"",
+  "fix_hint": "Remember whether this call opened the request, as in bitbucket.ts, and close only that one. mergeBranch must not change the title of one it found.",
+  "dup_check": "See the task.",
+  "paths": [
+   "packages/master/src/git/gitea.ts",
+   "packages/master/src/git/gitlab.ts",
+   "packages/master/src/git/gitea.test.ts",
+   "packages/master/src/git/gitlab.test.ts"
+  ],
+  "regression_of": "",
+  "evidence": "The servers in the test are written by hand after the providers' own tests and comments; the answer to a second request for the same branches (409 'already exists') is the one gitlab.test.ts:253 and gitea.ts:370 handle.",
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "Read mergeBranch of all four providers, the pipeline step and the run-end merge, and the SPEC lines. Bitbucket remembers whether it opened the request and has a test for it; Gitea and GitLab do not. GitHub merges without a pull request. Ran the repro: both owner cases fail (closed; on GitLab also renamed), both controls pass. The hand-written servers answer as the providers' own tests and comments describe. Priority 3 is right: it needs an open request for the same branches and a conflict, and reopening repairs it."
+ },
+ {
+  "slug": "nrem-read-only-folder-blocks-cleanup",
+  "task": "VM-2456",
+  "artifact": "01MAF8W9P6SSXV4A1B5XM8MEAR",
+  "title": "The node cannot delete read-only folders such as Go's module cache: caches of deleted Go projects stay for good, and one such session folder stops the clean-up of all others",
+  "area": "node / disk, purge, workspace",
+  "priority": "3",
+  "where": "packages/node/src/purge.ts:112 and packages/node/src/disk.ts:287 (`rm(path, { recursive: true, force: true })`); packages/node/src/workspace.ts:477 reapSessions() (the first folder that cannot be removed ends the loop over all projects) and release(); packages/node/src/package-caches.ts:38 (GOMODCACHE in the project cache, without `-modcacherw`); packages/master/src/nodes/service.ts:1830 (the pending purge is dropped although the answer lists errors)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/nrem-read-only-folder-blocks-cleanup.test.ts"
+  ],
+  "fail": "AssertionError in three tests, each with a passing control (the same tree with writable folders): project deletion leaves the cache folder with an EACCES error; the disk cleanup reports \"EACCES: permission denied, unlink '…/go/mod/example.com/lib@v1.0.0/lib.go'\" instead of freeing it; reapSessions() leaves [ 's1', 's2', 's3' ] although only s1 has a read-only folder.",
+  "reach": "1. A node that does not run as root: the default (docker-compose.yml runs it as 1000:1000, the native install as the user `vibemachine`). 2. A Go project: every `go build` or `go test` with dependencies fills the project cache with folders Go makes read-only (checked with the real `go mod download`: dr-xr-xr-x, and Node's rm fails with EACCES). 3. The owner deletes the project, or the disk clean-up reaches the cache of a project without a run for 7 days. For sessions: a run that leaves a read-only folder in its working copy (a GOPATH inside the repo, a test fixture with mode 0555); its folder stays at its end, and at every node start the clean-up of leftovers stops at it.",
+  "impact": "A Go module cache is often one to several GB. It stays on the disk after the project is gone, for good: the node answers `ok` with the errors in a list, so the master drops the pending purge and does not ask again. The disk clean-up goes on with the other folders but fails on this one each time; where Go caches are most of the use, it ends with \"disk budget full after GC\" and the node takes no new runs until somebody deletes the folder by hand. Leftover working copies of dead sessions pile up behind the first blocked one, with only a line in the node log. No work is lost.",
+  "expected": "purgeProject() in nodes/service.ts: \"Removes a purged project's data on every node\", and a node that fails \"keeps a pending purge\" that is sent again. SPEC, disk clean-up: caches of inactive projects are freed. The node owns these files and may delete them.",
+  "fix_hint": "One removal helper for the node: on EACCES/EPERM add the owner's write bit to the folders below the path (without following links) and try again. Use it in purge.ts, disk.ts, workspace.ts, tools.ts and self-remove.ts. reapSessions() goes on with the next folder after an error. A purge answer with errors keeps the pending purge. GOFLAGS=-modcacherw would help new caches only.",
+  "dup_check": "bugs-dec.txt: read-only, EACCES, permission, cache; `vibem task similar \"Go module cache read-only folders cannot be deleted on a node that is not root\"`: closest VM-2433 (measuring slow folders) and VM-2283 (working copy deleted too early), other causes. Was lead 3 of nodb-notes.md.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/node/src/purge.ts",
+   "packages/node/src/disk.ts",
+   "packages/node/src/workspace.ts",
+   "packages/node/src/tools.ts",
+   "packages/node/src/self-remove.ts",
+   "packages/master/src/nodes/service.ts",
+   "packages/node/src/purge.test.ts",
+   "packages/node/src/disk.test.ts",
+   "packages/node/src/workspace.test.ts"
+  ],
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "Read the three removals, the clean-up loop, the callers at run end and node start, and what the master does with the purge's answer. Ran the repro: three tests fail with EACCES, the same trees with writable folders pass. Repeated the cause with the real Go tool and a local module: the folder is dr-xr-xr-x and Node's rm fails. Objections tried: no code adds the write bit or sets -modcacherw, and Node's `force` does not help. Priority lowered from 2 to 3, like the other clean-up gaps (VM-2421, VM-2433): it needs a Go project that is deleted or idle for a week, costs disk space but no work, and the clean-up goes on with the other folders (the old title said it frees nothing)."
+ },
+ {
+  "slug": "nrem-removed-node-alarms",
+  "task": "VM-2457",
+  "artifact": "01MAF8WDHB2VJW58EN0PRE8HNE",
+  "title": "Three minutes after the owner removes a node, a machine still running it sends an urgent \"VibeMachine master unreachable\", and again after each restart, although the master runs",
+  "area": "node agent / master-down watchdog",
+  "priority": "3",
+  "where": "packages/node/src/watchdog.ts:155 onState() (every state but connected, stopped, incompatible and idle counts as \"master down\"); packages/node/src/agent.ts:577 connect() (a handshake the master refuses with 401 becomes the same `connect failed` and state `waiting` as no answer) and :596 ended() (close code 4409 \"node removed\" is treated like a lost connection); packages/master/src/nodes/service.ts:2542 (remove() closes the channel, the node process keeps running by design)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/nrem-removed-node-alarms.test.ts"
+  ],
+  "fail": "AssertionError: expected [ 'VibeMachine master unreachable' ] to deeply equal []\n(real master and real `vibem-node run`; the master answered /health with 200 at that moment. The control, a stopped master, passes.)",
+  "reach": "1. The owner removes a node (Nodes page or `vibem node rm`) with the default \"Keep data\". The dialog asks him to stop the node process on the machine; until he does, it runs on. 2. The master deletes the node's token and closes the channel. The node tries again for ever and is refused with 401 each time. 3. Its watchdog counts from the disconnect. After `notifications.watchdog.after_minutes` (default 3) it sends the alert with the push settings it still has on disk. A new process does not know that it alerted before, so a reboot, a Docker restart or a container update sends it again. The same happens to an old copy of a node whose token was replaced by a new join elsewhere.",
+  "impact": "A false top-priority alarm on the owner's phone (ntfy priority 5, Telegram, Web Push; quiet hours do not apply) after an ordinary action. The text names the removed node, but says that the master cannot be reached and that notifications do not come through. No \"reachable again\" follows. It ends when the node process is stopped on the machine. Nothing is lost, but the one alarm that must be believed gets less credible.",
+  "expected": "watchdog.ts onState(): \"a master that answered but refused the protocol: the master is not down\"; SPEC 17.37: the alert is for \"the master process, the network, or the database\"; VM-144 decision: it covers the case that nothing in the master can tell the owner.",
+  "fix_hint": "Let the agent tell a refusal from no answer: read the status of a failed handshake (or ask the open `GET /health` once before alerting) and treat 401/403 and the close reason \"node removed\" as \"the master answered\". The node log should then say that this node was removed and how to join again or uninstall it. A removed node can also delete its stored push settings.",
+  "dup_check": "bugs-dec.txt: watchdog, removed node, unreachable; `vibem task similar --all \"removed node watchdog alerts master unreachable\"`: closest VM-144 (the feature) and VM-2330 (sessions of a removed node), neither covers it.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/node/src/watchdog.ts",
+   "packages/node/src/agent.ts",
+   "packages/node/src/main.ts",
+   "packages/node/src/watchdog.test.ts",
+   "packages/node/test/watchdog.e2e.test.ts"
+  ],
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "Read the watchdog, the agent's connect and close handling, the master's remove() and SPEC 17.37 and 4.7. The repro runs a real master and a real `vibem-node run`: after the removal the alert goes out while the master answers /health with 200; the control with a stopped master passes. Objections tried: the wipe option stops the process, but it is not the default; nothing tells a removed node to stop alerting. Priority lowered from 2 to 3: removing a node is rare, the dialog already asks to stop the process, the alarm names the removed node, and no work or data is lost."
+ },
+ {
+  "slug": "auth-secrets-import-gaps",
+  "task": "VM-2458",
+  "artifact": "01MAF90PN9MDMMY0FY08NG4JWB",
+  "title": "Moving to a new master: the secrets import leaves every project without its SSH deploy key, and later credential changes add a second secret instead of replacing the old one",
+  "area": "secrets export and import / SSH remotes",
+  "priority": "2",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. The result of the import says the key was created, so nothing tells the owner to add a new public key on every remote. The private keys of the old master stay in the new vault for good, under names that Settings and the CLI refuse to rename or delete ('manage it with vibem git key rotate', which knows only existing projects).\n2. The replaced credential stays in the vault. Neither the write's `unused_secrets`, nor `vibem secret cleanup`, nor removing the integration with its secret offers it, because these look at created_for too. Each secret of the old master does this once. No run fails.",
+  "reach": "\n1. docs/INSTALL.md 'Moving to a new install': 1. project export and secrets export on the old master. 2. project import on the new one: the project gets a new id (projects/import.ts:712). 3. secret import: VIBEM_DEPLOY_KEY_<old id> is created under that name, for no project. 4. The project looks for VIBEM_DEPLOY_KEY_<new id>, finds none and generates a new key on first use (git/ssh.ts:122 ensure). 5. The remote does not know the new key: fetch, merge and mirror of every repo with an SSH remote and no key of its own fail with a permission error.\n2. docs/INSTALL.md 'Moving to a new install': secret export and import, then the settings import, which brings the names. The owner later pastes a new value into the integration, account, MCP server or setting. resolve() finds created_for null, takes the secret for one made by hand and creates ..._2.",
+  "where": "\n1. packages/master/src/secrets/transfer.ts:90 export and :142 import (names are taken as they are); the name holds the project id: packages/master/src/git/ssh.ts:21 deployKeySecret; the delete is refused in packages/master/src/api/secrets.ts:39 refuseSystemSecret\n2. packages/master/src/secrets/transfer.ts:90 export (payload has name, value and projects, not created_for) and :142 import (vault.put without created_for); packages/master/src/secrets/inline.ts:142 resolve and :176 unused read it",
+  "fail": "\n1. 1. AssertionError: the fingerprint of the project's deploy key on the new master is not the one of the old master. 2. AssertionError: expected 409 to be 200 (DELETE /secrets/VIBEM_DEPLOY_KEY_<old id>). Control: an ordinary secret of the same project arrives, scoped to the project of the new master.\n2. AssertionError: expected [ 'GATE_HOOK_CI', 'GATE_HOOK_CI_2' ] to deeply equal [ 'GATE_HOOK_CI' ] (vault names after a new value and `secret cleanup`). Control: on one master the same paste rotates GATE_HOOK_CI.",
+  "expected": "\n1. API.md POST /secrets/export: 'deploy keys go along'; POST /secrets/import: 'Projects are matched by slug, then id'. INSTALL.md promises that projects and secrets are taken along.\n2. SPEC 12 'Inline secrets': the master 'rotates it on a new value and offers to delete it once unused'.",
+  "fix_hint": "\n1. Export the project (id, slug) of a deploy key with it (project_ids is empty today), and store it on import as deployKeySecret(<id of the matched project>); without a matching project report it as missing instead of storing it. A key the new project has generated before the import is there under the new name: say `exists`, and replace it with `replace`. Let DELETE pass for a deploy key whose project does not exist. transfer.test.ts:95 uses a name with the slug, which hides the defect. VIBEM_WEBHOOK_<project id> has the same kind of name; there a new one is made when the webhook is set up again.\n2. Put created_for into the payload and store it on import (optional field, so older files still load). Kinds that name a row by id (integration:<ulid>, see integrations/service.ts:801) need the row's name in the file or a match by the reference: a secret whose only user on this master is the one that rotates it.",
+  "verification": "\n1. Read by a second person: the import stores each secret under the name in the file and passes no other owner data, while a project looks for its deploy key under its own new id and the delete route refuses every name of that form. The repro moves a project and its secrets with the real export and import: another key is used and the old one answers 409 on delete; the control passes.\n2. Read by a second person: the import calls the vault without created_for, and the code that rotates or cleans up an inline secret compares exactly that field. The repro shows the second secret with _2 after a new value; the control without a move passes.",
+  "dup_check": "\n1. bugs-dec.txt and findings.json for 'deploy key': none; vibem task similar 'deploy keys do not move to a new master with the secrets export import' --all and 'SSH deploy key lost after project import on another master' --all: closest VM-1481 (done, the feature), VM-1541 (done, notes and pipelines).\n2. vibem task similar 'imported secrets are no longer auto-created: a new value makes a second secret instead of rotating' --all and 'created_for lost secrets import' --all; bugs-dec.txt (export, import, rotate): none. Closest VM-1481 (done, the feature).",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/auth-secrets-import-deploy-key-orphan.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/auth-secrets-import-loses-created-for.test.ts"
+  ],
+  "paths": [
+   "packages/master/src/secrets/transfer.ts",
+   "packages/master/src/secrets/transfer.test.ts",
+   "packages/master/src/api/secrets.ts",
+   "packages/master/src/git/ssh.ts",
+   "packages/master/src/secrets/inline.ts"
+  ],
+  "regression_of": "VM-1481",
+  "evidence": "none",
+  "acceptance": [
+   "API.md POST /secrets/export: 'deploy keys go along'; POST /secrets/import: 'Projects are matched by slug, then id'. INSTALL.md promises that projects and secrets are taken along.",
+   "SPEC 12 'Inline secrets': the master 'rotates it on a new value and offers to delete it once unused'."
+  ]
+ },
+ {
+  "slug": "nrem-host-run-output-lost",
+  "task": "VM-2459",
+  "artifact": "01MAF91BMVGY23DKQXFRRX0FK8",
+  "title": "Host runs: output of a session that ends before the node starts reading it is lost, and a usage limit or login error becomes a bare \"exit code 1\"",
+  "area": "node / host runtime",
+  "priority": "3",
+  "where": "packages/node/src/host/runtime.ts:718 (`if (readers === 0) await closeFiles()`, then the run's folder is deleted) and :752 (output() returns at once when closed); packages/node/src/runs.ts:3997 (between runtime.start and handle.output() the executor awaits `stamps`, a question to Docker of up to 15 s: capabilities.ts:374 `engine(15_000)`)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/nrem-host-run-output-lost.test.ts"
+  ],
+  "fail": "AssertionError: expected +0 to be 3 (transcript lines of a run that answered and ended within 1 s while Docker took 1 s to answer) and expected 'failed: exit code 1' to match /hit your limit/i. With a Docker that answers at once both pass. HostRuntime alone: output() after the end gives [] instead of [ 'login expired' ].",
+  "reach": "1. A host run (full access mode, a project on the host runtime, a host session of the global controller) on Linux. 2. The machine's Docker answers a question about the run image slowly, because the disk is busy or the daemon restarts or hangs. The node asks it for host runs too, although they have no image, and reads the session's output only after the answer (it waits up to 15 s). 3. The session ends before that: a usage limit, an expired login, a wrong model name or a crash at the start take a second or two. Where Docker answers at once, or there is none, the window is a few milliseconds.",
+  "impact": "The run page shows an empty transcript. The limit or login error is not recognised, so the account is not marked and the next run goes to the same account and fails the same way. The owner reads \"exit code 1\" on a machine whose Docker is in trouble. A short successful run counts as finished with its answer gone. Rare, and only on host runs.",
+  "expected": "host/runtime.ts, output(): \"the command never waits for it (its output goes to the files)\", so a late reader still gets every line. The macOS host runtime buffers its output for a late reader, and so did this one before VM-1673.",
+  "fix_hint": "Close the output files when the first reader has finished, or when nobody can read any more, not as soon as the unit has ended without a reader. Besides that, do not wait for the version stamps before reading, or skip the image question for host runs.",
+  "dup_check": "bugs-dec.txt: host run, host runtime, output; `vibem task similar \"Host run loses its output when it ends before the node reads it\"`: closest VM-2418 (failed systemctl calls) and VM-2419 (macOS), other causes.",
+  "regression_of": "VM-1673",
+  "evidence": "none",
+  "paths": [
+   "packages/node/src/host/runtime.ts",
+   "packages/node/src/runs.ts",
+   "packages/node/src/capabilities.ts",
+   "packages/node/src/host/runtime.test.ts"
+  ],
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "Read the host runtime's attach() and output(), the start of a session in runs.ts, the version stamps and the Docker client's 15 s limit. The change that writes the output to files (VM-1673, 2026-12-21) brought it in: before, a late reader got the buffered lines. Ran the repro with the real executor and host runtime on a fake systemd: with a Docker that takes 1 s the transcript is empty and the limit message is lost; with a fast Docker both arrive. Objections tried: the question to Docker starts early in the preparation, so a normal Docker has answered in time, and a failed answer is ignored, not repeated. That keeps it at priority 3."
+ },
+ {
+  "slug": "nrem-heartbeat-cpu-window",
+  "task": "VM-2460",
+  "artifact": "01MAF91BN2X6WJ9G4DQCF7517Q",
+  "title": "The CPU use a joined node reports covers only the short moment between its load check and the heartbeat instead of the 10 s since the last heartbeat, so it jumps at random",
+  "area": "node agent / metrics",
+  "priority": "3",
+  "where": "packages/node/src/metrics.ts:453 cpuPercent() (one `prevCpu` for every caller; collect() :294 and quick() :270 both move it); packages/node/src/main.ts:540 (the LoadShedder's `sample` calls metrics.quick() every 10 s, also without any run)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/nrem-heartbeat-cpu-window.test.ts"
+  ],
+  "fail": "AssertionError: expected [ 100, 100, 100, 100, 100, 100 ] to deeply equal [ 2, 2, 2, 2, 2, 2 ] (idle 98 % of the time) and expected [ 0, 0, 0, 0, 0, 0 ] to deeply equal [ 98, 98, 98, 98, 98, 98 ] (busy 98 % of the time). The same machines without the shedder's timer report 2 and 98.",
+  "reach": "1. Any joined node (`vibem-node run`), always. 2. The load check of VM-1048 and the heartbeat both run every 10 s; the check starts right before the node connects, so the heartbeat follows it by the same short time (about the connect time) for as long as the connection lives; after a reconnect the distance is another one. 3. Both read the CPU counters through the same stored reading, so each heartbeat covers only the time since the load check. Not affected: the built-in node of the master, which has no load check.",
+  "impact": "The CPU number of every joined node on the Dashboard, the Nodes pages and in `vibem node ls/show` is a sample of a fraction of a second, partly of the node's own work for that heartbeat. In the worst case a busy node shows 0 % or an idle one 100 %. The resource history averages these samples, so its curve is noisy rather than wrong. Nothing decides by this number: placement and throttling use the load and memory, which are right.",
+  "expected": "metrics.ts, comment of cpuPercent(): \"Busy share of all cores since the previous heartbeat (0–100)\".",
+  "fix_hint": "Give the load check a sample of its own that reads only the load and the number of cores, or keep one previous reading per caller. The quick heartbeat (VM-1043) shares the counter too, but it is a heartbeat itself.",
+  "dup_check": "bugs-dec.txt: heartbeat, cpu, metrics; findings.json: cpu; `vibem task similar \"Node CPU in the heartbeat covers only a fraction of a second since the load shedder\"`: nothing on the measured period.",
+  "regression_of": "VM-1048",
+  "evidence": "none",
+  "paths": [
+   "packages/node/src/metrics.ts",
+   "packages/node/src/main.ts",
+   "packages/node/src/shedding.ts",
+   "packages/node/src/metrics.test.ts"
+  ],
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "Read the collector, the load shedder (it takes a sample at every tick, also without runs), their start order in main.ts and the heartbeat timer in the agent. The repro wires both like `vibem-node run`: with the load check the reported CPU is that of the last 200 ms, without it that of the whole interval. The test's machine is the worst case on purpose; the title now says what normally happens. Searched for users of the number: only display and the resource history. Priority 3 is right."
+ },
+ {
+  "slug": "gitx-poller-misses-repos",
+  "task": "VM-2461",
+  "artifact": "01MAF93ECCMH7FBBWC9WJPJBM2",
+  "title": "Git poller without webhooks: a repo is never polled when another repo of the project has a webhook or its server is below a path; over 1000 branches give false delete events",
+  "area": "integrations / git poller, webhooks",
+  "priority": "3",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. As long as the first repo is active, pushes that others make to the second one are not seen: pipelines with a merge or tag trigger on it do not start, and its new issues wait for the slower provider sync. The integration's card says that webhooks arrive. What VibeMachine merges itself is known without this. A new 'Install webhooks' repairs the first case; `events: poll` avoids them all.\n2. Pushes from outside bring no `repo.pushed`, so merge pipelines do not start. All repos of that integration are affected. Issues and pull requests still arrive with the provider sync's own interval (5 minutes). The integration's card shows a 404 as last error, which points to the server instead of VibeMachine. Only installations with a path in the address and without working webhooks.\n3. Wrong \"branch main was deleted\" entries in the activity, and a deploy nobody caused. While a branch is past the limit its real pushes are not seen; the limit is documented, but nothing tells the owner that the list was cut. Only repos with that many branches; branches other than the merge branch only cause wrong entries.",
+  "reach": "\n1. 1. A project has two repos on GitHub, GitLab, Bitbucket or Gitea, and its integration has the default `events: auto`. 2. 'Install webhooks' sets a hook on every repo the project has at that moment. A repo added later gets none; one where the token may not manage hooks is reported once as failed; reference repos are always left out. 3. Every delivery for the first repo marks the whole project as 'reached by webhooks' for 24 hours. The mark is set before the master looks at which repo the delivery is about. 4. For that time no repo of the project is polled.\n2. 1. The owner adds a Gitea, Forgejo or self-managed GitLab whose address has a path (Gitea ROOT_URL https://host/git/, GitLab relative_url_root). Creating, cloning and merging work, because the providers find a repo by its last segment. 2. `events` is `auto` (the default) or `poll`, and no webhook reaches the master. 3. Each pass asks for the repo `git/acme/app` and gets a 404; the pass ends there, and the wait doubles up to an hour.\n3. 1. A project on a polled integration (a master that gets no webhooks) has a repo with about 1000 branches; on Gitea and Forgejo, which are read 50 per page, about 500. 2. Somebody creates a branch that the server lists before `main`, for example `feature/…` where the list is sorted by name. `main` moves to page 11, which is not read, and `repo.pushed` says that it was deleted. 3. A branch is deleted, `main` is on page 10 again, and `repo.pushed` says that it was created. 4. A `merge` trigger of a pipeline accepts every `repo.pushed` of the branch that has a commit, so the pipeline runs for a commit that was there all the time (this step read, not run).",
+  "where": "\n1. packages/master/src/integrations/git-poll.ts webhookFresh() and polledProjects() (:448-465): one time per project; packages/master/src/webhooks/git.ts:454 `delivered(project.id)` runs before the repo of the delivery is known, so even a delivery about a repo that is not part of the project counts\n2. packages/master/src/integrations/git-poll.ts remotePath(): the whole path of the clone URL becomes the repo's name on the server, the path of the server included; used in pollIntegration with watchPlan(). packages/master/src/git/provider-sync.ts remotePath() has the same flaw for intake rules that name a repo as owner/name\n3. packages/master/src/integrations/git-poll.ts pollRepo(): the loop ends after MAX_PAGES (10) pages with a next page still open, and report() takes the partial list for the full one",
+  "fail": "\n1. 1 failed, 1 passed (control: without any webhook the push is found)\nexpected ['api:main'] within six hours of passes, received [] while the repo `app` of the same project delivers once an hour\n2. 2 failed, 2 passed (the controls: the same servers at the root of their host)\ngitea: expected { pushed: ['main'], error: null }, received { pushed: [], error: \"gitea answered 404 on GET /git/api/v1/repos/git/acme/app/branches\" }\ngitlab: the same with /git/api/v4/projects/git%2Facme%2Fapp/repository/branches\n3. 1 failed, 1 passed (the control: 900 branches)\nAssertionError: expected [ 'deleted', 'created' ] to deeply equal []",
+  "expected": "\n1. SPEC 17.44.3 'Events': `auto` means webhooks while they arrive, else polling, so that moved, new or deleted branches become repo.pushed. For the fix: the same paragraph and DECISIONS 2026-12-07 (VM-859) count deliveries per project. Their reason is that a working webhook makes polling needless; a repo without a webhook is not mentioned. That sentence changes with the fix.\n2. SPEC 17.44.3, events by webhooks or polling (VM-859): integrations of `gitea`, `forgejo` and `gitlab` are polled while no webhook arrives. No exception for an address with a path is documented.\n3. SPEC 17.44.3: \"the branch list (paged, at most 10 pages)\" and \"Moved, new or deleted branches become `repo.pushed`\". A branch that was only cut off is neither deleted nor new.",
+  "fix_hint": "\n1. Keep the last delivery per repo: pass the repo id to `delivered` once it is matched, and let a pass poll the repos of a project that had no delivery of their own. To save requests, a repo whose hook was installed and pinged (VM-2195 records the install per project) may count as covered. Alternatively install the hook when a repo is added to a project that has webhooks.\n2. Take the repo's path from the end for Gitea and Forgejo (always owner/name). For GitLab, which has nested groups, remove the path of the server's clone URLs; the integration's own URL may lack it when it is an internal address. Use one helper for the poller and provider-sync.ts.\n3. Before a missing branch is reported as deleted, ask the server for it by name, or skip deletions and creations while the list is cut, keeping the old position. Always ask for the default and the merge branch by name when the list does not have them. Show on the integration's card that the list was cut.",
+  "verification": "\n1. Read: the poller, the webhook route, the install route and the decision of VM-859. The rule 'per project' is written down on purpose, so I asked whether this is intended. The decision gives as its reason that a working webhook replaces the polling, and that does not hold for a repo without one; nothing warns about it either. The repro runs the real poller for six simulated hours: the push is found without any webhook and missed with one on the other repo. noteWebhook() is what the route calls for each authentic delivery. P3 is right: it needs several repos, a missing hook and pushes from outside, and there is a setting that avoids it.\n2. Read the poller, both providers' base URLs, the name lookup and the provider sync. In the test the provider itself finds the repo under the same address, so a project can really use it, while the poller gets the 404; the controls without a path see the push. Nothing else fills the gap: the poller for generic remotes takes only repos with their own credential. The answers in the test are hand-made after the providers' own code. The intake rule part is read, not tested.\n3. Read the pass, report(), the 24-hour checks and the trigger match. The checks only skip a creation when the same commit was reported or merged by VibeMachine in the last 24 hours, so an older head gets through. The test uses the real poller with the link headers of GitHub; 900 branches stay quiet, 1000 and one more give \"deleted\", then \"created\" for a branch nobody touched. The order of the branches in the list is the server's; the test assumes sorting by name. A branch deleted between the reads of two pages has the same effect in smaller repos (read, not tested), and the fix hint covers it.",
+  "dup_check": "\n1. bugs-dec.txt and findings.json for webhook, poll: VM-2290 (one unreadable repo stops the others; stale heads after a pause) and VM-2227 (late delivery reported twice) are other causes. `vibem task similar` with 'poller skips repo without webhook …': only those.\n2. bugs-dec.txt and `vibem task similar --all` for poll, sub-path, path. Closest: VM-2290 (one failing repo stops the polling of all others), another cause; here every repo fails.\n3. bugs-dec.txt, findings.json and `vibem task similar --all` for poll, branch, deleted. VM-2290 (one failing repo stops the pass; old positions after a pause) and VM-2227 (a push reported twice) are other causes in the same file.",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/gitx-poller-skips-repo-without-webhook.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/gitx-poller-remote-below-sub-path.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/gitx-poller-branch-past-limit-deleted.test.ts"
+  ],
+  "paths": [
+   "packages/master/src/integrations/git-poll.ts",
+   "packages/master/src/webhooks/git.ts",
+   "packages/master/src/api/git-links.ts",
+   "packages/master/src/integrations/git-poll.test.ts",
+   "packages/master/src/git/provider-sync.ts"
+  ],
+  "regression_of": "VM-859",
+  "evidence": "The test calls noteWebhook() as app.ts:4539 does for every authenticated delivery.",
+  "acceptance": [
+   "SPEC 17.44.3 'Events': `auto` means webhooks while they arrive, else polling, so that moved, new or deleted branches become repo.pushed. For the fix: the same paragraph and DECISIONS 2026-12-07 (VM-859) count deliveries per project. Their reason is that a working webhook makes polling needless; a repo without a webhook is not mentioned. That sentence changes with the fix.",
+   "SPEC 17.44.3, events by webhooks or polling (VM-859): integrations of `gitea`, `forgejo` and `gitlab` are polled while no webhook arrives. No exception for an address with a path is documented.",
+   "SPEC 17.44.3: \"the branch list (paged, at most 10 pages)\" and \"Moved, new or deleted branches become `repo.pushed`\". A branch that was only cut off is neither deleted nor new."
+  ]
+ },
+ {
+  "slug": "cfgx-owner-check-build-repos",
+  "task": "VM-2462",
+  "artifact": "01MAF93ED0692DTYM6WAFZXZ93",
+  "title": "Owner check of a run with several repos: once one repo is merged, the card says that everything is in main and drops branch and commands of the repos that are not merged",
+  "area": "tasks / owner checks",
+  "priority": "3",
+  "where": "packages/master/src/tasks/owner-check-build.ts: onMerged() (mergedBlock for one repo) with withBuildBlock(), which replaces the whole section; branchBlock() leaves out a repo whose push failed; onMerged() does not look at the branch of the event",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/cfgx-owner-check-build-repos.test.ts"
+  ],
+  "fail": "4 failed, 1 passed (control). After run.merged for `web` the card has only \"Now in `main` at `cccccccccccc` (`web`, the run's branch was merged): the steps work on a plain `main`.\" and does not contain `api`. After both merges only the last repo and commit are left. With `web` pushed and `api` refused the card does not name `api`. After the clean-up of an older branch the commit is gone.",
+  "reach": "1. A run works in two repos of a project and sends a task to the owner to check: the card lists both branches with commands to test them. 2. The run ends and its branches are merged repo by repo, with one `run.merged` event each. 3. The first event replaces the whole section. If the second repo conflicts, is held back or fails to merge, another event type comes, which nobody handles here. Two smaller cases of the same section: a repo whose push failed is left out without a word when another one was pushed; and the deletion of an older merged branch sends the same event type without a commit, which removes the commit from the card.",
+  "impact": "With a conflict or a failed merge in one repo the card tells the owner that the steps work on a plain main, although a part of the work is still on the run branch, and the branch name and commands are gone. He tests an incomplete build and answers \"Failed\". With two clean merges only the commit of one repo is lost. Projects with one code repo are not affected.",
+  "expected": "SPEC, owner checks, \"The build\" (VM-276): the section says \"per repo the branch, commit and commit count\"; \"a failed push says so\"; when the run's branch is merged it becomes \"Now in <base> at <sha>\". The acceptance of VM-276: \"Repos in a project with several repos: one line per repo\".",
+  "fix_hint": "Keep the state per repo (store the list of repos with the item, or parse the section) and rebuild the section with one line per repo: merged with commit, still on the branch with its commands, or not pushed with the reason. Ignore merge events of another branch than the run's.",
+  "dup_check": "grep owner check / How to get this build in bugs-dec.txt and known-1993.txt: VM-315 and VM-637 (both done, markdown display only); vibem task similar \"owner check build section multi repo merge\" --all: nothing about it",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/tasks/owner-check-build.ts",
+   "packages/master/src/tasks/owner-check-build.test.ts"
+  ],
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "Read the whole module, its two callers in app.ts, the push on the node and the merge service, which publishes one event per repo and a different type for a conflict or a failure. No later step restores the section. Ran the repro: the control passes, the merge cases fail. Looked at the siblings and added two tests to the repro: a failed push next to a good one, and the clean-up event of an older branch; both fail too. Priority 3 is right: it needs a run with commits in two repos and an owner check still open at its end."
+ },
+ {
+  "slug": "gitx-check-ci-green-when-checks-unreadable",
+  "task": "VM-2463",
+  "artifact": "01MAF94ECBA8GQVXXYJVMX4907",
+  "title": "On GitHub the pipeline step check_ci passes a commit with failed CI when the token may not read check runs or there are over 100 of them, so merges and releases go out on red CI",
+  "area": "git providers / GitHub, pipelines",
+  "priority": "2",
+  "where": "packages/master/src/git/github.ts checksOf() (:1164): `check-runs?…&per_page=100` with `allow: [403, 404]`; an answer that is not 200 becomes an empty list, only both lists refused is an error, and there is no second page (`total_count` is not read). packages/master/src/pipelines/targets/git.ts:707 verdict(): no checks = green",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/gitx-check-ci-green-when-checks-unreadable.test.ts"
+  ],
+  "fail": "2 failed, 1 passed (control: a failed check run on the first page fails the step, a green one passes)\n- check runs answered with 403, no commit statuses: expected exit_code 1, received 0 (\"no checks reported\")\n- 100 green check runs and a failed 101st: expected exit_code 1, received 0 (\"100 checks green\")",
+  "reach": "1. A pipeline checks CI with check_ci (without a check name) and then merges or tags, as the project's own release pipeline does. 2. The GitHub token or App may read commit statuses but not check runs. GitHub Actions reports only as check runs. 3. GitHub answers 403 for the check runs and an empty list for the statuses. The provider turns the 403 into 'no check runs' and says nothing. 4. 'No checks reported' counts as green, so the step passes. Second way: the commit has more than 100 check runs (a big test matrix; with `check` all reruns count too) and the failed one is not on the first page, the only one that is read.",
+  "impact": "The one guard before a merge or a release passes while CI is red or still running. The log says 'no checks reported', as for a repo without CI. It is permanent for a private repo with such a token: nothing says that the checks could not be read. Fine-grained personal tokens are the likely case: GitHub's documentation lists the Checks API among the things they cannot use, although our setup hint asks for that permission (read in the documentation, not tried against GitHub). A GitHub App without the permission is shown as such in the integration's test. With `check: <name>` the 403 case fails safely. The provider sync reads CI through the same function, so a red branch files no CI bug.",
+  "expected": "SPEC 17.45.2 `check_ci`: 'every check of the commit `ref` names (GitHub check runs and commit statuses, …) is green, else the step fails'. 'None reported counts as green' is about a commit without checks, not about a refused list. github-permissions.ts promises for fine-grained tokens that missing permissions 'show as failed calls'. The GitLab and Bitbucket providers fail on a 403 and read every page.",
+  "fix_hint": "commitChecks: fail with the name of the missing permission when either list is refused. The CI poll (branchChecks) may keep 'statuses alone still count' (tested, VM-1356), as it only files bugs. Read both lists page by page up to total_count, and fail when a limit is reached. Correct the setup hint for fine-grained tokens.",
+  "dup_check": "bugs-dec.txt: check run, check_ci, CI check, Checks read: only VM-1564 (done, pending run hides a green one). `vibem task similar` with two wordings: no match on this. VM-2394 is about workflow runs of follow-ups.",
+  "paths": [
+   "packages/master/src/git/github.ts",
+   "packages/master/src/git/github.test.ts",
+   "packages/master/src/pipelines/targets/git.ts",
+   "packages/web/src/pages/settings/GitSettings.tsx"
+  ],
+  "regression_of": "",
+  "evidence": "The shape of the answers is that of test/fixtures/github-ci/check-runs-failed.json (with total_count); the 403 is the one github.test.ts:626 uses. Lead next to it, not proven: Gitea's commitChecks reads `/commits/<sha>/status` without paging.",
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "Read: checksOf() and its two callers, verdict(), the three places check_ci uses it, the other providers and SPEC 17.45. The error 'needs Checks and Commit statuses read access' comes only when both lists are refused. The existing test that accepts a 403 is about branchChecks, not about the pipeline step. The repro uses the real provider and the real pipeline target against a scripted GitHub in the shape of the recorded fixture; two cases fail as claimed, the control passes. P2 is right: a release gate that passes on red is a wrong merge, and with a token of that kind it does so every time. Gitea's list is not read page by page either (read, not tested)."
+ },
+ {
+  "slug": "auth-secret-dialog-cannot-unscope",
+  "task": "VM-2464",
+  "artifact": "01MAF94ECVH1F7TDGH78D5DDHJ",
+  "title": "Taking a secret away from its last project does nothing: Settings › Secrets › Replace says 'By name only, stays on the master', but the project's runs go on getting the secret",
+  "area": "web settings / secrets",
+  "priority": "2",
+  "where": "packages/web/src/pages/settings/VaultSettings.tsx:464 SecretDialog (`project || project_ids.length ? { project_ids } : {}` leaves an empty list out); the same in the CLI, packages/cli/src/commands/admin.ts:2025-2036 `secret set --projects` (an empty value is dropped)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/auth-secret-dialog-cannot-unscope.test.ts"
+  ],
+  "fail": "AssertionError: expected [ '<id of the project>' ] to deeply equal [] (project_ids after the save). Control: another project in the list instead of the first one is stored.",
+  "reach": "1. A secret is scoped to one project. 2. Settings › Secrets, Replace: the owner removes the project's chip; the text changes to 'By name only, stays on the master; ... Add projects to inject it into their runs.' 3. The owner enters a new value and saves. 4. The dialog sends no project_ids because the list is empty; POST /secrets keeps the scope when the field is missing (shared schemas/misc.ts:74 'Kept on replace when omitted'). 5. The new value goes into every run of the project (SecretVault.valuesForProject). The dialog is the only place in the UI to change the scope, and the CLI cannot send an empty list either, so only a direct API call or deleting the secret helps.",
+  "impact": "The owner replaces a credential and takes it away from a project's agents; they get the new value anyway, in every run. The dialog closes without an error. Only the Scope column of the table still names the project. It is not frequent, but it is an access setting that does the opposite of what the dialog says. The one way out in the UI is to delete the secret and create it again.",
+  "expected": "The dialog's own text for an empty scope, and SPEC 12: 'secrets scoped to projects; injected only into runs that are allowed'.",
+  "fix_hint": "When an existing secret is replaced, always send the project list, an empty one too. Leave it out only when a typed name happens to exist and the owner did not touch the scope. In the CLI take `--projects ''` (or a new flag such as `--no-projects`) as an empty list.",
+  "dup_check": "bugs-dec.txt (secret, scope, project); findings.json titles with 'secret'; vibem task similar 'Replacing a secret and removing its last project keeps the project scope' --all and 'secret dialog scope cannot be made global' --all: no match (closest VM-43, VM-68, VM-427, done features and cosmetics).",
+  "regression_of": "",
+  "evidence": "none; the click on the chip is not simulated (no DOM in the unit tests): the dialog is rendered in the state after it, its save function runs against a real master through app.inject",
+  "paths": [
+   "packages/web/src/pages/settings/VaultSettings.tsx",
+   "packages/web/src/pages/settings/VaultSettings.test.ts",
+   "packages/cli/src/commands/admin.ts",
+   "packages/cli/src/**/*.test.ts"
+  ],
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "Read: the dialog, the route, the vault's put() (a missing list keeps the scope, an empty one clears it, as the schema says) and valuesForProject(). The dialog leaves the list out exactly when it is empty; the same condition is in the CLI, and no other place in the UI changes a scope. The repro renders the real dialog in the state after the chip is gone and sends its real request to a real master; it fails as claimed, and the control with another project passes. 'Kept when omitted' is intended for the API, so the defect is in the two clients. P2 kept: rare, but silent and about who gets a secret. Nobody gains access he did not have before, so it is not a security hole to hide."
+ },
+ {
+  "slug": "nrem-add-node-again",
+  "task": "VM-2465",
+  "artifact": "01MAF94ED1E4TJD2SK2XBW0P0P",
+  "title": "Adding a machine: one that was a node before keeps its old identity and cannot join, and behind the documented HTTPS proxy the printed join line cannot work",
+  "area": "master / provisioning",
+  "priority": "2",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. Adding the machine fails at the last step, after everything else worked, and each retry fails the same way. The step waits its 3 minutes and only says to look at the container's log. That log speaks of the old node's connection and not of the new token that was never used. Removing a node and adding it again is a common way to repair one. The way out, deleting node.json or the volume on the machine, stands in docs/INSTALL-NODE.md for another case only.\n2. Every machine the owner tries to add fails with \"the master's certificate is not from the pinned CA\", which reads like an attack or a broken master. Nothing says that the address in the line is the cause; INSTALL.md mentions only that nodes \"may keep using VIBEM_PORT\". Setting VIBEM_PUBLIC_HOSTS and VIBEM_RUN_MASTER_URL as documented does not help.",
+  "reach": "\n1. 1. A machine runs a node in Docker. 2. The owner removes the node with 'Keep data', the default (an offline machine is never wiped), or sets up a new master. 3. He adds the machine again: Nodes › Add node, the one-line bootstrap, the plan is approved, the node-service step runs. 4. The step starts a new container on the kept volume. The container finds the old node.json, skips the join and runs as the old node: the same master refuses its token for ever, or it calls the old master.\n2. 1. The owner sets up HTTPS as docs/INSTALL.md section 7 says (docker-compose.proxy.yml, Caddy) and opens VibeMachine by that name. 2. Nodes › Add node › manual join, or `vibem node token create` with the CLI pointed at the HTTPS address. 3. The line says `--master https://vibem.example.com --ca-sha256 <internal CA>`; port 443 there is Caddy with a certificate of its own. Read only, not run: the one-line bootstrap (`curl -fsSL http://vibem.example.com/bootstrap/…`) is redirected to HTTPS; with Caddy's internal CA curl refuses it, with a Let's Encrypt name the script then checks the same address against the internal CA and fails.",
+  "where": "\n1. packages/master/src/nodes/provision-agent.ts nodeServiceScript() (removes the old container, keeps the volume `vibem-node-data`, passes the new token); images/vibemachine/entrypoint.sh (role node: joins only when /data/node.json is missing). The same rule in the manual ways: install.sh for a Docker node (writes the new token into .env; the container ignores it) and images/native/install.sh (a given --token is ignored when node.json exists)\n2. packages/master/src/nodes/bootstrap-url.ts:75 bootstrapUrl() (any request host that is not loopback is taken as the master's own address, without a warning); packages/master/src/api/nodes.ts:442 createNodeJoinToken (turns it into `https://<host>`); packages/master/src/nodes/provision.ts:104 (the bootstrap line, same function)",
+  "fail": "\n1. AssertionError: expected [ 'run' ] to deeply equal [ 'join --master https://192.0.2.10:3100 --name box', 'run' ] (the commands the real script and the real entrypoint.sh give to `node` when the volume holds the removed node's node.json; docker, node and the root commands are stand-ins). The control with an empty volume joins, then runs.\n2. AssertionError: expected 'https://vibem.example.com' not to match /^https?:\\/\\/vibem\\.example\\.com$/ (request through a trusted proxy with X-Forwarded-Proto https; VIBEM_RUN_MASTER_URL names the LAN address; master_url_warning is null). Controls: on the master's own port the line is right; `vibem-node join` against a server with a certificate of another CA ends with `ca_mismatch`.",
+  "expected": "\n1. provision-agent.ts and the node-provision skill: the step 'mints the single-use join token and runs the node-service script', so that this machine joins this master. service.ts remove(): 'joining again creates a new node'. SPEC 4.7: a removed node's data stays on the machine; nothing says that it keeps the machine out.\n2. docs/INSTALL.md section 7: \"nodes speak the master's internal TLS\" on VIBEM_PORT; bootstrap-url.ts: \"the master picks the best address it knows instead\" when the request's own is no good for a new machine.",
+  "fix_hint": "\n1. Provisioning: the step always has a new token and a name no node has, so its script should move an old /data/node.json aside before it starts the container and keep the rest. Manual ways: join again when the token given is not the one the stored settings were made with, for example by keeping a hash of that token in node.json. A plain restart or re-run with the same token must go on without a join.\n2. Treat a request that came through a trusted proxy (VIBEM_TRUSTED_PROXIES, X-Forwarded-Proto https) like one over loopback: take VIBEM_RUN_MASTER_URL, else a known host with the published port, and say why in the warning. The Add node dialog and the CLI show that warning already.",
+  "verification": "\n1. Read: the script, the entrypoint, both installers, the join and remove code and the provisioning skill. The repro runs the real script and the real entrypoint with stand-ins for docker and node; it fails as claimed, and the control with an empty volume joins. I looked for a reason to keep the old identity: provisioning refuses a name that a node already has, so its join always means a new node, and nothing in the step, the probe or the skill looks at node.json. The provisioning agent could find the cause in the container's log, but no text tells it. P2 is right: not frequent, but it fails every time and needs work as root on the machine. The Docker install.sh has the same defect; I added it.\n2. Read: bootstrapUrl() and its two callers, the dialog, the CLI, the proxy's Caddyfile and INSTALL.md section 7. The proxy passes the browser's host name on, and that name is not a loopback address, so it is taken without a warning although VIBEM_RUN_MASTER_URL is set. The repro asks a real master through a trusted proxy header and fails as claimed. Three controls pass, one of them with the node's real pin check against a certificate of another CA. VM-201 and VM-408 repaired the same line for loopback only. P3 is right: it hits everybody who adds a node through the proxy, but the address in the line can be corrected by hand, and opening VibeMachine on VIBEM_PORT gives a good line. The bootstrap line's failure is read, not run.",
+  "dup_check": "\n1. bugs-dec.txt: join again, rejoin, node.json, provision; vibem task similar --all with two wordings. Closest: VM-2457 (open; the removed node's false alarm from the same machine) and VM-2434 (open; a machine being added loses its connection): other causes.\n2. bugs-dec.txt: proxy, join, bootstrap; `vibem task similar \"Node join line created through the TLS proxy uses the proxy's address and fails with ca_mismatch\"`: nothing on it. VM-201 and VM-408 handle the loopback case only.",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/nrem-reprovision-keeps-old-node.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/nrem-join-line-behind-proxy.test.ts"
+  ],
+  "paths": [
+   "packages/master/src/nodes/provision-agent.ts",
+   "packages/master/src/nodes/provision-agent.test.ts",
+   "images/vibemachine/entrypoint.sh",
+   "images/native/install.sh",
+   "install.sh",
+   "packages/node/src/main.ts",
+   "packages/node/src/config.ts",
+   "docs/INSTALL-NODE.md",
+   "packages/master/src/nodes/bootstrap-url.ts",
+   "packages/master/src/nodes/bootstrap-url.test.ts",
+   "packages/master/src/api/nodes.ts",
+   "packages/master/src/api/provision.ts",
+   "packages/master/src/nodes/provision.ts"
+  ],
+  "regression_of": "VM-408",
+  "evidence": "none",
+  "acceptance": [
+   "provision-agent.ts and the node-provision skill: the step 'mints the single-use join token and runs the node-service script', so that this machine joins this master. service.ts remove(): 'joining again creates a new node'. SPEC 4.7: a removed node's data stays on the machine; nothing says that it keeps the machine out.",
+   "docs/INSTALL.md section 7: \"nodes speak the master's internal TLS\" on VIBEM_PORT; bootstrap-url.ts: \"the master picks the best address it knows instead\" when the request's own is no good for a new machine."
+  ]
+ },
+ {
+  "slug": "cfgx-database-maintenance",
+  "task": "VM-2466",
+  "artifact": "01MAF94EDJZV79NZJTCS2B8ES8",
+  "title": "Database maintenance: a failed copy stays in the list and pushes good copies out, and the SQL dry run and approval card leave out rows that a delete removes along with it",
+  "area": "database maintenance",
+  "priority": "3",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. `vibem admin db backups` shows empty files as copies. The good copies from before the trouble are deleted for them; with a damaged database those are the ones worth restoring. The failure itself is reported, so nobody looks at the folder. The normal backups (`vibem backup`) are not affected. Rare: it needs a full disk or a damaged database.\n2. The number is the only measure of the write on the approval card, and it is wrong exactly for the most destructive statements: deleting a project, run or task row also removes its tasks, runs, messages and artifact rows. A copy of the database is taken first, but restoring it loses everything written since. Rare: it needs danger mode and such a statement; the card also shows the statement itself.",
+  "reach": "\n1. 1. The master's disk is full or its database is damaged. 2a. The owner (or the global controller in danger mode) tries a repair: migrations, a node's status, a SQL write. Each one takes a copy first; the copy fails and an empty file stays under the name of a copy. If only the second step fails (it needs the space of the copy again), the complete copy stays without the removal of short-lived secrets. 2b. Or the master starts with a new build that has migrations: the start fails at its copy, the container is started again, and each try leaves one more file. 3. Space is freed; the next copy that works keeps the newest 10 (at the start 5) names, and the failed ones are among them.\n2. 1. In danger mode the global controller sends a write (`vibem admin db sql --write`), for example DELETE FROM projects …; or the owner tries one with `--dry-run`. 2. SQLite's count of changes, which the code shows, leaves out rows that are deleted or changed through foreign keys. Foreign keys are on, and 45 references of the schema delete their rows with the parent. 3. The owner sees 1 row and approves.",
+  "where": "\n1. packages/master/src/dbmaint/service.ts:102 DbMaintenance.backup(): VACUUM INTO, scrubDatabaseCopy and statSync run on the final name without a clean-up on error; backups() lists every file with the prefix; the prune keeps the newest 10 names. packages/master/src/db/database.ts:304 backupBeforeMigrations() does the same at the start (newest 5)\n2. packages/master/src/dbmaint/service.ts dryRun() (stmt.run().changes), used by sql() and preview(); the result and the audit event of a real write show the same number",
+  "fail": "\n1. 3 failed, 1 passed (control). A database with four damaged pages: backup() throws \"database disk image is malformed\" and the list has `vibemachine.db.bak-20261222T100100000Z` with 0 bytes. With keep 3, two good copies, two failed attempts and one more good copy: the list holds the last copy and the two failed ones, both older good copies are deleted. A start with a pending migration on the damaged database fails and leaves `vibemachine-<time>-m152.db`.\n2. 2 failed, 1 passed (control). `expected 1 to be greater than or equal to 6` for the dry run of DELETE FROM projects WHERE slug = 'shop' with five tasks; the confirmation text is \"Dry run (rolled back): 1 row would change. A copy of the database is taken before it runs.\" and the real write removes the five tasks as well.",
+  "expected": "\n1. SPEC 15, Database maintenance: a copy is `VACUUM INTO …`, \"the newest 10 kept\"; a repair \"takes a copy first and refuses without one\". An attempt that failed is no copy.\n2. SPEC 15, Database maintenance: `dry_run: true` \"runs one in a transaction that is rolled back and reports the rows it would change\"; the owner's card shows \"N rows would change\".",
+  "fix_hint": "\n1. Write to a name outside the prefix (`.tmp-…`), remove the short-lived secrets there, rename it when done and delete it on an error; delete old temporary files at the next copy. One helper for both places.\n2. Inside the rolled-back transaction compare SELECT total_changes() before and after: it includes rows changed through foreign keys. It also counts rows that triggers write (the search index), so do not show it as the exact number: say \"1 row, and more through references\", or compare the row counts of the referencing tables and name them. Use the same for the result and the audit of the real write.",
+  "verification": "\n1. Read backup(), its callers, the list and the prune, and the copy the master takes before migrations. Checked with the real SQLite library and a file size limit that a copy which runs out of space leaves an empty file, as with the damaged database of the repro. The repro failed as claimed; I added a test for the start before migrations, which has the same defect and is the more likely way (each restart leaves a file). Objections tried: nothing deletes empty copies later, and the list shows no mark besides the size. Priority 3 is right: the last copy is always a good one, only older ones are lost.\n2. Read the service, the route's confirmation and SPEC. Ran the repro: the dry run and the card say 1 row, the real write removes the project's five tasks as well; the control without references counts right. Checked with the SQLite library that `changes` leaves out cascades and that total_changes() includes them, and rows written by triggers too, so I corrected the fix hint. Objections tried: the statement is not refused, and no text on the card mentions references. Priority 3 is right: danger mode only, and a copy is taken before.",
+  "dup_check": "\n1. grep dbmaint / .bak- / VACUUM in bugs-dec.txt and known-1993.txt: nothing; vibem task similar \"failed database copy partial backup file kept listed prunes good copies\" --all: nothing about maintenance copies\n2. grep dbmaint / dry run / cascade in bugs-dec.txt, known-1993.txt and candidates: nothing; vibem task similar \"database SQL dry run rows would change cascade foreign key confirmation\" --all: only VM-461 (the feature) and VM-1269 (migrations), different",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/cfgx-failed-db-copy-kept.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/cfgx-sql-dry-run-cascade.test.ts"
+  ],
+  "paths": [
+   "packages/master/src/dbmaint/service.ts",
+   "packages/master/src/db/database.ts",
+   "packages/master/src/db/scrub.ts",
+   "packages/master/src/db/database.test.ts",
+   "packages/master/test/dbmaint.test.ts"
+  ],
+  "regression_of": "",
+  "evidence": "none",
+  "acceptance": [
+   "SPEC 15, Database maintenance: a copy is `VACUUM INTO …`, \"the newest 10 kept\"; a repair \"takes a copy first and refuses without one\". An attempt that failed is no copy.",
+   "SPEC 15, Database maintenance: `dry_run: true` \"runs one in a transaction that is rolled back and reports the rows it would change\"; the owner's card shows \"N rows would change\"."
+  ]
+ },
+ {
+  "slug": "salv-run-salvage-stale-credentials",
+  "task": "VM-2467",
+  "artifact": "01MAF94HDS9JBC0HZ0FE7XQS26",
+  "title": "A lost run's work is not saved when the git server gave no tokens at the first try: later tries get the same empty answer until the master restarts; after 7 days it is deleted",
+  "area": "runs / salvage (master)",
+  "priority": "3",
+  "where": "packages/master/src/runs/salvage.ts RunSalvage.adopt(): `if (this.pending.has(runId)) return Promise.resolve()`; the entry is removed only by onSalvaged(), and the node reports nothing when only the push failed (packages/node/src/runs.ts salvageRun(): `if (failed.length) return`)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/salv-run-salvage-stale-credentials.test.ts"
+  ],
+  "fail": "the next node start gets credentials although the git server was down at the first try\nAssertionError: expected {} to deeply equal { VIBEM_GIT_PUSH_TOKEN: 'push-2' }\na node start a day after a failed push gets fresh tokens, not those of the day before\nAssertionError: expected { VIBEM_GIT_PUSH_TOKEN: 'push-1' } to deeply equal { VIBEM_GIT_PUSH_TOKEN: 'push-2' }\na second request while the first is still being issued waits for the tokens\nAssertionError: expected {} to deeply equal { VIBEM_GIT_PUSH_TOKEN: 'push-1' }",
+  "reach": "1. A machine with a node of its own (not the one built into the master) restarts while a run is active. The run is lost; the node asks the master for git tokens to save its work. 2. The git server does not answer the master at that moment, so the master hands out an empty set and remembers it. 3. The push fails. The node keeps the folder for its next start and, by design, reports nothing, so the master never forgets the empty answer. 4. At its next start the node asks again and gets the same empty answer, although the git server is back. 5. Seven days after the run was lost the master refuses and the node deletes the folder. The same happens with an old credential: the owner replaces an expired git token, but the rescue goes on with the old one. A git server that takes over 30 s to answer spoils a single try: the node asks again and gets the still empty answer at once.",
+  "impact": "The unsaved work of that run stays on the node and is deleted after a week; the only trace is the node's log. It is rare. It needs a git server that fails at the first try and another start of the node within the week without a restart of the master in between, because a master restart (each update is one) clears the remembered answer. The built-in node never meets it. Repos behind the master's git proxy (GitHub App, SSH) and public ones are not affected.",
+  "expected": "SPEC 3.3 (VM-155): the master answers 'with fresh read + push tokens', and a failed push 'is retried on the next start'. Acceptance of VM-155: 'A failed salvage push keeps the dir and retries on the next start'.",
+  "fix_hint": "Remember the running request instead of its result: a second question waits for it, and once it has finished every later question issues tokens again under the same names, which replaces the old pair.",
+  "dup_check": "bugs-dec.txt, findings.json and the older hunts for salvage; vibem task similar with two wordings. Closest: VM-2283 (open; the folder is deleted at a normal run end), VM-2015 (tokens not revoked after a master restart), VM-2256 (failed WIP commit): none covers the remembered answer.",
+  "regression_of": "VM-155",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/runs/salvage.ts",
+   "packages/master/src/runs/salvage.test.ts"
+  ],
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "Read: adopt(), the secrets route in app.ts, the node's salvage loop and the token code of each git provider. The three failing tests go through the real salvage and session-secret services; the control passes. The first claim was too wide, so I corrected the text: built-in and Gitea tokens do not expire, and GitHub App and SSH repos push through the master's proxy with a new token each time, so expired tokens are no cause; an empty or replaced credential is. Lowered from P2 to P3: three conditions must meet and any master restart heals it. The sibling for terminals (TerminalService.adopt) does not keep the answer after a reported failure."
+ },
+ {
+  "slug": "auth-usage-finished-tasks-counted-again",
+  "task": "VM-2468",
+  "artifact": "01MAF94HF54ZD6WA0REXMJQ5YR",
+  "title": "Usage › Efficiency counts a task finished months ago as finished again on the day it is edited, because the clean-up after 90 days removes the version that says when it was done",
+  "area": "usage / efficiency",
+  "priority": "3",
+  "where": "packages/master/src/db/repositories/usage-insights.ts:169-200 taskTransitions (`prev IS NULL OR prev != status`); used in packages/master/src/usage/insights.ts:334; the versions go in packages/master/src/db/repositories/history.ts:128 purge",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/auth-usage-finished-tasks-counted-again.test.ts"
+  ],
+  "fail": "AssertionError: expected { done: 1, count: 1 } to deeply equal { done: 0, count: 0 }. Control (same edit, versions all kept): 0 and 0.",
+  "reach": "1. Defaults: versions of tasks are kept for 90 days (history.retention_days.task) and the clean-up runs daily; the newest version of a task always stays. 2. A task has been done for more than 90 days. 3. Somebody edits it: priority, label, milestone; or a task it depends on is deleted, which rewrites its dependencies. 4. The next clean-up removes the version with the change to done, because it is old and no longer the newest. The edit is now the first version left, and a first version is read as a change of status. 5. The Usage page or `vibem usage efficiency` for a period with the edit counts the task.",
+  "impact": "Tasks done, the chart per day, and the number, mean and median of the cost per finished task (also by type) contain old tasks with their full cost, on the day of the edit; the same holds for tasks left in `verified`. A bulk edit of old tasks shows as a day with many finished tasks. Only this report is wrong; the cost totals are right. It cannot happen in the first 90 days of an installation.",
+  "expected": "SPEC, usage insights (VM-1007): the cost per finished task covers \"tasks that reached done in the period\", the throughput \"tasks reaching done and verified\" per day.",
+  "fix_hint": "Take a version without one before it as a change of status only when it is the task's first (op `create`, or version 1). The tasks' own done time would do as well for `done`. The wasted spend of returned tasks uses the same query and loses returns older than 90 days; that only matters for long custom periods.",
+  "dup_check": "bugs-dec.txt (finished, throughput, efficiency, history); vibem task similar '... --all' three times: VM-1743, VM-1241, VM-1010, VM-1007 (all done, other defects). repo-notes.md calls it refuted because purge keeps each entity's newest record; that does not help when there is an edit after the change to done, as the repro shows.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/db/repositories/usage-insights.ts",
+   "packages/master/src/usage/insights.ts",
+   "packages/master/test/usage-insights.test.ts"
+  ],
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "Read the query, its two users, the clean-up of old versions and the job that calls it. The repro uses the real clean-up job and report: after the clean-up the old task counts as done once, with its versions kept it does not. Objections tried: the clean-up keeps the newest version of each task, which protects a task nobody edits, but after an edit the newest is the edit; the event the version points to does not help, as the query does not check it. Priority 3 is right: a statistic, for edits of tasks finished over 90 days ago."
  }
 ]

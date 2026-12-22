@@ -3,7 +3,8 @@
 Proven (JSON and repro): auth-budget-lowered-again-not-held (P2), auth-node-env-secret-rename (P3),
 auth-remote-access-redacts-stored-credential (P3), auth-vuln-scan-skips-lockfiles (P3),
 auth-vuln-scan-deleted-project (P3), auth-usage-finished-tasks-counted-again (P3),
-auth-secret-dialog-cannot-unscope (P2).
+auth-secret-dialog-cannot-unscope (P2), auth-secrets-import-deploy-key-orphan (P2),
+auth-secrets-import-loses-created-for (P3).
 
 ## Read, no defect found
 
@@ -11,10 +12,10 @@ The area, all 33 files in full. master: `accounts/pacing.ts`, `api/{config,docto
 `auth/{allow-all,ask-context,browser,index,network,owner-only-call,rate-limit,routes,service}.ts`, `browsers/service.ts`,
 `preferences/service.ts`, `secrets/{inline,key,renamed}.ts`, `security/vuln-scan.ts`, `tls/x509.ts`,
 `usage/{budget,index,period}.ts`. shared: `account-plan.ts`, `api/{call-context,index,manifest-gen,query,route}.ts`, `webpush.ts`.
-(`inline`, `budget` and `vuln-scan` carry the findings above.)
+(Findings above are in `inline`, `budget`, `vuln-scan`, `transfer`, `usage-insights` and `VaultSettings`.)
 
 Also in full: `accounts/setup-token.ts`, `auth/{authorize,password,permissions,presets,tokens}.ts`, `secrets/{external,session,transfer,vault}.ts`,
-`git/remote-creds.ts`, `tls/{node-tls,polyglot}.ts`,
+`git/remote-creds.ts`, `push/answer-links.ts`, `tls/{node-tls,polyglot}.ts`,
 `usage/service.ts`, `api/{secrets,files,browsers}.ts`, `prompts/service.ts`, `git/merge-scan.ts`, `nodes/mounts.ts`,
 `runs/chat-secrets.ts`, `pipelines/secret-uses.ts`, `db/repositories/{usage,account-samples}.ts`, shared `redact.ts`.
 
@@ -23,9 +24,10 @@ In part: `accounts/history.ts` (from 60), `usage/nodes.ts` (from 60), `usage/ins
 `api/register.ts` (130-420), `node/src/{agent,spool}.ts` (session secrets), `api/git.ts` (100-260), `api/history.ts` (20-60),
 `push/service.ts` (1-620), `config/service.ts` (205-1065, 1151-1180), `integrations/service.ts`
 (158-250, 438-480, 697-712, 1005-1240, 1487-1516, 1618-1690), `nodes/service.ts` (setEnv, mounts), `projects/{history,repos}.ts`,
-`git/mirrors.ts`, `runs/dispatch.ts` (1120-1475), `pipelines/executor.ts` (155-205), `runs/merge.ts`, `tasks/followups.ts`, `registry/service.ts`; `app.ts`: the addSource blocks, the redaction hook,
+`git/mirrors.ts`, `git/{ssh,factory}.ts` (60-240, 15-75), `projects/trash.ts` (150-185), `config/settings-archive.ts` (1-135),
+`webhooks/git.ts` (1-60, 140-165, 430-475), `extensions.ts` (200-245), `runs/dispatch.ts` (1120-1475), `pipelines/executor.ts` (155-205), `runs/merge.ts`, `tasks/followups.ts`, `registry/service.ts`; `app.ts`: the addSource blocks, the redaction hook,
 node env delivery, certificate timer (1363-1382), external secret timer (1200-1225). web: `settings/VaultSettings.tsx` (1-340, 440-760).
-CLI: `commands/admin.ts` (secret set).
+`settings/SecuritySettings.tsx`. CLI: `commands/admin.ts` (secret set).
 
 ## Refuted
 
@@ -47,6 +49,9 @@ CLI: `commands/admin.ts` (secret set).
 - Two external refs read in one outage make their integration `failing` at once: SPEC §17.44.4 counts every failed read.
 - `tools/updates.ts:48`, `packages/service.ts:167/383/543` keep the packages of a project in the trash: a restore needs them.
 - Run tokens leave the redactor an hour after the run; vault values and provider tokens are not registered that way, so they stay.
+- A new value under the same secret name: every reader takes it from the vault per call (git providers, channels, registry, MCP);
+  the Slack socket ends when its app token changes.
+- Answer links: signature, expiry, one use, approvals per channel at the press; the options of an item never change after creation.
 
 ## Leads
 
@@ -54,6 +59,8 @@ CLI: `commands/admin.ts` (secret set).
   Same cause as auth-budget-lowered-again-not-held; no repro of its own.
 - `integrations/service.ts` delete(): cached values of a deleted `secrets` integration are not forgotten, so a new one under the same name
   may answer with the old value until the TTL; a delete does not name the refs that use it (roles only).
+- `config/settings-archive.ts:47` NODE_FIELDS leaves out a node's env vars and mounts without a note. SPEC §17.16.1 lists the fields that
+  travel, without these two: an oversight or meant?
 - `tls/x509.ts` ipBytes: a dotted IPv4-mapped IPv6 address or a zone id gives a malformed SAN; a trailing-dot name in
   `VIBEM_PUBLIC_HOSTS` may re-issue the certificate at every check.
 - `browsers/service.ts` open() takes the first capable node without looking at drain or project limits.

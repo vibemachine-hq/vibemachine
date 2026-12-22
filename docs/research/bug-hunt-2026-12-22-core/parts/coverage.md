@@ -1,10 +1,15 @@
 ## Coverage
 
-Every area below was started and none was finished: the lists are the reviewers' own, from reading only unless they name a
-test. The second and third run went to what the runs before had not reached. The account's usage limit stopped the six
-hunters of the third run after 10 to 31 minutes; four of them had not written their notes, so their lists come from the
-commands they ran. Five of the six hunters of the fifth run were stopped after 4 to 12 minutes, when the
-platform asked the run to end; their notes say what they read. All suspicions of VM-1993 have a verdict (table above).
+The lists of what was read are the reviewers' own, per area in `parts/notes/<area>-notes.md`; what they found sound comes
+from reading only unless they name a test. All suspicions of VM-1993 have a verdict (table above).
+
+- **Runs one to five** went by area. Nearly every hunter was stopped early by a context or usage limit, so their notes end
+  with a list of what they did not reach.
+- **The sixth run** went by file: a script looked up which core source files (`packages/{master,node,cli,shared,agent-adapters}/src`,
+  `scripts`, `install.sh`, `images`, `.github`) no note, finding or test of the hunt named. That were 237 files with 34,600 lines. Hunters
+  read them, then worked on the older "Not reached" lists. The files still unnamed after it are listed under "Next run".
+- A file that is named was opened by at least one hunter. That does not mean that every function in it was checked: the
+  largest ones (`app.ts`, `runs/service.ts`, `nodes/service.ts`) were read in parts by several hunters.
 
 **The probes of VM-1958** (`docs/research/bug-hunt-2026-12-14-core/repro.patch`, a passing probe reproduces the defect)
 ran on this tree in the second run: 14 of 16 no longer reproduce. The other two pass by design: `L1` tests the pure tag
