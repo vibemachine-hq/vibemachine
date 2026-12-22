@@ -74,7 +74,7 @@ let closed: string[];
 let secretsAsked: string[];
 let executor: RunExecutor;
 /** Added to every session env (a test sets and clears it). */
-let extraSecrets: Record<string, string> = {};
+const extraSecrets: Record<string, string> = {};
 
 const channel: RunChannel = {
   requestSecrets: (runId) => {
