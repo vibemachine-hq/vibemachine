@@ -65,6 +65,10 @@ const AREAS = {
   gchat: 'Controller chats, follow-ups, inbox (third run)',
   clib: 'CLI, second part (third run)',
   rel: 'Releases, updates, native install (third run)',
+  chan: 'Notifications, registry adapters, CI, poller (fifth run)',
+  nodb: 'Node runtime, second part (fifth run)',
+  apib: 'API rights, proxies, live events (fifth run)',
+  repo: 'Repositories, schedules, memory, history (fifth run)',
 };
 const area = (slug) => (slug.startsWith('lead-') ? 'git' : slug.split('-')[0]);
 let cov = '\n| Area | Filed | Waiting for a second read | Leads and notes |\n|---|---|---|---|\n';

@@ -1,6 +1,6 @@
 # Core bug hunt, 22 December 2026 (VM-2222)
 
-Status: **not finished** after four runs. The first two ended on the platform's context limit, the third on the owner's
+Status: **not finished** after five runs. The first two ended on the platform's context limit, the third on the owner's
 decision of 2026-12-22 (the hunt had used up two account limits; effort xhigh instead of max from then on), the fourth
 early, on the platform's context warning. **{{COUNT}} findings are filed** ({{P1}} P1, {{P2}} P2, {{P3}} P3) as bug tasks in M30 with the label `bug-hunt`,
 **all in the backlog**: the owner reviews the list before any of them becomes ready (decision of 2026-12-22).
