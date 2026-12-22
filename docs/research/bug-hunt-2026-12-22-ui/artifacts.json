@@ -272,5 +272,10 @@
  ".playwright-mcp/hunt/shots/settings/save-leave-1.png": "01MAFTS04KCQPX4MH7DFE5WP91",
  ".playwright-mcp/hunt/shots/flows/att-names.png": "01MAFTS0SZ2PM0D2G4TJD0XGW0",
  ".playwright-mcp/hunt/shots/flows/att-names-phone.png": "01MAFTS0XQY0CAXS9YSECRCSQB",
- ".playwright-mcp/hunt/shots/flows/push-before-390.png": "01MAFTS1FY5DWM6J2AA5YESTMW"
+ ".playwright-mcp/hunt/shots/flows/push-before-390.png": "01MAFTS1FY5DWM6J2AA5YESTMW",
+ ".playwright-mcp/hunt/shots/flows/step-name.png": "01MAFV490CQ6K3SFT6HG6ZKBRH",
+ ".playwright-mcp/hunt/shots/flows/step-name-phone.png": "01MAFV495N702ZB971NYETHZJE",
+ ".playwright-mcp/hunt/shots/flows/ime-before.png": "01MAFV49VTJZ9A51J7Y5J3FCWY",
+ ".playwright-mcp/hunt/shots/flows/ime-after.png": "01MAFV4A07JCS0BY75F9T4AAT2",
+ ".playwright-mcp/hunt/shots/flows/focus-lost-phone.png": "01MAFVG1ZA4FNJTZZACTDWN8GA"
 }

@@ -1,11 +1,11 @@
 # Web UI bug hunt, 22 December 2026 · VM-2223
 
 <!-- BEGIN summary -->
-**145 bug tasks filed** in the backlog of M33 (labels `ui`, `bug-hunt`) for 150 confirmed findings: 0 P1, 42 P2, 103 P3. 40 unconfirmed suspicions are listed apart and not filed.
+**148 bug tasks filed** in the backlog of M33 (labels `ui`, `bug-hunt`) for 153 confirmed findings: 0 P1, 43 P2, 105 P3. 41 unconfirmed suspicions are listed apart and not filed.
 <!-- END summary -->
 
-**This hunt is not finished.** Ten runs worked on it so far (`01MAFDTB`, `01MAFEXD`, `01MAFG6G`, `01MAFGVP`, `01MAFHFX`,
-`01MAFJYF`, `01MAFM6S`, `01MAFNWN`, `01MAFQ81`, `01MAFRS5`, builds `28f1b59ed` to `a48f563bc`, the same product code);
+**This hunt is not finished.** Eleven runs worked on it so far (`01MAFDTB`, `01MAFEXD`, `01MAFG6G`, `01MAFGVP`, `01MAFHFX`,
+`01MAFJYF`, `01MAFM6S`, `01MAFNWN`, `01MAFQ81`, `01MAFRS5`, `01MAFT5E`, builds `28f1b59ed` to `ddd27e9e0`, the same product code);
 all stopped early on their context limit. The section "Not covered yet" says what a next run has to
 do. Every task is in the backlog: the owner reviews the list before any of them becomes ready (decision of 2026-12-22).
 This report contains no product changes.
@@ -53,6 +53,10 @@ Two more findings are described only in their tasks: VM-2567 (P2, second run) an
 - **Tenth run.** No helpers: leaving a page while something is sent or uploaded (FL31 to FL33), the file browser with a real node,
   containers with injected data (NO17, NO18), the task form with visible scrollbars (FL34), Share, mirrors, texts that name the wrong
   place (WO16), the failed-read scan on 26 more screens, and more of the suspicions (NO15, NO16, ER18, RE18). Each finding was seen at least twice.
+- **Eleventh run.** No helpers: two new scans, one that types into every field with real key presses (`typescan.mjs`; FL38) and one that
+  opens every dialog with the keyboard (`dialogscan.mjs`; FL40). Then leaving the settings while a save runs (SE14), the built-in
+  registry's address (SE13), attachments and one-click deletes (FL36, FL37), text composition (FL39), and the failed-read scan on 27 more
+  screens (inbox items, workshop, terminal, tasks and drawers), which found nothing new. Each finding was seen at least twice.
 - **Each finding** has its steps, its cause in the code (file and line) and screenshots in its task. Findings of the
   earlier rounds (VM-1222, VM-1722, VM-1959, VM-1994) and of the core hunt VM-2222 were excluded with
   `vibem task similar --all`.
@@ -83,6 +87,12 @@ Two more findings are described only in their tasks: VM-2567 (P2, second run) an
 - `failone.mjs <port> <fail|slow> <simple|expert> <regex> [tabs]`: one read at a time (403, not retried). About 20 screens and
   130 reads take 2 to 4 minutes with 4 tabs: run it in the background, it prints as it goes. Many lines are only a missing
   detail; look for lines after `+` that state something. Confirm with a 500.
+- `typescan.mjs <port> <simple|expert> <regex> [tabs] [desktop|phone] [shard]`: types into every field of the screens and of their
+  New/Add/Edit dialogs and prints fields that lose the focus or change the text. Stops after 45 s and names what is left.
+- `dialogscan.mjs <port> <simple|expert> <regex> [tabs] [desktop|phone]`: opens every dialog and menu with Enter and checks the focus
+  (in, kept by Tab, back after Escape). Stops after 45 s; five screens per call are enough. 'focus not moved in' for Filters, Board,
+  Session stats and Compact is a popover that is no modal, not a finding.
+- Only four browsers run at once and `drive.mjs` keeps one each: with two of them open, start two scans at most.
 - Visible scrollbars: headless Chromium hides them. Launch with `ignoreDefaultArgs: ['--hide-scrollbars']` and
   `--disable-features=OverlayScrollbar` to test what a desktop user drags (FL34).
 - `sheet.mjs`: contact sheets of screenshots.
@@ -123,6 +133,10 @@ Two more findings are described only in their tasks: VM-2567 (P2, second run) an
   empty, non-Latin and missing files, diff of 30,000 lines, search with a jump far down, downloads), a message to a chat whose node is gone
   (refused, the text stays), a similar task in Share and New task ('Create anyway'), skipping a held tool update, how artifacts are served.
 
+- Eleventh run: about 590 fields keep what is typed (known exceptions: Search, VM-2542; pipeline fields, VM-2617; model names in the policy
+  rules drop a space, which a model name never has); page titles, one language and an h1 on 18 screens; sorting compares values, not texts (read);
+  a project setting saved and reset in simple mode at 390 px. Dropped: the second quick click in the MCP table is VM-2599.
+
 ## Not covered yet
 
 In this order. The areas' own lists at the end of this report have the details.
@@ -130,15 +144,16 @@ In this order. The areas' own lists at the end of this report have the details.
 1. **Work flows** (`work`, `flows`): workbench Browser, workspace and run terminals (they need Docker on the node), runbook runs, undo of
    an attachment through History, pipeline triggers tag, CI, milestone and schedule.
 2. **Settings** (`settings`): project settings beyond General, Integrations, Repos, Tools and MCP.
-3. **Errors** (`errors`): E4 and E7 to E10 of VM-1994. Slow saves: leaving a page while a save runs was tried in the chats only (FL33); try the
-   settings and the editors. The scan for one failed read covered about 75 of 150 screens; open: the workbench terminal, tasks and drawers of
-   the other states, `inbox-item-*`, provisioning pages, pipeline pages, project settings in simple mode.
+3. **Errors** (`errors`): E4 and E7 to E10 of VM-1994. Slow saves: leaving a page while a save runs was tried in the chats (FL33) and the
+   settings (SE14); the editors of pipelines, prompts and rules are open. The scan for one failed read covered about 100 of 150 screens; open: provisioning pages, pipeline pages,
+   project settings in simple mode.
 4. **Nodes and connections**: MCP install, macOS card, saving in the add dialogs of Trackers, Deploy and Registry. The edit forms of
    schedules, rules, runbooks, repos, accounts and integrations keep the version they were opened with (read), so a change made elsewhere is
    refused there and not overwritten.
 5. **Live updates**: page listeners that compare `e.type` with a type the master wraps as `activity` (FL30, VM-2550). Still only
    read: GlobalChats.tsx:106 and TerminalPane.tsx:123.
-6. **Simple mode** (`simple`): actions in the project settings, the areas above.
+6. **Simple mode** (`simple`): more actions in the project settings, the areas above. Neither new scan (`typescan.mjs`, `dialogscan.mjs`) has run in
+   simple mode or at 390 px yet; at 1280 px the run pages, `set-advanced` and the project pages of the other projects are only partly done.
 7. **Time zones**: Usage (VM-2540, VM-2549); the other pages with dates showed nothing wrong at a first look, AI accounts label UTC days as UTC.
 8. The suspicions below, then those of the VM-1994 report. The console errors of `GET /runs/:id/monitor` (409, 502) were
    seen again, only with the replay node.
@@ -292,6 +307,9 @@ In this order. The areas' own lists at the end of this report have the details.
 | FL35 | VM-2643 | P3 | Share to VibeMachine (/share) | 1280, 390 | light, dark | any | Share page: after 'SHO-3 was created, but its files were not attached' a corrected title or text is ignored: the next 'Create task draft' only attaches the file to the old task | `01MAFSY7ZPKPRN0DB735WJ5K7W`, `01MAFSY83NZTJ88EARMAQZ4PB6`, `01MAFSY87D5TZP5Z9C0298YS1Q` |
 | FL36 | VM-2648 | P3 | Task page and drawer > Attachments (the same function names files in … | 1280, 390 | light, dark | expert | Attachments: a file with a Cyrillic or Chinese name loses its name, every one is shown as '<time>-attachment.pdf' and accented letters become '_' | `01MAFTS0SZ2PM0D2G4TJD0XGW0`, `01MAFTS0XQY0CAXS9YSECRCSQB` |
 | FL37 | VM-2649 | P2 | Task page and drawer > Attachments; Integrations > Notifications > We… | 1280, 390 | light, dark | expert | One tap deletes a task's attachment for good, without a question or Undo; the same for a push device and an ended provisioning session | `01MAFTS0XQY0CAXS9YSECRCSQB`, `01MAFTS1FY5DWM6J2AA5YESTMW` |
+| FL38 | VM-2650 | P2 | Automation > Pipelines > a pipeline or New pipeline > a step > Step n… | 1280, 390 | light, dark | expert | Pipeline editor: the step name field loses the focus after every letter, so a typed name keeps only its first letter | `01MAFV490CQ6K3SFT6HG6ZKBRH`, `01MAFV495N702ZB971NYETHZJE` |
+| FL39 | VM-2651 | P3 | Command palette (Ctrl+K) on every page | 1280, 390 | light, dark | expert | Command palette: the Enter that confirms Japanese or Chinese text already opens the selected result | `01MAFV49VTJZ9A51J7Y5J3FCWY`, `01MAFV4A07JCS0BY75F9T4AAT2` |
+| FL40 | VM-2652 | P3 | Every dialog with an autofocus field: board > Task, task page > Edit … | 1280, 390 | light, dark | expert | Keyboard: dialogs whose first field takes the focus lose it on closing (New task, Edit task, Add secret, Create token, Add MCP server …), so the next Tab starts at the top of the page | `01MAFVG1ZA4FNJTZZACTDWN8GA` |
 | LE1 | VM-2527 | P2 | Controller with several chats (/controller, /controller?chat=<id>) | 1280, 390 | light | both | Controller chats: after 'Make main chat' the unsent text of the two chats changes places, so a message typed for one conversation is sent to the other | `01MAFERWDC06TAFS8R0VDJ8CB5`, `01MAFERWH64WHPRZH7K5A9Y5HP`, `01MAFERWMYWPRBSYSQF04EKTW6` |
 | LE2 | VM-2531 | P3 | Integrations > AI, 'When an account hits its limit' (/integrations/ai) | 1280 | light | both | Keyboard: picking an option with the arrow keys in a choice that saves at once (for example 'When an account hits its limit') throws the focus back to the top of the page | `01MAFERXMP8G4TV0AQ0VWQ4T81` |
 | LE3 | VM-2528 | P3 | Project controller and Controller side chat without a session (/proje… | 1280 | light, dark | simple | Simple mode: a controller chat without a session shows the internal name 'controller:<project>' or 'controller:global' in its header | `01MAFERXWMNA6ETBPKD6ZYRYM9`, `01MAFERY0M1FB4FTX1YJ7C4HRR` |
@@ -336,6 +354,7 @@ In this order. The areas' own lists at the end of this report have the details.
 - **flows** · Automation, 'Execution log: N today' counts the UTC day, so around local midnight it shows the day before or after — Only read: AutomationsPanel.tsx:72. The same line is in VM-2621 (it never counts more than 20).
 - **flows** · CSV exports have no byte order mark, so Excel on Windows may show Cyrillic and Chinese names garbled — Only read: ui/csv.tsx writes plain UTF-8. Excel was not available.
 - **flows** · Picture editor (annotate): Escape or a click beside it drops all marks without a question (the class of VM-2585) — Only read: ui/AnnotateDialog.tsx.
+- **flows** · Integrations: 'Used by' and the Remove dialog look at the roles of the first 50 projects only, so with more projects an integration in use may read as unused — Only read in the code: integrations/IntegrationsPage.tsx:119 and :152 (projects.slice(0, 50)). Not tried with 51 projects, nor whether the master refuses the removal.
 - **lead** · Phones, expert mode: node, account and project links inside cards are 16 to 19 px high (Runs cards, Jobs cards, Board list, History task link); beside them the whole card opens something else, so a near miss opens the run or job — Measured once by the sweep with the e2e touch-target function at 390 light; not reproduced a second time and not checked by tapping. DESIGN section 6 asks for 44 px; ENTITY_HIT (ui/EntityLink.tsx) exists for this and is not used there.
 - **lead** · Inbox, expert mode: the 'Owner checks' filter chip holds a glossary button inside the chip button (nested click targets) — Seen by the sweep on every Inbox screen at 1280; the effect of a click or Enter on the inner button was not tested.
 - **lead** · Glossary and Share pages have two h1 headings (the class of VM-2056) — Sweep result only, effect not judged.
@@ -477,6 +496,7 @@ In this order. The areas' own lists at the end of this report have the details.
 - Sixth run: permission presets (No git push, Full with an expiry), a dangerous grant with an expiry and taking it back, notification table with staged ticks, Diagnostics page, secrets import with a broken file
 - Ninth run: secrets export and import (wrong file, wrong passphrase, skip, replace), 1280 light
 - Tenth run: a held tool update can be skipped; Install is off while its node is unreachable; the skill editor half of VM-2589 seen in the browser
+- Eleventh run: leaving the settings while a save runs; the built-in registry's address form; project settings in simple mode at 390 dark (General, Repos & Git, Secrets, Danger zone: read; one setting saved, Reset offered)
 - not covered: A look at the screenshots of every section except General; layout at 390 px and dark theme of all sections; simple mode everywhere, including the switch of the mode with unsaved changes (the script failed there)
 - not covered: Recent changes and its Revert, History & undo, the settings search, ?group= links, unknown and old section names
 - not covered: Model table, run access ladder, verification level, guard level and notification table beyond one click; JSON editor (only opened and cancelled)
@@ -525,6 +545,7 @@ In this order. The areas' own lists at the end of this report have the details.
 - Eighth run (1280 and 390, light and dark, expert): rule edit with commas and digits, typing in the pipeline editor, workshop start box, live limits, execution count, notes across tasks, a task with markup and Arabic or Japanese text, a runbook with an empty default, unknown addresses below each page
 - Ninth run (1280 and 390, light and dark, expert, with a replay node): rules on a real run, workshop chat and project controller with a second message, Stop, drafts across tabs, note into a dev run, inbox mute and unmute, import into an existing project (merge and replace), webhook and merge triggers, pressing Enter twice in the lane and milestone dialogs
 - Tenth run: Workbench > Files with a real node and a live run (1280 light): tree, big, long, binary, empty, non-Latin and missing files, diff with 30,000 lines, name filter, search in contents with a jump to line 29,999, downloads, switching the repository; a message to a chat whose node is gone is refused and the text stays
+- Eleventh run: typing with real key presses into about 590 fields of the screens and their New/Add/Edit dialogs (1280 light, expert); opening, tabbing through and closing about 80 dialogs and menus with the keyboard; attachments of a task (add, remove, non-Latin names); push devices
 - not covered: Runbook runs; workbench terminal, browser and containers with a live node (need Docker); workbench Files with a copy of a repo
 - not covered: Pipelines: tag, CI, milestone and schedule triggers that really fire
 - not covered: A message to a sleeping chat whose node is unreachable (the second way into FL29)

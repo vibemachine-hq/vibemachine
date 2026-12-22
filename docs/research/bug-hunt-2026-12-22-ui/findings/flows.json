@@ -1030,6 +1030,95 @@
    "mode": "expert",
    "repro": 2,
    "not_duplicate": "The similar tasks only share words such as delete, file and Undo"
+  },
+  {
+   "id": "FL38",
+   "severity": "P2",
+   "title": "Pipeline editor: the step name field loses the focus after every letter, so a typed name keeps only its first letter",
+   "screen": "Automation > Pipelines > a pipeline or New pipeline > a step > Step name",
+   "steps": "1. Open a pipeline (or New pipeline) and open a step, or press 'Add step'. 2. Click into 'Step name'. 3. Type 'deploy' on the keyboard.",
+   "expected": "The name is 'step-3deploy' and the cursor stays in the field.",
+   "actual": "The name is 'step-3d'. The focus is on the page body after the first letter, every further letter needs a click into the field, and the lost letters go to the page's keyboard shortcuts. Seen in an existing pipeline at 1280 light ('one' + XYZ becomes 'oneX'), with a new step at 390 dark, and in New pipeline.",
+   "cause": "packages/web/src/pages/pipelines/PipelineEditor.tsx:853: the list item's key is `${i}-${s.name}` and the field in it edits s.name, so React builds the whole step anew on every letter. e2e/pipelines.spec.ts fills the field with fill(), which sets it in one step and does not notice.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/flows/step-name.png",
+    ".playwright-mcp/hunt/shots/flows/step-name-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/pipelines/PipelineEditor.tsx",
+    "e2e/pipelines.spec.ts"
+   ],
+   "dup": "VM-2617 (the editor rewrites other text fields while typing) and VM-2521 (work windows lose the focus) are other fields with other causes.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 3,
+   "not_duplicate": "VM-2617 is about values that are rewritten (2.05 becomes 25), VM-2521 about the time fields of the settings; here the list key of the step holds the edited name"
+  },
+  {
+   "id": "FL39",
+   "severity": "P3",
+   "title": "Command palette: the Enter that confirms Japanese or Chinese text already opens the selected result",
+   "screen": "Command palette (Ctrl+K) on every page",
+   "steps": "1. Press Ctrl+K. 2. Type with a Japanese or Chinese input method, for example 'せってい'. 3. Press Enter to accept the word the input method offers.",
+   "expected": "Enter ends the composition and the text stays in the field, as in the chat composer and the inbox discussion.",
+   "actual": "The palette closes and the search page opens with the unfinished text (/search?q=せってい; with 'bao' /search?q=bao). Seen twice with Chromium's own composition input; the key event had isComposing true and code 229. Not tried with a real input method.",
+   "cause": "packages/web/src/shell/CommandPalette.tsx:439: the Enter branch does not check e.nativeEvent.isComposing, as ui/composerKeys.ts:18 and pages/inbox/DiscussPanel.tsx:238 do. The chip fields in ui/SettingField.tsx:784 and :899 have no check either; those were only read.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/flows/ime-before.png",
+    ".playwright-mcp/hunt/shots/flows/ime-after.png"
+   ],
+   "paths": [
+    "packages/web/src/shell/CommandPalette.tsx",
+    "packages/web/src/ui/SettingField.tsx"
+   ],
+   "dup": "VM-2061 (done) is about finding Chinese words, not about the key.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "VM-2061 made search find Chinese and Japanese words; this is the Enter key during text composition"
+  },
+  {
+   "id": "FL40",
+   "severity": "P3",
+   "title": "Keyboard: dialogs whose first field takes the focus lose it on closing (New task, Edit task, Add secret, Create token, Add MCP server …), so the next Tab starts at the top of the page",
+   "screen": "Every dialog with an autofocus field: board > Task, task page > Edit task, Settings > Secrets (Add, Replace, Rename, Export), Settings > Tokens > Create token, Integrations > MCP > Add server",
+   "steps": "1. Settings > Secrets, move the focus to 'Add secret' with Tab, press Enter. 2. Press Escape (or Cancel). 3. Press Tab.",
+   "expected": "The focus is back on 'Add secret', as after closing the other dialogs (VM-2052), and Tab goes on from there.",
+   "actual": "The focus is on the page body, and Tab starts again at the first link of the page. A keyboard scan over the main screens opened about 80 dialogs and menus; the eight listed above lose the focus, dialogs without an autofocus field do not. Repeated by hand at 1280 light (Add server) and 390 dark (Add secret, Create token, New task, Edit task).",
+   "cause": "packages/web/src/ui/useModal.ts:73 openerOf(): it looks for the opener in an effect, but an autoFocus field has taken the focus by then, so document.activeElement and lastFocused (the focusin listener, line 62) are both inside the dialog. Both are thrown away and nothing is left to return to.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/flows/focus-lost-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/useModal.ts"
+   ],
+   "dup": "VM-2052 (done) added the focus return; it works only for dialogs without an autofocus field.",
+   "regression_of": "VM-2052",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "VM-2052 is done; this is the part of it that does not work. The others only share the word focus"
   }
  ],
  "suspicions": [
@@ -1080,6 +1169,10 @@
   {
    "title": "Picture editor (annotate): Escape or a click beside it drops all marks without a question (the class of VM-2585)",
    "why_unconfirmed": "Only read: ui/AnnotateDialog.tsx."
+  },
+  {
+   "title": "Integrations: 'Used by' and the Remove dialog look at the roles of the first 50 projects only, so with more projects an integration in use may read as unused",
+   "why_unconfirmed": "Only read in the code: integrations/IntegrationsPage.tsx:119 and :152 (projects.slice(0, 50)). Not tried with 51 projects, nor whether the master refuses the removal."
   }
  ],
  "covered": [
@@ -1096,7 +1189,8 @@
   "Sixth run (1280 light, expert): workshop promotion, project export and import as a new project, pipeline triggers (task verified and done), approval from the inbox, saving a pipeline with seven trigger types and rules (nothing lost)",
   "Eighth run (1280 and 390, light and dark, expert): rule edit with commas and digits, typing in the pipeline editor, workshop start box, live limits, execution count, notes across tasks, a task with markup and Arabic or Japanese text, a runbook with an empty default, unknown addresses below each page",
   "Ninth run (1280 and 390, light and dark, expert, with a replay node): rules on a real run, workshop chat and project controller with a second message, Stop, drafts across tabs, note into a dev run, inbox mute and unmute, import into an existing project (merge and replace), webhook and merge triggers, pressing Enter twice in the lane and milestone dialogs",
-  "Tenth run: Workbench > Files with a real node and a live run (1280 light): tree, big, long, binary, empty, non-Latin and missing files, diff with 30,000 lines, name filter, search in contents with a jump to line 29,999, downloads, switching the repository; a message to a chat whose node is gone is refused and the text stays"
+  "Tenth run: Workbench > Files with a real node and a live run (1280 light): tree, big, long, binary, empty, non-Latin and missing files, diff with 30,000 lines, name filter, search in contents with a jump to line 29,999, downloads, switching the repository; a message to a chat whose node is gone is refused and the text stays",
+  "Eleventh run: typing with real key presses into about 590 fields of the screens and their New/Add/Edit dialogs (1280 light, expert); opening, tabbing through and closing about 80 dialogs and menus with the keyboard; attachments of a task (add, remove, non-Latin names); push devices"
  ],
  "not_covered": [
   "Runbook runs; workbench terminal, browser and containers with a live node (need Docker); workbench Files with a copy of a repo",
