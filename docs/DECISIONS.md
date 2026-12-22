@@ -6207,3 +6207,14 @@ requests per second. The git proxy moved a pack 64 KiB at a time, about 9 event-
 burst with a rest that grows with its load time, and the proxy's buffers are 2 MiB. Chosen over patching the cached board
 from event payloads: they do not carry the task, and one reload per burst is cheap enough. The cost: during a burst a
 view may be a few seconds behind (at most 30 s plus a load for a very slow list).
+
+### 2026-12-22 — `node exec` limits the memory a command uses, not its address space (VM-2235)
+
+`--memory` was `ulimit -v`. V8 and Go reserve far more address space than they use, so `node` and `docker` crashed at
+startup under the default 512 MB, and even at 4096 MB `fetch` in Node.js failed (WebAssembly reserves gigabytes). The
+node often runs in a container without systemd or a writable cgroup, so a cgroup per command is not available. The node
+now watches the real memory of the command's processes and kills them past the limit, with an error that names
+`--memory`. `ulimit -d`, 1 GB above the limit, bounds what one process can take between two looks: it counts only
+private writable memory, not reservations. Accepted: a command can be over its limit for about 100 ms. This replaces the
+`ulimit -v` part of the VM-347 entry. In `sudo` mode the node now signals root's processes through `sudo`, since it may
+not signal them itself.

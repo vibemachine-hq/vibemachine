@@ -4,6 +4,7 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
+import { NODE_EXEC_MEMORY_DEFAULT_MB } from '@vibem/shared/node';
 import { describe, expect, it } from 'vitest';
 import {
   execArgv,
@@ -56,15 +57,46 @@ describe('NodeExecutor as node (task VM-347)', () => {
     expect(r.stdout_bytes).toBe('one\nno newline'.length);
   });
 
-  it('caps memory with ulimit -v (the command sees the limit) and runs in cwd', async () => {
+  it('runs in cwd with a data cap per process above the limit and no address-space cap (task VM-2235)', async () => {
     const c = collect();
-    const r = await new NodeExecutor(notRoot).run(input('ulimit -v; pwd', { memory_mb: 64, cwd: '/' }), c.out);
+    const r = await new NodeExecutor(notRoot).run(
+      input('ulimit -d; ulimit -v; pwd', { memory_mb: 64, cwd: '/' }),
+      c.out,
+    );
     expect(r.exit_code).toBe(0);
-    expect(c.lines).toEqual([
-      ['stdout', String(64 * 1024)],
-      ['stdout', '/'],
-    ]);
-    expect(execArgv('id', 2)).toEqual(['sh', '-c', expect.stringContaining('ulimit -v "$1"'), 'id', '2048']);
+    expect(c.lines.map(([, l]) => l)).toEqual([String((64 + 1024) * 1024), 'unlimited', '/']);
+    expect(execArgv('id', 2)).toEqual(['sh', '-c', expect.stringContaining('ulimit -d "$1"'), 'id', '1050624']);
+  });
+
+  const nodeJs = (script: string) => `'${process.execPath}' -e '${script}'`;
+
+  it('Node.js starts under the default limit, WebAssembly included', async () => {
+    const c = collect();
+    const r = await new NodeExecutor(notRoot).run(
+      input(nodeJs('new WebAssembly.Memory({ initial: 1 }); console.log(1)'), {
+        memory_mb: NODE_EXEC_MEMORY_DEFAULT_MB,
+      }),
+      c.out,
+    );
+    expect(c.lines).toEqual([['stdout', '1']]);
+    expect(r).toMatchObject({ exit_code: 0, error: null });
+  });
+
+  it('stops a command whose processes together use more than the limit and names --memory', async () => {
+    // Each of the two stays below 160 MB; one left the process group.
+    const hold = nodeJs('globalThis.b = Buffer.alloc(100e6, 1); setTimeout(() => {}, 30000)');
+    const r = await new NodeExecutor(notRoot).run(
+      input(`setsid ${hold} & ${hold}; echo never`, { memory_mb: 160, timeout_s: 20 }),
+      collect().out,
+    );
+    expect(r).toMatchObject({ exit_code: null, signal: 'SIGKILL', timed_out: false });
+    expect(r.error).toMatch(/^stopped at its memory limit of 160 MB \(it used \d+ MB\); raise it with --memory/);
+  });
+
+  it('one allocation past the data cap fails in the command, and the error names --memory', async () => {
+    const r = await new NodeExecutor(notRoot).run(input(nodeJs('Buffer.alloc(3e9)')), collect().out);
+    expect(r).toMatchObject({ exit_code: 1, signal: null });
+    expect(r.error).toMatch(/^exit 1; an allocation failed: with the memory limit of 256 MB .*--memory/);
   });
 
   it('a command past its limit is killed with its children; cancel stops it too', async () => {
@@ -192,6 +224,45 @@ describe('NodeExecutor as host (task VM-347)', () => {
     expect(body.Cmd.slice(4)).toEqual(execArgv('id', 128));
     // Nothing of the node's environment.
     expect(body.Env.join(' ')).not.toMatch(/VIBEM/);
+  });
+
+  it('names the memory limit when the kernel stopped the helper at it (task VM-2235)', async () => {
+    const run = (oom: boolean) =>
+      new NodeExecutor({
+        host: { kind: 'container', selfContainer: 's' },
+        docker: {
+          json: <T>(_method: string, path: string) =>
+            Promise.resolve(
+              (path.startsWith('/containers/create')
+                ? { Id: 'h1' }
+                : path.endsWith('/wait')
+                  ? { StatusCode: 137 }
+                  : { State: { OOMKilled: oom } }) as T,
+            ),
+          followSplit: () => Promise.resolve(),
+        },
+        helperImage: async () => 'img',
+      }).run(input('hog', { as: 'host' }), collect().out);
+    expect((await run(true)).error).toMatch(/^stopped at its memory limit of 256 MB; raise it with --memory/);
+    expect(await run(false)).toMatchObject({ signal: 'SIGKILL', error: null });
+  });
+
+  it('sudo mode signals the command through sudo', async () => {
+    const calls: string[][] = [];
+    let child: ChildProcess | undefined;
+    const spawn = (cmd: string, args: readonly string[]) => {
+      calls.push([cmd, ...args]);
+      if (!child) {
+        child = new EventEmitter() as ChildProcess;
+        return Object.assign(child, { stdout: new PassThrough(), stderr: new PassThrough(), pid: 2 ** 30 });
+      }
+      setImmediate(() => child!.emit('close', null, 'SIGTERM'));
+      return new EventEmitter() as ChildProcess;
+    };
+    const ex = new NodeExecutor({ host: { kind: 'sudo' }, uid: () => 1000, spawn });
+    const r = await ex.run(input('sleep 99', { as: 'host' }), collect().out, AbortSignal.abort());
+    expect(r).toMatchObject({ cancelled: true, error: 'cancelled' });
+    expect(calls[1]).toEqual(['sudo', '-n', '--', 'sh', '-c', `kill -s TERM -- -${2 ** 30}`]);
   });
 
   it('kills the helper past the time limit', async () => {

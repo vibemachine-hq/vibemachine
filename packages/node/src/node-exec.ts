@@ -5,7 +5,8 @@
  * - `as: node` — as the node's own service user in the node's own environment (the node container, or the host
  *   service of a native install). A node running as root drops to its run user (`VIBEM_HOST_RUN_USER`, default
  *   `vibem`; `nobody` when that user is missing): never root. Its own process group, a clean environment (no node token,
- *   no `VIBEM_*`), an address-space limit (`ulimit -v`) and a time limit (TERM, then KILL the group).
+ *   no `VIBEM_*`), a limit on the memory it really uses (`node-exec-memory.ts`, VM-2235) and a time limit (TERM, then
+ *   KILL the group).
  * - `as: host` — root on the machine. A container node starts a short-lived privileged helper container of its own
  *   image that enters the host's namespaces (`nsenter -t 1 -m -u -i -n -p`), with a Docker memory limit and the same
  *   time limit; a native root node runs it itself; a native non-root node uses `sudo -n` when its host runtime is in
@@ -18,7 +19,8 @@
 import { execFileSync, spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { userInfo } from 'node:os';
 import type { NodeExecAs, NodeExecResult } from '@vibem/shared';
-import { NODE_EXEC_OUTPUT_MAX, VIBEM_LABELS } from '@vibem/shared/node';
+import { NODE_EXEC_MEMORY_MAX_MB, NODE_EXEC_OUTPUT_MAX, VIBEM_LABELS } from '@vibem/shared/node';
+import { AllocationFailure, EXEC_MEMORY_POLL_MS, ExecMemoryWatch, execDataCapMb } from './node-exec-memory.js';
 
 /** One command as the node gets it (`node.exec` without the envelope). */
 export interface NodeExecInput {
@@ -88,15 +90,31 @@ const MB = 1024 * 1024;
 const PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
 
 /**
- * The shell wrapper: caps the address space at `$1` KiB (refuses to run when the shell cannot), then runs the command
+ * The shell wrapper: caps the data of each process at `$1` KiB (refuses to run when the shell cannot), then runs the command
  * (`$0`) in a fresh `sh -c`. Positional so the command is never spliced into the wrapper.
  */
 export const EXEC_WRAPPER =
-  'ulimit -v "$1" || { echo "vibem: cannot set the memory limit" >&2; exit 125; }; exec sh -c "$0"';
+  'ulimit -d "$1" || { echo "vibem: cannot set the memory limit" >&2; exit 125; }; exec sh -c "$0"';
 
 /** The `sh` argv of a command with its memory cap. */
 export function execArgv(command: string, memoryMb: number): string[] {
-  return ['sh', '-c', EXEC_WRAPPER, command, String(memoryMb * 1024)];
+  return ['sh', '-c', EXEC_WRAPPER, command, String(execDataCapMb(memoryMb) * 1024)];
+}
+
+const raiseMemory = `raise it with --memory (memory_mb, at most ${NODE_EXEC_MEMORY_MAX_MB})`;
+
+/** Why a command that hit its memory limit ended (the job error). */
+function memoryError(limitMb: number, usedMb?: number): string {
+  const used = usedMb === undefined ? '' : ` (it used ${Math.ceil(usedMb)} MB)`;
+  return `stopped at its memory limit of ${limitMb} MB${used}; ${raiseMemory}`;
+}
+
+/** The error of a command that failed by itself after an allocation was refused, likely by the per-process cap. */
+function allocationError(limitMb: number, ended: string): string {
+  return (
+    `${ended}; an allocation failed: with the memory limit of ${limitMb} MB one process gets at most ` +
+    `${execDataCapMb(limitMb)} MB of data; ${raiseMemory}`
+  );
 }
 
 /** The privileged helper of `as: host` on a container node (exported for tests: every setting in one place). */
@@ -246,11 +264,15 @@ export class NodeExecutor {
       let cancelled = false;
       let killTimer: NodeJS.Timeout | undefined;
       let settled = false;
+      let memoryTimer: NodeJS.Timeout | undefined;
+      let overMemory: string | undefined;
+      const allocation = new AllocationFailure();
       const finish = (r: Partial<NodeExecResult>) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
         clearTimeout(killTimer);
+        clearTimeout(memoryTimer);
         signal?.removeEventListener('abort', onAbort);
         sinks.stdout.end();
         sinks.stderr.end();
@@ -264,11 +286,19 @@ export class NodeExecutor {
           stderr_bytes: sinks.stderr.bytes,
           truncated: sinks.stdout.truncated || sinks.stderr.truncated,
           user,
-          error: timedOut ? `took longer than ${input.timeout_s} s` : cancelled ? 'cancelled' : null,
           ...r,
+          error:
+            overMemory ??
+            (timedOut ? `took longer than ${input.timeout_s} s` : cancelled ? 'cancelled' : (r.error ?? null)),
         });
       };
       const kill = (sig: NodeJS.Signals) => {
+        if (how === 'sudo' && child.pid) {
+          // Root's processes: this user may not signal them.
+          const script = `kill -s ${sig.slice(3)} -- -${child.pid}`;
+          spawn('sudo', ['-n', '--', 'sh', '-c', script], { stdio: 'ignore' }).on('error', () => undefined);
+          return;
+        }
         try {
           // The whole group: a shell's children go too.
           if (child.pid) process.kill(-child.pid, sig);
@@ -287,6 +317,33 @@ export class NodeExecutor {
       const onAbort = () => {
         cancelled = true;
         stop();
+      };
+      const watchMemory = (watch: ExecMemoryWatch) => {
+        const look = async () => {
+          const used = await watch.usedMb();
+          if (settled) return;
+          if (used > input.memory_mb) {
+            // At once and without TERM: it may be growing fast. Processes that left the group go too.
+            overMemory ??= memoryError(input.memory_mb, used);
+            kill('SIGKILL');
+            for (const pid of watch.pids()) {
+              try {
+                process.kill(pid, 'SIGKILL');
+              } catch {
+                /* gone, or root's under sudo (killed with its group) */
+              }
+            }
+          }
+          next();
+        };
+        const next = () => {
+          memoryTimer = setTimeout(() => {
+            look().catch((err: unknown) => {
+              this.opts.log?.(`node exec: the command's memory is not watched (${message(err)})`);
+            });
+          }, EXEC_MEMORY_POLL_MS);
+        };
+        next();
       };
       const timer = setTimeout(() => {
         timedOut = true;
@@ -308,12 +365,20 @@ export class NodeExecutor {
       if (signal?.aborted) onAbort();
       else signal?.addEventListener('abort', onAbort, { once: true });
       child.stdout?.on('data', (c: Buffer) => sinks.stdout.write(c));
-      child.stderr?.on('data', (c: Buffer) => sinks.stderr.write(c));
+      child.stderr?.on('data', (c: Buffer) => {
+        allocation.write(c);
+        sinks.stderr.write(c);
+      });
+      if (child.pid) watchMemory(new ExecMemoryWatch(child.pid));
       child.on('error', (err) => finish({ error: `the command did not start: ${message(err)}` }));
       child.on('close', (code, sig) => {
         finish({
           exit_code: sig ? null : code,
           signal: sig ?? null,
+          error:
+            allocation.seen && (sig || code)
+              ? allocationError(input.memory_mb, sig ? `killed (${sig})` : `exit ${code}`)
+              : null,
         });
       });
     });
@@ -356,6 +421,7 @@ export class NodeExecutor {
     }
     let timedOut = false;
     let cancelled = false;
+    const allocation = new AllocationFailure();
     const kill = () => void docker.json('POST', `/containers/${id}/kill`).catch(() => undefined);
     const onAbort = () => {
       cancelled = true;
@@ -374,7 +440,10 @@ export class NodeExecutor {
       if (signal?.aborted) onAbort();
       else signal?.addEventListener('abort', onAbort, { once: true });
       const following = docker
-        .followSplit(id, (stream, chunk) => sinks[stream].write(chunk))
+        .followSplit(id, (stream, chunk) => {
+          if (stream === 'stderr') allocation.write(chunk);
+          sinks[stream].write(chunk);
+        })
         .catch((err: unknown) => this.opts.log?.(`node exec: output of ${name} lost (${message(err)})`));
       let status: number;
       try {
@@ -392,6 +461,16 @@ export class NodeExecutor {
       sinks.stdout.end();
       sinks.stderr.end();
       const killed = timedOut || cancelled || status === 137;
+      let error = timedOut ? `took longer than ${input.timeout_s} s` : cancelled ? 'cancelled' : null;
+      if (!error && status !== 0) {
+        // The kernel enforces the helper's memory limit; Docker knows whether it did.
+        const state = await docker
+          .json<{ State?: { OOMKilled?: boolean } }>('GET', `/containers/${id}/json`)
+          .catch(() => null);
+        if (state?.State?.OOMKilled) error = memoryError(input.memory_mb);
+        else if (allocation.seen)
+          error = allocationError(input.memory_mb, killed ? 'killed (SIGKILL)' : `exit ${status}`);
+      }
       return {
         ...base,
         exit_code: killed ? null : status,
@@ -402,7 +481,7 @@ export class NodeExecutor {
         stdout_bytes: sinks.stdout.bytes,
         stderr_bytes: sinks.stderr.bytes,
         truncated: sinks.stdout.truncated || sinks.stderr.truncated,
-        error: timedOut ? `took longer than ${input.timeout_s} s` : cancelled ? 'cancelled' : null,
+        error,
       };
     } finally {
       clearTimeout(timer);
