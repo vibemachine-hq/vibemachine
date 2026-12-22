@@ -1,8 +1,15 @@
 import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import { nodeLoginProvider, type AccountProbes, type AccountService, type SetupTokens } from '../accounts/index.js';
+import {
+  nodeLoginProvider,
+  type AccountLoginChecks,
+  type AccountProbes,
+  type AccountService,
+  type SetupTokens,
+} from '../accounts/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import type { ProviderModels } from '../integrations/model-catalog.js';
 import type { NodeService } from '../nodes/index.js';
 import { actorOf } from './actor.js';
 import { ownerOnlyFields, permissionOpens } from './owner-only.js';
@@ -18,11 +25,19 @@ export function registerAccountRoutes(
   events?: EventBus,
   probes?: AccountProbes,
   setupTokens?: SetupTokens,
+  loginChecks?: AccountLoginChecks,
+  models?: ProviderModels,
 ): void {
   // Limits refresh (task 541): one cheap provider call on a node, waits for its answer.
   registerRoute(api, routes.refreshAccountLimits, deps, async ({ params, body, principal }) => {
     if (!probes) throw new HttpError(503, 'unavailable', 'no node registry on this master');
     return probes.refresh(params.id, body, actorOf(principal));
+  });
+  // On-demand login check (VM-2209): the VM-2208 checks of every login of the account now; waits for the answers.
+  registerRoute(api, routes.checkAccountLogin, deps, async ({ params }) => {
+    if (!loginChecks) throw new HttpError(503, 'unavailable', 'no node registry on this master');
+    const r = await loginChecks.checkNow(params.id);
+    return { ...r, account: service.present(r.account) };
   });
   // Claude "Log in here" (task 545): `claude setup-token` on a node, the token straight into the vault.
   registerRoute(api, routes.startSetupToken, deps, ({ body, principal }) => {
@@ -62,6 +77,8 @@ export function registerAccountRoutes(
     });
     return { account_id: account.id, node_id: node.id, node_name: node.name, ...prompt };
   });
+  // The provider's Claude models for the pickers (VM-2218): what the daily read found, never a call.
+  registerRoute(api, routes.getProviderModels, deps, () => models?.list() ?? { checked_at: null, models: [] });
   registerRoute(api, routes.listAccounts, deps, ({ query, principal }) =>
     pageList(
       service.list().map((a) => service.present(a)),
@@ -73,8 +90,8 @@ export function registerAccountRoutes(
       },
     ),
   );
-  registerRoute(api, routes.createAccount, deps, ({ body, principal }) =>
-    service.present(service.create(body, actorOf(principal))),
+  registerRoute(api, routes.createAccount, deps, async ({ body, principal }) =>
+    service.present(await service.createChecked(body, actorOf(principal))),
   );
   registerRoute(api, routes.getAccount, deps, ({ params }) => service.present(service.load(params.id)));
   registerRoute(api, routes.updateAccount, deps, ({ params, body, principal, request, expectVersion }) => {

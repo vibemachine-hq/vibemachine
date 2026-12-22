@@ -2671,6 +2671,164 @@ test('inbox: health items, digests, stale and orphaned items', { tag: '@both' },
       expect(problems).toEqual([]);
     },
   );
+  await part(
+    page,
+    'inbox: simple mode shows only what answering needs — /inbox, an open item and /needs-me in both modes (VM-2202)',
+    async () => {
+      // Task VM-2202 (research VM-2180 D): simple mode hides the type chips, header counts, Select, "n items · oldest x",
+      // the "Not tied to a task" heading, the low pill, gate names, "by <actor>", the keyboard hint and the rule hints
+      // (a tooltip on the clock); sort and status sit behind the Filter button at every width; an empty thread and the
+      // answering mechanics fold away; Needs me drops "Recommended X", "Open in Inbox" and says "Holds up". Expert mode
+      // shows all of it as before. At 1280 px and 390 px (projects desktop/phone).
+      const w = watch(page);
+      const phone = info.project.name === 'phone';
+      const post = async <T>(path: string, data?: object): Promise<T> => {
+        const res = await page.request.post(`${base()}/api/v1${path}`, data ? { data } : {});
+        expect(res.ok(), `POST ${path}: ${res.status()} ${await res.text()}`).toBe(true);
+        return (await res.json()) as T;
+      };
+      const setMode = async (mode: 'simple' | 'expert') => {
+        const res = await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode: mode } });
+        expect(res.ok(), `PATCH /preferences ${mode}`).toBe(true);
+      };
+      const tag = info.project.name;
+      const shop = await post<{ id: string; slug: string }>('/projects', { name: `Simple inbox ${tag}` });
+      const task = await post<{ key: string }>(`/projects/${shop.slug}/tasks`, {
+        title: 'Checkout: card payments',
+        allow_duplicate: true,
+      });
+      const question = await post<Item>('/inbox', {
+        project_id: shop.id,
+        type: 'question',
+        title: `Which payment provider should checkout use? (${tag})`,
+        options: [
+          { key: 'a', label: 'Stripe' },
+          { key: 'b', label: 'Adyen' },
+        ],
+        default: 'a',
+        blocking: true,
+        auto_resolve_after: 600,
+        task_ids: [task.key],
+      });
+      const approval = await post<Item>('/inbox', {
+        project_id: shop.id,
+        type: 'approval',
+        gate: 'publish',
+        title: `Publish the checkout build? (${tag})`,
+        options: [
+          { key: 'approve', label: 'Approve' },
+          { key: 'reject', label: 'Reject' },
+        ],
+      });
+      const low = await post<Item>('/inbox', {
+        project_id: shop.id,
+        type: 'question',
+        urgency: 'low',
+        title: `Rename the checkout button later? (${tag})`,
+        options: [
+          { key: 'a', label: 'Yes' },
+          { key: 'b', label: 'No' },
+        ],
+      });
+      const main = page.locator('#main');
+      const card = (title: string) => page.locator('article').filter({ hasText: title });
+      const notTied = page.getByTestId('inbox-task').filter({ hasText: 'Not tied to a task' });
+      const sheet = page.getByRole('dialog', { name: 'Filter and sort' });
+
+      try {
+        for (const mode of ['expert', 'simple'] as const) {
+          await setMode(mode);
+          const simple = mode === 'simple';
+          const gone = (simple ? 0 : 1) as number;
+
+          // The list.
+          await page.goto(`${base()}/inbox?project=${shop.slug}`);
+          await settle(page);
+          await expect(card('Which payment provider')).toBeVisible();
+          const lowCard = card('Rename the checkout button');
+          await expect(lowCard.getByText('low', { exact: true })).toHaveCount(gone);
+          await expect(card('Publish the checkout build').getByText('publish', { exact: true })).toHaveCount(gone);
+          await expect(card('Publish the checkout build').getByText('Approvals never auto-answer')).toHaveCount(gone);
+          await expect(card('Publish the checkout build').getByRole('button', { name: 'Approve' })).toBeVisible();
+          await expect(page.getByTestId('task-counts')).toHaveCount(simple ? 0 : 2);
+          await expect(notTied).toHaveCount(gone);
+          if (phone) {
+            await page.getByRole('button', { name: /^Filter and sort/ }).click();
+            await expect(sheet).toBeVisible();
+            await expect(sheet.getByRole('group', { name: 'Types' })).toHaveCount(gone);
+            await expect(sheet.getByRole('button', { name: 'Select items…' })).toHaveCount(gone);
+            await expect(sheet.getByRole('combobox', { name: 'Sort' })).toBeVisible();
+            await expect(sheet.getByRole('combobox', { name: 'Status' })).toBeVisible();
+            await page.keyboard.press('Escape');
+            await expect(sheet).toHaveCount(0);
+          } else {
+            await expect(main.getByRole('group', { name: 'Types' })).toHaveCount(gone);
+            await expect(page.getByTestId('count-needs')).toHaveCount(gone);
+            await expect(main.getByRole('button', { name: 'Select', exact: true })).toHaveCount(gone);
+            await expect(main.getByRole('combobox', { name: 'Project' })).toBeVisible();
+            const sort = main.getByRole('combobox', { name: 'Sort' });
+            if (simple) {
+              await expect(sort).toHaveCount(0);
+              await main.getByRole('button', { name: 'Filter and sort' }).click();
+              await expect(sort).toBeVisible();
+              await expect(main.getByRole('combobox', { name: 'Status' })).toBeVisible();
+            } else {
+              await expect(sort).toBeVisible();
+            }
+          }
+          await check(page, w, info, `inbox-${mode}-list`);
+
+          // An open question.
+          await page.goto(`${base()}/inbox?project=${shop.slug}&item=${question.id}`);
+          await settle(page);
+          const options = page.getByRole('group', { name: 'Options' });
+          await expect(options).toBeVisible();
+          await expect(options.getByText(simple ? 'suggested' : 'default', { exact: true })).toBeVisible();
+          await expect(page.getByTestId('created-by')).toHaveCount(gone);
+          await expect(page.getByText(/^An option sends it with your note/)).toHaveCount(gone);
+          await expect(page.getByText(/^Thread \(0\)/)).toHaveCount(gone);
+          await expect(page.getByText(simple ? /Suggested answer is used/ : /default applies/).first()).toBeVisible();
+          await expect(page.getByTestId('linked-tasks')).toContainText(task.key);
+          const hint = page.getByTestId('answer-hint');
+          if (simple) {
+            await expect(hint).toBeHidden();
+            await page.getByText('How answering works').click();
+            await expect(hint).toBeVisible();
+          } else {
+            await expect(hint).toBeVisible();
+          }
+          await expect(page.getByRole('button', { name: 'Discuss' }).first()).toBeVisible();
+          await check(page, w, info, `inbox-${mode}-item`);
+
+          // Needs me: the seeded health items and this project's questions.
+          await page.goto(`${base()}/needs-me`);
+          await settle(page);
+          const nm = page.getByTestId('needs-me-item').filter({ hasText: 'Which payment provider' });
+          await expect(nm).toBeVisible();
+          await expect(nm.getByTestId('needs-me-recommended')).toHaveCount(gone);
+          await expect(nm.locator('[data-recommended]')).toBeVisible();
+          await expect(nm.getByTestId('needs-me-blocks')).toContainText(simple ? 'Holds up' : 'Blocks');
+          await expect(nm.getByRole('link', { name: task.key, exact: false })).toBeVisible();
+          const health = page.locator('[data-testid="needs-me-item"][data-kind="health"]');
+          await expect(health.first()).toBeVisible();
+          await expect(health.first().getByRole('button', { name: 'Got it' })).toBeVisible();
+          await expect(main.getByRole('button', { name: 'Open in Inbox' })).toHaveCount(
+            simple ? 0 : await health.count(),
+          );
+          await expect(
+            page.getByTestId('needs-me-item').filter({ hasText: 'Publish the checkout build' }).getByText('publish', {
+              exact: true,
+            }),
+          ).toHaveCount(gone);
+          await check(page, w, info, `needs-me-${mode}`);
+        }
+      } finally {
+        await setMode('expert');
+        for (const id of [question.id, approval.id, low.id])
+          await page.request.post(`${base()}/api/v1/inbox/${id}/resolve`);
+      }
+    },
+  );
 });
 
 test('inbox: design reviews and account items', { tag: '@both' }, async ({ page }, info) => {

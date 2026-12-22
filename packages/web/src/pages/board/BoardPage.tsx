@@ -94,13 +94,17 @@ import {
 } from './Lanes.js';
 import {
   activeFilters,
+  boardFilterFields,
+  PRIORITY_WORDS,
   allLabels,
   allCycles,
   boardColumns,
   boardKey,
   clearedFilters,
   columnOfStatus,
+  cardMeta,
   columnViews,
+  DEFAULT_PREFS,
   DONE_DAYS,
   doneSince,
   dropFor,
@@ -158,11 +162,11 @@ export const BOARD_VIEW_LABELS: Record<BoardTabView, string> = {
 };
 
 /**
- * The views a mode offers (VM-1779): simple mode leaves out Lanes (an expert concept) unless it is the view open now
- * (a link to `?view=lanes` still works).
+ * The views a mode offers (VM-1779): simple mode leaves out Lanes and Milestones (expert concepts, VM-2199) unless it
+ * is the view open now (a link to `?view=lanes` / `?view=milestones` still works).
  */
 export function boardViews(simple: boolean, current?: BoardTabView): readonly BoardTabView[] {
-  return simple ? BOARD_VIEWS.filter((v) => v !== 'lanes' || v === current) : BOARD_VIEWS;
+  return simple ? BOARD_VIEWS.filter((v) => (v !== 'lanes' && v !== 'milestones') || v === current) : BOARD_VIEWS;
 }
 
 /** {@link boardViews} for the current interface mode. */
@@ -332,7 +336,11 @@ export function BoardPage({
   const msKey = new Map(ms.map((m) => [m.id, m.key]));
   const projectName = (id: string) => projects.get(id)?.slug;
 
-  const [prefs, setPrefs] = useBoardPrefs();
+  const [storedPrefs, setPrefs] = useBoardPrefs();
+  // Simple mode has no Board settings (VM-2199): the default column set and density, whatever expert mode chose.
+  const prefs: BoardPrefs = simple
+    ? { ...storedPrefs, columns: DEFAULT_PREFS.columns, density: DEFAULT_PREFS.density }
+    : storedPrefs;
   // An illegal move is refused before any request; the reason stays visible for a few seconds.
   const [refusal, setRefusal] = useState<string | null>(null);
   useEffect(() => {
@@ -650,6 +658,7 @@ function Toolbar({
   // No number before the tasks loaded (VM-2087): the list below says Loading… or why it failed.
   const countText = !known ? '' : count === total ? `${total} task${total === 1 ? '' : 's'}` : `${count} of ${total}`;
   const views = useBoardViews(view);
+  const simple = useSimple();
   const isPhone = useMediaQuery(PHONE_QUERY);
   // Phones in landscape (VM-1634) get the same one row: the height is what is short there.
   const landscape = useMediaQuery(LANDSCAPE_QUERY);
@@ -689,7 +698,7 @@ function Toolbar({
           extra={
             <>
               {lanes ? <div className="flex min-w-0 flex-col gap-2 empty:hidden">{lanes}</div> : null}
-              {view === 'kanban' ? <ColumnSetting prefs={prefs} setPrefs={setPrefs} /> : null}
+              {view === 'kanban' && !simple ? <ColumnSetting prefs={prefs} setPrefs={setPrefs} /> : null}
             </>
           }
         />
@@ -743,7 +752,7 @@ function Toolbar({
       />
       <span className="text-[12px] whitespace-nowrap text-tx3 max-md:sr-only">{countText}</span>
       <span className="grow max-md:hidden" />
-      {view === 'kanban' ? <BoardSettings prefs={prefs} setPrefs={setPrefs} /> : null}
+      {view === 'kanban' && !simple ? <BoardSettings prefs={prefs} setPrefs={setPrefs} /> : null}
       <button
         type="button"
         onClick={onNew}
@@ -785,6 +794,7 @@ function FiltersButton({
   const root = useRef<HTMLDivElement>(null);
   useDismiss(open, () => setOpen(false), root);
   const active = activeFilters(filter, new Map()).length;
+  const simple = useSimple();
   return (
     <div ref={root} className="relative">
       <button
@@ -821,6 +831,7 @@ function FiltersButton({
             labels={labels}
             cycles={cycles}
             stuck={stuck}
+            simple={simple}
           />
           {extra}
         </div>
@@ -838,6 +849,7 @@ export function FiltersPanel({
   labels,
   cycles = [],
   stuck,
+  simple = false,
 }: {
   filter: BoardFilter;
   set: (key: string, value: string | null) => void;
@@ -847,7 +859,10 @@ export function FiltersPanel({
   /** Work cycles the project's tasks belong to, newest first (VM-1647). */
   cycles?: number[];
   stuck: number;
+  /** Simple mode (VM-2214): status, priority, label and milestone only. */
+  simple?: boolean;
 }) {
+  const fields = boardFilterFields(simple ? 'simple' : 'expert');
   const select = 'h-8 w-full min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-10';
   const field = (label: ReactNode, control: ReactNode) => (
     <div className="flex flex-col gap-1">
@@ -877,7 +892,7 @@ export function FiltersPanel({
         </select>,
       )}
       {/* Work cycles (VM-1647): shown once a task belongs to one, or a cycle comes from the URL. */}
-      {cycles.length || filter.cycle !== null
+      {fields.has('cycle') && (cycles.length || filter.cycle !== null)
         ? field(
             <GlossaryTerm term="cycle">Cycle</GlossaryTerm>,
             <select
@@ -898,54 +913,78 @@ export function FiltersPanel({
           )
         : null}
       <div className="grid grid-cols-2 gap-2">
-        {field(
-          'Source',
-          <select
-            aria-label="Source"
-            value={filter.source ?? ''}
-            onChange={(e) => set('source', e.target.value)}
-            className={select}
-          >
-            <option value="">All sources</option>
-            {SOURCE_KINDS.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>,
-        )}
-        {field(
-          'Mode',
-          <select
-            aria-label="Mode"
-            value={filter.mode ?? ''}
-            onChange={(e) => set('mode', e.target.value)}
-            className={select}
-          >
-            <option value="">All modes</option>
-            {TASK_MODES.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </select>,
-        )}
-        {field(
-          'Type',
-          <select
-            aria-label="Type"
-            value={filter.type ?? ''}
-            onChange={(e) => set('type', e.target.value)}
-            className={select}
-          >
-            <option value="">All types</option>
-            {TASK_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </select>,
-        )}
+        {fields.has('priority')
+          ? field(
+              'Priority',
+              <select
+                aria-label="Priority"
+                value={filter.priority ?? ''}
+                onChange={(e) => set('priority', e.target.value)}
+                className={select}
+              >
+                <option value="">All priorities</option>
+                {PRIORITY_WORDS.map((w, p) => (
+                  <option key={w} value={String(p)}>
+                    {w}
+                  </option>
+                ))}
+              </select>,
+            )
+          : null}
+        {fields.has('source')
+          ? field(
+              'Source',
+              <select
+                aria-label="Source"
+                value={filter.source ?? ''}
+                onChange={(e) => set('source', e.target.value)}
+                className={select}
+              >
+                <option value="">All sources</option>
+                {SOURCE_KINDS.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>,
+            )
+          : null}
+        {fields.has('mode')
+          ? field(
+              'Mode',
+              <select
+                aria-label="Mode"
+                value={filter.mode ?? ''}
+                onChange={(e) => set('mode', e.target.value)}
+                className={select}
+              >
+                <option value="">All modes</option>
+                {TASK_MODES.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>,
+            )
+          : null}
+        {fields.has('type')
+          ? field(
+              'Type',
+              <select
+                aria-label="Type"
+                value={filter.type ?? ''}
+                onChange={(e) => set('type', e.target.value)}
+                className={select}
+              >
+                <option value="">All types</option>
+                {TASK_TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>,
+            )
+          : null}
         {/* No task carries a label: a select with nothing to pick is hidden (VM-424); a label from the URL keeps it. */}
         {labels.length || filter.label
           ? field(
@@ -966,6 +1005,11 @@ export function FiltersPanel({
             )
           : null}
       </div>
+      {simple ? (
+        <span className="-mb-2 text-[11px] font-semibold tracking-wide text-tx3 uppercase" aria-hidden="true">
+          Status
+        </span>
+      ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <Chip active={filter.stuck} count={stuck} onClick={() => set('stuck', filter.stuck ? null : '1')}>
           Blocked / waiting
@@ -1076,6 +1120,7 @@ function ViewSheetButton({
   extra?: ReactNode;
 }) {
   const views = useBoardViews(view);
+  const simple = useSimple();
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -1119,14 +1164,18 @@ function ViewSheetButton({
             </div>
           ) : null}
           <div className="flex flex-col gap-1.5 px-4 pt-3">
-            <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">Cards</span>
-            <Segmented<Density>
-              label="Card density"
-              value={prefs.density}
-              options={['comfortable', 'compact']}
-              labels={{ comfortable: 'Comfortable', compact: 'Compact' }}
-              onChange={(density) => setPrefs({ ...prefs, density })}
-            />
+            {simple ? null : (
+              <>
+                <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">Cards</span>
+                <Segmented<Density>
+                  label="Card density"
+                  value={prefs.density}
+                  options={['comfortable', 'compact']}
+                  labels={{ comfortable: 'Comfortable', compact: 'Compact' }}
+                  onChange={(density) => setPrefs({ ...prefs, density })}
+                />
+              </>
+            )}
             <p className="text-[12px] text-tx3" data-testid="board-move-hint">
               Move a card by holding it and dragging it onto a status chip above the board, or with its ⋮ menu.
             </p>
@@ -1542,6 +1591,7 @@ function Column({
   renderCard: (t: Task, dim: boolean) => ReactNode;
 }) {
   const { column, count } = view;
+  const simple = useSimple();
   const zonesHere = column.backlog ? [column, column.backlog] : [column];
   const over = zonesHere.some((z) => hit?.zone === z.id && dragging && dropFor(dragging, z)?.ok);
   const dot = (
@@ -1656,7 +1706,8 @@ function Column({
             </ul>
           </>
         ) : null}
-        {column.backlog ? (
+        {column.backlog && (!simple || view.backlog.length > 0 || dragging) ? (
+          // Simple mode (VM-2199): the backlog group only when it has tasks (or a card is dragged, to drop it there).
           <>
             <div
               role="separator"
@@ -1664,7 +1715,7 @@ function Column({
               className="mt-1 flex shrink-0 items-center gap-2 text-[11px] font-semibold tracking-wide text-tx3 uppercase"
             >
               <span className="h-px flex-1 bg-bd" />
-              <span className="shrink-0">{column.backlog.label}</span>
+              <span className="shrink-0">{simple ? 'Not ready yet' : column.backlog.label}</span>
               <span className="font-mono font-normal">{view.backlog.length}</span>
               <span className="h-px flex-1 bg-bd" />
             </div>
@@ -1809,16 +1860,27 @@ export function TaskCard({
   onMove?: (to: TaskStatus) => void;
 }) {
   const flags = taskFlags(task);
+  // What the card shows in this interface mode (VM-2199): simple mode drops the run tuning and provenance.
+  const meta = cardMeta(task, useSimple() ? 'simple' : 'expert');
   // The task's own run profile (VM-1913); a lane's shows on its header.
-  const profile = runProfileSet(task.run_profile) ? task.run_profile : null;
+  const profile = meta.profile && runProfileSet(task.run_profile) ? task.run_profile : null;
   const ms = task.milestone_id ? msKey.get(task.milestone_id) : undefined;
   const slug = useParams<{ slug: string }>().slug;
-  const lane = useContext(LaneContext).get(task.id);
+  const laneOf = useContext(LaneContext).get(task.id);
+  const lane = meta.lane ? laneOf : undefined;
   const files = useContext(AttachmentCounts).get(task.id) ?? 0;
-  const cost = useContext(TaskCostIndex).get(task.id);
+  const anyCost = useContext(TaskCostIndex).get(task.id);
+  const cost = meta.cost === 'always' || anyCost?.outlier ? anyCost : undefined;
   const wait = useContext(OwnerWaits).get(task.id);
   const live = useContext(LiveRuns).get(task.id);
-  const nowhere = useContext(ModeNowhere).get(task.type);
+  const nowhereText = useContext(ModeNowhere).get(task.type);
+  const nowhere = meta.modeNowhere ? nowhereText : undefined;
+  const attempts = meta.attempts ? task.attempts : 0;
+  const priority = meta.priority ? (
+    <Pill tone={priorityTone(task.priority)} mono={meta.priority.startsWith('P')}>
+      {meta.priority}
+    </Pill>
+  ) : null;
   const compact = density === 'compact';
   const interactive = Boolean(dragProps);
   // Phones (VM-1629, design VM-1598 §2): the live run or review state is the card's coloured left edge.
@@ -1873,11 +1935,7 @@ export function TaskCard({
       {phoneCard ? (
         <>
           <div className="flex min-w-0 items-start gap-2">
-            <span className="mt-[-1px] shrink-0">
-              <Pill tone={priorityTone(task.priority)} mono>
-                {`P${task.priority}`}
-              </Pill>
-            </span>
+            {priority ? <span className="mt-[-1px] shrink-0">{priority}</span> : null}
             <p className="min-w-0 flex-1 text-[13px] leading-[18px] break-words line-clamp-2">{task.title}</p>
             {onMove || onMenu ? <MoveMenu task={task} onMove={onMove} onMenu={onMenu} className="-my-3 -ml-1" /> : null}
           </div>
@@ -1896,9 +1954,7 @@ export function TaskCard({
                 {`· ${f.label}`}
               </span>
             ))}
-            {task.attempts ? (
-              <span className="shrink-0">{`· attempt ${task.attempts}/${task.max_attempts}`}</span>
-            ) : null}
+            {attempts ? <span className="shrink-0">{`· attempt ${attempts}/${task.max_attempts}`}</span> : null}
             {lane ? (
               <span className="shrink-0 [&>span]:leading-4">
                 <LaneBadge lane={lane} />
@@ -1922,9 +1978,7 @@ export function TaskCard({
             <span data-task-key className="shrink-0 font-mono text-[11px] whitespace-nowrap text-tx3">
               {task.key}
             </span>
-            <Pill tone={priorityTone(task.priority)} mono>
-              {`P${task.priority}`}
-            </Pill>
+            {priority}
             {lane ? <LaneBadge lane={lane} /> : null}
             {compact && live ? <LiveMark live={live} /> : null}
             {/* Compact cards keep only the costly mark (VM-1748). */}
@@ -1935,7 +1989,7 @@ export function TaskCard({
                   {f.label}
                 </Pill>
               ))
-            ) : lane ? (
+            ) : lane || !meta.source ? (
               // With a lane badge the head row has no room for the tag (VM-424: it was cut to 'o…'); it moves to the meta.
               <span className="ml-auto" />
             ) : (
@@ -1964,7 +2018,7 @@ export function TaskCard({
             <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-tx3">
               {live ? <LiveMark live={live} /> : null}
               {profile ? <RunProfileBadge profile={profile} /> : null}
-              {lane ? (
+              {lane && meta.source ? (
                 <span data-testid="card-source">
                   <SourceTag source={task.source} projectName={projectName} tag={false} />
                 </span>
@@ -1976,9 +2030,9 @@ export function TaskCard({
                   {ms}
                 </EntityLink>
               ) : null}
-              {task.mode !== 'any' ? <GlossaryTerm term="run mode">{task.mode}</GlossaryTerm> : null}
+              {meta.mode && task.mode !== 'any' ? <GlossaryTerm term="run mode">{task.mode}</GlossaryTerm> : null}
               {task.type !== 'feature' ? <span>{task.type}</span> : null}
-              {task.depends_on.length ? <span>{`deps ${task.depends_on.length}`}</span> : null}
+              {meta.deps ? <span>{meta.deps}</span> : null}
               {files ? (
                 <span className="inline-flex items-center gap-0.5" aria-label={plural(files, 'attachment')}>
                   <Paperclip size={11} aria-hidden="true" />
@@ -1986,7 +2040,7 @@ export function TaskCard({
                 </span>
               ) : null}
               <CostMark cost={cost} />
-              {task.attempts ? <span>{`attempt ${task.attempts}/${task.max_attempts}`}</span> : null}
+              {attempts ? <span>{`attempt ${attempts}/${task.max_attempts}`}</span> : null}
               {task.labels.slice(0, 3).map((l) => (
                 <span key={l} className="max-w-[120px] truncate">
                   {`#${l}`}
@@ -2012,9 +2066,11 @@ export function LiveMark({
 }) {
   const { run, node, down } = live;
   const slug = useParams<{ slug: string }>().slug;
+  // Simple mode (VM-2199): "working" links the run; no run mode, run id or node name.
+  const simple = useSimple();
   const runLink = (
     <EntityLink to={links && slug ? { kind: 'run', project: slug, id: run.id, mode: run.mode } : null}>
-      {`${run.mode} ${shortRun(run.id)}`}
+      {simple ? 'working' : `${run.mode} ${shortRun(run.id)}`}
     </EntityLink>
   );
   // Its node stopped reporting (VM-683): red text, a still grey dot and "offline", as the chat's 'node offline' pill.
@@ -2037,9 +2093,11 @@ export function LiveMark({
       <span className="min-w-0 truncate">
         {down ? (
           <>
-            {'node offline · '}
+            {simple ? 'machine offline · ' : 'node offline · '}
             {runLink}
           </>
+        ) : simple ? (
+          runLink
         ) : (
           <>
             {runLink}

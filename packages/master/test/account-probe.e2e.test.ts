@@ -4,7 +4,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Account, AccountRefreshResult } from '@vibem/shared';
+import type { Account, AccountLoginCheckResult, AccountRefreshResult } from '@vibem/shared';
 import { FakeRuntime } from '@vibem/shared/testing';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -82,6 +82,9 @@ beforeAll(async () => {
     token: joined.token,
     hello: () => nodeHello({ arch: 'arm64' }),
     heartbeat: () => ({ cpu: 1 }),
+    // VM-2209: the node's login check answers by account name (the real one reads the login's credential file).
+    accountAuthCheck: async ({ account }) =>
+      account.name.includes('revoked') ? { status: 'refused', reason: 'HTTP 401' } : { status: 'ok' },
     accountProbe: (input, secrets) =>
       probeAccount(
         input,
@@ -189,5 +192,32 @@ describe('POST /accounts/:id/refresh-limits (task 541)', () => {
     // which failed the next test of this file under --sequence.shuffle, VM-1528).
     await expect(agent.requestSecrets('01PRBE0000000000000000000X')).rejects.toThrow();
     expect(agent.state).toBe('connected');
+  });
+});
+
+describe('POST /accounts/:id/check-login (VM-2209)', () => {
+  const nodeLogin = async (name: string) => {
+    const created = await call<Account>('POST', '/accounts', { provider: 'codex', name, kind: 'subscription' });
+    expect(created.status).toBe(201);
+    const node = db.repos.nodes.list().find((n) => n.name === 'pi')!;
+    db.repos.accounts.update(created.body.id, { nodes: [node.id] });
+    return node;
+  };
+
+  it('asks each connected node holding the login and answers the outcome with the account; a refusal invalidates it', async () => {
+    const node = await nodeLogin('codex-check-ok');
+    const ok = await call<AccountLoginCheckResult>('POST', '/accounts/codex-check-ok/check-login');
+    expect(ok.status).toBe(200);
+    expect(ok.body.checks).toEqual([{ node_id: node.id, node_name: 'pi', status: 'ok', reason: null }]);
+    expect(ok.body.account.node_states[node.id]?.state).not.toBe('invalid');
+    await nodeLogin('codex-check-revoked');
+    const bad = await call<AccountLoginCheckResult>('POST', '/accounts/codex-check-revoked/check-login');
+    expect(bad.status).toBe(200);
+    expect(bad.body.checks).toMatchObject([{ status: 'refused', reason: 'HTTP 401' }]);
+    expect(bad.body.account.node_states[node.id]?.state).toBe('invalid');
+  });
+
+  it('an unknown account: 404', async () => {
+    expect((await call('POST', '/accounts/nope-nope/check-login')).status).toBe(404);
   });
 });

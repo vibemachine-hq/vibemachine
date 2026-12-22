@@ -1,0 +1,125 @@
+[
+ {
+  "sel": "[data-testid=usage-kpis] > section",
+  "text": "^Tokens\\n",
+  "kind": "demand",
+  "why": "Token counts (in/out/cache) mean little next to cost and the limit bars; behind Details"
+ },
+ {
+  "sel": "[data-testid=usage-kpis] > section",
+  "text": "^Average run\\n",
+  "kind": "expert",
+  "why": "Run duration statistics are tuning data, not a limits or spend question"
+ },
+ {
+  "text": "^CSV$",
+  "kind": "expert",
+  "why": "CSV export of every card: analyst tooling"
+ },
+ {
+  "text": "^By account$",
+  "kind": "demand",
+  "why": "Split of the cost chart per account; the Accounts card below already answers per account",
+  "width": 1280
+ },
+ {
+  "text": "^limit windows as the provider reports them$",
+  "kind": "expert",
+  "why": "Source note of the figures",
+  "width": 1280
+ },
+ {
+  "text": "via VibeMachine",
+  "kind": "demand",
+  "why": "Our spend in the window and 'holds about $N' capacity estimate: secondary to the % bar and reset time"
+ },
+ {
+  "text": "in this range$",
+  "up": 2,
+  "kind": "demand",
+  "why": "Per-account history chart of both windows over the range: behind 'History'"
+ },
+ {
+  "sel": "main section",
+  "text": "^Nodes\\n",
+  "kind": "expert",
+  "why": "Node CPU/memory/disk/run concurrency is machine admin, not usage; node trouble shows in the health badge"
+ },
+ {
+  "text": "^4 groups$",
+  "kind": "expert",
+  "why": "Count of breakdown groups"
+ },
+ {
+  "sel": "main section button",
+  "text": "^(Models|Accounts|Tasks)$",
+  "kind": "expert",
+  "why": "Breakdown by model/account/task: per project is the one a non-expert reads (tasks have their own card)"
+ },
+ {
+  "sel": "table:has(th:nth-child(7)) :is(th,td):is(:nth-child(3),:nth-child(4),:nth-child(6),:nth-child(7))",
+  "kind": "expert",
+  "why": "Succeeded %, tokens, change and average time columns; runs and cost stay",
+  "width": 1280
+ },
+ {
+  "sel": "table td:first-child > div",
+  "text": "^[a-z][a-z0-9-]*$",
+  "kind": "expert",
+  "why": "Project slug under the project name"
+ },
+ {
+  "sel": "main section",
+  "text": "^Most expensive runs\\n",
+  "kind": "expert",
+  "why": "Run list by cost: duplicate of 'Top runs by cost' and run-level detail"
+ },
+ {
+  "sel": "main section",
+  "text": "^Where the money goes\\n",
+  "kind": "expert",
+  "why": "Second per-project cost table (same figures as Breakdown) plus worker vs controller split and mode/lane/milestone groupings"
+ },
+ {
+  "sel": "main section",
+  "text": "^Top runs by cost in the range\\n",
+  "kind": "expert",
+  "why": "Run-level cost list with run id suffixes and lanes; the task list answers 'what cost the most'"
+ },
+ {
+  "sel": "[data-testid=usage-efficiency] section",
+  "text": "^Cache reads\\n",
+  "kind": "expert",
+  "why": "Prompt-cache share is a provider internal"
+ },
+ {
+  "sel": "[data-testid=usage-efficiency] section",
+  "text": "^Wasted spend\\n\\$",
+  "kind": "demand",
+  "why": "Useful but secondary: behind Details with the wasted spend list"
+ },
+ {
+  "sel": "[data-testid=usage-efficiency] section",
+  "text": "^Cost per finished task\\n",
+  "kind": "demand",
+  "why": "Unit-cost metric; Details"
+ },
+ {
+  "sel": "[data-testid=usage-efficiency] section",
+  "text": "^Per day\\n",
+  "kind": "demand",
+  "why": "Tasks done and cost per task per day: second chart of the page; Details"
+ },
+ {
+  "sel": "[data-testid=usage-efficiency] section",
+  "text": "^Wasted spend\\n(failed|CSV)",
+  "kind": "demand",
+  "why": "List of failed/stopped runs and their cost; Details"
+ },
+ {
+  "sel": "[data-testid=usage-efficiency] section",
+  "text": "^Run ends\\n",
+  "kind": "expert",
+  "why": "Ended runs by status and reason: diagnostics"
+ }
+]

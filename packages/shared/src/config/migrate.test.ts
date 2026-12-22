@@ -585,8 +585,8 @@ describe('retired built-in model rules (VM-1674, part of VM-1660)', () => {
       'the built-in model rule "research task: stronger model" dropped: the model table\'s research row (`models.research`) sets the model of research tasks (VM-1957)',
       'the built-in model rule "design task: stronger model" dropped: the model table\'s design row (`models.design`) sets the model of design tasks (VM-1957)',
     ]);
-    // What the rule gave is the row's default.
-    expect(resolveConfig({}).config.models.research.claude).toEqual({ model: 'claude-opus-5-5', effort: 'high' });
+    // What the rule gave is the row's default (the newer Opus since VM-2217).
+    expect(resolveConfig({}).config.models.research.claude).toEqual({ model: 'claude-opus-5-6', effort: 'high' });
   });
 
   it('the defaults no longer hold them', () => {
@@ -853,6 +853,11 @@ describe('research and design mode keys (VM-1840)', () => {
     const edited = structuredClone(swept);
     edited.model_policy.rules.pop();
     expect(migrateConfigLayer(edited).changes).toEqual([]);
+    // A copy swept before VM-2217 still has the size S rule on Sonnet 5.5: still the built-ins.
+    const older = structuredClone(swept);
+    const sizeS = older.model_policy.rules.find((r) => r.reason === 'size S: cheaper model')!;
+    sizeS.set = { ...sizeS.set, model: 'claude-sonnet-5-5' };
+    expect(migrateConfigLayer(older).doc).toEqual({ models: { research: { claude: { model: 'claude-sonnet-5-5' } } } });
   });
 
   it('a layer without research or design keys is left as it is', () => {

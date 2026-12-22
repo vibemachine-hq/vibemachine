@@ -5,7 +5,17 @@
  * Credentials, remotes and mirrors are owner-only on the master (tasks 335, 337); this page is the owner's.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { DeployKey, GitAccount, GitAccountReissue, Project, Repo, Secret } from '@vibem/shared';
+import {
+  repoSshKeyName,
+  type DeployKey,
+  type GitAccount,
+  type GitAccountReissue,
+  type GitWebhookInstallResult,
+  type Project,
+  type Repo,
+  type Secret,
+  type SecretInput,
+} from '@vibem/shared';
 import { ChevronDown, ChevronRight, Copy, KeyRound, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -16,8 +26,21 @@ import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill } from '../../ui/ki
 import { Button, Dialog, INPUT, Segmented } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
+import { SshKeyField } from '../../ui/SshKeyField.js';
+import { repoNameFromUrl } from '../FirstProjectFields.js';
+import { RepoAccess } from './RepoAccess.js';
 import { useGitProvider, useGitProviders } from '../../ui/git.js';
-import { integrationBlock, repoBody, repoForm, repoHosting, REPO_ROLE_HINT, type RepoForm } from './model.js';
+import {
+  integrationBlock,
+  repoBody,
+  repoForm,
+  repoHosting,
+  REPO_ROLE_HINT,
+  WEBHOOK_KINDS,
+  WEBHOOK_PING_WAIT_S,
+  webhookPingText,
+  type RepoForm,
+} from './model.js';
 import { ReviewsCard } from './Reviews.js';
 import { MirrorsSection } from './Mirrors.js';
 import { useMe } from '../../auth/AuthGate.js';
@@ -175,6 +198,73 @@ function GitAccountLine({ project }: { project: Project }) {
   );
 }
 
+/** Tone classes of the webhook install result. */
+const PING_TONE = { green: 'text-green', red: 'text-red', tx3: 'text-tx3' } as const;
+
+/**
+ * The project's webhooks on its git server (VM-2195): Install webhooks creates or updates one signed hook per provider
+ * repo, sends a test delivery and waits for it, so the owner learns at once whether the git server reaches
+ * VibeMachine. Owner only; hidden for providers without webhooks.
+ */
+function WebhooksLine({ project }: { project: Project }) {
+  const g = useProjectGitProvider(project);
+  const [base, setBase] = useState('');
+  const install = useMutation({
+    mutationFn: () =>
+      api.ops.installGitWebhooks({
+        params: { id: project.id },
+        body: { wait_s: WEBHOOK_PING_WAIT_S, ...(base.trim() ? { base_url: base.trim() } : {}) },
+      }) as Promise<GitWebhookInstallResult>,
+  });
+  if (!g || !WEBHOOK_KINDS.has(g.kind)) return null;
+  const r = install.data;
+  const ping = r ? webhookPingText(r.ping, r.url) : null;
+  const baseErr = base.trim() && !/^https?:\/\/[^\s/@]+(?:\/[^\s@]*)?$/.test(base.trim()) ? 'An http(s) URL.' : null;
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5 text-[12px] text-tx2" aria-label="Webhooks">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="text-tx3">webhooks</span>
+        <span className="min-w-0">Pushes, pull requests and CI results reach VibeMachine at once.</span>
+        <span className="flex-1" />
+        <Button disabled={install.isPending || baseErr !== null} onClick={() => install.mutate()}>
+          {install.isPending ? 'Installing… waiting for the test delivery' : 'Install webhooks'}
+        </Button>
+      </div>
+      <label className="flex min-w-0 flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
+        <span className="text-tx3">address the git server uses</span>
+        <input
+          className={`${INPUT} min-w-0 font-mono sm:max-w-[360px] sm:flex-1`}
+          value={base}
+          placeholder="the master's git URL"
+          onChange={(e) => setBase(e.target.value)}
+          aria-invalid={baseErr !== null}
+        />
+        {baseErr ? <span className="text-red">{baseErr}</span> : null}
+      </label>
+      {r ? (
+        <div className="flex min-w-0 flex-col gap-0.5" role="status">
+          <span className="min-w-0 font-mono text-tx3 [overflow-wrap:anywhere]">{r.url}</span>
+          <ul className="flex min-w-0 flex-col">
+            {r.repos.map((x) => (
+              <li key={x.repo} className="min-w-0 [overflow-wrap:anywhere]">
+                <span className="font-mono text-tx">{x.repo}</span>
+                {`: ${x.status}`}
+                {x.message ? (
+                  <span className={x.status === 'failed' ? 'text-red' : 'text-tx3'}>{` — ${x.message}`}</span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+          {ping ? (
+            <span className={`min-w-0 [overflow-wrap:anywhere] ${PING_TONE[ping.tone]}`}>{ping.text}</span>
+          ) : null}
+        </div>
+      ) : null}
+      {install.error ? <ErrorLine>{errorMessage(install.error)}</ErrorLine> : null}
+    </div>
+  );
+}
+
 export function ReposPage({ project }: { project: Project }) {
   const q = useRepos(project.id);
   const [editing, setEditing] = useState<{ repo: Repo | null } | null>(null);
@@ -207,6 +297,9 @@ export function ReposPage({ project }: { project: Project }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(
     () => new Set((params.get('repo') ?? '').split(',').filter(Boolean)),
   );
+  const owner = useMe().data?.scope === 'owner';
+  // The repo whose access check runs by itself (just added or changed, VM-2176).
+  const [tested, setTested] = useState<string | null>(null);
   const toggle = (name: string) =>
     setOpen((o) => {
       const next = new Set(o);
@@ -231,6 +324,7 @@ export function ReposPage({ project }: { project: Project }) {
       </div>
       <ProviderLine project={project} />
       <GitAccountLine project={project} />
+      {owner ? <WebhooksLine project={project} /> : null}
       {q.data ? <ReviewsCard project={project} repos={repos} /> : null}
       {warned ? (
         <div
@@ -267,6 +361,7 @@ export function ReposPage({ project }: { project: Project }) {
                 repo={r}
                 project={project}
                 open={open.has(r.name)}
+                autoTest={tested === r.id}
                 onToggle={() => toggle(r.name)}
                 onEdit={() => setEditing({ repo: r })}
                 onRemove={() => {
@@ -286,6 +381,11 @@ export function ReposPage({ project }: { project: Project }) {
           onClose={(saved) => {
             setEditing(null);
             setWarned(saved?.warnings?.length ? saved : null);
+            // A saved remote is tested at once (VM-2176): its row opens with the access check running.
+            if (saved?.remote && owner) {
+              setOpen((o) => new Set([...o, saved.name]));
+              setTested(saved.id);
+            }
           }}
         />
       ) : null}
@@ -357,6 +457,7 @@ function RepoRow({
   repo: r,
   project,
   open,
+  autoTest = false,
   onToggle,
   onEdit,
   onRemove,
@@ -364,6 +465,7 @@ function RepoRow({
   repo: Repo;
   project: Project;
   open: boolean;
+  autoTest?: boolean;
   onToggle: () => void;
   onEdit: () => void;
   onRemove: () => void;
@@ -449,6 +551,9 @@ function RepoRow({
               </Field>
             ) : null}
           </dl>
+          {r.remote && owner ? (
+            <RepoAccess key={`${r.remote} ${autoTest ? r.version : 0}`} repo={r} project={project} auto={autoTest} />
+          ) : null}
           {r.role === 'reference' || r.readonly ? null : <IntegrationField repo={r} project={project} />}
           <MirrorsSection repo={r} project={project} owner={owner} />
         </div>
@@ -589,6 +694,12 @@ function RepoDialog({
     },
   });
   const ssh = isSsh(form.remote);
+  const credentialChange = (v: SecretInput | null) => {
+    if (v === null) set('credentialValue', '');
+    else if (typeof v === 'string') setForm((f) => ({ ...f, credential: v, credentialValue: '' }));
+    else if ('secret' in v) setForm((f) => ({ ...f, credential: v.secret, credentialValue: '' }));
+    else set('credentialValue', v.value);
+  };
   const error =
     save.error instanceof ApiError && save.error.code === 'version_conflict'
       ? 'The repo changed meanwhile — close and open it again.'
@@ -698,7 +809,23 @@ function RepoDialog({
           {at('path')}
         </Labeled>
         {ssh ? (
-          <Note>SSH remotes use the project deploy key below, not a credential.</Note>
+          <div className="flex min-w-0 flex-col gap-1">
+            <SshKeyField
+              remote={form.remote.trim()}
+              keyName={repoSshKeyName(project.slug, form.name.trim() || repoNameFromUrl(form.remote))}
+              current={form.credential || null}
+              value={form.credentialValue ? { value: form.credentialValue } : null}
+              onChange={credentialChange}
+              withoutKey="runs and merges use the project deploy key (SSH deploy key below), and fail to clone until it is added on the remote."
+            />
+            {form.credential ? (
+              <span>
+                <Button onClick={() => setForm((f) => ({ ...f, credential: '', credentialValue: '' }))}>
+                  Remove key
+                </Button>
+              </span>
+            ) : null}
+          </div>
         ) : (
           <div className="flex min-w-0 flex-col gap-1">
             <SecretField
@@ -707,12 +834,7 @@ function RepoDialog({
               value={form.credentialValue ? { value: form.credentialValue } : null}
               placeholder="Paste user:password or a token"
               hint="For generic http(s) remotes: user:password or a token. Only the node uses it."
-              onChange={(v) => {
-                if (v === null) set('credentialValue', '');
-                else if (typeof v === 'string') setForm((f) => ({ ...f, credential: v, credentialValue: '' }));
-                else if ('secret' in v) setForm((f) => ({ ...f, credential: v.secret, credentialValue: '' }));
-                else set('credentialValue', v.value);
-              }}
+              onChange={credentialChange}
             />
             {form.credential ? (
               <span>

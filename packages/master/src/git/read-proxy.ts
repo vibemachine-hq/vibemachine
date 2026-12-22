@@ -773,7 +773,7 @@ function upstreamSide(up: { socket?: Socket | null } | undefined, answer?: Incom
       : answer.destroyed
         ? 'connection closed'
         : 'answer open';
-  return { ports: portsOf(up?.socket), state };
+  return { ports: portsOf(up?.socket), state, complete: answer?.complete === true };
 }
 
 interface TransferWatch {

@@ -1,0 +1,89 @@
+Git1
+Registry1
+Notifications1
+AI2
+Trackers
+Deploy
+Secrets
+MCP
+
+Model providers and accounts that runs use.
+
+Add integration
+
+pool: 2 accounts · 2 providers
+
+Limits view
+Logins per node
+Account
+Account pool
+by priority, then headroom
+#	Account	State	5 h window	Weekly	Nodes	Projects	Today
+
+1
+	
+claude-max
+claude · Max 20x
+Refresh limits
+Replace token
+	
+ok
+health ok
+Test
+	
+16%
+resets 17:26
+from provider · 4 min ago
+878k tok via VibeMachine
+holds about $26
+	
+74%
+resets Fri 15:26
+from provider · 4 min ago
+1.9M tok via VibeMachine
+holds about $12
+	
+vault · all nodes
+CLAUDE_SETUP_TOKEN
+	all	1.9M
+
+2
+	
+codex-pi
+codex · subscription
+Refresh limits
+	
+limited
+until 16:36
+health ok
+Test
+	
+unknown
+updates after the first use
+0 tok via VibeMachine
+	
+unknown
+updates after the first use
+0 tok via VibeMachine
+	
+pi5-master ✕
+	all	0
+When an account hits its limit
+limits.on_limit
+wait
+fallback
+ask
+Runs wait for the next account reset.
+Fallback
+the other provider (models.<mode>)
+Wait
+up to 6 h, then ask
+
+Global setting; projects may override it in their settings. The pool order above is each account’s priority.
+
+Tokens per day · 14 days
+8 Dec
+15 Dec
+21 Dec
+claude-max
+claude

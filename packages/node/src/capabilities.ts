@@ -44,6 +44,7 @@ import type { TunnelResolver } from './tunnel.js';
 import { checkOnNode, type McpCheckResult, type McpCheckTarget } from './mcp-check.js';
 import { McpSidecars } from './mcp-sidecar.js';
 import { probeAccount, type AccountProbeOptions } from './account-probe.js';
+import { checkAccountLogin } from './account-auth.js';
 import { SETUP_TOKEN_TTL_MS, SetupTokenLogins } from './setup-token.js';
 import { DockerRuntime } from './docker/runtime.js';
 import { hostRuntimeMode } from './host/detect.js';
@@ -102,6 +103,7 @@ export type NodeCapabilityOptions = Required<
     | 'terminals'
     | 'accountLogin'
     | 'accountProbe'
+    | 'accountAuthCheck'
     | 'setupToken'
     | 'allowInsecureSecrets'
     | 'inspectHost'
@@ -146,6 +148,7 @@ export const NODE_CAPABILITIES = [
   'terminals',
   'accountLogin',
   'accountProbe',
+  'accountAuthCheck',
   'setupToken',
   'tools',
   'allowInsecureSecrets',
@@ -355,6 +358,11 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     ...(input.runPeaks ? { runPeaks: input.runPeaks } : {}),
     // Docker-in-run (task 97): only with the Docker runtime, through the daemon socket the node itself uses.
     ...(dockerRuntime ? { dockerInRun: { daemonSocket: engine(1000).socketPath } } : {}),
+    // Live input of run containers through a stdin relay that survives a node restart (VM-1673): a named pipe in the
+    // session dir needs the containers on this kernel (Linux, not Docker Desktop's VM; VIBEM_STDIN_RELAY=0 turns it off).
+    ...(dockerRuntime && process.platform === 'linux' && input.env.VIBEM_STDIN_RELAY !== '0'
+      ? { stdinRelay: sameKernelDocker(() => engine(5_000).json<{ OperatingSystem?: unknown }>('GET', '/info')) }
+      : {}),
     deployTargets,
     // Open workspace terminals survive a node restart as bookkeeping (task 498).
     terminalStateDir: input.dataDir.path('terminals'),
@@ -671,6 +679,8 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       return login.start(key, provider, onDone);
     },
     accountProbe: (probe, secrets) => probeAccount(probe, secrets, probeOpts),
+    // Login check (VM-2208): the login's credential file and the provider's free usage endpoint, no model call.
+    accountAuthCheck: (check) => checkAccountLogin(check, { dataDir: input.dataDir, locks: probeOpts.locks }),
     setupToken,
     allowInsecureSecrets: /^(?:1|true|yes)$/i.test(input.env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? ''),
     deployTargets,
@@ -760,4 +770,17 @@ function adoptableRun(runStateDir: string, holder: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether the Docker daemon runs run containers on this node's kernel (VM-1673: the stdin relay's named pipe is shared
+ * through a bind mount): not Docker Desktop, whose containers live in a VM. Asked once; unknown counts as no.
+ */
+export function sameKernelDocker(info: () => Promise<{ OperatingSystem?: unknown }>): () => Promise<boolean> {
+  let answer: Promise<boolean> | undefined;
+  return () =>
+    (answer ??= info().then(
+      (i) => !/docker desktop/i.test(typeof i.OperatingSystem === 'string' ? i.OperatingSystem : ''),
+      () => false,
+    ));
 }

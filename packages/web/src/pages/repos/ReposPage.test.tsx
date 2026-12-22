@@ -247,6 +247,20 @@ describe('pull requests and issue sync (VM-775)', () => {
     expect(html).toContain('Runs open a pull request into develop');
   });
 
+  it('an owner on a Gitea project gets Install webhooks (VM-2195); others do not', () => {
+    const asOwner = render('/projects/shop/settings?section=repos', (c) => {
+      setup(true, [])(c);
+      c.setQueryData(ME_KEY, { scope: 'owner' });
+    });
+    expect(asOwner).toContain('aria-label="Webhooks"');
+    expect(asOwner).toContain('Install webhooks');
+    const asController = render('/projects/shop/settings?section=repos', (c) => {
+      setup(true, [])(c);
+      c.setQueryData(ME_KEY, { scope: 'controller' });
+    });
+    expect(asController).not.toContain('Install webhooks');
+  });
+
   it('without pull requests on the provider the controls say why (a repo already set keeps its way back)', () => {
     const html = render('/projects/shop/settings?section=repos&repo=workspace,theme,api', setup(false, []));
     expect(html).toContain('The git provider (gitea) has no pull requests.');

@@ -571,6 +571,8 @@ export const Pipeline = named(
     runs_may_run: z.boolean(),
     /** Who created it (`owner`, `controller:<project>`). */
     created_by: z.string(),
+    /** Vault secrets it names that do not exist (VM-2190): it cannot run until they are set. Answers only. */
+    missing_secrets: z.array(z.string()).optional(),
     created_at: Timestamp,
     updated_at: Timestamp,
   }),
@@ -625,7 +627,7 @@ export const PipelineCheck = z.object({
 });
 export type PipelineCheck = z.infer<typeof PipelineCheck>;
 
-/** The dry-run's plan: nothing ran and nothing was sent. */
+/** The dry-run's plan: no step ran; targets were only logged in to (VM-2192). */
 export const PipelinePlan = named(
   'PipelinePlan',
   z.object({

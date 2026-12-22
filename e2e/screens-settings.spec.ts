@@ -1429,14 +1429,43 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       expect(basic).toBeGreaterThan(5);
       expect(basic).toBeLessThan(40);
       await expect(page.locator('[data-setting="stall.cooldown_minutes"]')).toHaveCount(0);
+      // VM-1758: about ten controls — the work cycle, the model table, the limit policy and budget, the run access
+      // ladder, the verification and guard levels, timezone and quiet hours, the notification table; nothing else.
+      for (const key of [
+        'workflow.mode',
+        'verification.level',
+        'limits.on_limit',
+        'budget.daily_usd',
+        'guards.level',
+        'schedule.timezone',
+        'schedule.quiet_hours',
+      ])
+        await expect(page.locator(`[data-setting="${key}"]`)).toHaveCount(1);
+      for (const key of ['workflow.max_dev_runs', 'cycle.max_hours', 'notifications.digest', 'ui.send_with'])
+        await expect(page.locator(`[data-setting="${key}"]`)).toHaveCount(0);
+      await expect(page.getByRole('radiogroup', { name: 'Preset' })).toHaveCount(0);
+      await expect(page.getByRole('table', { name: 'Notification routing' })).toBeVisible();
+      await expect(page.getByRole('region', { name: 'Interface' })).toHaveCount(0);
       await check(page, w, info, 'settings-general-basic');
+      for (const width of [390, 1280]) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+        await settle(page);
+        await check(page, w, info, `vm1758-basic-${width}`);
+      }
+      // Each control's card links to its full section: the group in the Advanced view.
+      await page.getByRole('link', { name: 'All Limits, accounts and budget settings' }).click();
+      await expect(page).toHaveURL(/advanced=1&group=limits/);
+      await settle(page);
+      await expect(page.getByRole('region', { name: 'Limits, accounts and budget' })).toBeInViewport();
+      await expect(page.locator('[data-setting="limits.wait.max_hours"]')).toHaveCount(1);
       // A preset stages its values; the slider follows; Discard drops them (nothing is saved by this test).
       await page.getByRole('radiogroup', { name: 'Preset' }).getByRole('radio', { name: 'Thorough' }).click();
       await expect(page.getByText(/^\d+ unsaved changes?$/)).toBeVisible();
       await expect(page.getByRole('spinbutton', { name: 'Longest dev phase' })).toHaveValue('2');
       await page.getByRole('button', { name: 'Discard' }).click();
-      await page.getByRole('radiogroup', { name: 'Settings shown' }).getByRole('radio', { name: 'Advanced' }).click();
-      await expect(page).toHaveURL(/advanced=1/);
+      await expect(
+        page.getByRole('radiogroup', { name: 'Settings shown' }).getByRole('radio', { name: 'Advanced' }),
+      ).toBeChecked();
       await expect(page.locator('[data-setting="stall.cooldown_minutes"]')).toHaveCount(1);
       expect(await rows.count()).toBeGreaterThan(basic * 3);
       // Help opens the description and the default.
@@ -1675,7 +1704,8 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
         const r = await page.request.patch(`${base()}/api/v1/projects/shop/config`, { data: { verification: null } });
         expect(r.status()).toBe(200);
       }
-      // VM-1724: the direct/parallel switch with a line per mode and its two numbers lead Cycle, in Basic too.
+      // VM-1724: the direct/parallel switch with a line per mode leads Cycle; Basic shows it without the numbers
+      // (VM-1758: they are in the full section).
       await page.goto(`${base()}/settings`);
       await settle(page);
       const cycle = page.getByRole('region', { name: 'Work cycle' }).locator('[data-subgroup="cycle"]');
@@ -1684,7 +1714,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await expect(mode.getByTestId('choice-hints')).toContainText('Dev, merge and test take turns');
       await expect(mode.getByTestId('choice-hints')).toContainText('Everything at once');
       for (const key of ['workflow.max_dev_runs', 'workflow.max_merge_test_runs']) {
-        await expect(cycle.locator(`[data-setting="${key}"]`)).toHaveCount(1);
+        await expect(cycle.locator(`[data-setting="${key}"]`)).toHaveCount(0);
       }
       await check(page, w, info, 'settings-work-cycle-switch');
       type Wf = { version: number; data: { workflow?: { mode?: string } } };
@@ -1702,8 +1732,8 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
         });
         expect(r.ok(), 'reset workflow.mode').toBe(true);
       }
-      // The platform's longest dev phase: change, save, put back (cycle.size retired by VM-1786).
-      await page.goto(`${base()}/settings`);
+      // The platform's longest dev phase: change, save, put back (cycle.size retired by VM-1786; Advanced, VM-1758).
+      await page.goto(`${base()}/settings?advanced=1`);
       await settle(page);
       const size = page.getByRole('spinbutton', { name: 'Longest dev phase' });
       const before = await size.inputValue();
@@ -1736,7 +1766,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
           const c = (await (await fetch('/api/v1/config')).json()) as { data: { cycle?: { max_hours?: unknown } } };
           return c.data.cycle?.max_hours ?? null;
         });
-      await page.goto(`${base()}/settings`);
+      await page.goto(`${base()}/settings?advanced=1`);
       await settle(page);
       const size = page.getByRole('spinbutton', { name: 'Longest dev phase' });
       const before = await size.inputValue();
@@ -1919,8 +1949,9 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       expect((await stored())?.routes?.run_failed).toEqual([]);
       await page.goto(`${base()}/settings?section=advanced&setting=notifications.approvals.webpush`);
       await settle(page);
+      // The notification table is the flag's editor on General too (VM-1758): the link lands on its cell.
       const row = page.locator('[data-setting="notifications.approvals.webpush"]').locator('visible=true').first();
-      await expect(row.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
+      await expect(row.getByRole('checkbox', { name: 'Approve from Web push' })).not.toBeChecked();
       // Back as it was for the steps after this one.
       await page.request.patch(`${base()}/api/v1/config`, {
         data: { notifications: { approvals: { webpush: null }, routes: { run_failed: null } } },
@@ -1986,6 +2017,77 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await page.setViewportSize({ width: 1280, height: 860 });
     },
   );
+
+  await step(
+    page,
+    'settings: simple mode shows plain rows on Settings and Project settings › General, expert the keys (VM-2206) — 1280 and 390 px',
+    async () => {
+      // Task VM-2206 (research VM-2180 E): simple mode drops raw keys, provenance badges, careful pills, group notes,
+      // Trusted networks and the versioned line; folds the rarer model kinds, access steps, notification events,
+      // Recent changes and the project's template/export actions. Expert mode shows all of it as before.
+      const w = watch(page);
+      const setMode = async (mode: 'simple' | 'expert') => {
+        const res = await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode: mode } });
+        expect(res.ok(), `PATCH /preferences ${mode}`).toBe(true);
+      };
+      // Only what is on screen: a closed fold's content is not rendered text.
+      const shown = () => page.locator('#main').innerText();
+      const SIMPLE_HIDDEN = [
+        'workflow.mode',
+        'Trusted networks',
+        'Every change is versioned',
+        'Nodes decide too',
+        'Details: runtime per mode',
+        'A channel is on where a row ticks it',
+        'from built-in',
+      ];
+      try {
+        for (const [width, height] of [
+          [1280, 860],
+          [390, 844],
+        ] as const) {
+          await page.setViewportSize({ width, height });
+          for (const mode of ['simple', 'expert'] as const) {
+            await setMode(mode);
+            await page.goto(`${base()}/settings`);
+            await settle(page);
+            await expect(page.locator('[data-setting="workflow.mode"]').first()).toBeVisible();
+            const general = await shown();
+            if (mode === 'simple') {
+              for (const t of SIMPLE_HIDDEN) expect(general, `simple Settings shows "${t}"`).not.toContain(t);
+              for (const t of ['More kinds of work', 'More access levels', 'Recent changes'])
+                expect(general, `simple Settings lacks "${t}"`).toContain(t);
+            } else {
+              for (const t of ['workflow.mode', 'Trusted networks', 'Nodes decide too', 'Models and effort'])
+                expect(general, `expert Settings lacks "${t}"`).toContain(t);
+              expect(general).not.toContain('More kinds of work');
+            }
+            await check(page, w, info, `settings-general-${mode}-${width}`);
+
+            await page.goto(`${base()}/projects/shop/settings`);
+            await settle(page);
+            await expect(page.getByText('Created', { exact: true }).first()).toBeVisible();
+            const project = await shown();
+            if (mode === 'simple') {
+              for (const t of ['Slug · key prefix', 'Memory from data', 'Overridden here', 'workflow.mode'])
+                expect(project, `simple Project settings shows "${t}"`).not.toContain(t);
+              expect(project).toContain('More: save as template, export');
+              expect(project).toMatch(/settings? set for this project|this project uses the platform settings/);
+            } else {
+              for (const t of ['Slug · key prefix', 'Overridden here', 'workflow.mode'])
+                expect(project, `expert Project settings lacks "${t}"`).toContain(t);
+              expect(project).not.toContain('More: save as template, export');
+            }
+            await check(page, w, info, `project-settings-general-${mode}-${width}`);
+          }
+        }
+      } finally {
+        await setMode('expert');
+        await page.setViewportSize({ width: 1280, height: 860 });
+      }
+      expect(w.problems).toEqual([]);
+    },
+  );
 });
 
 test('settings: model picker and renames', async ({ page }, info) => {
@@ -2003,7 +2105,7 @@ test('settings: model picker and renames', async ({ page }, info) => {
       await box.click();
       const list = row.getByRole('listbox');
       // Opening lists every model of the provider, the current one marked.
-      await expect(list.getByRole('option')).toHaveCount(4);
+      await expect(list.getByRole('option')).toHaveCount(6);
       await box.fill('son');
       await expect(list.getByRole('option', { name: /claude-sonnet-5-5/ })).toBeVisible();
       await expect(list.getByRole('option', { name: /opus/ })).toHaveCount(0);
@@ -2028,10 +2130,10 @@ test('settings: model picker and renames', async ({ page }, info) => {
       // Back to the catalog model with the keyboard: search, Enter picks the first match.
       await box.fill('sonnet');
       await box.press('Enter');
-      await expect(box).toHaveValue('claude-sonnet-5-5');
-      await expect(row).toContainText('Claude Sonnet 5.5');
+      await expect(box).toHaveValue('claude-sonnet-5-6');
+      await expect(row).toContainText('Claude Sonnet 5.6');
       await page.getByRole('button', { name: 'Save', exact: true }).click();
-      await saved('claude-sonnet-5-5');
+      await saved('claude-sonnet-5-6');
 
       // The New chat dialog uses the same picker, limited to the chosen provider.
       await page.goto(`${base()}/projects/shop/chats`);
@@ -2221,14 +2323,14 @@ test('settings: model picker and renames', async ({ page }, info) => {
     await expect(rules).toBeInViewport();
     // Rule 3 is the built-in size S rule (the research/design rules became model table rows, VM-1957).
     const model = rules.getByRole('combobox', { name: 'Model policy rules 3: model' });
-    await expect(model).toHaveValue('claude-sonnet-5-5');
+    await expect(model).toHaveValue('claude-sonnet-5-6');
     await model.fill('opus-5-5');
     await expect(rules.getByRole('option', { name: /claude-opus-5-5/ })).toBeVisible();
     await model.press('Enter');
     await expect(model).toHaveValue('claude-opus-5-5');
     // Research and design tasks have rows of their own under Dev runs (VM-1957), with the built-in stronger model.
     for (const row of ['research', 'design']) {
-      await expect(page.getByRole('combobox', { name: `Model (${row} tasks, Claude)` })).toHaveValue('claude-opus-5-5');
+      await expect(page.getByRole('combobox', { name: `Model (${row} tasks, Claude)` })).toHaveValue('claude-opus-5-6');
     }
     // The Codex column of the model table's dev row (VM-1675).
     const profile = page.locator('[data-setting="models.dev.codex.model"]');
@@ -2264,11 +2366,11 @@ test('settings: model picker and renames', async ({ page }, info) => {
     const dev = dialog.getByRole('combobox', { name: 'Model for dev runs' });
     await dev.fill('opus');
     await dev.press('Enter');
-    await expect(dev).toHaveValue('claude-opus-5-5');
+    await expect(dev).toHaveValue('claude-opus-5-6');
     await check(page, w, info, 'task-model-override');
     await dialog.getByRole('button', { name: 'Save' }).click();
     await expect(dialog).toHaveCount(0);
-    await expect(drawer).toContainText('claude-opus-5-5');
+    await expect(drawer).toContainText('claude-opus-5-6');
     // Clear it again.
     await drawer.getByRole('button', { name: 'Edit the model override' }).click();
     const devAgain = page.getByRole('dialog').getByRole('combobox', { name: 'Model for dev runs' });

@@ -116,6 +116,12 @@ export const ERROR_CODES = [
   /** Run limits saved in a config patch that no online node fits (422, task VM-117); `?force=1` saves with a warning. */
   'no_node_fits',
   /**
+   * `POST /accounts {check: true}` (422, VM-2189): the provider refused the API key (`key_refused`) or its model list
+   * could not be read (`key_unchecked`); nothing was created. Send again without `check` to add it anyway.
+   */
+  'key_refused',
+  'key_unchecked',
+  /**
    * A run or controller asked the owner (inbox item, owner check) to answer an inbox item that is no longer open (409,
    * task VM-1074): `details {item, status, answer}`; use that answer and ask only what is still open.
    */

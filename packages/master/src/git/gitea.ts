@@ -6,6 +6,7 @@ import {
   type CommitFilesInput,
   type CommitFilesResult,
   type BranchChecks,
+  type BranchPushAccess,
   type CreateRepoInput,
   type CreateTagInput,
   type CreateTagResult,
@@ -527,6 +528,16 @@ export class GiteaProvider implements GitProvider {
     }
   }
 
+  /** Gitea's test delivery to the hook with this URL (VM-2195): a push of the head with before = after. */
+  async pingWebhook(input: { repo: string; url: string }): Promise<boolean> {
+    const repo = await this.repoPath(input.repo);
+    const hooks = await this.pages<{ id: number; config?: { url?: string } }>(`${repo}/hooks`);
+    const hook = hooks.find((h) => h.config?.url === input.url);
+    if (!hook) return false;
+    await this.request('POST', `${repo}/hooks/${hook.id}/tests`);
+    return true;
+  }
+
   /** The commit a branch, tag or sha names (task VM-1359); null when none does. */
   private async commitSha(name: string, ref: string): Promise<string | null> {
     const repo = await this.repoPath(name);
@@ -598,6 +609,26 @@ export class GiteaProvider implements GitProvider {
       allow: [404],
     });
     return r.status === 404 ? null : (r.body?.commit?.id ?? null);
+  }
+
+  /**
+   * Branch protection of a branch for the token's user (VM-2184): Gitea computes `user_can_push` against the branch's
+   * protection (push whitelist, `enable_push`); null when the branch does not exist.
+   */
+  async branchPushAccess(name: string, branch: string): Promise<BranchPushAccess | null> {
+    const repo = await this.repoPath(name);
+    const r = await this.request<{
+      protected?: boolean;
+      user_can_push?: boolean;
+      effective_branch_protection_name?: string;
+    }>('GET', `${repo}/branches/${enc(branch)}`, { allow: [404] });
+    if (r.status === 404 || !r.body) return null;
+    const rule = r.body.effective_branch_protection_name;
+    return {
+      protected: r.body.protected === true,
+      canPush: typeof r.body.user_can_push === 'boolean' ? r.body.user_can_push : null,
+      ...(rule ? { rule } : {}),
+    };
   }
 
   /** The newest commits of a branch, newest first (VM-1405: where `check_ci` searches for a green gate). */

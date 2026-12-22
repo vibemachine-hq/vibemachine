@@ -27,6 +27,8 @@ export function nodeHello(
       update_finish: true,
       // It answers `node.smoke_run` (task VM-468): the update smoke's tiny hello run.
       smoke_run: true,
+      // It answers `account.auth_check` (VM-2208): a node login proven without a model call.
+      account_auth_check: true,
       ...(deployTargets.length ? { deploy_targets: deployTargets } : {}),
       ...(refused.length
         ? {

@@ -1,5 +1,5 @@
 /** Split from screens.spec.ts (VM-1428): the project area. */
-import { expect, test, type Page } from './fixtures.js';
+import { expect, loadMs, test, type Page } from './fixtures.js';
 import { join } from 'node:path';
 import { watch, settle, check, api, SHOTS, base, type Item } from './helpers.js';
 
@@ -10,7 +10,7 @@ async function step(page: Page, title: string, body: () => Promise<void>): Promi
 }
 
 test('repos: mirrors, remotes, pull requests and workbench files', async ({ page }, info) => {
-  test.setTimeout(210_000);
+  test.setTimeout(240_000);
   await step(
     page,
     'repos mirrors managed on the page: add, edit, auto, private, push now, remove; project settings gates as checkboxes (VM-870, VM-1365)',
@@ -230,6 +230,91 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
     await expect(note).toHaveCount(0);
   });
 
+  await step(
+    page,
+    'repos: an ssh remote asks for an SSH key — generate shows the public key, empty warns; Test access runs after save; New project too (VM-2176)',
+    async () => {
+      const w = watch(page);
+      const name = `ssh-${info.project.name}`;
+      await page.goto(`${base()}/projects/shop/settings?section=repos`);
+      await settle(page);
+      await page.getByRole('button', { name: 'Add repo' }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByLabel('Repo name').fill(name);
+      // http(s): the credential field; ssh: the SSH key field at once, with its warning while no key is chosen.
+      await dialog.getByLabel('Remote').fill(`https://git.example.invalid/acme/${name}.git`);
+      await expect(dialog.getByTestId('ssh-key-field')).toHaveCount(0);
+      await dialog.getByLabel('Remote').fill(`git@github.com:acme/${name}.git`);
+      const field = dialog.getByTestId('ssh-key-field');
+      await expect(field).toBeVisible();
+      for (const mode of ['Paste or upload', 'Generate key pair', 'Use existing secret']) {
+        await expect(field.getByText(mode, { exact: true })).toBeVisible();
+      }
+      await expect(dialog.getByTestId('ssh-key-missing')).toContainText('project deploy key');
+      await field.getByRole('button', { name: 'Generate', exact: true }).click();
+      const pub = dialog.getByTestId('ssh-public-key');
+      await expect(pub.getByLabel('Public key', { exact: true })).toHaveValue(/^ssh-ed25519 \S+ /);
+      await expect(pub.getByRole('link', { name: 'GitHub deploy keys' })).toHaveAttribute(
+        'href',
+        `https://github.com/acme/${name}/settings/keys`,
+      );
+      await expect(dialog.getByTestId('ssh-key-missing')).toHaveCount(0);
+      await check(page, w, info, 'vm2176-repo-ssh-key-generated');
+      // The repo's remote on an unreachable host: saving binds the key and the access test runs by itself.
+      await dialog.getByLabel('Remote').fill(`ssh://git@git.example.invalid/acme/${name}.git`);
+      await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+      const access = page.getByTestId('repo-access');
+      await expect(access).toBeVisible();
+      await expect(access.getByRole('status')).toContainText(/cannot reach|not trusted|failed/i, {
+        timeout: loadMs(30_000),
+      });
+      await check(page, w, info, 'vm2176-repo-test-access');
+      // Repo settings: the key is shown as stored; removing it brings the warning back.
+      await page.getByRole('button', { name: `Edit ${name}` }).click();
+      const edit = page.getByRole('dialog');
+      await expect(edit.getByTestId('secret-stored-in')).toContainText('_SSH');
+      await edit.getByRole('button', { name: 'Remove key' }).click();
+      await expect(edit.getByTestId('ssh-key-missing')).toBeVisible();
+      await edit.getByRole('button', { name: 'Cancel' }).click();
+      // New project from an existing ssh repository: the same field.
+      await page.goto(`${base()}/projects?new=1`);
+      const np = page.getByRole('dialog');
+      await np.getByText('Existing repository').click();
+      await np.getByPlaceholder('https://git.example.com/me/app.git').fill('git@gitlab.com:acme/app.git');
+      await expect(np.getByTestId('ssh-key-field')).toBeVisible();
+      await expect(np.getByTestId('ssh-key-missing')).toBeVisible();
+      await check(page, w, info, 'vm2176-new-project-ssh-key');
+      await np.getByRole('button', { name: 'Cancel' }).click();
+    },
+  );
+  await step(
+    page,
+    'new project: an existing repository is tested before creating; a failure shows the fix and Create anyway (VM-2185)',
+    async () => {
+      const w = watch(page);
+      const name = `remote-${info.project.name}`;
+      await page.goto(`${base()}/projects?new=1`);
+      const np = page.getByRole('dialog');
+      await np.getByLabel('Name').fill(name);
+      await np.getByText('Existing repository').click();
+      const url = np.getByPlaceholder('https://git.example.com/me/app.git');
+      await url.fill(`https://git.example.invalid/acme/${name}.git`);
+      await np.getByRole('button', { name: 'Create project' }).click();
+      // The master cannot reach the host: the answer and its fix under the URL, the project not created yet.
+      const result = np.getByTestId('remote-check');
+      await expect(result).toContainText(/cannot reach|failed/i, { timeout: loadMs(30_000) });
+      await expect(result).toContainText('Fix:');
+      await expect(np.getByRole('button', { name: 'Create anyway' })).toBeVisible();
+      await check(page, w, info, 'vm2185-new-project-remote-check');
+      // Another URL is not tested yet: the answer goes, the button is Create project again.
+      await url.fill(`https://git.example.invalid/acme/${name}-2.git`);
+      await expect(result).toHaveCount(0);
+      await np.getByRole('button', { name: 'Create project' }).click();
+      await np.getByRole('button', { name: 'Create anyway' }).click({ timeout: loadMs(30_000) });
+      await expect(page).toHaveURL(new RegExp(`/projects/${name}`));
+    },
+  );
   await step(
     page,
     'workbench files: binary and too-large files offer Download of the raw file, the hint says so (VM-692)',
@@ -629,6 +714,49 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
     await expect(page.getByTestId('project-scheduler-line').or(page.getByTestId('project-cannot-start'))).toBeVisible();
     await expect(line).toHaveCount(0);
   });
+
+  await step(
+    page,
+    'project header in simple mode at 1280 and 390 px: no meta line, active pill, phase line or lane fold; expert keeps them (VM-2198)',
+    async () => {
+      const w = watch(page);
+      const head = page.getByTestId('project-head');
+      const setMode = async (mode: 'simple' | 'expert') => {
+        const r = await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode: mode } });
+        expect(r.ok()).toBe(true);
+      };
+      try {
+        await page.setViewportSize({ width: 1280, height: 860 });
+        await page.goto(`${base()}/projects/shop/board`);
+        await settle(page);
+        // Expert (the e2e master's mode): the meta line, the state pill and the direct-mode phase line.
+        await expect(head.getByTestId('project-meta')).toContainText('shop · prio');
+        await expect(head.getByText('active', { exact: true })).toBeVisible();
+        await expect(page.getByTestId('project-phase-line')).toBeVisible();
+
+        await setMode('simple');
+        await page.reload();
+        await settle(page);
+        await expect(head.getByRole('heading', { name: 'Shop' })).toBeVisible();
+        await expect(head.getByTestId('project-meta')).toHaveCount(0);
+        await expect(head.getByText('active', { exact: true })).toHaveCount(0);
+        await expect(page.getByTestId('project-phase-line')).toHaveCount(0);
+        await expect(head.getByTestId('project-scheduler-toggle')).toHaveCount(0);
+        await check(page, w, info, 'vm2198-simple-header-1280');
+
+        // Phones: the status strip has no phase item.
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.reload();
+        await settle(page);
+        const strip = page.getByTestId('status-strip');
+        if (await strip.count()) await expect(strip).not.toContainText(/\b(dev|merge|test) phase\b/i);
+        await check(page, w, info, 'vm2198-simple-header-390');
+      } finally {
+        await setMode('expert');
+        await page.setViewportSize({ width: 1280, height: 860 });
+      }
+    },
+  );
 });
 
 test('workshop: automations and schedules', async ({ page }, info) => {
@@ -811,6 +939,88 @@ test('workshop: automations and schedules', async ({ page }, info) => {
       await expect(repo).toContainText('fetched 25 min ago');
       await expect(repo).toContainText('6 new');
       await check(page, w, info, 'workshop-attached-fetched');
+    },
+  );
+
+  await step(
+    page,
+    'workshop overview in simple mode at 1280 and 390 px: no slug/repo meta, repo URL or fetch line; Promote, runbook switch, last run and summaries on demand; expert keeps them (VM-2204)',
+    async () => {
+      const w = watch(page);
+      const setMode = async (mode: 'simple' | 'expert') => {
+        const r = await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode: mode } });
+        expect(r.ok(), `PATCH /preferences ${mode}`).toBe(true);
+      };
+      const side = page.getByRole('complementary', { name: 'Workshop' });
+      const repo = side.getByLabel('Repo uad');
+      const reconnect = side.getByRole('listitem', { name: 'Runbook Check ads after reconnect' });
+      const summaries = side.getByRole('region', { name: 'Memory · chat summaries' });
+      const SUMMARY = 'the ads are back after the update';
+      try {
+        for (const [width, height] of [
+          [1280, 860],
+          [390, 844],
+        ] as const) {
+          await page.setViewportSize({ width, height });
+          for (const mode of ['simple', 'expert'] as const) {
+            await setMode(mode);
+            await page.goto(`${base()}/projects/tcl-tv-cleanup`);
+            await settle(page);
+            await expect(repo).toBeVisible();
+            await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
+            if (mode === 'simple') {
+              await expect(page.getByTestId('project-meta')).toHaveCount(0);
+              await expect(repo).toContainText('tools/uad');
+              await expect(repo).toContainText('read-only');
+              await expect(repo).not.toContainText('github.com');
+              await expect(repo.getByTestId('repo-fetch')).toHaveCount(0);
+              // The ask-first / auto switch and the last run live on the Runbooks page (Manage).
+              await expect(reconnect.getByRole('radiogroup')).toHaveCount(0);
+              await expect(side.getByRole('listitem', { name: /^Runbook / }).first()).not.toContainText('last run');
+              await expect(side.getByRole('link', { name: 'Manage' }).first()).toBeVisible();
+              // No git wording under the box: it is the Send tooltip.
+              await expect(page.locator('#main')).not.toContainText('files auto-committed');
+              await expect(page.getByRole('button', { name: 'Send', exact: true })).toHaveAttribute(
+                'title',
+                /Your files are saved after every reply/,
+              );
+              // The summaries repeat the "Where we left off" strip: one click away.
+              expect(await summaries.innerText()).not.toContain(SUMMARY);
+              await summaries.getByText('Show the recent summaries').click();
+              await expect(summaries.getByText(SUMMARY)).toBeVisible();
+              if (width === 1280) {
+                const head = page.getByTestId('project-head');
+                await expect(head.getByText('asleep', { exact: true })).toBeVisible();
+                await expect(head.getByRole('button', { name: 'Promote to product…' })).toHaveCount(0);
+                await head.getByRole('button', { name: 'More actions' }).click();
+                await expect(head.getByRole('menuitem', { name: 'Turn into a software project…' })).toBeVisible();
+                await check(page, w, info, `vm2204-workshop-simple-menu-${width}`);
+                await head.getByRole('button', { name: 'More actions' }).click();
+                await expect(head.getByRole('menu')).toHaveCount(0);
+              }
+            } else {
+              if (width === 1280) {
+                const head = page.getByTestId('project-head');
+                await expect(head.getByTestId('project-meta')).toContainText('tcl-tv-cleanup · 1 repo');
+                await expect(head.getByText('dormant', { exact: true })).toBeVisible();
+                await expect(head.getByRole('button', { name: 'Promote to product…' })).toBeVisible();
+                await expect(head.getByRole('button', { name: 'More actions' })).toHaveCount(0);
+              }
+              await expect(repo).toContainText('github.com/');
+              await expect(repo.getByTestId('repo-fetch')).toBeVisible();
+              await expect(reconnect.getByRole('radiogroup')).toBeVisible();
+              await expect(side.getByRole('listitem', { name: /^Runbook / }).first()).toContainText('last run');
+              await expect(page.locator('#main')).toContainText('files auto-committed after each turn');
+              await expect(summaries.getByText(SUMMARY)).toBeVisible();
+              await expect(summaries.locator('details[data-on-demand]')).toHaveCount(0);
+            }
+            await check(page, w, info, `vm2204-workshop-${mode}-${width}`);
+          }
+        }
+      } finally {
+        await setMode('expert');
+        await page.setViewportSize({ width: 1280, height: 860 });
+      }
     },
   );
 

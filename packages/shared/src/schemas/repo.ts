@@ -179,9 +179,16 @@ export const Repo = named(
      * the first run starts without history and its merge creates the branch) or `branch_missing` (the default or merge
      * branch does not exist there). Never stored. `credential_dropped` (VM-1380): the change moved the remote to
      * another host (scheme, host or port) and removed the old host's `credential` (a call that sets one keeps it).
+     * `ssh_key_missing` (VM-2176): an ssh remote without its own key: the project deploy key is used, which the remote
+     * must know (for a controller the message says how to ask the owner for a key).
      */
     warnings: z
-      .array(z.object({ code: z.enum(['remote_empty', 'branch_missing', 'credential_dropped']), message: z.string() }))
+      .array(
+        z.object({
+          code: z.enum(['remote_empty', 'branch_missing', 'credential_dropped', 'ssh_key_missing']),
+          message: z.string(),
+        }),
+      )
       .optional(),
   }),
   'A git repository of a project (SPEC §4.2)',
@@ -330,6 +337,11 @@ export const GitWebhookInstall = named(
       .max(500)
       .regex(/^https?:\/\/[^\s/@]+(?:\/[^\s@]*)?$/, 'expected an http(s) URL without credentials')
       .optional(),
+    /**
+     * Seconds to wait for the provider's test delivery after installing (VM-2195; default 0: the ping is sent, not
+     * waited for). The answer's `ping` says whether it arrived.
+     */
+    wait_s: z.int().min(0).max(60).optional(),
   }),
 );
 export type GitWebhookInstall = z.infer<typeof GitWebhookInstall>;
@@ -346,6 +358,12 @@ export const GitWebhookInstallResult = named(
         message: z.string().nullable(),
       }),
     ),
+    /**
+     * The provider's test delivery (VM-2195): `received` within `wait_s`, `not_received` (the git server did not reach
+     * the master, or its signature was refused), `sent` (not waited for), `not_sent` (no hook installed, or a
+     * provider without a harmless test event: GitLab, Bitbucket).
+     */
+    ping: z.enum(['received', 'not_received', 'sent', 'not_sent']).optional(),
   }),
 );
 export type GitWebhookInstallResult = z.infer<typeof GitWebhookInstallResult>;
@@ -606,6 +624,141 @@ export const GitRemoteTestResult = named(
   }),
 );
 export type GitRemoteTestResult = z.infer<typeof GitRemoteTestResult>;
+
+/** `SHA256:<base64>` fingerprint of an SSH key, as `ssh-keygen -l` prints it. */
+const SshFingerprint = z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/, 'expected SHA256:<base64> (ssh-keygen -l)');
+
+/** `POST /secrets/ssh-key` (VM-2176): a new ed25519 key pair; the private key goes to the vault under `name`. */
+export const SshKeyGenerate = named(
+  'SshKeyGenerate',
+  z.strictObject({
+    /** Wanted vault name; a taken name gets `_2`, `_3`, … (the answer says which). */
+    name: SecretName,
+    /** Comment at the end of the public key (default `vibemachine-<name>`). */
+    comment: noControl(100)
+      .regex(/^[A-Za-z0-9@._:+-]+$/, 'letters, digits and @._:+- only')
+      .optional(),
+    /** Project ULIDs or slugs allowed to use it (default none: only the master and nodes read it, like pasted keys). */
+    project_ids: z.array(NonEmptyString).optional(),
+  }),
+);
+export type SshKeyGenerate = z.input<typeof SshKeyGenerate>;
+
+export const SshKeyGenerated = named(
+  'SshKeyGenerated',
+  z.object({
+    /** The vault secret holding the private key (OpenSSH-readable PKCS#8 PEM). */
+    name: z.string(),
+    /** `ssh-ed25519 AAAA… comment`: add it on the remote (as a deploy key with write access for pushes). */
+    public_key: z.string(),
+    fingerprint: z.string(),
+  }),
+);
+export type SshKeyGenerated = z.infer<typeof SshKeyGenerated>;
+
+/** `POST /projects/:id/repos/:repo/test-access` (VM-2176). */
+export const RepoAccessTest = named(
+  'RepoAccessTest',
+  z.strictObject({
+    /**
+     * Trust this host key fingerprint of the remote's SSH host first: an unknown host is pinned, a changed one
+     * re-pinned — only when the host offers a key with exactly this fingerprint (as the last answer showed it).
+     */
+    accept_host_key: SshFingerprint.optional(),
+  }),
+);
+export type RepoAccessTest = z.input<typeof RepoAccessTest>;
+
+/**
+ * `POST /git/remote-access` (VM-2185): a remote tested before anything is saved (New project › Existing repository,
+ * the setup wizard's first project), with the credential the form holds — a vault secret name or a pasted value (an
+ * http(s) `user:password` / token, or an ssh private key); never stored. Without a key an ssh remote gets only its
+ * host key checked.
+ */
+export const RemoteAccessTest = named(
+  'RemoteAccessTest',
+  z.strictObject({
+    remote: RepoRemote,
+    credential: SecretInput.nullable().optional(),
+    /**
+     * The provider the new project goes to (default: the default provider): an http(s) remote it hosts, given without
+     * a credential, is tested with the provider's credential, as the project's runs will use it.
+     */
+    git_provider: NonEmptyString.optional(),
+    /** As in {@link RepoAccessTest}. */
+    accept_host_key: SshFingerprint.optional(),
+  }),
+);
+export type RemoteAccessTest = z.input<typeof RemoteAccessTest>;
+
+export const REPO_ACCESS_ERRORS = [
+  'no_remote',
+  /** An ssh remote tested without a key (a new project's remote before its deploy key exists, VM-2185). */
+  'no_key',
+  'auth_failed',
+  'host_key_unknown',
+  'host_key_changed',
+  'not_found',
+  'unreachable',
+  'failed',
+] as const;
+
+export const REPO_ACCESS_WRITE = ['ok', 'refused', 'unknown', 'skipped'] as const;
+export const REPO_ACCESS_PROTECTION = ['open', 'protected', 'blocked', 'no_branch', 'unknown'] as const;
+
+export const RepoAccessResult = named(
+  'RepoAccessResult',
+  z.object({
+    ok: z.boolean(),
+    remote: z.string(),
+    transport: z.enum(['ssh', 'http', 'none']),
+    /** The SSH key used: the repo's own secret, or the project deploy key (`secret` null). Null for http(s). */
+    key: z
+      .object({
+        secret: z.string().nullable(),
+        /** Its public key and fingerprint; null when the secret is not a key the master can read the public part of. */
+        public_key: z.string().nullable(),
+        fingerprint: z.string().nullable(),
+      })
+      .nullable(),
+    /** Branches the remote lists (on success). */
+    heads: z.int().min(0),
+    error: z.object({ code: z.enum(REPO_ACCESS_ERRORS), message: z.string() }).nullable(),
+    /**
+     * The SSH host's keys when they are not trusted yet (`unknown`: never pinned; `changed`: differ from the pinned
+     * ones): send one of `fingerprints` back as `accept_host_key` after checking it with the server's owner.
+     */
+    host_key: z
+      .object({ host: z.string(), state: z.enum(['unknown', 'changed']), fingerprints: z.array(z.string()) })
+      .nullable(),
+    /**
+     * Push rights (VM-2184), checked once the remote could be read: the `git-receive-pack` ref advertisement with the
+     * same key or credential (nothing is pushed). `refused`: the remote denies writing (a read-only token or deploy
+     * key); `unknown`: the check itself could not tell; `skipped`: a read-only or reference repo. Null when the read
+     * failed. A refused push makes `ok` false.
+     */
+    write: z
+      .object({ state: z.enum(REPO_ACCESS_WRITE), message: z.string() })
+      .nullable()
+      .default(null),
+    /**
+     * Branch protection of `merge_to` through the linked git integration (VM-2184; repos with provider access only).
+     * `open`: not protected; `protected`: protected, the integration's user may push (merges work); `blocked`: it may
+     * not (direct merges are refused: `ok` false); `no_branch`: merge_to does not exist yet; `unknown`: the host did not
+     * tell. Null without a linked integration that can tell.
+     */
+    protection: z
+      .object({
+        provider: z.string(),
+        branch: z.string(),
+        state: z.enum(REPO_ACCESS_PROTECTION),
+        message: z.string(),
+      })
+      .nullable()
+      .default(null),
+  }),
+);
+export type RepoAccessResult = z.infer<typeof RepoAccessResult>;
 
 /**
  * A write token for one repo on the project's git provider, for the owner's own push (folder import, task 330).

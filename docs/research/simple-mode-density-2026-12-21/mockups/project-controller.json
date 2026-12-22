@@ -1,0 +1,88 @@
+[
+ {
+  "sel": "span[title^='Current context']",
+  "up": 0,
+  "kind": "expert",
+  "why": "Context window meter (7k / 400k tokens) is model internals"
+ },
+ {
+  "sel": "button[aria-label^='Session stats']",
+  "up": 1,
+  "kind": "demand",
+  "why": "Session cost: Usage page answers spend; keep behind the menu",
+  "width": 1280
+ },
+ {
+  "sel": "select[aria-label='Show']",
+  "up": 0,
+  "kind": "expert",
+  "why": "Transcript filter All/Messages/Tools/Problems: a debugging view"
+ },
+ {
+  "sel": "button[aria-label='Expand all tool calls']",
+  "up": 0,
+  "kind": "expert",
+  "why": "Expand all tool calls: debugging"
+ },
+ {
+  "sel": "button[aria-label='Compact']",
+  "up": 0,
+  "kind": "demand",
+  "why": "Compact (summarise the context in place): housekeeping, belongs in the '...' menu",
+  "width": 1280
+ },
+ {
+  "sel": "button[aria-label='Fresh context']",
+  "up": 0,
+  "kind": "demand",
+  "why": "Fresh context: housekeeping, belongs in a '...' menu with plain wording 'Start over from a summary'",
+  "width": 1280
+ },
+ {
+  "text": "^session [0-9a-f-]+ · started",
+  "up": 0,
+  "kind": "expert",
+  "why": "Session id line"
+ },
+ {
+  "sel": "[data-testid=usage-line]",
+  "up": 0,
+  "kind": "expert",
+  "why": "Per-turn model + tokens + cost line"
+ },
+ {
+  "text": "^turn finished$|^turn failed$",
+  "up": 2,
+  "kind": "expert",
+  "why": "'turn finished' + time: the reply itself shows it is done (a failed turn stays as an error line)"
+ },
+ {
+  "text": "^(Read|Bash|Edit|Write|Grep|Glob|WebFetch)\\b",
+  "sel": "button[aria-expanded]",
+  "up": 1,
+  "kind": "demand",
+  "why": "Tool calls (Read /workspace/...): fold into one 'n steps' line, open on demand"
+ },
+ {
+  "text": "· (low|medium|high|xhigh|max)$",
+  "up": 2,
+  "kind": "demand",
+  "why": "Model · effort chip in the composer: behind the '+' / settings, not always shown",
+  "width": 1280
+ },
+ {
+  "text": "^Enter sends",
+  "up": 0,
+  "kind": "expert",
+  "why": "Keyboard hint line under the composer",
+  "width": 1280
+ },
+ {
+  "sel": "nav[aria-label=Conversations] a span.font-mono",
+  "text": "^[a-z]+ · ",
+  "up": 0,
+  "kind": "expert",
+  "why": "Provider · model of each chat in the list (claude · claude-sonnet-5-5)",
+  "width": 1280
+ }
+]

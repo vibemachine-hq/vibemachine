@@ -29,6 +29,7 @@ import { openSshPrivateKey } from '@vibem/node';
 import type { PipelineCheck, PipelineStep } from '@vibem/shared';
 import { hostPattern, type KeyScan } from '../../git/ssh.js';
 import type {
+  DryRunSecret,
   PipelineStepContext,
   PipelineStepResult,
   PipelineTargetPipeline,
@@ -112,7 +113,12 @@ export class SshTarget implements PipelineTargetRunner {
     return out;
   }
 
-  async dryRun(step: PipelineStep, pipeline: PipelineTargetPipeline, signal?: AbortSignal): Promise<PipelineCheck[]> {
+  async dryRun(
+    step: PipelineStep,
+    pipeline: PipelineTargetPipeline,
+    signal?: AbortSignal,
+    secret?: DryRunSecret,
+  ): Promise<PipelineCheck[]> {
     const t = settings(step);
     if (t.via_node) {
       // A dry-run starts no containers: the key is checked from the node when the step runs.
@@ -128,23 +134,82 @@ export class SshTarget implements PipelineTargetRunner {
         },
       ];
     }
+    const port = t.port ?? 22;
+    let chosen: { key: string; fingerprint: string; fresh?: boolean };
+    let hostCheck: PipelineCheck;
     try {
-      const chosen = await this.hostKeys.resolve({
+      chosen = await this.hostKeys.resolve({
         pipelineId: pipeline.id || null,
         host: t.host,
-        port: t.port ?? 22,
+        port,
         hostKey: t.host_key,
         hostPublicKey: t.host_public_key,
         verify: true,
         ...(signal ? { signal } : {}),
       });
-      if (chosen.fresh && pipeline.id) {
-        return [{ check: 'host key', status: 'ok', detail: `pinned ${chosen.fingerprint} of ${t.host} (first use)` }];
-      }
-      return [{ check: 'host key', status: 'ok', detail: `${t.host} offers the pinned ${chosen.fingerprint}` }];
+      hostCheck =
+        chosen.fresh && pipeline.id
+          ? { check: 'host key', status: 'ok', detail: `pinned ${chosen.fingerprint} of ${t.host} (first use)` }
+          : { check: 'host key', status: 'ok', detail: `${t.host} offers the pinned ${chosen.fingerprint}` };
     } catch (err) {
       const status = err instanceof HostKeyUnchecked ? 'warn' : 'error';
       return [{ check: 'host key', status, detail: err instanceof Error ? err.message : String(err) }];
+    }
+    // The login itself (VM-2192): `true` as the step's user, nothing else runs.
+    if (!secret || !t.user || (!t.key_secret && !t.password_secret)) return [hostCheck];
+    return [hostCheck, await this.loginCheck(t, port, chosen, secret, signal)];
+  }
+
+  /** Logs in as the step would and runs `true` (VM-2192): ok, or why the host refused with the fix. */
+  private async loginCheck(
+    t: SshSettings,
+    port: number,
+    chosen: { key: string; fingerprint: string },
+    secret: DryRunSecret,
+    signal?: AbortSignal,
+  ): Promise<PipelineCheck> {
+    const what = t.key_secret ? `key ${t.key_secret}` : `password ${t.password_secret}`;
+    let value: string | null;
+    try {
+      value = secret((t.key_secret ?? t.password_secret)!);
+    } catch (err) {
+      return { check: 'login', status: 'error', detail: err instanceof Error ? err.message : String(err) };
+    }
+    if (value === null) {
+      return { check: 'login', status: 'warn', detail: `not checked: ${what} is an external ref, read only by a run` };
+    }
+    const dir = mkdtempSync(join(tmpdir(), 'vibem-pipeline-ssh-'));
+    chmodSync(dir, 0o700);
+    try {
+      const { args, env } = sshConnectArgs(dir, t, port, chosen.key, () => value, this.opts.connectTimeoutS);
+      args.push('--', `${t.user}@${t.host}`, 'true');
+      const timeoutMs = ((this.opts.connectTimeoutS ?? 15) + 15) * 1000;
+      const res = await sshOnce(this.opts.sshBin ?? 'ssh', args, env, timeoutMs, signal);
+      if (res.code === 0) return { check: 'login', status: 'ok', detail: `logged in as ${t.user}@${t.host} (${what})` };
+      const why = res.stderr.trim().split('\n').filter(Boolean).at(-1) ?? `exit code ${res.code ?? 'none'}`;
+      if (CLOSED_BEFORE_LOGIN.test(res.stderr)) {
+        return { check: 'login', status: 'warn', detail: `not checked: ${why}. ${penaltyHint(t.host)}` };
+      }
+      if (
+        /permission denied|authentication fail|too many authentication failures|no supported authentication/i.test(
+          res.stderr,
+        )
+      ) {
+        return {
+          check: 'login',
+          status: 'error',
+          detail:
+            `${t.host} refused the login of ${t.user} with ${what}: ${why}. Fix: check the user and the secret` +
+            (t.key_secret
+              ? `; the key's public part must be in ~${t.user}/.ssh/authorized_keys on the host`
+              : '; the host must allow password logins for this user'),
+        };
+      }
+      return { check: 'login', status: 'error', detail: `ssh to ${t.host} failed: ${why}` };
+    } catch (err) {
+      return { check: 'login', status: 'error', detail: err instanceof Error ? err.message : String(err) };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   }
 
@@ -173,70 +238,14 @@ export class SshTarget implements PipelineTargetRunner {
     const dir = mkdtempSync(join(tmpdir(), 'vibem-pipeline-ssh-'));
     chmodSync(dir, 0o700);
     try {
-      const knownHosts = join(dir, 'known_hosts');
-      writeFileSync(knownHosts, `${hostPattern({ host: t.host, port })} ${chosen.key}\n`, { mode: 0o600 });
-      const args = [
-        '-F',
-        '/dev/null',
-        '-T',
-        '-p',
-        String(port),
-        '-o',
-        'StrictHostKeyChecking=yes',
-        '-o',
-        `UserKnownHostsFile=${knownHosts}`,
-        '-o',
-        'GlobalKnownHostsFile=/dev/null',
-        '-o',
-        'UpdateHostKeys=no',
-        '-o',
-        `HostKeyAlgorithms=${hostKeyAlgorithms(chosen.key.split(' ')[0]!)}`,
-        '-o',
-        `ConnectTimeout=${this.opts.connectTimeoutS ?? 15}`,
-        '-o',
-        'ServerAliveInterval=15',
-        '-o',
-        'ServerAliveCountMax=4',
-        '-o',
-        'LogLevel=ERROR',
-      ];
-      const env: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir };
-      if (t.key_secret) {
-        const key = join(dir, 'id');
-        // A PKCS#8 Ed25519 key (as VibeMachine generates them) in OpenSSH's own format, which every OpenSSH reads.
-        const value = openSshPrivateKey(ctx.secret(t.key_secret).trim());
-        writeFileSync(key, value.endsWith('\n') ? value : `${value}\n`, { mode: 0o600 });
-        args.push(
-          '-i',
-          key,
-          '-o',
-          'IdentitiesOnly=yes',
-          '-o',
-          'IdentityAgent=none',
-          '-o',
-          'BatchMode=yes',
-          '-o',
-          'PasswordAuthentication=no',
-          '-o',
-          'KbdInteractiveAuthentication=no',
-        );
-      } else {
-        const secretFile = join(dir, 'password');
-        writeFileSync(secretFile, ctx.secret(t.password_secret!), { mode: 0o600 });
-        const askpass = join(dir, 'askpass');
-        writeFileSync(askpass, `#!/bin/sh\ncat ${shellQuote(secretFile)}\n`, { mode: 0o700 });
-        Object.assign(env, { SSH_ASKPASS: askpass, SSH_ASKPASS_REQUIRE: 'force', DISPLAY: 'none' });
-        args.push(
-          '-o',
-          'PubkeyAuthentication=no',
-          '-o',
-          'IdentityAgent=none',
-          '-o',
-          'PreferredAuthentications=password,keyboard-interactive',
-          '-o',
-          'NumberOfPasswordPrompts=1',
-        );
-      }
+      const { args, env } = sshConnectArgs(
+        dir,
+        t,
+        port,
+        chosen.key,
+        (name) => ctx.secret(name),
+        this.opts.connectTimeoutS,
+      );
       args.push('--', `${t.user}@${t.host}`, `sh -c ${shellQuote('eval "$(cat)"')}`);
       const marker = outputMarker();
       const script =
@@ -385,3 +394,131 @@ export class SshTarget implements PipelineTargetRunner {
     return Promise.resolve();
   }
 }
+
+/**
+ * The `ssh` options of a login to the step's host (one pinned host key, the step's key or password only); the files
+ * go into `dir`, which the caller removes.
+ */
+export function sshConnectArgs(
+  dir: string,
+  t: Pick<SshSettings, 'host' | 'key_secret' | 'password_secret'>,
+  port: number,
+  hostKey: string,
+  secret: (name: string) => string,
+  connectTimeoutS = 15,
+): { args: string[]; env: Record<string, string> } {
+  const knownHosts = join(dir, 'known_hosts');
+  writeFileSync(knownHosts, `${hostPattern({ host: t.host, port })} ${hostKey}\n`, { mode: 0o600 });
+  const args = [
+    '-F',
+    '/dev/null',
+    '-T',
+    '-p',
+    String(port),
+    '-o',
+    'StrictHostKeyChecking=yes',
+    '-o',
+    `UserKnownHostsFile=${knownHosts}`,
+    '-o',
+    'GlobalKnownHostsFile=/dev/null',
+    '-o',
+    'UpdateHostKeys=no',
+    '-o',
+    `HostKeyAlgorithms=${hostKeyAlgorithms(hostKey.split(' ')[0]!)}`,
+    '-o',
+    `ConnectTimeout=${connectTimeoutS}`,
+    '-o',
+    'ServerAliveInterval=15',
+    '-o',
+    'ServerAliveCountMax=4',
+    '-o',
+    'LogLevel=ERROR',
+  ];
+  const env: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir };
+  if (t.key_secret) {
+    const key = join(dir, 'id');
+    // A PKCS#8 Ed25519 key (as VibeMachine generates them) in OpenSSH's own format, which every OpenSSH reads.
+    const value = openSshPrivateKey(secret(t.key_secret).trim());
+    writeFileSync(key, value.endsWith('\n') ? value : `${value}\n`, { mode: 0o600 });
+    args.push(
+      '-i',
+      key,
+      '-o',
+      'IdentitiesOnly=yes',
+      '-o',
+      'IdentityAgent=none',
+      '-o',
+      'BatchMode=yes',
+      '-o',
+      'PasswordAuthentication=no',
+      '-o',
+      'KbdInteractiveAuthentication=no',
+    );
+  } else {
+    const secretFile = join(dir, 'password');
+    writeFileSync(secretFile, secret(t.password_secret!), { mode: 0o600 });
+    const askpass = join(dir, 'askpass');
+    writeFileSync(askpass, `#!/bin/sh\ncat ${shellQuote(secretFile)}\n`, { mode: 0o700 });
+    Object.assign(env, { SSH_ASKPASS: askpass, SSH_ASKPASS_REQUIRE: 'force', DISPLAY: 'none' });
+    args.push(
+      '-o',
+      'PubkeyAuthentication=no',
+      '-o',
+      'IdentityAgent=none',
+      '-o',
+      'PreferredAuthentications=password,keyboard-interactive',
+      '-o',
+      'NumberOfPasswordPrompts=1',
+    );
+  }
+  return { args, env };
+}
+
+/** One `ssh` with stdin closed: its exit code, stdout head and stderr tail; killed after `timeoutMs` or on abort. */
+export function sshOnce(
+  bin: string,
+  args: string[],
+  env: Record<string, string>,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(bin, args, { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    let stdout = '';
+    let stderr = '';
+    const kill = () => {
+      try {
+        process.kill(-child.pid!, 'SIGKILL');
+      } catch {
+        child.kill('SIGKILL');
+      }
+    };
+    const timer = setTimeout(kill, timeoutMs);
+    signal?.addEventListener('abort', kill, { once: true });
+    child.stdout.setEncoding('utf8').on('data', (d: string) => {
+      if (stdout.length < STDERR_TAIL) stdout += d;
+    });
+    child.stderr.setEncoding('utf8').on('data', (d: string) => {
+      stderr = (stderr + d).slice(-STDERR_TAIL);
+    });
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', kill);
+    };
+    child.on('error', (err) => {
+      done();
+      reject(new Error(`ssh could not start: ${err.message}`));
+    });
+    child.on('close', (code) => {
+      done();
+      resolve({ code, stdout: stdout.slice(0, STDERR_TAIL), stderr });
+    });
+  });
+}
+
+/** ssh's own refusal of a login (not the remote command's). */
+export const SSH_LOGIN_REFUSED =
+  /permission denied \((?:publickey|password|keyboard-interactive|[a-z,-]+)\)|authentication fail|too many authentication failures|no supported authentication/i;
+/** ssh could not reach the host at all. */
+export const SSH_UNREACHABLE =
+  /could not resolve hostname|connection refused|connection timed out|operation timed out|no route to host|network is unreachable/i;

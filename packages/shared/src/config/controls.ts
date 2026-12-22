@@ -22,21 +22,24 @@ export interface CatalogModel {
   hint: string;
   /** Short names the provider CLI also accepts (`opus` → the newest Opus). */
   aliases: readonly string[];
+  /** The effort the provider uses when none is given (VM-2217), where its models page names one. */
+  defaultEffort?: Effort;
 }
 
 /**
  * The maintained model catalog (task 560), the providers' current models (VM-1725: Claude from Anthropic's models
- * page, Codex the recommended models of OpenAI's Codex models page, 2026-12-14). Pickers and suggestions offer exactly
+ * page, Codex the recommended models of OpenAI's Codex models page, 2026-12-14; Claude Opus/Sonnet 5.6 2026-12-22, VM-2217). Pickers and suggestions offer exactly
  * these. When a provider ships or retires a model, edit this list and {@link RETIRED_MODELS} below — nothing else.
  * A model id not listed here can still be typed in every picker (the run checks it).
  */
 export const MODEL_CATALOG: readonly CatalogModel[] = [
   {
-    id: 'claude-opus-5-5',
+    id: 'claude-opus-5-6',
     provider: 'claude',
-    name: 'Claude Opus 5.5',
+    name: 'Claude Opus 5.6',
     hint: 'strongest for hard work · highest cost',
     aliases: ['opus'],
+    defaultEffort: 'medium',
   },
   {
     id: 'claude-fable-5-2',
@@ -46,11 +49,28 @@ export const MODEL_CATALOG: readonly CatalogModel[] = [
     aliases: ['fable'],
   },
   {
+    id: 'claude-sonnet-5-6',
+    provider: 'claude',
+    name: 'Claude Sonnet 5.6',
+    hint: 'balanced speed, quality and cost',
+    aliases: ['sonnet'],
+    defaultEffort: 'medium',
+  },
+  {
+    id: 'claude-opus-5-5',
+    provider: 'claude',
+    name: 'Claude Opus 5.5',
+    hint: 'previous Opus · same price as 5.6',
+    aliases: [],
+    defaultEffort: 'medium',
+  },
+  {
     id: 'claude-sonnet-5-5',
     provider: 'claude',
     name: 'Claude Sonnet 5.5',
-    hint: 'balanced speed, quality and cost',
-    aliases: ['sonnet'],
+    hint: 'previous Sonnet · same price as 5.6',
+    aliases: [],
+    defaultEffort: 'high',
   },
   {
     id: 'claude-haiku-5-5',
@@ -107,21 +127,21 @@ export interface RetiredModel {
 export const RETIRED_MODELS: readonly RetiredModel[] = [
   ...(
     [
-      ['claude-opus-4-5-20251101', 'claude-opus-5-5', 'deprecated, retires 2027-01-22'],
-      ['claude-opus-4-5', 'claude-opus-5-5', 'deprecated, retires 2027-01-22'],
-      ['claude-sonnet-4-5-20250929', 'claude-sonnet-5-5', 'retired 2026-11-30'],
-      ['claude-sonnet-4-5', 'claude-sonnet-5-5', 'retired 2026-11-30'],
-      ['claude-opus-4-1-20250805', 'claude-opus-5-5', 'retired 2026-08-05'],
-      ['claude-opus-4-1', 'claude-opus-5-5', 'retired 2026-08-05'],
-      ['claude-opus-4-20250514', 'claude-opus-5-5', 'retired 2026-06-15'],
-      ['claude-opus-4-0', 'claude-opus-5-5', 'retired 2026-06-15'],
-      ['claude-sonnet-4-20250514', 'claude-sonnet-5-5', 'retired 2026-06-15'],
-      ['claude-sonnet-4-0', 'claude-sonnet-5-5', 'retired 2026-06-15'],
+      ['claude-opus-4-5-20251101', 'claude-opus-5-6', 'deprecated, retires 2027-01-22'],
+      ['claude-opus-4-5', 'claude-opus-5-6', 'deprecated, retires 2027-01-22'],
+      ['claude-sonnet-4-5-20250929', 'claude-sonnet-5-6', 'retired 2026-11-30'],
+      ['claude-sonnet-4-5', 'claude-sonnet-5-6', 'retired 2026-11-30'],
+      ['claude-opus-4-1-20250805', 'claude-opus-5-6', 'retired 2026-08-05'],
+      ['claude-opus-4-1', 'claude-opus-5-6', 'retired 2026-08-05'],
+      ['claude-opus-4-20250514', 'claude-opus-5-6', 'retired 2026-06-15'],
+      ['claude-opus-4-0', 'claude-opus-5-6', 'retired 2026-06-15'],
+      ['claude-sonnet-4-20250514', 'claude-sonnet-5-6', 'retired 2026-06-15'],
+      ['claude-sonnet-4-0', 'claude-sonnet-5-6', 'retired 2026-06-15'],
       ['claude-3-haiku-20240307', 'claude-haiku-5-5', 'retired 2026-04-20'],
       ['claude-3-5-haiku-20241022', 'claude-haiku-5-5', 'retired 2026-02-19'],
       ['claude-3-5-haiku-latest', 'claude-haiku-5-5', 'retired 2026-02-19'],
-      ['claude-3-7-sonnet-20250219', 'claude-sonnet-5-5', 'retired 2026-02-19'],
-      ['claude-3-7-sonnet-latest', 'claude-sonnet-5-5', 'retired 2026-02-19'],
+      ['claude-3-7-sonnet-20250219', 'claude-sonnet-5-6', 'retired 2026-02-19'],
+      ['claude-3-7-sonnet-latest', 'claude-sonnet-5-6', 'retired 2026-02-19'],
     ] as const
   ).map(([id, use, note]) => ({ id, provider: 'claude' as const, use, note })),
   ...(
@@ -174,19 +194,27 @@ export const MODEL_SUGGESTIONS: Readonly<Record<Provider, readonly string[]>> = 
 };
 
 /** The catalog entry of a model id or alias (case-insensitive), optionally of one provider. */
-export function findModel(value: string, provider?: Provider | null): CatalogModel | undefined {
+export function findModel(
+  value: string,
+  provider?: Provider | null,
+  catalog: readonly CatalogModel[] = MODEL_CATALOG,
+): CatalogModel | undefined {
   const v = value.trim().toLowerCase();
   if (!v) return undefined;
-  return MODEL_CATALOG.find((m) => (!provider || m.provider === provider) && (m.id === v || m.aliases.includes(v)));
+  return catalog.find((m) => (!provider || m.provider === provider) && (m.id === v || m.aliases.includes(v)));
 }
 
 /**
  * Catalog models matching a search (task 560): every word of the query must occur in the id, name, alias, hint or
  * provider; an empty query lists all. Limited to one provider when given.
  */
-export function searchModels(query: string, provider?: Provider | null): CatalogModel[] {
+export function searchModels(
+  query: string,
+  provider?: Provider | null,
+  catalog: readonly CatalogModel[] = MODEL_CATALOG,
+): CatalogModel[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return MODEL_CATALOG.filter((m) => {
+  return catalog.filter((m) => {
     if (provider && m.provider !== provider) return false;
     const hay = [m.id, m.name, m.hint, m.provider, ...m.aliases].join(' ').toLowerCase();
     return words.every((w) => hay.includes(w));

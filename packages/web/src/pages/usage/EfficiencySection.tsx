@@ -6,12 +6,13 @@
 import { EntityLink } from '../../ui/EntityLink.js';
 import { useQuery } from '@tanstack/react-query';
 import type { UsageEfficiency, WasteReason } from '@vibem/shared';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { tokens, usd } from '../../ui/format.js';
 import { CsvButton, csvName } from '../../ui/csv.js';
 import { Card, CardHeader, Kpi, ModePill, Note } from '../../ui/kit.js';
+import { useKitMode } from '../../ui/simple.js';
 import { runHref, useProjectMap } from '../../ui/projects.js';
 import { Delta, windowQuery, type UsageWindow } from './period.js';
 import { shareLabel, type PeriodProps } from './SpendSection.js';
@@ -122,16 +123,80 @@ function TrendLine({
   );
 }
 
+type Eff = UsageEfficiency | undefined;
+const doneOf = (x: Eff) => (x ? x.throughput.reduce((a, d) => a + d.done, 0) : null);
+
+function WastedKpi({ e, before, vs, label }: { e: Eff; before: Eff; vs: string; label: string }) {
+  return (
+    <Kpi
+      label={label}
+      value={e ? usd(e.wasted.cost_usd) : '…'}
+      delta={<Delta cur={e?.wasted.cost_usd} prev={before?.wasted.cost_usd} format={usd} good="down" vs={vs} />}
+      sub={
+        e
+          ? `${shareLabel(e.wasted.share)} of work · ${e.wasted.failed.runs + e.wasted.returned.runs} ${e.wasted.failed.runs + e.wasted.returned.runs === 1 ? 'run' : 'runs'}`
+          : null
+      }
+      wrap
+    />
+  );
+}
+
+function CostPerTaskKpi({ e, before, vs, label }: { e: Eff; before: Eff; vs: string; label: string }) {
+  return (
+    <Kpi
+      label={label}
+      value={e ? (e.finished_tasks.count ? usd(e.finished_tasks.median_usd) : '—') : '…'}
+      delta={
+        e?.finished_tasks.count && before?.finished_tasks.count ? (
+          <Delta
+            cur={e.finished_tasks.median_usd}
+            prev={before.finished_tasks.median_usd}
+            format={usd}
+            good="down"
+            vs={vs}
+          />
+        ) : null
+      }
+      sub={
+        e
+          ? e.finished_tasks.count
+            ? `median · mean ${usd(e.finished_tasks.mean_usd)} · ${e.finished_tasks.count} ${e.finished_tasks.count === 1 ? 'task' : 'tasks'}`
+            : 'no task finished'
+          : null
+      }
+      wrap
+    />
+  );
+}
+
+function TasksDoneTile({ e, before, vs, plain }: { e: Eff; before: Eff; vs: string; plain: boolean }) {
+  const done = doneOf(e) ?? 0;
+  const verified = e ? e.throughput.reduce((a, d) => a + d.verified, 0) : 0;
+  const merged = e ? e.throughput.reduce((a, d) => a + d.merged, 0) : 0;
+  return (
+    <Kpi
+      label="Tasks done"
+      value={e ? done : '…'}
+      delta={<Delta cur={e ? done : null} prev={doneOf(before)} format={String} good="up" vs={vs} />}
+      sub={
+        e
+          ? plain
+            ? `${verified} checked · ${merged} added to the code`
+            : `${verified} verified · ${merged} merged`
+          : null
+      }
+      wrap
+    />
+  );
+}
+
 export function EfficiencySection({ win, prev, vs, slug, project }: PeriodProps) {
   const q = useEfficiency(win, project);
   // The previous period of the same length, for the deltas (VM-1012).
   const before = useEfficiency(prev, project).data;
   const e = q.data;
   if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
-  const doneOf = (x: UsageEfficiency | undefined) => (x ? x.throughput.reduce((a, d) => a + d.done, 0) : null);
-  const done = doneOf(e) ?? 0;
-  const verified = e ? e.throughput.reduce((a, d) => a + d.verified, 0) : 0;
-  const merged = e ? e.throughput.reduce((a, d) => a + d.merged, 0) : 0;
   return (
     <section className="flex min-w-0 flex-col gap-3" aria-label="Efficiency" data-testid="usage-efficiency">
       <div className="grid grid-cols-4 gap-3 max-lg:grid-cols-2">
@@ -149,53 +214,49 @@ export function EfficiencySection({ win, prev, vs, slug, project }: PeriodProps)
           }
           wrap
         />
-        <Kpi
-          label="Wasted spend"
-          value={e ? usd(e.wasted.cost_usd) : '…'}
-          delta={<Delta cur={e?.wasted.cost_usd} prev={before?.wasted.cost_usd} format={usd} good="down" vs={vs} />}
-          sub={
-            e
-              ? `${shareLabel(e.wasted.share)} of work · ${e.wasted.failed.runs + e.wasted.returned.runs} ${e.wasted.failed.runs + e.wasted.returned.runs === 1 ? 'run' : 'runs'}`
-              : null
-          }
-          wrap
-        />
-        <Kpi
-          label="Cost per finished task"
-          value={e ? (e.finished_tasks.count ? usd(e.finished_tasks.median_usd) : '—') : '…'}
-          delta={
-            e?.finished_tasks.count && before?.finished_tasks.count ? (
-              <Delta
-                cur={e.finished_tasks.median_usd}
-                prev={before.finished_tasks.median_usd}
-                format={usd}
-                good="down"
-                vs={vs}
-              />
-            ) : null
-          }
-          sub={
-            e
-              ? e.finished_tasks.count
-                ? `median · mean ${usd(e.finished_tasks.mean_usd)} · ${e.finished_tasks.count} ${e.finished_tasks.count === 1 ? 'task' : 'tasks'}`
-                : 'no task finished'
-              : null
-          }
-          wrap
-        />
-        <Kpi
-          label="Tasks done"
-          value={e ? done : '…'}
-          delta={<Delta cur={e ? done : null} prev={doneOf(before)} format={String} good="up" vs={vs} />}
-          sub={e ? `${verified} verified · ${merged} merged` : null}
-          wrap
-        />
+        <WastedKpi e={e} before={before} vs={vs} label="Wasted spend" />
+        <CostPerTaskKpi e={e} before={before} vs={vs} label="Cost per finished task" />
+        <TasksDoneTile e={e} before={before} vs={vs} plain={false} />
       </div>
       {e ? (
         <div className="grid min-w-0 items-start gap-3 min-[1100px]:grid-cols-2">
           <Trend e={e} slug={slug} />
           <Wasted e={e} slug={slug} />
           <RunEnds e={e} />
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+/** Simple mode's Tasks done figure beside Cost and Runs (VM-2205), in plain words. */
+export function TasksDoneKpi({ win, prev, vs, project }: Pick<PeriodProps, 'win' | 'prev' | 'vs' | 'project'>) {
+  const e = useEfficiency(win, project).data;
+  const before = useEfficiency(prev, project).data;
+  return <TasksDoneTile e={e} before={before} vs={vs} plain />;
+}
+
+/**
+ * Simple mode's efficiency details (VM-2205), for the Usage page's Details fold: spend on failed work and the average
+ * cost of a finished task as figures (after `lead`, the Tokens figure), then the per-day chart and the failed work.
+ * No cache reads and no run ends.
+ */
+export function EfficiencyDetails({ win, prev, vs, slug, project, lead }: PeriodProps & { lead?: ReactNode }) {
+  const q = useEfficiency(win, project);
+  const before = useEfficiency(prev, project).data;
+  const e = q.data;
+  return (
+    <section className="flex min-w-0 flex-col gap-3" aria-label="Efficiency" data-testid="usage-efficiency">
+      <div className="grid grid-cols-3 gap-3 max-lg:grid-cols-2">
+        {lead}
+        <WastedKpi e={e} before={before} vs={vs} label="Spent on failed work" />
+        <CostPerTaskKpi e={e} before={before} vs={vs} label="Average cost of a finished task" />
+      </div>
+      {q.error ? <Note tone="red">{errorMessage(q.error)}</Note> : null}
+      {e ? (
+        <div className="grid min-w-0 items-start gap-3 min-[1100px]:grid-cols-2">
+          <Trend e={e} slug={slug} />
+          <Wasted e={e} slug={slug} />
         </div>
       ) : null}
     </section>
@@ -403,10 +464,11 @@ function Wasted({ e, slug }: { e: UsageEfficiency; slug: string }) {
   const projects = useProjectMap();
   const reasons = e.wasted.reasons.filter((r) => r.runs > 0);
   const max = Math.max(0, ...reasons.map((r) => r.cost_usd));
+  const simple = useKitMode() === 'simple';
   return (
     <Card>
       <CardHeader
-        title="Wasted spend"
+        title={simple ? 'Spent on failed work' : 'Wasted spend'}
         right={
           <>
             <span className="text-tx3 max-md:hidden">failed, stopped or lost runs; tasks returned from review</span>

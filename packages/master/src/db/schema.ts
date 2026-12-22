@@ -523,6 +523,8 @@ export const accounts = sqliteTable(
     plan: text('plan'),
     /** `provider` (read from a node login) or `owner` (set by hand, wins). */
     plan_source: text('plan_source').$type<'provider' | 'owner'>(),
+    /** Last time the provider accepted the credential (VM-2189: a key check, a session, a Test); null = never. */
+    checked_at: text('checked_at'),
   },
   (t) => [uniqueIndex('accounts_name_uq').on(t.name)],
 );

@@ -22,7 +22,13 @@ import { loginConfirmed } from '../pages/AccountLogins.js';
 import { ACCOUNTS_KEYS } from '../pages/AccountsPage.js';
 import { FinishLoginDialog } from '../pages/FirstRunChecklist.js';
 import { CommandBlock } from '../pages/provisions/AddNodeDialog.js';
-import { FirstProjectFields, firstProjectBody, type FirstProjectForm } from '../pages/FirstProjectFields.js';
+import {
+  FirstProjectFields,
+  firstProjectBody,
+  remoteTestBody,
+  type FirstProjectForm,
+} from '../pages/FirstProjectFields.js';
+import { useRemoteCheck } from '../pages/repos/RemoteCheck.js';
 import { ReadyCheck } from '../pages/ReadyCheck.js';
 import { useTemplates } from '../pages/templates/Templates.js';
 import { Logo } from '../shell/Logo.js';
@@ -268,6 +274,8 @@ export function SetupWizard({
     sample: false,
   });
   const projectBody = firstProjectBody(form);
+  // An existing repository is tested before the project is created (VM-2185).
+  const remote = useRemoteCheck(remoteTestBody(form));
   const [taskTitle, setTaskTitle] = useState('');
   const [taskDescription, setTaskDescription] = useState('');
   /** Ends the guided steps; `to` = the address the app opens at (a run, a fix page), else where it was. */
@@ -341,7 +349,7 @@ export function SetupWizard({
   const accountsConfirmed = (wizardAccounts.data ?? []).some(loginConfirmed);
   const short = password !== '' && password.length < PASSWORD_MIN;
   const mismatch = repeat !== '' && repeat !== password;
-  const busy = setup.isPending || createProject.isPending || createTask.isPending;
+  const busy = setup.isPending || createProject.isPending || createTask.isPending || remote.pending;
   const canContinue =
     !busy &&
     [
@@ -358,7 +366,7 @@ export function SetupWizard({
     e.preventDefault();
     if (!canContinue) return;
     if (step === SETUP_STEP) setup.mutate();
-    else if (step === PROJECT_STEP && !project) createProject.mutate();
+    else if (step === PROJECT_STEP && !project) void remote.gate().then((go) => go && createProject.mutate());
     else if (step === TASK_STEP && !task) createTask.mutate();
     else {
       // Continue on the AI account step without a confirmed login counts as skipped, not done (VM-1855).
@@ -384,7 +392,11 @@ export function SetupWizard({
       : step === PROJECT_STEP && !project
         ? createProject.isPending
           ? 'Creating…'
-          : 'Create project'
+          : remote.pending
+            ? 'Testing access…'
+            : remote.blocked
+              ? 'Create anyway'
+              : 'Create project'
         : step === TASK_STEP && !task
           ? createTask.isPending
             ? 'Adding…'
@@ -456,6 +468,7 @@ export function SetupWizard({
                 problem={'problem' in projectBody ? projectBody.problem : null}
                 showSample={false}
                 withDescription
+                remoteCheck={remote.view}
               />
             )
           ) : step === TASK_STEP ? (

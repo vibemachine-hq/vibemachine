@@ -170,6 +170,11 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   acceptKnownHost: 'repos.known_hosts',
   deleteKnownHost: 'repos.known_hosts',
   testGitRemote: 'repos.known_hosts',
+  // VM-2176/VM-2179: may pin a host key (accept_host_key); its own capability so allow_all opens it to the project's
+  // controller (repos.known_hosts also covers global routes, which a project controller never gets).
+  testRepoAccess: 'repos.test_access',
+  // VM-2185: a remote before its project exists (global, may pin a host key like the known-hosts routes).
+  testRemoteAccess: 'repos.known_hosts',
   // Nodes
   listNodes: 'nodes.read',
   getNode: 'nodes.read',
@@ -238,6 +243,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   setDangerSwitch: 'safety.danger_switches',
   // Accounts, integrations, automations
   listAccounts: 'accounts.read',
+  getProviderModels: 'accounts.read',
   getAccount: 'accounts.read',
   createAccount: 'accounts.edit',
   deleteAccount: 'accounts.edit',
@@ -246,6 +252,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   finishSetupToken: 'accounts.edit',
   cancelSetupToken: 'accounts.edit',
   refreshAccountLimits: 'accounts.edit',
+  checkAccountLogin: 'accounts.edit',
   wipeNodeAccounts: 'accounts.edit',
   listGitProviders: 'integrations.read',
   getGitProvider: 'integrations.read',
@@ -334,6 +341,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   // Secrets and tokens
   listSecrets: 'secrets.write',
   putSecret: 'secrets.write',
+  generateSshKey: 'secrets.write',
   patchSecret: 'secrets.write',
   deleteSecret: 'secrets.write',
   cleanupSecrets: 'secrets.write',
@@ -415,6 +423,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   testMatrix: 'owner.devices',
   testSmtp: 'owner.devices',
   testWebhook: 'owner.devices',
+  testIntegrationNotify: 'owner.devices',
   getPreferences: 'owner.preferences',
   patchPreferences: 'owner.preferences',
   takeoverRun: 'owner.conversation',

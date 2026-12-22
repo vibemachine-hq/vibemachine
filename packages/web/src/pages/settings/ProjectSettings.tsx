@@ -8,6 +8,7 @@
  * template (VM-776). The Danger zone
  * turns the project's danger switches on (owner password, auto-revert) / off, archives and deletes the project.
  */
+import { OnDemand, useKitMode } from '../../ui/simple.js';
 import { ReposPage } from '../repos/ReposPage.js';
 import { DanglingProvider } from '../../ui/dangling.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -49,6 +50,7 @@ import { PermissionsSettings } from './PermissionsSettings.js';
 import { UnknownSectionNote, useFixUnknownSection } from './UnknownSection.js';
 import { DormantPill } from '../workshop/WorkshopSummary.js';
 import { MODEL_TABLE_KEYS, ModelTable } from './ModelTable.js';
+import { NotificationTableCard, notificationTableKeys } from './NotificationsSettings.js';
 import { ConfigChangesProvider, RecentChangesPanel, useConfigChanges } from '../../ui/ConfigChanges.js';
 
 /** `mcp.<mode>` lists (MCP matrix, task 138) and `prompt_builder` (Prompts, task 143) have their own editors. */
@@ -170,6 +172,7 @@ export function ProjectSettings({ project }: { project: Project }) {
         onRetry={() => void doc.refetch()}
       />
     ) : null;
+  const plainNav = useKitMode() === 'simple';
   const counts = new Map<string, number>();
   counts.set(
     'general',
@@ -203,11 +206,13 @@ export function ProjectSettings({ project }: { project: Project }) {
             simpleKeys={SIMPLE_SECTIONS}
             items={NAV.map((n) => ({
               ...n,
-              badge: counts.get(n.key) ? (
-                <span className="font-mono text-[11px] text-blue" title="Project overrides">
-                  {counts.get(n.key)}
-                </span>
-              ) : undefined,
+              // The override count is a layering concept: expert only (VM-2206).
+              badge:
+                counts.get(n.key) && !plainNav ? (
+                  <span className="font-mono text-[11px] text-blue" title="Project overrides">
+                    {counts.get(n.key)}
+                  </span>
+                ) : undefined,
             }))}
           />
           <div className="flex min-w-0 flex-1 flex-col gap-3">
@@ -333,15 +338,18 @@ function General({
   const base = `/projects/${encodeURIComponent(project.slug)}/settings`;
   const sync = useConfigSync(project.id, doc?.version).data;
   const pendingSync = editing.pending.get('config_sync.enabled');
+  const plain = useKitMode() === 'simple';
   return (
     <div className="flex flex-col gap-3">
       <Card>
         <CardHeader title="Project" />
         <dl className="py-2">
           <Fact label="Name">{project.name}</Fact>
-          <Fact label="Slug · key prefix">
-            <span className="font-mono text-[12px]">{`${project.slug} · ${project.key_prefix}`}</span>
-          </Fact>
+          {plain ? null : (
+            <Fact label="Slug · key prefix">
+              <span className="font-mono text-[12px]">{`${project.slug} · ${project.key_prefix}`}</span>
+            </Fact>
+          )}
           <Fact label="Status">
             {/* One state per project (VM-423, VM-1260): a dormant workshop is "dormant" here too, as in the header. */}
             {project.dormant_since && project.status === 'active' ? (
@@ -358,13 +366,22 @@ function General({
               <ConfigSyncFact status={sync} href={`${base}?setting=config_sync.enabled`} />
             </Fact>
           ) : null}
-          <Fact label="Overridden here">
+          <Fact label={plain ? 'Set for this project' : 'Overridden here'}>
             {failed ? (
               <span className="text-red">unknown — the project&rsquo;s settings could not be loaded</span>
             ) : !doc ? (
               <span className="text-tx3">Loading…</span>
             ) : overrides.length === 0 ? (
               <span className="text-tx3">nothing — this project uses the platform settings</span>
+            ) : plain ? (
+              // Simple mode (VM-2206): a count that jumps to the first one, not raw keys and values.
+              <Link
+                to={`${base}?setting=${encodeURIComponent(overrides[0]!.path)}`}
+                className="text-blue hover:underline"
+                data-testid="project-overrides-count"
+              >
+                {`${overrides.length} setting${overrides.length === 1 ? '' : 's'} set for this project`}
+              </Link>
             ) : (
               <span className="flex flex-wrap gap-x-3 gap-y-0.5">
                 {overrides.map((r) => (
@@ -382,9 +399,21 @@ function General({
           </Fact>
         </dl>
       </Card>
-      {failed ? null : <MemoryStatsCard project={project} doc={doc} />}
-      <SaveAsTemplateCard project={project} />
-      <ExportProjectCard project={project} />
+      {failed || plain ? null : <MemoryStatsCard project={project} doc={doc} />}
+      {/* Simple mode (VM-2206): the occasional actions folded into one line. */}
+      {plain ? (
+        <OnDemand label="More: save as template, export">
+          <div className="flex min-w-0 flex-col gap-3">
+            <SaveAsTemplateCard project={project} />
+            <ExportProjectCard project={project} />
+          </div>
+        </OnDemand>
+      ) : (
+        <>
+          <SaveAsTemplateCard project={project} />
+          <ExportProjectCard project={project} />
+        </>
+      )}
       {doc ? (
         <SettingsGroups
           rows={rows}
@@ -428,8 +457,10 @@ function General({
                 rulesHref={`${base}?setting=model_policy.rules`}
               />
             ),
+            // The event x channel table (VM-1734), as on the platform page (VM-1758).
+            notifications: <NotificationTableCard rows={rows} editing={editing} />,
           }}
-          replaced={MODEL_TABLE_KEYS}
+          replaced={[...MODEL_TABLE_KEYS, ...notificationTableKeys(rows)]}
         />
       ) : null}
     </div>

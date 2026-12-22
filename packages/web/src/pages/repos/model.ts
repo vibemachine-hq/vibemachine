@@ -370,3 +370,38 @@ export function mirrorFormError(
   if (original === null && mirrors.length >= 10) return 'A repo has at most 10 mirrors.';
   return null;
 }
+
+/** Git provider kinds the master installs webhooks on (task VM-14/781; `POST /projects/:id/git/webhooks`). */
+export const WEBHOOK_KINDS: ReadonlySet<string> = new Set(['gitea', 'forgejo', 'github', 'gitlab', 'bitbucket']);
+
+/** How long Install webhooks waits for the provider's test delivery (VM-2195). */
+export const WEBHOOK_PING_WAIT_S = 20;
+
+/**
+ * What the install's test delivery says (VM-2195): the tone of the line and its text. `url` is the hook URL the git
+ * server was given.
+ */
+export function webhookPingText(
+  ping: 'received' | 'not_received' | 'sent' | 'not_sent' | undefined,
+  url: string,
+): { tone: 'green' | 'red' | 'tx3'; text: string } {
+  switch (ping) {
+    case 'received':
+      return { tone: 'green', text: 'Test delivery received: the git server reaches VibeMachine.' };
+    case 'not_received':
+      return {
+        tone: 'red',
+        text:
+          `No test delivery within ${WEBHOOK_PING_WAIT_S} s. The git server cannot reach ${url}, or it signs with ` +
+          'another secret. Give an address it reaches above and install again, or set the integration to Automatic ' +
+          'so VibeMachine polls.',
+      };
+    case 'sent':
+      return { tone: 'tx3', text: 'Test delivery sent.' };
+    default:
+      return {
+        tone: 'tx3',
+        text: 'This git server sends no test delivery: the integration card shows the next real delivery.',
+      };
+  }
+}

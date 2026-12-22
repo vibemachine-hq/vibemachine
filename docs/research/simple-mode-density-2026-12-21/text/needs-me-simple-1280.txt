@@ -1,0 +1,103 @@
+6 owner actions across projects · most blocking first
+Accept all recommended (2)
+Every project
+Global
+Shop
+Квартирна бухгалтерія — облік комунальних платежів і лічильників
+All
+6
+Questions
+2
+Approvals & checks
+1
+Health
+3
+Approval
+blocking
+Shop
+·
+1 min ago
+Open
+Deploy v1.4 of Shop to production
+
+Blocks
+SHO-1 Checkout: apply VAT per country (in progress)
+
+Show details
+Approve
+Reject…
+Add note
+Approvals never auto-answer
+gate deploy
+Health
+urgent
+Global
+·
+just now
+Open
+Node pi5-master is offline
+
+Blocks
+node pi5-master
+
+Show details
+Got it
+Open in Inbox
+Health
+urgent
+Global
+·
+1 min ago
+Open
+The master was unreachable for 12 min
+Show details
+Got it
+Open in Inbox
+Question
+urgent
+Квартирна бухгалтерія — облік комунальних платежів і лічильників
+·
+1 min ago
+Open
+Як округлювати суми до сплати: до копійок чи до гривні? This decides the invoice layout for every month.
+
+Blocks
+KB-1 Імпорт показників лічильників з фото (OCR) та перевірка аномалій (in progress)
+
+Recommended Round to kopecks (exact)
+
+Show details
+A
+Round to kopecks (exact)
+RECOMMENDED
+B
+Round up to hryvnia
+Add note
+Limit
+Global
+·
+1 min ago
+Open
+codex-pi reached its 5 h limit
+Show details
+A
+OK
+Add note
+No default · waits for you
+Assumption
+Shop
+·
+1 min ago
+Open
+Used the EU VIES rates table for VAT; non-EU countries fall back to 0 % with a warning in the log
+
+Blocks
+SHO-1 Checkout: apply VAT per country (in progress)
+
+Recommended OK
+
+Show details
+OK
+Change…
+Add note
+confirms itself in 1 d 22 h

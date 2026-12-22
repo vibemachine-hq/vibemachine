@@ -55,6 +55,11 @@ export interface RuntimeSpec {
   stdin?: string;
   /** Keep stdin open after `stdin` (task 316); the handle's `write` / `endInput` feed and close it. */
   stdinOpen?: boolean;
+  /**
+   * Stdin through a relay that outlives the node process (VM-1673): `dir` is a prepared relay dir on the node
+   * (`stdin-relay.ts`), mounted at `target`; the runtime wraps argv in the relay and writes input into its pipe.
+   */
+  stdinRelay?: { dir: string; target: string };
   files?: Readonly<Record<string, string>>;
   /**
    * Host path (`bind`, default) or named volume (`volume`, e.g. a per-project cache) → runtime path, read-only by
@@ -177,6 +182,11 @@ export interface RuntimeHandle {
    * its stdout. Rejects when the instance is gone.
    */
   exec?(argv: readonly string[]): Promise<string>;
+  /**
+   * Where the output consumed so far ends (VM-1673: the host runtime's byte offsets), for a later node process to
+   * re-adopt the instance from exactly there; read after each line. Absent: lines are counted instead.
+   */
+  cursor?(): string;
 }
 
 export interface RuntimeInstance {
@@ -193,10 +203,14 @@ export interface Runtime extends Extension<RuntimeCapabilities> {
   /** Labelled instances this runtime manages. */
   list(): Promise<RuntimeInstance[]>;
   /**
-   * Re-adopts an instance a previous node process started (VM-1661): its output after the first `skipLines` lines, its
-   * exit, stop. No stdin. Runtimes whose instances die with the node process do not have it.
+   * Re-adopts an instance a previous node process started (VM-1661): its output after the first `skipLines` lines (or
+   * after `cursor`, VM-1673), its exit, stop; `write`/`endInput` while the instance's stdin relay still takes input.
+   * Runtimes whose instances die with the node process do not have it.
    */
-  adopt?(id: string, opts?: { skipLines?: number }): Promise<RuntimeHandle & { running: boolean }>;
+  adopt?(
+    id: string,
+    opts?: { skipLines?: number; cursor?: string; stdinDir?: string },
+  ): Promise<RuntimeHandle & { running: boolean }>;
   /**
    * What this runtime cannot enforce of `spec` (task VM-2167: the macOS host runtime has no cgroups, no
    * NoNewPrivileges, no mount namespace): short phrases the run's stamp lists. Absent or empty = everything enforced.

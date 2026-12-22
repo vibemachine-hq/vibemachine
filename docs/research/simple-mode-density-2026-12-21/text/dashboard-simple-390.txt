@@ -1,0 +1,186 @@
+0 running · no node ready · 3 away · 1 sess.
+6 need you · 3 urgent
+0 done
+1.9M tok
+
+Status · 2 open causes
+The master was unreachable for 12 min
+for 2 min
+Node pi5-master is offline
+for 1 min · seen 1 min ago
+Get to the first run
+4 of 5 done
+Code and password
+(done)
+Signed in as the owner.
+AI account
+(done)
+A Claude or Codex sign-in, or an API key.
+First project
+(done)
+Квартирна бухгалтерія — облік комунальних платежів і лічильників
+First task
+(done)
+1 in Квартирна бухгалтерія — облік комунальних платежів і лічильників
+5
+Ready check and first run
+running…
+Open the run
+Needs you
+6 open
+urgent question
+Як округлювати суми до сплати: до копійок чи до гривні? This decides the invoice layout for every month.
+Квартирна бухгалтерія — облік комунальних платежів і лічильників
+·
+2 min ago
+Got it
+urgent system health
+The master was unreachable for 12 min
+global
+·
+2 min ago
+Got it
+urgent system health
+Node pi5-master is offline
+global
+·
+1 min ago
+Live runs
+4
+Sync Music
+dev
+33 min
+SM-1 Playlist sync: resume after network loss
+pi5-master
+claude-max
+·
+claude-opus-5-5
+50k tok
+0
+Node pi5-master unreachable · last seen 3 min ago — the run is lost if it does not come back.
+Global controller
+controller
+14 min
+Controller session
+pi5-master
+claude-max
+·
+claude-sonnet-5-5
+7.2k tok
+0
+Node pi5-master unreachable · last seen 3 min ago — the run is lost if it does not come back.
+Квартирна бухгалтерія — облік комунальних платежів і лічильників
+test
+103 min
+KB-1 Імпорт показників лічильників з фото (OCR) та перевірка аномалій
+pi5-master
+claude-max
+·
+claude-sonnet-5-5
+26k tok
+0
+Node pi5-master unreachable · last seen 3 min ago — the run is lost if it does not come back.
+Shop
+dev
+36 min
+SHO-1 Checkout: apply VAT per country
+pi5-master
+claude-max
+·
+claude-opus-5-5
+58k tok
+0
+Node pi5-master unreachable · last seen 3 min ago — the run is lost if it does not come back.
+Nodes
+all
+pi5-master
+unreachable
+3 runs · 1 session
+Offline — no heartbeat
+CPU
+43%
+RAM
+4.5/8 GB
+Temp
+64°C
+last seen 3 min ago
+Accounts · 5 h window
+all
+claude-max
+claude
+16%
+5 h
+878k tok · $4.18
+
+5 h lasts until the reset (17:26)
+weekly lasts until ~Tue 16:47 at this pace
+
+codex-pi
+codex
+limited
+unknown
+5 h
+0 tok · until 16:36
+
+limited until 16:36
+
+Recent activity
+all
+TODAY
+15:27
+doctor.completed
+
+self-test (first start): 1 failing, 0 warnings, 14 ok
+
+system
+15:27
+inbox.updated
+
+Node pi5-master is offline
+
+system
+open →
+15:27
+inbox.created
+Квартирна бухгалтерія — облік комунальних платежів і лічильників
+
+Weekly report: Квартирна бухгалтерія — облік комунальних платежів і лічиль… — nothing done · $0.44
+
+system
+open →
+15:27
+inbox.created
+Shop
+
+Weekly report: Shop — nothing done · $1.56
+
+system
+open →
+15:27
+integration.health
+
+integration codex-pi is ok
+
+system
+integration →
+15:27
+integration.health
+
+integration claude-max is ok
+
+system
+integration →
+15:27
+integration.health
+
+integration webpush is ok
+
+system
+integration →
+15:27
+integration.health
+
+integration builtin is ok
+
+system
+integration →

@@ -19,7 +19,10 @@ import {
   remotePath,
   retryAfterMs,
   WEBHOOK_FRESH_MS,
+  WEBHOOK_SILENT_AFTER_MS,
+  webhookHealthKey,
 } from './git-poll.js';
+import { WEBHOOK_PING_WAIT_MS } from '@vibem/shared';
 import { IntegrationService } from './service.js';
 
 const sha = (c: string) => c.repeat(40);
@@ -305,6 +308,73 @@ describe('IntegrationPoller (VM-859)', () => {
     await p.tick();
     expect(gh.calls.length).toBe(2);
     expect(integrations.get('gh').events?.active).toBe('poll');
+  });
+
+  it('webhooks (VM-2195): install time, no delivery since install, rejected deliveries on the view', () => {
+    integrations.patch('gh', { settings: { owner: 'acme', events: 'webhook' } }, undefined, 'owner');
+    const p = poller();
+    p.noteInstalled(projectId);
+    const installedAt = new Date(clock).toISOString();
+    expect(integrations.get('gh').events).toMatchObject({
+      webhook_installed_at: installedAt,
+      no_delivery_since_install: false,
+      webhooks_rejected: 0,
+      last_rejected_at: null,
+    });
+    p.noteRejected(projectId);
+    clock += WEBHOOK_PING_WAIT_MS;
+    p.noteRejected(projectId);
+    expect(integrations.get('gh').events).toMatchObject({
+      no_delivery_since_install: true,
+      webhooks_rejected: 2,
+      last_rejected_at: new Date(clock).toISOString(),
+    });
+    p.noteWebhook(projectId);
+    expect(p.lastWebhook(projectId)).toBe(clock);
+    expect(integrations.get('gh').events?.no_delivery_since_install).toBe(false);
+  });
+
+  it('webhook mode (VM-2195): a merge VibeMachine pushed that brought no delivery opens a health item', async () => {
+    integrations.patch('gh', { settings: { owner: 'acme', events: 'webhook' } }, undefined, 'owner');
+    const item = () => mdb.repos.inbox.list({ type: 'health' }).find((i) => i.dedup_key === webhookHealthKey(row().id));
+    const merge = () =>
+      events.publish({
+        type: 'run.merged',
+        actor: 'system',
+        project_id: projectId,
+        summary: 'merged',
+        data: { repo: 'app', result: { sha: sha('e') } },
+      });
+    // A merge before the poller started is not counted (deliveries are counted from its start).
+    clock = Date.parse(merge().ts) + 500;
+    const p = poller();
+    const at = Date.parse(merge().ts);
+    clock = at + WEBHOOK_SILENT_AFTER_MS - 1000;
+    await p.tick();
+    expect(item()).toBeUndefined(); // within the grace
+    clock = at + WEBHOOK_SILENT_AFTER_MS + 1000;
+    p.noteRejected(projectId);
+    await p.tick();
+    expect(item()).toMatchObject({ status: 'open', title: 'Webhooks of integration gh deliver nothing' });
+    expect(item()!.context).toContain('pushed to app (project shop)');
+    expect(item()!.context).toContain('1 delivery was refused for a bad signature');
+    await p.tick();
+    expect(
+      mdb.repos.inbox.list({ type: 'health' }).filter((i) => i.dedup_key === webhookHealthKey(row().id)),
+    ).toHaveLength(1);
+    // A delivery resolves it.
+    p.noteWebhook(projectId);
+    await p.tick();
+    expect(item()!.status).toBe('resolved');
+    // Not in webhook mode: never raised (polling takes over).
+    integrations.patch('gh', { settings: { owner: 'acme', events: 'auto' } }, undefined, 'owner');
+    const q = poller();
+    await q.tick();
+    expect(
+      mdb.repos.inbox
+        .list({ type: 'health', status: 'open' } as never)
+        .some((i) => i.dedup_key === webhookHealthKey(row().id)),
+    ).toBe(false);
   });
 
   it('a low budget shows on the view, raises one health item and stops polls until the reset', async () => {

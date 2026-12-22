@@ -451,8 +451,8 @@ one project.
   shedding); host runs have no live limits and are skipped.
   The node daemon is `vibem-node` (`join`, `run`) from `packages/node`; its config with the node token lives in
   `~/.config/vibemachine/node.json` (0600, `$VIBEM_NODE_CONFIG`). Runs → `lost` after the grace period arrives with
-  the runtime (task 36/39). Only Docker runs outlive their node process (re-adopted at the next start, VM-1661, §6.1
-  step 4): at start a node removes its other orphan run/job containers, the session dirs of runs without a running
+  the runtime (task 36/39). Docker runs and host runs outlive their node process (re-adopted at the next start, VM-1661,
+  VM-1673, §6.1 step 4): at start a node removes its other orphan run/job containers and units, the session dirs of runs without a running
   container and treats spooled transcripts of earlier runs as closed (replayed, then deleted once acknowledged; task
   274). **Lost runs' work is salvaged first (task VM-155,
   owner 2026-11-30):** while a run's session lives the node keeps its bookkeeping (`<data>/terminals/runs/<id>.json`:
@@ -1341,7 +1341,8 @@ protocol mismatch, or when it lacks the master's run image (`VIBEM_RUN_IMAGE`, f
 anyway. The master's in-process node is never updated (`hello.capabilities.in_process`: a no-op job). Images (VM-1581):
 the published refs the master runs itself, `VIBEM_IMAGE` and `VIBEM_RUN_IMAGE` (GHCR, digest-pinned, multi-arch,
 pulled anonymously); nothing is looked up or built in a registry. A master on a local (unpublished) build answers 409
-`local_build` ("this master runs a local build … nodes are updated with the deploy scripts") and builds nothing. The node is cordoned and its active runs awaited (`force` does not wait; up to 6 h) — except the runs its heartbeat lists as `adoptable_runs` (VM-1661: Docker runs the restarted node re-adopts, §6.1 step 4), which go on across the update; host runs, interactive sessions and runs with Docker-in-run are still drained. A connected node
+`local_build` ("this master runs a local build … nodes are updated with the deploy scripts") and builds nothing. The node is cordoned and its active runs awaited (`force` does not wait; up to 6 h) — except the runs its heartbeat lists as `adoptable_runs` (VM-1661: Docker runs the restarted node re-adopts, §6.1 step 4), which go on across the update; only runs the node cannot re-adopt (an attached browser session, an interactive session
+without a stdin relay, the macOS host runtime, older nodes) are still drained. A connected node
 gets `node.self_update` with the run image as well (pulled and tagged `VIBEM_RUN_IMAGE`'s name); a node refused for its
 protocol is reached through the **update offer**: the master remembers the mismatch and, while the job waits (20 min),
 puts `update {v, image, registry, username, password, run_image?, run_image_local?}` on the `protocol_mismatch` error
@@ -1665,6 +1666,12 @@ were numbered in creation order; the owner changes it in the account's edit dial
 Credentials: either a **vault secret** (Claude `setup-token` or an API key; delivered per session as env over the node
 channel, usable on every node and in parallel) or a **node-local login** in `<node data>/accounts/<id>/` (Codex device
 login; the account is usable only on the nodes in `nodes[]`). Implemented in task 41 (`packages/master/src/accounts`).
+**Checked** (VM-2189): `checked_at` = the last time the provider accepted the credential. Add account checks an API
+key on save with the provider's model list (`POST /accounts {check: true}`, free, no tokens): a refused key (or a list
+that cannot be read) is shown in the dialog and nothing is added until the owner presses **Add anyway**. A Test's model
+list and a session that authenticated set it too; a new credential clears it. An `ok` account nothing has proven yet
+(no `checked_at`, no completed node login, no provider-reported limits) shows `not checked` instead of `ok`, and its
+integration health stays `unknown`; placement still uses it.
 
 ### 4.10 Memory
 `id, project_id, kind (decision|fact|run_summary|state|note), title, body, tags[], task_ids[], source (agent|owner|
@@ -1747,13 +1754,13 @@ modes:   # Settings › Work cycle › Run limits (VM-1739) with cycle.max_hours
   test:  { max_run_minutes: 60 }
   merge: { max_run_minutes: 30 }
 models:   # the model table (VM-1675, §17.23): per session mode and provider the model and effort; the only place they live
-  dev:        { claude: { model: claude-opus-5-5,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
-  test:       { claude: { model: claude-sonnet-5-5, effort: low },    codex: { model: gpt-6-luna, effort: medium } }
-  merge:      { claude: { model: claude-sonnet-5-5, effort: low },    codex: { model: gpt-6-luna, effort: medium } }
-  controller: { claude: { model: claude-opus-5-5,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
-  chat:       { claude: { model: claude-opus-5-5,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
-  research:   { claude: { model: claude-opus-5-5,   effort: high },   codex: { model: gpt-6-luna, effort: medium } }
-  design:     { claude: { model: claude-opus-5-5,   effort: high },   codex: { model: gpt-6-luna, effort: medium } }
+  dev:        { claude: { model: claude-opus-5-6,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
+  test:       { claude: { model: claude-sonnet-5-6, effort: low },    codex: { model: gpt-6-luna, effort: medium } }
+  merge:      { claude: { model: claude-sonnet-5-6, effort: low },    codex: { model: gpt-6-luna, effort: medium } }
+  controller: { claude: { model: claude-opus-5-6,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
+  chat:       { claude: { model: claude-opus-5-6,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
+  research:   { claude: { model: claude-opus-5-6,   effort: high },   codex: { model: gpt-6-luna, effort: medium } }
+  design:     { claude: { model: claude-opus-5-6,   effort: high },   codex: { model: gpt-6-luna, effort: medium } }
 # research/design: rows of the dev task types (VM-1957): a dev run of such a task starts from that row, not dev (they
 #   replaced the built-in "research/design task: stronger model" rules; a stored copy of those is dropped with a notice)
 # the run's provider picks the column: the provider of the account the run gets, the first serviceable account by
@@ -1793,7 +1800,7 @@ budget: { daily_usd: null, per_run_usd: null, task_cost_outlier: 3 }   # task_co
 model_policy:                   # §17.23 (task 175): first matching rule adjusts the model table's cell for one run
   rules:                        # default: dev attempts ≥ 2 → effort high; label
     - { when: { modes: [dev], sizes: [S], providers: [claude] },   # architecture → effort high; size S → sonnet;
-        set: { model: claude-sonnet-5-5 }, reason: "size S: cheaper model" }  # size L → effort high (VM-1674: no chore/budget rule)
+        set: { model: claude-sonnet-5-6 }, reason: "size S: cheaper model" }  # size L → effort high (VM-1674: no chore/budget rule)
 placement:
   dev:   { require: {}, prefer: {} }
   test:  { require: {}, prefer: {} }
@@ -1894,7 +1901,8 @@ duration (amount + min/hours/days + quick picks); time and time-window pickers (
 with inline create; provider, model (suggestions per provider, any id may be typed; the suggestions are exactly the
 providers' current models, `MODEL_CATALOG`, and the models they retired are `RETIRED_MODELS`, both in
 `packages/shared/src/config/controls.ts` (VM-1725): a field, a controller `/model` or a saved config layer (the patch
-answer's `warnings`, `<path>: <id> is retired (…) — use <model>`) that names a retired model gets a notice), effort (the levels the key's
+answer's `warnings`, `<path>: <id> is retired (…) — use <model>`) that names a retired model gets a notice; new Claude
+models the master read from the provider are added, see **Provider model list** in §6.4), effort (the levels the key's
 provider accepts), account (ordered list), node, project and timezone pickers; records/rule lists show a summary and
 open as JSON only behind "Edit as JSON". A nullable key whose control cannot be empty gets an on/off switch (off =
 `null`, shown with its `nullLabel`). Values are checked inline against the key's zod schema (`validateSetting`,
@@ -1905,7 +1913,13 @@ chain), the provenance badge, an `env` badge with the environment override, a `d
 registry key and fails if a key whose control is not `text` shows a free-text field.
 
 **Settings pages (tasks 548–550).** Platform and project Settings › General list the keys in the intent groups,
-Basic by default and every key under Advanced (`?advanced=1`); a project row says "overridden here" (Reset to
+Basic by default and every key under Advanced (`?advanced=1`). Basic (VM-1758) holds about ten controls, each in a
+group card or under a group title with an "All settings" link to that group in the Advanced view
+(`?advanced=1&group=<id>`): the work cycle (`workflow.mode`), the model table, `limits.on_limit`, `budget.daily_usd`,
+the run access ladder, `verification.level`, `guards.level`, `schedule.timezone` and `schedule.quiet_hours`, and the
+notification table (`notifications.routes.*`, also the one editor of the routes and approval flags in the groups);
+groups without a Basic control are left out (one line at the end shows them all). The `basic` marks in `meta.ts` (and
+docs/CONFIG.md) are exactly these keys. A project row says "overridden here" (Reset to
 inherited) or "inherited from platform" (link to the platform value). `?setting=<key>` jumps to a key (opening
 Advanced when needed). The Advanced group (internal tuning, VM-1731) is a closed section at the end in both views;
 `?setting=` to one of its keys opens it. A search box on both pages and the Ctrl K palette search labels, keys, descriptions and values
@@ -2107,16 +2121,38 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
    time limit (still counted from the container's start), the time-left warning, the egress sidecar and project
    network, and finishes the run as usual (exit report, post-run git). The run log gets a `session` warning naming
    the restart, the line the transcript continues after and the gap. Docker closed the session's stdin with the old
-   attach (`StdinOnce`: the EOF a CLI needs to end), so an adopted session takes no steer or live input; its turn's
-   result arms the exit timer as for a closed stdin (VM-966). A master that ended the run meanwhile (lost after the
+   attach (`StdinOnce`: the EOF a CLI needs to end), so an adopted session without a stdin relay (below) takes no steer
+   or live input; its turn's result arms the exit timer as for a closed stdin (VM-966). A master that ended the run meanwhile (lost after the
    grace, stopped) refuses: the container is stopped and its work salvaged (VM-155). A master too old for `adopt`
    gets the run stopped and finished normally (post-run git). Docker-in-run (task 97): the proxy socket lives in a
    directory of its own (`<session>/docker/docker.sock`, else `<data>/sock/<run>/docker.sock`) that the container
    mounts at `/run/vibem-docker` (`DOCKER_HOST=unix:///run/vibem-docker/docker.sock`; the socket file is also mounted
    at `/var/run/docker.sock` for tools that ignore `DOCKER_HOST`, which loses it at a restart): a re-adopting node
-   starts the run's proxy again on the same path, with the tags the run created (VM-884). Not adopted, and reaped +
-   salvaged as before: host runs (systemd units), interactive sessions (they resume from idle), runs with an attached
-   browser session, and runs whose container is gone. The heartbeat lists the
+   starts the run's proxy again on the same path, with the tags the run created (VM-884).
+   **Stdin relay (VM-1673):** a session with live input (steer, chat messages) reads its stdin from a relay inside the
+   session instead of a pipe of the node process: the node prepares an io dir (`<session>/io`, mounted at
+   `/run/vibem-io`) with a named pipe `stdin`, and the command runs as `sh -c <relay> vibem-stdin <io dir> <argv…>`,
+   which copies the pipe into the command's stdin with `cat` in a loop: when the node process goes, its end of the
+   pipe closes, `cat` ends and the loop opens the pipe again for the next node process; only the end marker
+   `stdin.eof`, which the node writes before it closes its end on purpose (`endInput`), ends the loop and gives the
+   command its EOF. The container's own stdin then carries the secrets line only. A re-adopted session with a relay
+   takes input again (steer, chat messages; its message and result counts are in the adoption state), and an
+   interactive session with one is adopted like any run. Linux nodes only (the pipe is shared through a bind mount, so
+   the containers must run on the node's kernel: not with a daemon that says it is Docker Desktop;
+   `VIBEM_STDIN_RELAY=0` turns it off); a shared session container
+   (the global controller's chats, VM-2121) has none.
+   **Host runs (VM-1673):** a host run's systemd unit no longer depends on the node process: `systemd-run` starts it
+   without `--wait`/`--pipe`, its stdout and stderr are appended to files in the unit's dir
+   (`<data>/runtime/host/runs/<unit>/out.log`, `err.log`; `StandardOutput=append:`), its stdin is the relay above
+   (the io dir bound at `/vibem/io`, `StandardInput=null`), and the node polls the unit's state for its end (a unit
+   that exited 0 is unloaded, which reads as exit 0; a failed one keeps its exit status or signal). Output is read
+   from the files as the reader asks for it, so a stalled reader holds nothing and the command never waits for it.
+   The adoption state of a host run names its unit and the byte offsets of both files the transcript has
+   (`cursor`); a re-adopting node reads on from there (no repeated lines) and keeps the unit's terminals (its user and
+   workspace). The unit's state file keeps what `exec` needs (user, cwd, plain env; no secrets).
+   Not adopted, and reaped + salvaged as before: runs with an attached browser session (it lives in the node process),
+   interactive sessions without a stdin relay (they resume from idle), runs of a runtime whose sessions are node
+   child processes (the macOS host runtime), and runs whose container or unit is gone. The heartbeat lists the
    adoptable runs (`adoptable_runs`): a node update waits only for the others (§4.7.0).
 5. Adapter starts the CLI with the assembled prompt (§6.3); events stream to the master.
 6. On exit: push agent branches, report commits, usage, progress; master merges (§6.5), updates tasks, decides next.
@@ -2140,7 +2176,8 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
    one `proxy view (<why>)` line (task VM-1716): bytes read from the upstream vs written to the client, the time of the
    last read and write, the upstream answer's state and kernel recv-q, the proxy's own write buffer and the client
    socket's kernel send-q (from `/proc/net/tcp`, what `ss` shows), and a verdict — the upstream stopped sending, the
-   proxy holds unwritten bytes, or the client side takes none (client or network).
+   proxy holds unwritten bytes, the client side takes none (client or network), or (VM-2181) the upstream's answer was
+   complete and handed on in full, so the client only closed before the end of the response.
 
 ### 6.2 Mode choice (per project, at run start)
 **Pause points** (task VM-95, opt-in; nothing pauses by itself without one): the owner — or a controller on the owner's
@@ -2666,6 +2703,12 @@ dev|test|merge] [--global]`.
   fix); only failures after the last hold count again. A setup failure while a hold is active is covered by it: no
   stall item for the same runs (one item per cause, VM-1806). `GET /scheduler` (and the project page line) shows the project
   as `waiting` with "waiting after setup failure: <error>".
+  A post-run push the remote refuses for auth/permission (VM-2182, `runs/push-denied.ts`: a read-only token or deploy
+  key; the node's `git_errors` entry `<repo>: git push failed: …` with 401/403, Forbidden, permission denied, read
+  only…) ends a dev/test/merge run `failed` (never merged) with the reason `push denied by the remote: <repo>: <the
+  remote's message>`; its tasks go back to `ready` without an attempt counted, and it counts as a setup failure though
+  its agent ran: the second in a row holds the project with the item "<project>: the credential of <repo> cannot push"
+  and the fix (a token or key with write access, Repos page). Such a run does not end a hold.
 - Automatic setup retries (task VM-1744, `packages/master/src/runs/setup-retry.ts`): a dev/test/merge/research/design
   run that fails before its agent started with a **transient** cause — a clone that stalled or was cut, a git or
   registry 5xx/429, a network timeout or reset, a clone container stopped from outside (exit 143/137), a node not
@@ -2773,6 +2816,36 @@ dev|test|merge] [--global]`.
   only the account's credential (no project secrets). The windows the call reports (Claude stdout, Codex rollout) are
   stored like a session's; the request waits for the answer (≤ 3 min) and returns `{status ok|failed, reason, node,
   windows, account}`; `account.limits_refreshed` is audited. One refresh per account at a time (409 `busy`).
+  **Login check** (VM-2208): an expired or revoked subscription login used to show only when a run failed to
+  authenticate with it. Every 6 h (first 10 min after start) the master proves each enabled Claude/Codex account that
+  is not `invalid` with calls that spend **no** limits, skipping a login a session or check proved within 3 h: a vault
+  API key with the provider's model list (as on save); a vault Claude setup token with `GET
+  api.anthropic.com/api/oauth/usage` (OAuth bearer; 2xx or a scope 403 `permission_error` = accepted, 401
+  `authentication_error` = refused); a node login with `account.auth_check` to each connected node that holds it and
+  sends `hello.capabilities.account_auth_check` (additive, no protocol bump). The node reads the login's credential
+  file under its single-writer lock (a session holds it → `unchecked`) and, while the file's access token has not
+  expired, asks the provider's usage endpoint (Claude `api/oauth/usage`, Codex `chatgpt.com/backend-api/wham/usage`):
+  2xx = `ok`, 401 = `refused`, else `unchecked`. It never refreshes a token (a rotated refresh token lost on the way
+  would burn the login), so an expired access token is `unchecked`. `ok` sets `checked_at` / the node's `last_ok_at`;
+  `refused` turns the account (vault credential) or its login on that node `invalid` with the usual re-login item,
+  worded as found by a login check; `unchecked` changes nothing. The doctor's `account` check fails for a node login
+  refused on every node it has, warns while other nodes or a vault credential still work, and names when the login was
+  last proven. Off on test masters (`VIBEM_TESTING=1`) unless `VIBEM_ACCOUNT_LOGIN_CHECK=1`;
+  `VIBEM_ACCOUNT_LOGIN_CHECK=0` turns it off. The owner runs the same check of one account at any time (VM-2209):
+  **Check login** beside Refresh limits on the AI accounts page (simple mode: in the account's menu), `POST
+  /accounts/:id/check-login` or `vibem account check <a>`; it also checks logins proven lately, answers each outcome
+  and the stored account, and is refused (409, reason `busy`) while a check of the account runs. Available on every
+  master, also where the periodic pass is off.
+  **Provider model list** (VM-2218, `packages/master/src/integrations/model-catalog.ts`): with an enabled Claude API-key
+  account that is not `invalid`, the master reads Anthropic's `GET /v1/models` (free, no tokens) once a day; it looks
+  hourly (first 1 min after start) whether a read is due, so a failed read, which keeps the previous list, is retried
+  after an hour. The list is stored in `<data dir>/provider-models.json` and served by `GET /provider-models`; without
+  such an account nothing is called and it is empty. The web pickers and the controller's `/model` add its new models
+  after the maintained Claude ones, with the hint "from the provider" (`mergeModelCatalog`): a model is new when it was
+  released after the newest maintained model of its family (the API also lists older models), and never when it is
+  retired. Subscription logins have no API key, so `MODEL_CATALOG` stays the fallback and the only source of hints,
+  aliases and order; a model without an entry in `pricing.ts` gets no cost estimate. Off on test masters
+  (`VIBEM_TESTING=1`) unless `VIBEM_MODEL_LIST_CHECK=1`; `VIBEM_MODEL_LIST_CHECK=0` turns it off.
 - Budgets (task 55, `packages/master/src/usage/budget.ts`), checked after every recorded usage event and before the
   scheduler starts a project: a run whose cost reaches the project's effective `budget.per_run_usd` is stopped (reason
   `budget: …`) with one non-blocking `limit` item; the next run has a fresh budget. `budget.daily_usd` set in the
@@ -2985,7 +3058,14 @@ dev|test|merge] [--global]`.
   type `merge`, priority 0, label `merge`, the branch's files and how to merge it) and seeds the project's
   agent-editable prompt `merge-rules` (the `merge.md` above), which merge runs get in their prompt. The run's tasks
   in `review` get a dependency on that merge task (VM-529): their work is not on `merge_to` until it is merged, so test
-  runs wait for it (a merge task in `review` or `done` satisfies it). **Test runs get only merged work (VM-529):**
+  runs wait for it (a merge task in `review` or `done` satisfies it). A merge the remote refuses (VM-2183,
+  `mergeRefusedByRemote`: branch protection, rulesets, a pre-receive hook, a credential without push to `merge_to`;
+  not a moved `merge_to` or a network error) files the same merge task in `backlog` with label `merge-blocked` (the
+  remote's message and the fixes; no run starts it before the owner makes it ready), the run's review tasks depend on
+  it and get a `merge blocked: <repo> — …` note on top of their handoff, and one `health` inbox item per repo (key
+  `merge-refused:<project>:<repo>`) names `merge_to`, the message and the fixes: let the VibeMachine user push to
+  `merge_to`, pull-request mode, or another `merge_to`. A failed merge's run-log hint names its merge task only when
+  there is one. **Test runs get only merged work (VM-529):**
   `tasks/next?mode=test` (also a test run's own task and its prompt's review queue) skips a review task whose newest
   work run is still active (its branch merges when that run ends) or was lost less than 24 h ago with no merge task
   it depends on in `review`/`done` (the salvaged branch becomes a merge task first, VM-528); the explain reason says
@@ -3414,6 +3494,7 @@ event's `data.placement`.
   `force`; `projects.delete_own`: deleting a project it did not create; global controller also `schedules.edit`:
   global schedules, `projects.create`: projects with a git provider or repo credentials) and the capability of every
   owner-only route off the never-list (`allowAllOpens`; every such route has one: `repos.admin`, `repos.known_hosts`,
+  `repos.test_access` (VM-2179: test-access of a project repo, so a project controller gets it),
   `integrations.create`, `runs.chat_requests`, `inbox.triage`, `inbox.needs_me`, `tasks.lookup`, `tasks.gate_report`,
   `tasks.quarantine`, `projects.export`/`trash`/`admin`/`promote`, `system.backups`/`admin`, `config.transfer`, …); a
   project controller gets only capabilities whose owner-only routes all name a project object in their path, so the
@@ -4425,8 +4506,11 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   stores the latest result per node (`mcp_checks`), raises one `node` inbox item when an enabled server starts failing
   on a node, and `GET /projects/:id/mcp?mode=[&node=]` leaves out servers whose latest check failed (on that node, or on
   every node that checked them; `failing`) and sums `schema_tokens` (largest successful check per server; `unchecked`
-  lists the rest). Checks are on demand (`vibem mcp check`); a server with a node install is checked against its
-  installed version (task 257).
+  lists the rest). Checks run on demand (`vibem mcp check`), after a save in the MCP drawer (VM-2186) and daily
+  (VM-2193: enabled catalog servers a mode list of an active project names, failing ones included, on every connected
+  node whose latest check is 24 h old; hourly ticks, the built-in `vibem` server and integration entries left out); a
+  server with a node install is checked against its installed version (task 257). A server a run goes without (a
+  `{{secret:…}}` or `${VAR}` it cannot resolve, a clash) is a `tools` warning in the run's log (VM-2193).
 - Implemented (task VM-1666): the default `mcp.dev` / `mcp.test` lists name `gitea`, which only fits a Gitea repo
   host. While a mode's list is the default one, `gitea` follows the project's repo host: kept for a Gitea host, left
   out for GitHub, GitLab, the built-in git or no host (GitHub/GitLab servers come from their integration's "MCP for
@@ -4537,8 +4621,11 @@ service worker, Web Push — M6) are offered only on HTTPS/localhost and say so 
 **PWA (task 85):** `manifest.webmanifest` (standalone, theme `#0D0F12`, any + maskable PNG icons, shortcuts Inbox and
 Projects) and a hand-written service worker `/sw.js` (production builds, secure contexts only): `/api/*` and non-GET
 requests are never touched; navigations are network-first with the cached app shell as the offline fallback (the app
-then shows "Cannot reach the master"); hashed `/assets/*` cache-first (newest 120 kept); other static files
-stale-while-revalidate. "Install app" appears in the sidebar footer / phone More page while the browser offers it;
+then shows "Cannot reach the master"); hashed `/assets/*` cache-first (newest 120 kept); other static files (a path
+with a file extension) stale-while-revalidate. Anything else — app paths fetched as data, `only-if-cached` and range
+requests — the worker does not answer at all, and an answer it cannot serve falls back to the network (VM-2177).
+Transcripts kept live from the events socket (runs, controller chats) read again what they missed after a reconnect
+and on every poll while the socket is refused; their bar shows a "reconnecting"/"polling" mark meanwhile (VM-2177). "Install app" appears in the sidebar footer / phone More page while the browser offers it;
 Settings › About › App explains the state (installed, available, iOS Share → Add to Home Screen, needs HTTPS).
 **Share target (task VM-1780):** the manifest's `share_target` (POST `/share`, multipart: `title`, `text`, `url`,
 `files` of `image/*`) puts the installed app into the OS share sheet (Android Chrome and other Chromium browsers; iOS
@@ -5759,7 +5846,7 @@ Further tasks of that profile go to that run through `vibem next`. A dedicated s
 
 **Task size and model scorecard (task VM-1659, proposal VM-1597 §3.5).** A task has a `size` S|M|L (default M; `vibem
 task add|set --size`, the task form, MCP `create_task`); rules match it with `when.sizes`. The built-in rules send a
-Claude dev run of a size S task to `claude-sonnet-5-5` and give a size L dev run effort `high`; the old `small` label
+Claude dev run of a size S task to `claude-sonnet-5-6` and give a size L dev run effort `high`; the old `small` label
 rule is gone — migration 0136 sets size S on tasks labelled `small` (the label stays). Whether a cheaper profile is
 good enough is measured, not guessed: `GET /projects/:id/cycle/models?days=30[&until=]` (`vibem cycle models`, the
 "Models" card on a project's Runs tab) lists per mode × model × effort the work runs (dev, test, merge, research,
@@ -6452,7 +6539,28 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
     API: credentials from the vault (https token or user/password) or an **SSH deploy key per project** generated by
     the master (public key shown to the owner to add on the remote; `known_hosts` pinned on first connect, changes
     raise an inbox item). No repo creation (the owner gives URLs, or the project uses `builtin`), no scoped tokens (one
-    credential per remote, delivered per session), no PR mode.
+    credential per remote, delivered per session), no PR mode. An ssh repo may have a key of its own instead
+    (VM-2176): wherever an ssh URL is entered (Add repo, repo settings, New project; `vibem repo add|set`) an "SSH
+    key" field offers generating an ed25519 pair (`POST /secrets/ssh-key`: private key in the vault, the public key
+    shown with the provider's deploy-key page), pasting/uploading a private key, or an existing vault secret; left
+    empty it warns that the project deploy key is used (`ssh_key_missing`, a controller's warning names the
+    `vibem chat request secret` that asks the owner). **Test access** (`POST …/repos/:repo/test-access`) runs
+    `git ls-remote` from the master with that key against the pinned host keys only; a host not pinned yet (or whose
+    key changed) is not connected to but answered with its fingerprints, pinned when the owner sends one back.
+    After a successful read it checks push rights without pushing (VM-2184): the `git-receive-pack` ref
+    advertisement with the same key or credential (ssh: `git ls-remote --upload-pack=git-receive-pack`; http(s):
+    `GET info/refs?service=git-receive-pack`, which hosts answer 401/403 for a credential that cannot write), so a
+    read-only token or deploy key shows "read ok · push refused (403): the credential cannot write" instead of
+    "Access ok". For a repo the project's git integration hosts (provider access) it also reads `merge_to`'s branch
+    protection for the integration's user (Gitea/Forgejo `user_can_push`, GitLab `can_push`; GitHub tells only that
+    the branch is protected); a merge target that user may not push to fails the test for `direct` integration.
+    Read-only and reference repos are not probed.
+    New project › Existing repository and the setup wizard's first project test the remote the same way before they
+    create the project (VM-2185, `POST /git/remote-access` with the form's credential or key, never stored; an
+    http(s) remote the project's provider hosts with the provider's credential; an ssh remote without a key only for
+    its host key, `no_key`): a failure (not found, authentication required, untrusted host, unreachable) is shown
+    under the URL with its fix and the button becomes **Create anyway**; a push the remote refuses (VM-2184, the
+    same receive-pack probe) blocks the same way, with the fix to give a credential or key write access.
   - `gitea` (existing), `github` / `gitlab` with APIs (repo creation, PR mode, issue sync).
     Implemented (task VM-16): owners add them like Gitea instances (`POST /git/providers {kind: github|gitlab}`,
     Settings › Git, `vibem git provider add --kind`). GitHub: github.com or a GitHub Enterprise Server, a personal
@@ -7628,7 +7736,7 @@ enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
   under the paths the write changes, so a narrowed integration never blocks unrelated writes; a provider without any
   enabled ai integration is not restricted); and account selection skips an account whose integration does not serve
   the run's mode (`global_controller` = controller), fallback included, like "no usable account".
-- `health {state ok|degraded|failing|unknown, error, checked_at, since}` (§17.44.3).
+- `health {state ok|degraded|failing|unknown, error, checked_at, since, failures, delivery?}` (§17.44.3; `delivery {at, ok, error}` = the last notification sent through a notify integration, VM-2188).
 - `source`: `builtin` (always present, not deletable: `builtin` = provider `vibemachine`, `webpush`), `env` (seeded
   from env vars, e.g. `VIBEM_GITEA_URL`; edited through env only, as today), `owner`, `migrated`. `migrated_from {table,
   key}` makes the migration idempotent (§17.44.8).
@@ -7752,7 +7860,11 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   else the git token) and the new generic **`oci`** adapter (any OCI registry: registry:2, Zot, a cloud registry
   without an adapter of its own; auth `basic`/`token`/`none`, setting `namespace`; Test and detect follow the
   distribution API's auth flow — `/v2/` with Basic, on a Bearer challenge the realm's token — `registry.catalog` is
-  probed, push is assumed from a working login and delete reported as unknown until a cleanup tries). Pulls only
+  probed; `registry.pull` is checked the way nodes pull (VM-2191: with the pull token, else anonymously; a 401/403 fails
+  it with the gap `pull token`, "nodes will not be able to pull: add a pull token", which degrades health like a missing
+  scope); `registry.push` is checked by opening a blob upload in `<namespace>/vibem-push-probe` and cancelling it
+  (nothing stored; 401/403 = the gap `push`, any other answer `not checked: …`, which fails no role); delete is reported
+  as unknown until a cleanup tries). Pulls only
   (`pullOnly`) use `auth.extra.pull_secret` or go anonymous, never the write secret. Every registry use goes through the
   facet of its provider: `RegistryService.facet()` builds the config from the role's row (VM-1695; `registry.*` before)
   and its vault secrets (`builtin` → `vibemachine`, `gitea` → `gitea`, `external`
@@ -7893,6 +8005,21 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   command, the projects and roles affected) and pushes as `health`; the next success resolves it (`integration.health`
   events on every state change). A provider answer that reveals a revoked or expired credential goes to `failing` at
   once. Accounts keep their own `state` (limited/exhausted/invalid, §9) beside `health`.
+- **Role scopes (task VM-2187)**. Each kind's role needs some capabilities (`ROLE_CAPABILITIES`: git `push`, `merge`;
+  notify `send`; registry `registry.pull`, `registry.push`). When the stored capabilities (the last passing Test) show
+  one of them failing **for missing scopes**, a check or Test that would be `ok` is `degraded` instead with the error
+  `missing scope <x> (<capability>, <kind>)`, and one `health` inbox item `integration-scope:<id>` names the scopes, the
+  capabilities and where to grant them; a Test that finds them resolves it. Missing scopes no role needs stay on the
+  card only, and a needed capability that fails without a named scope (web push with no device yet, a registry
+  without a login) is no gap. The Git providers card reads a provider's scope refusal (Gitea `required scope(s): […]`)
+  as a yellow "missing scope <x>", not "unreachable".
+- **Notification sends are checks too (task VM-2188)**. Every notification sent through a notify integration (a routed
+  event, a digest, a channel's Send test) reports its result: a failed send counts as a failed check (`degraded`, then
+  `failing` with the `integration:<id>` item, pushed as `health` over the other channels), a later delivered send (or
+  a passing Test without missing scopes) resolves it. `health.delivery {at, ok, error}` keeps the last send; while it
+  failed, a passing periodic check keeps the state (the service answers, but may still refuse the notifications, e.g.
+  an ntfy token that cannot publish). Settings › Notifications shows the last delivery per channel column (web push:
+  from its devices) and names failed ones; the integration card shows it as "Last delivery".
 - **Events: webhooks or polling (task VM-859, owner 2026-12-06)**. A master on a LAN gets no webhooks from github.com,
   gitlab.com, Bitbucket Cloud or Codeberg, and the owner wants no tunnel. Git integrations of `github`, `gitlab`,
   `bitbucket`, `gitea` and `forgejo` therefore have setting `events`: `webhook` (deliveries only), `poll` (always
@@ -7912,6 +8039,15 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   `Retry-After` or the reset; other failures double the interval (at most 1 h) until a pass succeeds. Poll state and
   the budget live in memory (a restart begins with a baseline pass). Tracker-only providers (Jira Cloud, VM-846)
   are read by the provider sync's own pass (`git.poll_minutes`), not by this poller.
+- **Webhook checks (task VM-2195)**. Installing a project's webhooks (`POST /projects/:id/git/webhooks`, the project's
+  Repos & Git page › Install webhooks) sends each installed hook a harmless test delivery (Gitea's test push with
+  before = after, GitHub's `ping`; none for GitLab, whose test re-sends a real push, or Bitbucket) and may wait for it
+  (`wait_s`): `ping` says whether an authenticated delivery came. The integration's `events` add the last install,
+  `no_delivery_since_install` (10 min after an install without a delivery) and the deliveries refused for a bad
+  signature or token. `webhook` mode never polls, so a merge VibeMachine pushed to a provider repo of the integration
+  that brought no delivery within an hour opens one `health` item `integration-webhook:<id>`; silence alone opens
+  nothing (a quiet repo sends nothing either). The next delivery or another mode resolves it. All of it lives in memory
+  like the poll state.
 
 #### 17.44.4 Credentials
 - Credentials are **secret refs**, never values in the integration row, its API answers, events, logs, audit or the
@@ -8599,7 +8735,15 @@ behind other master jobs; at most `pipelines.max_parallel` (2) run at once on th
 - **Dry-run** (`vibem pipeline test <name> [--event <seq>|--var k=v]`, the editor's Test): resolves the trigger
   (a sample or a given event), conditions, windows, approval, targets (integration exists and is healthy, a node with
   the deploy target is ready, an SSH host's key compared to the pin by a key-exchange-only connection), secrets (by
-  name) and placeholders and shows the plan; nothing runs, nothing is sent.
+  name) and placeholders and shows the plan. Since VM-2192 it also logs in to each target from the master with the
+  step's credentials and does nothing else there, each a `login` check: ssh runs `true`; docker asks the engine's
+  version (ssh://: `docker version` over the step's ssh login; tcp://: `GET /version` with the client certificate);
+  kubernetes sends a SelfSubjectAccessReview (`kubectl auth can-i`) of what the step needs in its namespace (create
+  Deployments for manifests — a denial is a `warn`, the manifests may hold none —, create Secrets for Helm — an
+  `error`); portainer lists its environments with the token and needs the step's `endpoint` among them. A refused
+  login is an `error` naming the fix; a target the master cannot reach, a credential that is an external ref and a
+  kubeconfig whose credential is a file or a plugin are a `warn` (not checked: the step itself runs elsewhere). The
+  step's command never runs and no deploy changes anything.
 - **Results**: events `pipeline.started|succeeded|failed|cancelled` (notifications route them); a failed run keeps one
   open, non-blocking inbox item per pipeline (updated by later failures, resolved by the next success).
 - **Deleting a pipeline** (VM-2100): its triggers stop and its waiting or running runs are cancelled; its runs and

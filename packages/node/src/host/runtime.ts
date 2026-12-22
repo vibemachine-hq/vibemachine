@@ -24,9 +24,8 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, readdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, open, readdir, readFile, rm, stat, unlink, writeFile, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
-import { PassThrough } from 'node:stream';
 import type {
   Runtime,
   RuntimeCapabilities,
@@ -37,7 +36,8 @@ import type {
 } from '@vibem/shared';
 import { VIBEM_LABELS } from '@vibem/shared/node';
 import { OOM_MARKER, splitStderrTail } from '../docker/runtime.js';
-import { streamLines } from '../lines.js';
+import { LINE_MAX_CHARS } from '../lines.js';
+import { FifoInput, STDIN_FIFO, prepareStdinDir, relayArgv } from '../stdin-relay.js';
 
 /** Unit name of a run (`vibem-` prefix, CLAUDE.md rule 2). */
 export const hostUnitName = (runId: string) => `vibem-run-${runId.toLowerCase().replace(/[^a-z0-9-]/g, '-')}`;
@@ -99,6 +99,10 @@ export interface HostRuntimeOptions {
   exists?: (path: string) => boolean;
   /** Where full-access sudoers drop-ins go (default `/etc/sudoers.d`; tests). */
   sudoersDir?: string;
+  /** How often a unit's state is checked while it runs (default 500 ms; tests). */
+  pollMs?: number;
+  /** Creates the stdin relay's named pipe (default `mkfifo`; tests). */
+  mkfifo?: (path: string, mode: number) => Promise<void>;
   log?: (msg: string) => void;
 }
 
@@ -188,7 +192,7 @@ export interface StagedFile {
 /** Properties and env of the unit; pure (exported for tests). */
 export function hostUnitArgs(
   spec: RuntimeSpec,
-  staged: { files: readonly StagedFile[]; envFile: string | null },
+  staged: { files: readonly StagedFile[]; envFile: string | null; io?: IoPaths },
   opts: { ioWeight?: number; exists?: (path: string) => boolean; volumeDir?: (name: string) => string } = {},
 ): string[] {
   if (spec.egress) throw new Error('restricted network egress needs the docker runtime (host runs cannot enforce it)');
@@ -227,7 +231,11 @@ export function hostUnitArgs(
   prop('PrivateTmp=yes');
   const owner = user ? `,uid=${user.uid},gid=${user.gid}` : '';
   prop(`TemporaryFileSystem=${HOST_HOME}:mode=0700${owner}`);
-  const targets = [...(spec.mounts ?? []).map((m) => m.target), ...staged.files.map((f) => f.target)];
+  const targets = [
+    ...(spec.mounts ?? []).map((m) => m.target),
+    ...staged.files.map((f) => f.target),
+    ...(staged.io ? [HOST_IO_DIR] : []),
+  ];
   const roots = new Set<string>();
   for (const t of targets) {
     const top = `/${t.split('/').filter(Boolean)[0] ?? ''}`;
@@ -242,6 +250,13 @@ export function hostUnitArgs(
     prop(`${m.readonly === false ? 'BindPaths' : 'BindReadOnlyPaths'}=${source}:${m.target}`);
   }
   for (const f of staged.files) prop(`BindReadOnlyPaths=${f.source}:${f.target}`);
+  // Stdio that outlives the node process (VM-1673): stdin through the relay's pipe, output appended to files.
+  if (staged.io) {
+    prop(`BindPaths=${staged.io.dir}:${HOST_IO_DIR}`);
+    prop('StandardInput=null');
+    prop(`StandardOutput=append:${staged.io.out}`);
+    prop(`StandardError=append:${staged.io.err}`);
+  }
   // Environment: plain env as unit properties (root-only /run/systemd/transient), secrets through the env file.
   const env: Record<string, string> = { HOME: HOST_HOME, ...spec.env };
   env.PATH = `${HOST_BIN}:${env.PATH || DEFAULT_PATH}`;
@@ -265,7 +280,7 @@ function parseShow(out: string): Record<string, string> {
 
 /** systemd-quoted env file line (`NAME="value"` with `\`, `"`, `$` and newlines escaped). */
 /** Unit states that are only reached after the main process started (the EnvironmentFile was read). */
-/** Output a host run's line buffer holds before a reader's backpressure pauses its pipes (VM-1972). */
+/** Output the macOS host runtime's line buffer holds before a reader's backpressure pauses its pipes (VM-1972). */
 export const HOST_OUTPUT_HIGH_WATER = 1024 * 1024;
 
 const STARTED_STATES = new Set(['active', 'reloading', 'deactivating', 'failed']);
@@ -277,9 +292,128 @@ export function envFileLine(name: string, value: string): string {
 
 const SIGNALS: Record<number, string> = { 1: 'SIGHUP', 2: 'SIGINT', 6: 'SIGABRT', 9: 'SIGKILL', 15: 'SIGTERM' };
 
+/** What a unit's state file keeps: its labels and what a re-adopting process needs for `exec` (no secrets). */
 interface UnitState {
   runId: string;
   labels: Record<string, string>;
+  cwd: string;
+  user?: string;
+  env?: Record<string, string>;
+  fullAccess?: boolean;
+}
+
+const RUNNING_STATES = new Set(['active', 'activating', 'deactivating', 'reloading']);
+
+/** Where a unit sees its io dir (the stdin relay's pipe, VM-1673). */
+export const HOST_IO_DIR = '/vibem/io';
+
+/** A unit's stdio on the host: the relay's io dir and the output files systemd appends to. */
+export interface IoPaths {
+  dir: string;
+  fifo: string;
+  out: string;
+  err: string;
+}
+
+function ioPaths(runDir: string): IoPaths {
+  const dir = join(runDir, 'io');
+  return { dir, fifo: join(dir, STDIN_FIFO), out: join(runDir, 'out.log'), err: join(runDir, 'err.log') };
+}
+
+/** Bytes of each output file a node process consumed, up to a line end (`<out>:<err>`, VM-1673). */
+interface OutputCursor {
+  out: number;
+  err: number;
+  /** An older adoption state without a cursor: lines to skip instead. */
+  lines?: number;
+}
+
+function formatCursor(c: OutputCursor): string {
+  return `${c.out}:${c.err}`;
+}
+
+function parseCursor(cursor: string | undefined, skipLines?: number): OutputCursor {
+  const m = cursor ? /^(\d+):(\d+)$/.exec(cursor) : null;
+  if (m) return { out: Number(m[1]), err: Number(m[2]) };
+  return { out: 0, err: 0, ...(skipLines ? { lines: skipLines } : {}) };
+}
+
+/** The last `max` bytes of a file as latin1 text ('' when it is gone). */
+async function readTail(path: string, max: number): Promise<string> {
+  const fh = await open(path, 'r').catch(() => null);
+  if (!fh) return '';
+  try {
+    const { size } = await fh.stat();
+    const len = Math.min(size, max);
+    const buf = Buffer.alloc(len);
+    await fh.read(buf, 0, len, size - len);
+    return buf.toString('latin1');
+  } finally {
+    await fh.close();
+  }
+}
+
+/** Chunk read from an output file at a time. */
+const TAIL_CHUNK = 64 * 1024;
+
+/**
+ * Lines of a growing output file from a byte offset (VM-1673): `\n` ends a line (a `\r` before it is dropped), a
+ * line longer than {@link LINE_MAX_CHARS} keeps its start; `consumed` is the offset after the last line returned.
+ */
+export class FileTail {
+  consumed: number;
+  private pos: number;
+  private buf: Buffer = Buffer.alloc(0);
+  /** Bytes of the line in progress dropped beyond the cap. */
+  private dropped = 0;
+
+  constructor(
+    private readonly fh: FileHandle,
+    from: number,
+  ) {
+    this.consumed = from;
+    this.pos = from;
+  }
+
+  /** The next complete line, or null when none is there yet; `final` also returns a last line without a break. */
+  async next(final: boolean): Promise<string | null> {
+    for (;;) {
+      const nl = this.buf.indexOf(10);
+      if (nl >= 0) {
+        const raw = this.buf.subarray(0, nl);
+        this.buf = this.buf.subarray(nl + 1);
+        this.consumed += raw.length + this.dropped + 1;
+        this.dropped = 0;
+        return lineText(raw);
+      }
+      const chunk = Buffer.alloc(TAIL_CHUNK);
+      const { bytesRead } = await this.fh.read(chunk, 0, TAIL_CHUNK, this.pos);
+      if (bytesRead === 0) {
+        if (!final || this.buf.length + this.dropped === 0) return null;
+        const raw = this.buf;
+        this.consumed += raw.length + this.dropped;
+        this.buf = Buffer.alloc(0);
+        this.dropped = 0;
+        return lineText(raw);
+      }
+      this.pos += bytesRead;
+      let next = Buffer.concat([this.buf, chunk.subarray(0, bytesRead)]);
+      // A runaway line keeps its start only (as streamLines does); its end still moves `consumed` on.
+      const nlAt = next.indexOf(10);
+      const cap = LINE_MAX_CHARS * 4;
+      if (nlAt < 0 && next.length > cap) {
+        this.dropped += next.length - cap;
+        next = next.subarray(0, cap);
+      }
+      this.buf = next;
+    }
+  }
+}
+
+function lineText(raw: Buffer): string {
+  const text = raw.toString('utf8');
+  const line = text.endsWith('\r') ? text.slice(0, -1) : text;
+  return line.length > LINE_MAX_CHARS ? line.slice(0, LINE_MAX_CHARS) : line;
 }
 
 export class HostRuntime implements Runtime {
@@ -404,9 +538,17 @@ export class HostRuntime implements Runtime {
     for (const m of spec.mounts ?? []) {
       if (m.type === 'volume') await mkdir(this.volumeDir(m.source), { recursive: true });
     }
+    // The session's stdin relay and output files (VM-1673): nothing of the unit's stdio is a pipe of this process.
+    const io = ioPaths(dir);
+    await prepareStdinDir(io.dir, {
+      noInput: spec.stdin === undefined && spec.stdinOpen !== true,
+      ...(this.opts.mkfifo ? { make: this.opts.mkfifo } : {}),
+    });
+    await writeFile(io.out, '');
+    await writeFile(io.err, '');
     const props = hostUnitArgs(
       spec,
-      { files, envFile },
+      { files, envFile, io },
       {
         ...(this.opts.ioWeight !== undefined ? { ioWeight: this.opts.ioWeight } : {}),
         ...(this.opts.exists ? { exists: this.opts.exists } : {}),
@@ -418,88 +560,140 @@ export class HostRuntime implements Runtime {
     const state: UnitState = {
       runId: spec.runId,
       labels: { [VIBEM_LABELS.managed]: 'true', [VIBEM_LABELS.kind]: 'run', ...spec.labels },
+      cwd: spec.cwd,
+      ...(spec.user ? { user: spec.user } : {}),
+      ...(spec.env ? { env: spec.env } : {}),
+      ...(spec.fullAccess ? { fullAccess: true } : {}),
     };
-    await writeFile(join(this.unitsDir(), `${unit}.json`), JSON.stringify(state));
+    await writeFile(join(this.unitsDir(), `${unit}.json`), JSON.stringify(state), { mode: 0o600 });
     const command = literalCommand(
-      ['/bin/sh', '-c', HOST_WRAPPER, 'vibem-run', ...spec.argv],
+      ['/bin/sh', '-c', HOST_WRAPPER, 'vibem-run', ...relayArgv(HOST_IO_DIR, spec.argv)],
       await this.systemdVersion(),
     );
-    const argv = [
+    // Without `--wait`/`--pipe` (VM-1673): the unit outlives this process; its output goes to files read below.
+    const started = await this.cmd.run([
       'systemd-run',
       '--unit',
       unit,
       '--service-type=exec',
-      '--wait',
-      '--pipe',
       '--quiet',
       // The command line is passed literally (task 466, VM-714): see literalCommand.
       ...command.flags,
       ...props,
       '--',
       ...command.argv,
-    ];
-    const child = this.cmd.spawn(argv);
-    // Backpressure (VM-1972, as the Docker runtime's VM-592): while a reader pulls the lines, both pipes pause once
-    // the buffer is full and resume when it drained, so a stalled reader holds the command (blocked on its pipe)
-    // instead of queueing all its output here. Output nobody reads keeps flowing: the command never blocks on a reader
-    // that is gone, and its end (cleanup, the exit code) never waits for one.
-    const lines = new PassThrough({ highWaterMark: HOST_OUTPUT_HIGH_WATER });
-    const pipes = [child.stdout, child.stderr].filter((p): p is NonNullable<typeof p> => !!p);
-    let readers = 0;
-    const resumePipes = () => {
-      for (const p of pipes) p.resume();
-    };
-    const push = (d: Buffer) => {
-      if (!lines.write(d) && readers > 0) for (const p of pipes) p.pause();
-    };
-    lines.on('drain', resumePipes);
-    let stderrTail = '';
-    let open = 2;
-    const closeOne = () => {
-      if (--open === 0) lines.end();
-    };
-    child.stdout?.on('data', push);
-    child.stderr?.on('data', (d: Buffer) => {
-      stderrTail = (stderrTail + d.toString('latin1')).slice(-4096);
-      push(d);
-    });
-    child.stdout?.on('end', closeOne);
-    child.stderr?.on('end', closeOne);
-    child.stdin?.on('error', () => undefined);
-    const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
-      child.on('close', (code, signal) => resolve({ code, signal }));
-      child.on('error', () => resolve({ code: 127, signal: null }));
-    });
-    let stdinOpen = spec.stdinOpen === true;
-    if (spec.stdin !== undefined) child.stdin?.write(spec.stdin);
-    if (!stdinOpen) child.stdin?.end();
-
+    ]);
     const dropSecrets = async () => {
       if (envFile) await unlink(envFile).catch(() => undefined);
     };
+    if (started.code !== 0) {
+      await dropSecrets();
+      if (spec.fullAccess) await this.revokeSudo(unit);
+      await this.clearUnit(unit);
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      await rm(join(this.unitsDir(), `${unit}.json`), { force: true }).catch(() => undefined);
+      throw new Error(`systemd-run failed for ${unit}: ${(started.stderr || started.stdout).trim().slice(0, 500)}`);
+    }
     // Like a container start: return once the unit runs (its limits are in place and the env file was read, so the
     // secrets file goes now) or the command already ended. A transient unit is `loaded` + `inactive` *before* systemd
     // starts it, so only states after the start count: with `--service-type=exec` the unit turns `active` once the
     // main process exec'd, i.e. after the EnvironmentFile was read (task 466: deleting it on `inactive` made ~50 % of
     // host runs fail with "Failed to load environment files").
-    let ended = false;
-    void closed.then(() => (ended = true));
     const deadline = Date.now() + (this.opts.startTimeoutMs ?? 10_000);
-    while (!ended && Date.now() < deadline) {
+    let up = false;
+    while (Date.now() < deadline) {
       const s = parseShow(
         (await this.systemctl('show', `${unit}.service`, '-p', 'ActiveState', '-p', 'LoadState')).stdout,
       );
-      if (s.LoadState === 'loaded' && STARTED_STATES.has(s.ActiveState ?? '')) {
-        await dropSecrets();
+      // Gone again: it ran and ended (exit 0 unloads it).
+      if (s.LoadState !== 'loaded' || STARTED_STATES.has(s.ActiveState ?? '')) {
+        up = true;
         break;
       }
       await new Promise((r) => setTimeout(r, 50));
     }
+    if (up) await dropSecrets();
+    // Not up in time: the secrets file goes when the unit ends at the latest.
+    const handle = await this.attach(unit, state, { out: 0, err: 0 }, envFile && !up ? [envFile] : []);
+    // Stdin (VM-1673): the prompt and, for a session with live input, everything after it through the relay.
+    if (spec.stdin === undefined && !spec.stdinOpen) return handle;
+    const input = handle.input!;
+    if (spec.stdin !== undefined) input.write(spec.stdin);
+    if (!spec.stdinOpen) {
+      input.end();
+      const { write: _w, endInput: _e, ...plain } = handle;
+      return plain;
+    }
+    return handle;
+  }
+
+  /**
+   * Re-adopts a unit a previous node process started (VM-1673, SPEC §6.1 step 4): running, or ended while no node
+   * watched it (a failed unit keeps its result; a unit that exited 0 is gone, which reads as exit 0). Output continues
+   * after `cursor` (what the previous process consumed, {@link RuntimeHandle.cursor}); a session whose input is still
+   * open takes input again through its stdin relay. Throws for a unit this runtime does not know.
+   */
+  async adopt(
+    id: string,
+    opts: { skipLines?: number; cursor?: string } = {},
+  ): Promise<RuntimeHandle & { running: boolean }> {
+    const state = await readFile(join(this.unitsDir(), `${id}.json`), 'utf8')
+      .then((t) => JSON.parse(t) as UnitState)
+      .catch(() => null);
+    if (!state || state.labels[VIBEM_LABELS.kind] !== 'run' || hostUnitName(state.runId) !== id) {
+      throw new Error(`unit ${id} is not a VibeMachine run unit of this node`);
+    }
+    const s = parseShow((await this.systemctl('show', `${id}.service`, '-p', 'ActiveState')).stdout);
+    const running = RUNNING_STATES.has(s.ActiveState ?? '');
+    const handle = await this.attach(id, state, parseCursor(opts.cursor, opts.skipLines), []);
+    return { ...handle, running };
+  }
+
+  /** The handle of a started or re-adopted unit: output from its files, exit from systemd, input through the relay. */
+  private async attach(
+    unit: string,
+    state: UnitState,
+    from: OutputCursor,
+    leftovers: string[],
+  ): Promise<RuntimeHandle & { input?: FifoInput; cursor(): string }> {
+    const dir = this.runDir(unit);
+    const io = ioPaths(dir);
+    const out = await open(io.out, 'r');
+    const err = await open(io.err, 'r').catch(async (e: unknown) => {
+      await out.close();
+      throw e;
+    });
+    const tails = [new FileTail(out, from.out), new FileTail(err, from.err)];
+    // A re-adopted unit of an older format had no cursor: skip its first lines instead.
+    let skip = from.lines ?? 0;
+    const input = existsSync(io.fifo) ? new FifoInput(io.dir, { log: this.opts.log }) : undefined;
+    const pollMs = this.opts.pollMs ?? 500;
+    let finished = false;
+    let wake: (() => void) | undefined;
+    const ended = (async () => {
+      for (;;) {
+        const s = parseShow(
+          (await this.systemctl('show', `${unit}.service`, '-p', 'ActiveState', '-p', 'LoadState')).stdout,
+        );
+        if (s.LoadState !== 'loaded' || !RUNNING_STATES.has(s.ActiveState ?? '')) break;
+        await new Promise((r) => setTimeout(r, pollMs));
+      }
+      finished = true;
+      wake?.();
+    })();
+    let readers = 0;
+    let closed = false;
+    const closeFiles = async () => {
+      if (closed) return;
+      closed = true;
+      await Promise.all([out.close().catch(() => undefined), err.close().catch(() => undefined)]);
+    };
 
     let killedByUs = false;
     let signal: string | undefined;
     const done = (async (): Promise<RuntimeExit> => {
-      const res = await closed;
+      await ended;
+      input?.detach();
       const show = parseShow(
         (
           await this.systemctl(
@@ -516,13 +710,16 @@ export class HostRuntime implements Runtime {
           )
         ).stdout,
       );
+      const stderrTail = await readTail(io.err, 4096);
       await this.systemctl('reset-failed', `${unit}.service`);
-      await dropSecrets();
-      if (spec.fullAccess) await this.revokeSudo(unit);
+      for (const f of leftovers) await unlink(f).catch(() => undefined);
+      if (state.fullAccess) await this.revokeSudo(unit);
+      // The output files stay readable through the open handles of a reader that is not done yet.
+      if (readers === 0) await closeFiles();
       await rm(dir, { recursive: true, force: true }).catch(() => undefined);
       await rm(join(this.unitsDir(), `${unit}.json`), { force: true }).catch(() => undefined);
-      // Unloaded (success, collected) → systemd-run's exit code is the command's; failed units keep their result.
-      let exitCode: number | null = res.code;
+      // A unit that exited 0 is unloaded (its result gone); a failed one stays loaded with its exit status or signal.
+      let exitCode: number | null = 0;
       let sig = signal;
       if (show.LoadState === 'loaded' && show.ExecMainCode) {
         const status = Number(show.ExecMainStatus);
@@ -545,19 +742,43 @@ export class HostRuntime implements Runtime {
     })();
 
     const systemctl = (...args: string[]) => this.systemctl(...args);
-    const exec = (argv: readonly string[]) => this.exec(unit, spec, argv);
-    const handle: RuntimeHandle = {
+    const spec = { runId: state.runId, cwd: state.cwd, ...(state.user ? { user: state.user } : {}), env: state.env };
+    const exec = (argv: readonly string[]) => this.exec(unit, spec as RuntimeSpec, argv);
+    const handle: RuntimeHandle & { input?: FifoInput; cursor(): string } = {
       id: unit,
+      // Pulled line by line (VM-1917, VM-1972): a chunk of a file is read only when the reader asks for more, so a
+      // stalled reader holds nothing in memory; the command never waits for it (its output goes to the files).
       async *output() {
-        // Pulled line by line (VM-1917): readline's iterator queued up to 1024 lines of any size.
+        if (closed) return;
         readers++;
         try {
-          yield* streamLines(lines);
+          for (;;) {
+            const last = finished;
+            let got = false;
+            for (const t of tails) {
+              let line: string | null;
+              while ((line = await t.next(last)) !== null) {
+                got = true;
+                if (skip > 0) {
+                  skip--;
+                  continue;
+                }
+                yield line;
+              }
+            }
+            if (last) return;
+            if (got) continue;
+            await new Promise<void>((r) => {
+              wake = r;
+              setTimeout(r, Math.min(pollMs, 200)).unref?.();
+            });
+            wake = undefined;
+          }
         } finally {
-          // The last reader went (VM-1972): nothing holds the command any more.
-          if (--readers === 0) resumePipes();
+          if (--readers === 0 && finished) await closeFiles();
         }
       },
+      cursor: () => formatCursor({ out: tails[0]!.consumed, err: tails[1]!.consumed }),
       wait: () => done,
       async stop(graceMs: number) {
         signal = 'SIGINT';
@@ -576,16 +797,12 @@ export class HostRuntime implements Runtime {
       // As the run's user, in the unit's mount namespace (its binds), with the run's plain env (task 439).
       exec,
     };
-    if (!spec.stdinOpen) return handle;
+    if (!input?.open) return handle;
     return {
       ...handle,
-      write: (data: string) =>
-        stdinOpen && !!child.stdin && !child.stdin.destroyed && child.stdin.write(data) !== undefined,
-      endInput: () => {
-        if (!stdinOpen) return;
-        stdinOpen = false;
-        child.stdin?.end();
-      },
+      input,
+      write: (data: string) => input.write(data),
+      endInput: () => input.end(),
     };
   }
 

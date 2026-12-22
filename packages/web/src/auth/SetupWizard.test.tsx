@@ -190,6 +190,18 @@ describe('guided first run (VM-1657)', () => {
     );
     expect(ssh).toMatchObject({ body: { repos: [{ name: 'app', remote: 'git@git.example.com:me/app.git' }] } });
     expect(JSON.stringify(ssh)).not.toContain('credential');
+    // VM-2176: an ssh remote takes a pasted private key or a vault secret (picked or generated).
+    const key = '-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----'; // secret-scan: allow (fake)
+    const sshKey = (credential: FirstProjectForm['credential']) =>
+      firstProjectBody(form({ source: 'existing', url: 'git@git.example.com:me/app.git', credential }));
+    expect(sshKey({ value: key })).toMatchObject({ body: { repos: [{ credential: { value: key } }] } });
+    expect(sshKey({ secret: 'SYNC_MUSIC_APP_SSH' })).toMatchObject({
+      body: { repos: [{ credential: 'SYNC_MUSIC_APP_SSH' }] },
+    });
+    const httpKey = firstProjectBody(
+      form({ source: 'existing', url: 'https://git.example.com/me/app.git', credential: { value: key } }),
+    );
+    expect(JSON.stringify(httpKey)).not.toContain('credential');
     expect(firstProjectBody(form({ source: 'existing' }))).toEqual({ problem: 'Paste the repository URL.' });
     expect(firstProjectBody(form({ source: 'existing', url: 'not a url' }))).toHaveProperty('problem');
     expect(repoNameFromUrl('https://host/me/my app.git/')).toBe('my-app');

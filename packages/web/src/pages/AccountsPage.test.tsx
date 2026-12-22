@@ -6,7 +6,8 @@ import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { limitedUntil, nextLimitReset, shownState } from '../ui/limits.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
-import { createBody, credentialOptions, suggestName } from './AccountAdd.js';
+import { createBody, credentialOptions, keyCheckProblem, suggestName } from './AccountAdd.js';
+import { ApiError } from '../lib/api.js';
 import {
   ACCOUNTS_KEYS,
   AccountsPage,
@@ -16,13 +17,17 @@ import {
   moveName,
   poolOrder,
   refreshOutcome,
+  loginCheckOutcome,
   CHOICE_LABEL,
   priorityMoves,
   priorityRanks,
   rankTitle,
   windowUsage,
   accountKindLabel,
+  invalidLogins,
+  invalidLoginsLabel,
 } from './AccountsPage.js';
+import { renderBothModes } from '../ui/renderModes.js';
 import { accountTestLine } from './integrations/AccountIntegration.js';
 import { INTEGRATIONS_KEY } from './integrations/query.js';
 import { NODES_KEYS } from './NodesPage.js';
@@ -543,5 +548,187 @@ describe('accountKindLabel (VM-970)', () => {
     expect(accountKindLabel({ provider: 'claude', kind: 'subscription', plan: 'max_20x' })).toBe('claude · Max 20x');
     expect(accountKindLabel({ provider: 'codex', kind: 'subscription', plan: null })).toBe('codex · subscription');
     expect(accountKindLabel({ provider: 'claude', kind: 'api_key', plan: 'pro' })).toBe('claude · API key');
+  });
+});
+
+describe('API keys checked on save (VM-2189)', () => {
+  it('an account nothing proved yet shows not checked instead of a green ok', () => {
+    const html = render((c) => {
+      c.setQueryData(ACCOUNTS_KEYS.list, [
+        account({ id: '01A3', name: 'claude-key', kind: 'api_key', secret: 'K', nodes: [], checked_at: null }),
+        account({ id: '01A4', name: 'proven-key', kind: 'api_key', secret: 'K2', nodes: [], checked_at: iso(60_000) }),
+      ]);
+    });
+    const unchecked = html.slice(html.indexOf('claude-key'), html.indexOf('proven-key'));
+    expect(unchecked).toContain('>not checked<');
+    expect(unchecked).not.toContain('>ok<');
+    expect(html.slice(html.indexOf('proven-key'))).toContain('>ok<');
+  });
+
+  it('a refused or unchecked key reads as a sentence; other errors are not key problems', () => {
+    const refused = new ApiError(
+      422,
+      'key_refused',
+      'the provider refused the API key (HTTP 401); nothing was added (send again without check to add it anyway)',
+    );
+    expect(keyCheckProblem(refused)).toBe(
+      'The provider refused this key: the provider refused the API key (HTTP 401).',
+    );
+    expect(
+      keyCheckProblem(new ApiError(422, 'key_unchecked', 'provider not reachable: timeout; nothing was added')),
+    ).toBe('The key could not be checked: provider not reachable: timeout.');
+    expect(keyCheckProblem(new ApiError(409, 'conflict', 'exists'))).toBeNull();
+    expect(keyCheckProblem(new Error('x'))).toBeNull();
+  });
+});
+
+describe('AccountsPage in simple mode (VM-2205)', () => {
+  const both = (accounts: Account[], integrations: unknown[] = []) =>
+    renderBothModes(<AccountsPage />, {
+      location: '/integrations/ai',
+      seed: (c) => {
+        c.setQueryData(PROJECTS_KEY, [{ id: 'P1', slug: 'shop', name: 'Shop' }]);
+        c.setQueryData(NODES_KEYS.list, [
+          { id: '01N1', name: 'pi5' },
+          { id: '01N2', name: 'mini' },
+        ]);
+        c.setQueryData(ACCOUNTS_KEYS.config, {
+          layer: 'global',
+          project_id: null,
+          data: {},
+          version: 3,
+          updated_at: null,
+          effective: { limits: { on_limit: 'wait', wait: { max_hours: 6, then: 'ask' } } },
+        });
+        c.setQueryData(ACCOUNTS_KEYS.list, accounts);
+        c.setQueryData(INTEGRATIONS_KEY, integrations);
+      },
+    });
+  const health = (id: string, state: string, error: string | null = null) => ({
+    id,
+    name: id,
+    provider: 'claude',
+    kinds: ['ai'],
+    enabled: true,
+    adapter: true,
+    health: { state, error, checked_at: null, since: null, failures: 0 },
+  });
+  const invalid = { state: 'invalid', reason: 'refresh token used', invalid_at: iso(1000), last_ok_at: null };
+
+  it('invalidLogins counts the account’s node logins gone invalid; the label is null without one', () => {
+    expect(invalidLogins(account({ nodes: ['01N1', '01N2'], node_states: {} }))).toBe(0);
+    expect(
+      invalidLogins(account({ nodes: ['01N1', '01N2'], node_states: { '01N1': invalid, '01N2': invalid } as never })),
+    ).toBe(2);
+    // A state left for a node the account no longer logs in on does not count.
+    expect(invalidLogins(account({ nodes: ['01N2'], node_states: { '01N1': invalid } as never }))).toBe(0);
+    expect(invalidLoginsLabel(0)).toBeNull();
+    expect(invalidLoginsLabel(1)).toBe('login invalid on 1 machine');
+    expect(invalidLoginsLabel(2)).toBe('login invalid on 2 machines');
+  });
+
+  it('no pool line, view switch, choice note, token figures, node/project/today columns or raw keys; menus instead', () => {
+    const { simple, expert } = both(
+      [
+        account({ provider_limits: null }),
+        account({ id: '01A2', name: 'codex-main', provider: 'codex', allowed_projects: ['P1'] }),
+      ],
+      [health('01A1', 'ok'), health('01A2', 'failing', 'OAuth token expired')],
+    );
+    for (const t of [
+      'pool: 2 accounts',
+      'Logins per node',
+      'by priority, then headroom',
+      'tok via VibeMachine',
+      '>Nodes<',
+      '>Projects<',
+      '>Today<',
+      'limits.on_limit',
+      'models.&lt;mode&gt;',
+      'Global setting; projects may override it',
+      '>health ok<',
+      'aria-label="Test claude-main"',
+    ])
+      expect(simple, t).not.toContain(t);
+    // The limits, plain on-limit choices, a failing health check and the per-account menus stay.
+    for (const t of [
+      '>5-hour limit<',
+      '>Weekly limit<',
+      '>Wait for the reset<',
+      '>Use the other provider<',
+      '>Ask me<',
+      '>health failing<',
+      'OAuth token expired',
+      'aria-label="claude-main: refresh limits, test"',
+      'aria-label="codex-main: refresh limits, test"',
+    ])
+      expect(simple, t).toContain(t);
+    // The wait/fallback details and the tokens chart are closed folds.
+    expect(simple).toMatch(/<span[^>]*>›<\/span>Details<\/summary>/);
+    expect(simple).toMatch(/<span[^>]*>›<\/span>Tokens per day<\/summary>/);
+    // Expert: as before.
+    for (const t of [
+      'pool: 2 accounts',
+      'Logins per node',
+      'by priority, then headroom',
+      'tok via VibeMachine',
+      '>Nodes<',
+      '>Today<',
+      'limits.on_limit',
+      '>health ok<',
+      'aria-label="Test claude-main"',
+      'aria-label="Refresh limits of claude-main"',
+      // VM-2209: Check login beside Refresh limits.
+      'aria-label="Check login of claude-main"',
+      'aria-label="Check login of codex-main"',
+    ])
+      expect(expert, t).toContain(t);
+    expect(expert).not.toContain('data-on-demand');
+    expect(expert).not.toContain('refresh limits, test');
+  });
+
+  it('a node login gone invalid shows in State; the not checked state of an unproven key stays (VM-2189)', () => {
+    const { simple, expert } = both([
+      account({ nodes: ['01N1', '01N2'], node_states: { '01N1': invalid } as never }),
+      account({ id: '01A3', name: 'claude-key', kind: 'api_key', secret: 'K', nodes: [], checked_at: null }),
+    ]);
+    expect(simple).toContain('login invalid on 1 machine');
+    expect(simple.slice(simple.indexOf('claude-key'))).toContain('>not checked<');
+    // Expert names the node in its Nodes column instead.
+    expect(expert).not.toContain('login invalid on');
+    expect(expert).toMatch(/pi5(<!-- -->)? ✕/);
+  });
+});
+
+describe('Check login (VM-2209)', () => {
+  const vault = { node_id: null, node_name: null };
+  const pi = { node_id: '01N1', node_name: 'pi5' };
+  it('says nothing was checked, all accepted, or the refusal first with the fix', () => {
+    expect(loginCheckOutcome({ checks: [] })).toEqual({
+      text: 'Nothing to check: no working vault credential and no connected node that holds its login',
+      failed: false,
+    });
+    expect(loginCheckOutcome({ checks: [], account: { state: 'invalid' } }).text).toBe(
+      'Nothing to check: its login is invalid — log in again first',
+    );
+    expect(loginCheckOutcome({ checks: [{ ...vault, status: 'ok', reason: null }] })).toEqual({
+      text: 'Login accepted in the vault',
+      failed: false,
+    });
+    expect(
+      loginCheckOutcome({
+        checks: [
+          { ...vault, status: 'ok', reason: null },
+          { ...pi, status: 'refused', reason: 'HTTP 401' },
+          { node_id: '01N2', node_name: 'mini', status: 'unchecked', reason: 'access token expired' },
+        ],
+      }),
+    ).toEqual({
+      text: 'Login refused on pi5: HTTP 401 — log in again; accepted in the vault; not checked on mini: access token expired',
+      failed: true,
+    });
+    expect(loginCheckOutcome({ checks: [{ ...pi, status: 'unchecked', reason: 'busy' }] }).text).toBe(
+      'Could not check on pi5: busy',
+    );
   });
 });

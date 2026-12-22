@@ -157,6 +157,23 @@ describe('normalised usage (task 157)', () => {
     expect((await get('/usage?since=1h&until=2026-11-25T10:00:00Z')).status).toBe(400);
   });
 
+  it('prices runs on Claude Opus 5.6 and Sonnet 5.6, never as unknown or $0 (VM-2217)', async () => {
+    const { node, mk } = setup();
+    const usage = { input: 12_000, output: 48_000, cache_read: 3_400_000, cache_write: 150_000, requests: 3 };
+    const runs = (['claude-opus-5-6', 'claude-sonnet-5-6'] as const).map((model) => {
+      const run = mk('claude', model);
+      app.transcripts!.ingest(node.id, run.id, [
+        { seq: 1, at: '2026-11-25T11:00:00.000Z', line: '{}', events: [{ kind: 'usage', model, usage }] as never },
+      ]);
+      return db.repos.runs.get(run.id)!.usage;
+    });
+    // opus 5.6 $4/$20, cache read $0.20, 1-hour write $8; sonnet 5.6 half of it.
+    expect(runs[0]).toMatchObject({ cost_usd: 2.888, cost_estimated: true, cost_unknown: false });
+    expect(runs[1]).toMatchObject({ cost_usd: 1.444, cost_estimated: true, cost_unknown: false });
+    const r = await get('/usage?by=day&since=1d');
+    expect(r.body.totals.cost_usd).toBeCloseTo(4.332, 6);
+  });
+
   it('records usage per run and hour too, so the breakdown matches the series (VM-1007)', async () => {
     const { node, mk } = setup();
     const a = mk('claude', 'haiku');

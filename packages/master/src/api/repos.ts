@@ -1,9 +1,11 @@
-import { filtersOf, routes } from '@vibem/shared';
+import { filtersOf, repoSshKeyName, routes, type Repo } from '@vibem/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { controllerPermitted, ownerOrPermitted } from '../auth/allow-all.js';
 import { HttpError } from '../errors.js';
 import type { Repositories } from '../db/index.js';
 import { enqueueMirrorPush, knownHostView, type DeployKeys, type KnownHosts } from '../git/index.js';
+import { testRepoAccess, type RepoAccessDeps } from '../git/repo-access.js';
+import { sshRemote } from '../git/ssh.js';
 import type { JobService } from '../jobs/index.js';
 import { repoSecretNames, resolveRepoSecrets, type RepoService } from '../projects/index.js';
 import type { InlineSecrets } from '../secrets/index.js';
@@ -17,7 +19,13 @@ export function registerRepoRoutes(
   deps: RegisterDeps,
   service: RepoService,
   jobs?: Pick<JobService, 'enqueue'>,
-  ssh?: { deployKeys?: DeployKeys; knownHosts?: KnownHosts; repos: Pick<Repositories, 'knownHosts'> },
+  ssh?: {
+    deployKeys?: DeployKeys;
+    knownHosts?: KnownHosts;
+    repos: Pick<Repositories, 'knownHosts'>;
+    /** "Test access" (VM-2176); without it the route answers 503. */
+    access?: RepoAccessDeps;
+  },
   inline?: InlineSecrets,
 ): void {
   // Mirrors are push targets outside the provider and a repo's credential/remote decide where the node sends a vault
@@ -39,6 +47,22 @@ export function registerRepoRoutes(
       throw new HttpError(403, 'forbidden', 'only the owner changes the remote of an existing repo');
     }
   };
+  /**
+   * An ssh remote without its own key (VM-2176): runs and merges use the project deploy key, which the remote must
+   * know. A controller cannot set a key (owner only): the warning says how to ask the owner for one.
+   */
+  const withSshKeyWarning = (repo: Repo, slug: string, owner: boolean): Repo => {
+    if (!sshRemote(repo.remote) || repo.credential) return repo;
+    const name = repoSshKeyName(slug, repo.name);
+    const message = owner
+      ? `no SSH key set: runs and merges use the project deploy key (vibem git key show), and fail to clone until it ` +
+        `is added on the remote; or set a key of its own: vibem repo set ${repo.name} --generate-key`
+      : `no SSH key set: runs and merges use the project deploy key and fail to clone until the remote knows it. Ask ` +
+        `the owner for a key: vibem chat request secret '{"name":"${name}","type":"ssh_private_key","scope":"global",` +
+        `"public_key_hint":"deploy key (write access) of ${repo.remote}"}', then vibem repo set ${repo.name} ` +
+        `--credential ${name} (owner only: offered to the owner in the chat)`;
+    return { ...repo, warnings: [...(repo.warnings ?? []), { code: 'ssh_key_missing', message }] };
+  };
   const project = (ref: string) => {
     const p = deps.repos.projects.resolve(ref);
     if (!p) throw HttpError.notFound('project not found');
@@ -52,7 +76,7 @@ export function registerRepoRoutes(
       sort: (r) => [r.role === 'workspace' ? 0 : 1, r.name.toLowerCase(), r.id],
     });
   });
-  registerRoute(api, routes.createRepo, deps, ({ params, body, principal, request }) => {
+  registerRoute(api, routes.createRepo, deps, async ({ params, body, principal, request }) => {
     ownerOnly(body, request, false);
     const p = project(params.id);
     const actor = actorOf(principal);
@@ -62,22 +86,36 @@ export function registerRepoRoutes(
       controllerPermitted(request, 'repos.edit', p.id) &&
       Boolean(body.remote) &&
       ownerOrPermitted(request, 'repo added', 'repos.edit', p.id);
-    return service.create(p, resolveRepoSecrets(body, { inline, project: p.slug, actor }), actor, trusted);
+    const created = await service.create(
+      p,
+      resolveRepoSecrets(body, { inline, project: p.slug, actor }),
+      actor,
+      trusted,
+    );
+    return withSshKeyWarning(created, p.slug, principal?.grant?.kind === 'owner');
   });
   registerRoute(api, routes.getRepo, deps, ({ params }) => service.load(project(params.id), params.repo));
-  registerRoute(api, routes.updateRepo, deps, ({ params, body, principal, request, expectVersion }) => {
+  registerRoute(api, routes.updateRepo, deps, async ({ params, body, principal, request, expectVersion }) => {
     ownerOnly(body, request, true);
     const p = project(params.id);
     const current = expectVersion(service.load(p, params.repo));
     const actor = actorOf(principal);
     const trusted = controllerPermitted(request, 'repos.edit', p.id);
-    return service.update(
+    const updated = await service.update(
       p,
       current,
       resolveRepoSecrets(body, { inline, project: p.slug, current, actor }),
       actor,
       trusted,
     );
+    // Only when this change made it an ssh remote without a key (a new ssh URL, or the key removed).
+    const touched = body.remote !== undefined || body.credential === null;
+    return touched ? withSshKeyWarning(updated, p.slug, principal?.grant?.kind === 'owner') : updated;
+  });
+  registerRoute(api, routes.testRepoAccess, deps, ({ params, body, principal }) => {
+    if (!ssh?.access) throw new HttpError(503, 'unavailable', 'repo access tests are not available on this master');
+    const repo = service.load(project(params.id), params.repo);
+    return testRepoAccess(repo, body ?? {}, ssh.access, actorOf(principal));
   });
   registerRoute(api, routes.createRepoPushToken, deps, ({ params }) => {
     const p = project(params.id);

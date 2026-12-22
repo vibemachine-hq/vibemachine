@@ -6055,3 +6055,126 @@ cancelled merge task (its branch did not merge); dev and merge work keep waiting
 its CI task `done` when it is in review, waits for an owner check, or a run ever started it, and cancels it only when
 nobody worked on it; (c) the mode choice keeps the test blockers in its reason and lists the skipped review tasks with
 their reasons (`inputs.review_skipped`, `vibem run mode`, project header, task drawer).
+
+### 2026-12-21 — Repo test-access gets its own capability `repos.test_access` (VM-2179)
+
+`POST /projects/:id/repos/:repo/test-access` (VM-2176) was governed by `repos.known_hosts`, whose other routes
+(`/known-hosts`, `/git/test`) name no project. The `allow_all` preset gives a project controller only capabilities whose
+owner-only routes all name a project object, so it never got `repos.known_hosts` and the route stayed closed to it,
+unlike every other owner-only project route. The route now has its own owner-only capability `repos.test_access`
+(as `inbox.acknowledge_many`, VM-1928): `allow_all` opens it to the project's own controller; an owner who allowed
+`repos.known_hosts` explicitly allows `repos.test_access` too to keep the test open.
+
+### 2026-12-21 — Basic settings are about ten controls, each linking to its full section (VM-1758)
+
+Owner plan of 2026-12-13: Settings › General's Basic view shows the work cycle, the model table, the limit policy, the
+daily budget, the run access ladder, the verification and guard levels, the timezone with quiet hours and the
+notification table — nothing else. The work cycle's numbers, the longest dev phase, network per mode, the cluster
+knobs, work windows, the digest time and `ui.send_with` lost their `basic` mark; the ladder's step keys and
+`notifications.routes.*` gained it, so docs/CONFIG.md's Basic marks are what the page shows. Groups without a Basic
+control are left out of Basic (no per-group "advanced settings" rows); each Basic card links to its group in the
+Advanced view (`?advanced=1&group=<id>`). The cadence presets and the account priority card show in Advanced only. The
+notification table is a card of the Notifications group on both settings pages and the one editor of its keys there.
+
+### 2026-12-21 — Host runs and live input survive a node agent restart (VM-1673)
+
+Follow-up of VM-1661. A session's stdin now comes from a relay inside the session (a `sh` loop that copies a named
+pipe in a dir shared with the node into the command), not from a pipe of the node process. A plain pipe cannot work:
+when its writer goes the reader sees EOF, which ends the CLI. Docker's `StdinOnce=false` keeps stdin open across
+attaches, but then there is no way at all to send the EOF that ends a session. The relay opens the pipe again when the
+writer goes, and only an end marker file, written by the node before it closes its end on purpose, ends the loop.
+The node opens the pipe non-blocking and retries while nobody reads (`ENXIO`), so neither side waits on the other.
+Host runs write their output to files (`StandardOutput=append:`) instead of `systemd-run --pipe`, so the unit no
+longer dies with the node's pipes; a re-adopting node reads on from saved byte offsets. The cost is that a stalled
+reader no longer holds the command (VM-1972): output waits on disk instead of in memory, and the files go with the
+unit. The relay needs the pipe on the same kernel, so it is on for Docker on Linux only (`VIBEM_STDIN_RELAY=0` turns
+it off) and never in a shared session container. Browser sessions still live in the node process and are drained.
+
+
+### 2026-12-21 — A push the remote refuses fails the run and holds the project like a setup failure (VM-2182)
+
+From research VM-2178 (case R2): with a read-only repo credential every dev run did its work, its post-run push got a
+403, the run still ended `succeeded`, the task went back to `ready` and the scheduler started the next run about every
+5 s. The master now reads the node's `git_errors`: a push the remote refuses for auth/permission ends the run `failed`
+with the remote's message, and it counts as a setup failure, so the second one in a row holds the project with one
+inbox item naming the repo and the fix. The task's assumption said its task should go to `review` with a "push
+blocked" note. It goes back to `ready` instead, without an attempt counted, with the reason at the top of its handoff:
+in `review` a test run would verify work that never reached the remote, and the hold already stops the loop. The
+detection is on the master (older nodes report the same error text) and limited to `git push failed` entries, so the
+node's own refusals (VM-675), non-fast-forward pushes and network errors are not holds.
+
+### 2026-12-21 — Subscription logins are proven by free usage endpoints, never by a model call or a token refresh (VM-2208)
+
+From research VM-2178 (case A1) and VM-2189: a Claude setup token or a Claude/Codex node login that expired or was
+revoked showed only when the first run using it failed. The limits refresh (task 541) could prove it, but it is a model
+call that spends limits, so it cannot run on a schedule. The login check uses the endpoints the CLIs' own `/usage` and
+`/status` read instead: Claude's OAuth usage endpoint and ChatGPT's `wham/usage`. They take the login's access token,
+spend nothing, and answer 401 for a revoked token. Neither is a documented public API, so only an unambiguous 401 marks
+a login invalid; every other answer (scope 403, 429, 5xx, a changed shape, no network) is `unchecked` and changes
+nothing. A setup token has only the inference scope, so the usage endpoint is expected to answer a valid one with a
+scope 403, which counts as accepted. The node never refreshes a token for the check: Claude and Codex rotate refresh
+tokens, and a refresh whose write is lost burns the login (task 209). An idle login whose access token has expired
+therefore stays `unchecked` until its next session. The node capability is a `hello.capabilities` flag
+(`account_auth_check`) rather than a protocol bump, as for `smoke_run`: older nodes never get the message.
+
+### 2026-12-21 — The pipeline dry-run logs in to its targets (VM-2192)
+
+From research VM-2178 (case P1): an SSH step with a wrong password passed the dry-run, which only compared the host
+key, and failed the real run with "Permission denied". The dry-run (§17.45.5) said "nothing is sent"; it now logs in
+to each ssh, docker, kubernetes and portainer target with the step's credentials and does nothing else there (`true`,
+the engine's version, a SelfSubjectAccessReview, the environment list). The logins go from the master, while the steps
+run from nodes (docker, kubernetes, portainer) or via a node: a target the master cannot reach is a `warn`, never an
+`error`, so a cluster only a node can reach does not fail the dry-run. Secrets are read under the run's rules (exists,
+allowed for the pipeline's project); external refs are not read by a dry-run (`warn`). For kubernetes manifests the
+check is "may create Deployments" as a `warn` when denied (the manifests may hold no Deployment); Helm's "may create
+Secrets" is an `error`, since Helm cannot store a release without it. Error messages never quote a credential (a
+broken kubeconfig names the line only).
+
+### 2026-12-21 — Missing role scopes degrade integration health (VM-2187)
+VM-1341 kept health `ok` when a Test found only missing scopes ("the integration answers, it just cannot do
+everything"). Research VM-2178 showed the cost: a Gitea token that cannot push and an ntfy token that may not publish
+stayed green until runs failed at the push or alerts never arrived. Now the scopes a kind's role needs
+(`ROLE_CAPABILITIES`, shared with the setup dialogs' Test connection, VM-2186) make health `degraded` with one inbox item
+`integration-scope:<id>`; other missing scopes stay informational. Only capabilities that fail for a **named scope**
+count, so setups that are merely not finished (web push without a device, an anonymous registry) do not raise items.
+
+### 2026-12-21 — A registry's Test pulls the way nodes pull and pushes for real (VM-2191)
+
+Research VM-2178 (case Reg1): a registry:2 with htpasswd added without a pull token passed its Test and stayed green,
+because the Test pulled with the write login while nodes and deploys pull with the pull token or anonymously. The `oci`
+adapter now checks `registry.pull` with what nodes use; a refusal is the gap `pull token` (worded "nodes will not be able
+to pull: add a pull token" in the dialog, the card's health and the `integration-scope:<id>` item). Push is no longer
+assumed from a working login: the Test opens a blob upload and cancels it at once (no blob or manifest is written); when
+the registry answers something else the capability reads `not checked: …` and fails no role, so a registry that cannot
+be probed this way still saves without "anyway".
+
+### 2026-12-21 — Webhook silence counts only after a push VibeMachine made (VM-2195)
+
+Research VM-2178 (case W1): in "Webhooks" mode the master never polls, so a git server that cannot reach it (or signs
+with another secret) loses every event without a word. The task asked for a health item on "a long silence", but a quiet
+repo sends nothing either, so silence alone would raise false alarms on every idle project. The item
+`integration-webhook:<id>` opens only when a merge VibeMachine itself pushed to a provider repo of the integration
+(`run.merged`, `task.merged`) brought no authenticated delivery within an hour; the next delivery or another mode
+resolves it. Installing webhooks sends a harmless test delivery (Gitea's before = after push, GitHub's `ping`) and can
+wait for it, so the owner learns at install time whether the server reaches the master. GitLab gets no test delivery:
+its hook test re-sends a real push, which could start push pipelines. Install times, deliveries and refused signatures
+live in memory like the rest of the poll state.
+
+### 2026-12-22 — Claude Opus 5.6 and Sonnet 5.6 are the platform defaults (VM-2217)
+
+Owner request: Anthropic released Claude Opus 5.6 and Sonnet 5.6 on 2026-12-21 (same prices as 5.5: $4/$20 and $2/$10
+per MTok, cache reads 5 % of input, 1M context, effort `low`…`max`, default `medium`). Both join `MODEL_CATALOG` and the
+price table; the `opus` and `sonnet` aliases name them, and retired models now point to them. The built-in model table
+uses Opus 5.6 for dev, controller, chat, research and design and Sonnet 5.6 for test and merge; the size S rule sets
+Sonnet 5.6. Opus 5.5 and Sonnet 5.5 stay in the catalog and stay selectable; explicit pins in stored config are not
+rewritten (a stored copy of the old built-in rules still counts as the built-ins). The maintained catalog stays the
+base for subscription logins, which cannot read the provider's Models API (next entry, VM-2218).
+
+### 2026-12-22 — New Claude models come from the Models API, the maintained catalog stays the base (VM-2218)
+
+Every Claude release needed a code change before the pickers offered it. With an Anthropic API-key account the master now
+reads `GET /v1/models` once a day and the pickers add what is new, marked "from the provider". The maintained catalog is
+not replaced: subscription logins have no API key, and the API gives no hints, aliases or prices. The API also lists older
+models it still serves, which the catalog leaves out on purpose, so only models released after the newest maintained one of
+their family are added. Defaults and aliases never move to a provider model by themselves, and it has no cost estimate
+until `pricing.ts` knows its price.

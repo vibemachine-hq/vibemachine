@@ -86,7 +86,7 @@ describe('RunService.start', () => {
       status: 'queued',
       mode: 'test',
       provider: 'claude',
-      model: 'claude-sonnet-5-5',
+      model: 'claude-sonnet-5-6',
       effort: 'low',
       node_id: pi.id,
       account_id: acc.id,
@@ -96,7 +96,7 @@ describe('RunService.start', () => {
     // The model policy's reason is stamped on the run (task 175).
     expect(run.stamps.model_reason).toBe('model table (test, claude)');
     const [ev] = mdb.repos.events.list({ type: 'run.queued' });
-    expect(ev?.summary).toBe('test run queued on pi (claude claude-sonnet-5-5, account claude-main; forced test)');
+    expect(ev?.summary).toBe('test run queued on pi (claude claude-sonnet-5-6, account claude-main; forced test)');
     await expect(svc.start(project, { task: 'NOPE-1' }, 'owner')).rejects.toThrow(/task not found/);
     await expect(svc.start(project, { node: 'x86' }, 'owner')).rejects.toThrow(/node not found/);
   });
@@ -331,7 +331,7 @@ describe('RunService.start', () => {
     mdb.repos.nodes.update(pi.id, { resources: { allocatable: { cpus: 3, memory_mb: 4096 } } } as never);
     project = mdb.repos.projects.update(project.id, {
       config_overrides: {
-        modes: { dev: { model: 'claude-sonnet-5-5', effort: 'low' } },
+        modes: { dev: { model: 'claude-sonnet-5-6', effort: 'low' } },
         resources: { limits: { memory_mb: 2048, cpus: 1 }, requests: { memory_mb: 1536 } },
       },
     })!;
@@ -406,7 +406,7 @@ describe('RunService.start', () => {
       mode: 'test',
       mode_reason: 'task in review',
       provider: 'claude',
-      model: 'claude-sonnet-5-5',
+      model: 'claude-sonnet-5-6',
       effort: 'low',
       model_reason: 'model table (test, claude)',
       node: { id: pi.id, name: 'pi' },
@@ -612,7 +612,7 @@ describe('manual chats (task 80)', () => {
     accounts.create({ provider: 'codex', name: 'codex-pi', kind: 'subscription' }, 'owner');
     mdb.repos.accounts.update(accounts.load('codex-pi').id, { nodes: [pi.id] });
     const plain = await svc.startChat(project, { text: 'Explain the build' }, 'owner');
-    expect(plain).toMatchObject({ mode: 'chat', provider: 'claude', model: 'claude-opus-5-5', effort: 'medium' });
+    expect(plain).toMatchObject({ mode: 'chat', provider: 'claude', model: 'claude-opus-5-6', effort: 'medium' });
     const input = mdb.repos.events.list({ type: 'run.input', run_id: plain.id });
     expect(input.map((e) => (e.data as { text: string }).text)).toEqual(['Explain the build']);
     // Another provider: its model_policy.providers profile unless a model is given.
@@ -805,7 +805,7 @@ describe('a resume the provider cannot find continues in a fresh session (task V
       project_id: project.id,
       mode,
       provider: 'claude',
-      model: 'claude-sonnet-5-5',
+      model: 'claude-sonnet-5-6',
       effort: 'medium',
       status: 'idle',
       node_id: pi.id,
@@ -862,7 +862,7 @@ describe('a resume the provider cannot find continues in a fresh session (task V
     svc.end(mdb.repos.runs.get(run.id) as Run, 'failed', NOT_FOUND, 'node:pi');
     await settle();
     expect(starts).toHaveLength(1);
-    expect(starts[0]!.run).toMatchObject({ mode: 'chat', model: 'claude-sonnet-5-5', effort: 'medium' });
+    expect(starts[0]!.run).toMatchObject({ mode: 'chat', model: 'claude-sonnet-5-6', effort: 'medium' });
     expect(starts[0]!.message).toMatch(
       /could not be resumed: the provider lost its conversation[\s\S]*clean up the TV$/,
     );
@@ -910,7 +910,7 @@ describe('waking a sleeping session whose node or account is unavailable (VM-959
       project_id: project.id,
       mode,
       provider: 'claude',
-      model: 'claude-sonnet-5-5',
+      model: 'claude-sonnet-5-6',
       effort: 'medium',
       status: 'idle',
       node_id: pi.id,
@@ -986,7 +986,7 @@ describe('waking a sleeping session whose node or account is unavailable (VM-959
     await settle();
     expect(resumed).toEqual([]);
     expect(starts).toHaveLength(1);
-    expect(starts[0]).toMatchObject({ mode: 'chat', model: 'claude-sonnet-5-5', effort: 'medium' });
+    expect(starts[0]).toMatchObject({ mode: 'chat', model: 'claude-sonnet-5-6', effort: 'medium' });
     expect(mdb.repos.accounts.get(starts[0]!.account_id!)?.name).toBe('claude-b');
     expect(lost()[0]!.summary).toMatch(/account claude-a is at its usage limit until 2099-01-01/);
   });

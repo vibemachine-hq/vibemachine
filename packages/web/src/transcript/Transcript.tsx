@@ -36,7 +36,7 @@ import {
 import { chatRequestAnswerLines, type ChatRequestMessageVerb } from '@vibem/shared';
 import { createPortal } from 'react-dom';
 import { api, errorMessage } from '../lib/api.js';
-import { useEventListener } from '../lib/events.js';
+import { notLiveMark, useEventListener, useLiveState, useResync } from '../lib/events.js';
 import { DayDivider } from '../ui/DayDivider.js';
 import { ago, clock, fullTime, messageFullTime, messageTime, plural, tokens, usd } from '../ui/format.js';
 import { Chip, Pill, SCROLL_FADE } from '../ui/kit.js';
@@ -58,8 +58,10 @@ import {
   type Todo,
   type ToolImage,
   type ToolResult,
+  type TranscriptStats,
   groupSummary,
   groupTools,
+  plainItems,
   withCompactionState,
   withDays,
   withSuperseded,
@@ -117,6 +119,11 @@ export function useRunTranscript(runId: string, live: boolean, fetchPage?: Fetch
       void store.loader.load('raw');
     }
   }, [live, store]);
+  // A dropped or refused events socket misses entries (they are not replayed): read them from the store (VM-2177).
+  useResync(() => {
+    void store.loader.load('normalized');
+    void store.loader.load('raw');
+  });
   useEventListener((e) => {
     if (e.type !== 'run.event') return;
     const data = e.data as { run_id?: string; entries?: unknown } | undefined;
@@ -134,9 +141,12 @@ export function RunTranscript({
   fit = false,
   empty,
   offline = false,
+  lean = false,
 }: {
   runId: string;
   live: boolean;
+  /** Simple mode's run page (VM-2201): see {@link TranscriptView}'s `lean`. */
+  lean?: boolean;
   /**
    * The run's node stopped reporting (VM-1233): the transcript stays subscribed (it catches up once the node is back),
    * but the toolbar shows a still "node offline" mark instead of the pulsing "live" dot.
@@ -172,6 +182,7 @@ export function RunTranscript({
       error={snap.error ? errorMessage(snap.error) : null}
       onRetry={() => void snap.retry()}
       empty={empty}
+      lean={lean}
     />
   );
 }
@@ -230,6 +241,10 @@ interface ToolbarProps {
   stats: ReturnType<typeof statsOf>;
   /** The chat status bar's form (task VM-76): a segmented control (a select on phones), icon toggle, stats popover. */
   compact?: boolean;
+  /** Simple mode's chat (VM-2203): no filter, Expand all or stats (the chat's ⋯ menu has them); the not-live dot stays. */
+  plain?: boolean;
+  /** Simple mode's run page (VM-2201): All · Messages · Problems, no Tools chip, Expand all or stats; the live dot stays. */
+  lean?: boolean;
 }
 
 function TranscriptToolbar({
@@ -242,8 +257,27 @@ function TranscriptToolbar({
   offline = false,
   stats,
   compact,
+  plain = false,
+  lean = false,
 }: ToolbarProps) {
-  const liveDot = !live ? null : offline ? (
+  // The events socket is down or refused (VM-2177): the transcript is not live, say so instead of pulsing "live". A
+  // chat (compact) says it while its session sleeps too: a reply would not show until the socket is back or polled.
+  const socket = useLiveState();
+  const mark = live || compact ? notLiveMark(socket) : null;
+  const socketDown = mark !== null;
+  const markTitle =
+    mark === 'polling'
+      ? 'Not live: live updates are unavailable, new messages show within 15 s'
+      : 'Not live: reconnecting to the master, new messages show once it is back';
+  const liveDot = mark ? (
+    <span
+      className="inline-flex items-center gap-1 text-yellow"
+      data-testid="transcript-reconnecting"
+      title={markTitle}
+    >
+      <span className="size-1.5 rounded-full bg-yellow" aria-hidden="true" /> {mark}
+    </span>
+  ) : !live ? null : offline ? (
     <span className="inline-flex items-center gap-1 text-red" data-testid="transcript-offline">
       <span className="size-1.5 rounded-full bg-red" aria-hidden="true" /> node offline
     </span>
@@ -255,9 +289,35 @@ function TranscriptToolbar({
   // Same counts as the filter chips, so "Messages 2" never sits beside "1 msg" (task 342).
   const counted = `${counts.messages} msg · ${plural(counts.tools, 'tool')}`;
   const usage = `${tokens(stats.input)} in · ${tokens(stats.output)} out · ${tokens(stats.cache)} cache`;
+  // Simple mode (VM-2203), in the chat's bar and inline (earlier sessions): only the not-live dot.
+  if (plain) {
+    return socketDown ? (
+      <span
+        role="img"
+        aria-label={markTitle}
+        title={markTitle}
+        data-testid="transcript-reconnecting"
+        className="inline-flex size-4 shrink-0 items-center justify-center"
+      >
+        <span className="size-2 rounded-full bg-yellow" aria-hidden="true" />
+      </span>
+    ) : null;
+  }
   if (compact) {
     return (
       <div className="flex min-w-0 items-center gap-1.5">
+        {/* The chat bar is full: a labelled dot; the shell's banner or status strip says it in words. */}
+        {socketDown ? (
+          <span
+            role="img"
+            aria-label={markTitle}
+            title={markTitle}
+            data-testid="transcript-reconnecting"
+            className="inline-flex size-4 shrink-0 items-center justify-center"
+          >
+            <span className="size-2 rounded-full bg-yellow" aria-hidden="true" />
+          </span>
+        ) : null}
         <StatsPopover live={live && !offline} summary={stats.cost !== null ? usd(stats.cost) : counted}>
           <p>{counted}</p>
           <p title="input / output tokens (cache read + write)">{usage}</p>
@@ -307,6 +367,20 @@ function TranscriptToolbar({
         >
           <ListChevronsUpDown size={14} aria-hidden="true" />
         </button>
+      </div>
+    );
+  }
+  if (lean) {
+    return (
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className={`flex min-w-0 gap-1.5 overflow-x-auto max-md:-mx-3 max-md:px-3 ${SCROLL_FADE}`}>
+          {FILTERS.filter((f) => f.id !== 'tools').map((f) => (
+            <Chip key={f.id} active={filter === f.id} onClick={() => setFilter(f.id)} count={counts[f.id]}>
+              {f.label}
+            </Chip>
+          ))}
+        </div>
+        {liveDot ? <p className="flex items-center font-mono text-[12px] text-tx3">{liveDot}</p> : null}
       </div>
     );
   }
@@ -397,8 +471,23 @@ export function TranscriptView({
   fit = false,
   toolbarIn,
   empty,
+  plain = false,
+  lean = false,
+  onStats,
 }: {
   blocks: readonly Block[];
+  /**
+   * Simple mode's run page (VM-2201): no session line or per-turn usage rows, tool calls collapsed (Expand all does
+   * not apply), and the toolbar without the Tools chip, Expand all and the msg / tool / token stats.
+   */
+  lean?: boolean;
+  /**
+   * Simple mode's chat (VM-2203): the conversation, not the session — no session, usage or "turn finished" rows, tool
+   * calls folded into "n steps" rows (failed ones never), no filter, Expand all or stats in the toolbar.
+   */
+  plain?: boolean;
+  /** The session's stats whenever they change (the chat's ⋯ menu shows them in simple mode). */
+  onStats?: (stats: TranscriptStats) => void;
   live?: boolean;
   /** Live, but the run's node does not report (VM-1233): the toolbar says "node offline" instead of pulsing "live". */
   offline?: boolean;
@@ -433,7 +522,9 @@ export function TranscriptView({
   const [expanded, setExpanded] = useState(() => new Set(defaultExpanded));
   // Tool call groups (VM-51): collapsed unless a call failed or "Expand all tool calls" is on (remembered); the
   // owner's own toggles win.
-  const [expandAll, setExpandAllState] = useState(readExpandAll);
+  const [expandAllState, setExpandAllState] = useState(readExpandAll);
+  // Simple mode has no Expand all control: its remembered expert choice does not apply (VM-2203).
+  const expandAll = expandAllState && !plain && !lean;
   const setExpandAll = (on: boolean) => {
     setExpandAllState(on);
     setGroupOpen(new Map());
@@ -461,6 +552,7 @@ export function TranscriptView({
     return filter === 'all' ? blocks : blocks.filter(f.match);
   }, [blocks, filter]);
   const stats = useMemo(() => statsOf(allBlocks), [allBlocks]);
+  useEffect(() => onStats?.(stats), [stats, onStats]);
   // Running tool: the last tool call of a live run while it has no result.
   const lastTool = useMemo(() => {
     if (!live) return undefined;
@@ -471,11 +563,19 @@ export function TranscriptView({
     return undefined;
   }, [blocks, live]);
 
-  const toolbar = { filter, setFilter, counts, expandAll, setExpandAll, live, offline, stats };
+  const toolbar = { filter, setFilter, counts, expandAll, setExpandAll, live, offline, stats, plain, lean };
   // The read failed before anything arrived: nothing is known, so no empty-state sentence and no zero counts.
   const unknown = !!error && blocks.length === 0;
 
-  const items = useMemo(() => withDays(groupTools(shown)), [shown]);
+  const items = useMemo(
+    () =>
+      withDays(
+        plain
+          ? plainItems(shown)
+          : groupTools(lean ? shown.filter((b) => b.type !== 'session' && b.type !== 'usage') : shown),
+      ),
+    [shown, plain, lean],
+  );
   const isOpen = useCallback(
     (g: ToolGroup) =>
       groupOpen.get(g.key) ?? (expandAll || g.tools.some((t) => (t.result && !t.result.ok) || expanded.has(t.key))),
@@ -509,12 +609,13 @@ export function TranscriptView({
           expanded={expanded}
           onToggle={toggle}
           running={lastTool}
+          plain={plain}
         />
       ) : (
-        <BlockRow block={b} open={expanded.has(b.key)} onToggle={toggle} running={b.key === lastTool} />
+        <BlockRow block={b} open={expanded.has(b.key)} onToggle={toggle} running={b.key === lastTool} plain={plain} />
       );
     },
-    [items, expanded, toggle, lastTool, isOpen, toggleGroup],
+    [items, expanded, toggle, lastTool, isOpen, toggleGroup, plain],
   );
 
   return (
@@ -603,6 +704,7 @@ function ToolGroupRow({
   expanded,
   onToggle,
   running,
+  plain = false,
 }: {
   group: ToolGroup;
   open: boolean;
@@ -610,6 +712,8 @@ function ToolGroupRow({
   expanded: ReadonlySet<string>;
   onToggle: (key: string) => void;
   running: string | undefined;
+  /** Simple mode (VM-2203): "n steps", without the tool names and the duration. */
+  plain?: boolean;
 }) {
   const s = groupSummary(group.tools);
   const live = running ? group.tools.find((t) => t.key === running) : undefined;
@@ -650,10 +754,18 @@ function ToolGroupRow({
           className={`shrink-0 text-tx3 transition-transform ${open ? 'rotate-90' : ''}`}
         />
         <span className="flex w-4 shrink-0 justify-center">{icon}</span>
-        <span className="shrink-0 text-[12px] font-semibold">{`${s.count} tool calls`}</span>
-        <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-tx2">{s.names}</span>
+        {plain ? (
+          <span className="min-w-0 flex-1 text-[12px] font-semibold text-tx2">
+            {s.count === 1 ? '1 step' : `${s.count} steps`}
+          </span>
+        ) : (
+          <>
+            <span className="shrink-0 text-[12px] font-semibold">{`${s.count} tool calls`}</span>
+            <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-tx2">{s.names}</span>
+          </>
+        )}
         {s.failed ? <span className="shrink-0 font-mono text-[11px] text-red">{`${s.failed} failed`}</span> : null}
-        {shortDuration(s.durationMs) ? (
+        {!plain && shortDuration(s.durationMs) ? (
           <span className="shrink-0 font-mono text-[11px] text-tx3">{shortDuration(s.durationMs)}</span>
         ) : null}
         {live && !open ? (
@@ -948,11 +1060,14 @@ function BlockRow({
   open,
   onToggle,
   running,
+  plain = false,
 }: {
   block: Block;
   open: boolean;
   onToggle: (key: string) => void;
   running: boolean;
+  /** Simple mode (VM-2203): a finished turn shows only its summary ("turn failed" stays). */
+  plain?: boolean;
 }) {
   switch (block.type) {
     case 'message':
@@ -990,6 +1105,9 @@ function BlockRow({
         </p>
       );
     case 'result':
+      if (plain && block.ok) {
+        return block.summary ? <Markdown text={block.summary} className="max-w-[72ch] px-1 text-[13px]" /> : null;
+      }
       return (
         <div className="flex flex-col gap-1.5 border-t border-bd pt-2">
           <p className="flex items-center gap-2 text-[12px] text-tx2">

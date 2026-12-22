@@ -22,6 +22,7 @@ import {
   type Run,
   type UsageWindow,
 } from '@vibem/shared';
+import type { AccountAuthCheckResult } from '@vibem/shared';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
@@ -29,6 +30,7 @@ import { HealthItems } from '../inbox/health.js';
 import { explainChoice, rankAccounts } from './strategy.js';
 import { accountPacing, type LimitPacing } from './pacing.js';
 import type { SecretVault } from '../secrets/vault.js';
+import type { ApiKeyCheck } from '../integrations/ai-accounts.js';
 
 /** How long an account stays `limited` when the provider did not say when the window resets. */
 export const DEFAULT_LIMIT_BACKOFF_MS = 60 * 60_000;
@@ -110,6 +112,8 @@ export interface AccountServiceOptions {
   repos: Pick<Repositories, 'accounts' | 'projects' | 'runs' | 'inbox'> &
     Partial<Pick<Repositories, 'nodes' | 'events' | 'config' | 'usage' | 'integrations' | 'tasks'>>;
   vault?: Pick<SecretVault, 'get' | 'reveal' | 'put' | 'delete'>;
+  /** The provider's model list for an API key (VM-2189, `checkApiKey`): `POST /accounts {check: true}`. */
+  keyCheck?: (provider: Provider, key: string) => Promise<ApiKeyCheck>;
   events?: EventBus;
   now?: () => number;
 }
@@ -300,7 +304,44 @@ export class AccountService {
     return this.opts.repos.accounts.getByName(name) != null;
   }
 
-  create(input: AccountCreate, actor: string): Account {
+  /**
+   * {@link create} after checking an API key with the provider's model list (VM-2189, `check: true`; free, no tokens):
+   * a refused key is 422 `key_refused`, an unreadable list 422 `key_unchecked`, and nothing is created; an accepted key
+   * creates the account checked. Without `check` (or for a subscription) it is {@link create}.
+   */
+  async createChecked(input: AccountCreate, actor: string): Promise<Account> {
+    const { check, ...rest } = input;
+    if (!check || input.kind !== 'api_key' || !this.opts.keyCheck) return this.create(rest, actor);
+    if (this.opts.repos.accounts.getByName(input.name)) {
+      throw HttpError.conflict(`an account named ${input.name} already exists`);
+    }
+    let key = input.credential;
+    if (key === undefined && input.secret) {
+      if (!this.opts.vault?.get(input.secret)) {
+        throw HttpError.notFound(`vault secret ${input.secret} not found (vibem secret set ${input.secret})`);
+      }
+      key = this.opts.vault.reveal(input.secret);
+    }
+    if (!key) throw HttpError.badRequest('an api_key account needs `secret` (the vault secret holding the key)');
+    const r = await this.opts.keyCheck(input.provider, key.trim());
+    if (!r.ok) {
+      throw new HttpError(
+        422,
+        r.refused ? 'key_refused' : 'key_unchecked',
+        `${r.detail ?? 'the key was not accepted'}; nothing was added (send again without check to add it anyway)`,
+      );
+    }
+    return this.create(rest, actor, true);
+  }
+
+  /** The provider accepted the account's credential (VM-2189: a Test's model list): it is checked. */
+  markChecked(accountId: string): void {
+    const account = this.opts.repos.accounts.get(accountId);
+    if (!account || account.state === 'invalid') return;
+    this.opts.repos.accounts.update(account.id, { checked_at: new Date(this.now()).toISOString() });
+  }
+
+  create(input: AccountCreate, actor: string, checked = false): Account {
     if (this.opts.repos.accounts.getByName(input.name)) {
       throw HttpError.conflict(`an account named ${input.name} already exists`);
     }
@@ -322,13 +363,16 @@ export class AccountService {
         ...(input.priority !== undefined ? { priority: input.priority } : {}),
         ...(input.color !== undefined ? { color: input.color } : {}),
       });
+      const saved = checked
+        ? (this.opts.repos.accounts.update(account.id, { checked_at: new Date(this.now()).toISOString() }) ?? account)
+        : account;
       this.opts.events?.publish({
         type: 'account.created',
         actor,
-        summary: `account ${account.name} created (${account.provider} ${account.kind}${secret ? `, vault ${secret}` : ', node login'})`,
-        data: { account } as unknown as JsonObject,
+        summary: `account ${saved.name} created (${saved.provider} ${saved.kind}${secret ? `, vault ${secret}` : ', node login'}${checked ? ', key checked' : ''})`,
+        data: { account: saved } as unknown as JsonObject,
       });
-      return account;
+      return saved;
     });
   }
 
@@ -366,6 +410,8 @@ export class AccountService {
       ...(patch.state === 'ok'
         ? { state: 'ok' as const, limited_until: null, state_reason: null, node_states: {} }
         : {}),
+      // A new credential is not proven yet (VM-2189): `not checked` until a Test or a session.
+      ...(fresh || patch.secret !== undefined ? { checked_at: null } : {}),
     };
     const fields = Object.keys(values).filter(
       (k) => k !== 'limited_until' && k !== 'state_reason' && k !== 'node_states' && k !== 'plan_source',
@@ -1179,6 +1225,48 @@ export class AccountService {
   }
 
   /**
+   * The outcome of a login check (VM-2208): `nodeId` null = the vault credential, checked by the master; else the
+   * account's login on that node. `ok` proves it (`checked_at` / the node's `last_ok_at`); `refused` turns it invalid
+   * with its re-login item, as a run's refused authentication would, but before a run trips over it; `unchecked`
+   * changes nothing.
+   */
+  recordLoginCheck(accountId: string, nodeId: string | null, outcome: AccountAuthCheckResult): void {
+    const account = this.opts.repos.accounts.get(accountId);
+    if (!account || outcome.status === 'unchecked') return;
+    if (outcome.status === 'ok') {
+      if (nodeId === null) {
+        this.markChecked(account.id);
+        return;
+      }
+      const current = account.node_states[nodeId];
+      if (current?.state === 'invalid') return; // only a re-login clears a refusal
+      this.opts.repos.accounts.update(account.id, {
+        node_states: {
+          ...account.node_states,
+          [nodeId]: {
+            ...current,
+            state: 'ok',
+            reason: null,
+            invalid_at: null,
+            last_ok_at: new Date(this.now()).toISOString(),
+          },
+        },
+      });
+      return;
+    }
+    const reason = `${outcome.reason ?? 'the provider refused the login'} (login check)`;
+    if (nodeId !== null) {
+      this.setNodeState(account, null, nodeId, reason);
+      return;
+    }
+    if (!account.secret || account.state === 'invalid') return;
+    this.atomic(() => {
+      this.setState({ account_id: account.id }, 'invalid', null, reason);
+      this.reloginItem(this.opts.repos.accounts.get(account.id) ?? account, null, reason);
+    });
+  }
+
+  /**
    * Our usage windows re-cut to the provider's (VM-969) when a report shows a window that starts elsewhere than ours
    * (more than a minute apart): the counters are summed again from the usage buckets since the provider's start, and
    * the runs counted from the account's runs that ended since. Never empty while the provider's window overlaps ours
@@ -1208,11 +1296,21 @@ export class AccountService {
     return moved ? { usage_windows: next } : {};
   }
 
-  /** A session authenticated: remember it for the node login (`last_ok_at`). */
+  /**
+   * A session authenticated: remember it for the node login (`last_ok_at`), or for a vault account its `checked_at`
+   * (VM-2189; once an hour at most, so every result does not bump the account's version).
+   */
   private nodeLoginOk(run: Pick<Run, 'account_id' | 'node_id'>): void {
-    if (!run.node_id) return;
     const account = this.opts.repos.accounts.get(run.account_id!);
-    if (!account || account.secret !== null) return;
+    if (!account) return;
+    if (account.secret !== null) {
+      const last = account.checked_at ? Date.parse(account.checked_at) : 0;
+      if (account.state !== 'invalid' && this.now() - last > 3_600_000) {
+        this.opts.repos.accounts.update(account.id, { checked_at: new Date(this.now()).toISOString() });
+      }
+      return;
+    }
+    if (!run.node_id) return;
     const current = account.node_states[run.node_id];
     if (current?.state === 'invalid') return; // a stale result must not hide a refusal; re-login clears it
     this.opts.repos.accounts.update(account.id, {
@@ -1224,7 +1322,12 @@ export class AccountService {
   }
 
   /** Marks a node login invalid on one node; the transition opens an inbox item "re-login X on node Y". */
-  private setNodeState(account: Account, run: Pick<Run, 'id' | 'project_id'>, nodeId: string, message: string): void {
+  private setNodeState(
+    account: Account,
+    run: Pick<Run, 'id' | 'project_id'> | null,
+    nodeId: string,
+    message: string,
+  ): void {
     if (account.node_states[nodeId]?.state === 'invalid') return;
     const reason = message.slice(0, 500);
     const nodeName = this.opts.repos.nodes?.get(nodeId)?.name ?? nodeId;
@@ -1243,22 +1346,27 @@ export class AccountService {
       this.opts.events?.publish({
         type: 'account.state',
         actor: 'system',
-        project_id: run.project_id,
-        run_id: run.id,
+        ...(run ? { project_id: run.project_id, run_id: run.id } : {}),
         node_id: nodeId,
         summary: `account ${account.name} on ${nodeName}: ok → invalid (${reason.slice(0, 120)})`,
-        data: { account: updated, node_id: nodeId, previous: 'ok', reason, run_id: run.id } as unknown as JsonObject,
+        data: {
+          account: updated,
+          node_id: nodeId,
+          previous: 'ok',
+          reason,
+          ...(run ? { run_id: run.id } : {}),
+        } as unknown as JsonObject,
       });
       this.health.raise({
         key: reloginKey(account.id, nodeId),
         title: `Re-login account ${account.name} on node ${nodeName}`,
         context:
-          `Run ${run.id} failed to authenticate with the ${account.provider} login of ${account.name} on node ` +
-          `${nodeName}: ${reason}\n\nLog in again on that node (device login: \`vibem account login ${account.name} ` +
+          `${run ? `Run ${run.id} failed to authenticate` : 'A login check (before any run) found the provider refusing'}` +
+          ` the ${account.provider} login of ${account.name} on node ${nodeName}: ${reason}\n\nLog in again on that node (device login: \`vibem account login ${account.name} ` +
           `--node ${nodeName}\`, task 281), then \`vibem account set ${account.name} --state ok --node ${nodeName}\`. ` +
           'Runs use the account on other nodes meanwhile; none uses it on this node until then.',
         urgency: 'urgent',
-        run_id: run.id,
+        ...(run ? { run_id: run.id } : {}),
         account_id: account.id,
         node_id: nodeId,
       });
@@ -1342,19 +1450,20 @@ export class AccountService {
     });
   }
 
-  private reloginItem(account: Account, run: Pick<Run, 'id' | 'project_id'>, reason: string): void {
+  private reloginItem(account: Account, run: Pick<Run, 'id' | 'project_id'> | null, reason: string): void {
     this.health.raise({
       key: reloginKey(account.id),
       title: `Re-login account ${account.name}`,
       context:
-        `Run ${run.id} failed to authenticate with ${account.provider} account ${account.name}: ${reason}\n\n` +
+        `${run ? `Run ${run.id} failed to authenticate with` : 'A login check (before any run) found the provider refusing'}` +
+        ` ${account.provider} account ${account.name}: ${reason}\n\n` +
         (account.secret
           ? `Paste a fresh credential in Accounts › ${account.name} › Re-login (for Claude: \`claude setup-token\`), ` +
             `or \`vibem secret set ${account.secret}\` then \`vibem account set ${account.name} --state ok\`.`
           : `Log in again on the node (device login; task 215) and then \`vibem account set ${account.name} --state ok\`.`) +
         '\n\nNo run uses this account until it is back to ok.',
       urgency: 'urgent',
-      run_id: run.id,
+      ...(run ? { run_id: run.id } : {}),
       account_id: account.id,
     });
   }

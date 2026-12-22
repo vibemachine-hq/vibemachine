@@ -1,0 +1,8 @@
+[
+  {"sel": "article[data-kind] p.text-\\[12px\\].text-tx2", "text": "^Recommended", "up": 0, "kind": "expert", "why": "'Recommended X' line repeats the RECOMMENDED mark on the option button below"},
+  {"sel": "article[data-kind=health] p", "text": "^Blocks", "up": 0, "kind": "expert", "why": "'Blocks node pi5-master' on a health card repeats its title"},
+  {"text": "^Open in Inbox$", "up": 0, "kind": "expert", "why": "Second way to open the item; the card head already has 'Open'"},
+  {"text": "^gate$", "up": 0, "kind": "expert", "why": "Pipeline gate name ('gate deploy') is a pipeline concept, hidden in simple mode"},
+  {"text": "^Approvals never auto-answer$", "up": 1, "kind": "demand", "why": "Rule text true for every approval; a tooltip on the clock is enough"},
+  {"text": "^No default · waits for you$", "up": 1, "kind": "demand", "why": "Says nothing will happen on its own; tooltip"}
+]

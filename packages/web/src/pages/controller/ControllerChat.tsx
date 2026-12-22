@@ -48,6 +48,9 @@ import { reposFetchedOf, wakeBlock, type ReposFetched } from '../workshop/wake.j
 import { QueuedInputs, queuedOf } from '../../transcript/QueuedInputs.js';
 import { PendingDivider, TranscriptView, useElapsed, useRunTranscript } from '../../transcript/Transcript.js';
 import { ErrorLine, Note, Pill, RunStatusPill } from '../../ui/kit.js';
+import { useKitMode, usePlain } from '../../ui/simple.js';
+import { usd } from '../../ui/format.js';
+import type { TranscriptStats } from '../../transcript/model.js';
 import { Button, Dialog } from '../controls.js';
 import { LIVE_STATUSES } from '../runs/model.js';
 import { Confirmations } from './Confirmations.js';
@@ -61,6 +64,7 @@ import { attachIntent, StickToBottom } from '../../ui/stick-bottom.js';
 import { useComposerAttachments } from '../../ui/Attachments.js';
 import { useDraft } from '../../ui/drafts.js';
 import { builtinOf, helpLines, slashRegistry, type SlashCommand } from '../../ui/slash.js';
+import { useModelCatalog } from '../../ui/modelCatalog.js';
 import { builtinCommands, settingCommand, statusLines, SystemLines, type SystemLine } from './commands.js';
 import { ActivityButton, useRunActivity } from '../../ui/activity.js';
 import { chatRequestBlocks, useChatRequests } from '../../transcript/ChatRequestCard.js';
@@ -187,6 +191,7 @@ export function ControllerChat({
   placeholder,
 }: ControllerChatProps) {
   const qc = useQueryClient();
+  const modelCatalog = useModelCatalog();
   const session = useQuery({
     queryKey,
     queryFn: async () => {
@@ -441,6 +446,10 @@ export function ControllerChat({
   // The status bar's slot for the transcript's filters and stats (task VM-76).
   const [toolbarIn, setToolbarIn] = useState<HTMLDivElement | null>(null);
   const [compactOpen, setCompactOpen] = useState(false);
+  // Simple mode (VM-2203): the conversation, not the session — housekeeping, stats and the model in the ⋯ menu.
+  const simple = useKitMode() === 'simple';
+  const plain = usePlain();
+  const [stats, setStats] = useState<TranscriptStats | null>(null);
   const doCompact = useMutation({
     mutationFn: (instructions: string) => compact!(instructions || undefined),
     onSuccess: (r) => {
@@ -542,7 +551,7 @@ export function ControllerChat({
         return;
       case 'model':
       case 'effort': {
-        const r = settingCommand(c.name, args, { run, chat });
+        const r = settingCommand(c.name, args, { run, chat }, modelCatalog);
         if (r.kind === 'show' || r.kind === 'error') {
           say_(name, r.body, r.kind === 'error' ? 'error' : 'info');
           return;
@@ -640,10 +649,11 @@ export function ControllerChat({
                     {/* Wide cards: a pill in the bar; narrow ones get a line of its own below (task VM-286). */}
                     {nodeDown ? (
                       <span className="hidden shrink-0 @xl:inline-flex">
-                        <Pill tone="red">node offline</Pill>
+                        <Pill tone="red">{simple ? 'computer offline' : 'node offline'}</Pill>
                       </span>
                     ) : null}
-                    {open && (used > 0 || meter.window || meter.threshold) ? (
+                    {/* Simple mode: no meter; the refresh warning below still shows past the threshold. */}
+                    {!simple && open && (used > 0 || meter.window || meter.threshold) ? (
                       <ContextMeter
                         used={used}
                         window={meter.window}
@@ -669,6 +679,7 @@ export function ControllerChat({
               {run ? <RequestsButton runId={run.id} /> : null}
               {compact && open ? (
                 <CompactButton
+                  hideTrigger={simple}
                   enabled={canCompact}
                   running={run?.status === 'running'}
                   provider={run?.provider ?? ''}
@@ -681,36 +692,47 @@ export function ControllerChat({
               ) : null}
               {/* Wide cards: the session actions as icon buttons. Narrow cards (phones) fold them into one "⋯" menu so
               the state stays readable and Sleep is still reachable (tasks VM-957, VM-967). */}
-              <div className="hidden shrink-0 items-center gap-2 max-md:gap-1.5 @md:flex">
-                {sleepable ? (
-                  <Button
-                    square
-                    disabled={doSleep.isPending}
-                    onClick={() => doSleep.mutate(sleepable.id)}
-                    title={doSleep.error ? `Sleep failed: ${errorMessage(doSleep.error)}` : SLEEP_HINT}
-                    label="Sleep"
-                  >
-                    <Moon size={14} aria-hidden="true" />
-                  </Button>
-                ) : null}
-                {canRefresh ? (
-                  <Button square onClick={() => setConfirmRefresh(true)} title={FRESH_HINT} label="Fresh context">
-                    <RotateCcw size={14} aria-hidden="true" />
-                  </Button>
-                ) : null}
-                {canEnd ? (
-                  <Button square onClick={() => setConfirmEnd(true)} title={END_HINT} label="End chat">
-                    <Square size={13} aria-hidden="true" />
-                  </Button>
-                ) : null}
-              </div>
-              <div className="@md:hidden">
+              {simple ? null : (
+                <div className="hidden shrink-0 items-center gap-2 max-md:gap-1.5 @md:flex">
+                  {sleepable ? (
+                    <Button
+                      square
+                      disabled={doSleep.isPending}
+                      onClick={() => doSleep.mutate(sleepable.id)}
+                      title={doSleep.error ? `Sleep failed: ${errorMessage(doSleep.error)}` : SLEEP_HINT}
+                      label="Sleep"
+                    >
+                      <Moon size={14} aria-hidden="true" />
+                    </Button>
+                  ) : null}
+                  {canRefresh ? (
+                    <Button square onClick={() => setConfirmRefresh(true)} title={FRESH_HINT} label="Fresh context">
+                      <RotateCcw size={14} aria-hidden="true" />
+                    </Button>
+                  ) : null}
+                  {canEnd ? (
+                    <Button square onClick={() => setConfirmEnd(true)} title={END_HINT} label="End chat">
+                      <Square size={13} aria-hidden="true" />
+                    </Button>
+                  ) : null}
+                </div>
+              )}
+              <div className={simple ? '' : '@md:hidden'}>
                 <SessionMenu
+                  dense={simple}
+                  footer={
+                    simple && run ? (
+                      <SessionFacts
+                        stats={stats}
+                        model={`${run.model}${run.effort ? ` · ${plain('effort')} ${run.effort}` : ''}`}
+                      />
+                    ) : null
+                  }
                   items={[
                     ...(sleepable
                       ? [
                           {
-                            label: 'Sleep',
+                            label: plain('Sleep'),
                             icon: <Moon size={14} />,
                             hint: 'Frees its node after this turn; your next message wakes it with its context',
                             disabled: doSleep.isPending,
@@ -736,7 +758,7 @@ export function ControllerChat({
                     ...(canRefresh
                       ? [
                           {
-                            label: 'Fresh context',
+                            label: plain('Fresh context'),
                             icon: <RotateCcw size={14} />,
                             hint: 'Ends this session; the next one starts from a summary',
                             onSelect: () => setConfirmRefresh(true),
@@ -768,7 +790,9 @@ export function ControllerChat({
               >
                 <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-red" />
                 <span className="min-w-0 [overflow-wrap:anywhere]">
-                  {`Node ${nodeDown} offline — messages reach the session once it is back.`}
+                  {simple
+                    ? `Computer ${nodeDown} is offline — your message waits until it is back.`
+                    : `Node ${nodeDown} offline — messages reach the session once it is back.`}
                 </span>
               </div>
             ) : null}
@@ -797,7 +821,7 @@ export function ControllerChat({
                     onClick={() => setConfirmRefresh(true)}
                     className="h-7 shrink-0 rounded-md border border-bd bg-s2 px-2.5 text-[12px] font-semibold text-tx hover:bg-s3 max-md:h-9"
                   >
-                    Fresh context now
+                    {`${plain('Fresh context')} now`}
                   </button>
                 ) : null}
               </div>
@@ -841,13 +865,13 @@ export function ControllerChat({
           ) : null}
           {confirmRefresh ? (
             <Dialog
-              title="Start with fresh context?"
+              title={simple ? 'Start over from a summary?' : 'Start with fresh context?'}
               onClose={() => setConfirmRefresh(false)}
               actions={
                 <>
                   <Button onClick={() => setConfirmRefresh(false)}>Keep session</Button>
                   <Button kind="primary" disabled={doRefresh.isPending} onClick={() => doRefresh.mutate()}>
-                    Fresh context
+                    {plain('Fresh context')}
                   </Button>
                 </>
               }
@@ -869,7 +893,7 @@ export function ControllerChat({
                 <EarlierSessions
                   projectId={historyProject}
                   currentId={run?.id ?? null}
-                  Transcript={ChatTranscript}
+                  Transcript={simple ? PlainChatTranscript : ChatTranscript}
                   reveal={refreshedFrom}
                   chat={chatOf}
                 />
@@ -882,6 +906,8 @@ export function ControllerChat({
                   onCompaction={setCompaction}
                   onCommands={onCommands}
                   toolbarIn={toolbarIn}
+                  plain={simple}
+                  onStats={setStats}
                 />
               ) : refreshedFrom && history ? null : (
                 // Short inline code (a CLI line) never breaks inside a flag (VM-708); a `data-wrap` code (a long slug)
@@ -953,9 +979,17 @@ export function ControllerChat({
                 ) : null
               }
               closed={closed}
+              keysHint={!simple}
               placeholder={closed ? 'This chat ended — start a new chat to go on.' : placeholder}
               right={
-                run ? (
+                simple ? (
+                  // The model · effort chip sits in the ⋯ menu in simple mode; the queue count stays.
+                  queuedCount > 0 ? (
+                    <ComposerChip keep title="Messages waiting for the agent's turn to end">
+                      {`${queuedCount} queued`}
+                    </ComposerChip>
+                  ) : null
+                ) : run ? (
                   <>
                     {queuedCount > 0 ? (
                       <ComposerChip keep title="Messages waiting for the agent's turn to end">
@@ -1204,8 +1238,13 @@ function ChatTranscript({
   onCompaction,
   onCommands,
   toolbarIn,
+  plain = false,
+  onStats,
 }: {
   run: Run;
+  /** Simple mode (VM-2203): the conversation without session detail ({@link TranscriptView} `plain`). */
+  plain?: boolean;
+  onStats?: (stats: TranscriptStats) => void;
   onCount?: (n: number) => void;
   onCompaction?: (c: Compaction) => void;
   /** The session's own slash commands (task VM-80). */
@@ -1274,8 +1313,30 @@ function ChatTranscript({
           error={snap.error ? errorMessage(snap.error) : null}
           onRetry={() => void snap.retry()}
           {...(toolbarIn !== undefined ? { toolbarIn } : {})}
+          plain={plain}
+          {...(onStats ? { onStats } : {})}
         />
       )}
+    </div>
+  );
+}
+
+/** An earlier session's transcript in simple mode (VM-2203). */
+function PlainChatTranscript({ run }: { run: Run }) {
+  return <ChatTranscript run={run} plain />;
+}
+
+/** Simple mode's ⋯ menu (VM-2203): the session's stats and model, which expert mode shows in the bar and composer. */
+function SessionFacts({ stats, model }: { stats: TranscriptStats | null; model: string }) {
+  return (
+    <div data-testid="session-facts" className="flex flex-col gap-0.5 px-3 py-2 text-[12px] text-tx2">
+      <p className="text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">This conversation</p>
+      <p className="font-mono [overflow-wrap:anywhere]">{model}</p>
+      {stats ? (
+        <p className="font-mono">
+          {`${stats.messages} msg · ${stats.tools === 1 ? '1 step' : `${stats.tools} steps`}${stats.cost !== null ? ` · ${usd(stats.cost)}` : ''}`}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -1358,6 +1419,7 @@ export function ContextMeter({
  * keep" field. Disabled with the reason for providers that cannot compact in place (Codex: Fresh context instead).
  */
 function CompactButton({
+  hideTrigger = false,
   enabled,
   running,
   provider,
@@ -1367,6 +1429,8 @@ function CompactButton({
   error,
   onCompact,
 }: {
+  /** Simple mode (VM-2203): the ⋯ menu opens the popover; no button in the bar. */
+  hideTrigger?: boolean;
   enabled: boolean;
   running: boolean;
   provider: string;
@@ -1399,11 +1463,13 @@ function CompactButton({
     // Not positioned itself: the popover anchors to the status bar block, so it fits the card on a phone. No box of its
     // own either: on narrow cards the button is hidden (the session menu offers Compact) and leaves no gap in the bar.
     <div ref={root} className="contents">
-      <span className="hidden shrink-0 @md:flex">
-        <Button square onClick={() => setOpen(!open)} title={title} label="Compact" disabled={!enabled}>
-          <FoldVertical size={14} aria-hidden="true" />
-        </Button>
-      </span>
+      {hideTrigger ? null : (
+        <span className="hidden shrink-0 @md:flex">
+          <Button square onClick={() => setOpen(!open)} title={title} label="Compact" disabled={!enabled}>
+            <FoldVertical size={14} aria-hidden="true" />
+          </Button>
+        </span>
+      )}
       {open && enabled ? (
         <form
           role="dialog"

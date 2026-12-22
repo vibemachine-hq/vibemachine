@@ -3,6 +3,7 @@
  * Text cells that a spreadsheet would read as a formula (`=`, `+`, `-`, `@`, tab, CR first) get a leading `'`.
  */
 import { Download } from 'lucide-react';
+import { useKitMode } from './simple.js';
 
 export type CsvCell = string | number | boolean | null | undefined;
 
@@ -45,7 +46,7 @@ export function downloadCsv(name: string, rows: readonly (readonly CsvCell[])[])
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** Small "CSV" button for a card header; disabled until the rows are there. */
+/** Small "CSV" button for a card header; disabled until the rows are there. None in simple mode (analyst export, VM-2205). */
 export function CsvButton({
   what,
   name,
@@ -57,6 +58,7 @@ export function CsvButton({
   /** Built on click (null = nothing loaded yet). */
   rows: (() => readonly (readonly CsvCell[])[]) | null;
 }) {
+  if (useKitMode() === 'simple') return null;
   return (
     <button
       type="button"

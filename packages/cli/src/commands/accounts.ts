@@ -228,6 +228,42 @@ export const accountCommands: Command[] = [
     },
   },
   {
+    path: ['account', 'check'],
+    summary:
+      "check the account's logins now (vault credential and each connected node holding it) with calls that spend no " +
+      'limits; a refused login turns invalid',
+    args: [{ name: 'account', required: true }],
+    async run(ctx) {
+      const id = ctx.arg('account') as string;
+      const r = await ctx.call('checkAccountLogin', { params: { id } });
+      const refused = r.checks.filter((c) => c.status === 'refused');
+      // A refused login is an error (exit 1) unless the caller wants the JSON result.
+      if (refused.length && !ctx.json) {
+        throw new Error(
+          `the provider refused ${r.account.name}'s login ${refused.map(where).join(', ')}: ` +
+            `${oneLine(refused[0]!.reason ?? 'expired or revoked', 300)}; log in again (\`vibem account login ${r.account.name}\`)`,
+        );
+      }
+      ctx.print(r, () =>
+        r.checks.length
+          ? [
+              `Login check of ${r.account.name}:`,
+              ...r.checks.map(
+                (c) =>
+                  `  ${where(c)}: ${c.status === 'ok' ? 'accepted' : 'not checked'}` +
+                  `${c.reason ? ` (${oneLine(c.reason, 200)})` : ''}`,
+              ),
+            ]
+          : [
+              r.account.state === 'invalid'
+                ? `Nothing to check for ${r.account.name}: its login is invalid; log in again first.`
+                : `Nothing to check for ${r.account.name}: no working vault credential and no connected node that ` +
+                  'holds its login (an invalid login needs a new login first).',
+            ],
+      );
+    },
+  },
+  {
     path: ['account', 'setup-token', 'start'],
     summary:
       'Claude "Log in here": a node runs `claude setup-token` and prints a sign-in URL; then `vibem account ' +
@@ -396,3 +432,8 @@ export const accountCommands: Command[] = [
     },
   },
 ];
+
+/** Where a login check ran (VM-2209): the vault credential or a node. */
+function where(c: { node_name: string | null }): string {
+  return c.node_name ? `on ${c.node_name}` : 'in the vault';
+}

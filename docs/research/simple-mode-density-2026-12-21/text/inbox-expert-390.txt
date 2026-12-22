@@ -1,0 +1,117 @@
+To answer
+3
+FYI
+8
+All
+11
+1 to answer
+1 FYI
+1 urgent
+Квартирна бухгалтерія — облік комунальних платежів і лічильників · KB-1 Імпорт показників лічильників з фото (OCR) та перевірка аномалій
+1 item · oldest 7 min
+question
+urgent
+7 min ago
+Як округлювати суми до сплати: до копійок чи до гривні? This decides the invoice layout for every month.
+A
+Round to kopecks (exact)
+RECOMMENDED
+B
+Round up to hryvnia
+Add note
+Квартирна бухгалтерія — облік комунальних платежів і лічильників · Not tied to a task
+1 item · oldest 6 min
+weekly report
+low
+6 min ago
+Weekly report: Квартирна бухгалтерія — облік комунальних платежів і лічиль… — nothing done · $0.44
+Readdefault
+1 to answer
+2 FYI
+1 blocking
+Shop · SHO-1 Checkout: apply VAT per country
+2 items · oldest 7 min
+approval
+blocking
+7 min ago
+Deploy v1.4 of Shop to production
+Approve
+Reject…
+Add note
+Approvals never auto-answer
+gate deploy
+agent decision
+low
+7 min ago
+Used the EU VIES rates table for VAT; non-EU countries fall back to 0 % with a warning in the log
+OK
+Change…
+Add note
+confirms itself in 1 d 22 h
+Shop · Not tied to a task
+1 item · oldest 6 min
+weekly report
+low
+6 min ago
+Weekly report: Shop — nothing done · $1.56
+Readdefault
+1 FYI
+Sync Music · Not tied to a task
+1 item · oldest 7 min
+weekly report
+low
+7 min ago
+Weekly report: Sync Music — 1 task done · 1 stuck · $6.76
+Readdefault
+1 to answer
+4 FYI
+2 urgent
+Platform · Not tied to a project
+5 items · oldest 7 min
+limit
+7 min ago
+codex-pi reached its 5 h limit
+A
+OK
+Add note
+No default · waits for you
+system health
+urgent
+7 min ago
+The master was unreachable for 12 min
+Got it
+system health
+urgent
+7 min ago
+Node pi5-master is offline
+Got it
+updates
+low
+7 min ago
+Updates available: lighthouse 12.9.0, playwright 1.65.0 on pi5-master · 3 OS updates (1 security), reboot required on pi5-master
+Update all
+morning digest
+low
+7 min ago
+Morning digest: 1 merge · 1 milestone done · 3 agent decisions · 3 waiting for you
+codex-pi reached its 5 h limit
+still open
+Як округлювати суми до сплати: до копійок чи до гривні? This decides the invoice layout for every month.
+still open
+Deploy v1.4 of Shop to production
+still open
+Prices in the catalog stay net
+expired ok (OK)
+· auto
+Rounded VAT per line item, not per order
+resolved ok (OK)
+· owner
+Used the EU VIES rates table for VAT; non-EU countries fall back to 0 % with a warning in the log
+still open
+Backups: Останнє резервне копіювання старше 2 днів
+resolved
+Disk of the master: warning
+resolved
+The master was unreachable for 12 min
+still open
+Readdefault

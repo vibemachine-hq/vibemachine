@@ -1,10 +1,12 @@
 // Usage page (task VM-309 of VM-8): helpers (buckets, durations, success, sums) and the rendered page with data.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { Project, Run, RunGroup, RunStats, UsageReport } from '@vibem/shared';
+import type { Project, Run, RunGroup, RunStats, UsageEfficiency, UsageReport } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../ui/projects.js';
+import { renderBothModes } from '../ui/renderModes.js';
+import { efficiencyKey } from './usage/EfficiencySection.js';
 import { periodOf, previousOf } from './usage/period.js';
 import {
   chartCsv,
@@ -327,5 +329,129 @@ describe('project scope (VM-1989)', () => {
     expect(html).toMatch(/<option value="no-such-project" selected="">no-such-project \(not found\)<\/option>/);
     expect(html).toContain('No project “no-such-project”: nothing matches this filter.');
     expect(html).toContain('Show all projects');
+  });
+});
+
+describe('UsagePage in simple mode (VM-2205)', () => {
+  const project = { id: '01PROJ00000000000000000001', slug: 'shop', name: 'Shop', internal: false } as Project;
+  const both = (path = '/usage') => {
+    const now = Date.now();
+    const period = periodOf(new URLSearchParams(path.split('?')[1] ?? ''), now);
+    const stats = (groups: RunGroup[]): RunStats => ({ group_by: [], groups, total: groups.length });
+    const efficiency: UsageEfficiency = {
+      since: period.since,
+      until: new Date(now).toISOString(),
+      cost: { work_usd: 6.5, sessions_usd: 1 },
+      wasted: {
+        cost_usd: 1,
+        share: 0.15,
+        failed: { runs: 1, cost_usd: 1 },
+        returned: { runs: 0, cost_usd: 0 },
+        reasons: [{ reason: 'failed', runs: 1, cost_usd: 1 }],
+        runs: [],
+      },
+      ends: [{ status: 'failed', reason: 'other', runs: 1, cost_usd: 1 }],
+      finished_tasks: { count: 1, total_usd: 4, mean_usd: 4, median_usd: 4, by_type: [] },
+      cache: {
+        cache_read: 10,
+        input: 10,
+        cache_write: 0,
+        share: 0.5,
+        savings_usd: 1,
+        by_model: [],
+        unpriced_models: [],
+      },
+      throughput: [
+        {
+          day: period.since.slice(0, 10),
+          done: 2,
+          verified: 1,
+          merged: 1,
+          work_usd: 6.5,
+          done_median_usd: 4,
+          done_mean_usd: 4,
+        },
+      ],
+    };
+    return renderBothModes(<UsagePage />, {
+      location: path,
+      seed: (c) => {
+        c.setQueryData(PROJECTS_KEY, [project]);
+        c.setQueryData(
+          ['runs', 'stats', 'usage-page', 'project', period.since, null, null],
+          stats([
+            group({ key: { project_id: project.id }, runs: 4, cost_usd: 12.5, timed: 4, duration_ms: 2_400_000 }),
+          ]),
+        );
+        c.setQueryData(efficiencyKey({ since: period.since, until: null }, null), efficiency);
+      },
+    });
+  };
+  const titles = (html: string) => [...html.matchAll(/<h2[^>]*>(.*?)<\/h2>/g)].map((m) => m[1]);
+
+  it('cost, runs and tasks done; limits, the project breakdown and top tasks; the rest in one Details fold', () => {
+    const { simple } = both();
+    const kpis = simple.slice(simple.indexOf('data-testid="usage-kpis"'), simple.indexOf('Cost per day'));
+    for (const t of ['>Cost<', '>Runs<', '>Tasks done<', '1 checked · 1 added to the code', '100% of 1 succeeded'])
+      expect(kpis, t).toContain(t);
+    for (const t of ['>Tokens<', 'Average run', 'priced usage', 'tasks per test run']) expect(kpis, t).not.toContain(t);
+    expect(simple).toContain('Cost per day · 7 days');
+    expect(simple).not.toContain('By account');
+    expect(simple).toContain('>Accounts<');
+    expect(simple).not.toContain('limit windows as the provider reports them');
+    expect(simple).toContain('>Breakdown<');
+    expect(simple).toContain('>Most expensive tasks<');
+    expect(simple).toContain('href="/projects/shop"');
+    // Projects only, with runs and cost: no tabs, count, slug or analytics columns.
+    for (const t of ['>Models<', '>Tasks<', '1 group', '>Succeeded<', '>Change<', '>Avg time<', '>shop<'])
+      expect(simple, t).not.toContain(t);
+    // Expert only.
+    for (const t of [
+      '>Nodes<',
+      '>Cache reads<',
+      '>Most expensive runs<',
+      '>Where the money goes<',
+      '>Top runs by cost in the range<',
+      '>Run ends<',
+      'data-csv=',
+    ])
+      expect(simple, t).not.toContain(t);
+    // One closed Details fold with Tokens, the spend on failed work, the cost per finished task and Per day.
+    expect(simple.match(/<details data-on-demand="true"/g)?.length).toBeGreaterThanOrEqual(1);
+    const fold = simple.slice(simple.indexOf('Details</summary>'));
+    expect(simple).toMatch(/<details data-on-demand="true" class="[^"]*"><summary[^>]*><span[^>]*>›<\/span>Details/);
+    for (const t of ['>Tokens<', '>Spent on failed work<', '>Average cost of a finished task<', '>Per day<'])
+      expect(fold, t).toContain(t);
+    expect(titles(simple)).not.toContain('Wasted spend');
+  });
+
+  it('expert mode keeps every section, tab and CSV button', () => {
+    const { expert } = both();
+    for (const t of [
+      '>Tokens<',
+      'Average run',
+      'By account',
+      '>Nodes<',
+      '>Models<',
+      '>Succeeded<',
+      '>Most expensive runs<',
+      '>Where the money goes<',
+      '>Top runs by cost in the range<',
+      '>Cache reads<',
+      '>Wasted spend<',
+      '>Run ends<',
+      'data-csv="cost per day"',
+      'limit windows as the provider reports them',
+    ])
+      expect(expert, t).toContain(t);
+    expect(expert).not.toContain('data-on-demand');
+    expect(expert).not.toContain('Spent on failed work');
+  });
+
+  it('a by-account split or another breakdown in the URL falls back to the plain chart and projects', () => {
+    const { simple } = both('/usage?split=account&by=model');
+    expect(simple).not.toContain('By account');
+    expect(simple).toContain('>Project<');
+    expect(simple).not.toContain('>Model<');
   });
 });

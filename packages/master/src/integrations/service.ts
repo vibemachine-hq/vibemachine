@@ -25,6 +25,9 @@ import {
   type ProjectIntegrationRole,
   type ProjectIntegrations,
   integrationHealthKey,
+  integrationScopeKey,
+  roleScopeGaps,
+  type RoleScopeGap,
   type ExtensionRegistry,
   type Integration,
   type IntegrationAdapter,
@@ -59,6 +62,8 @@ import { UNKNOWN_HEALTH, type IntegrationRow } from '../db/repositories/integrat
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
+import { channelRow } from '../push/channel-rows.js';
+import { NOTIFY_SETTING_CHANNELS, type NotifySettingChannel } from './notify-channels-migration.js';
 import { looksSecret } from '../mcp/service.js';
 import { eventSettingProblems } from './git-poll.js';
 import { LEGACY_CREATE_PROVIDERS, type LegacyBridge } from './legacy-bridge.js';
@@ -105,8 +110,62 @@ export interface IntegrationViewer {
   projectId?: string | null;
 }
 
+/**
+ * The "scope" a registry lacks when it refuses anonymous pulls and has no (working) pull token (VM-2191): not a token
+ * scope but a credential to add, so it is worded apart.
+ */
+export const PULL_TOKEN_GAP = 'pull token';
+
+/**
+ * The health error of role scope gaps (VM-2187): `missing scope write:repository (push, git)`; a missing pull token
+ * (VM-2191) reads `nodes will not be able to pull: add a pull token`.
+ */
+export function scopeGapText(gaps: readonly RoleScopeGap[]): string {
+  const pull = gaps.filter((g) => g.missing_scopes.includes(PULL_TOKEN_GAP));
+  const rest = gaps
+    .map((g) => ({ ...g, missing_scopes: g.missing_scopes.filter((s) => s !== PULL_TOKEN_GAP) }))
+    .filter((g) => g.missing_scopes.length);
+  const parts: string[] = [];
+  if (pull.length) parts.push(pull[0]!.detail ?? 'nodes will not be able to pull: add a pull token');
+  if (rest.length) {
+    const scopes = [...new Set(rest.flatMap((g) => g.missing_scopes))];
+    const needs = [...new Set(rest.map((g) => `${g.capability}, ${g.kind}`))];
+    parts.push(`missing scope${scopes.length === 1 ? '' : 's'} ${scopes.join(', ')} (${needs.join('; ')})`);
+  }
+  return parts.join('; ');
+}
+
+/** Where a token's scopes are granted, in words (the provider's token settings). */
+function scopeWhere(row: { provider: string; url: string | null }): string {
+  const host = row.url ? row.url.replace(/\/+$/, '') : null;
+  switch (row.provider) {
+    case 'gitea':
+    case 'forgejo':
+      return `${host ?? 'the server'}/user/settings/applications (the token's owner)`;
+    case 'github':
+      return 'github.com › Settings › Developer settings › Personal access tokens (or the GitHub App permissions)';
+    case 'gitlab':
+      return `${host ?? 'gitlab.com'}/-/user_settings/personal_access_tokens`;
+    case 'bitbucket':
+      return 'bitbucket.org › Personal settings › API tokens';
+    case 'ntfy':
+      return `${host ?? 'the ntfy server'} (ntfy access control: ntfy access <user> <topic> write)`;
+    default:
+      return `the ${row.provider} side${host ? ` (${host})` : ''}`;
+  }
+}
+
 /** The next health after one check (§17.44.3): one failure degraded, two in a row (or a revoked credential) failing. */
 export function nextHealth(prev: IntegrationHealth, outcome: IntegrationHealthOutcome, at: string): IntegrationHealth {
+  if (outcome.ok && outcome.unchecked) {
+    return {
+      state: 'unknown',
+      error: null,
+      checked_at: at,
+      since: prev.state === 'unknown' ? prev.since : at,
+      failures: 0,
+    };
+  }
   if (outcome.ok) {
     return { state: 'ok', error: null, checked_at: at, since: prev.state === 'ok' ? prev.since : at, failures: 0 };
   }
@@ -119,6 +178,32 @@ export function nextHealth(prev: IntegrationHealth, outcome: IntegrationHealthOu
     since: prev.state === state ? prev.since : at,
     failures,
   };
+}
+
+/** What a health result comes from: a periodic check, the owner's Test (nothing missing), a notification send. */
+export type HealthSource = 'check' | 'test' | 'delivery';
+
+/**
+ * Health after a check, a test or a notification send (VM-2188). A send stamps `delivery`; a check keeps it. While the last
+ * send failed, a passing check proves only that the service answers, not that it takes the notifications (an ntfy
+ * token that may not publish): the state stays until a send arrives or a full Test passes.
+ */
+export function healthAfter(
+  prev: IntegrationHealth,
+  outcome: IntegrationHealthOutcome,
+  at: string,
+  via: HealthSource,
+): IntegrationHealth {
+  if (via === 'delivery') {
+    return {
+      ...nextHealth(prev, outcome, at),
+      delivery: { at, ok: outcome.ok, error: outcome.ok ? null : (outcome.error ?? 'send failed') },
+    };
+  }
+  const delivery = prev.delivery ?? null;
+  if (via === 'check' && outcome.ok && delivery && !delivery.ok && prev.state !== 'ok')
+    return { ...prev, checked_at: at };
+  return { ...nextHealth(prev, outcome, at), ...(delivery ? { delivery } : {}) };
 }
 
 /** Run modes that get an integration's MCP server when the toggle names none (§17.44.6). */
@@ -1468,8 +1553,16 @@ export class IntegrationService {
     // is a failed check (VM-1341: a refused API key left the pill at 'not checked'), unless only token scopes are
     // missing: the integration answers, it just cannot do everything.
     if (current.enabled) {
-      if (result.ok) this.applyHealth(current, { ok: true });
-      else if (result.missing_scopes.length === 0) {
+      // A test missing no scopes proved the credential may do everything (an ntfy publish): it clears a failed send
+      // too; with scopes missing it is only a check (VM-2188).
+      // The row as stored now: its capabilities are this test's (VM-2187 reads the role gaps from them).
+      if (result.ok) {
+        this.applyHealth(
+          this.repo.get(row.id) ?? current,
+          { ok: true },
+          result.missing_scopes.length ? 'check' : 'test',
+        );
+      } else if (result.missing_scopes.length === 0) {
         this.applyHealth(this.repo.get(row.id) ?? current, { ok: false, error: result.error ?? 'test failed' });
       }
     }
@@ -1523,9 +1616,26 @@ export class IntegrationService {
   }
 
   /** Applies one check result: stores health, publishes `integration.health` on a change, raises/resolves the item. */
-  private applyHealth(row: IntegrationRow, outcome: IntegrationHealthOutcome): IntegrationHealth {
+  private applyHealth(
+    row: IntegrationRow,
+    outcome: IntegrationHealthOutcome,
+    via: HealthSource = 'check',
+  ): IntegrationHealth {
     const prev = row.health;
-    const next = nextHealth(prev, outcome, this.nowIso());
+    const at = this.nowIso();
+    // A credential that answers but lacks a scope its role needs (VM-2187: a git token that cannot push, an ntfy token
+    // that may not publish) is degraded, not ok: the failure would otherwise show only at the first push or send.
+    const gaps = row.enabled && row.migrated_table !== 'accounts' ? roleScopeGaps(row.kinds, row.capabilities) : [];
+    const base = healthAfter(prev, outcome, at, via);
+    const next: IntegrationHealth =
+      base.state === 'ok' && gaps.length
+        ? {
+            ...base,
+            state: 'degraded',
+            error: scopeGapText(gaps),
+            since: prev.state === 'degraded' ? prev.since : at,
+          }
+        : base;
     this.atomic(() => {
       const after = this.repo.noteCheck(row.id, { health: next }) ?? row;
       if (next.state !== prev.state) {
@@ -1541,12 +1651,15 @@ export class IntegrationService {
     const key = integrationHealthKey(row.id);
     // An account (VM-824) raises its own re-login item: no second item for the integration that mirrors it.
     if (row.migrated_table === 'accounts') return next;
+    this.noteScopeGaps(row, gaps);
     if (next.state === 'failing') {
       this.health().raise({
         key,
         title: `Integration ${row.name} is failing`,
         context: [
-          `The ${row.provider} integration ${row.name}${row.url ? ` (${row.url})` : ''} failed ${next.failures} health check${next.failures === 1 ? '' : 's'} in a row.`,
+          via === 'delivery'
+            ? `Notifications sent through the ${row.provider} integration ${row.name}${row.url ? ` (${row.url})` : ''} do not arrive: ${next.failures} failed send${next.failures === 1 ? '' : 's'} or check${next.failures === 1 ? '' : 's'} in a row. Events routed only to it reach nobody.`
+            : `The ${row.provider} integration ${row.name}${row.url ? ` (${row.url})` : ''} failed ${next.failures} health check${next.failures === 1 ? '' : 's'} in a row.`,
           `Error: ${next.error ?? 'unknown'}`,
           `Kinds: ${row.kinds.join(', ')}. Projects: ${this.affected(row)}.`,
           `Check it with \`vibem integration test ${row.name}\`; fix the credential with \`vibem integration set ${row.name} --token -\`.`,
@@ -1554,9 +1667,84 @@ export class IntegrationService {
         urgency: 'normal',
       });
     } else if (next.state === 'ok') {
-      this.health().resolve(key, `integration ${row.name} answers again`);
+      this.health().resolve(
+        key,
+        via === 'delivery'
+          ? `a notification through ${row.name} arrived again`
+          : `integration ${row.name} answers again`,
+      );
     }
     return next;
+  }
+
+  /**
+   * One inbox item per integration while its credential lacks a scope a role needs (VM-2187), naming the scopes and
+   * where to grant them; resolved once a test or check finds them. Scopes no role needs stay on the card only.
+   */
+  private noteScopeGaps(row: IntegrationRow, gaps: readonly RoleScopeGap[]): void {
+    const key = integrationScopeKey(row.id);
+    if (!gaps.length) {
+      this.health().resolve(key, `integration ${row.name} has the scopes its roles need`);
+      return;
+    }
+    const all = [...new Set(gaps.flatMap((g) => g.missing_scopes))];
+    const pull = all.includes(PULL_TOKEN_GAP);
+    const scopes = all.filter((s) => s !== PULL_TOKEN_GAP);
+    this.health().raise({
+      key,
+      title:
+        pull && !scopes.length
+          ? `Integration ${row.name}: nodes will not be able to pull`
+          : `Integration ${row.name} lacks ${all.length === 1 ? 'a scope' : 'scopes'}: ${all.join(', ')}`,
+      context: [
+        `The ${row.provider} integration ${row.name}${row.url ? ` (${row.url})` : ''} answers, but its credential cannot do what its role needs:`,
+        ...gaps.map(
+          (g) =>
+            `- ${g.capability} (${g.kind}): missing ${g.missing_scopes.join(', ')}${g.detail ? ` (${g.detail})` : ''}`,
+        ),
+        `Projects: ${this.affected(row)}.`,
+        ...(pull
+          ? [
+              `Nodes and deploys pull with the read-only pull token, or anonymously without one, and this registry refuses that: add a read-only pull token (Integrations › Edit › Registry pull token) or allow anonymous pulls on the registry; then Test it.`,
+            ]
+          : []),
+        ...(scopes.length
+          ? [
+              `Grant ${scopes.join(', ')} to the token on ${scopeWhere(row)}, or mint a new one with them and set it with \`vibem integration set ${row.name} --token -\` (Integrations › Edit); then Test it.`,
+            ]
+          : []),
+      ].join('\n'),
+      urgency: 'normal',
+    });
+  }
+
+  /**
+   * The result of a notification sent through a channel (VM-2188): `target` is a built-in channel (its integration row,
+   * {@link channelRow}) or an added notify integration by name. Stored as the row's last delivery; a failed send counts
+   * as a failed health check (degraded, then failing with an inbox item), a later successful one resolves it. Returns
+   * null when no enabled notify row answers to `target`. Never throws.
+   */
+  noteDelivery(target: string, outcome: { ok: boolean; error?: string | null }): IntegrationHealth | null {
+    try {
+      const rows = this.repo.list();
+      const row = (NOTIFY_SETTING_CHANNELS as readonly string[]).includes(target)
+        ? channelRow(rows, target as NotifySettingChannel)
+        : rows.find((r) => r.name === target && r.enabled && r.kinds.includes('notify'));
+      if (!row || !row.enabled) return null;
+      let error: string | null = null;
+      if (!outcome.ok) {
+        let cfg: IntegrationConfig | undefined;
+        try {
+          cfg = this.config(row);
+        } catch {
+          cfg = undefined; // a secret that cannot be read: redact only
+        }
+        error = this.scrub(outcome.error?.trim() || 'the notification was not delivered', this.secretsOf(cfg));
+      }
+      return this.applyHealth(row, outcome.ok ? { ok: true } : { ok: false, error }, 'delivery');
+    } catch {
+      return null;
+    }
   }
 
   /** One health check of an integration now (the adapter's cheapest authenticated call). */

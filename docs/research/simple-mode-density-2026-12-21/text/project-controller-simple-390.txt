@@ -1,0 +1,40 @@
+sleeping
+7k
+Node pi5-master is not connected — messages reach the session once it is back.
+All 7
+Messages 4
+Tools 1
+Problems 0
+Show earlier session (2 more)
+Today
+
+owner · 15:26:42
+
+Plan the checkout milestone: what is missing before we can ship v1.4? Start with SHO-1 and SHO-2.
+
+session ab830ce3-7e86 · started 2 min ago
+
+Read
+/workspace/note.txt
+
+15:26:47
+
+pineapple
+
+usage
+claude-haiku-5-5
+4 in
+73 out
+37k cache
+$0.0017
+
+turn finished
+15:26:48
+
+15:26:49
+
+Before v1.4 ships: SHO-1 (VAT per country) is in progress, SHO-2 is ready; SHO-999 does not exist.
+
+git log --grep SHO-1
+
+Board: https://gitea.example.com/shop/issues/SHO-2

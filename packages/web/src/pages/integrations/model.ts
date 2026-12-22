@@ -3,6 +3,8 @@
  * and the small texts of a card (health, where a row is managed, who uses it). Pure functions, tested without a DOM.
  */
 import {
+  NOTIFY_EVENTS,
+  type NotifyEvent,
   INTEGRATION_EXTRA_SECRET_FIELDS,
   mcpSessionModes,
   INTEGRATION_PROVIDER_KINDS,
@@ -626,6 +628,31 @@ export function notifyEventsOf(
     .map(([event]) => event);
 }
 
+/**
+ * The events a notify channel the owner just added is offered right after Add (VM-2194), ticked: what needs the owner
+ * soon (blocking or urgent inbox items, approvals), a failed run and a failed health check.
+ */
+export const ROUTE_AFTER_ADD: readonly NotifyEvent[] = ['inbox_blocking', 'inbox_approval', 'run_failed', 'health'];
+
+/**
+ * The global config merge patch that routes `events` to the channel `name` (VM-2194): each event's row keeps what it
+ * names now (`routes`, the effective table) and gets `name` once; rows of other events are not written. Null when
+ * there is nothing to change.
+ */
+export function routeToPatch(
+  name: string,
+  events: Iterable<NotifyEvent>,
+  routes: Readonly<Record<string, readonly string[]>> | undefined,
+): { notifications: { routes: Record<string, string[]> } } | null {
+  const out: Record<string, string[]> = {};
+  for (const e of NOTIFY_EVENTS) {
+    if (![...events].includes(e)) continue;
+    const now = routes?.[e] ?? [];
+    if (!now.includes(name)) out[e] = [...now, name];
+  }
+  return Object.keys(out).length ? { notifications: { routes: out } } : null;
+}
+
 /** Whether the Add/Edit dialog says how a notify integration gets notifications (VM-1353: route it by name). */
 export function dialogSaysRouteIt(kind: string, entry: Pick<Integration, 'kinds' | 'source'> | null): boolean {
   return kind === 'notify' && (entry === null || addedNotify(entry));
@@ -897,6 +924,38 @@ export function eventsText(e: IntegrationEvents): string {
   if (e.active === 'webhook') return e.mode === 'webhook' ? 'webhooks only' : 'webhooks (they arrive, no polling)';
   const base = `polling every ${intervalText(e.interval_s)}${e.mode === 'poll' ? ' (always)' : ''}`;
   return e.failures > 0 ? `${base} · backing off after ${e.failures} failed` : base;
+}
+
+/**
+ * The card's webhook line (VM-2195): the last delivery, or that none came since the install (red), and the deliveries
+ * refused for a bad signature (yellow); null when there is nothing to say. `agoOf` formats a time as "5 min ago".
+ */
+export function webhookText(
+  e: Pick<
+    IntegrationEvents,
+    'last_webhook_at' | 'webhook_installed_at' | 'no_delivery_since_install' | 'webhooks_rejected' | 'last_rejected_at'
+  >,
+  agoOf: (iso: string) => string,
+): { tone: Tone; text: string } | null {
+  const parts: string[] = [];
+  let tone: Tone = 'tx2';
+  if (e.no_delivery_since_install && e.webhook_installed_at) {
+    parts.push(`no delivery since install (${agoOf(e.webhook_installed_at)})`);
+    tone = 'red';
+  } else if (e.last_webhook_at) {
+    parts.push(`last delivery ${agoOf(e.last_webhook_at)}`);
+  } else if (e.webhook_installed_at) {
+    parts.push(`installed ${agoOf(e.webhook_installed_at)}, waiting for the first delivery`);
+    tone = 'tx3';
+  }
+  const refused = e.webhooks_rejected ?? 0;
+  if (refused > 0) {
+    parts.push(
+      `${refused} refused for a bad signature${e.last_rejected_at ? ` (last ${agoOf(e.last_rejected_at)})` : ''}: install the webhooks again`,
+    );
+    if (tone !== 'red') tone = 'yellow';
+  }
+  return parts.length ? { tone, text: parts.join(' · ') } : null;
 }
 
 /** The rate-limit budget line: `4,988 of 5,000 requests left · resets 14:05`; null when the provider sends none. */

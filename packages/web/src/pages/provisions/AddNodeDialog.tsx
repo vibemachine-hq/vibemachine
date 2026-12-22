@@ -25,6 +25,8 @@ import { Button, Dialog, Segmented } from '../controls.js';
 import { hardwareLine, PROVISION_KEYS } from './ProvisionPages.js';
 import { clock } from '../../ui/format.js';
 import { AddAccountDialog } from '../AccountAdd.js';
+import { joinTokensQuery, NotJoinedHints, notJoinedYet } from '../JoinTokensCard.js';
+import { useNow } from '../../ui/activity.js';
 import { loginConfirmed } from '../AccountLogins.js';
 
 type Method = 'autonomous' | 'manual';
@@ -367,6 +369,38 @@ export const QEMU_CHECK = [
   'docker pull -q alpine   # restores the native alpine tag',
 ].join('\n');
 
+/**
+ * Whether the node of the created token joined (task VM-2196): the token leaves the unused list when it does. After a
+ * few minutes without it, "not joined yet" with what to check on the machine.
+ */
+export function JoinProgress({ created, masterUrl }: { created: NodeJoinTokenCreated; masterUrl: string }) {
+  const q = useQuery({ ...joinTokensQuery, refetchInterval: 10_000 });
+  const now = useNow(15_000);
+  const joined = q.data !== undefined && !q.data.some((t) => t.id === created.token.id);
+  if (joined) {
+    return (
+      <p role="status" className="text-[12px]" style={{ color: 'var(--green)' }}>
+        <Check size={12} className="mr-1 inline" aria-hidden />
+        Joined: the token is used up and the node is in the list.
+      </p>
+    );
+  }
+  if (notJoinedYet(created.token, now)) {
+    return (
+      <NotJoinedHints
+        boxed
+        masterUrl={masterUrl}
+        lead="The token is still unused: the machine has not reached the master yet."
+      />
+    );
+  }
+  return (
+    <p className="text-[12px] text-tx3">
+      The node shows up in the list within seconds of its first start; the token is used up then.
+    </p>
+  );
+}
+
 function Manual() {
   const qc = useQueryClient();
   const [name, setName] = useState('');
@@ -427,9 +461,7 @@ function Manual() {
         <Section n={2} title="Run on the new machine">
           <CommandBlock text={manualCommand(origin, created)} label="join command" wrap="words" />
           {joinWarning(origin, created) ? <Note tone="yellow">{joinWarning(origin, created)}</Note> : null}
-          <p className="text-[12px] text-tx3">
-            The node shows up in the list within seconds of its first start; the token is used up then.
-          </p>
+          <JoinProgress created={created} masterUrl={joinMasterUrl(origin, created)} />
         </Section>
       ) : null}
       {created ? (

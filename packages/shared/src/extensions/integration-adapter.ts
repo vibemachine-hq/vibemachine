@@ -58,6 +58,8 @@ export interface IntegrationHealthOutcome {
   error?: string | null;
   /** The provider's answer shows the credential is revoked or expired: `failing` at once (§17.44.3). */
   revoked?: boolean;
+  /** Nothing proves the credential yet (VM-2189, an account never checked or used): health stays `unknown`. */
+  unchecked?: boolean;
 }
 
 /** A provider preset (Codeberg = forgejo at codeberg.org). */

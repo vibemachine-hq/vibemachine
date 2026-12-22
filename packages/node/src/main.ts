@@ -42,7 +42,7 @@ import type { TunnelResolver } from './tunnel.js';
 import { nodeHello } from './hello.js';
 import { startHeapSiteWatch } from './heap-sites.js';
 import { installCrashRecorder, installFatalReports, markCleanExit, notePreviousExit } from './restart-cause.js';
-import { JoinError, joinMaster, pinMasterCa } from './join.js';
+import { joinFailureText, joinMaster, pinMasterCa } from './join.js';
 import { MetricsCollector, realProbe } from './metrics.js';
 import { LoadShedder, SHED_INTERVAL_MS } from './shedding.js';
 import { MasterWatchdog, type WatchdogHttp } from './watchdog.js';
@@ -195,9 +195,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       io.out(`joined ${joined.node.name}  ${joined.node.id}  (config ${configPath})`);
       return 0;
     } catch (err) {
-      io.err(
-        `vibem-node: join failed: ${err instanceof JoinError ? `${err.code}: ${err.message}` : (err as Error).message}`,
-      );
+      io.err(joinFailureText(err, values.master));
       return 1;
     }
   }

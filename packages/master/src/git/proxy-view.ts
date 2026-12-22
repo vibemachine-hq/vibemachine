@@ -94,6 +94,8 @@ export interface ClientSide {
 export interface UpstreamSide {
   ports?: Ports;
   state: string;
+  /** The upstream's answer arrived in full (VM-2181: then a quiet upstream is not a stall). */
+  complete?: boolean;
 }
 
 export class TransferView {
@@ -151,7 +153,9 @@ export class TransferView {
         ? 'the client side is not taking bytes (client or network)'
         : this.readBytes > this.writtenBytes
           ? 'the proxy holds bytes it has not written'
-          : 'nothing is queued towards the client: the upstream stopped sending';
+          : upstream.complete
+            ? 'every byte of the complete answer was handed on: the client closed before the end of the response'
+            : 'nothing is queued towards the client: the upstream stopped sending';
     return (
       `proxy view (${why}): upstream ${size(this.readBytes)} read, last read ${ago(at, this.lastRead)}, ` +
       `${upstream.state}, ${kernel(uq, 'recv')}; client ${size(this.writtenBytes)} written, last write ` +

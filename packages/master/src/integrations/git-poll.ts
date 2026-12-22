@@ -23,6 +23,7 @@ import {
   POLL_SECONDS_MAX,
   POLL_SECONDS_MIN,
   POLLED_PROVIDERS,
+  WEBHOOK_PING_WAIT_MS,
   type IntegrationConfig,
   type IntegrationEventMode,
   type IntegrationEvents,
@@ -35,6 +36,7 @@ import type { EventBus } from '../events/index.js';
 import { BITBUCKET_API } from '../git/bitbucket.js';
 import { fetchFailure, type FetchLike } from '../git/fetch.js';
 import { ownMergeShas, type RemoteHeads } from '../git/poll.js';
+import { reviewMoves } from '../git/ref-events.js';
 import type { ProviderSync } from '../git/provider-sync.js';
 import { HealthItems } from '../inbox/health.js';
 
@@ -68,6 +70,14 @@ const UA = 'VibeMachine';
 
 /** Health item key of an integration whose rate-limit budget runs low. */
 export const budgetHealthKey = (id: string) => `integration-budget:${id}`;
+/** Health item of an integration in `webhook` mode whose webhooks deliver nothing (VM-2195). */
+export const webhookHealthKey = (id: string) => `integration-webhook:${id}`;
+/**
+ * In `webhook` mode a merge VibeMachine pushed to a repo of the integration brings a push delivery; none this long
+ * after it (and none since) opens the webhook health item (VM-2195). Silence alone proves nothing: a quiet repo sends
+ * nothing either.
+ */
+export const WEBHOOK_SILENT_AFTER_MS = 3600_000;
 
 /** Problems of the polling settings an integration may carry (any provider; checked by the integration service). */
 export function eventSettingProblems(settings: Record<string, unknown>): string[] {
@@ -360,10 +370,18 @@ export class IntegrationPoller {
   private readonly repoState = new Map<string, RepoState>();
   /** Project id → last authenticated webhook delivery (ms). */
   private readonly webhooks = new Map<string, number>();
+  /** Project id → last webhook install through the API (ms, VM-2195). */
+  private readonly installs = new Map<string, number>();
+  /** Project id → deliveries refused for a bad signature or token, and the last one (VM-2195). */
+  private readonly rejected = new Map<string, { count: number; at: number }>();
+  /** Since when deliveries are counted (webhook state lives in memory). */
+  private readonly startedAt: number;
   private timer: NodeJS.Timeout | undefined;
   private ticking: Promise<void> | undefined;
 
-  constructor(private readonly opts: IntegrationPollerOptions) {}
+  constructor(private readonly opts: IntegrationPollerOptions) {
+    this.startedAt = this.now();
+  }
 
   private now(): number {
     return (this.opts.now ?? Date.now)();
@@ -383,6 +401,22 @@ export class IntegrationPoller {
   /** An authenticated webhook delivery for a project (from the webhook routes). */
   noteWebhook(projectId: string): void {
     this.webhooks.set(projectId, this.now());
+  }
+
+  /** A delivery refused for a bad or missing signature/token (VM-2195): counted on the integration's card. */
+  noteRejected(projectId: string): void {
+    const r = this.rejected.get(projectId);
+    this.rejected.set(projectId, { count: (r?.count ?? 0) + 1, at: this.now() });
+  }
+
+  /** The project's webhooks were (re)installed through the API now (VM-2195). */
+  noteInstalled(projectId: string): void {
+    this.installs.set(projectId, this.now());
+  }
+
+  /** The project's last authenticated webhook delivery (ms), if one came since the master started. */
+  lastWebhook(projectId: string): number | undefined {
+    return this.webhooks.get(projectId);
   }
 
   private defaultSeconds(): number {
@@ -444,9 +478,15 @@ export class IntegrationPoller {
         // Disabled, removed or no longer a git/tracker integration: its budget item has nothing left to watch.
         if (st.rate?.low) this.healthItems().resolve(budgetHealthKey(id), 'integration no longer polled');
       }
+      for (const row of this.opts.integrations.rows()) {
+        if (!live.has(row.id) && this.healthItems().open(webhookHealthKey(row.id))) {
+          this.healthItems().resolve(webhookHealthKey(row.id), `integration ${row.name} no longer waits for webhooks`);
+        }
+      }
       const repos = new Set(this.opts.repos.repos.listAll().map((r) => r.id));
       for (const id of this.repoState.keys()) if (!repos.has(id)) this.repoState.delete(id);
       for (const row of rows) {
+        this.webhookHealth(row, now);
         const st = this.stateOf(row.id);
         if (st.busy || now < st.nextAt) continue;
         const { projects } = this.polledProjects(row, now);
@@ -672,6 +712,70 @@ export class IntegrationPoller {
     }
   }
 
+  /**
+   * A push VibeMachine made to a provider repo of a project of `row` (its merges, `run.merged` / `task.merged`) after
+   * the project's last delivery (or the master's start) and at least {@link WEBHOOK_SILENT_AFTER_MS} ago: the git
+   * server should have sent a push delivery for it. Null when there is none.
+   */
+  private unansweredPush(row: IntegrationRow, now: number): { project: string; repo: string; at: string } | null {
+    for (const projectId of this.projectsOf(row)) {
+      const from = Math.max(this.startedAt, this.webhooks.get(projectId) ?? 0);
+      const since = new Date(from).toISOString();
+      const until = new Date(now - WEBHOOK_SILENT_AFTER_MS).toISOString();
+      const remote = new Set(
+        this.opts.repos.repos
+          .list(projectId)
+          .filter((r) => r.provider_access && r.role !== 'reference')
+          .map((r) => r.name),
+      );
+      for (const type of ['run.merged', 'task.merged'] as const) {
+        for (const e of this.opts.repos.events.list({ type, project_id: projectId, since })) {
+          if (e.ts <= since || e.ts > until) continue;
+          const names =
+            type === 'run.merged'
+              ? [(e.data as { repo?: unknown } | null)?.repo].filter((n): n is string => typeof n === 'string')
+              : reviewMoves(e.data).map((m) => m.repo);
+          const repo = names.find((n) => remote.has(n));
+          if (repo) return { project: this.opts.repos.projects.get(projectId)?.slug ?? projectId, repo, at: e.ts };
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * `webhook` mode never polls (VM-2195): when a push VibeMachine made brought no delivery, the git server does not
+   * reach the master (or its signature is refused) and changes on it are missed — a health item says so; the next
+   * delivery, or another mode, resolves it.
+   */
+  private webhookHealth(row: IntegrationRow, now: number): void {
+    const key = webhookHealthKey(row.id);
+    const items = this.healthItems();
+    const { mode } = eventSettings(row.settings, this.defaultSeconds());
+    const missed = mode === 'webhook' ? this.unansweredPush(row, now) : null;
+    if (missed) {
+      if (items.open(key)) return;
+      const refused = this.projectsOf(row).reduce((n, p) => n + (this.rejected.get(p)?.count ?? 0), 0);
+      items.raise({
+        key,
+        title: `Webhooks of integration ${row.name} deliver nothing`,
+        context: [
+          `VibeMachine pushed to ${missed.repo} (project ${missed.project}) at ${missed.at}, and the git server sent no webhook delivery since.`,
+          refused > 0
+            ? `${refused} deliver${refused === 1 ? 'y was' : 'ies were'} refused for a bad signature: the hook's secret differs from the master's; Install webhooks again sets it.`
+            : 'The git server may not reach the master at its webhook URL.',
+          `In Webhooks mode the master does not poll, so pushes, pull requests and CI results on the git server are missed. Install the webhooks again from the project's Repos & Git page (it sends a test delivery and waits for it), or set the integration's events to Automatic so polling takes over.`,
+        ].join('\n'),
+        urgency: 'normal',
+      });
+    } else if (items.open(key)) {
+      items.resolve(
+        key,
+        mode === 'webhook' ? `webhooks of ${row.name} deliver again` : `integration ${row.name} polls now`,
+      );
+    }
+  }
+
   /** Publishes `repo.pushed` for heads that changed (as the push webhook does); returns how many. */
   private report(repo: Repo, before: RemoteHeads, after: RemoteHeads): number {
     const now = this.now();
@@ -726,9 +830,23 @@ export class IntegrationPoller {
     const st = this.state.get(row.id);
     const iso = (ms: number | null | undefined) => (ms ? new Date(ms).toISOString() : null);
     let lastWebhook: number | null = null;
+    let installed: number | null = null;
+    let rejected = 0;
+    let lastRejected: number | null = null;
+    let undelivered = false;
     for (const p of this.projectsOf(row)) {
       const at = this.webhooks.get(p);
       if (at !== undefined && (lastWebhook === null || at > lastWebhook)) lastWebhook = at;
+      const inst = this.installs.get(p);
+      if (inst !== undefined) {
+        if (installed === null || inst > installed) installed = inst;
+        if ((at === undefined || at < inst) && now - inst >= WEBHOOK_PING_WAIT_MS) undelivered = true;
+      }
+      const r = this.rejected.get(p);
+      if (r) {
+        rejected += r.count;
+        if (lastRejected === null || r.at > lastRejected) lastRejected = r.at;
+      }
     }
     const rate: IntegrationRateLimit | null = st?.rate
       ? {
@@ -746,6 +864,10 @@ export class IntegrationPoller {
       last_poll_at: iso(st?.lastPollAt),
       next_poll_at: active === 'poll' ? (iso(st?.nextAt) ?? iso(now)) : null,
       last_webhook_at: iso(lastWebhook),
+      webhook_installed_at: iso(installed),
+      no_delivery_since_install: undelivered,
+      webhooks_rejected: rejected,
+      last_rejected_at: iso(lastRejected),
       last_error: st?.lastError ?? null,
       failures: st?.failures ?? 0,
       rate_limit: rate,

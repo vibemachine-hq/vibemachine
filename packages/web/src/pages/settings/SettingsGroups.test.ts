@@ -32,7 +32,8 @@ describe('groupRows', () => {
     const adv = view(groupRows(rows, true));
     const count = (g: typeof basic) => g.reduce((n, x) => n + x.shown.length, 0);
     expect(count(basic)).toBeGreaterThan(5);
-    expect(count(basic)).toBeLessThanOrEqual(30);
+    // About ten controls (VM-1758); the ladder and notification table keys count one row each here.
+    expect(count(basic)).toBeLessThanOrEqual(40);
     expect(count(adv)).toBe(count(basic) + basic.reduce((n, x) => n + x.hidden, 0));
     const all = adv.flatMap((g) => g.shown.map((r) => r.path));
     expect(all).toContain('stall.cooldown_minutes');
@@ -48,19 +49,21 @@ describe('groupRows', () => {
       'prompt_builder.test.may_write_tests',
       'prompt_builder.test.verification',
     ]);
-    // VM-1724: the work cycle switch and its two numbers are basic, beside the longest dev phase.
+    // VM-1758: Basic holds the work cycle switch and the verification level; the numbers are in the full section.
     expect(
       basic
         .find((g) => g.group === 'cadence')!
         .shown.map((r) => r.path)
         .sort(),
-    ).toEqual([
-      'cycle.max_hours',
-      'verification.level',
-      'workflow.max_dev_runs',
-      'workflow.max_merge_test_runs',
-      'workflow.max_review_tasks',
-      'workflow.mode',
+    ).toEqual(['verification.level', 'workflow.mode']);
+    // Only these groups have Basic rows (the model, ladder and notification tables are cards of their groups).
+    expect(basic.filter((g) => g.shown.length > 0).map((g) => g.group)).toEqual([
+      'agents',
+      'cadence',
+      'limits',
+      'safety',
+      'schedule',
+      'notifications',
     ]);
   });
 });
@@ -288,9 +291,7 @@ describe('Schedule block (VM-1736)', () => {
     const basic = groupRows(rows, false)
       .find((g) => g.group === 'schedule')!
       .shown.map((r) => r.path);
-    expect(basic).toEqual(
-      expect.arrayContaining(['schedule.timezone', 'schedule.quiet_hours', 'notifications.digest']),
-    );
+    expect(basic.sort()).toEqual(['schedule.quiet_hours', 'schedule.timezone']);
   });
 
   it('every time field is a Schedule time; an unset timezone reads UTC', () => {

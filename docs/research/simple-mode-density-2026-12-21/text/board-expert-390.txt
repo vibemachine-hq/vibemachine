@@ -1,0 +1,37 @@
+Kanban
+2
+2 tasks
+Filters
+
+In progress
+1
+Review
+0
+To do
+1
+Done
+0
+In progress
+1
+P2
+
+Checkout: apply VAT per country
+
+SHO-1
+· $0.96
+node offline · dev run s4q4qc17
+Review
+0
+Empty
+To do
+1
+P2
+
+Cart badge shows stale count after login
+
+SHO-2
+NOT READY YET (BACKLOG)
+0
+No backlog
+Done
+0

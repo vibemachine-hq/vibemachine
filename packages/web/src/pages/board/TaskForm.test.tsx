@@ -77,3 +77,54 @@ describe('new task in simple mode (VM-1779)', () => {
     expect(expert).not.toContain('More fields');
   });
 });
+
+describe('New task › More fields in both modes (VM-2199)', () => {
+  const form = (ui_mode: 'simple' | 'expert') => {
+    const client = new QueryClient();
+    client.setQueryData(PREFERENCES_KEY, { pinned_projects: [], ui_mode, version: 1, updated_at: null });
+    return renderToString(
+      <QueryClientProvider client={client}>
+        <TaskFormDialog
+          project={{ id: 'P1', slug: 'shop' } as Project}
+          task={null}
+          all={[]}
+          milestones={[]}
+          onClose={() => undefined}
+          onSaved={() => undefined}
+          openMore
+        />
+      </QueryClientProvider>,
+    );
+  };
+
+  it('simple: Type, Size, Milestone, Labels, Depends on, Parent, Start in, Check before done; no run tuning', () => {
+    const simple = form('simple');
+    for (const label of [
+      'Type',
+      'Size',
+      'Milestone',
+      'Labels',
+      'Depends on',
+      'Parent',
+      'Start in',
+      'Check before done',
+    ])
+      expect(simple, label).toContain(label);
+    for (const label of ['>Mode<', 'Verification', 'Paths', 'Max attempts', 'Run profile', 'Owner review before done'])
+      expect(simple, label).not.toContain(label);
+    for (const word of ['>Urgent<', '>High<', '>Normal<', '>Low<']) expect(simple, word).toContain(word);
+    expect(simple).not.toContain('P0 urgent');
+    expect(simple).toContain('Ready to start');
+    expect(simple).toContain('Not ready yet');
+    expect(simple).not.toContain('More fields');
+  });
+
+  it('expert: the whole form as before (openMore changes nothing there)', () => {
+    const expert = form('expert');
+    for (const label of ['>Mode<', 'Verification', 'Paths', 'Max attempts', 'Run profile', 'Owner review before done'])
+      expect(expert, label).toContain(label);
+    for (const opt of ['P0 urgent', '>P1<', '>P2<', '>P3<']) expect(expert, opt).toContain(opt);
+    expect(expert).not.toContain('Check before done');
+    expect(expert).not.toContain('Ready to start');
+  });
+});

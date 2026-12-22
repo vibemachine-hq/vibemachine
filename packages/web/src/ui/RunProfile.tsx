@@ -18,6 +18,7 @@ import { Cpu } from 'lucide-react';
 import { useId, useState } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { Button, Dialog } from '../pages/controls.js';
+import { useModelCatalog } from './modelCatalog.js';
 import { ModelPicker } from './ModelPicker.js';
 import {
   EMPTY_PROFILE,
@@ -88,6 +89,7 @@ export function RunProfileFields({
   scope?: 'task' | 'lane';
 }) {
   const id = useId();
+  const catalog = useModelCatalog();
   const provider = profileProvider(value.account, accounts);
   const efforts = profileEfforts(provider);
   const known = !value.account || runProfileProvider(value.account) || accounts.some((a) => a.name === value.account);
@@ -103,7 +105,7 @@ export function RunProfileFields({
           <select
             id={`${id}-acc`}
             value={value.account}
-            onChange={(e) => onChange(withAccount(value, e.target.value, accounts))}
+            onChange={(e) => onChange(withAccount(value, e.target.value, accounts, catalog))}
             className={field}
           >
             <option value="">Default</option>

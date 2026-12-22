@@ -1,0 +1,192 @@
+Runs
+0
+running · no node ready · 3 away · 1 session
+Needs you
+6
+3 urgent
+Tasks done today
+0
+since midnight
+Tokens today
+1.9M
+$9.00
+Status · 2 open causes
+The master was unreachable for 12 min
+for 1 min
+Node pi5-master is offline
+just now
+Get to the first run
+4 of 5 done
+Code and password
+(done)
+Signed in as the owner.
+AI account
+(done)
+A Claude or Codex sign-in, or an API key.
+First project
+(done)
+Квартирна бухгалтерія — облік комунальних платежів і лічильників
+First task
+(done)
+1 in Квартирна бухгалтерія — облік комунальних платежів і лічильників
+5
+Ready check and first run
+running…
+Open the run
+Live runs
+4
+Sync Music
+dev
+run heagzm3x
+32 min
+SM-1 Playlist sync: resume after network loss
+pi5-master
+claude-max
+·
+claude-opus-5-5
+50k tok
+0
+Node pi5-master unreachable · last seen 1 min ago — the run is lost if it does not come back.
+Global controller
+controller
+run 0494p25h
+13 min
+Controller session
+pi5-master
+claude-max
+·
+claude-sonnet-5-5
+7.2k tok
+0
+Node pi5-master unreachable · last seen 1 min ago — the run is lost if it does not come back.
+Квартирна бухгалтерія — облік комунальних платежів і лічильників
+test
+run rj325kt6
+102 min
+KB-1 Імпорт показників лічильників з фото (OCR) та перевірка аномалій
+pi5-master
+claude-max
+·
+claude-sonnet-5-5
+26k tok
+0
+Node pi5-master unreachable · last seen 1 min ago — the run is lost if it does not come back.
+Shop
+dev
+run s4q4qc17
+35 min
+SHO-1 Checkout: apply VAT per country
+pi5-master
+claude-max
+·
+claude-opus-5-5
+58k tok
+0
+Node pi5-master unreachable · last seen 1 min ago — the run is lost if it does not come back.
+Recent activity
+all
+TODAY
+15:27
+preferences.changed
+
+Interface mode set to simple
+
+owner
+15:27
+inbox.created
+
+Node pi5-master is offline
+
+system
+open →
+15:27
+node.status
+
+node pi5-master is unreachable (no heartbeat)
+
+system
+node →
+15:26
+probe.session
+
+probe "gpu box": session en35z40j may run commands
+
+system
+15:26
+probe.session
+
+probe "lab pc": session svhfab1b may run commands
+
+system
+15:26
+config.changed
+
+global config changed: cluster.scheduler
+
+system
+undo →
+15:26
+auth.password_reset
+
+owner password set locally (first-run setup skipped)
+
+admin:local
+15:26
+milestone.done
+Sync Music
+
+milestone M1 done: Playlist export — длинное название этапа
+
+system
+milestone →
+Needs you
+6 open
+urgent question
+Як округлювати суми до сплати: до копійок чи до гривні? This decides the invoice layout for every month.
+Квартирна бухгалтерія — облік комунальних платежів і лічильників
+·
+1 min ago
+Got it
+urgent system health
+The master was unreachable for 12 min
+global
+·
+1 min ago
+Got it
+urgent system health
+Node pi5-master is offline
+global
+·
+just now
+Nodes
+all
+pi5-master
+unreachable
+3 runs · 1 session
+Offline — no heartbeat
+CPU
+43%
+RAM
+4.5/8 GB
+Temp
+64°C
+last seen 85 s ago
+Accounts · 5 h window
+all
+claude-max
+claude
+16%
+5 h
+878k tok · $4.18
+
+5 h lasts until the reset (17:26)
+weekly lasts until ~Tue 16:45 at this pace
+
+codex-pi
+codex
+limited
+unknown
+5 h
+0 tok · until 16:36
+
+limited until 16:36

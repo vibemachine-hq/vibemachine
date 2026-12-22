@@ -33,6 +33,8 @@ import {
   AccountPatch,
   AccountRefreshRequest,
   AccountRefreshResult,
+  AccountLoginCheckResult,
+  ProviderModelList,
   AccountUsageQuery,
   AccountUsageReport,
   SetupTokenFinish,
@@ -307,6 +309,11 @@ import {
   GitProviderPatch,
   GitRemoteTest,
   GitRemoteTestResult,
+  RepoAccessResult,
+  RepoAccessTest,
+  RemoteAccessTest,
+  SshKeyGenerate,
+  SshKeyGenerated,
   GitLink,
   GitSyncReport,
   GitWebhookInstall,
@@ -1025,6 +1032,17 @@ const coreRoutes = defineRoutes({
     query: z.object({ delete_secret: QueryFlag.optional() }),
     response: OkResponse.extend(UnusedSecrets.shape),
   },
+  testRepoAccess: {
+    method: 'POST',
+    path: '/projects/:id/repos/:repo/test-access',
+    summary:
+      "Test a repo's remote from the master (VM-2176): git ls-remote with the repo's key or credential (ssh: else the project deploy key) and the pinned host keys; an unknown or changed SSH host key comes back with its fingerprints to accept",
+    tags: ['repos'],
+    scopes: [O],
+    params: RepoParams,
+    body: RepoAccessTest,
+    response: RepoAccessResult,
+  },
 
   listGitLinks: {
     method: 'GET',
@@ -1264,6 +1282,19 @@ const coreRoutes = defineRoutes({
     response: GitRemoteTestResult,
   },
 
+  testRemoteAccess: {
+    method: 'POST',
+    path: '/git/remote-access',
+    summary:
+      'Test a remote before it is saved (VM-2185, New project): git ls-remote from the master with the given vault ' +
+      'secret or pasted credential / ssh key (never stored) and the pinned host keys; an unknown or changed SSH host ' +
+      'key comes back with its fingerprints to accept; an ssh remote without a key gets only its host key checked',
+    tags: ['repos'],
+    scopes: [O],
+    body: RemoteAccessTest,
+    response: RepoAccessResult,
+  },
+
   // ── Integrations (SPEC §17.44, task VM-817) ─────────────────────────────
   listIntegrations: {
     method: 'GET',
@@ -1347,6 +1378,17 @@ const coreRoutes = defineRoutes({
     scopes: [O],
     body: IntegrationCreate,
     response: IntegrationTestResult,
+  },
+  testIntegrationNotify: {
+    method: 'POST',
+    path: '/integrations/:ref/notify-test',
+    summary:
+      'Send one real test message through a notify integration the owner added (task VM-2194): `{ok, error}`; its ' +
+      "result is the integration's last delivery too",
+    tags: ['push'],
+    scopes: [O],
+    params: IntegrationParams,
+    response: TelegramTestResult,
   },
 
   getIntegrationProviders: {
@@ -5486,6 +5528,15 @@ const nodeRoutes = defineRoutes({
     query: listQuery({ provider: 'enum', name: 'string', kind: 'enum', state: 'enum', priority: 'number' }),
     response: listOf(Account),
   },
+  getProviderModels: {
+    method: 'GET',
+    path: '/provider-models',
+    summary:
+      "Claude models read daily from Anthropic's Models API with an API-key account; empty without one (VM-2218)",
+    tags: ['accounts'],
+    scopes: [O, CG],
+    response: ProviderModelList,
+  },
   createAccount: {
     method: 'POST',
     path: '/accounts',
@@ -5549,6 +5600,17 @@ const nodeRoutes = defineRoutes({
     params: AccountParams,
     body: AccountRefreshRequest,
     response: AccountRefreshResult,
+  },
+  checkAccountLogin: {
+    method: 'POST',
+    path: '/accounts/:id/check-login',
+    summary:
+      "Check the account's logins now (VM-2209): the vault credential and each connected node holding it, with calls " +
+      'that spend no limits; a refused login turns invalid with its re-login item. 409 (reason `busy`) while one runs',
+    tags: ['accounts'],
+    scopes: [O],
+    params: AccountParams,
+    response: AccountLoginCheckResult,
   },
   startSetupToken: {
     method: 'POST',
@@ -5654,6 +5716,17 @@ const nodeRoutes = defineRoutes({
     params: SecretParams,
     body: SecretPatch,
     response: Secret,
+  },
+  generateSshKey: {
+    method: 'POST',
+    path: '/secrets/ssh-key',
+    summary:
+      'Generate an ed25519 SSH key pair (VM-2176): the private key goes to the vault, the answer has the public key to add on the remote',
+    tags: ['secrets'],
+    scopes: [O],
+    body: SshKeyGenerate,
+    response: SshKeyGenerated,
+    status: 201,
   },
   deleteSecret: {
     method: 'DELETE',

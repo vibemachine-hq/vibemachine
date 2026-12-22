@@ -15,6 +15,7 @@ import { History, MessageSquareMore } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api } from '../../lib/api.js';
+import { useKitMode } from '../../ui/simple.js';
 import { ChatRequestCard, useChatRequests } from '../../transcript/ChatRequestCard.js';
 
 /** Run statuses after which a controller session is over (master `ENDED_RUN_STATUSES`). */
@@ -71,9 +72,11 @@ export function waitingEarlier(
 }
 
 /** The collapsed row's label: how many sessions are hidden and how many requests in them still wait. */
-export function earlierLabel(more: number, waiting: number): string {
+export function earlierLabel(more: number, waiting: number, simple = false): string {
   const requests = waiting === 1 ? '1 request waiting' : `${waiting} requests waiting`;
-  return waiting > 0 ? `Show earlier session (${more} more · ${requests})` : `Show earlier session (${more} more)`;
+  // Simple mode (VM-2203): the owner sees one conversation, not sessions.
+  const what = simple ? 'Show earlier conversation' : 'Show earlier session';
+  return waiting > 0 ? `${what} (${more} more · ${requests})` : `${what} (${more} more)`;
 }
 
 /**
@@ -127,6 +130,7 @@ export function EarlierSessions({
   }, [justRefreshed]);
   if (earlier.length === 0) return null;
   // Oldest of the shown ones first, so the page reads top to bottom in time.
+  const simple = useKitMode() === 'simple';
   const visible = earlier.slice(0, shown).reverse();
   const more = earlier.length - shown;
   // Requests of a session shown above sit in its transcript; the others wait here.
@@ -142,7 +146,7 @@ export function EarlierSessions({
             className="inline-flex items-center gap-1.5 rounded-full border border-bd bg-s2 px-3 py-1 text-[12px] text-tx2 hover:bg-s3 hover:text-tx"
           >
             <History size={13} aria-hidden="true" />
-            {earlierLabel(more, waiting.length)}
+            {earlierLabel(more, waiting.length, simple)}
           </button>
         </div>
       ) : null}

@@ -22,6 +22,7 @@ import { SharePage } from './pages/SharePage.js';
 import { UsagePage } from './pages/UsagePage.js';
 import { GlossaryPage } from './ui/Glossary.js';
 import { Shell } from './shell/Shell.js';
+import { ModelCatalogProvider } from './ui/ModelCatalogProvider.js';
 import { ErrorBoundary } from './ui/ErrorBoundary.js';
 
 /**
@@ -113,9 +114,11 @@ export function App({ client = makeQueryClient() }: { client?: QueryClient }) {
           {(_me, signedOut) => (
             // Signed out under the overlay: no reconnect loop; signing in again connects at once (VM-2089).
             <EventsProvider enabled={!signedOut}>
-              <BrowserRouter>
-                <AppRoutes />
-              </BrowserRouter>
+              <ModelCatalogProvider enabled={!signedOut}>
+                <BrowserRouter>
+                  <AppRoutes />
+                </BrowserRouter>
+              </ModelCatalogProvider>
             </EventsProvider>
           )}
         </AuthGate>

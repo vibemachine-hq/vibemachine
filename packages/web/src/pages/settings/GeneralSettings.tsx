@@ -4,6 +4,7 @@
  * effective state and the trusted-networks note. Every change is staged in the page's `ConfigEditing`, so the sticky
  * bar saves them as one versioned patch. `TextKey` stays for the Notifications section.
  */
+import { ExpertOnly } from '../../ui/simple.js';
 import { useQuery } from '@tanstack/react-query';
 import type { Account } from '@vibem/shared';
 import { useState } from 'react';
@@ -15,6 +16,7 @@ import { SettingsGroups } from './SettingsGroups.js';
 import { ParallelismNote } from './WorkCycle.js';
 import { FallbackReadiness, fallbackActive } from './FallbackReadiness.js';
 import { MODEL_TABLE_KEYS, ModelTable } from './ModelTable.js';
+import { NotificationTableCard, notificationTableKeys } from './NotificationsSettings.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { Card, CardHeader, ErrorLine, Pill } from '../../ui/kit.js';
 import { useSchedulerStatus } from '../../ui/scheduler.js';
@@ -160,7 +162,7 @@ export function GeneralSettings({
         extras={{
           // The model table (VM-1676) is the one editor of models.* (its rows are left out below).
           agents: <ModelTable rows={rows} editing={editing} rulesHref="/settings?setting=model_policy.rules" />,
-          limits: (
+          limits: (advanced) => (
             <>
               {/* A fallback provider that can run on too few nodes (VM-1655). */}
               <FallbackReadiness
@@ -169,36 +171,42 @@ export function GeneralSettings({
                   configValue(rows, editing, 'limits.wait.then'),
                 )}
               />
-              <AccountPriority />
+              {/* The account order is not a Basic control (VM-1758). */}
+              {advanced ? <AccountPriority /> : null}
             </>
           ),
+          // The event x channel table (VM-1734) is the one editor of the routes and approval flags (VM-1758).
+          notifications: <NotificationTableCard rows={rows} editing={editing} />,
         }}
-        replaced={MODEL_TABLE_KEYS}
+        replaced={[...MODEL_TABLE_KEYS, ...notificationTableKeys(rows)]}
       />
-      <Card>
-        <CardHeader title="Trusted networks" />
-        <p className="px-4 py-3 text-[13px] text-tx2">
-          <span className="block max-w-[72ch]">
-            Requests from trusted networks sign in automatically, and <span className="font-mono">X-Forwarded-For</span>{' '}
-            is honoured only from trusted proxies. Both are set on the master (
-            <span className="font-mono">VIBEM_TRUSTED_CIDRS</span>,{' '}
-            <span className="font-mono">VIBEM_TRUSTED_PROXIES</span>
-            ), not here, so a settings change cannot lock you out.
-          </span>
+      {/* Simple mode (VM-2206): environment variables and links to pages it hides are expert only. */}
+      <ExpertOnly>
+        <Card>
+          <CardHeader title="Trusted networks" />
+          <p className="px-4 py-3 text-[13px] text-tx2">
+            <span className="block max-w-[72ch]">
+              Requests from trusted networks sign in automatically, and{' '}
+              <span className="font-mono">X-Forwarded-For</span> is honoured only from trusted proxies. Both are set on
+              the master (<span className="font-mono">VIBEM_TRUSTED_CIDRS</span>,{' '}
+              <span className="font-mono">VIBEM_TRUSTED_PROXIES</span>
+              ), not here, so a settings change cannot lock you out.
+            </span>
+          </p>
+        </Card>
+        {/* Links on one line each: a link wrapped over two lines has no 44 px hit area on phones (VM-1900). */}
+        <p className="px-1 text-[12px] text-tx3">
+          Every change is versioned — see{' '}
+          <Link className="whitespace-nowrap text-blue hover:underline" to="/activity">
+            Activity
+          </Link>{' '}
+          and{' '}
+          <Link className="whitespace-nowrap text-blue hover:underline" to="/activity/history">
+            History &amp; undo
+          </Link>
+          .
         </p>
-      </Card>
-      {/* Links on one line each: a link wrapped over two lines has no 44 px hit area on phones (VM-1900). */}
-      <p className="px-1 text-[12px] text-tx3">
-        Every change is versioned — see{' '}
-        <Link className="whitespace-nowrap text-blue hover:underline" to="/activity">
-          Activity
-        </Link>{' '}
-        and{' '}
-        <Link className="whitespace-nowrap text-blue hover:underline" to="/activity/history">
-          History &amp; undo
-        </Link>
-        .
-      </p>
+      </ExpertOnly>
     </div>
   );
 }

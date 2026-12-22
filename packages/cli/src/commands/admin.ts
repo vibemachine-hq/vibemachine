@@ -1,13 +1,25 @@
 // Project, repo, config, token and secret commands (task 194, API.md "Projects", "Global").
-import type { ConfigDocument, DangerState, PausePoint, Project, Repo, SecretInput } from '@vibem/shared';
+import type {
+  ConfigDocument,
+  DangerState,
+  PausePoint,
+  Project,
+  Repo,
+  RepoAccessResult,
+  SecretInput,
+  SshKeyGenerated,
+} from '@vibem/shared';
 import {
   ApiError,
   configKeysAt,
   configShapeAt,
+  deployKeyPage,
   EXPLICIT_NULL,
   genericRemoteInfo,
   integrationAlias,
+  isSshRemoteUrl,
   overrideAtPath,
+  repoSshKeyName,
 } from '@vibem/shared/light';
 import { readAttachments } from '../attachments.js';
 import { attachmentUploader } from '../raw.js';
@@ -155,6 +167,90 @@ const credentialValueOpt = {
   description:
     'remote credential (https: user:password or token; ssh: a private key) from stdin (-) or a file, stored in the vault for you',
 } as const;
+
+const generateKeyOpt = {
+  type: 'boolean',
+  description:
+    'ssh remotes: generate an ed25519 key pair for the repo (private key in the vault, prints the public key to add on the remote as a deploy key)',
+} as const;
+
+/**
+ * The SSH key of a repo with an ssh remote (VM-2176): `--generate-key` generates one; with no key given on a terminal
+ * the CLI asks — generate, an existing vault secret, a private key file, or none (the project deploy key). Scripts and
+ * sessions are never asked: the master's `ssh_key_missing` warning says what to do.
+ */
+async function sshKeyFor(
+  ctx: Context,
+  remote: string | undefined,
+  repo: string,
+  given: boolean,
+): Promise<{ credential?: SecretInput; generated?: SshKeyGenerated }> {
+  const ssh = remote !== undefined && isSshRemoteUrl(remote);
+  const generate = async () => ({
+    generated: (await ctx.call('generateSshKey', {
+      body: { name: repoSshKeyName(ctx.project(), repo) },
+    })) as SshKeyGenerated,
+  });
+  if (ctx.flag('generate-key')) {
+    if (!ssh) throw new UsageError('--generate-key needs an ssh remote (ssh://… or user@host:path)', ctx.command);
+    if (given) throw new UsageError('give --generate-key or a credential, not both', ctx.command);
+    return generate();
+  }
+  if (!ssh || given || !ctx.io.prompt || ctx.json) return {};
+  ctx.io.err(`${remote} is an ssh remote and no key was given (without one, runs use the project deploy key).`);
+  const answer = (await ctx.io.prompt('SSH key: [g]enerate a key pair, [e]xisting vault secret, [f]ile, [n]one? [g] '))
+    .trim()
+    .toLowerCase();
+  switch (answer[0] ?? 'g') {
+    case 'g':
+      return generate();
+    case 'e': {
+      const name = (await ctx.io.prompt('Vault secret with the private key: ')).trim();
+      if (!name) throw new UsageError('no secret name given', ctx.command);
+      return { credential: name };
+    }
+    case 'f': {
+      const path = (await ctx.io.prompt('Private key file: ')).trim().replace(/^~(?=\/)/, ctx.io.env.HOME ?? '~');
+      const value = (await ctx.io.readFile(path)).trim();
+      if (!value) throw new UsageError(`${path} is empty`, ctx.command);
+      return { credential: { value } };
+    }
+    case 'n':
+      return {};
+    default:
+      throw new UsageError(`unknown answer ${answer}: g, e, f or n`, ctx.command);
+  }
+}
+
+/** `vibem repo test` as lines: ok or the error, the key used, an untrusted host's fingerprints and how to accept. */
+function accessLines(r: RepoAccessResult, repo: string): string[] {
+  const listed = `${r.remote} lists ${r.heads} branch${r.heads === 1 ? '' : 'es'}`;
+  const out = [r.error ? `failed: ${r.error.message}` : r.ok ? `ok: ${listed}` : `failed: read ok (${listed})`];
+  // Push rights and merge_to protection (VM-2184).
+  if (r.write) out.push(`push: ${r.write.message}`);
+  if (r.protection) out.push(`${r.protection.branch} on ${r.protection.provider}: ${r.protection.message}`);
+  if (r.key) {
+    out.push(`key: ${r.key.secret ?? 'the project deploy key'}${r.key.fingerprint ? ` (${r.key.fingerprint})` : ''}`);
+    if ((r.error || r.write?.state === 'refused') && r.key.public_key) out.push(`public key: ${r.key.public_key}`);
+  }
+  if (r.host_key) {
+    out.push(
+      `host ${r.host_key.host} ${r.host_key.state === 'unknown' ? 'is not trusted yet' : 'changed its key'}; it offers:`,
+      ...r.host_key.fingerprints.map((f) => `  ${f}`),
+      `check the fingerprint with the server's owner, then: vibem repo test ${repo} --accept-host-key <fingerprint>`,
+    );
+  }
+  return out;
+}
+
+/** What to do with a generated key: the public key and where it goes. */
+function generatedKeyLines(g: SshKeyGenerated, remote: string): string[] {
+  const page = deployKeyPage(remote);
+  return [
+    `SSH key ${g.name} generated (${g.fingerprint}). Add this public key on the remote as a deploy key with write access (for pushes)${page ? `: ${page.url}` : ''}`,
+    g.public_key,
+  ];
+}
 
 const mirrorCredentialOpts = {
   credential: { type: 'string', value: '<secret>', description: 'vault secret with the mirror credential' },
@@ -786,9 +882,12 @@ export const adminCommands: Command[] = [
         description: 'vault secret with the remote credential (https: user:password or token; ssh: a private key)',
       },
       'credential-value': credentialValueOpt,
+      'generate-key': generateKeyOpt,
     },
     async run(ctx) {
       const pasted = await credentialValue(ctx);
+      const name = ctx.arg('name') as string;
+      const key = await sshKeyFor(ctx, ctx.str('remote'), name, Boolean(pasted || ctx.str('credential')));
       const body = {
         name: ctx.arg('name') as string,
         ...pick(ctx, {
@@ -804,9 +903,25 @@ export const adminCommands: Command[] = [
           credential: 'string',
         }),
         ...(pasted ? { credential: pasted } : {}),
+        ...(key.credential ? { credential: key.credential } : {}),
+        ...(key.generated ? { credential: key.generated.name } : {}),
       };
-      const r = await ctx.call('createRepo', { params: { id: ctx.project() }, body: body as never });
-      ctx.print(r, () => [`added ${repoLine(r)}`]);
+      let r: Repo;
+      try {
+        r = await ctx.call('createRepo', { params: { id: ctx.project() }, body: body as never });
+      } catch (err) {
+        // The key generated for it would be left unused.
+        if (key.generated) {
+          await ctx.call('deleteSecret', { params: { name: key.generated.name } }).catch(() => undefined);
+        }
+        throw err;
+      }
+      for (const w of r.warnings ?? []) ctx.io.err(`warning: ${w.message}`);
+      const g = key.generated;
+      ctx.print(g ? { ...r, ssh_key: g } : r, () => [
+        `added ${repoLine(r)}`,
+        ...(g ? generatedKeyLines(g, r.remote) : []),
+      ]);
     },
   },
   {
@@ -838,6 +953,7 @@ export const adminCommands: Command[] = [
       },
       'credential-value': credentialValueOpt,
       'no-credential': { type: 'boolean', description: 'remove the remote credential' },
+      'generate-key': generateKeyOpt,
       mirror: {
         type: 'string',
         multiple: true,
@@ -870,19 +986,58 @@ export const adminCommands: Command[] = [
       const pasted = await credentialValue(ctx);
       if (pasted) body.credential = pasted;
       if (ctx.flag('no-credential')) body.credential = null;
+      const ref = ctx.arg('repo') as string;
+      // A change to an ssh remote asks for its key too; --generate-key alone keys the repo's current remote.
+      const remote =
+        ctx.str('remote') ??
+        (ctx.flag('generate-key')
+          ? (await ctx.call('getRepo', { params: { id: ctx.project(), repo: ref } })).remote
+          : undefined);
+      const key = await sshKeyFor(ctx, remote, ctx.str('name') ?? ref, body.credential !== undefined);
+      if (key.credential) body.credential = key.credential;
+      if (key.generated) body.credential = key.generated.name;
       const mirrors = ctx.strs('mirror');
       if (mirrors.length) body.mirrors = mirrors.map((m) => parseMirror(m, ctx.command));
       if (ctx.flag('no-mirrors')) body.mirrors = [];
       if (ctx.flag('issue-sync')) body.issue_sync = true;
       if (ctx.flag('no-issue-sync')) body.issue_sync = false;
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
-      const r = await ctx.call('updateRepo', {
-        params: { id: ctx.project(), repo: ctx.arg('repo') as string },
-        body: body as never,
-      });
+      let r: Repo;
+      try {
+        r = await ctx.call('updateRepo', { params: { id: ctx.project(), repo: ref }, body: body as never });
+      } catch (err) {
+        if (key.generated) {
+          await ctx.call('deleteSecret', { params: { name: key.generated.name } }).catch(() => undefined);
+        }
+        throw err;
+      }
       // E.g. the old host's credential dropped with a remote change (VM-1380), an empty remote (VM-69).
       for (const w of r.warnings ?? []) ctx.io.err(`warning: ${w.message}`);
-      ctx.print(r, () => [repoLine(r)]);
+      const g = key.generated;
+      ctx.print(g ? { ...r, ssh_key: g } : r, () => [repoLine(r), ...(g ? generatedKeyLines(g, r.remote) : [])]);
+    },
+  },
+  {
+    path: ['repo', 'test'],
+    summary: "test a repo's remote from the master: git ls-remote with the repo's key or credential (owner; VM-2176)",
+    args: [{ name: 'repo', required: true }],
+    options: {
+      project: projectOpt,
+      'accept-host-key': {
+        type: 'string',
+        value: '<SHA256:…>',
+        description:
+          'trust this fingerprint of the SSH host first (from the last answer; check it with the server owner)',
+      },
+    },
+    async run(ctx) {
+      const fp = ctx.str('accept-host-key');
+      const r = (await ctx.call('testRepoAccess', {
+        params: { id: ctx.project(), repo: ctx.arg('repo') as string },
+        body: fp ? { accept_host_key: fp } : {},
+      })) as RepoAccessResult;
+      ctx.print(r, () => accessLines(r, ctx.arg('repo') as string));
+      return r.ok ? 0 : 1;
     },
   },
   {

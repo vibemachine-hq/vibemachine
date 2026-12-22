@@ -69,6 +69,8 @@ import { runHref } from '../../ui/projects.js';
 import { inOtherProject, OwnProjectRedirect } from '../OwnProject.js';
 
 export { runKey, StopButton } from './RunStop.js';
+import { useSimple } from '../../ui/uiMode.js';
+import { runTabs, runViewParts, splitRunFacts, type RunTab, type RunViewParts } from './model.js';
 
 /** The run that retried this one after an OOM kill (task VM-322): looked up only for runs killed for memory. */
 function useOomRetry(run: Run | undefined): Run | undefined {
@@ -94,8 +96,6 @@ function OomRetryLink({ run, retry, base }: { run: Run; retry: Run | undefined; 
   );
 }
 
-type RunTab = 'transcript' | 'live' | 'log' | 'artifacts' | 'details';
-
 export function RunPage({ project, runId }: { project: Project; runId: string }) {
   const [params, setParams] = useLiveSearchParams();
   const raw = params.get('tab');
@@ -109,7 +109,10 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
   // unless it has no log steps, then on its transcript, not on an empty log (VM-390).
   const failedLike = !!q.data && isFailedLike(q.data.status);
   const log = useRunLog(runId, failedLike);
-  const fallback: RunTab = failedLike && (log.data?.items.length ?? 0) > 0 ? 'log' : 'transcript';
+  // Simple mode (VM-2201): essentials first; the Log tab is expert only, so a failed run opens on its transcript.
+  const mode = useSimple() ? 'simple' : 'expert';
+  const parts = runViewParts(mode);
+  const fallback: RunTab = mode === 'expert' && failedLike && (log.data?.items.length ?? 0) > 0 ? 'log' : 'transcript';
   // `live` is a tab of active runs only: an ended run's `?tab=live` (an old link) shows the default tab (VM-374).
   const liveTab = raw === 'live' && !!q.data && LIVE_STATUSES.has(q.data.status);
   const tab: RunTab =
@@ -153,9 +156,11 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
   const live = LIVE_STATUSES.has(run.status);
   // An active run whose node stopped reporting (VM-608/683, VM-1233): red marks in the header, no pulsing "live".
   const down = names.nodeDown(run);
-  const banner = live && !run.takeover && !inStrip ? <ReadOnlyBanner run={run} down={down} /> : null;
+  const banner =
+    live && !run.takeover && !inStrip ? <ReadOnlyBanner run={run} down={down} simple={mode === 'simple'} /> : null;
   // A taken-over run is idle: its terminal opens on the kept worktree (task 490).
-  const terminal = (live || run.status === 'idle') && !!run.node_id && run.runtime !== 'host';
+  const terminal = parts.terminal && (live || run.status === 'idle') && !!run.node_id && run.runtime !== 'host';
+  const takeover = parts.takeover && canTakeover(run);
   const session = sessionLink(run, project);
   const setTab = (t: RunTab) => {
     setParams(
@@ -179,13 +184,17 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           >
             <ChevronLeft size={16} />
           </Link>
-          <h2 className="font-mono text-[15px] font-semibold" title={run.id}>
-            {shortRun(run.id)}
-          </h2>
+          {parts.taskHeading && run.task_ids[0] ? (
+            <RunTaskHeading taskId={run.task_ids[0]} more={run.task_ids.length - 1} run={run} />
+          ) : (
+            <h2 className="font-mono text-[15px] font-semibold" title={run.id}>
+              {shortRun(run.id)}
+            </h2>
+          )}
           <GlossaryTerm term="run mode">
             <ModePill mode={run.mode} />
           </GlossaryTerm>
-          {lane ? <LaneBadge lane={lane} hint /> : null}
+          {parts.lane && lane ? <LaneBadge lane={lane} hint /> : null}
           <RunStatusPill status={run.status} />
           <NodeDownPill node={down} />
           {run.takeover ? <StatusPill status="takeover" /> : null}
@@ -199,7 +208,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           terminal ||
           session ||
           isTakenOver(run) ||
-          canTakeover(run) ||
+          takeover ||
           (canStop(run) && tab !== 'live') ? (
             <span className="ml-auto flex flex-wrap items-center gap-2 max-md:ml-0">
               {isFailedLike(run.status) ? <DiagnoseButton subject={{ kind: 'run', id: run.id }} /> : null}
@@ -226,19 +235,25 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
                 <ReleaseButton run={run} />
               ) : (
                 <>
-                  {canTakeover(run) ? <TakeoverButton run={run} /> : null}
+                  {takeover ? <TakeoverButton run={run} /> : null}
                   {canStop(run) && tab !== 'live' ? <StopButton run={run} /> : null}
                 </>
               )}
             </span>
           ) : null}
+          {/* Phones (VM-2215): the task sits in this row, beside the actions when they leave room, so the live
+              transcript keeps its height (VM-1632); simple mode's heading already names it (VM-2201). Rendered on
+              phones only, so wider screens hold no hidden second copy of the task title. */}
+          {phoneTaskStrip(phone, parts.taskHeading, run) ? <RunTaskStrip run={run} project={project} phone /> : null}
         </div>
-        <PhoneFacts on={phone} run={run} project={project} names={names}>
-          <RunMeta run={run} names={names} />
-          {run.started_at ? <TimeBar run={run} project={project} /> : null}
+        <PhoneFacts on={phone} run={run} project={project} names={names} bare={mode === 'simple'}>
+          <RunMeta run={run} names={names} mode={mode} />
+          {run.started_at ? <TimeBar run={run} project={project} source={parts.limitSource} /> : null}
           {run.started_at ? <ContextBar run={run} project={project} /> : null}
         </PhoneFacts>
-        {inStrip ? <RunStatus run={run} down={down} readOnly={live && !run.takeover} /> : null}
+        {inStrip ? (
+          <RunStatus run={run} down={down} readOnly={live && !run.takeover} simple={mode === 'simple'} />
+        ) : null}
         {down && !inStrip ? (
           <p data-testid="run-node-down-text" className="pl-10 text-[12px] break-words text-red max-md:pl-0">
             <GlossaryText>{`${nodeDownText(down)}: nothing new arrives from the agent until the node reports again`}</GlossaryText>
@@ -258,9 +273,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           fill
           label="Run view"
           value={tab}
-          options={
-            live ? ['transcript', 'live', 'log', 'artifacts', 'details'] : ['transcript', 'log', 'artifacts', 'details']
-          }
+          options={runTabs(mode, live, tab)}
           labels={{
             transcript: 'Transcript',
             live: 'Live',
@@ -291,6 +304,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           {/* The column the live transcript box fits into (VM-937): the box ends above the composer. */}
           <div data-fit-column className="flex min-w-0 flex-col gap-2">
             {wide ? null : banner}
+            <RunTaskStrip run={run} project={project} />
             <PromptRow run={run} />
             <SummaryRow run={run} />
             <RunTranscript
@@ -298,6 +312,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
               runId={run.id}
               live={live}
               offline={!!down}
+              lean={parts.leanTranscript}
               // A live transcript follows its end inside its own box (VM-399): opening the run never scrolls the run
               // header, its status and Stop / Take over out of view.
               boxed={live}
@@ -310,7 +325,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
             />
             {isTakenOver(run) ? <TakeoverBox run={run} /> : canSteer(run) ? <SteerBox run={run} down={down} /> : null}
           </div>
-          <RunSide run={run} project={project} top={wide ? banner : null} />
+          <RunSide run={run} project={project} top={wide ? banner : null} parts={parts} />
         </div>
       ) : tab === 'log' ? (
         <RunLogView run={run} />
@@ -320,6 +335,32 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
         <RunDetails run={run} project={project} />
       )}
     </div>
+  );
+}
+
+/**
+ * Simple mode's run heading (VM-2201): what the run works on — the first task's key and title (and "+N more"), the short
+ * run id after it; the id alone until the task loads or when it is not found.
+ */
+function RunTaskHeading({ taskId, more, run }: { taskId: string; more: number; run: Pick<Run, 'id'> }) {
+  const q = useQuery({
+    queryKey: taskKey(taskId),
+    queryFn: () => api.ops.getTask({ params: { id: taskId } }) as Promise<Task>,
+    staleTime: 60_000,
+  });
+  const t = q.data;
+  return (
+    <h2 className="flex min-w-0 items-baseline gap-2 text-[15px] font-semibold" data-testid="run-task-heading">
+      {t ? (
+        <span className="min-w-0 break-words">
+          <span className="font-mono text-[13px] text-tx3">{t.key}</span> {t.title}
+          {more > 0 ? <span className="ml-1.5 text-[12px] font-normal text-tx3">{`+${more} more`}</span> : null}
+        </span>
+      ) : null}
+      <span className={t ? 'shrink-0 font-mono text-[12px] font-normal text-tx3' : 'font-mono'} title={run.id}>
+        {shortRun(run.id)}
+      </span>
+    </h2>
   );
 }
 
@@ -411,15 +452,19 @@ function PhoneFacts({
   project,
   names,
   children,
+  bare = false,
 }: {
   on: boolean;
   run: Run;
   project: Project;
   names: ReturnType<typeof useRunNames>;
   children: ReactNode;
+  /** Simple mode (VM-2201): the folded line says only the minutes, no node or model. */
+  bare?: boolean;
 }) {
   const { limit } = useRunLimit(run, project);
   if (!on) return <>{children}</>;
+  const line = bare ? factsLine({ ...run, model: '' }, '', limit) : factsLine(run, names.node(run.node_id), limit);
   return (
     <details data-testid="run-facts" className="group min-w-0">
       <summary className="flex h-9 cursor-pointer list-none items-center gap-1.5 text-[12px] text-tx2 select-none [&::-webkit-details-marker]:hidden">
@@ -428,7 +473,7 @@ function PhoneFacts({
           className="shrink-0 text-tx3 transition-transform group-open:rotate-90"
           aria-hidden="true"
         />
-        <span className="min-w-0 flex-1 truncate font-mono">{factsLine(run, names.node(run.node_id), limit)}</span>
+        <span className="min-w-0 flex-1 truncate font-mono">{line}</span>
       </summary>
       <div className="flex flex-col gap-1.5 pb-1">{children}</div>
     </details>
@@ -453,7 +498,16 @@ export function factsLine(
   return parts.join(' · ');
 }
 
-function RunMeta({ run, names }: { run: Run; names: ReturnType<typeof useRunNames> }) {
+function RunMeta({
+  run,
+  names,
+  mode = 'expert',
+}: {
+  run: Run;
+  names: ReturnType<typeof useRunNames>;
+  /** Simple mode (VM-2201): the time facts, node / account / model / cost behind More, the rest in Details. */
+  mode?: 'simple' | 'expert';
+}) {
   const dur = runDuration(run);
   const image = run.stamps?.image ?? null;
   const items: { k: string; v: ReactNode; title?: string | undefined }[] = [
@@ -493,19 +547,38 @@ function RunMeta({ run, names }: { run: Run; names: ReturnType<typeof useRunName
   items.push({ k: start.k, v: `${ago(start.at)}${dur ? ` · ${dur}` : ''}`, title: fullTime(start.at) });
   if (run.ended_at) items.push({ k: 'ended', v: ago(run.ended_at), title: fullTime(run.ended_at) });
   if (run.commits.length) items.push({ k: 'commits', v: String(run.commits.length) });
+  const { shown, more } = splitRunFacts(
+    items.map((i) => i.k),
+    mode,
+  );
+  const fact = ({ k, v, title }: (typeof items)[number]) => (
+    // The image reference fills the rest of the first row from lg and is cut there (the full one in its title):
+    // its own row cost the transcript its room at 1280×800 (VM-1235).
+    <div key={k} className={`flex min-w-0 items-baseline gap-1.5 ${k === 'image' ? 'lg:flex-[1_1_12rem]' : ''}`}>
+      <dt className="text-tx3">{k}</dt>
+      <dd className="min-w-0 truncate font-mono text-tx2" title={title}>
+        {v}
+      </dd>
+    </div>
+  );
   return (
-    <dl className="flex flex-wrap gap-x-5 gap-y-1 pl-10 text-[12px] max-md:gap-x-4 max-md:pl-0" aria-label="Run facts">
-      {items.map(({ k, v, title }) => (
-        // The image reference fills the rest of the first row from lg and is cut there (the full one in its title):
-        // its own row cost the transcript its room at 1280×800 (VM-1235).
-        <div key={k} className={`flex min-w-0 items-baseline gap-1.5 ${k === 'image' ? 'lg:flex-[1_1_12rem]' : ''}`}>
-          <dt className="text-tx3">{k}</dt>
-          <dd className="min-w-0 truncate font-mono text-tx2" title={title}>
-            {v}
-          </dd>
-        </div>
-      ))}
-    </dl>
+    <div className="flex min-w-0 flex-wrap items-baseline gap-x-5 gap-y-1 pl-10 max-md:gap-x-4 max-md:pl-0">
+      <dl className="flex flex-wrap gap-x-5 gap-y-1 text-[12px] max-md:gap-x-4" aria-label="Run facts">
+        {items.filter((i) => shown.includes(i.k)).map(fact)}
+      </dl>
+      {more.length ? (
+        // Simple mode: where and with what it ran, for the curious (the Details tab has everything).
+        <details className="group min-w-0 text-[12px] open:basis-full" data-testid="run-facts-more">
+          <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-tx2 select-none hover:text-tx max-md:min-h-11 [&::-webkit-details-marker]:hidden">
+            <ChevronRight size={12} className="shrink-0 transition-transform group-open:rotate-90" aria-hidden="true" />
+            More
+          </summary>
+          <dl className="mt-1 flex flex-wrap gap-x-5 gap-y-1 max-md:gap-x-4" aria-label="More run facts">
+            {items.filter((i) => more.includes(i.k)).map(fact)}
+          </dl>
+        </details>
+      ) : null}
+    </div>
   );
 }
 
@@ -525,8 +598,10 @@ export function runGpusText(run: Pick<Run, 'stamps' | 'resources'>): string | nu
 }
 
 /** Minutes used against the run's time limit, for live runs with a limit (task 382). */
-function TimeBar({ run, project }: { run: Run; project: Project }) {
-  const { limit, source } = useRunLimit(run, project);
+function TimeBar({ run, project, source: showSource = true }: { run: Run; project: Project; source?: boolean }) {
+  const { limit, source: limitSource } = useRunLimit(run, project);
+  // Simple mode (VM-2201): no "· config" (where the limit comes from).
+  const source = showSource ? limitSource : '';
   if (!LIVE_STATUSES.has(run.status) || !limit || !run.started_at) return null;
   const used = Math.max(0, Math.floor((Date.now() - Date.parse(run.started_at)) / 60_000));
   const pct = Math.min(100, (used / limit) * 100);
@@ -555,11 +630,12 @@ function TimeBar({ run, project }: { run: Run; project: Project }) {
           <span className="font-mono">{`${limit} min`}</span>
           {', since '}
           <span className="font-mono">{deadlineText(run.started_at, limit)}</span>
-          {`) · ${source}`}
+          {source ? `) · ${source}` : ')'}
         </span>
       ) : (
         <span className="min-w-0 text-[12px] text-tx3" title={`limit ${limit} min (${source})`}>
-          ends <span className="font-mono text-tx2">{deadlineText(run.started_at, limit)}</span> · {source}
+          ends <span className="font-mono text-tx2">{deadlineText(run.started_at, limit)}</span>
+          {source ? ` · ${source}` : null}
         </span>
       )}
     </div>
@@ -570,7 +646,7 @@ function TimeBar({ run, project }: { run: Run; project: Project }) {
  * DESIGN §4 `ReadOnlyBanner`: blue tint + lock. It names Take over only when the header offers it (VM-372); before
  * the agent's session has started it says when Take over becomes available.
  */
-function ReadOnlyBanner({ run, down }: { run: Run; down: Node | null }) {
+function ReadOnlyBanner({ run, down, simple = false }: { run: Run; down: Node | null; simple?: boolean }) {
   return (
     <p
       data-testid="read-only-banner"
@@ -578,14 +654,22 @@ function ReadOnlyBanner({ run, down }: { run: Run; down: Node | null }) {
     >
       <Lock size={13} className="mt-0.5 shrink-0 text-blue" aria-hidden="true" />
       <span>
-        <b className="font-semibold text-tx">Read-only:</b> {readOnlyText(run, down)}
+        <b className="font-semibold text-tx">Read-only:</b> {readOnlyText(run, down, simple)}
       </span>
     </p>
   );
 }
 
 /** The read-only banner's words after "Read-only:". */
-export function readOnlyText(run: Run, down: Pick<Node, 'name'> | null): string {
+export function readOnlyText(run: Run, down: Pick<Node, 'name'> | null, simple = false): string {
+  // Simple mode (VM-2201): no Take over (it is expert only), plain words.
+  if (simple) {
+    return `the project runs this automatically. Send a note below to steer it ${
+      down
+        ? `once the machine ${down.name} is back (it is offline: a note cannot reach the agent now).`
+        : '(the agent reads it at its next step).'
+    }`;
+  }
   const takeover = canTakeover(run);
   const work = ['dev', 'test', 'merge'].includes(run.mode);
   return `this run is driven by the project loop. Send a note below to steer it ${
@@ -604,7 +688,17 @@ export function readOnlyText(run: Run, down: Pick<Node, 'name'> | null): string 
 }
 
 /** The run's items in the phone status strip (VM-1626): its node offline, read-only. */
-function RunStatus({ run, down, readOnly }: { run: Run; down: Node | null; readOnly: boolean }) {
+function RunStatus({
+  run,
+  down,
+  readOnly,
+  simple = false,
+}: {
+  run: Run;
+  down: Node | null;
+  readOnly: boolean;
+  simple?: boolean;
+}) {
   usePageStatus(`run:${run.id}`, [
     ...(down
       ? [
@@ -624,7 +718,7 @@ function RunStatus({ run, down, readOnly }: { run: Run; down: Node | null; readO
             key: 'run-read-only',
             tone: 'blue' as const,
             short: 'Read-only',
-            text: `Read-only: ${readOnlyText(run, down)}`,
+            text: `Read-only: ${readOnlyText(run, down, simple)}`,
             order: STATUS_ORDER.readOnly,
           },
         ]
@@ -720,11 +814,70 @@ export function noTaskText(mode: Run['mode']): string {
   }
 }
 
+/**
+ * The run's tasks above the transcript below the `lg` breakpoint (VM-2207), where the side column with the Task card is
+ * hidden: key (a link to the board), title and status. Nothing for a run without a task (its mode says why on wide
+ * screens only; the header already names the mode).
+ */
+/**
+ * Whether the header row shows the phone task strip (VM-2215): only where the phone query matches (not merely hidden
+ * by CSS, which left a second copy of the title in the DOM on wide screens), for a run with a task, and not when
+ * simple mode's heading names the task already (VM-2201).
+ */
+export function phoneTaskStrip(phone: boolean, taskHeading: boolean, run: Pick<Run, 'task_ids'>): boolean {
+  return phone && run.task_ids.length > 0 && !taskHeading;
+}
+
+export function RunTaskStrip({
+  run,
+  project,
+  phone = false,
+}: {
+  run: Pick<Run, 'task_ids'>;
+  project: Pick<Project, 'slug'>;
+  /**
+   * Phones (VM-2215): the strip in the header's row, which it fills beside the actions (a line of its own when they
+   * leave no room); the transcript column's strip then shows from `md` to `lg` only.
+   */
+  phone?: boolean;
+}) {
+  if (run.task_ids.length === 0) return null;
+  const board = `/projects/${encodeURIComponent(project.slug)}/board`;
+  return (
+    <section
+      className={`flex min-w-0 flex-col rounded-md border border-bd bg-s1 px-2 ${
+        // As tall as the actions beside it (44 px with the border), so the row does not grow.
+        phone ? 'flex-1 basis-40 md:hidden [&_a]:min-h-[42px] [&_a]:py-0' : 'py-1 max-md:hidden lg:hidden'
+      }`}
+      aria-label={run.task_ids.length > 1 ? 'Tasks' : 'Task'}
+      data-testid={phone ? 'run-task-strip-phone' : 'run-task-strip'}
+    >
+      <ul className="flex min-w-0 flex-col gap-0.5">
+        {run.task_ids.map((id) => (
+          <li key={id} className="min-w-0">
+            <TaskChip id={id} board={board} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /** Right column of the transcript tab (task 382): linked tasks and the run's branches per repo. */
 /** When the run page's side column shows (Tailwind `lg`). */
 const SIDE_QUERY = '(min-width: 1024px)';
 
-function RunSide({ run, project, top }: { run: Run; project: Project; top: ReactNode }) {
+function RunSide({
+  run,
+  project,
+  top,
+  parts = runViewParts('expert'),
+}: {
+  run: Run;
+  project: Project;
+  top: ReactNode;
+  parts?: RunViewParts;
+}) {
   const board = `/projects/${encodeURIComponent(project.slug)}/board`;
   return (
     <aside className="flex min-w-0 flex-col gap-3 max-lg:hidden" aria-label="Run context">
@@ -743,7 +896,7 @@ function RunSide({ run, project, top }: { run: Run; project: Project; top: React
           </ul>
         )}
       </Card>
-      <RunBranches run={run} />
+      {parts.branches ? <RunBranches run={run} /> : null}
     </aside>
   );
 }
@@ -1197,7 +1350,7 @@ export function TaskChip({ id, board }: { id: string; board: string }) {
   return (
     <Link
       to={`${board}?task=${encodeURIComponent(t.key)}`}
-      className="flex min-w-0 items-center gap-2 rounded px-1 py-1 text-[13px] hover:bg-s2"
+      className="flex min-w-0 items-center gap-2 rounded px-1 py-1 text-[13px] hover:bg-s2 max-md:min-h-11"
     >
       <span className="shrink-0 font-mono text-[12px] text-tx3">{t.key}</span>
       <span className="min-w-0 flex-1 truncate" title={t.title}>

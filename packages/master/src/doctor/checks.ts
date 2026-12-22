@@ -376,11 +376,31 @@ const tls: DoctorCheckDef = {
   },
 };
 
+/**
+ * When something last proved the account's login (VM-2208): a session, a key check or the login check every 6 h set
+ * `checked_at` (vault credential) or a node's `last_ok_at`. The owner's Check login (VM-2209) proves it at once.
+ */
+function proof(a: Account, now: number): string {
+  const times = [
+    a.checked_at,
+    a.provider_limits?.updated_at,
+    ...Object.values(a.node_states ?? {}).flatMap((s) => [s.last_ok_at, s.last_login_at]),
+  ]
+    .map((t) => (t ? Date.parse(t) : NaN))
+    .filter((t) => Number.isFinite(t));
+  if (!times.length) {
+    return `login not proven yet (a login check runs every 6 h; check it now: \`vibem account check ${a.name}\`)`;
+  }
+  const age = Math.max(0, now - Math.max(...times));
+  return `login proven ${age < HOUR ? 'within the hour' : `${ago(age)} ago`}`;
+}
+
 const accounts: DoctorCheckDef = {
   id: 'account',
   title: 'Provider accounts',
-  run: ({ accounts, secretExists }) => {
+  run: ({ accounts, secretExists, nodes, now }) => {
     if (!accounts) return [];
+    const nodeName = (id: string) => nodes?.().find((n) => n.id === id)?.name ?? id;
     return accounts().map((a) => {
       const id = `account.${a.id}`;
       const title = `Account ${a.name} (${a.provider})`;
@@ -408,6 +428,19 @@ const accounts: DoctorCheckDef = {
             )
           : bad('fail', id, title, `vault secret ${a.secret} not found: runs on ${a.name} fail`, fix);
       }
+      // A node login the provider refused (a run or the login check, VM-2208): runs skip it on that node.
+      const refused = a.nodes.filter((n) => a.node_states?.[n]?.state === 'invalid');
+      if (refused.length) {
+        const names = refused.map(nodeName).join(', ');
+        const reason = a.node_states?.[refused[0]!]?.reason;
+        const fix =
+          `Log in again on ${refused.length === 1 ? 'that node' : 'those nodes'}: \`vibem account login ${a.name} --node ` +
+          `${nodeName(refused[0]!)}\`, then \`vibem account set ${a.name} --state ok --node ${nodeName(refused[0]!)}\`.`;
+        const detail = `${a.name}'s login was refused on ${names}${reason ? ` (${reason.slice(0, 200)})` : ''}`;
+        return !a.secret && refused.length === a.nodes.length
+          ? bad('fail', id, title, `${detail}: no node can run it`, fix)
+          : bad('warn', id, title, `${detail}: runs use it elsewhere`, fix);
+      }
       // A vault credential (setup token, API key; task 41) works on every node; only node-local logins need one (VM-211).
       if (!a.secret && !a.nodes.length) {
         return bad(
@@ -431,7 +464,7 @@ const accounts: DoctorCheckDef = {
       const where = a.nodes.length
         ? `logged in on ${a.nodes.length} node${a.nodes.length === 1 ? '' : 's'}${a.secret ? ', vault credential for the others' : ''}`
         : 'vault credential, usable on every node';
-      return ok(id, title, `${a.enabled === false ? 'switched off, ' : ''}${a.state}, ${where}`);
+      return ok(id, title, `${a.enabled === false ? 'switched off, ' : ''}${a.state}, ${where}, ${proof(a, now())}`);
     });
   },
 };

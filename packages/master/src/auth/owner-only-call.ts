@@ -29,6 +29,7 @@ const OWNER_PAGES: Readonly<Record<string, string>> = {
   joinProvision: 'Nodes › Add node',
   createRepoPushToken: "the project's Repos page",
   putSecret: 'Settings › Secrets',
+  generateSshKey: "the project's Repos page (SSH key › Generate), or ask with vibem chat request secret",
   patchSecret: 'Settings › Secrets',
   loginAccount: 'Integrations › AI (account sign-in), or ask with vibem chat login',
   startSetupToken: 'Integrations › AI (account sign-in), or ask with vibem chat login',

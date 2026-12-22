@@ -14,13 +14,26 @@ afterAll(async () => {
   await m.close();
 });
 
-async function vibem(argv: string[], opts: { stdin?: string; env?: Record<string, string> } = {}) {
+async function vibem(
+  argv: string[],
+  opts: { stdin?: string; env?: Record<string, string>; answers?: string[]; files?: Record<string, string> } = {},
+) {
   const io = fakeIO({
     env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner, ...opts.env },
     ...(opts.stdin !== undefined ? { stdin: opts.stdin } : {}),
   });
+  for (const [path, content] of Object.entries(opts.files ?? {})) io.files.set(path, { content, mode: undefined });
+  // A terminal (VM-2176): each question takes the next answer.
+  const answers = opts.answers;
+  const asked: string[] = [];
+  if (answers) {
+    io.prompt = (q: string) => {
+      asked.push(q);
+      return Promise.resolve(answers.shift() ?? '');
+    };
+  }
   const code = await main(argv, io);
-  return { code, out: io.stdout, err: io.stderr, io };
+  return { code, out: io.stdout, err: io.stderr, io, asked };
 }
 
 describe('vibem project', () => {
@@ -99,6 +112,90 @@ describe('vibem repo', () => {
     expect(bad.code).toBe(1);
     expect(bad.err[0]).toMatch(/validation_failed/);
     expect((await vibem(['repo', 'rm', 'lib', '-p', 'repo-proj'])).out).toEqual(['removed lib']);
+  });
+
+  it('ssh remotes ask for a key on a terminal; --generate-key prints the public key (VM-2176)', async () => {
+    await vibem(['project', 'new', 'Ssh Keys']);
+    const p = ['-p', 'ssh-keys'];
+    // --generate-key: the key pair is generated and bound, the public key printed with the deploy-key page.
+    const gen = await vibem(['repo', 'add', 'app', ...p, '--remote', 'git@github.com:acme/app.git', '--generate-key']);
+    expect(gen.code, gen.err.join('\n')).toBe(0);
+    expect(gen.out[1]).toMatch(
+      /^SSH key SSH_KEYS_APP_SSH generated \(SHA256:\S+\)\. Add this public key .*https:\/\/github\.com\/acme\/app\/settings\/keys$/,
+    );
+    expect(gen.out[2]).toMatch(/^ssh-ed25519 \S+ vibemachine-ssh_keys_app_ssh$/);
+    expect(gen.err).toEqual([]);
+    expect((await vibem(['repo', 'show', 'app', ...p])).out.join('\n')).toContain('SSH_KEYS_APP_SSH');
+    const json = await vibem([
+      'repo',
+      'add',
+      'app2',
+      ...p,
+      '--remote',
+      'git@github.com:acme/app2.git',
+      '--generate-key',
+      '--json',
+    ]);
+    expect(JSON.parse(json.out.join('\n'))).toMatchObject({
+      credential: 'SSH_KEYS_APP2_SSH',
+      ssh_key: { name: 'SSH_KEYS_APP2_SSH', public_key: expect.stringMatching(/^ssh-ed25519 /) },
+    });
+    expect(
+      (await vibem(['repo', 'add', 'web', ...p, '--remote', 'https://x.invalid/a.git', '--generate-key'])).code,
+    ).toBe(2);
+
+    // No key, no terminal: added, with the master's warning on stderr.
+    const plain = await vibem(['repo', 'add', 'lib', ...p, '--remote', 'git@git.example.com:acme/lib.git']);
+    expect(plain.code).toBe(0);
+    expect(plain.err.join('\n')).toMatch(/^warning: no SSH key set: runs and merges use the project deploy key/m);
+
+    // On a terminal: asked; "g" generates, "e" takes a vault secret, "n" keeps the deploy key.
+    const asked = await vibem(['repo', 'add', 'tool', ...p, '--remote', 'git@git.example.com:acme/tool.git'], {
+      answers: [''],
+    });
+    expect(asked.code, asked.err.join('\n')).toBe(0);
+    expect(asked.asked[0]).toMatch(/^SSH key: \[g\]enerate/);
+    expect(asked.out[1]).toMatch(/^SSH key SSH_KEYS_TOOL_SSH generated/);
+    const existing = await vibem(['repo', 'add', 'docs', ...p, '--remote', 'git@git.example.com:acme/docs.git'], {
+      answers: ['e', 'SSH_KEYS_APP_SSH'],
+    });
+    expect(existing.code, existing.err.join('\n')).toBe(0);
+    expect((await vibem(['repo', 'show', 'docs', ...p])).out.join('\n')).toContain('SSH_KEYS_APP_SSH');
+    const none = await vibem(['repo', 'add', 'misc', ...p, '--remote', 'git@git.example.com:acme/misc.git'], {
+      answers: ['n'],
+    });
+    expect(none.code).toBe(0);
+    expect(none.err.join('\n')).toMatch(/warning: no SSH key set/);
+    // https → ssh: asked again; a file with a private key is pasted into the vault.
+    await vibem(['repo', 'add', 'site', ...p, '--remote', 'https://git.example.com/acme/site.git']);
+    const { generateDeployKey } = await import('../../master/src/git/ssh.js');
+    const moved = await vibem(['repo', 'set', 'site', ...p, '--remote', 'git@git.example.com:acme/site.git'], {
+      answers: ['f', '/keys/id_site'],
+      files: { '/keys/id_site': generateDeployKey() },
+    });
+    expect(moved.code, moved.err.join('\n')).toBe(0);
+    expect((await vibem(['repo', 'show', 'site', ...p])).out.join('\n')).toContain(
+      'credential: vault REPO_SSH_KEYS_SITE',
+    );
+    // A wrong answer is a usage error; nothing asked with --credential.
+    expect(
+      (await vibem(['repo', 'add', 'bad', ...p, '--remote', 'git@git.example.com:acme/bad.git'], { answers: ['x'] }))
+        .code,
+    ).toBe(2);
+    const given = await vibem(
+      [
+        'repo',
+        'add',
+        'given',
+        ...p,
+        '--remote',
+        'git@git.example.com:acme/given.git',
+        '--credential',
+        'SSH_KEYS_APP_SSH',
+      ],
+      { answers: [] },
+    );
+    expect(given.asked).toEqual([]);
   });
 
   it("set --remote to another host warns that the old host's credential was dropped (VM-1380)", async () => {

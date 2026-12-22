@@ -317,6 +317,47 @@ export const INTEGRATION_CAPABILITIES: Readonly<Record<IntegrationKind, readonly
   mcp: [],
 };
 
+/**
+ * Capabilities each kind's role needs to do its job (VM-2186/VM-2187): a git integration pushes run branches and
+ * merges, a notify one sends, a registry one pulls and pushes images. The setup dialogs' Test connection fails without
+ * them, and health is degraded while a credential lacks a scope one of them needs.
+ */
+export const ROLE_CAPABILITIES: Readonly<Partial<Record<IntegrationKind, readonly string[]>>> = {
+  git: ['push', 'merge'],
+  notify: ['send'],
+  registry: ['registry.pull', 'registry.push'],
+};
+
+/** The kind among `kinds` whose role needs capability `name`, or null. */
+export function roleNeeding(name: string, kinds: readonly string[]): IntegrationKind | null {
+  return (kinds.find((k) => ROLE_CAPABILITIES[k as IntegrationKind]?.includes(name)) as IntegrationKind) ?? null;
+}
+
+/** A capability a role needs that the credential lacks scopes for (VM-2187). */
+export interface RoleScopeGap {
+  capability: string;
+  kind: IntegrationKind;
+  missing_scopes: string[];
+  detail: string | null;
+}
+
+/**
+ * The capabilities `kinds`' roles need that fail for **missing scopes** (VM-2187). A capability that fails without a
+ * named scope (web push with no device yet, a registry without a login) is not a credential's gap and is left out.
+ */
+export function roleScopeGaps(
+  kinds: readonly string[],
+  capabilities: readonly { name: string; ok: boolean; missing_scopes: readonly string[]; detail: string | null }[],
+): RoleScopeGap[] {
+  const out: RoleScopeGap[] = [];
+  for (const c of capabilities) {
+    if (c.ok || c.missing_scopes.length === 0) continue;
+    const kind = roleNeeding(c.name, kinds);
+    if (kind) out.push({ capability: c.name, kind, missing_scopes: [...c.missing_scopes], detail: c.detail });
+  }
+  return out;
+}
+
 /** Auth methods (§17.44.1). */
 export const INTEGRATION_AUTH_METHODS = [
   'token',
@@ -349,6 +390,9 @@ export function notifyRouted(i: { kinds: readonly string[]; source: IntegrationS
 
 /** Key of an integration's `health` inbox item (§17.44.3). */
 export const integrationHealthKey = (id: string): string => `integration:${id}`;
+
+/** Key of an integration's "missing scope" inbox item (VM-2187): one per integration, resolved when the scopes come. */
+export const integrationScopeKey = (id: string): string => `integration-scope:${id}`;
 
 /**
  * Integration name: 1–64 characters, no `/`, no control characters, no leading/trailing spaces; unique across all
@@ -619,6 +663,11 @@ export const IntegrationHealth = named(
     since: z.string().nullable(),
     /** Failed checks in a row (2 = `failing`). */
     failures: z.int().min(0),
+    /**
+     * Notify integrations (VM-2188): the last notification sent through it and whether it arrived. A failed send counts
+     * as a failed check; while the last send failed, a passing health check does not clear it, only a later send.
+     */
+    delivery: z.object({ at: z.string(), ok: z.boolean(), error: z.string().nullable() }).nullable().optional(),
   }),
 );
 export type IntegrationHealth = z.infer<typeof IntegrationHealth>;
@@ -647,6 +696,9 @@ export const IntegrationRateLimit = named(
 );
 export type IntegrationRateLimit = z.infer<typeof IntegrationRateLimit>;
 
+/** After a webhook install this long without a delivery, the card says "no delivery since install" (VM-2195). */
+export const WEBHOOK_PING_WAIT_MS = 10 * 60_000;
+
 /** How the integration gets its changes now (VM-859): the configured mode, what is active and the poll state. */
 export const IntegrationEvents = named(
   'IntegrationEvents',
@@ -659,6 +711,16 @@ export const IntegrationEvents = named(
     next_poll_at: z.string().nullable(),
     /** Last authenticated webhook delivery for a project of this integration (since the master started). */
     last_webhook_at: z.string().nullable(),
+    /** Last webhook install for a project of this integration (VM-2195, since the master started). */
+    webhook_installed_at: z.string().nullable().optional(),
+    /**
+     * Installed at least {@link WEBHOOK_PING_WAIT_MS} ago and no authenticated delivery since (VM-2195): the git
+     * server does not reach the master, or its signature is refused.
+     */
+    no_delivery_since_install: z.boolean().optional(),
+    /** Deliveries refused for a bad or missing signature/token since the master started (VM-2195). */
+    webhooks_rejected: z.int().min(0).optional(),
+    last_rejected_at: z.string().nullable().optional(),
     last_error: z.string().nullable(),
     /** Failed polls in a row (the interval doubles with each, at most 1 h). */
     failures: z.int().min(0),

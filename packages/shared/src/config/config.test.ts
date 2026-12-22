@@ -42,15 +42,15 @@ describe('defaults', () => {
     });
     // The model table (VM-1675): every session mode × provider.
     expect(c.models.dev).toEqual({
-      claude: { model: 'claude-opus-5-5', effort: 'medium' },
+      claude: { model: 'claude-opus-5-6', effort: 'medium' },
       codex: { model: 'gpt-6-luna', effort: 'medium' },
     });
-    expect(c.models.test.claude).toEqual({ model: 'claude-sonnet-5-5', effort: 'low' });
-    expect(c.models.merge.claude).toEqual({ model: 'claude-sonnet-5-5', effort: 'low' });
+    expect(c.models.test.claude).toEqual({ model: 'claude-sonnet-5-6', effort: 'low' });
+    expect(c.models.merge.claude).toEqual({ model: 'claude-sonnet-5-6', effort: 'low' });
     expect(Object.keys(c.models)).toEqual(['dev', 'test', 'merge', 'controller', 'chat', 'research', 'design']);
     // The dev task types (VM-1957): what the retired built-in rules gave Claude, the dev cell for Codex.
     expect(c.models.research).toEqual({
-      claude: { model: 'claude-opus-5-5', effort: 'high' },
+      claude: { model: 'claude-opus-5-6', effort: 'high' },
       codex: { model: 'gpt-6-luna', effort: 'medium' },
     });
     expect(c.models.design).toEqual(c.models.research);
@@ -70,7 +70,7 @@ describe('defaults', () => {
     });
     // The provider follows the account (VM-1906): no provider setting, no controller namespace.
     expect('controller' in c).toBe(false);
-    expect(c.models.controller.claude).toEqual({ model: 'claude-opus-5-5', effort: 'medium' });
+    expect(c.models.controller.claude).toEqual({ model: 'claude-opus-5-6', effort: 'medium' });
     expect(c.context_limits.dev).toEqual({ warn: 300_000, critical: 600_000 });
     expect(c.context_limits.controller).toEqual({ warn: 400_000, critical: 700_000 });
     expect(c.context_limits.global_controller.warn).toBe(400_000);
@@ -213,7 +213,7 @@ describe('resolveConfig layering and provenance', () => {
   const layers = {
     global: { models: { dev: { claude: { effort: 'high' as const } } }, resources: { limits: { cpus: 3 } } },
     project: {
-      models: { dev: { claude: { effort: 'low' as const, model: 'claude-sonnet-5-5' } } },
+      models: { dev: { claude: { effort: 'low' as const, model: 'claude-sonnet-5-6' } } },
       gates: ['deploy'],
     },
     mode: { resources: { limits: { memory_mb: 4096 } } },
@@ -222,7 +222,7 @@ describe('resolveConfig layering and provenance', () => {
 
   it('applies global → project → mode → task', () => {
     const { config } = resolveConfig(layers);
-    expect(config.models.dev.claude).toEqual({ model: 'claude-sonnet-5-5', effort: 'max' });
+    expect(config.models.dev.claude).toEqual({ model: 'claude-sonnet-5-6', effort: 'max' });
     expect(config.models.dev.codex).toEqual(DEFAULT_CONFIG.models.dev.codex);
     expect(config.resources).toEqual({
       limits: { memory_mb: 4096, cpus: 3, pids: 4096, disk_gb: 20, gpu: null },
@@ -385,7 +385,7 @@ describe('path helpers', () => {
   });
 
   it('getConfigPath reads values and returns undefined for missing paths', () => {
-    expect(getConfigPath(DEFAULT_CONFIG, 'models.test.claude.model')).toBe('claude-sonnet-5-5');
+    expect(getConfigPath(DEFAULT_CONFIG, 'models.test.claude.model')).toBe('claude-sonnet-5-6');
     expect(getConfigPath(DEFAULT_CONFIG, 'models.nope.claude.model')).toBeUndefined();
   });
 });
@@ -440,7 +440,7 @@ describe('provider cells in a layer (task VM-100, VM-1675 model table)', () => {
     const layer = { models: { dev: { codex: { model: 'gpt-5.5' } } } };
     expect(validateConfigOverrides(layer).ok).toBe(true);
     expect(resolveConfig({ global: layer }).config.models.dev).toEqual({
-      claude: { model: 'claude-opus-5-5', effort: 'medium' },
+      claude: { model: 'claude-opus-5-6', effort: 'medium' },
       codex: { model: 'gpt-5.5', effort: 'medium' },
     });
     expect(validateConfigOverrides({ models: { dev: { mistral: { model: 'x' } } } }).ok).toBe(false);

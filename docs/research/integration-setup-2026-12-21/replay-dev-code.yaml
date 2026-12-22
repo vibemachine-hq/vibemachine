@@ -1,0 +1,20 @@
+# VM-2178: like the testkit's replay-dev, but the change goes into every code repo of the workspace (each subdirectory
+# with its own .git) as well, so the run branch of an external repo is pushed and merged like a real dev run's.
+name: replay-dev-code
+turns:
+  - steps:
+      - text: Taking the run's task (scripted replay, code repos).
+      - shell: >-
+          vibem next --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).task.key' > "$HOME/.vibem-task"
+          && (vibem task start "$(cat "$HOME/.vibem-task")" || true) && cat "$HOME/.vibem-task"
+      - shell: >-
+          for d in . */; do [ -e "$d/.git" ] || continue; (cd "$d" && mkdir -p .vibem-replay
+          && printf 'Scripted replay change in run %s.\n' "$VIBEM_RUN_ID" > ".vibem-replay/$VIBEM_RUN_ID.md"
+          && git add .vibem-replay && git commit -q -m "test: scripted replay change"
+          && (git push origin HEAD 2>&1; echo "push $d exit $?")); done
+      - shell: >-
+          vibem handoff "$(cat "$HOME/.vibem-task")" "Scripted replay: changes committed and pushed."
+          && vibem task review "$(cat "$HOME/.vibem-task")" -m "Scripted replay change pushed."
+      - vibem: 'summary "Scripted replay: changes committed, pushed and sent to review."'
+      - text: Committed, pushed and sent the task to review.
+    usage: { input: 1000, output: 200, cost_usd: 0 }

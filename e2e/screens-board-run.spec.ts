@@ -83,6 +83,165 @@ test(
         await check(page, w, info, 'runs-failed-expander');
       },
     );
+    await step(
+      page,
+      'runs tab in simple mode: what each run worked on, no analytics or accounting, at 1280 and 390 px; expert unchanged (VM-2200)',
+      async () => {
+        const setMode = async (ui_mode: 'simple' | 'expert') => {
+          const r = await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode } });
+          expect(r.ok(), `ui_mode ${ui_mode}: ${r.status()}`).toBe(true);
+        };
+        const expectShown = async (shown: boolean, loc: ReturnType<Page['locator']>, what: string) => {
+          if (shown) await expect(loc.first(), what).toBeAttached();
+          else await expect(loc, what).toHaveCount(0);
+        };
+        try {
+          for (const mode of ['simple', 'expert'] as const) {
+            await setMode(mode);
+            const expert = mode === 'expert';
+            for (const width of [1280, 390]) {
+              await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+              const tag = `${mode}-${width}`;
+              await page.goto(`${base()}/projects/shop/runs`);
+              await settle(page);
+              const main = page.locator('#main');
+              // The live dev run names its task in both modes (key + title, a link to the task).
+              const task = main.getByTestId('run-task').filter({ hasText: 'SHO-1' }).filter({ visible: true });
+              await expect(task.first(), `task title ${tag}`).toContainText('Checkout: apply VAT per country');
+              await expect(task.first().getByRole('link')).toHaveAttribute(
+                'href',
+                /\/projects\/shop\/board\?task=SHO-1/,
+              );
+              await expectShown(expert, main.getByTestId('cycle-metrics'), `Work cycle ${tag}`);
+              await expectShown(expert, main.getByTestId('model-scorecard'), `Models ${tag}`);
+              await expectShown(expert, main.getByTestId('flaky-tests'), `Flaky tests ${tag}`);
+              if (width === 1280) {
+                await expectShown(expert, main.getByRole('combobox', { name: 'Mode' }), `mode filter ${tag}`);
+                for (const col of ['Node · account', 'Model', 'Tasks', 'Tokens', 'Cost']) {
+                  await expectShown(
+                    expert,
+                    main.getByRole('columnheader', { name: col, exact: true }),
+                    `${col} ${tag}`,
+                  );
+                }
+                for (const col of ['Run', 'Status', 'Started', 'Duration']) {
+                  await expect(main.getByRole('columnheader', { name: col, exact: true })).toBeVisible();
+                }
+              } else {
+                // The phone card: no model · node · account line (the seeded live run is on pi5-master).
+                const card = main
+                  .locator('li')
+                  .filter({ has: page.getByTestId('run-task').filter({ hasText: 'SHO-1' }) });
+                await expectShown(expert, card.getByText(/claude-|pi5-master/), `model · node line ${tag}`);
+                await page.getByRole('button', { name: 'Filters' }).click();
+                const sheet = page.getByRole('dialog', { name: 'Run filters' });
+                await expectShown(expert, sheet.getByRole('button', { name: 'All modes' }), `mode filter ${tag}`);
+                await page.keyboard.press('Escape');
+              }
+              await expect(
+                main
+                  .getByText(expert ? 'dev' : 'Build', { exact: true })
+                  .filter({ visible: true })
+                  .first(),
+              ).toBeVisible();
+              await check(page, w, info, `runs2200-${tag}`);
+            }
+          }
+        } finally {
+          await setMode('expert');
+          await page.setViewportSize({ width: 1280, height: 860 });
+        }
+      },
+    );
+    await step(
+      page,
+      'run page in simple mode: task heading, no Terminal / Take over / Log / Branches, facts behind More, lean transcript; expert unchanged (VM-2201)',
+      async () => {
+        type R = Item & { mode: string; status: string; session_ref?: string | null };
+        const runsOf = async (slug: string) => {
+          const p = await api<Item>(page, `/projects/${slug}`);
+          return (await api<{ items: R[] }>(page, `/runs?project=${p.id}&limit=50`)).items;
+        };
+        const liveRun = (await runsOf('shop')).find(
+          (r) => r.status === 'running' && r.mode === 'dev' && Boolean(r.session_ref),
+        )!;
+        expect(liveRun, LIVE_SHOP_RUN).toBeTruthy();
+        const endedRun = (await runsOf('sync-music')).find((r) => r.status === 'succeeded' && r.mode === 'dev')!;
+        expect(endedRun, 'seeded succeeded sync-music dev run').toBeTruthy();
+        const setMode = async (ui_mode: 'simple' | 'expert') => {
+          const r = await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode } });
+          expect(r.ok(), `ui_mode ${ui_mode}: ${r.status()}`).toBe(true);
+        };
+        const expectShown = async (shown: boolean, loc: ReturnType<Page['locator']>, what: string) => {
+          if (shown) await expect(loc.first(), what).toBeAttached();
+          else await expect(loc, what).toHaveCount(0);
+        };
+        try {
+          for (const mode of ['simple', 'expert'] as const) {
+            await setMode(mode);
+            const expert = mode === 'expert';
+            for (const width of [1280, 390]) {
+              await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+              for (const [kind, slug, run] of [
+                ['live', 'shop', liveRun],
+                ['ended', 'sync-music', endedRun],
+              ] as const) {
+                const tag = `${kind}-${mode}-${width}`;
+                const isLive = kind === 'live';
+                await page.goto(`${base()}/projects/${slug}/runs/${run.id}`);
+                await settle(page);
+                const main = page.locator('#main');
+                // The page is there before any "absent" check.
+                const tabs = main.getByRole('radiogroup', { name: 'Run view' });
+                await expect(tabs.getByRole('radio', { name: 'Transcript' })).toBeVisible();
+                // Header: simple leads with the task (key + title), expert with the run id; the plain mode word.
+                await expectShown(!expert, main.getByTestId('run-task-heading'), `task heading ${tag}`);
+                await expect(main.getByText(expert ? 'dev' : 'Build', { exact: true }).first()).toBeAttached();
+                if (isLive) {
+                  await expectShown(expert, main.getByRole('link', { name: 'Terminal' }), `Terminal ${tag}`);
+                  await expectShown(expert, main.getByRole('button', { name: 'Take over' }), `Take over ${tag}`);
+                  await expect(main.getByRole('button', { name: 'Stop', exact: true }).first()).toBeAttached();
+                  if (width === 1280) {
+                    const banner = page.getByTestId('read-only-banner');
+                    await expect(banner).toBeVisible();
+                    if (expert) await expect(banner).toContainText('Take over');
+                    else await expect(banner).not.toContainText('Take over');
+                  }
+                }
+                // Tabs: Transcript, Artifacts, Details in simple; Live and Log in expert.
+                await expect(tabs.getByRole('radio', { name: /^Details/ })).toBeAttached();
+                await expectShown(expert, tabs.getByRole('radio', { name: 'Log', exact: true }), `Log tab ${tag}`);
+                if (isLive) {
+                  await expectShown(expert, tabs.getByRole('radio', { name: 'Live', exact: true }), `Live tab ${tag}`);
+                }
+                // Facts: node / account / model / cost behind More in simple; tokens (and image, gpu, peak memory: not
+                // seeded) only in Details.
+                await expectShown(!expert, main.getByTestId('run-facts-more'), `More fold ${tag}`);
+                const facts = main.getByLabel('Run facts', { exact: true });
+                await expectShown(expert, facts.locator('dt', { hasText: /^tokens$/ }), `tokens ${tag}`);
+                if (isLive) {
+                  // Transcript (the seeded ended run has none): no Tools chip or Expand all in simple mode.
+                  await expectShown(
+                    expert,
+                    main.getByRole('button', { name: 'Expand all tool calls' }),
+                    `Expand all ${tag}`,
+                  );
+                  await expectShown(expert, main.getByRole('button', { name: /^Tools( \d+)?$/ }), `Tools chip ${tag}`);
+                }
+                // The side column (from 1024 px): no Branches card in simple mode.
+                if (width === 1280) {
+                  await expectShown(expert, main.getByRole('heading', { name: 'Branches' }), `Branches ${tag}`);
+                }
+                await check(page, w, info, `run2201-${tag}`);
+              }
+            }
+          }
+        } finally {
+          await setMode('expert');
+          await page.setViewportSize({ width: 1280, height: 860 });
+        }
+      },
+    );
     await step(page, 'screen run context: the meter ticks at warn and critical (VM-1681)', async () => {
       type R = Item & { mode: string; status: string; stamps?: Record<string, unknown> };
       const shop = await api<Item>(page, '/projects/shop');
@@ -1215,7 +1374,9 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
     await check(page, w, info, 'account-wizard-details');
     await dialog.getByRole('button', { name: 'Add account' }).click();
     await expect(page.getByRole('dialog', { name: `${name} added` })).toBeVisible();
-    await page.getByRole('dialog').getByRole('button', { name: 'Test', exact: true }).click();
+    // The stored account's free check runs by itself (Test connection, VM-2186); the tiny call is optional.
+    await expect(page.getByRole('dialog').getByTestId('connection-result')).toBeVisible();
+    await page.getByRole('dialog').getByRole('button', { name: 'Test with a call', exact: true }).click();
     await expect(page.getByText('Works — pi5-master got an answer.')).toBeVisible();
     await check(page, w, info, 'account-wizard-tested');
     await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click();
@@ -2113,6 +2274,107 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
   });
   await step(
     page,
+    'simple mode: lean board cards, the SHO-1 drawer and New task at 1280 and 390 px; expert unchanged (VM-2199)',
+    async () => {
+      const shop = await api<Item>(page, '/projects/shop');
+      const backlog = (
+        await api<{ items: { status: string }[] }>(page, `/projects/${shop.id}/tasks?limit=500`)
+      ).items.filter((t) => t.status === 'backlog').length;
+      const setMode = async (ui_mode: 'simple' | 'expert') => {
+        const r = await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode } });
+        expect(r.ok(), `ui_mode ${ui_mode}: ${r.status()}`).toBe(true);
+      };
+      const drawer = page.getByRole('complementary', { name: 'Task details' });
+      const card = page.locator('article[aria-label^="SHO-1 "]').first();
+      // Present in expert mode, absent in simple mode (counts include folded, hidden rows).
+      const expectShown = async (shown: boolean, loc: ReturnType<Page['locator']>, what: string) => {
+        if (shown) await expect(loc.first(), what).toBeAttached();
+        else await expect(loc, what).toHaveCount(0);
+      };
+      try {
+        for (const mode of ['simple', 'expert'] as const) {
+          await setMode(mode);
+          const expert = mode === 'expert';
+          for (const width of [1280, 390]) {
+            await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+            const tag = `${mode}-${width}`;
+            // Board: the view list, Board settings, the empty backlog group, the card's source tag and P2 pill.
+            await page.goto(`${base()}/projects/shop/board`);
+            await settle(page);
+            await expect(card).toBeVisible();
+            if (width === 1280) {
+              const views = page.getByRole('radiogroup', { name: 'View' });
+              await expectShown(expert, views.getByRole('radio', { name: 'Milestones' }), `Milestones view ${tag}`);
+              await expectShown(expert, page.locator('button[title="Board settings"]'), `Board settings ${tag}`);
+              await expectShown(expert, card.getByText('owner', { exact: true }), `owner tag ${tag}`);
+              if (!backlog) await expectShown(expert, page.getByText('No backlog'), `empty backlog ${tag}`);
+            } else {
+              await page.getByRole('button', { name: /^View: / }).click();
+              const sheet = page.getByRole('dialog', { name: 'View' });
+              await expectShown(expert, sheet.getByRole('radio', { name: 'Milestones' }), `Milestones view ${tag}`);
+              await expectShown(expert, sheet.getByRole('radiogroup', { name: 'Card density' }), `density ${tag}`);
+              await page.keyboard.press('Escape');
+            }
+            await expectShown(expert, card.getByText('P2', { exact: true }), `P2 pill ${tag}`);
+            await check(page, w, info, `board2199-${tag}`);
+
+            // The SHO-1 drawer: the expert fields, Commits, the Handoff title and the status buttons.
+            await page.goto(`${base()}/projects/shop/board?task=SHO-1`);
+            await settle(page);
+            await expect(drawer).toContainText('Checkout: apply VAT per country');
+            for (const label of ['Size', 'Source', 'Mode', 'Run profile', 'Model override', 'Attempts', 'Commits']) {
+              await expectShown(expert, drawer.getByText(label, { exact: true }), `${label} ${tag}`);
+            }
+            await expectShown(expert, drawer.getByText('Handoff', { exact: true }), `Handoff ${tag}`);
+            await expectShown(!expert, drawer.getByText("Agent's report", { exact: true }), `Agent's report ${tag}`);
+            if (width === 1280) {
+              const actions = drawer.getByRole('group', { name: 'Status actions' });
+              await expect(actions.getByRole('button', { name: 'Mark done' })).toBeVisible();
+              await expectShown(expert, actions.getByRole('button', { name: 'To review' }), `To review ${tag}`);
+              await expectShown(!expert, actions.getByRole('button', { name: 'More status actions' }), `⋯ ${tag}`);
+              if (!expert) {
+                await actions.getByRole('button', { name: 'More status actions' }).click();
+                await expect(page.getByRole('menuitem', { name: 'To review' })).toBeVisible();
+                await expect(page.getByRole('menuitem', { name: 'Put on hold…' })).toBeVisible();
+                await page.keyboard.press('Escape');
+              }
+            } else {
+              // The phone bar: Open run, then Mark done (simple) or To review (expert).
+              const bar = page.getByTestId('task-action-bar');
+              await expect(bar.getByRole('button', { name: expert ? 'To review' : 'Mark done' })).toBeVisible();
+              await expectShown(expert, bar.getByRole('button', { name: 'To review' }), `bar To review ${tag}`);
+            }
+            await check(page, w, info, `drawer2199-${tag}`);
+
+            // New task › More fields: run tuning only in expert mode; priorities as words in simple mode.
+            await page.goto(`${base()}/projects/shop/board`);
+            await settle(page);
+            await page.locator('#main button[title="New task"]').click();
+            const dialog = page.getByRole('dialog', { name: 'New task' });
+            await expect(dialog).toBeVisible();
+            if (!expert) await dialog.getByRole('button', { name: 'More fields' }).click();
+            for (const label of ['Type', 'Size', 'Milestone', 'Labels', 'Depends on', 'Parent', 'Start in']) {
+              await expect(dialog.getByText(label, { exact: true }).first(), `${label} ${tag}`).toBeVisible();
+            }
+            await expect(dialog.getByText(expert ? 'Owner review before done' : 'Check before done')).toBeVisible();
+            for (const label of ['Mode', 'Verification', 'Paths', 'Max attempts', 'Run profile']) {
+              await expectShown(expert, dialog.getByText(label, { exact: true }), `${label} ${tag}`);
+            }
+            const prio = dialog.getByLabel('Priority');
+            await expect(prio.locator('option')).toHaveText(
+              expert ? ['P0 urgent', 'P1', 'P2', 'P3'] : ['Urgent', 'High', 'Normal', 'Low'],
+            );
+            await check(page, w, info, `newtask2199-${tag}`);
+            await dialog.getByRole('button', { name: 'Cancel' }).click();
+          }
+        }
+      } finally {
+        await setMode('expert');
+      }
+    },
+  );
+  await step(
+    page,
     'task drawer resizes and remembers its width; the task opens in its own page and window (VM-1017)',
     async () => {
       // A task of its own, so the content is known.
@@ -2197,7 +2459,7 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
       await expect(
         dialog.getByRole('combobox', { name: 'Effort' }).locator('option', { hasText: 'ultra' }),
       ).toHaveCount(0);
-      await dialog.getByRole('combobox', { name: 'Model' }).fill('claude-opus-5-5');
+      await dialog.getByRole('combobox', { name: 'Model' }).fill('claude-opus-5-6');
       await dialog.getByRole('combobox', { name: 'Effort' }).selectOption('high');
       await dialog.getByRole('checkbox', { name: /Fall back to another account/ }).check();
       await check(page, w, info, 'vm1913-run-profile-dialog');
@@ -2207,7 +2469,7 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
       const saved = await api<{ run_profile: unknown }>(page, `/tasks/${task.id}`);
       expect(saved.run_profile).toEqual({
         account: 'provider:claude',
-        model: 'claude-opus-5-5',
+        model: 'claude-opus-5-6',
         effort: 'high',
         allow_fallback: true,
       });

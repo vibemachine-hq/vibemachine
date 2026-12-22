@@ -6,7 +6,7 @@
  */
 import { EntityLink } from '../../ui/EntityLink.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { McpCheckList, McpServer, Secret, SecretInput } from '@vibem/shared';
+import type { McpCheck, McpCheckList, McpServer, Secret, SecretInput } from '@vibem/shared';
 import { KeyRound, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useModal } from '../../ui/useModal.js';
@@ -18,6 +18,8 @@ import { useNodesQuery } from '../../ui/nodeDown.js';
 import { Button, Dialog, INPUT, Segmented } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { SecretField } from '../../ui/SecretField.js';
+import { fromError, fromMcpChecks, type ConnectionResult } from '../../ui/connectionTest.js';
+import { ConnectionResultView, TestConnection, type ConnectionTestState } from '../../ui/TestConnection.js';
 import {
   createBody,
   formProblems,
@@ -91,24 +93,59 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
 
   const done = () => void qc.invalidateQueries({ queryKey: MCP_KEY });
   const patch = server ? patchBody(form, server) : {};
-  const save = useMutation({
-    mutationFn: () =>
-      server
-        ? api.ops.patchMcp({ params: { name: server.name }, body: patch as never }, { ifVersion: server.version })
-        : api.ops.createMcp({ body: createBody(form) as never }),
-    onSuccess: () => {
-      done();
-      void qc.invalidateQueries({ queryKey: SECRETS_KEY }); // pasted secrets were created or rotated
-      onClose();
-    },
-  });
   // No node connected (VM-2098): the master would refuse the check (409), so the button says so up front instead.
   const nodes = useNodesQuery();
   const noNode = !!nodes.data && nodes.data.every((n) => n.connected_at === null);
+  // The stored server is checked right after save (VM-2186, Test connection: test after save) instead of staying
+  // "unchecked"; a failure stays in the drawer.
+  const [afterSave, setAfterSave] = useState<{ name: string; result: ConnectionResult } | null>(null);
+  const save = useMutation({
+    mutationFn: async () => {
+      const saved = (
+        server
+          ? await api.ops.patchMcp(
+              { params: { name: server.name }, body: patch as never },
+              { ifVersion: server.version },
+            )
+          : await api.ops.createMcp({ body: createBody(form) as never })
+      ) as McpServer;
+      if (noNode || !saved.enabled) return { name: saved.name, test: null };
+      const test = await api.ops
+        .checkMcp({ params: { name: saved.name }, body: {} })
+        .then((r) => {
+          qc.setQueryData(mcpChecksKey(saved.name), r);
+          return fromMcpChecks(r as McpCheckList);
+        })
+        // No node to check on right now (409/503): not a problem of the server, it stays "not checked yet".
+        .catch((err: unknown) =>
+          err instanceof ApiError && (err.status === 409 || err.status === 503) ? null : fromError(errorMessage(err)),
+        );
+      return { name: saved.name, test };
+    },
+    onSuccess: ({ name, test }) => {
+      done();
+      void qc.invalidateQueries({ queryKey: SECRETS_KEY }); // pasted secrets were created or rotated
+      if (test && !test.ok) setAfterSave({ name, result: test });
+      else onClose();
+    },
+  });
   const check = useMutation({
     mutationFn: () => api.ops.checkMcp({ params: { name: server!.name }, body: {} }) as Promise<McpCheckList>,
     onSuccess: (r) => qc.setQueryData(mcpChecksKey(r.name), r),
   });
+  const checkResult = check.error
+    ? fromError(errorMessage(check.error))
+    : checks.data?.checks.length
+      ? fromMcpChecks(checks.data)
+      : null;
+  const checkState: ConnectionTestState = {
+    test: () => check.mutate(),
+    pending: check.isPending,
+    result: checkResult,
+    stale: false,
+    failed: checkResult !== null && !checkResult.ok,
+    show: () => undefined,
+  };
   const install = useMutation({
     mutationFn: () => api.ops.installMcp({ params: { name: server!.name }, body: {} }),
   });
@@ -187,295 +224,292 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
           if (!problems.length && dirty) save.mutate();
         }}
       >
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
-          {locked ? <Note>Built-in server: transport, command, args and install come with VibeMachine.</Note> : null}
-          <Labeled
-            label="Name"
-            hint={
-              creating
-                ? 'Tools appear as mcp__<name>__<tool>.'
-                : locked
-                  ? 'Built-in servers keep their name.'
-                  : form.name.trim() !== server.name
-                    ? `Renaming: projects and modes that enable ${server.name} follow; the old name keeps working in the CLI. Tools become mcp__${form.name.trim() || '<name>'}__<tool>.`
-                    : 'Tools appear as mcp__<name>__<tool>. Renaming updates the projects and modes that enable it.'
-            }
-          >
-            <input
-              aria-label="Server name"
-              value={form.name}
-              disabled={locked}
-              onChange={(e) => set('name', e.target.value)}
-              placeholder="linear"
-              className={`${input} font-mono`}
-              autoFocus={creating}
-            />
-          </Labeled>
-          <Labeled label="Scope">
-            <select
-              aria-label="Scope"
-              value={form.project}
-              disabled={!creating}
-              onChange={(e) => set('project', e.target.value)}
-              className={input}
-            >
-              <option value="">All projects (global)</option>
-              {(projects.data ?? []).map((p) => (
-                <option key={p.id} value={p.id}>
-                  {`Only ${p.name}`}
-                </option>
-              ))}
-            </select>
-          </Labeled>
-          <Labeled label="Description">
-            <input
-              aria-label="Description"
-              value={form.description}
-              onChange={(e) => set('description', e.target.value)}
-              className={input}
-            />
-          </Labeled>
-          <Labeled label="Providers" group>
-            <div className="flex gap-3" role="group" aria-label="Providers">
-              {PROVIDERS.map((p) => (
-                <label key={p} className="flex items-center gap-1.5 text-[13px]">
-                  <input
-                    type="checkbox"
-                    checked={form.providers.includes(p)}
-                    onChange={(e) =>
-                      set(
-                        'providers',
-                        e.target.checked ? [...form.providers, p] : form.providers.filter((x) => x !== p),
-                      )
-                    }
-                  />
-                  {p}
-                </label>
-              ))}
+        {afterSave ? (
+          <>
+            <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3 text-[13px] text-tx2">
+              <p>
+                {`${afterSave.name} is saved, but the check right after save failed. Runs that enable it start without its tools until it passes; open it again to fix the command, env or headers.`}
+              </p>
+              <ConnectionResultView result={afterSave.result} />
+              <McpCheckRows checks={qc.getQueryData<McpCheckList>(mcpChecksKey(afterSave.name))?.checks ?? []} />
             </div>
-          </Labeled>
-          <Labeled label="Transport" group>
-            <Segmented
-              label="Transport"
-              value={form.transport}
-              options={TRANSPORTS}
-              disabled={locked}
-              onChange={(v) => set('transport', v)}
-            />
-          </Labeled>
-          {stdio ? (
-            <>
-              <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
-                <Labeled label="Install">
-                  <select
-                    aria-label="Install kind"
-                    value={form.installKind}
-                    disabled={locked}
-                    onChange={(e) => set('installKind', e.target.value as McpForm['installKind'])}
-                    className={input}
-                  >
-                    <option value="">none</option>
-                    {INSTALL_KINDS.map((k) => (
-                      <option key={k} value={k}>
-                        {k}
-                      </option>
-                    ))}
-                  </select>
-                </Labeled>
-                <Labeled label="Version">
-                  <input
-                    aria-label="Install version"
-                    value={form.installVersion}
-                    disabled={locked || !form.installKind || form.installKind === 'preinstalled'}
-                    onChange={(e) => set('installVersion', e.target.value)}
-                    placeholder="1.2.3"
-                    className={`${input} font-mono`}
-                  />
-                </Labeled>
-                <div className="col-span-full">
-                  <Labeled label="Package">
+            <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-bd px-4 py-2.5">
+              <Button kind="primary" onClick={onClose}>
+                Done
+              </Button>
+            </footer>
+          </>
+        ) : (
+          <>
+            <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
+              {locked ? (
+                <Note>Built-in server: transport, command, args and install come with VibeMachine.</Note>
+              ) : null}
+              <Labeled
+                label="Name"
+                hint={
+                  creating
+                    ? 'Tools appear as mcp__<name>__<tool>.'
+                    : locked
+                      ? 'Built-in servers keep their name.'
+                      : form.name.trim() !== server.name
+                        ? `Renaming: projects and modes that enable ${server.name} follow; the old name keeps working in the CLI. Tools become mcp__${form.name.trim() || '<name>'}__<tool>.`
+                        : 'Tools appear as mcp__<name>__<tool>. Renaming updates the projects and modes that enable it.'
+                }
+              >
+                <input
+                  aria-label="Server name"
+                  value={form.name}
+                  disabled={locked}
+                  onChange={(e) => set('name', e.target.value)}
+                  placeholder="linear"
+                  className={`${input} font-mono`}
+                  autoFocus={creating}
+                />
+              </Labeled>
+              <Labeled label="Scope">
+                <select
+                  aria-label="Scope"
+                  value={form.project}
+                  disabled={!creating}
+                  onChange={(e) => set('project', e.target.value)}
+                  className={input}
+                >
+                  <option value="">All projects (global)</option>
+                  {(projects.data ?? []).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {`Only ${p.name}`}
+                    </option>
+                  ))}
+                </select>
+              </Labeled>
+              <Labeled label="Description">
+                <input
+                  aria-label="Description"
+                  value={form.description}
+                  onChange={(e) => set('description', e.target.value)}
+                  className={input}
+                />
+              </Labeled>
+              <Labeled label="Providers" group>
+                <div className="flex gap-3" role="group" aria-label="Providers">
+                  {PROVIDERS.map((p) => (
+                    <label key={p} className="flex items-center gap-1.5 text-[13px]">
+                      <input
+                        type="checkbox"
+                        checked={form.providers.includes(p)}
+                        onChange={(e) =>
+                          set(
+                            'providers',
+                            e.target.checked ? [...form.providers, p] : form.providers.filter((x) => x !== p),
+                          )
+                        }
+                      />
+                      {p}
+                    </label>
+                  ))}
+                </div>
+              </Labeled>
+              <Labeled label="Transport" group>
+                <Segmented
+                  label="Transport"
+                  value={form.transport}
+                  options={TRANSPORTS}
+                  disabled={locked}
+                  onChange={(v) => set('transport', v)}
+                />
+              </Labeled>
+              {stdio ? (
+                <>
+                  <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
+                    <Labeled label="Install">
+                      <select
+                        aria-label="Install kind"
+                        value={form.installKind}
+                        disabled={locked}
+                        onChange={(e) => set('installKind', e.target.value as McpForm['installKind'])}
+                        className={input}
+                      >
+                        <option value="">none</option>
+                        {INSTALL_KINDS.map((k) => (
+                          <option key={k} value={k}>
+                            {k}
+                          </option>
+                        ))}
+                      </select>
+                    </Labeled>
+                    <Labeled label="Version">
+                      <input
+                        aria-label="Install version"
+                        value={form.installVersion}
+                        disabled={locked || !form.installKind || form.installKind === 'preinstalled'}
+                        onChange={(e) => set('installVersion', e.target.value)}
+                        placeholder="1.2.3"
+                        className={`${input} font-mono`}
+                      />
+                    </Labeled>
+                    <div className="col-span-full">
+                      <Labeled label="Package">
+                        <input
+                          aria-label="Install package"
+                          value={form.installPackage}
+                          disabled={locked || !form.installKind || form.installKind === 'preinstalled'}
+                          onChange={(e) => set('installPackage', e.target.value)}
+                          placeholder="@scope/server"
+                          title={form.installPackage || undefined}
+                          className={`${input} font-mono`}
+                        />
+                      </Labeled>
+                    </div>
+                  </div>
+                  <Labeled label="Command">
                     <input
-                      aria-label="Install package"
-                      value={form.installPackage}
-                      disabled={locked || !form.installKind || form.installKind === 'preinstalled'}
-                      onChange={(e) => set('installPackage', e.target.value)}
-                      placeholder="@scope/server"
-                      title={form.installPackage || undefined}
+                      aria-label="Command"
+                      value={form.command}
+                      disabled={locked}
+                      onChange={(e) => set('command', e.target.value)}
+                      placeholder="npx"
                       className={`${input} font-mono`}
                     />
                   </Labeled>
-                </div>
-              </div>
-              <Labeled label="Command">
-                <input
-                  aria-label="Command"
-                  value={form.command}
-                  disabled={locked}
-                  onChange={(e) => set('command', e.target.value)}
-                  placeholder="npx"
-                  className={`${input} font-mono`}
-                />
-              </Labeled>
-              <Labeled label="Arguments" hint="One per line.">
-                <textarea
-                  aria-label="Arguments"
-                  value={form.args}
-                  disabled={locked}
-                  rows={Math.min(6, Math.max(2, form.args.split('\n').length))}
-                  spellCheck={false}
-                  autoCorrect="off"
-                  autoCapitalize="off"
-                  onChange={(e) => set('args', e.target.value)}
-                  className={area}
-                />
-              </Labeled>
-              <PairsField
-                label="Environment"
-                hint="KEY=value per line; values: literal, ${RUN_ENV} or {{secret:NAME}} from the vault."
-                value={form.env}
-                onChange={(v) => set('env', v)}
-                secrets={secrets.data ?? []}
-                onPick={(n) => insertSecret('env', n)}
-              />
-              <PasteSecret
-                field="env"
-                server={form.name || server?.name || ''}
-                pending={form.pending}
-                onChange={(p) => set('pending', p)}
-              />
-            </>
-          ) : (
-            <>
-              <Labeled label="URL">
-                <input
-                  aria-label="URL"
-                  value={form.url}
-                  disabled={locked}
-                  onChange={(e) => set('url', e.target.value)}
-                  placeholder="https://mcp.example.com/mcp"
-                  className={`${input} font-mono`}
-                />
-              </Labeled>
-              <PairsField
-                label="Headers"
-                hint="Name: value per line; put tokens in the vault: Authorization: Bearer {{secret:NAME}}."
-                value={form.headers}
-                onChange={(v) => set('headers', v)}
-                secrets={secrets.data ?? []}
-                onPick={(n) => insertSecret('headers', n)}
-              />
-              <PasteSecret
-                field="headers"
-                server={form.name || server?.name || ''}
-                pending={form.pending}
-                onChange={(p) => set('pending', p)}
-              />
-            </>
-          )}
-          {missing.length ? <Note tone="red">{`Not in the vault: ${missing.join(', ')}`}</Note> : null}
-          <Labeled label="Tool allowlist" hint="Comma separated; empty exposes every tool (more context per session).">
-            <input
-              aria-label="Tool allowlist"
-              value={form.allowlist}
-              onChange={(e) => set('allowlist', e.target.value)}
-              placeholder="search, fetch"
-              className={`${input} font-mono`}
-            />
-          </Labeled>
-          <Labeled label="Default modes" hint="Suggested for new projects; each project switches modes itself." group>
-            <div className="flex gap-3" role="group" aria-label="Default modes">
-              {WORK_MODES.map((m) => (
-                <label key={m} className="flex items-center gap-1.5 text-[13px]">
-                  <input
-                    type="checkbox"
-                    checked={form.modes.includes(m)}
-                    onChange={(e) =>
-                      set('modes', e.target.checked ? [...form.modes, m] : form.modes.filter((x) => x !== m))
-                    }
+                  <Labeled label="Arguments" hint="One per line.">
+                    <textarea
+                      aria-label="Arguments"
+                      value={form.args}
+                      disabled={locked}
+                      rows={Math.min(6, Math.max(2, form.args.split('\n').length))}
+                      spellCheck={false}
+                      autoCorrect="off"
+                      autoCapitalize="off"
+                      onChange={(e) => set('args', e.target.value)}
+                      className={area}
+                    />
+                  </Labeled>
+                  <PairsField
+                    label="Environment"
+                    hint="KEY=value per line; values: literal, ${RUN_ENV} or {{secret:NAME}} from the vault."
+                    value={form.env}
+                    onChange={(v) => set('env', v)}
+                    secrets={secrets.data ?? []}
+                    onPick={(n) => insertSecret('env', n)}
                   />
-                  {m}
-                </label>
-              ))}
-            </div>
-          </Labeled>
-          <label className="flex items-center gap-2 text-[13px]">
-            <input type="checkbox" checked={form.enabled} onChange={(e) => set('enabled', e.target.checked)} />
-            Enabled
-          </label>
-          {server ? (
-            <section aria-label="Checks" className="flex flex-col gap-2 rounded-md border border-bd p-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="flex-1 text-[13px] font-[650]">Check</span>
-                {server.install && ['npx', 'uvx', 'pip', 'binary'].includes(server.install.kind) ? (
-                  <Button onClick={() => install.mutate()} disabled={install.isPending}>
-                    {install.isPending ? 'Queuing…' : install.isSuccess ? 'Install queued' : 'Install on nodes'}
-                  </Button>
-                ) : null}
-                <Button
-                  onClick={() => check.mutate()}
-                  disabled={check.isPending || noNode}
-                  title={noNode ? 'A check runs on a connected node' : undefined}
-                >
-                  {check.isPending ? 'Checking…' : 'Check now'}
-                </Button>
-              </div>
-              {noNode ? (
-                <p className="text-[12px] text-tx3">No node is connected: a check runs on a connected node.</p>
-              ) : null}
-              {check.error ? <ErrorLine className="text-[12px]">{errorMessage(check.error)}</ErrorLine> : null}
-              {install.error ? <ErrorLine className="text-[12px]">{errorMessage(install.error)}</ErrorLine> : null}
-              {checks.data?.checks.length ? (
-                <ul className="flex flex-col gap-2">
-                  {checks.data.checks.map((c) => (
-                    <li key={c.node_id} className="flex flex-col gap-0.5 text-[12px]">
-                      <span className="flex flex-wrap items-center gap-2">
-                        <Pill tone={c.ok ? 'green' : 'red'}>{c.ok ? 'ok' : 'failed'}</Pill>
-                        <EntityLink to={{ kind: 'node', id: c.node_id }} className="font-mono">
-                          {c.node_name}
-                        </EntityLink>
-                        {c.ok ? (
-                          <span style={{ color: toneVar(tokenTone(c.schema_tokens)) }} className="font-mono">
-                            {`${c.tools.length} tools · ~${tokensShort(c.schema_tokens)} tokens`}
-                          </span>
-                        ) : null}
-                        <span className="text-tx3">{ago(c.checked_at)}</span>
-                      </span>
-                      {c.error ? <span className="[overflow-wrap:anywhere] text-red">{c.error}</span> : null}
-                      {c.ok && c.tools.length ? (
-                        <span className="font-mono text-[11px] [overflow-wrap:anywhere] text-tx2">
-                          {c.tools.join(', ')}
-                        </span>
-                      ) : null}
-                      {c.skipped_env.length ? (
-                        <span className="text-tx3">{`Left out of the check: ${c.skipped_env.join(', ')}`}</span>
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
+                  <PasteSecret
+                    field="env"
+                    server={form.name || server?.name || ''}
+                    pending={form.pending}
+                    onChange={(p) => set('pending', p)}
+                  />
+                </>
               ) : (
-                <p className="text-[12px] text-tx3">Not checked yet: Check starts it on every connected node.</p>
+                <>
+                  <Labeled label="URL">
+                    <input
+                      aria-label="URL"
+                      value={form.url}
+                      disabled={locked}
+                      onChange={(e) => set('url', e.target.value)}
+                      placeholder="https://mcp.example.com/mcp"
+                      className={`${input} font-mono`}
+                    />
+                  </Labeled>
+                  <PairsField
+                    label="Headers"
+                    hint="Name: value per line; put tokens in the vault: Authorization: Bearer {{secret:NAME}}."
+                    value={form.headers}
+                    onChange={(v) => set('headers', v)}
+                    secrets={secrets.data ?? []}
+                    onPick={(n) => insertSecret('headers', n)}
+                  />
+                  <PasteSecret
+                    field="headers"
+                    server={form.name || server?.name || ''}
+                    pending={form.pending}
+                    onChange={(p) => set('pending', p)}
+                  />
+                </>
               )}
-            </section>
-          ) : null}
-        </div>
-        <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-bd px-4 py-2.5">
-          {server && !server.builtin ? (
-            <Button kind="danger" label={`Delete ${server.name}`} onClick={() => setRemoving(true)}>
-              <Trash2 size={14} aria-hidden="true" />
-            </Button>
-          ) : null}
-          <span className="min-w-0 flex-1 text-[12px]">
-            {saveError ? (
-              <span className="text-red">{saveError}</span>
-            ) : problems.length ? (
-              <span className="text-tx3">{problems[0]}</span>
-            ) : null}
-          </span>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" kind="primary" disabled={!dirty || problems.length > 0 || save.isPending}>
-            {creating ? 'Add server' : 'Save'}
-          </Button>
-        </footer>
+              {missing.length ? <Note tone="red">{`Not in the vault: ${missing.join(', ')}`}</Note> : null}
+              <Labeled
+                label="Tool allowlist"
+                hint="Comma separated; empty exposes every tool (more context per session)."
+              >
+                <input
+                  aria-label="Tool allowlist"
+                  value={form.allowlist}
+                  onChange={(e) => set('allowlist', e.target.value)}
+                  placeholder="search, fetch"
+                  className={`${input} font-mono`}
+                />
+              </Labeled>
+              <Labeled
+                label="Default modes"
+                hint="Suggested for new projects; each project switches modes itself."
+                group
+              >
+                <div className="flex gap-3" role="group" aria-label="Default modes">
+                  {WORK_MODES.map((m) => (
+                    <label key={m} className="flex items-center gap-1.5 text-[13px]">
+                      <input
+                        type="checkbox"
+                        checked={form.modes.includes(m)}
+                        onChange={(e) =>
+                          set('modes', e.target.checked ? [...form.modes, m] : form.modes.filter((x) => x !== m))
+                        }
+                      />
+                      {m}
+                    </label>
+                  ))}
+                </div>
+              </Labeled>
+              <label className="flex items-center gap-2 text-[13px]">
+                <input type="checkbox" checked={form.enabled} onChange={(e) => set('enabled', e.target.checked)} />
+                Enabled
+              </label>
+              {server ? (
+                <section aria-label="Checks" className="flex flex-col gap-2 rounded-md border border-bd p-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="flex-1 text-[13px] font-[650]">Check</span>
+                    {server.install && ['npx', 'uvx', 'pip', 'binary'].includes(server.install.kind) ? (
+                      <Button onClick={() => install.mutate()} disabled={install.isPending}>
+                        {install.isPending ? 'Queuing…' : install.isSuccess ? 'Install queued' : 'Install on nodes'}
+                      </Button>
+                    ) : null}
+                  </div>
+                  <TestConnection
+                    state={checkState}
+                    label="Check now"
+                    again="Check again"
+                    pills={false}
+                    hint="Starts the server on every connected node and lists its tools."
+                    disabled={noNode}
+                    disabledReason="No node is connected: a check runs on a connected node."
+                  >
+                    <McpCheckRows checks={checks.data?.checks ?? []} />
+                  </TestConnection>
+                  {install.error ? <ErrorLine className="text-[12px]">{errorMessage(install.error)}</ErrorLine> : null}
+                </section>
+              ) : null}
+            </div>
+            <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-bd px-4 py-2.5">
+              {server && !server.builtin ? (
+                <Button kind="danger" label={`Delete ${server.name}`} onClick={() => setRemoving(true)}>
+                  <Trash2 size={14} aria-hidden="true" />
+                </Button>
+              ) : null}
+              <span className="min-w-0 flex-1 text-[12px]">
+                {saveError ? (
+                  <span className="text-red">{saveError}</span>
+                ) : problems.length ? (
+                  <span className="text-tx3">{problems[0]}</span>
+                ) : null}
+              </span>
+              <Button onClick={onClose}>Cancel</Button>
+              <Button type="submit" kind="primary" disabled={!dirty || problems.length > 0 || save.isPending}>
+                {save.isPending ? 'Saving…' : creating ? 'Add server' : 'Save'}
+              </Button>
+            </footer>
+          </>
+        )}
       </form>
       {removing && server ? (
         <Dialog
@@ -510,6 +544,38 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
         </Dialog>
       ) : null}
     </aside>
+  );
+}
+
+/** The latest check per node: its tools and token cost, or the error (under the shared result line, VM-2186). */
+function McpCheckRows({ checks }: { checks: readonly McpCheck[] }) {
+  if (!checks.length) return null;
+  return (
+    <ul className="flex flex-col gap-2">
+      {checks.map((c) => (
+        <li key={c.node_id} className="flex flex-col gap-0.5 text-[12px]">
+          <span className="flex flex-wrap items-center gap-2">
+            <Pill tone={c.ok ? 'green' : 'red'}>{c.ok ? 'ok' : 'failed'}</Pill>
+            <EntityLink to={{ kind: 'node', id: c.node_id }} className="font-mono">
+              {c.node_name}
+            </EntityLink>
+            {c.ok ? (
+              <span style={{ color: toneVar(tokenTone(c.schema_tokens)) }} className="font-mono">
+                {`${c.tools.length} tools · ~${tokensShort(c.schema_tokens)} tokens`}
+              </span>
+            ) : null}
+            <span className="text-tx3">{ago(c.checked_at)}</span>
+          </span>
+          {c.error ? <span className="[overflow-wrap:anywhere] text-red">{c.error}</span> : null}
+          {c.ok && c.tools.length ? (
+            <span className="font-mono text-[11px] [overflow-wrap:anywhere] text-tx2">{c.tools.join(', ')}</span>
+          ) : null}
+          {c.skipped_env.length ? (
+            <span className="text-tx3">{`Left out of the check: ${c.skipped_env.join(', ')}`}</span>
+          ) : null}
+        </li>
+      ))}
+    </ul>
   );
 }
 

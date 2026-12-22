@@ -15,6 +15,8 @@ import {
   runGpusText,
   runKey,
   runReasonText,
+  phoneTaskStrip,
+  RunTaskStrip,
   setupRetryLines,
   softStopText,
   SummaryRow,
@@ -548,5 +550,64 @@ describe('the run summary row (VM-1925)', () => {
     expect(html).toMatch(/<(strong|b)[^>]*>list<\/(strong|b)>/);
     expect(renderToString(<SummaryRow run={{ summary: null }} />)).toBe('');
     expect(renderToString(<SummaryRow run={{}} />)).toBe('');
+  });
+});
+
+describe('the task above the transcript below lg (VM-2207)', () => {
+  const T = '01JTASK0000000000000000003';
+  it('the run page shows the task key as a board link, its title and status in a strip hidden from lg up', () => {
+    const html = render(`/projects/shop/runs/${R}`, (c) => {
+      c.setQueryData(runKey(R), { ...run, task_ids: [T] });
+      c.setQueryData(taskKey(T), { id: T, key: 'SHO-9', title: 'Checkout totals', status: 'in_progress' });
+    });
+    const at = html.indexOf('data-testid="run-task-strip"');
+    expect(at).toBeGreaterThan(-1);
+    const strip = html.slice(html.lastIndexOf('<section', at), html.indexOf('</section>', at));
+    expect(strip).toContain('lg:hidden');
+    expect(strip).toContain('href="/projects/shop/board?task=SHO-9"');
+    expect(strip).toContain('SHO-9');
+    expect(strip).toContain('Checkout totals');
+    expect(strip).toMatch(/in.progress/i);
+    // Before the transcript, and the side column's Task card stays as it was (hidden below lg).
+    expect(at).toBeLessThan(html.indexOf('aria-label="Run context"'));
+    expect(html).toContain('max-lg:hidden');
+  });
+
+  it('phones get the task in the header row beside the actions, so the live transcript keeps its height (VM-2215)', () => {
+    const html = renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <StaticRouter location="/">
+          <RunTaskStrip run={{ task_ids: [T] }} project={{ slug: 'shop' }} phone />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('data-testid="run-task-strip-phone"');
+    expect(html).toContain('md:hidden');
+    // Only on phones (no hidden second copy of the title on wide screens: e2e getByText stayed unique), only with a
+    // task, and not when simple mode's heading names the task already.
+    expect(phoneTaskStrip(true, false, { task_ids: [T] })).toBe(true);
+    expect(phoneTaskStrip(false, false, { task_ids: [T] })).toBe(false);
+    expect(phoneTaskStrip(true, true, { task_ids: [T] })).toBe(false);
+    expect(phoneTaskStrip(true, false, { task_ids: [] })).toBe(false);
+    // A page rendered without a phone query (server render, wide screens) holds no phone strip; the column's strip
+    // shows from md to lg only.
+    const page = render(`/projects/shop/runs/${R}`, (c) => {
+      c.setQueryData(runKey(R), { ...run, task_ids: [T] });
+      c.setQueryData(taskKey(T), { id: T, key: 'SHO-9', title: 'Checkout totals', status: 'in_progress' });
+    });
+    expect(page).not.toContain('data-testid="run-task-strip-phone"');
+    const column = page.indexOf('data-testid="run-task-strip"');
+    expect(page.slice(page.lastIndexOf('<section', column), column)).toContain('max-md:hidden lg:hidden');
+  });
+
+  it('a run without a task gets no strip', () => {
+    const html = renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <StaticRouter location="/">
+          <RunTaskStrip run={{ task_ids: [] }} project={{ slug: 'shop' }} />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+    expect(html).toBe('');
   });
 });

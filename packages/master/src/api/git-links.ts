@@ -19,7 +19,16 @@ export function registerGitLinkRoutes(
     repos: Pick<Repositories, 'projects' | 'gitLinks' | 'repos'>;
     sync?: ProviderSync;
     /** Webhook installation (task VM-14): the vault for the secret, the providers and the default base URL. */
-    webhooks?: { vault: WebhookVault; gitFor: Pick<ProjectGit, 'forProject'>; baseUrl: string };
+    webhooks?: {
+      vault: WebhookVault;
+      gitFor: Pick<ProjectGit, 'forProject'>;
+      baseUrl: string;
+      /** Install times and deliveries per project (the integration poller, VM-2195): the ping is waited for there. */
+      deliveries?: { noteInstalled(projectId: string): void; lastWebhook(projectId: string): number | undefined };
+    };
+    /** Clock and sleep of the ping wait (tests). */
+    now?: () => number;
+    sleep?: (ms: number) => Promise<void>;
   },
 ): void {
   const project = (ref: string) => {
@@ -51,6 +60,10 @@ export function registerGitLinkRoutes(
     const { kind, events } = webhookKindOf(git.name);
     const url = `${base}/api/v1/webhooks/${kind}/${encodeURIComponent(p.slug)}`;
     const secret = ensureWebhookSecret(hooks.vault, p.id);
+    const now = opts.now ?? Date.now;
+    const installedAt = now();
+    hooks.deliveries?.noteInstalled(p.id);
+    const installed: string[] = [];
     const out: {
       repo: string;
       status: 'created' | 'updated' | 'failed' | 'skipped';
@@ -66,6 +79,7 @@ export function registerGitLinkRoutes(
       try {
         const r = await git.ensureWebhook({ repo: remote, url, secret, events });
         out.push({ repo: repo.name, status: r.status, events: r.events, message: null });
+        installed.push(remote);
       } catch (err) {
         out.push({
           repo: repo.name,
@@ -75,6 +89,22 @@ export function registerGitLinkRoutes(
         });
       }
     }
-    return { url, repos: out };
+    // A harmless test delivery (VM-2195), waited for when asked: proves the git server reaches the master and signs
+    // with the master's secret.
+    let sent = false;
+    if (git.pingWebhook) {
+      for (const remote of installed) {
+        sent = (await git.pingWebhook({ repo: remote, url }).catch(() => false)) || sent;
+      }
+    }
+    const wait = (body.wait_s ?? 0) * 1000;
+    let ping: 'received' | 'not_received' | 'sent' | 'not_sent' = sent ? 'sent' : 'not_sent';
+    const arrived = () => (hooks.deliveries?.lastWebhook(p.id) ?? -1) >= installedAt;
+    if (sent && wait > 0 && hooks.deliveries) {
+      const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+      while (!arrived() && now() - installedAt < wait) await sleep(250);
+      ping = arrived() ? 'received' : 'not_received';
+    }
+    return { url, repos: out, ping };
   });
 }

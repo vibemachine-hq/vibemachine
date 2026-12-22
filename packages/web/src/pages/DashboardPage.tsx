@@ -7,6 +7,7 @@
  * Live: events invalidate their domain (`runs`, `inbox`, `nodes`, `accounts`, `tasks`, `activity`); node heartbeats
  * and the usage total are also polled, as they change without domain events the UI listens for.
  */
+import { ExpertOnly, OnDemand, useKitMode } from '../ui/simple.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { inboxNeedsMe } from '@vibem/shared';
 import type { Account, InboxItem, Node, Run, SchedulerStatus, UsageReport } from '@vibem/shared';
@@ -216,8 +217,19 @@ function useDashboard() {
   return { runs, inbox, nodes, accounts, usage, doneToday, config };
 }
 
+/**
+ * Simple mode's Nodes card rule (VM-2204): the card shows only when a node has a problem (not ready) or when there is
+ * no node yet (its Add node action); while loading it stays out.
+ */
+export function nodesCardInSimple(nodes: readonly Pick<Node, 'status'>[] | undefined): boolean {
+  if (!nodes) return false;
+  return nodes.length === 0 || nodes.some((n) => n.status !== 'ready');
+}
+
 export function DashboardPage() {
   const d = useDashboard();
+  // Simple mode (VM-2204, research VM-2180 page A): no token figures, run ids, machine telemetry or system events.
+  const simple = useKitMode() === 'simple';
   const projects = useProjectMap();
   const active = (d.runs.data ?? []).filter((r) => ACTIVE_RUN.has(r.status));
   // Runs on unreachable or cordoned nodes are named apart: their slots are not in the total (VM-609).
@@ -236,6 +248,8 @@ export function DashboardPage() {
   // at 1280 px); the title spells them out.
   const awayRuns = running - used + kpi.unreachable + kpi.cordoned;
   const awayShort = awayRuns ? ` · ${awayRuns} away` : '';
+  // Simple mode's words for the same (VM-2204): machines, not nodes; no session count.
+  const awayPlain = awayRuns ? ` · ${awayRuns} waiting for an offline machine` : '';
   // One meaning of 'needs you' (VM-2080): the Needs me queue — its count is the sidebar badge's and the Needs me
   // page's (open owner actions of the inbox and pending chat requests; FYI and stale items left out). Unknown until it
   // loaded: a failed or slow read is '–', never "0 need you" (VM-2086).
@@ -258,8 +272,14 @@ export function DashboardPage() {
       projects={projects}
     />
   );
-  const nodes = <NodesCard nodes={d.nodes.data} loading={d.nodes.isPending} error={d.nodes.error} />;
-  const accounts = <AccountsCard accounts={d.accounts.data} loading={d.accounts.isPending} error={d.accounts.error} />;
+  // Simple mode: the Nodes card only with a problem or without nodes (VM-2204).
+  const nodes =
+    simple && !nodesCardInSimple(d.nodes.data) ? null : (
+      <NodesCard nodes={d.nodes.data} loading={d.nodes.isPending} error={d.nodes.error} simple={simple} />
+    );
+  const accounts = (
+    <AccountsCard accounts={d.accounts.data} loading={d.accounts.isPending} error={d.accounts.error} simple={simple} />
+  );
 
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
@@ -276,15 +296,16 @@ export function DashboardPage() {
             </>
           ) : noSlots ? (
             <>
-              <b className="font-mono text-[14px] text-tx">{running}</b> running · no node ready
-              {awayShort}
-              {sessions ? ` · ${sessions} sess.` : ''}
+              <b className="font-mono text-[14px] text-tx">{running}</b>
+              {simple ? ' working · no machine online' : ' running · no node ready'}
+              {simple ? awayPlain : awayShort}
+              {sessions && !simple ? ` · ${sessions} sess.` : ''}
             </>
           ) : (
             <>
               <b className="font-mono text-[14px] text-tx">{`${used}/${slots ?? '–'}`}</b> slots
-              {awayShort}
-              {sessions ? ` · ${sessions} sess.` : ''}
+              {simple ? awayPlain : awayShort}
+              {sessions && !simple ? ` · ${sessions} sess.` : ''}
             </>
           )}
         </span>
@@ -296,11 +317,13 @@ export function DashboardPage() {
         <span>
           <b className="font-mono text-[14px] text-tx">{d.doneToday.data ?? '–'}</b> done
         </span>
-        <span>
-          <b className="font-mono text-[14px] text-tx">{tokens(tokTotal)}</b> tok
-        </span>
+        {simple ? null : (
+          <span>
+            <b className="font-mono text-[14px] text-tx">{tokens(tokTotal)}</b> tok
+          </span>
+        )}
       </p>
-      <div className="grid grid-cols-4 gap-3 max-md:hidden">
+      <div className={`grid gap-3 max-md:hidden ${simple ? 'grid-cols-3' : 'grid-cols-4'}`}>
         <Kpi
           label="Runs"
           wrap
@@ -332,13 +355,21 @@ export function DashboardPage() {
               >
                 {/* Runs outside the slots replace "running / slots" and are named short, so the line fits at 1280 px
                   (VM-609, VM-1817); a longer one wraps to a second line instead of being cut. */}
-                {(noSlots
-                  ? `running · no node ready${awayShort}`
-                  : waiting
-                    ? `${waiting} starting or queued${awayShort}`
-                    : awayRuns
-                      ? `${awayRuns} away`
-                      : 'running / slots') + sessionsNote(sessions)}
+                {simple
+                  ? noSlots
+                    ? `working · no machine online${awayPlain}`
+                    : waiting
+                      ? `${waiting} starting or queued${awayPlain}`
+                      : awayRuns
+                        ? `${awayRuns} waiting for an offline machine`
+                        : 'working now / at most'
+                  : (noSlots
+                      ? `running · no node ready${awayShort}`
+                      : waiting
+                        ? `${waiting} starting or queued${awayShort}`
+                        : awayRuns
+                          ? `${awayRuns} away`
+                          : 'running / slots') + sessionsNote(sessions)}
               </span>
             )
           }
@@ -357,11 +388,13 @@ export function DashboardPage() {
           }
         />
         <Kpi label="Tasks done today" value={d.doneToday.data ?? '–'} sub="since midnight" />
-        <Kpi
-          label="Tokens today"
-          value={tokens(tokTotal)}
-          sub={t ? `${usd(t.cost_usd)}${t.unpriced ? ` · ${t.unpriced} unpriced` : ''}` : ' '}
-        />
+        <ExpertOnly>
+          <Kpi
+            label="Tokens today"
+            value={tokens(tokTotal)}
+            sub={t ? `${usd(t.cost_usd)}${t.unpriced ? ` · ${t.unpriced} unpriced` : ''}` : ' '}
+          />
+        </ExpertOnly>
       </div>
       {/* One line per open health cause (VM-1760); nothing while all is well. A failed inbox read says the status is
           unknown instead of looking like "all is well" (VM-2086). */}
@@ -397,7 +430,7 @@ export function DashboardPage() {
                 </Link>
               }
             />
-            <ActivityFeed compact />
+            <ActivityFeed compact simple={simple} />
           </Card>
         </div>
         <div className="flex min-w-0 flex-col gap-4 max-lg:hidden">
@@ -531,6 +564,7 @@ function RunCard({
   const tok = run.usage.input + run.usage.output;
   const lastTool = monitor.data?.agent?.last_tool;
   const href = runHref(project, run.id) ?? '/activity';
+  const simple = useKitMode() === 'simple';
   return (
     // The run is the card's target; its project, task, node and account are links of their own (VM-2163).
     <li {...rowProps()} className={`${ROW} min-w-0 px-4 py-3`}>
@@ -550,8 +584,8 @@ function RunCard({
             aria-label={`Open the ${run.mode} run ${shortRun(run.id)}`}
           >
             <ModePill mode={run.mode} />
-            {/* Phones: the mode pill alone opens the run, the project name keeps the room. */}
-            <span className="font-mono text-[12px] text-tx3 max-md:hidden">{shortRun(run.id)}</span>
+            {/* Phones: the mode pill alone opens the run, the project name keeps the room. Simple mode: no raw id. */}
+            {simple ? null : <span className="font-mono text-[12px] text-tx3 max-md:hidden">{shortRun(run.id)}</span>}
           </RowLink>
           {run.status !== 'running' && <RunStatusPill status={run.status} />}
           <span className="ml-auto shrink-0 font-mono text-[12px] text-tx3">{prog.minutes} min</span>
@@ -582,37 +616,43 @@ function RunCard({
             'no task picked yet'
           )}
         </div>
-        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-tx3">
-          <span className="inline-flex items-center gap-1">
-            <Cpu size={12} aria-hidden="true" />
-            {node ? (
-              <EntityLink to={{ kind: 'node', id: node.id }} className={ENTITY_HIT}>
-                {node.name}
-              </EntityLink>
-            ) : (
-              'unplaced'
-            )}
-          </span>
-          <span className="inline-flex min-w-0 items-center gap-1">
-            {account ? (
-              <>
-                <EntityLink to={{ kind: 'account', id: account.id }} className={`inline-flex min-w-0 ${ENTITY_HIT}`}>
-                  <AccountLabel name={account.name} color={account.color} />
+        {/* Simple mode: no node · account · model · tokens row (the run page has it). */}
+        {simple ? null : (
+          <div
+            data-testid="live-run-meta"
+            className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-tx3"
+          >
+            <span className="inline-flex items-center gap-1">
+              <Cpu size={12} aria-hidden="true" />
+              {node ? (
+                <EntityLink to={{ kind: 'node', id: node.id }} className={ENTITY_HIT}>
+                  {node.name}
                 </EntityLink>
-                <span aria-hidden="true">·</span>
-              </>
-            ) : null}
-            <span className="truncate">{run.model}</span>
-          </span>
-          {/* Tokens and commits wrap as one item (VM-383): never a lone "⊸ 0" on its own line. */}
-          <span className="inline-flex items-center gap-3 font-mono whitespace-nowrap">
-            <span>{tokens(tok)} tok</span>
-            <span className="inline-flex items-center gap-1" title="commits">
-              <GitCommitHorizontal size={12} aria-hidden="true" />
-              {run.commits.length}
+              ) : (
+                'unplaced'
+              )}
             </span>
-          </span>
-        </div>
+            <span className="inline-flex min-w-0 items-center gap-1">
+              {account ? (
+                <>
+                  <EntityLink to={{ kind: 'account', id: account.id }} className={`inline-flex min-w-0 ${ENTITY_HIT}`}>
+                    <AccountLabel name={account.name} color={account.color} />
+                  </EntityLink>
+                  <span aria-hidden="true">·</span>
+                </>
+              ) : null}
+              <span className="truncate">{run.model}</span>
+            </span>
+            {/* Tokens and commits wrap as one item (VM-383): never a lone "⊸ 0" on its own line. */}
+            <span className="inline-flex items-center gap-3 font-mono whitespace-nowrap">
+              <span>{tokens(tok)} tok</span>
+              <span className="inline-flex items-center gap-1" title="commits">
+                <GitCommitHorizontal size={12} aria-hidden="true" />
+                {run.commits.length}
+              </span>
+            </span>
+          </div>
+        )}
         {prog.pct !== null && (
           <div
             className="mt-2 h-1 overflow-hidden rounded-full bg-s3"
@@ -640,7 +680,7 @@ function RunCard({
             {` unreachable · last seen ${ago(node!.last_heartbeat?.at)} — the run is lost if it does not come back.`}
           </div>
         ) : null}
-        {lastTool && (
+        {lastTool && !simple && (
           <div className="mt-1.5 flex min-w-0 items-center gap-1.5 font-mono text-[11px] text-tx3">
             <Wrench size={11} aria-hidden="true" className="shrink-0" />
             <span className="truncate">
@@ -771,21 +811,41 @@ function pct(part: number, total: number): number | null {
   return total > 0 ? (part / total) * 100 : null;
 }
 
-function NodesCard({ nodes, loading, error }: { nodes: Node[] | undefined; loading: boolean; error: unknown }) {
+/**
+ * Nodes with their state, main problem, runs and meters. Simple mode (VM-2204) shows only the name, the state and the
+ * main problem — no run count, meters or Docker line, and no link to the Nodes pages, which simple mode hides.
+ */
+function NodesCard({
+  nodes,
+  loading,
+  error,
+  simple = false,
+}: {
+  nodes: Node[] | undefined;
+  loading: boolean;
+  error: unknown;
+  simple?: boolean;
+}) {
   return (
     <Card>
       <CardHeader
-        title="Nodes"
+        title={simple ? 'Machines' : 'Nodes'}
         right={
-          <Link to="/nodes" className="hover:underline">
-            all
-          </Link>
+          simple ? null : (
+            <Link to="/nodes" className="hover:underline">
+              all
+            </Link>
+          )
         }
       />
       <Loading loading={loading} error={error}>
         {!nodes?.length ? (
           <>
-            <Note>No node has joined yet. Its meters and runs show here.</Note>
+            <Note>
+              {simple
+                ? 'No machine has joined yet. Agents work on a machine you add.'
+                : 'No node has joined yet. Its meters and runs show here.'}
+            </Note>
             <AddAction label="Add node" dialog={(close) => <AddNodeDialog onClose={close} />} />
           </>
         ) : (
@@ -796,40 +856,50 @@ function NodesCard({ nodes, loading, error }: { nodes: Node[] | undefined; loadi
               const usedMb = ram ? ram.total_mb - ram.free_mb : 0;
               const stale = !nodeReports(n); // also a node the master marked unreachable (task 342)
               return (
-                <li key={n.id} {...rowProps()} className={`${ROW} px-4 py-3`}>
+                <li key={n.id} {...(simple ? {} : rowProps())} className={`${simple ? '' : ROW} px-4 py-3`}>
                   <div className="mb-2 flex min-w-0 items-center gap-2">
-                    <RowLink to={`/nodes/${n.id}`} className="truncate font-[650] hover:underline">
-                      {n.name}
-                    </RowLink>
+                    {simple ? (
+                      <span className="truncate font-[650]" data-testid="node-name">
+                        {n.name}
+                      </span>
+                    ) : (
+                      <RowLink to={`/nodes/${n.id}`} className="truncate font-[650] hover:underline">
+                        {n.name}
+                      </RowLink>
+                    )}
                     <NodeStatePill state={stale && n.status === 'ready' ? 'unreachable' : n.status} />
-                    <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3">{nodeRunsText(n, true)}</span>
+                    {simple ? null : (
+                      <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3">{nodeRunsText(n, true)}</span>
+                    )}
                   </div>
                   {/* Its main problem as on the Nodes list (VM-608, VM-469): Docker unavailable, disk full, … */}
-                  <MainProblem node={n} className="-mt-1 mb-2 max-w-full" />
-                  <StaleMeters stale={stale} lastSeen={hb?.at}>
-                    <ResourceMeter
-                      label="CPU"
-                      pct={hb?.cpu ?? null}
-                      value={hb?.cpu !== undefined ? `${Math.round(hb.cpu)}%` : '–'}
-                    />
-                    <ResourceMeter
-                      label="RAM"
-                      tone="teal"
-                      pct={ram ? pct(usedMb, ram.total_mb) : null}
-                      value={ram ? `${(usedMb / 1024).toFixed(1)}/${(ram.total_mb / 1024).toFixed(0)} GB` : '–'}
-                    />
-                    <ResourceMeter
-                      label="Temp"
-                      tone={tempTone(hb?.temperature)}
-                      pct={hb?.temperature ?? null}
-                      value={
-                        hb?.temperature !== undefined && hb.temperature !== null
-                          ? `${Math.round(hb.temperature)}°C${hb.throttling && hb.throttling !== '0x0' ? ' ⚠' : ''}`
-                          : '–'
-                      }
-                    />
-                  </StaleMeters>
-                  {stale ? null : (
+                  <MainProblem node={n} className={`-mt-1 max-w-full ${simple ? '' : 'mb-2'}`} />
+                  {simple ? null : (
+                    <StaleMeters stale={stale} lastSeen={hb?.at}>
+                      <ResourceMeter
+                        label="CPU"
+                        pct={hb?.cpu ?? null}
+                        value={hb?.cpu !== undefined ? `${Math.round(hb.cpu)}%` : '–'}
+                      />
+                      <ResourceMeter
+                        label="RAM"
+                        tone="teal"
+                        pct={ram ? pct(usedMb, ram.total_mb) : null}
+                        value={ram ? `${(usedMb / 1024).toFixed(1)}/${(ram.total_mb / 1024).toFixed(0)} GB` : '–'}
+                      />
+                      <ResourceMeter
+                        label="Temp"
+                        tone={tempTone(hb?.temperature)}
+                        pct={hb?.temperature ?? null}
+                        value={
+                          hb?.temperature !== undefined && hb.temperature !== null
+                            ? `${Math.round(hb.temperature)}°C${hb.throttling && hb.throttling !== '0x0' ? ' ⚠' : ''}`
+                            : '–'
+                        }
+                      />
+                    </StaleMeters>
+                  )}
+                  {stale || simple ? null : (
                     <NodeDockerLine
                       nodeId={n.id}
                       showError={!n.problems?.some((p) => p.code === 'docker_unavailable')}
@@ -855,14 +925,20 @@ export function liveWindow(a: Pick<Account, 'usage_windows'>, now = Date.now()) 
   return w;
 }
 
+/**
+ * Accounts with their 5 h share. Simple mode (VM-2204): no provider slug and no tokens · cost row (a plain bar
+ * instead), the first pace line shown and the others (the weekly one) on demand.
+ */
 function AccountsCard({
   accounts,
   loading,
   error,
+  simple = false,
 }: {
   accounts: Account[] | undefined;
   loading: boolean;
   error: unknown;
+  simple?: boolean;
 }) {
   const now = useLimitResetNow(accounts);
   // How long each subscription window lasts at this pace (VM-1810).
@@ -878,7 +954,7 @@ function AccountsCard({
   return (
     <Card>
       <CardHeader
-        title="Accounts · 5 h window"
+        title={simple ? 'AI accounts · usage limit' : 'Accounts · 5 h window'}
         right={
           <Link to="/integrations/ai" className="hover:underline">
             all
@@ -902,7 +978,7 @@ function AccountsCard({
                     <EntityLink to={{ kind: 'account', id: a.id }} className={`inline-flex min-w-0 ${ENTITY_HIT}`}>
                       <AccountLabel name={a.name} color={a.color} />
                     </EntityLink>
-                    <span className="shrink-0 font-mono text-[11px] text-tx3">{a.provider}</span>
+                    {simple ? null : <span className="shrink-0 font-mono text-[11px] text-tx3">{a.provider}</span>}
                     {state !== 'ok' && <StatusPill status={state} />}
                     <span className="ml-auto shrink-0 font-mono text-[12px] text-tx2">
                       {/* Past its reported reset the share is unknown until the next report (VM-1984). */}
@@ -910,29 +986,49 @@ function AccountsCard({
                     </span>
                   </div>
                   {/* Task 528: the provider-reported, account-wide share; VibeMachine's tokens and cost as the value. */}
-                  <ResourceMeter
-                    label="5 h"
-                    color={accountColor(a.color)}
-                    pct={five?.pct ?? 0}
-                    value={
-                      // VM-383: VibeMachine's tokens in the value, so the label column keeps a one-line "5 h".
-                      `${tokens(used(a))} tok · ${
-                        state === 'limited' && limitedUntil(a, now)
-                          ? `until ${clock(limitedUntil(a, now)!)}`
-                          : usd(liveWindow(a).cost_usd)
-                      }`
-                    }
-                  />
+                  {simple ? (
+                    <SimpleShare
+                      name={a.name}
+                      color={accountColor(a.color)}
+                      pct={five?.pct ?? 0}
+                      until={state === 'limited' ? limitedUntil(a, now) : null}
+                    />
+                  ) : (
+                    <ResourceMeter
+                      label="5 h"
+                      color={accountColor(a.color)}
+                      pct={five?.pct ?? 0}
+                      value={
+                        // VM-383: VibeMachine's tokens in the value, so the label column keeps a one-line "5 h".
+                        `${tokens(used(a))} tok · ${
+                          state === 'limited' && limitedUntil(a, now)
+                            ? `until ${clock(limitedUntil(a, now)!)}`
+                            : usd(liveWindow(a).cost_usd)
+                        }`
+                      }
+                    />
+                  )}
                   {paceOf(a.id).length ? (
                     <p
                       className="mt-1 flex min-w-0 flex-wrap gap-x-2 text-[11px]"
                       data-testid="account-pace"
                       aria-label={`${a.name} pace`}
                     >
-                      {paceOf(a.id).map((p) => (
+                      {(simple ? paceOf(a.id).slice(0, 1) : paceOf(a.id)).map((p) => (
                         <PaceLine key={p.key} label={p.label} pace={p} />
                       ))}
                     </p>
+                  ) : null}
+                  {simple && paceOf(a.id).length > 1 ? (
+                    <OnDemand label="Weekly limit" className="text-[11px]">
+                      <p className="flex min-w-0 flex-wrap gap-x-2 text-[11px]" data-testid="account-pace-more">
+                        {paceOf(a.id)
+                          .slice(1)
+                          .map((p) => (
+                            <PaceLine key={p.key} label={p.label} pace={p} />
+                          ))}
+                      </p>
+                    </OnDemand>
                   ) : null}
                 </li>
               ))}
@@ -940,5 +1036,25 @@ function AccountsCard({
         )}
       </Loading>
     </Card>
+  );
+}
+
+/** Simple mode's share bar of an account (VM-2204): the bar alone, "limited until 16:36" when it is. */
+function SimpleShare({ name, color, pct, until }: { name: string; color: string; pct: number; until: string | null }) {
+  const p = Number.isFinite(pct) ? Math.max(0, Math.min(100, pct)) : 0;
+  return (
+    <div className="flex min-w-0 items-center gap-2 text-[12px]">
+      <span
+        className="relative h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-s3"
+        role="meter"
+        aria-label={`${name} usage limit`}
+        aria-valuenow={Math.round(p)}
+        aria-valuemin={0}
+        aria-valuemax={100}
+      >
+        <span className="block h-full rounded-full" style={{ width: `${p}%`, background: color }} />
+      </span>
+      {until ? <span className="shrink-0 text-tx2">{`limited until ${clock(until)}`}</span> : null}
+    </div>
   );
 }

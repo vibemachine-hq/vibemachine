@@ -41,6 +41,9 @@ async function reset(page: Page): Promise<void> {
 // Matrix, save, dangerous grant, diff, preset, project override (VM-901); desktop only since VM-1430 (the sweep
 // covers the phone layout).
 test('settings: permissions matrix', { tag: '@smoke' }, async ({ page }, info) => {
+  // Eight screens with a shot each (VM-1927 added the Sources view): ~9 s alone, ~35 s in a busy gate, over the 30 s
+  // default (VM-1758's rejection timed out at the last step). The budget is stretched by the load like the default.
+  test.setTimeout(2 * 30_000);
   const phone = info.project.name === 'phone';
   const problems: string[] = [];
   page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));

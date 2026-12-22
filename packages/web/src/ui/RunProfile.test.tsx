@@ -58,10 +58,10 @@ describe('run profile form (VM-1913)', () => {
   });
 
   it('reads short on the badge and in full in its title', () => {
-    const p = { account: 'provider:claude', model: 'claude-opus-5-5', effort: 'high' as const, allow_fallback: true };
+    const p = { account: 'provider:claude', model: 'claude-opus-5-6', effort: 'high' as const, allow_fallback: true };
     expect(profileText(p)).toBe('Claude · opus · high');
     expect(profileTitle(p)).toBe(
-      'Run profile: account any Claude, model claude-opus-5-5, effort high, may fall back to another account',
+      'Run profile: account any Claude, model claude-opus-5-6, effort high, may fall back to another account',
     );
     expect(profileText({ account: 'team-codex', allow_fallback: false })).toBe('team-codex');
     expect(profileText({ allow_fallback: true })).toBe('fallback allowed');
@@ -88,7 +88,7 @@ describe('RunProfileFields / RunProfileBadge (VM-1913)', () => {
     expect(html).not.toContain('>ultra</option>');
     // The model picker holds the account's model with its catalog note.
     expect(html).toContain('aria-label="Model"');
-    expect(html).toContain('Claude Opus 5.5');
+    expect(html).toContain('Claude Opus 5.6');
     expect(html).toContain('Fall back to another account when this one is limited');
     expect(html).toMatch(/<button[^>]*>Clear<\/button>/);
     expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>Clear<\/button>/);

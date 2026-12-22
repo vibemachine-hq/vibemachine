@@ -765,7 +765,7 @@ test('sweep: settings screens', { tag: '@both' }, async ({ page }, info) => {
 });
 
 test('sweep: nodes, accounts and usage screens', { tag: '@both' }, async ({ page }, info) => {
-  test.setTimeout(150_000);
+  test.setTimeout(210_000);
   const w = watch(page);
   await sweep(page, w, info, 'nodes');
 
@@ -897,6 +897,149 @@ test('sweep: nodes, accounts and usage screens', { tag: '@both' }, async ({ page
     await node.click();
     await expect(page).toHaveURL(/\/nodes\/[^/?]+$/);
   });
+  if (info.project.name !== 'phone') {
+    await step(
+      page,
+      'simple mode shows limits and spend only on Usage and AI accounts; expert keeps every element (VM-2205) — 1280 and 390 px',
+      async () => {
+        // Research VM-2180 E §1–2: simple Usage keeps the period, project, Cost/Runs/Tasks done, the cost chart, the
+        // account limits, Breakdown by project and Most expensive tasks, with Tokens, failed spend, cost per finished
+        // task and Per day in one Details fold. AI accounts loses the pool line, the Logins per node switch, token
+        // figures, Nodes/Projects/Today and raw keys; Refresh limits and Test move to a per-account menu.
+        const setMode = async (mode: 'simple' | 'expert') => {
+          const res = await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode: mode } });
+          expect(res.ok(), `PATCH /preferences ${mode}`).toBe(true);
+        };
+        const main = page.locator('#main');
+        // Only what is on screen: a closed fold's content and CSS-hidden columns are not rendered text.
+        const shown = () => main.innerText();
+        const heading = (name: string) => main.getByRole('heading', { name, exact: true }).filter({ visible: true });
+        // Card headings expert Usage has and simple Usage hides; the KPI tiles (Average run, Cache reads) are labels, not
+        // headings, so they are checked by their text.
+        const USAGE_EXPERT = [
+          'Most expensive runs',
+          'Where the money goes',
+          'Top runs by cost in the range',
+          'Run ends',
+          'Nodes',
+        ];
+        const USAGE_TILES = ['Average run', 'Cache reads'];
+        const accounts = await api<{ items: { nodes: string[]; node_states: Record<string, { state: string }> }[] }>(
+          page,
+          '/accounts?limit=100',
+        );
+        const invalidLogin = accounts.items.some((a) => a.nodes.some((n) => a.node_states[n]?.state === 'invalid'));
+        const tabs = page.getByRole('navigation', { name: 'Integration kinds' });
+        // A tab's name runs into its count ("Registry1"), so the label must not be followed by a letter (not \b).
+        const tab = (t: string) => tabs.getByRole('link', { name: new RegExp(`^${t}(?![A-Za-z])`) });
+        try {
+          for (const size of [DESKTOP, PHONE]) {
+            await page.setViewportSize(size);
+            for (const mode of ['simple', 'expert'] as const) {
+              const simple = mode === 'simple';
+              await setMode(mode);
+
+              // Usage.
+              await page.goto(`${base()}/usage`);
+              await settle(page);
+              await expect(page.getByTestId('usage-kpis')).toBeVisible();
+              await expect(heading('Breakdown')).toBeVisible();
+              await expect(heading('Most expensive tasks')).toBeVisible();
+              await expect(heading('Accounts')).toBeVisible();
+              if (simple) {
+                for (const t of USAGE_EXPERT) await expect(heading(t), `simple Usage: ${t}`).toHaveCount(0);
+                const text = await shown();
+                for (const t of [...USAGE_TILES, 'By account', 'limit windows as the provider reports'])
+                  expect(text, `simple Usage shows "${t}"`).not.toContain(t);
+                await expect(main.locator('[data-csv]')).toHaveCount(0);
+                await expect(main.getByRole('button', { name: 'Models', exact: true })).toHaveCount(0);
+                await expect(page.getByTestId('usage-kpis').getByText('Tasks done', { exact: true })).toBeVisible();
+                // Details: closed, then its figures and Per day on a click.
+                const details = main.locator('details[data-on-demand]').filter({ hasText: 'Spent on failed work' });
+                await expect(details).toHaveCount(1);
+                await expect(heading('Per day')).toHaveCount(0);
+                expect(await shown(), 'simple Usage: Details starts closed').not.toContain('Spent on failed work');
+                await details.locator('summary').first().click();
+                await expect(details.getByText('Average cost of a finished task', { exact: true })).toBeVisible();
+                await expect(details.getByText('Tokens', { exact: true }).first()).toBeVisible();
+                await expect(heading('Per day')).toBeVisible();
+                await expect(heading('Run ends')).toHaveCount(0);
+              } else {
+                for (const t of USAGE_EXPERT) await expect(heading(t), `expert Usage: ${t}`).toBeVisible();
+                for (const t of USAGE_TILES)
+                  await expect(
+                    main.getByText(t, { exact: true }).filter({ visible: true }),
+                    `expert Usage: ${t}`,
+                  ).toHaveCount(1);
+                await expect(main.locator('[data-csv]').first()).toBeVisible();
+                await expect(main.getByRole('button', { name: 'Models', exact: true })).toBeVisible();
+                await expect(main.getByRole('button', { name: 'By account', exact: true })).toBeVisible();
+                await expect(main.locator('details[data-on-demand]')).toHaveCount(0);
+              }
+              await check(page, w, info, `vm2205-usage-${mode}-${size.width}`);
+
+              // AI accounts.
+              await page.goto(`${base()}/integrations/ai`);
+              await settle(page);
+              await expect(heading('Account pool')).toBeVisible();
+              await expect(heading('When an account hits its limit')).toBeVisible();
+              const text = await shown();
+              const hidden = [
+                'Logins per node',
+                'pool: ',
+                'by priority, then headroom',
+                'tok via VibeMachine',
+                'from provider',
+                'limits.on_limit',
+                'Global setting; projects may override it',
+              ];
+              const labels = main.getByText(/^(Nodes|Projects|Today)$/).filter({ visible: true });
+              if (simple) {
+                for (const t of hidden) expect(text, `simple AI accounts shows "${t}"`).not.toContain(t);
+                await expect(labels).toHaveCount(0);
+                await expect(heading('Tokens per day · 14 days')).toHaveCount(0);
+                await expect(main.getByRole('button', { name: /^Refresh limits of / })).toHaveCount(0);
+                await expect(main.getByRole('button', { name: /^Test / })).toHaveCount(0);
+                if (invalidLogin)
+                  expect(text, 'simple AI accounts: invalid node login').toMatch(/login invalid on \d+ machines?/);
+                // Refresh limits and Test sit in the account's menu.
+                const menu = main.getByRole('button', { name: /: refresh limits, test$/ }).filter({ visible: true });
+                await menu.first().click();
+                await expect(page.getByRole('menuitem', { name: /^Refresh limits of / }).first()).toBeVisible();
+                await page.keyboard.press('Escape');
+                await expect(page.getByRole('menu')).toHaveCount(0);
+                for (const t of ['Registry', 'Trackers', 'Deploy', 'MCP']) await expect(tab(t)).toHaveCount(0);
+              } else {
+                for (const t of ['Logins per node', 'pool: ', 'by priority, then headroom', 'limits.on_limit'])
+                  expect(text, `expert AI accounts lacks "${t}"`).toContain(t);
+                if (size.width === DESKTOP.width) await expect(labels).toHaveCount(3);
+                await expect(heading('Tokens per day · 14 days')).toBeVisible();
+                await expect(
+                  main
+                    .getByRole('button', { name: /^Refresh limits of / })
+                    .filter({ visible: true })
+                    .first(),
+                ).toBeVisible();
+                await expect(main.locator('details[data-on-demand]')).toHaveCount(0);
+                for (const t of ['Registry', 'Trackers', 'Deploy', 'MCP']) await expect(tab(t)).toHaveCount(1);
+              }
+              await check(page, w, info, `vm2205-accounts-${mode}-${size.width}`);
+
+              // A hidden tab still opens by its URL.
+              if (simple) {
+                await page.goto(`${base()}/integrations/registry`);
+                await settle(page);
+                await expect(main.getByText('Container registries that builds push images to.')).toBeVisible();
+              }
+            }
+          }
+        } finally {
+          await setMode('expert');
+          await page.setViewportSize(DESKTOP);
+        }
+      },
+    );
+  }
   expect(w.problems).toEqual([]);
 });
 
@@ -1075,6 +1218,8 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
 // ---------------------------------------------------------------------------------------------------------------------
 
 test('shell: projects list and create dialogs', async ({ page }, info) => {
+  // The simple/expert step (VM-2204) loads the Dashboard and Projects at two widths in both modes.
+  test.setTimeout(150_000);
   const w = watch(page);
   await step(page, 'clicking empty space in a Projects row opens the project (task 534)', async () => {
     await page.goto(`${base()}/projects`);
@@ -1116,6 +1261,180 @@ test('shell: projects list and create dialogs', async ({ page }, info) => {
     await dialog.getByRole('button', { name: 'Add repo' }).click();
     await check(page, w, info, 'new-workshop-dialog');
   });
+
+  await step(
+    page,
+    'simple mode slims the Dashboard, Projects and the New menu; expert keeps every element (VM-2204) — 1280 and 390 px',
+    async () => {
+      // Research VM-2180 A: simple mode hides the token figures, run ids, run meta, system events, event chips, the
+      // Nodes link, the provider slug and tokens · cost on the Dashboard; key · prio, task keys, Today and an empty
+      // Milestone column on Projects; the CLI hint in New. Zero-count chips, Sort and the archive import are on demand.
+      const setMode = async (mode: 'simple' | 'expert') => {
+        const res = await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode: mode } });
+        expect(res.ok(), `PATCH /preferences ${mode}`).toBe(true);
+      };
+      const main = page.locator('#main');
+      // Only what is on screen: a closed fold's content and CSS-hidden columns are not rendered text.
+      const shown = (l: Locator = main) => l.innerText();
+      const card = (title: string) =>
+        page
+          .getByRole('heading', { name: title, exact: true })
+          .filter({ visible: true })
+          .locator('xpath=ancestor::section[1]');
+      const SYSTEM = ['probe', 'config', 'node', 'integration', 'doctor', 'auth', 'preferences'];
+      try {
+        for (const size of [DESKTOP, PHONE]) {
+          const wide = size.width === DESKTOP.width;
+          await page.setViewportSize(size);
+          for (const mode of ['simple', 'expert'] as const) {
+            const simple = mode === 'simple';
+            // Each switch adds a `preferences.changed` event: the newest Recent activity row in expert mode.
+            await setMode(mode);
+
+            // Dashboard.
+            await page.goto(`${base()}/`);
+            await settle(page);
+            const live = card('Live runs');
+            await expect(live.locator('li[data-row]').first()).toBeVisible();
+            const activity = card('Recent activity');
+            await expect(activity.locator('li[data-type]').first()).toBeVisible();
+            const types = await activity
+              .locator('li[data-type]')
+              .evaluateAll((els) => els.map((e) => e.getAttribute('data-type') ?? ''));
+            const dash = await shown();
+            const glance = await shown(page.getByLabel('Today at a glance'));
+            if (simple) {
+              expect(dash, 'simple Dashboard: Tokens tile').not.toContain('Tokens today');
+              if (!wide) expect(glance, 'simple phone glance: tokens').not.toMatch(/\btok\b/);
+              await expect(page.getByTestId('live-run-meta')).toHaveCount(0);
+              expect(await shown(live), 'simple Live runs: run id').not.toMatch(/\brun [0-9a-z]{8}\b/);
+              for (const t of types) expect(SYSTEM, `simple Recent activity shows ${t}`).not.toContain(t.split('.')[0]);
+              await expect(activity.locator('[title*="."]').filter({ hasText: /^\w+\.\w+$/ })).toHaveCount(0);
+              // The Nodes card only with a problem (the seeded node goes unreachable), and never a link to /nodes.
+              await expect(
+                page.getByRole('heading', { name: 'Nodes', exact: true }).filter({ visible: true }),
+              ).toHaveCount(0);
+              await expect(main.locator('a[href="/nodes"]')).toHaveCount(0);
+              const accounts = card('AI accounts · usage limit');
+              await expect(accounts).toBeVisible();
+              await expect(accounts.getByText('claude', { exact: true })).toHaveCount(0);
+              expect(await shown(accounts), 'simple accounts: tokens · cost').not.toMatch(/\btok ·/);
+              // The weekly pace is one click away when the account has one.
+              const weekly = accounts.locator('details[data-on-demand]').filter({ hasText: 'Weekly limit' });
+              if (await weekly.count()) {
+                await expect(accounts.getByTestId('account-pace-more').first()).toBeHidden();
+                await weekly.first().locator('summary').click();
+                await expect(accounts.getByTestId('account-pace-more').first()).toBeVisible();
+              }
+            } else {
+              if (wide) {
+                expect(dash, 'expert Dashboard: Tokens tile').toContain('Tokens today');
+                expect(await shown(live), 'expert Live runs: run id').toMatch(/\brun [0-9a-z]{8}\b/);
+              } else expect(glance, 'expert phone glance: tokens').toMatch(/\btok\b/);
+              await expect(page.getByTestId('live-run-meta').first()).toBeVisible();
+              expect(types, 'expert Recent activity: the mode switch').toContain('preferences.changed');
+              await expect(activity.getByText('preferences.changed', { exact: true }).first()).toBeVisible();
+              await expect(card('Nodes').locator('a[href="/nodes"]')).toBeVisible();
+              const accounts = card('Accounts · 5 h window');
+              await expect(accounts.getByText('claude', { exact: true }).first()).toBeVisible();
+              expect(await shown(accounts), 'expert accounts: tokens · cost').toMatch(/\btok ·/);
+              await expect(accounts.locator('details[data-on-demand]')).toHaveCount(0);
+            }
+            await check(page, w, info, `vm2204-dashboard-${mode}-${size.width}`);
+
+            // Projects.
+            await page.goto(`${base()}/projects`);
+            await settle(page);
+            const rows = main.locator('li[data-row]');
+            await expect(rows.first()).toBeVisible();
+            const list = await shown();
+            const taskCells = await rows.evaluateAll((els) =>
+              els.map((e) => (e.children[2] as HTMLElement | undefined)?.innerText ?? ''),
+            );
+            const chips = main.locator('button[aria-pressed]');
+            const sortSelect = main.getByRole('combobox');
+            const headers = wide
+              ? (await main.locator('div[role="row"] > span').allInnerTexts()).map((t) => t.trim())
+              : [];
+            if (simple) {
+              expect(list, 'simple Projects: key · prio').not.toMatch(/\b[A-Z0-9]{1,8} · P\d\b/);
+              for (const t of taskCells) expect(t, 'simple Projects: task key').not.toMatch(/^[A-Z][A-Z0-9]*-\d+\s/);
+              expect(list, 'simple Projects: tokens today').not.toMatch(/tok today/);
+              if (wide) {
+                expect(headers).not.toContain('TODAY');
+                // Milestone only when a project has one; then no "no milestone" filler either way.
+                expect(headers.filter((h) => h !== 'MILESTONE')).toEqual([
+                  'PROJECT',
+                  'STATUS',
+                  'CURRENT TASK',
+                  'LAST RUN',
+                ]);
+                if (!headers.includes('MILESTONE')) expect(list).not.toContain('no milestone');
+              }
+              // Zero-count chips stay away (All and the chosen one excepted).
+              for (const c of await chips.allInnerTexts()) {
+                if (/^All/.test(c)) continue;
+                expect(Number(/(\d+)\s*$/.exec(c)?.[1] ?? '0'), `simple chip "${c}"`).toBeGreaterThan(0);
+              }
+              // Sort is one click away.
+              await expect(sortSelect).toHaveCount(0);
+              await main.getByRole('button', { name: 'Sort', exact: true }).click();
+              await expect(sortSelect).toBeVisible();
+            } else {
+              expect(list, 'expert Projects: key · prio').toMatch(/\b[A-Z0-9]{1,8} · P\d\b/);
+              expect(
+                taskCells.some((t) => /^[A-Z][A-Z0-9]*-\d+\s/.test(t)),
+                'expert Projects: task key',
+              ).toBe(true);
+              if (wide)
+                expect(headers).toEqual(['PROJECT', 'STATUS', 'CURRENT TASK', 'MILESTONE', 'LAST RUN', 'TODAY']);
+              else expect(list).toMatch(/tok today/);
+              for (const name of ['Paused', 'Done', 'Archived', 'Trash'])
+                await expect(chips.filter({ hasText: name })).toHaveCount(1);
+              await expect(sortSelect).toBeVisible();
+            }
+            if (wide) {
+              // The header and the rows share one grid: as many tracks as header cells, the cells in their columns.
+              const grid = (sel: string) =>
+                main
+                  .locator(sel)
+                  .first()
+                  .evaluate((e) => ({ tracks: getComputedStyle(e).gridTemplateColumns, cells: e.children.length }));
+              const head = await grid('div[role="row"]');
+              const row = await grid('li[data-row]');
+              expect(row).toEqual(head);
+              expect(head.tracks.split(' ').length).toBe(head.cells);
+              if (!simple) expect(head.cells).toBe(6);
+            }
+            await check(page, w, info, `vm2204-projects-${mode}-${size.width}`);
+
+            // New menu.
+            await main.getByRole('button', { name: /^new/i }).first().click();
+            const menu = page.getByRole('menu');
+            await expect(menu.getByRole('menuitem', { name: /Workshop/ })).toBeVisible();
+            if (simple) {
+              await expect(menu).not.toContainText('vibem project import-folder');
+              await expect(menu.getByRole('menuitem', { name: /Import an archive|Restore an exported/ })).toHaveCount(
+                0,
+              );
+              await menu.getByRole('menuitem', { name: /More options/ }).click();
+              await expect(menu.getByRole('menuitem', { name: /Restore an exported project/ })).toBeVisible();
+            } else {
+              await expect(menu).toContainText('vibem project import-folder <folder>');
+              await expect(menu.getByRole('menuitem', { name: /Import an archive/ })).toBeVisible();
+              await expect(menu.getByRole('menuitem', { name: /More options/ })).toHaveCount(0);
+            }
+            await check(page, w, info, `vm2204-new-menu-${mode}-${size.width}`);
+            await page.keyboard.press('Escape');
+            await expect(menu).toHaveCount(0);
+          }
+        }
+      } finally {
+        await setMode('expert');
+        await page.setViewportSize(DESKTOP);
+      }
+    },
+  );
   expect(w.problems).toEqual([]);
 });
 
@@ -1686,7 +2005,7 @@ test('shell: activity, jobs, history and revert', { tag: '@smoke' }, async ({ pa
 });
 
 test('shell: pins and sidebar order', { tag: '@smoke' }, async ({ page, browser }, info) => {
-  test.setTimeout(150_000);
+  test.setTimeout(170_000);
   const w = watch(page);
   const before = await api<{ pinned_projects: string[] }>(page, '/preferences');
   const shots = join(SHOTS, info.project.name);
@@ -2074,6 +2393,29 @@ test('shell: pins and sidebar order', { tag: '@smoke' }, async ({ page, browser 
         await settle(page);
         await expect(main().getByRole('link', { name: 'Pipelines', exact: true })).toBeVisible();
         expect((await api<{ ui_mode: string }>(page, '/preferences')).ui_mode).toBe('expert');
+      },
+    );
+
+    await step(
+      page,
+      'sidebar marks: working / idle / paused in simple mode, the run mode in expert (VM-2198)',
+      async () => {
+        const marks = page.getByTestId('sidebar-project-meta');
+        await page.goto(`${base()}/`);
+        await settle(page);
+        await expect(marks.first()).toBeVisible();
+        const expert = (await marks.allInnerTexts()).map((t) => t.trim());
+        // The seeded projects with a live run show its mode.
+        expect(expert.some((t) => /^(dev|test|merge|ctrl|chat)$/.test(t))).toBe(true);
+        const r = await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode: 'simple' } });
+        expect(r.ok()).toBe(true);
+        await page.reload();
+        await settle(page);
+        await expect(marks.first()).toBeVisible();
+        const simple = (await marks.allInnerTexts()).map((t) => t.trim());
+        for (const t of simple) expect(t).toMatch(/^(working|idle|paused|done)$/);
+        expect(simple).toContain('working');
+        await check(page, w, info, 'vm2198-simple-sidebar-1280');
       },
     );
   } finally {

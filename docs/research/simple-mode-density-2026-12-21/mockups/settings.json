@@ -1,0 +1,127 @@
+[
+ {
+  "text": "^\\d+ overrides?$",
+  "kind": "expert",
+  "why": "Override count badge in the section nav",
+  "width": 1280
+ },
+ {
+  "sel": "header span",
+  "text": "^models$",
+  "kind": "expert",
+  "why": "Raw config key in the Models card header",
+  "width": 1280
+ },
+ {
+  "text": "^The model and effort each kind of session",
+  "kind": "demand",
+  "why": "Six-line explanation of provider columns and fallback; one short line is enough, the rest under Help"
+ },
+ {
+  "sel": "[data-testid=model-table] li[data-row]",
+  "text": "^(Research tasks|Design tasks|Merge runs|Chats)\\n",
+  "kind": "demand",
+  "why": "Rows most owners never change: 'More session kinds' expands them; Dev runs, Test runs and Controller stay"
+ },
+ {
+  "text": "^from built-in$",
+  "kind": "expert",
+  "why": "Value source label of a cell"
+ },
+ {
+  "text": "model rules? adjust single runs|^No model rules",
+  "kind": "expert",
+  "why": "Model rules (per label/size/attempt exceptions) are an expert feature"
+ },
+ {
+  "sel": "li span",
+  "text": "^[a-z_]+(\\.[a-z_<>*]+)+$",
+  "kind": "expert",
+  "why": "Raw config key under every label (workflow.mode, limits.on_limit, …); search still finds them"
+ },
+ {
+  "sel": "li span",
+  "text": "^(DEFAULT|GLOBAL|default|global|careful)$",
+  "kind": "expert",
+  "why": "Provenance badge (where the value comes from) and the 'careful' risk pill; 'dangerous' and 'overridden here' stay"
+ },
+ {
+  "text": "^How work flows: ",
+  "up": 1,
+  "kind": "expert",
+  "why": "Group description lists ten things Basic does not show (prompt builder, run limits, review and merge)"
+ },
+ {
+  "text": "^Lanes (are optional|\\(optional)|^No cycle yet",
+  "up": 1,
+  "kind": "expert",
+  "why": "Lanes, cluster cap and cycle number: expert concepts (lanes are hidden in simple mode)"
+ },
+ {
+  "sel": "h3",
+  "text": "^(Cycle|CYCLE|Verification|VERIFICATION|Times of day|TIMES OF DAY)$",
+  "kind": "expert",
+  "why": "Subgroup titles over a single row each (Cycle, Verification, Times of day)"
+ },
+ {
+  "text": "^The level sets how strictly",
+  "kind": "expert",
+  "why": "Talks about exception settings Basic does not show"
+ },
+ {
+  "sel": "section button",
+  "text": "^[345]\\n",
+  "kind": "demand",
+  "why": "Run access steps 3-5 (test machines, host, full access: owner-only, node opt-in): behind 'More access levels'; the chosen step always stays"
+ },
+ {
+  "text": "^Needs the node setting",
+  "kind": "demand",
+  "why": "Node prerequisite per step; shown when the step is picked"
+ },
+ {
+  "text": "^Details: runtime per mode",
+  "up": 1,
+  "kind": "expert",
+  "why": "Runtime per mode, container user, memory limits, host setup scripts"
+ },
+ {
+  "text": "^Nodes decide too",
+  "kind": "expert",
+  "why": "Node/controller rights note"
+ },
+ {
+  "text": "^Run access \\(one ladder",
+  "up": 1,
+  "kind": "expert",
+  "why": "Safety group description names network, approvals, gates, scans that Basic does not show"
+ },
+ {
+  "sel": ":is(tr,li)",
+  "text": "^(Inbox · agent decision|Milestone done|Node offline|System health|Approve from here)\\n",
+  "kind": "demand",
+  "why": "Notification rows most owners leave as they are: 'More events'; questions, approvals, failed runs, login invalid and the digest stay"
+ },
+ {
+  "text": "^A channel is on where a row ticks it",
+  "kind": "expert",
+  "why": "How-the-table-works paragraph"
+ },
+ {
+  "sel": "main section",
+  "text": "^Trusted networks\\n",
+  "kind": "expert",
+  "why": "Environment-variable note (VIBEM_TRUSTED_CIDRS); nothing to change here"
+ },
+ {
+  "text": "^Every change is versioned",
+  "kind": "expert",
+  "why": "Links to Activity and History, hidden in simple mode"
+ },
+ {
+  "sel": "main section",
+  "text": "^Recent changes\\n",
+  "kind": "demand",
+  "why": "Change log with raw keys and Revert; behind 'Recent changes' link"
+ }
+]

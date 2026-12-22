@@ -14,6 +14,7 @@ import type {
   TaskSize,
   TaskStatus,
   TaskType,
+  UiMode,
 } from '@vibem/shared';
 import { api as defaultApi } from '../../lib/api.js';
 import {
@@ -101,9 +102,12 @@ const BAR_FIRST: readonly TaskAction[] = ['start', 'review', 'verify', 'done', '
 export function barActions(
   task: Pick<Task, 'status' | 'owner_review'>,
   run: 'start' | 'refused' | 'held' | null,
+  mode: UiMode = 'expert',
 ): { run: 'start' | 'refused' | 'held' | null; actions: TaskAction[]; rest: TaskAction[] } {
   const legal = legalActions(task);
-  const actions = BAR_FIRST.filter((a) => legal.includes(a)).slice(0, run ? 1 : 2);
+  // Simple mode (VM-2199): one status button, Mark done when the owner may mark it done (else the first of the bar's).
+  const first = mode === 'simple' ? (legal.includes('done') ? ['done' as const] : BAR_FIRST) : BAR_FIRST;
+  const actions = first.filter((a) => legal.includes(a)).slice(0, mode === 'simple' || run ? 1 : 2);
   return { run, actions, rest: legal.filter((a) => !actions.includes(a)) };
 }
 
@@ -523,6 +527,8 @@ export interface BoardFilter {
   showCancelled: boolean;
   /** Tasks of one work cycle (`?cycle=14`, VM-1647); null = all. */
   cycle: number | null;
+  /** Tasks of one priority 0–3 (`?priority=1`, VM-2214: the simple-mode Filters panel); absent = all. */
+  priority?: number;
 }
 
 export const NO_FILTER: BoardFilter = {
@@ -544,6 +550,7 @@ export function parseFilter(params: URLSearchParams): BoardFilter {
   const mode = get('mode');
   const type = get('type');
   const cycle = Number(get('cycle'));
+  const priority = get('priority') === null ? NaN : Number(get('priority'));
   return {
     milestone: get('milestone'),
     source: source && (SOURCE_KINDS as readonly string[]).includes(source) ? source : null,
@@ -554,6 +561,7 @@ export function parseFilter(params: URLSearchParams): BoardFilter {
     stuck: params.get('stuck') === '1',
     showCancelled: params.get('cancelled') === '1',
     cycle: Number.isInteger(cycle) && cycle > 0 ? cycle : null,
+    ...(Number.isInteger(priority) && priority >= 0 && priority <= 3 ? { priority } : {}),
   };
 }
 
@@ -566,18 +574,29 @@ export function matchesFilter(t: Task, f: BoardFilter): boolean {
   if (f.type && t.type !== f.type) return false;
   if (f.stuck && t.status !== 'blocked' && t.status !== 'waiting') return false;
   if (f.cycle !== null && t.cycle_seq !== f.cycle) return false;
+  if (f.priority !== undefined && t.priority !== f.priority) return false;
   const q = f.q.trim().toLowerCase();
   if (q && !`${t.key} ${t.title} ${t.description}`.toLowerCase().includes(q)) return false;
   return true;
 }
 
 export function isFiltered(f: BoardFilter): boolean {
-  return Boolean(f.milestone || f.source || f.label || f.mode || f.type || f.stuck || f.cycle !== null || f.q.trim());
+  return Boolean(
+    f.milestone ||
+    f.source ||
+    f.label ||
+    f.mode ||
+    f.type ||
+    f.stuck ||
+    f.cycle !== null ||
+    f.priority !== undefined ||
+    f.q.trim(),
+  );
 }
 
 /** One active filter as a removable chip (VM-1441): its URL key and its text ("Milestone: M5"). */
 export interface ActiveFilter {
-  key: 'milestone' | 'cycle' | 'source' | 'label' | 'mode' | 'type' | 'stuck' | 'cancelled';
+  key: 'milestone' | 'cycle' | 'priority' | 'source' | 'label' | 'mode' | 'type' | 'stuck' | 'cancelled';
   text: string;
 }
 
@@ -593,6 +612,7 @@ export function activeFilters(f: BoardFilter, msKey: ReadonlyMap<string, string>
       text: f.milestone === 'none' ? 'No milestone' : `Milestone: ${msKey.get(f.milestone) ?? '?'}`,
     });
   if (f.cycle !== null) out.push({ key: 'cycle', text: `Cycle ${f.cycle}` });
+  if (f.priority !== undefined) out.push({ key: 'priority', text: `Priority: ${priorityWord(f.priority)}` });
   if (f.source) out.push({ key: 'source', text: `Source: ${f.source}` });
   if (f.label) out.push({ key: 'label', text: `Label: ${f.label}` });
   if (f.mode) out.push({ key: 'mode', text: `Mode: ${f.mode}` });
@@ -603,7 +623,7 @@ export function activeFilters(f: BoardFilter, msKey: ReadonlyMap<string, string>
 }
 
 /** URL keys of the filters `isFiltered` reports ("Clear filters" removes them; view, task and cancelled stay). */
-export const FILTER_KEYS = ['milestone', 'cycle', 'source', 'label', 'mode', 'type', 'q', 'stuck'] as const;
+export const FILTER_KEYS = ['milestone', 'cycle', 'priority', 'source', 'label', 'mode', 'type', 'q', 'stuck'] as const;
 
 /** The board's search params without any filter (task 336: one update, not one per key from stale params). */
 export function clearedFilters(params: URLSearchParams): URLSearchParams {
@@ -926,6 +946,39 @@ export const ASSUMPTION_STATE_LABEL: Record<AssumptionState, string> = {
   dismissed: 'dismissed',
 };
 
+/** An assumption pill's text (VM-2214): simple mode says "to confirm" for open and "accepted" for auto. */
+export function assumptionLabel(state: AssumptionState, mode: UiMode): string {
+  if (mode === 'simple' && state === 'open') return 'to confirm';
+  if (mode === 'simple' && state === 'auto') return 'accepted';
+  return ASSUMPTION_STATE_LABEL[state];
+}
+
+/** The pause-after item's text (VM-2214): "Stop after this task" in simple mode. */
+export function pauseAfterLabel(mode: UiMode): string {
+  return mode === 'simple' ? 'Stop after this task' : 'Pause after this';
+}
+
+/** The Filters panel's filters per mode (VM-2214): simple mode offers status, priority, label and milestone only. */
+export const BOARD_FILTER_FIELDS = [
+  'milestone',
+  'cycle',
+  'priority',
+  'source',
+  'mode',
+  'type',
+  'label',
+  'status',
+] as const;
+export type BoardFilterField = (typeof BOARD_FILTER_FIELDS)[number];
+
+export function boardFilterFields(mode: UiMode): ReadonlySet<BoardFilterField> {
+  return new Set<BoardFilterField>(
+    mode === 'simple'
+      ? ['milestone', 'priority', 'label', 'status']
+      : BOARD_FILTER_FIELDS.filter((f) => f !== 'priority'),
+  );
+}
+
 /**
  * The inbox item an assumption came with (`… (inbox <id>; …)`, `vibem assume` or a question's default) and its
  * state; null when the assumption has no item (recorded before task VM-97) or the item is not loaded.
@@ -988,4 +1041,228 @@ export function phoneGroups<V extends { column: Pick<BoardColumn, 'id' | 'target
     .map((v, i) => [v, rank(v, i)] as const)
     .sort((a, b) => a[1] - b[1])
     .map(([v]) => v);
+}
+
+// ── Simple mode (VM-2199, research VM-2180 task B) ───────────────────────────────────────────────────────────
+// Pure deciders of what the board card, the task drawer and the New task form show in each interface mode. Expert mode
+// keeps every element and today's wording; simple mode leaves out run tuning, provenance and git internals.
+
+/** Priority 0–3 in plain words (simple mode). */
+export const PRIORITY_WORDS = ['Urgent', 'High', 'Normal', 'Low'] as const;
+
+/** The priority as a word: `Urgent` … `Low` (out-of-range values clamp). */
+export function priorityWord(p: number): string {
+  return PRIORITY_WORDS[Math.min(3, Math.max(0, Math.round(p)))]!;
+}
+
+/** The priority select's option text: `P0 urgent`, `P1`… in expert mode; `Urgent`… in simple mode. */
+export function priorityOption(p: number, mode: UiMode): string {
+  return mode === 'simple' ? priorityWord(p) : `P${p}${p === 0 ? ' urgent' : ''}`;
+}
+
+/** What a board card shows besides key, title and flags. */
+export interface CardMeta {
+  /** The priority pill's text; null = no pill (Normal in simple mode). */
+  priority: string | null;
+  /** The source tag (owner / agent / project:…). */
+  source: boolean;
+  /** The cost: always when there is one, or only an outlier. */
+  cost: 'always' | 'outlier';
+  /** Run mode, attempt counter, lane badge, run profile badge, "no node runs …" note. */
+  mode: boolean;
+  attempts: boolean;
+  lane: boolean;
+  profile: boolean;
+  modeNowhere: boolean;
+  /** "deps 2" (expert) / "waits for 2" (simple); null without dependencies. */
+  deps: string | null;
+}
+
+/** The card's meta for `mode` (the research table, board rows). */
+export function cardMeta(task: Pick<Task, 'priority' | 'depends_on'>, mode: UiMode): CardMeta {
+  const n = task.depends_on.length;
+  if (mode !== 'simple') {
+    return {
+      priority: `P${task.priority}`,
+      source: true,
+      cost: 'always',
+      mode: true,
+      attempts: true,
+      lane: true,
+      profile: true,
+      modeNowhere: true,
+      deps: n ? `deps ${n}` : null,
+    };
+  }
+  return {
+    priority: task.priority === 2 ? null : priorityWord(task.priority),
+    source: false,
+    cost: 'outlier',
+    mode: false,
+    attempts: false,
+    lane: false,
+    profile: false,
+    modeNowhere: false,
+    deps: n ? `waits for ${n}` : null,
+  };
+}
+
+/** The task drawer's fields, in their order. */
+export const DRAWER_FIELDS = [
+  'lane',
+  'type',
+  'priority',
+  'size',
+  'source',
+  'trust',
+  'mode',
+  'milestone',
+  'labels',
+  'paths',
+  'owner_review',
+  'run_profile',
+  'model_override',
+  'attempts',
+  'cost',
+  'parent',
+  'filed_for',
+  'research',
+  'files_tasks',
+  'waiting_on',
+  'run_wait',
+  'not_tested',
+  'pre_gate',
+  'git_links',
+  'created',
+  'updated',
+  'started',
+  'done',
+] as const;
+export type DrawerFieldKey = (typeof DRAWER_FIELDS)[number];
+
+/** Expert-only drawer fields: scheduling, provenance, run tuning and git internals. */
+const EXPERT_FIELDS: ReadonlySet<DrawerFieldKey> = new Set([
+  'lane',
+  'size',
+  'source',
+  'mode',
+  'paths',
+  'run_profile',
+  'model_override',
+  'attempts',
+  'pre_gate',
+]);
+
+/**
+ * The fields the drawer shows for `task` in `mode`. Expert mode: every field (the drawer still leaves out the ones whose
+ * value it does not have, as before: no lane while no lane is open, no paths, no parent…). Simple mode: no expert-only
+ * field, and Type, Milestone, Labels and Owner review only when set (not feature / none / none / no).
+ */
+export function drawerFields(
+  task: Pick<Task, 'type' | 'milestone_id' | 'labels' | 'owner_review'>,
+  mode: UiMode,
+): ReadonlySet<DrawerFieldKey> {
+  if (mode !== 'simple') return new Set(DRAWER_FIELDS);
+  const unset: Partial<Record<DrawerFieldKey, boolean>> = {
+    type: task.type === 'feature',
+    milestone: !task.milestone_id,
+    labels: task.labels.length === 0,
+    owner_review: !task.owner_review,
+  };
+  return new Set(DRAWER_FIELDS.filter((f) => !EXPERT_FIELDS.has(f) && !unset[f]));
+}
+
+/** The drawer's sections besides the fields: titles and which ones show or fold. */
+export interface DrawerSections {
+  handoffTitle: string;
+  ownerReviewLabel: string;
+  commits: boolean;
+  /** Runs and Inbox as a closed fold with their count (always, not only on phones). */
+  foldRunsInbox: boolean;
+  /** Dependencies only when the task has some (or is needed by some). */
+  dependenciesWhenSet: boolean;
+}
+
+export function drawerSections(mode: UiMode): DrawerSections {
+  const simple = mode === 'simple';
+  return {
+    handoffTitle: simple ? "Agent's report" : 'Handoff',
+    ownerReviewLabel: simple ? 'Check before done' : 'Owner review',
+    commits: !simple,
+    foldRunsInbox: simple,
+    dependenciesWhenSet: simple,
+  };
+}
+
+/** More of the drawer per mode (VM-2214, rest of VM-2180 page B): section titles, Pause after this, Run on it. */
+export interface DrawerExtras {
+  acceptanceTitle: string;
+  verificationTitle: string;
+  assumptionsTitle: string;
+  /** Pause after this under the ⋯ beside the status buttons on desktop too, not as its own button. */
+  pauseUnderMore: boolean;
+  /** Run on it: the mode pill and the model id of the run working on the task (expert only). */
+  runDetail: boolean;
+}
+
+export function drawerExtras(mode: UiMode): DrawerExtras {
+  const simple = mode === 'simple';
+  return {
+    acceptanceTitle: simple ? 'Done when' : 'Acceptance',
+    verificationTitle: simple ? 'Extra checks' : 'Verification',
+    assumptionsTitle: simple ? "Agent's assumptions" : 'Assumptions',
+    pauseUnderMore: simple,
+    runDetail: !simple,
+  };
+}
+
+/**
+ * The desktop drawer's status buttons: every legal action in expert mode; Mark done and Cancel in simple mode, the
+ * others under ⋯ More (the agents and the checks move tasks through review).
+ */
+export function drawerActions(
+  task: Pick<Task, 'status' | 'owner_review'>,
+  mode: UiMode,
+): { shown: TaskAction[]; more: TaskAction[] } {
+  const legal = legalActions(task);
+  if (mode !== 'simple') return { shown: legal, more: [] };
+  const shown: TaskAction[] = legal.filter((a) => a === 'done' || a === 'cancel');
+  return { shown, more: legal.filter((a) => !shown.includes(a)) };
+}
+
+/** An action's button text: simple mode says "Put on hold" for Block (VM-2180 drawer table). */
+export function actionLabel(a: TaskAction, mode: UiMode): string {
+  return mode === 'simple' && a === 'block' ? 'Put on hold' : ACTION_LABEL[a];
+}
+
+/** New task › More fields: the fields of the full form, per mode (simple leaves out the run tuning). */
+export const FORM_FIELDS = [
+  'type',
+  'priority',
+  'size',
+  'milestone',
+  'mode',
+  'labels',
+  'verification',
+  'paths',
+  'depends_on',
+  'parent',
+  'owner_review',
+  'max_attempts',
+  'run_profile',
+  'status',
+] as const;
+export type FormFieldKey = (typeof FORM_FIELDS)[number];
+
+const EXPERT_FORM_FIELDS: ReadonlySet<FormFieldKey> = new Set([
+  'mode',
+  'verification',
+  'paths',
+  'max_attempts',
+  'run_profile',
+]);
+
+/** The full form's fields in `mode` (the short form of simple mode is Title, Description, Acceptance and Priority). */
+export function formFields(mode: UiMode): ReadonlySet<FormFieldKey> {
+  return new Set(mode === 'simple' ? FORM_FIELDS.filter((f) => !EXPERT_FORM_FIELDS.has(f)) : FORM_FIELDS);
 }

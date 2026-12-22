@@ -6,7 +6,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ControllerPendingList, Project, Repo, Run } from '@vibem/shared';
 import { TEXT_LIMITS } from '@vibem/shared';
-import { ArrowUpRight, ChevronDown, Pause, Pencil, Pin, Play } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, MoreHorizontal, Pause, Pencil, Pin, Play } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router';
 import { api, errorMessage, isNotFound } from '../lib/api.js';
@@ -44,6 +44,7 @@ import { RunbooksPage } from './workshop/RunbooksPage.js';
 import { useOpenInboxByProject } from '../shell/SidebarProjects.js';
 import { DormantPill, KindPill, WorkshopSummary } from './workshop/WorkshopSummary.js';
 import { Button, Dialog, Segmented } from './controls.js';
+import { useKitMode } from '../ui/simple.js';
 import { useSimple } from '../ui/uiMode.js';
 import { AutomationTab, MovedToast, movedTab, NeedsYouButton, type MovedState } from './ProjectFrame.js';
 import { ProjectMenuBody, ProjectPhoneBar } from './ProjectTopBar.js';
@@ -54,7 +55,13 @@ import { ProjectPhaseLine, ReviewQueueLine, ReviewSkippedLine } from '../ui/phas
 import { ProjectPaceLine } from '../ui/limitPace.js';
 import { ProjectBlockerLine, useProjectBlocker } from './ProjectBlocker.js';
 import { SecretNeedsBanner, useSecretNeeds } from './ProjectSecretNeeds.js';
-import { DrainingLine, PendingPausePoints, useDraining, usePauseAfterCycle } from './pause-points/PausePoints.js';
+import {
+  DrainingLine,
+  PendingPausePoints,
+  pauseChoices,
+  useDraining,
+  usePauseAfterCycle,
+} from './pause-points/PausePoints.js';
 import { forceableOf, StartAnyway } from '../ui/StartAnyway.js';
 import { START_MODES, StartRunDialog, type StartMode } from './board/StartRun.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
@@ -718,34 +725,39 @@ function ProjectHeader({
       <DormantPill project={project} />
     ) : draining && project.status === 'active' ? (
       <span title="Pause after cycle: no new tasks; the project pauses when the work in flight is merged and tested">
-        <Pill tone="yellow">draining</Pill>
+        <Pill tone="yellow">{simple ? 'stopping after current work' : 'draining'}</Pill>
       </span>
-    ) : (
+    ) : simple && project.status === 'active' ? null : (
+      // Simple mode (VM-2198): "active" is the usual state and says nothing; the pill shows only when it is not.
       <StatusPill status={project.status} />
     );
   const pills = (
     <>
       <KindPill kind={project.kind} />
-      {workshop ? null : <CyclePill projectId={project.id} />}
+      {/* Simple mode (VM-2198): no work cycle pill and no meta line (slug, priority, milestone, repos: setup facts). */}
+      {workshop || simple ? null : <CyclePill projectId={project.id} />}
       <ProjectFullAccess projectId={project.id} />
-      <span className="min-w-0 truncate font-mono text-[12px] text-tx3">
-        {[
-          project.slug,
-          workshop ? null : `prio ${project.priority}`,
-          workshop ? null : stats.milestone,
-          stats.repos === null ? null : `${stats.repos} repo${stats.repos === 1 ? '' : 's'}`,
-          workshop && project.dormant_since ? 'wakes on your next message' : null,
-        ]
-          .filter(Boolean)
-          .join(' · ')}
-      </span>
+      {/* Simple mode (VM-2204): "wakes on your next message" is the asleep pill's tooltip. */}
+      {simple ? null : (
+        <span data-testid="project-meta" className="min-w-0 truncate font-mono text-[12px] text-tx3">
+          {[
+            project.slug,
+            workshop ? null : `prio ${project.priority}`,
+            workshop ? null : stats.milestone,
+            stats.repos === null ? null : `${stats.repos} repo${stats.repos === 1 ? '' : 's'}`,
+            workshop && project.dormant_since ? 'wakes on your next message' : null,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </span>
+      )}
     </>
   );
   const actions = (
     <div className="flex shrink-0 items-center gap-2">
       <NeedsYouButton project={project} count={stats.openInbox} />
       {workshop ? (
-        <PromoteButton project={project} onDone={refresh} />
+        <PromoteButton project={project} onDone={refresh} menu={simple} />
       ) : (
         <>
           {reactivate && (
@@ -803,7 +815,8 @@ function ProjectHeader({
         <ProjectSchedulerLine projectId={project.id} />
       )}
       {/* The work cycle phase in direct mode (VM-1787); left out of the compact run page header like the line above. */}
-      {compact && !phone ? null : <ProjectPhaseLine projectId={project.id} />}
+      {/* Simple mode (VM-2198): the phase and its time box are direct-mode internals; the Running line says what happens. */}
+      {(compact && !phone) || simple ? null : <ProjectPhaseLine projectId={project.id} />}
       {/* Dev paused by the review-queue limit (VM-2126): every mode, also in the run page header. */}
       <ReviewQueueLine projectId={project.id} />
       {/* Review tasks no test run takes now, with why (VM-2175). */}
@@ -816,9 +829,13 @@ function ProjectHeader({
     // Design VM-1426/VM-1598: the state shows only when it is not the usual "active".
     const stateText =
       project.dormant_since && project.status === 'active'
-        ? 'dormant'
+        ? simple
+          ? 'asleep' // VM-2204: the plain word of DormantPill
+          : 'dormant'
         : draining && project.status === 'active'
-          ? 'draining'
+          ? simple
+            ? 'stopping after current work'
+            : 'draining'
           : project.status === 'active'
             ? null
             : project.status.replace(/_/g, ' ');
@@ -887,7 +904,7 @@ function ProjectHeader({
             </div>
           ) : null}
           {/* VM-1834: with the status strip the pace line is its limits item (a row here scrolled under the strip). */}
-          {!workshop && !editing && !inStrip ? <ProjectPaceLine projectId={project.id} /> : null}
+          {!workshop && !editing && !inStrip ? <ProjectPaceLine projectId={project.id} warnOnly={simple} /> : null}
           {error ? (
             <p role="alert" className="text-[13px] text-red">
               {errorMessage(error)}
@@ -939,7 +956,8 @@ function ProjectHeader({
         {scheduler}
         {/* How long the subscription accounts last at this pace (VM-1810); not in the run page's compact header, like the
             scheduler line: the transcript needs the height at 1280×800 (VM-1235, VM-1870). */}
-        {workshop || compact ? null : <ProjectPaceLine projectId={project.id} />}
+        {/* Simple mode (VM-2198): only accounts that are limited or near their limit. */}
+        {workshop || compact ? null : <ProjectPaceLine projectId={project.id} warnOnly={simple} />}
       </header>
       {error ? (
         <p role="alert" className="text-[13px] text-red">
@@ -1089,8 +1107,21 @@ function RenameForm({
 }
 
 /** "Promote to product…" (task 331, SPEC §17.34): one way — the project gets the backlog and the autonomous loop. */
-function PromoteButton({ project, onDone }: { project: Project; onDone: (p: Project) => void }) {
+/**
+ * Promote a workshop to a product (one-way). `menu`: simple mode's header (VM-2204) — a rare, one-way action behind a
+ * "⋯" menu as "Turn into a software project…".
+ */
+function PromoteButton({
+  project,
+  onDone,
+  menu = false,
+}: {
+  project: Project;
+  onDone: (p: Project) => void;
+  menu?: boolean;
+}) {
   const [open, setOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const promote = useMutation({
     mutationFn: () => api.ops.promoteProject({ params: { id: project.id } }),
     onSuccess: (p) => {
@@ -1100,15 +1131,52 @@ function PromoteButton({ project, onDone }: { project: Project; onDone: (p: Proj
   });
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        aria-label="Promote to product…"
-        className="inline-flex h-9 items-center gap-1.5 rounded-md border border-bd px-3 text-[13px] text-tx hover:bg-s2 max-md:h-11"
-      >
-        <ArrowUpRight size={14} aria-hidden="true" /> <span className="max-md:hidden">Promote to product…</span>
-        <span className="md:hidden">Promote…</span>
-      </button>
+      {menu ? (
+        <div className="relative">
+          <button
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            aria-label="More actions"
+            onClick={() => setMenuOpen((o) => !o)}
+            onBlur={(e) => {
+              if (!e.currentTarget.parentElement?.contains(e.relatedTarget as globalThis.Node | null))
+                setMenuOpen(false);
+            }}
+            className="inline-flex size-9 items-center justify-center rounded-md border border-bd text-tx2 hover:bg-s2 max-md:size-11"
+          >
+            <MoreHorizontal size={16} aria-hidden="true" />
+          </button>
+          {menuOpen ? (
+            <div
+              role="menu"
+              className="absolute right-0 z-30 mt-1 w-60 rounded-lg border border-bd bg-s1 py-1 shadow-xl"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setOpen(true);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-2 text-start text-[13px] hover:bg-s2"
+              >
+                <ArrowUpRight size={14} aria-hidden="true" /> Turn into a software project…
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          aria-label="Promote to product…"
+          className="inline-flex h-9 items-center gap-1.5 rounded-md border border-bd px-3 text-[13px] text-tx hover:bg-s2 max-md:h-11"
+        >
+          <ArrowUpRight size={14} aria-hidden="true" /> <span className="max-md:hidden">Promote to product…</span>
+          <span className="md:hidden">Promote…</span>
+        </button>
+      )}
       {open ? (
         <Dialog
           title={`Promote “${project.name}” to a product?`}
@@ -1149,6 +1217,7 @@ function PauseButton({
   onAfterCycle: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const choices = pauseChoices(useKitMode() === 'simple', draining, 'header');
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -1193,15 +1262,8 @@ function PauseButton({
       </button>
       {open && (
         <div role="menu" className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
-          {item('Pause now', 'no automatic run starts; active runs go on', onPause)}
-          {item(
-            'Pause after cycle',
-            draining
-              ? 'already draining: see the line under the header'
-              : 'no new tasks; let running work merge and get tested, then pause',
-            onAfterCycle,
-            draining,
-          )}
+          {item(choices.now.label, choices.now.hint, onPause)}
+          {item(choices.after.label, choices.after.hint, onAfterCycle, draining)}
         </div>
       )}
     </div>

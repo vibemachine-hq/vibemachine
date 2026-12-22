@@ -133,7 +133,13 @@ import { IntegrationMcpProxy } from './integrations/mcp-proxy.js';
 import { McpRunTokens } from './integrations/mcp-run-tokens.js';
 import { IntegrationOpsService } from './integrations/ops.js';
 import { LiveSmokeService } from './integrations/live-smoke.js';
-import { AccountIntegrationAdapter } from './integrations/ai-accounts.js';
+import {
+  fileModelListStore,
+  MODEL_LIST_FIRST_MS,
+  MODEL_LIST_TICK_MS,
+  ProviderModels,
+} from './integrations/model-catalog.js';
+import { AccountIntegrationAdapter, checkApiKey, type FetchLike as ProviderFetch } from './integrations/ai-accounts.js';
 import { IntegrationService } from './integrations/service.js';
 import { registerGitLinkRoutes } from './api/git-links.js';
 import { ProviderSync, remoteName } from './git/provider-sync.js';
@@ -155,7 +161,15 @@ import { DesignReviewRouter } from './inbox/design-review-router.js';
 import { OwnerCheckBuilds } from './tasks/owner-check-build.js';
 import { registerLaneRoutes } from './api/lanes.js';
 import { LaneService } from './lanes/index.js';
-import { AccountProbes, AccountService, SetupTokens, type AccountMode } from './accounts/index.js';
+import {
+  AccountLoginChecks,
+  AccountProbes,
+  AccountService,
+  LOGIN_CHECK_FIRST_MS,
+  LOGIN_CHECK_INTERVAL_MS,
+  SetupTokens,
+  type AccountMode,
+} from './accounts/index.js';
 import {
   attachmentArtifacts,
   type AttachmentSources,
@@ -256,6 +270,7 @@ import { registerPipelineHooks, registerPipelineRoutes } from './api/pipelines.j
 import { PIPELINE_APPROVAL_KEY, PIPELINE_RUN_JOB, PipelineRunService } from './pipelines/executor.js';
 import { PipelineTriggers } from './pipelines/triggers.js';
 import { PipelineService } from './pipelines/service.js';
+import { pipelineSecretUses, renamePipelineSecret } from './pipelines/secret-uses.js';
 import type { PipelineTargets } from './pipelines/targets.js';
 import { KubernetesTarget } from './pipelines/targets/kubernetes.js';
 import { PortainerTarget } from './pipelines/targets/portainer.js';
@@ -325,6 +340,8 @@ import {
 import { GitProxyLimiter } from './git/proxy-limiter.js';
 import { GitProxyTracer } from './git/proxy-trace.js';
 import { SshBridge, type SshUpstream } from './git/ssh-bridge.js';
+import { httpReceivePackProbe, sshLsRemote, sshReceivePackProbe } from './git/poll.js';
+import type { ReceivePackProbe } from './git/repo-access.js';
 import { SshMerger, type SshMergeInput } from './git/ssh-merge.js';
 import { gitPushAncestry } from './git/push-ancestry.js';
 import {
@@ -344,6 +361,7 @@ import {
   parseCredential,
   reconcileBranchProtection,
   RemotePoller,
+  gitLsRemote,
   gitRemoteInfo,
   type LsRemote,
   remoteCredentialsEnv,
@@ -539,6 +557,18 @@ export interface AppDeps {
    * = no scheduled checks, and a check by hand reports that there is no source.
    */
   releaseSource?: ReleaseSource;
+  /**
+   * The periodic login check of Claude/Codex accounts (VM-2208): calls the providers' free endpoints every 6 h.
+   * `server.ts` turns it on (off for test masters unless `VIBEM_ACCOUNT_LOGIN_CHECK=1`); omitted (tests) = off.
+   */
+  accountLoginCheck?: boolean;
+  /**
+   * The daily read of Anthropic's model list with an API-key account (VM-2218). `server.ts` turns it on (off for test
+   * masters unless `VIBEM_MODEL_LIST_CHECK=1`); omitted (tests) = off.
+   */
+  modelListCheck?: boolean;
+  /** File of the provider's model list (`server.ts`: `<data dir>/provider-models.json`); in memory when omitted. */
+  modelListFile?: string;
   /** File for what the update check found (`server.ts`: `<data dir>/update-check.json`); in memory when omitted. */
   releaseStateFile?: string;
   /** Registry catalog for the cleanup and usage (task VM-317); the OCI distribution API when omitted. */
@@ -553,6 +583,16 @@ export interface AppDeps {
   lsRemote?: LsRemote;
   /** What a repo's remote has on add/change (task VM-69); a fake in tests. */
   remoteInfo?: typeof gitRemoteInfo;
+  /** `git ls-remote` over SSH of a repo's access test (VM-2176); a fake in tests without an SSH server. */
+  lsRemoteSsh?: (up: SshUpstream) => Promise<{ heads: Record<string, string> }>;
+  /**
+   * Push rights probes of a repo's access test (VM-2184): the receive-pack ref advertisement, nothing pushed. Default:
+   * the real probes, except where the matching ls-remote is a fake (`lsRemote` / `lsRemoteSsh`): then none.
+   */
+  pushProbeSsh?: (up: SshUpstream) => Promise<void>;
+  pushProbeHttp?: (remote: string, credential: { username: string; password: string }) => Promise<ReceivePackProbe>;
+  /** HTTP to the AI providers' model lists (API key checks, VM-1351/VM-2189); fetch by default, a fake in tests. */
+  providerFetch?: ProviderFetch;
   /** HTTP to Web Push services (task 86); fetch by default, a fake in tests. */
   pushTransport?: PushTransport;
   /** Runners of pipeline step targets (VM-988); absent = the real node, ssh and http targets (VM-848); fakes in tests. */
@@ -669,12 +709,19 @@ export async function buildApp({
   buildInfo,
   releaseSource,
   releaseStateFile,
+  accountLoginCheck = false,
+  modelListCheck = false,
+  modelListFile,
   registryCatalog,
   scheduler: schedulerEnabled = false,
   sampleMaster = false,
   webRoot = null,
   lsRemote,
   remoteInfo,
+  lsRemoteSsh,
+  pushProbeSsh,
+  pushProbeHttp,
+  providerFetch,
   pushTransport,
   pipelineTargets,
   pipelineTiming,
@@ -2113,6 +2160,7 @@ export async function buildApp({
         now,
         ...(secretVault ? { vault: secretVault } : {}),
         ...(bus ? { events: bus } : {}),
+        keyCheck: (provider, key) => checkApiKey(provider, key, { fetch: providerFetch }),
       })
     : undefined;
   // Limit pacing (VM-1809): why a project's dev runs are paced near an account window's limit, with `limits.pacing` on.
@@ -2148,7 +2196,13 @@ export async function buildApp({
         'adapter',
         new AccountIntegrationAdapter(provider, {
           account: (id) => db.repos.accounts.get(id),
-          ...(accountService ? { refused: (id, reason) => accountService.recordRefusedKey(id, reason) } : {}),
+          ...(providerFetch ? { fetch: providerFetch } : {}),
+          ...(accountService
+            ? {
+                refused: (id, reason) => accountService.recordRefusedKey(id, reason),
+                accepted: (id) => accountService.markChecked(id),
+              }
+            : {}),
         }),
       );
     }
@@ -2357,6 +2411,16 @@ export async function buildApp({
             env: renameMcpSecretRefs(m.env, from, to),
             headers: renameMcpSecretRefs(m.headers, from, to),
           });
+        }
+      },
+    );
+    // Pipelines (task VM-2190): step credentials, secret headers, `secrets` and webhook trigger keys.
+    inlineSecrets.addSource(
+      () => pipelineSecretUses(db.repos.pipelines.list(), (id) => db.repos.projects.get(id)?.slug),
+      (from, to) => {
+        for (const p of db.repos.pipelines.list()) {
+          const next = renamePipelineSecret(p, from, to);
+          if (next) db.repos.pipelines.update(p.id, next);
         }
       },
     );
@@ -2629,6 +2693,61 @@ export async function buildApp({
       });
       app.addHook('onClose', async () => void off());
     }
+  }
+  // The login checks (VM-2208) answer the owner's "Check login" (VM-2209) on every master; the periodic pass only with
+  // `accountLoginCheck`.
+  let accountLoginChecks: AccountLoginChecks | undefined;
+  if (accountService && nodeService) {
+    accountLoginChecks = new AccountLoginChecks({
+      accounts: accountService,
+      nodes: {
+        canCheckAccountAuth: (id) => nodeService.canCheckAccountAuth(id),
+        accountAuthCheck: (id, account) => nodeService.accountAuthCheck(id, account),
+        name: (id) => db?.repos.nodes.get(id)?.name,
+      },
+      ...(providerFetch ? { fetch: providerFetch } : {}),
+      now,
+      log: (msg, data) => app.log.warn(data ?? {}, msg),
+    });
+  }
+  if (accountLoginChecks && accountLoginCheck) {
+    const loginChecks = accountLoginChecks;
+    let loginTimer: NodeJS.Timeout | undefined;
+    const loginTick = () =>
+      void loginChecks.pass().catch((err: unknown) => app.log.warn({ err }, 'account login check failed'));
+    app.addHook('onReady', async () => {
+      loginTimer = setTimeout(() => {
+        loginTick();
+        loginTimer = setInterval(loginTick, LOGIN_CHECK_INTERVAL_MS);
+        loginTimer.unref();
+      }, LOGIN_CHECK_FIRST_MS);
+      loginTimer.unref();
+    });
+    app.addHook('onClose', async () => clearInterval(loginTimer));
+  }
+  // The provider's Claude models for the pickers (VM-2218), read daily with an API-key account.
+  const providerModels = accountService
+    ? new ProviderModels({
+        accounts: accountService,
+        ...(modelListFile ? { store: fileModelListStore(modelListFile) } : {}),
+        ...(providerFetch ? { fetch: providerFetch } : {}),
+        now,
+        log: (msg, data) => app.log.warn(data ?? {}, msg),
+      })
+    : undefined;
+  if (providerModels && modelListCheck) {
+    let modelTimer: NodeJS.Timeout | undefined;
+    const modelTick = () =>
+      void providerModels.refresh().catch((err: unknown) => app.log.warn({ err }, 'provider model list failed'));
+    app.addHook('onReady', async () => {
+      modelTimer = setTimeout(() => {
+        modelTick();
+        modelTimer = setInterval(modelTick, MODEL_LIST_TICK_MS);
+        modelTimer.unref();
+      }, MODEL_LIST_FIRST_MS);
+      modelTimer.unref();
+    });
+    app.addHook('onClose', async () => clearInterval(modelTimer));
   }
   if (accountService && nodeService) {
     accountProbes = new AccountProbes({
@@ -3644,7 +3763,34 @@ export async function buildApp({
       if (queued) app.log.info({ queued }, 'queued run merges left by the previous master process');
     });
   }
-  if (nodeService && mcpService) mcpService.nodes = nodeService;
+  if (nodeService && mcpService) {
+    mcpService.nodes = nodeService;
+    // The daily MCP re-check (VM-2193): servers runs get, on connected nodes whose last check is a day old. Hourly
+    // ticks (a node that was offline is caught up within the hour), the first 20 min after the start.
+    const mcp = mcpService;
+    let recheckTimer: NodeJS.Timeout | undefined;
+    let rechecking = false;
+    const recheckTick = () => {
+      if (rechecking) return;
+      rechecking = true;
+      void mcp
+        .recheckDue((msg, err) => app.log.warn({ err }, msg))
+        .then((ran) => {
+          if (ran.length) app.log.info({ checks: ran.length }, 'MCP servers re-checked');
+        })
+        .catch((err: unknown) => app.log.warn({ err }, 'MCP re-check failed'))
+        .finally(() => (rechecking = false));
+    };
+    app.addHook('onReady', async () => {
+      recheckTimer = setTimeout(() => {
+        recheckTick();
+        recheckTimer = setInterval(recheckTick, 3_600_000);
+        recheckTimer.unref();
+      }, 20 * 60_000);
+      recheckTimer.unref();
+    });
+    app.addHook('onClose', async () => clearTimeout(recheckTimer));
+  }
   // MCP installs on nodes run as jobs (task 257).
   if (jobs && mcpService) jobs.register(MCP_INSTALL_JOB, mcpInstallRunner(mcpService));
   // Device logins on nodes (task 281): completion updates the account's node login state.
@@ -4246,6 +4392,26 @@ export async function buildApp({
         );
       }
       if (db) {
+        // Host keys and ssh ls-remote of the access tests (VM-2176 repos, VM-2185 remotes before their project).
+        const accessBase = {
+          hosts: db.repos.knownHosts,
+          ...(pipelineSsh?.keyscan ? { keyscan: pipelineSsh.keyscan } : {}),
+          lsRemoteSsh: (up: SshUpstream) =>
+            (lsRemoteSsh ?? ((u: SshUpstream) => sshLsRemote({ dir: join(env.dataDir, 'ssh-access') }, u)))(up),
+          recheck: (remote: string, projectId: string | null) =>
+            knownHosts?.recheck(remote, projectId) ?? Promise.resolve(),
+          // Push rights over ssh (VM-2184): receive-pack's ref advertisement, nothing pushed.
+          ...(pushProbeSsh || !lsRemoteSsh
+            ? {
+                pushProbeSsh: (up: SshUpstream) =>
+                  (
+                    pushProbeSsh ??
+                    ((u: SshUpstream) => sshReceivePackProbe({ dir: join(env.dataDir, 'ssh-access') }, u))
+                  )(up),
+              }
+            : {}),
+          ...(bus ? { events: bus } : {}),
+        };
         const repoService = new RepoService({
           db,
           git: gitProvider,
@@ -4267,12 +4433,68 @@ export async function buildApp({
             return (remoteInfo ?? gitRemoteInfo)(remote, cred ?? { username: '', password: '' });
           },
         });
+        // The credential an http(s) repo's access test uses (VM-2176): its own, else the provider's for hosted repos.
+        const accessCredential = async (repo: Repo) => {
+          const cred =
+            repo.credential && secretVault?.get(repo.credential)
+              ? parseCredential(secretVault.reveal(repo.credential))
+              : repo.provider_access
+                ? ((await projectGit.forProject(repo.project_id).gitCredential?.()) ?? null)
+                : null;
+          return cred ?? { username: '', password: '' };
+        };
+        // No `cause`: the original message holds the credential this one masks.
+        const masked = (err: unknown, c: { password: string }) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          return new Error(c.password ? msg.split(c.password).join('***') : msg);
+        };
         registerRepoRoutes(
           api,
           { repos: db.repos },
           repoService,
           jobs,
-          { repos: db.repos, ...(deployKeys ? { deployKeys } : {}), ...(knownHosts ? { knownHosts } : {}) },
+          {
+            repos: db.repos,
+            ...(deployKeys ? { deployKeys } : {}),
+            ...(knownHosts ? { knownHosts } : {}),
+            // "Test access" (VM-2176): ls-remote from the master with what runs use.
+            access: {
+              ...accessBase,
+              sshKey: (repo) => {
+                const up = sshUpstreamOf(repo);
+                return { key: up.key, secret: repo.credential };
+              },
+              lsRemoteHttp: async (repo) => {
+                const c = await accessCredential(repo);
+                try {
+                  return { heads: await (lsRemote ?? gitLsRemote)(repo.remote, c) };
+                } catch (err) {
+                  throw masked(err, c);
+                }
+              },
+              ...(pushProbeHttp || !lsRemote
+                ? {
+                    pushProbeHttp: async (repo: Repo) => {
+                      const c = await accessCredential(repo);
+                      try {
+                        return await (pushProbeHttp ?? httpReceivePackProbe)(repo.remote, c);
+                      } catch (err) {
+                        throw masked(err, c);
+                      }
+                    },
+                  }
+                : {}),
+              // Branch protection of merge_to through the linked integration (VM-2184): repos the provider hosts for
+              // the project, as its merges see them.
+              branchAccess: async (repo: Repo, branch: string) => {
+                const name = repo.provider_access ? remoteName(repo) : null;
+                if (!name) return null;
+                const git = projectGit.forProject(repo.project_id);
+                if (!git.branchPushAccess) return null;
+                return { provider: git.name, access: await git.branchPushAccess(name, branch) };
+              },
+            },
+          },
           inlineSecrets,
         );
         registerGitAccountRoutes(
@@ -4291,7 +4513,16 @@ export async function buildApp({
           {
             repos: db.repos,
             ...(providerSync ? { sync: providerSync } : {}),
-            ...(secretVault ? { webhooks: { vault: secretVault, gitFor: projectGit, baseUrl: env.gitBaseUrl } } : {}),
+            ...(secretVault
+              ? {
+                  webhooks: {
+                    vault: secretVault,
+                    gitFor: projectGit,
+                    baseUrl: env.gitBaseUrl,
+                    ...(integrationPoller ? { deliveries: integrationPoller } : {}),
+                  },
+                }
+              : {}),
           },
         );
         // Git server webhooks (Gitea, GitHub, GitLab; tasks VM-14, VM-781): public, authenticated by the delivery.
@@ -4303,7 +4534,12 @@ export async function buildApp({
             gitFor: projectGit,
             ...(ciRuns ? { ciRuns } : {}),
             tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
-            ...(integrationPoller ? { delivered: (id: string) => integrationPoller.noteWebhook(id) } : {}),
+            ...(integrationPoller
+              ? {
+                  delivered: (id: string) => integrationPoller.noteWebhook(id),
+                  rejected: (id: string) => integrationPoller.noteRejected(id),
+                }
+              : {}),
             ...(bus ? { events: bus } : {}),
             log: (msg, data) => app.log.warn(data ?? {}, msg),
           }).register(api);
@@ -4317,6 +4553,8 @@ export async function buildApp({
             repos: db.repos,
             ...(secretVault ? { vault: secretVault } : {}),
             ...(lsRemote ? { lsRemote } : {}),
+            remoteAccess: accessBase,
+            ...(pushProbeHttp || !lsRemote ? { pushProbeHttp: pushProbeHttp ?? httpReceivePackProbe } : {}),
           },
         );
         if (integrationService) {
@@ -4943,6 +5181,8 @@ export async function buildApp({
               node,
               pins: hostKeyPins,
               hostKeys,
+              // The dry-run's login to ssh:// engines (VM-2192) uses the ssh target's binary.
+              ...(pipelineSsh?.sshBin ? { sshBin: pipelineSsh.sshBin } : {}),
               // Docker-host integrations (VM-1157).
               ...(integrationService
                 ? { integration: (ref: string, projectId: string | null) => integrationService.forStep(ref, projectId) }
@@ -5155,6 +5395,10 @@ export async function buildApp({
           ...(secretVault ? { vault: secretVault } : {}),
           ...(pushTransport ? { transport: pushTransport } : {}),
           onError: (err: unknown) => app.log.warn({ err }, 'notification failed'),
+          // A send's result is the channel's health (VM-2188): failures raise "Integration X is failing".
+          ...(integrationService
+            ? { onDelivery: (channel, outcome) => integrationService.noteDelivery(channel, outcome) }
+            : {}),
         });
         // Telegram (task 88): same routing; button presses and replies answer inbox items as the owner.
         const telegram = new TelegramChannel({
@@ -5464,7 +5708,17 @@ export async function buildApp({
       }
       if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus, inlineSecrets);
       if (db && accountService) {
-        registerAccountRoutes(api, { repos: db.repos }, accountService, nodeService, bus, accountProbes, setupTokens);
+        registerAccountRoutes(
+          api,
+          { repos: db.repos },
+          accountService,
+          nodeService,
+          bus,
+          accountProbes,
+          setupTokens,
+          accountLoginChecks,
+          providerModels,
+        );
       }
       if (db) {
         // Container registry test through a node (task VM-206).

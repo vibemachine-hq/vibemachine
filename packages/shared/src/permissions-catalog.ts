@@ -235,6 +235,9 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     edit: ctl('Add, change, sync and remove project repos'),
     admin: owner('Push credentials, deploy key, git account, webhooks and the git provider of the project'),
     known_hosts: owner('Read, accept and remove known SSH hosts; test git remotes'),
+    // VM-2179: its own capability (not known_hosts, whose other routes name no project), so the allow_all preset can
+    // give a project controller the test of its own repos.
+    test_access: owner('Test a project repo’s remote and pin its SSH host key'),
   },
   nodes: {
     // VM-1942: the resource history (CPU, memory, heap, temperature) is node state: every role reads it.

@@ -7,7 +7,25 @@ import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { INTEGRATIONS_KEY } from '../integrations/query.js';
+import { renderBothModes } from '../../ui/renderModes.js';
+import type { ConfigEditing } from '../../ui/ConfigEditor.js';
+import { rowsOf } from '../../ui/config.js';
 import { GLOBAL_CONFIG_KEY, GlobalSettings } from './GlobalSettings.js';
+import { NotificationTableCard } from './NotificationsSettings.js';
+
+const noEditing: ConfigEditing = {
+  pending: new Map(),
+  selected: null,
+  select: () => undefined,
+  edit: () => undefined,
+  undo: () => undefined,
+  discard: () => undefined,
+  submit: () => undefined,
+  saving: false,
+  error: null,
+  invalid: false,
+  fieldErrors: new Map(),
+};
 
 const now = new Date().toISOString();
 
@@ -44,6 +62,7 @@ const row = (name: string, o: Partial<Integration> = {}) =>
     kinds: ['notify'],
     source: 'owner',
     enabled: true,
+    health: { state: 'ok', error: null, checked_at: null, since: null, failures: 0 },
     ...o,
   }) as Integration;
 
@@ -87,6 +106,45 @@ describe('notification routing by integration name (VM-1353)', () => {
     const cells = table.match(cell) ?? [];
     expect(cells).toHaveLength(NOTIFY_EVENTS.length);
     expect(cells.filter((c) => c.includes('checked'))).toHaveLength(1);
+  });
+
+  it("the last delivery row shows each channel's; a failed one is named under the table with its error (VM-2188)", () => {
+    const at = new Date(Date.now() - 3 * 60_000).toISOString();
+    const html = render(doc({ inbox_blocking: ['webpush', 'ntfy', 'ntfy-phone', 'pager'] }), [
+      row('ntfy', {
+        health: {
+          state: 'degraded',
+          error: '403',
+          checked_at: at,
+          since: at,
+          failures: 1,
+          delivery: { at, ok: false, error: 'ntfy answered 403 forbidden' },
+        },
+      }),
+      row('ntfy-phone', {
+        health: {
+          state: 'ok',
+          error: null,
+          checked_at: at,
+          since: at,
+          failures: 0,
+          delivery: { at, ok: true, error: null },
+        },
+      }),
+      row('pager'),
+    ]);
+    const table = html.slice(html.indexOf('aria-label="Notification routing"'));
+    expect(table).toContain('Last delivery');
+    const cell = (key: string) =>
+      (new RegExp(`data-delivery="${key}"[^>]*>(.*?)</td>`).exec(table)?.[1] ?? '').replace(/<[^>]+>/g, '');
+    expect(cell('ntfy')).toBe('failed3 min ago');
+    expect(cell('ntfy-phone')).toBe('ok3 min ago');
+    expect(cell('pager')).toBe('none yet');
+    expect(html).toContain('role="alert"');
+    expect(html.replace(/<!-- -->/g, '')).toContain(
+      'ntfy: the last notification (3 min ago) was not delivered: ntfy answered 403 forbidden. Fix it under',
+    );
+    expect(html).not.toContain('ntfy-phone: the last notification');
   });
 
   it('a disabled integration that is still routed keeps its column, struck through', () => {
@@ -145,5 +203,45 @@ describe('notification routing by integration name (VM-1353)', () => {
     const bothFoot = both.slice(both.indexOf('Approve from here'));
     expect(bothFoot.match(/aria-label="Approve from ntfy"/g)).toHaveLength(1);
     expect(bothFoot).toContain('as ntfy');
+  });
+});
+
+describe('NotificationTableCard in simple mode (VM-2206)', () => {
+  const both = (routes: Record<string, string[]>, approvals: Record<string, boolean> = {}) => {
+    const r = rowsOf(doc(routes, approvals));
+    return renderBothModes(<NotificationTableCard rows={r} editing={noEditing} />, {
+      seed: (c) => c.setQueryData(INTEGRATIONS_KEY, []),
+    });
+  };
+  const events = (html: string) =>
+    [...html.matchAll(/data-setting="notifications\.routes\.([a-z_]+)"/g)].map((m) => m[1]);
+  const main = (html: string) => html.slice(0, Math.max(0, html.indexOf('More events')) || html.length);
+
+  it('six events in the table; the others and Approve from here behind a closed "More events"; no how-it-works note', () => {
+    const { simple, expert } = both({ inbox_blocking: ['webpush'] }, { webpush: false, ntfy: false });
+    expect(events(main(simple))).toEqual([
+      'inbox_blocking',
+      'inbox_approval',
+      'inbox_question',
+      'run_failed',
+      'account_limit',
+      'digest',
+    ]);
+    const fold = simple.slice(simple.indexOf('More events'));
+    expect(events(fold)).toEqual(['inbox_assumption', 'milestone_done', 'node_offline', 'health']);
+    expect(fold).toContain('Approve from here');
+    expect(main(simple)).not.toContain('Approve from here');
+    expect(simple).not.toContain('A channel is on where a row ticks it');
+    // Expert: as before.
+    expect(events(expert)).toEqual([...NOTIFY_EVENTS]);
+    expect(expert).not.toContain('More events');
+    expect(expert).toContain('A channel is on where a row ticks it');
+  });
+
+  it('a ticked on-demand event and approvals in use stay in the table', () => {
+    const { simple } = both({ node_offline: ['webpush'] }, { webpush: true });
+    expect(events(main(simple))).toContain('node_offline');
+    expect(main(simple)).toContain('Approve from here');
+    expect(events(simple.slice(simple.indexOf('More events')))).not.toContain('node_offline');
   });
 });

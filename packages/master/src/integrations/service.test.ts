@@ -1,7 +1,7 @@
 // Integration health (SPEC §17.44.3, task VM-817): one failure = degraded, two in a row = failing with one health
 // inbox item `integration:<id>`; a revoked credential fails at once; the next success resolves it. Checks run every
 // `integrations.health_minutes` (0 = off) and only for enabled integrations with an adapter.
-import { ExtensionRegistry, integrationHealthKey } from '@vibem/shared';
+import { ExtensionRegistry, integrationHealthKey, integrationScopeKey, roleScopeGaps } from '@vibem/shared';
 import { FakeIntegrationAdapter } from '@vibem/shared/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
@@ -9,13 +9,14 @@ import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/index.js';
 import { Redactor } from '../redact.js';
 import { InlineSecrets, SecretVault } from '../secrets/index.js';
-import { IntegrationService, nextHealth } from './service.js';
+import { IntegrationService, nextHealth, scopeGapText } from './service.js';
 
 const TOKEN = 'fake-health-token-value-2024';
 
 describe('integration health (VM-817)', () => {
   let mdb: MasterDatabase;
   let adapter: FakeIntegrationAdapter;
+  let notifier: FakeIntegrationAdapter;
   let service: IntegrationService;
   let clock: number;
   let minutes: number;
@@ -25,7 +26,8 @@ describe('integration health (VM-817)', () => {
     clock = Date.parse('2026-12-06T10:00:00Z');
     minutes = 15;
     adapter = new FakeIntegrationAdapter('fakehub', ['git']);
-    const registry = new ExtensionRegistry().register('adapter', adapter);
+    notifier = new FakeIntegrationAdapter('fakenotify', ['notify']);
+    const registry = new ExtensionRegistry().register('adapter', adapter).register('adapter', notifier);
     const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
     const vault = new SecretVault({ repos: mdb.repos, key: Buffer.alloc(32, 3), redactor: new Redactor() });
     service = new IntegrationService({
@@ -126,6 +128,150 @@ describe('integration health (VM-817)', () => {
     expect(openItems()).toHaveLength(1);
     service.delete(hub.id, 'owner');
     expect(openItems()).toHaveLength(0);
+  });
+
+  // VM-2188: a notification that fails to send counts as a failed check of its channel; a later send resolves it.
+  it('failed sends degrade, then fail the channel with an item; a passing check keeps it, a later send resolves it', async () => {
+    const ch = service.create(
+      {
+        name: 'phone',
+        provider: 'fakenotify',
+        url: 'https://notify.example.com',
+        auth: { method: 'token', secret: { value: TOKEN } },
+      },
+      'owner',
+    );
+    expect(service.noteDelivery('phone', { ok: false, error: `answered 403 forbidden for ${TOKEN}` })).toMatchObject({
+      state: 'degraded',
+      failures: 1,
+      delivery: { at: '2026-12-06T10:00:00.000Z', ok: false, error: 'answered 403 forbidden for ***' },
+    });
+    expect(openItems()).toHaveLength(0);
+    // The service answers its check, but the send still failed: no recovery from a check.
+    clock += 60_000;
+    expect(await service.checkHealth(ch.id)).toMatchObject({
+      state: 'degraded',
+      checked_at: '2026-12-06T10:01:00.000Z',
+    });
+    expect(service.noteDelivery('phone', { ok: false, error: 'answered 403 forbidden' })).toMatchObject({
+      state: 'failing',
+      failures: 2,
+    });
+    const items = openItems();
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ dedup_key: integrationHealthKey(ch.id), title: 'Integration phone is failing' });
+    expect(items[0]?.context).toContain('do not arrive');
+    // More failed sends: still one item.
+    service.noteDelivery('phone', { ok: false, error: 'answered 403 forbidden' });
+    expect(openItems()).toHaveLength(1);
+    expect(await service.checkHealth(ch.id)).toMatchObject({ state: 'failing' });
+
+    clock += 60_000;
+    expect(service.noteDelivery('phone', { ok: true })).toMatchObject({
+      state: 'ok',
+      failures: 0,
+      delivery: { at: '2026-12-06T10:02:00.000Z', ok: true, error: null },
+    });
+    expect(openItems()).toHaveLength(0);
+    // A check keeps the last delivery; the API shows it.
+    clock += 60_000;
+    await service.checkHealth(ch.id);
+    expect(service.get('phone').health.delivery).toMatchObject({ ok: true, at: '2026-12-06T10:02:00.000Z' });
+    expect(JSON.stringify(mdb.repos.inbox.list({}))).not.toContain(TOKEN);
+  });
+
+  it('a built-in channel name finds its row; an unknown, disabled or non-notify target is ignored (VM-2188)', async () => {
+    const hub = add('hub');
+    expect(service.noteDelivery('hub', { ok: false, error: 'x' })).toBeNull();
+    expect(service.get(hub.id).health.delivery).toBeUndefined();
+    expect(service.noteDelivery('ntfy', { ok: false, error: 'x' })).toBeNull(); // no ntfy row
+    expect(service.noteDelivery('nobody', { ok: true })).toBeNull();
+    const ntfy = service.create(
+      { name: 'ntfy', provider: 'ntfy', url: 'https://ntfy.example.com', settings: { topic: 't' } },
+      'owner',
+    );
+    expect(service.noteDelivery('ntfy', { ok: false, error: 'ntfy answered 403 forbidden' })).toMatchObject({
+      state: 'degraded',
+    });
+    expect(service.get(ntfy.id).health.delivery).toMatchObject({ ok: false, error: 'ntfy answered 403 forbidden' });
+    service.patch(ntfy.id, { enabled: false }, undefined, 'owner');
+    expect(service.noteDelivery('ntfy', { ok: true })).toBeNull();
+  });
+
+  it('a full Test clears a failed send; a check or a Test with missing scopes does not (VM-2188)', async () => {
+    const ch = service.create({ name: 'phone', provider: 'fakenotify', url: 'https://notify.example.com' }, 'owner');
+    service.noteDelivery('phone', { ok: false, error: '403' });
+    service.noteDelivery('phone', { ok: false, error: '403' });
+    expect(openItems()).toHaveLength(1);
+    notifier.missing = { send: ['publish'] };
+    await service.test(ch.id, 'owner');
+    expect(service.get(ch.id).health.state).toBe('failing');
+    notifier.missing = {};
+    expect((await service.test(ch.id, 'owner')).ok).toBe(true);
+    expect(service.get(ch.id).health).toMatchObject({ state: 'ok', delivery: { ok: false } });
+    expect(openItems()).toHaveLength(0);
+  });
+
+  it('a scope a role needs makes health degraded with one inbox item; other scopes stay informational (VM-2187)', async () => {
+    const hub = add('hub');
+    // pull_requests is not what the git role needs: ok, no item.
+    adapter.missing = { pull_requests: ['pull_requests: write'] };
+    await service.test(hub.id, 'owner');
+    expect(service.get(hub.id).health.state).toBe('ok');
+    expect(openItems()).toHaveLength(0);
+    // A token that cannot push: degraded, one item naming the scope and where to grant it; a periodic check keeps it.
+    adapter.missing = { push: ['write:repository'], pull_requests: ['pull_requests: write'] };
+    expect((await service.test(hub.id, 'owner')).ok).toBe(true);
+    expect(service.get(hub.id).health).toMatchObject({
+      state: 'degraded',
+      error: 'missing scope write:repository (push, git)',
+      failures: 0,
+    });
+    await service.checkHealth(hub.id);
+    await service.test(hub.id, 'owner');
+    const items = openItems();
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ dedup_key: integrationScopeKey(hub.id) });
+    expect(items[0]!.title).toBe('Integration hub lacks a scope: write:repository');
+    expect(items[0]!.context).toContain('- push (git): missing write:repository');
+    expect(items[0]!.context).toContain('vibem integration set hub --token -');
+    expect(items[0]!.context).not.toContain('pull_requests');
+    expect(service.get(hub.id).health.state).toBe('degraded');
+    // The scope granted: ok again, the item resolved.
+    adapter.missing = {};
+    await service.test(hub.id, 'owner');
+    expect(service.get(hub.id).health.state).toBe('ok');
+    expect(openItems()).toHaveLength(0);
+  });
+
+  it('a notify channel whose token may not publish is degraded (VM-2187); a failing send without a scope is not a gap', () => {
+    expect(
+      roleScopeGaps(['notify'], [{ name: 'send', ok: false, missing_scopes: ['write:alerts'], detail: null }]),
+    ).toEqual([{ capability: 'send', kind: 'notify', missing_scopes: ['write:alerts'], detail: null }]);
+    // Web push without a device yet, a registry without a login: no scope named, no gap.
+    expect(roleScopeGaps(['notify'], [{ name: 'send', ok: false, missing_scopes: [], detail: 'no devices' }])).toEqual(
+      [],
+    );
+    expect(
+      roleScopeGaps(['tracker'], [{ name: 'issues.write', ok: false, missing_scopes: ['write:issue'], detail: null }]),
+    ).toEqual([]);
+    expect(
+      scopeGapText([
+        { capability: 'push', kind: 'git', missing_scopes: ['write:repository'], detail: null },
+        { capability: 'merge', kind: 'git', missing_scopes: ['write:repository'], detail: null },
+      ]),
+    ).toBe('missing scope write:repository (push, git; merge, git)');
+    // A registry nodes cannot pull from (VM-2191): the words of the test, not "missing scope pull token".
+    const pull = {
+      capability: 'registry.pull',
+      kind: 'registry' as const,
+      missing_scopes: ['pull token'],
+      detail: 'nodes will not be able to pull: add a pull token',
+    };
+    expect(scopeGapText([pull])).toBe('nodes will not be able to pull: add a pull token');
+    expect(
+      scopeGapText([pull, { capability: 'registry.push', kind: 'registry', missing_scopes: ['push'], detail: null }]),
+    ).toBe('nodes will not be able to pull: add a pull token; missing scope push (registry.push, registry)');
   });
 
   it('forStep gives pipeline targets provider, url, token name, settings and enabled, honouring allowed_projects (VM-850)', () => {

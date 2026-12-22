@@ -1,0 +1,121 @@
+Shop
+active
+shop · prio 0 · 0 repos
+Needs you
+2
+Pause
+Run now
+
+Running: dev run · node pi5-master unreachable · last seen 2 min ago
+
+Dev phase · 36 min of 4 h: more dev work
+
+Limits
+claude-max weekly lasts until ~Tue 16:45 at this pace
+·codex-pi limited until 16:36
+
+Controller
+Board2
+Runs1 live
+Settings
+Work cycle · last 7 days
+run-end merge conflicts 0 %
+Models · last 30 days
+no ended work runs
+Flaky tests · last 30 days
+no flaky tests
+All
+Active
+Succeeded
+Failed
+Stopped
+All modes
+dev
+test
+merge
+controller
+chat
+6 runs
+Run
+	Status
+	Node · account
+	Model
+	Started
+	Tasks
+	Duration
+	Tokens
+	Cost
+
+
+chat
+run mpzgc9zh
+	
+stopped
+	
+pi5-master
+claude-max
+	
+claude-sonnet-5-5
+medium
+	14 min ago	–	20m	6.0k / 1.2k	$0.12
+
+chat
+run f6c35v01
+	
+sleeping
+	
+pi5-master
+claude-max
+	
+claude-sonnet-5-5
+medium
+	14 min ago	–	20m	6.0k / 1.2k	$0.12
+
+controller
+run 2ykzqknx
+	
+sleeping
+	
+pi5-master
+claude-max
+	
+claude-sonnet-5-5
+medium
+	14 min ago	–	20m	6.0k / 1.2k	$0.12
+
+dev
+run s4q4qc17
+	
+running
+node offline
+	
+pi5-master
+claude-max
+	
+claude-opus-5-5
+medium
+	36 min ago	1	35m	48k / 9.6k	$0.96
+
+controller
+run v9xxb06j
+	
+failed
+	
+pi5-master
+claude-max
+	
+claude-sonnet-5-5
+medium
+	2 h ago	–	20m	6.0k / 1.2k	$0.12
+
+controller
+run zhcccda7
+	
+stopped
+	
+pi5-master
+claude-max
+	
+claude-sonnet-5-5
+medium
+	5 h ago	–	20m	6.0k / 1.2k	$0.12

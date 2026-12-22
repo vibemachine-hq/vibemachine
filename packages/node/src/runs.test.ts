@@ -2,7 +2,7 @@
 import { RunPeaks } from './run-peaks.js';
 import { execFileSync } from 'node:child_process';
 import { createServer, request as httpRequest } from 'node:http';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -31,6 +31,7 @@ import {
   readProxyUrl,
   RUN_GIT_STATUS_CACHE_MS,
   RUN_MASTER_CA_PATH,
+  RUN_STDIN_DIR,
   RunExecutor,
   runDockerSocketPath,
   type RunChannel,
@@ -615,6 +616,14 @@ describe('RunExecutor', () => {
     expect(spec.secretEnv?.VIBEM_GIT_PUSH_TOKEN).toBeUndefined();
     expect(JSON.stringify(spec.env)).not.toMatch(/git-read-tok|sentry-secret|git-push-tok/);
     expect(logs).toContain(`run ${RUN}: MCP server pusher skipped: needs VIBEM_GIT_PUSH_TOKEN in the run env`);
+    // …and in the run's own log as a warning (VM-2193).
+    expect(steps).toContainEqual(
+      expect.objectContaining({
+        step: 'tools',
+        state: 'warn',
+        detail: expect.stringMatching(/^MCP server left out of this session: pusher \(needs VIBEM_GIT_PUSH_TOKEN/),
+      }),
+    );
   });
 
   it('MCP servers (task 292): codex gets -c mcp_servers overrides and no file in CODEX_HOME', async () => {
@@ -5075,7 +5084,7 @@ describe('salvage of lost runs after a node restart (VM-155)', () => {
   describe('re-adoption of running Docker runs (VM-1661)', () => {
     /** Docker-like run containers that outlive the node process: a later executor adopts them by id. */
     class Containers implements Runtime {
-      readonly name = 'docker';
+      constructor(readonly name = 'docker') {}
       readonly capabilities = {
         isolation: 'container' as const,
         resourceLimits: true,
@@ -5085,15 +5094,33 @@ describe('salvage of lost runs after a node restart (VM-155)', () => {
       };
       readonly boxes = new Map<
         string,
-        { runId: string; labels: Record<string, string>; log: string[]; exit?: RuntimeExit; wake: Set<() => void> }
+        {
+          runId: string;
+          labels: Record<string, string>;
+          log: string[];
+          exit?: RuntimeExit;
+          wake: Set<() => void>;
+          /** Live input written to the session (VM-1673). */
+          input: string[];
+          stdinRelay?: RuntimeSpecLike['stdinRelay'];
+        }
       >();
+      /** What each adoption was asked for (VM-1673). */
+      readonly adopted: { id: string; skipLines?: number; cursor?: string; stdinDir?: string }[] = [];
       private n = 0;
       /** Bumped when the node process "dies": its handles never see more output. */
       private generation = 0;
       start(spec: RuntimeSpecLike): Promise<RuntimeHandle> {
         const id = `c${++this.n}`;
-        this.boxes.set(id, { runId: spec.runId, labels: { ...spec.labels }, log: [], wake: new Set() });
-        return Promise.resolve(this.handle(id, 0));
+        this.boxes.set(id, {
+          runId: spec.runId,
+          labels: { ...spec.labels },
+          log: [],
+          wake: new Set(),
+          input: [],
+          ...(spec.stdinRelay ? { stdinRelay: spec.stdinRelay } : {}),
+        });
+        return Promise.resolve(this.handle(id, 0, spec.stdinOpen === true));
       }
       print(id: string, ...lines: string[]): void {
         this.boxes.get(id)!.log.push(...lines);
@@ -5116,17 +5143,25 @@ describe('salvage of lost runs after a node restart (VM-155)', () => {
           })),
         );
       }
-      adopt(id: string, opts: { skipLines?: number } = {}): Promise<RuntimeHandle & { running: boolean }> {
+      adopt(
+        id: string,
+        opts: { skipLines?: number; cursor?: string; stdinDir?: string } = {},
+      ): Promise<RuntimeHandle & { running: boolean }> {
         if (!this.boxes.has(id)) return Promise.reject(new Error(`no such container: ${id}`));
-        return Promise.resolve(this.handle(id, opts.skipLines ?? 0));
+        this.adopted.push({ id, ...opts });
+        // A runtime with a cursor of its own (the host runtime's byte offsets): `at:<n>`.
+        const at = /^at:(\d+)$/.exec(opts.cursor ?? '');
+        return Promise.resolve(this.handle(id, at ? Number(at[1]) : (opts.skipLines ?? 0), !!opts.stdinDir));
       }
       private notify(id: string): void {
         const box = this.boxes.get(id)!;
         for (const w of box.wake) w();
         box.wake.clear();
       }
-      private handle(id: string, skip: number): RuntimeHandle & { running: boolean } {
+      private handle(id: string, skip: number, input = false): RuntimeHandle & { running: boolean } {
         const box = this.boxes.get(id)!;
+        let i = skip;
+        const host = this.name === 'host';
         const gen = this.generation;
         const alive = () => gen === this.generation;
         const next = () => new Promise<void>((r) => box.wake.add(r));
@@ -5137,8 +5172,18 @@ describe('salvage of lost runs after a node restart (VM-155)', () => {
         return {
           id,
           running: !box.exit,
+          ...(host ? { cursor: () => `at:${i}` } : {}),
+          ...(input
+            ? {
+                write: (data: string) => {
+                  if (!alive()) return false;
+                  box.input.push(data);
+                  return true;
+                },
+                endInput: () => undefined,
+              }
+            : {}),
           async *output() {
-            let i = skip;
             for (;;) {
               if (!alive()) await new Promise(() => undefined);
               if (i < box.log.length) {
@@ -5318,10 +5363,151 @@ describe('salvage of lost runs after a node restart (VM-155)', () => {
       });
       expect(await second.adoptRuns()).toEqual([RUN]);
       await until(() => existsSync(socket));
+      // The proxy listens in readopt(); the run turns adoptable again a few awaits later, when its tracking starts
+      // (VM-2213: asserting right after the socket appeared raced that).
+      await until(() => second.adoptableRuns().length > 0);
       expect(second.adoptableRuns()).toEqual([RUN]);
       boxes.finish('c1', 0);
       await until(() => reported.length === 1);
       expect(existsSync(socket)).toBe(false);
+    });
+
+    it('host runs (VM-1673): a restarted node re-adopts the systemd unit through the host runtime, from its cursor', async () => {
+      const boxes = new Containers();
+      const units = new Containers('host');
+      const first = executorWith(boxes, { adoptSaveMs: 5, hostRuntime: units });
+      const seen: string[] = [];
+      first.attach({
+        ...channel,
+        runEvent: (_id, line) => {
+          seen.push(line);
+          return Promise.resolve();
+        },
+      });
+      await first.start(run({ repos: [repo, ref], runtime: 'host' }));
+      await until(() => units.boxes.size === 1);
+      expect(first.hostShellOf(RUN)).not.toBeNull();
+      units.print('c1', 'one', 'two');
+      await until(() => seen.length === 2 && adoptState()?.lines === 2);
+      const saved = JSON.parse(readFileSync(stateFile(), 'utf8')).adopt as { cursor?: string; host?: unknown };
+      expect(saved.cursor).toBe('at:2');
+      expect(saved.host).toEqual(first.hostShellOf(RUN));
+      expect(first.adoptableRuns()).toEqual([RUN]);
+      die(first, units);
+      units.print('c1', 'three');
+      const second = executorWith(boxes, { adoptSaveMs: 5, adoptRetryMs: 5, hostRuntime: units });
+      const after: string[] = [];
+      const reported: NodeRunExitMessage[] = [];
+      second.attach({
+        ...channel,
+        requestSecrets: () => Promise.resolve(freshCreds),
+        runEvent: (_id, line) => {
+          after.push(line);
+          return Promise.resolve();
+        },
+        reportRun: (msg) => (msg.type === 'run.exit' ? reported.push(msg) : undefined),
+      });
+      expect(await second.adoptRuns()).toEqual([RUN]);
+      // Through the host runtime, from where the dead process stood; Docker is not asked.
+      await until(() => units.adopted.length === 1);
+      expect(units.adopted).toEqual([{ id: 'c1', skipLines: 2, cursor: 'at:2' }]);
+      expect(boxes.adopted).toEqual([]);
+      expect(second.hostShellOf(RUN)).toEqual(saved.host);
+      await until(() => after.length === 1);
+      expect(after).toEqual(['three']);
+      units.finish('c1', 0);
+      await until(() => reported.length === 1);
+      expect(reported[0]).toMatchObject({ exit_code: 0 });
+      expect(existsSync(stateFile())).toBe(false);
+    });
+
+    it('live input (VM-1673): a session with a stdin relay takes steer again after the restart', async () => {
+      const boxes = new Containers();
+      const sessions = join(tmp, 'relay-sessions');
+      const withRelay = (extra: Partial<RunExecutorOptions> = {}) => {
+        const ex = executorWith(boxes, { adoptSaveMs: 5, adoptRetryMs: 5, stdinRelay: true, ...extra });
+        const opts = (ex as unknown as { opts: RunExecutorOptions }).opts;
+        const prepare = opts.workspace.prepare.bind(opts.workspace);
+        return new RunExecutor({
+          ...opts,
+          workspace: {
+            ...opts.workspace,
+            prepare: async (input) => ({ ...(await prepare(input)), dir: join(sessions, input.sessionId, 'ws') }),
+          },
+        });
+      };
+      const first = withRelay();
+      first.attach(channel);
+      await first.start(run({ repos: [repo, ref], provider: 'claude', model: 'claude-haiku-5-5' }));
+      await until(() => boxes.boxes.size === 1 && adoptState() !== undefined);
+      const io = join(sessions, RUN, 'io');
+      // The relay dir with its named pipe, mounted into the container; the state names it for the next process.
+      expect(boxes.boxes.get('c1')!.stdinRelay).toEqual({ dir: io, target: RUN_STDIN_DIR });
+      expect(statSync(join(io, 'stdin')).isFIFO()).toBe(true);
+      expect((JSON.parse(readFileSync(stateFile(), 'utf8')).adopt as { stdinDir?: string }).stdinDir).toBe(io);
+      await first.steer(RUN, 'before', 'owner');
+      expect(boxes.boxes.get('c1')!.input.at(-1)).toContain('before');
+      die(first, boxes);
+      const second = withRelay();
+      second.attach({ ...channel, requestSecrets: () => Promise.resolve(freshCreds) });
+      expect(await second.adoptRuns()).toEqual([RUN]);
+      await until(() => boxes.adopted.length === 1);
+      expect(boxes.adopted).toEqual([{ id: 'c1', skipLines: 0, stdinDir: io }]);
+      await until(() => second.adoptableRuns().length === 1);
+      expect(await second.steer(RUN, 'after the restart', 'owner')).toMatchObject({ delivered: true });
+      expect(boxes.boxes.get('c1')!.input.at(-1)).toContain('after the restart');
+      boxes.finish('c1', 0);
+      await until(() => second.activeRuns().length === 0);
+    });
+
+    it('interactive sessions (VM-1673): adopted with a stdin relay and take chat messages after the restart', async () => {
+      const boxes = new Containers();
+      const sessions = join(tmp, 'chat-sessions');
+      const withRelay = (relay: boolean) => {
+        const ex = executorWith(boxes, { adoptSaveMs: 5, adoptRetryMs: 5, stdinRelay: relay });
+        const opts = (ex as unknown as { opts: RunExecutorOptions }).opts;
+        const prepare = opts.workspace.prepare.bind(opts.workspace);
+        return new RunExecutor({
+          ...opts,
+          workspace: {
+            ...opts.workspace,
+            prepare: async (input) => ({
+              ...(await prepare(input)),
+              dir: join(sessions, input.sessionId, 'ws'),
+              metaDir: join(sessions, input.sessionId, 'meta'),
+            }),
+          },
+        });
+      };
+      const chat = run({
+        repos: [repo, ref],
+        provider: 'claude',
+        model: 'claude-haiku-5-5',
+        interactive: { idle_minutes: 30 },
+      });
+      const first = withRelay(true);
+      first.attach(channel);
+      await first.start(chat);
+      await until(() => boxes.boxes.size === 1 && adoptState() !== undefined);
+      expect(first.adoptableRuns()).toEqual([RUN]);
+      die(first, boxes);
+      const second = withRelay(true);
+      second.attach({ ...channel, requestSecrets: () => Promise.resolve(freshCreds) });
+      expect(await second.adoptRuns()).toEqual([RUN]);
+      await until(() => second.adoptableRuns().length === 1);
+      await second.input(RUN, 'hello again');
+      expect(boxes.boxes.get('c1')!.input.at(-1)).toContain('hello again');
+      boxes.finish('c1', 0);
+      await until(() => second.activeRuns().length === 0);
+
+      // Without the relay an interactive session is not adoptable: it resumes from idle instead.
+      await rm(join(tmp, 'run-state'), { recursive: true, force: true });
+      const plain = withRelay(false);
+      plain.attach(channel);
+      await plain.start({ ...chat, id: '01M8A0000000000000000000R3' });
+      await until(() => boxes.boxes.size === 2);
+      expect(plain.adoptableRuns()).toEqual([]);
+      await plain.stop('01M8A0000000000000000000R3', 'test', true);
     });
 
     it('a container that is gone is not adopted (salvaged by the reaping), and runtimes without adoption record none', async () => {

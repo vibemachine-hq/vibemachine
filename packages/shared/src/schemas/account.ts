@@ -229,10 +229,28 @@ export const Account = named(
     plan: AccountPlan.nullable().optional(),
     /** Where the plan comes from: read from the provider's login on a node, or set by the owner (wins). */
     plan_source: z.enum(['provider', 'owner']).nullable().optional(),
+    /**
+     * Last time the provider accepted the account's credential (VM-2189): an API key checked on save or by a Test (the
+     * free model list), or a session that authenticated. Null = never; with no node login proven either the account
+     * shows `not checked` instead of `ok` ({@link accountUnchecked}). A new credential clears it.
+     */
+    checked_at: Timestamp.nullable().optional(),
   }),
   'A Claude or Codex login (SPEC §4.9)',
 );
 export type Account = z.infer<typeof Account>;
+
+/**
+ * An account nothing has proven yet (VM-2189): state `ok` only because nothing refused it — no key check, no session
+ * that authenticated, no completed node login, no provider-reported limits. Shown as `not checked`; placement still uses it.
+ */
+export function accountUnchecked(
+  a: Pick<Account, 'state' | 'provider_limits' | 'node_states' | 'nodes'> & { checked_at?: string | null | undefined },
+): boolean {
+  // A node login (`nodes`) was completed by the provider's CLI on that node: proven.
+  if (a.state !== 'ok' || a.checked_at || a.provider_limits || a.nodes.length) return false;
+  return !Object.values(a.node_states).some((s) => s.last_ok_at || s.last_login_at);
+}
 
 export const AccountCreate = named(
   'AccountCreate',
@@ -251,6 +269,12 @@ export const AccountCreate = named(
      * vault as `VIBEM_ACCOUNT_<NAME>` (no project scope; removed with the account) — instead of `secret`.
      */
     credential: z.string().trim().min(1).max(SECRET_VALUE_MAX).optional(),
+    /**
+     * An API key account: check the key first with the provider's model list (VM-2189; free, no tokens). A refused key
+     * answers 422 `key_refused`, a provider that cannot be reached 422 `key_unchecked`, and nothing is created; send
+     * again without `check` to add it anyway. An accepted key sets `checked_at`.
+     */
+    check: z.boolean().optional(),
   }),
 );
 export type AccountCreate = z.input<typeof AccountCreate>;
@@ -325,6 +349,58 @@ export const AccountRefreshResult = named(
   'A limits refresh: one cheap call (cheapest model, low effort, "reply OK") on a node (SPEC §17.30.1)',
 );
 export type AccountRefreshResult = z.infer<typeof AccountRefreshResult>;
+
+/**
+ * `POST /accounts/:id/check-login` (VM-2209): the owner's on-demand login check (VM-2208) of the vault credential and
+ * each connected node holding the login, with calls that spend no limits. `refused` turned that login invalid.
+ */
+export const AccountLoginCheck = named(
+  'AccountLoginCheck',
+  z.object({
+    /** null = the vault credential, checked by the master. */
+    node_id: Ulid.nullable(),
+    node_name: z.string().nullable(),
+    /** `ok`: the provider accepted it; `refused`: expired or revoked (log in again); `unchecked`: nothing could tell. */
+    status: z.enum(['ok', 'refused', 'unchecked']),
+    reason: z.string().nullable(),
+  }),
+);
+export type AccountLoginCheck = z.infer<typeof AccountLoginCheck>;
+
+export const AccountLoginCheckResult = named(
+  'AccountLoginCheckResult',
+  z.object({
+    account: Account,
+    /** Empty: nothing to check (no vault credential, no connected node holding the login, or all of them invalid). */
+    checks: z.array(AccountLoginCheck),
+  }),
+  "An account's login check: the vault credential and each connected node holding its login (VM-2209)",
+);
+export type AccountLoginCheckResult = z.infer<typeof AccountLoginCheckResult>;
+
+/** A Claude model as Anthropic's Models API lists it (VM-2218; the fields VibeMachine uses). */
+export const ProviderModel = named(
+  'ProviderModel',
+  z.object({
+    id: z.string(),
+    display_name: z.string(),
+    created_at: z.string().nullable(),
+    max_input_tokens: z.number().nullable(),
+    max_tokens: z.number().nullable(),
+  }),
+);
+export type ProviderModel = z.infer<typeof ProviderModel>;
+
+export const ProviderModelList = named(
+  'ProviderModelList',
+  z.object({
+    /** Last successful read; null = never, or no API-key account. */
+    checked_at: Timestamp.nullable(),
+    models: z.array(ProviderModel),
+  }),
+  "The provider's own model list, which the pickers merge into the maintained catalog (VM-2218)",
+);
+export type ProviderModelList = z.infer<typeof ProviderModelList>;
 
 /** `POST /accounts/setup-token` body (task 545): optionally the node that runs `claude setup-token`. */
 export const SetupTokenStart = named('SetupTokenStart', z.object({ node: NonEmptyString.optional() }));

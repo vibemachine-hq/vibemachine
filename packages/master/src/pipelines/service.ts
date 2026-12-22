@@ -10,6 +10,7 @@
  *   placeholders/inputs that name no earlier step.
  * - **Dry-run** (`test`) resolves everything without side effects: no command, connection or request.
  */
+import { missingPipelineSecrets } from './secret-uses.js';
 import {
   INTEGRATION_ROLE_NAMES,
   PIPELINE_COMMAND_TARGETS,
@@ -57,8 +58,13 @@ export interface PipelineNodeView {
 
 export interface PipelineServiceDeps {
   repos: Pick<Repositories, 'pipelines' | 'projects' | 'repos' | 'milestones' | 'events' | 'nodes' | 'integrations'>;
-  /** Secret metadata by name (never values). */
-  secrets?: { get(name: string): { name: string; project_ids: readonly string[] } | undefined };
+  /**
+   * Secret metadata by name; values only for the dry-run's logins (`reveal`, VM-2192: never returned, never logged).
+   */
+  secrets?: {
+    get(name: string): { name: string; project_ids: readonly string[] } | undefined;
+    reveal?(name: string): string;
+  };
   events?: EventBus;
   /** Connected nodes with their deploy targets (the node service); absent = nodes are only checked by name. */
   nodes?: () => readonly PipelineNodeView[];
@@ -110,6 +116,11 @@ export class PipelineService {
       return p.id;
     }
     return caller.project;
+  }
+
+  /** The pipeline with `missing_secrets`: what it names and the vault lacks (VM-2190; the page says "needs secret X"). */
+  withNeeds(p: Pipeline): Pipeline {
+    return { ...p, missing_secrets: missingPipelineSecrets(p, this.deps.secrets) };
   }
 
   list(projectRef: string | undefined, caller: PipelineCaller): Pipeline[] {
@@ -374,7 +385,7 @@ export class PipelineService {
       }
       if (!this.deps.secrets) return;
       const s = this.deps.secrets.get(name);
-      if (!s) out.push(`${where}: secret ${name} not found (vibem secret set ${name})`);
+      if (!s) out.push(`${where}: needs secret ${name}: it is not in the vault (vibem secret set ${name})`);
       else if (s.project_ids.length > 0 && (p.project_id === null || !s.project_ids.includes(p.project_id))) {
         out.push(`${where}: secret ${name} is not allowed for ${p.project_id ? 'this project' : 'global pipelines'}`);
       }
@@ -648,10 +659,10 @@ export class PipelineService {
         const kind = pipelineTargetKind(s.target);
         const own = targets[kind]?.dryRun;
         const checks = this.stepChecks(s, row, nodes, own !== undefined);
-        // The target's own checks (ssh: the host key against the pin, by a key exchange only).
+        // The target's own checks: host keys against the pin, and a login with the step's credentials (VM-2192).
         if (own) {
           const extra = await own
-            .call(targets[kind], s, row, signal)
+            .call(targets[kind], s, row, signal, (name) => this.dryRunSecret(row, name))
             .catch((err: unknown) => [
               { check: 'target', status: 'error' as const, detail: err instanceof Error ? err.message : String(err) },
             ]);
@@ -675,6 +686,22 @@ export class PipelineService {
         summary: summary(s),
       })),
     };
+  }
+
+  /**
+   * A secret's value for a dry-run login (VM-2192), by the executor's rules: it exists and the pipeline's project may
+   * use it. External refs are not read (null: the target skips its login).
+   */
+  private dryRunSecret(row: Pipeline, name: string): string | null {
+    if (parseExternalSecretRef(name)) return null;
+    const vault = this.deps.secrets;
+    if (!vault?.reveal) throw new Error(`secret ${name}: no vault on this master`);
+    const meta = vault.get(name);
+    if (!meta) throw new Error(`secret ${name} not found`);
+    if (meta.project_ids.length > 0 && (row.project_id === null || !meta.project_ids.includes(row.project_id))) {
+      throw new Error(`secret ${name} is not allowed for ${row.project_id ? 'this project' : 'global pipelines'}`);
+    }
+    return vault.reveal(name);
   }
 
   /** Env var names a step gets (values are never shown). */
