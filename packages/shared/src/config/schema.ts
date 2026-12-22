@@ -1461,34 +1461,35 @@ export const DEFAULT_CONFIG: Config = {
   },
   // The model table (VM-1675): the Claude column as the mode profiles had it, the OpenAI column as
   // `model_policy.providers.codex` had it (the profile a run switched to) for every mode.
+  // Claude Opus 5.6 / Sonnet 5.6 since VM-2217 (2026-12-22).
   models: {
     dev: {
-      claude: { model: 'claude-opus-5-5', effort: 'medium' },
+      claude: { model: 'claude-opus-5-6', effort: 'medium' },
       codex: { model: 'gpt-6-luna', effort: 'medium' },
     },
     test: {
-      claude: { model: 'claude-sonnet-5-5', effort: 'low' },
+      claude: { model: 'claude-sonnet-5-6', effort: 'low' },
       codex: { model: 'gpt-6-luna', effort: 'medium' },
     },
     merge: {
-      claude: { model: 'claude-sonnet-5-5', effort: 'low' },
+      claude: { model: 'claude-sonnet-5-6', effort: 'low' },
       codex: { model: 'gpt-6-luna', effort: 'medium' },
     },
     controller: {
-      claude: { model: 'claude-opus-5-5', effort: 'medium' },
+      claude: { model: 'claude-opus-5-6', effort: 'medium' },
       codex: { model: 'gpt-6-luna', effort: 'medium' },
     },
     chat: {
-      claude: { model: 'claude-opus-5-5', effort: 'medium' },
+      claude: { model: 'claude-opus-5-6', effort: 'medium' },
       codex: { model: 'gpt-6-luna', effort: 'medium' },
     },
     // Dev task types (VM-1957): the built-in "research/design task: stronger model" rules (Claude only) as rows.
     research: {
-      claude: { model: 'claude-opus-5-5', effort: 'high' },
+      claude: { model: 'claude-opus-5-6', effort: 'high' },
       codex: { model: 'gpt-6-luna', effort: 'medium' },
     },
     design: {
-      claude: { model: 'claude-opus-5-5', effort: 'high' },
+      claude: { model: 'claude-opus-5-6', effort: 'high' },
       codex: { model: 'gpt-6-luna', effort: 'medium' },
     },
   },
@@ -1561,7 +1562,7 @@ export const DEFAULT_CONFIG: Config = {
       {
         // Size S (VM-1659; replaces the `small` label rule, whose tasks the migration made size S).
         when: { modes: ['dev'], sizes: ['S'], providers: ['claude'] },
-        set: { model: 'claude-sonnet-5-5' },
+        set: { model: 'claude-sonnet-5-6' },
         reason: 'size S: cheaper model',
       },
       {

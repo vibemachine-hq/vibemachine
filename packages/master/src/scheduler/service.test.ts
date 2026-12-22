@@ -1424,18 +1424,18 @@ describe('research and design tasks are dev work (VM-1839)', () => {
   it('a dev run started for a research task uses the model rule of research tasks (VM-262, VM-1840)', async () => {
     node('pi', 5);
     // A stored `modes.research` profile reads as a model rule for dev runs of research tasks (VM-1840).
-    setGlobal({ modes: { research: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'max' } } });
+    setGlobal({ modes: { research: { provider: 'claude', model: 'claude-sonnet-5-6', effort: 'max' } } });
     const a = project('a', { work: false });
     const t = research(a);
     const run = await runs.start(a, { task: t.key }, 'owner');
-    expect(run).toMatchObject({ mode: 'dev', model: 'claude-sonnet-5-5', effort: 'max', task_ids: [t.id] });
+    expect(run).toMatchObject({ mode: 'dev', model: 'claude-sonnet-5-6', effort: 'max', task_ids: [t.id] });
     // Without that rule the built-in one for research tasks applies.
     setGlobal({});
     const b = project('b', { work: false });
     const u = research(b);
     const plain = await runs.start(b, { task: u.key }, 'owner');
     expect(plain.mode).toBe('dev');
-    expect([plain.model, plain.effort]).not.toEqual(['claude-sonnet-5-5', 'max']);
+    expect([plain.model, plain.effort]).not.toEqual(['claude-sonnet-5-6', 'max']);
   });
 });
 
@@ -1537,7 +1537,7 @@ describe('design variants (VM-504; dev runs since VM-1839)', () => {
     const byTask = (id: string) => started.find((r) => r.task_ids.includes(id))!;
     expect(byTask(children[0]!.id)).toMatchObject({
       provider: 'claude',
-      model: 'claude-opus-5-5',
+      model: 'claude-opus-5-6',
       effort: 'high',
       account_id: accounts.list({ provider: 'claude' }).find((x) => x.name === 'design-claude')!.id,
     });

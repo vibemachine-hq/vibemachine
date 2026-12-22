@@ -52,7 +52,7 @@ describe('retired models in a config (VM-1725)', () => {
     const res = await patch('/config', { models: { test: { claude: { model: 'claude-sonnet-4-5' } } } });
     expect(res.status).toBe(200);
     expect(res.body.warnings).toEqual([
-      expect.stringMatching(/^models\.test\.claude\.model: .*use claude-sonnet-5-5$/),
+      expect.stringMatching(/^models\.test\.claude\.model: .*use claude-sonnet-5-6$/),
     ]);
   });
 });

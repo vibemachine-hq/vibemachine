@@ -6159,3 +6159,14 @@ resolves it. Installing webhooks sends a harmless test delivery (Gitea's before 
 wait for it, so the owner learns at install time whether the server reaches the master. GitLab gets no test delivery:
 its hook test re-sends a real push, which could start push pipelines. Install times, deliveries and refused signatures
 live in memory like the rest of the poll state.
+
+### 2026-12-22 — Claude Opus 5.6 and Sonnet 5.6 are the platform defaults (VM-2217)
+
+Owner request: Anthropic released Claude Opus 5.6 and Sonnet 5.6 on 2026-12-21 (same prices as 5.5: $4/$20 and $2/$10
+per MTok, cache reads 5 % of input, 1M context, effort `low`…`max`, default `medium`). Both join `MODEL_CATALOG` and the
+price table; the `opus` and `sonnet` aliases name them, and retired models now point to them. The built-in model table
+uses Opus 5.6 for dev, controller, chat, research and design and Sonnet 5.6 for test and merge; the size S rule sets
+Sonnet 5.6. Opus 5.5 and Sonnet 5.5 stay in the catalog and stay selectable; explicit pins in stored config are not
+rewritten (a stored copy of the old built-in rules still counts as the built-ins). The catalog stays a maintained list
+for now: reading it from the provider's Models API needs an API key, which subscription-login accounts do not have, so
+that is a follow-up with the list as the fallback.

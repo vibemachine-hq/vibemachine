@@ -230,7 +230,7 @@ describe('lanes on the board (task 476)', () => {
 
   it('a lane with a run profile shows its badge in the details (VM-1913)', () => {
     const withProfile = lane('B', 'Node', [tasks[2]!], {
-      run_profile: { account: 'work-claude', model: 'claude-opus-5-5', allow_fallback: false },
+      run_profile: { account: 'work-claude', model: 'claude-opus-5-6', allow_fallback: false },
     } as Partial<LaneView>);
     const html = renderToString(
       <QueryClientProvider client={new QueryClient()}>
@@ -247,7 +247,7 @@ describe('lanes on the board (task 476)', () => {
       </QueryClientProvider>,
     );
     expect(html).toContain('work-claude · opus');
-    expect(html).toContain('aria-label="Run profile: account work-claude, model claude-opus-5-5"');
+    expect(html).toContain('aria-label="Run profile: account work-claude, model claude-opus-5-6"');
   });
 
   it('a stuck paused lane says so in its details and strip (VM-632)', () => {

@@ -122,7 +122,7 @@ describe('ModelTable (VM-1676)', () => {
       research.indexOf('data-cell="research.codex"'),
     );
     expect(claude).toContain('from built-in');
-    expect(claude).toMatch(/value="claude-opus-5-5"/);
+    expect(claude).toMatch(/value="claude-opus-5-6"/);
     expect(claude).toMatch(/<option value="high" selected="">/);
     expect(html.slice(at('design'), at('test'))).toContain('Design tasks');
     // Mode rows show no source line.

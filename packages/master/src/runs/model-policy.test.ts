@@ -28,28 +28,28 @@ describe('chooseModel (task 175)', () => {
     [
       'feature: the model table cell',
       { task: task() },
-      { provider: 'claude', model: 'claude-opus-5-5', effort: 'medium', reason: 'model table (dev, claude)' },
+      { provider: 'claude', model: 'claude-opus-5-6', effort: 'medium', reason: 'model table (dev, claude)' },
     ],
-    ['no task: the mode profile', { task: null }, { model: 'claude-opus-5-5', reason: 'model table (dev, claude)' }],
+    ['no task: the mode profile', { task: null }, { model: 'claude-opus-5-6', reason: 'model table (dev, claude)' }],
     // VM-1674: the chore rule is gone (it also caught large chores); size S picks the cheaper model.
     [
       'chore → the mode profile',
       { task: task({ type: 'chore' }) },
-      { model: 'claude-opus-5-5', reason: 'model table (dev, claude)' },
+      { model: 'claude-opus-5-6', reason: 'model table (dev, claude)' },
     ],
     [
       'size S → cheaper model (VM-1659)',
       { task: task({ size: 'S' }) },
-      { model: 'claude-sonnet-5-5', reason: /size S/ },
+      { model: 'claude-sonnet-5-6', reason: /size S/ },
     ],
     ['size L → more effort (VM-1659)', { task: task({ size: 'L' }) }, { effort: 'high', reason: /size L/ }],
     // The label alone no longer matches: the migration made its tasks size S.
-    ['small label alone → the profile', { task: task({ labels: ['small'] }) }, { model: 'claude-opus-5-5' }],
+    ['small label alone → the profile', { task: task({ labels: ['small'] }) }, { model: 'claude-opus-5-6' }],
     [
       'attempts ≥ 2 → more effort (before the size rules)',
       { task: task({ size: 'S', attempts: 2 }) },
       {
-        model: 'claude-opus-5-5',
+        model: 'claude-opus-5-6',
         effort: 'high',
         reason: /^attempt 3 or later: more effort \(models\.dev\.claude, rule \d+: /i,
       },
@@ -57,26 +57,26 @@ describe('chooseModel (task 175)', () => {
     [
       'research → its row of the model table (VM-1957)',
       { task: task({ type: 'research' }) },
-      { model: 'claude-opus-5-5', effort: 'high', reason: 'model table (research, claude)' },
+      { model: 'claude-opus-5-6', effort: 'high', reason: 'model table (research, claude)' },
     ],
     [
       'design → its row of the model table (VM-1957)',
       { task: task({ type: 'design' }) },
-      { model: 'claude-opus-5-5', effort: 'high', reason: 'model table (design, claude)' },
+      { model: 'claude-opus-5-6', effort: 'high', reason: 'model table (design, claude)' },
     ],
     [
       'research size S: the size rule does not name research, the row stays (VM-1957)',
       { task: task({ type: 'research', size: 'S' }) },
-      { model: 'claude-opus-5-5', effort: 'high', reason: /^model table \(research, claude\); the model rule "size S/ },
+      { model: 'claude-opus-5-6', effort: 'high', reason: /^model table \(research, claude\); the model rule "size S/ },
     ],
     ['architecture label → more effort', { task: task({ labels: ['architecture'] }) }, { effort: 'high' }],
     // VM-1674: no built-in budget rule (it was inert without budget.daily_usd); projects add their own.
-    ['budget 85 % spent → unchanged', { task: task(), budgetPct: 85 }, { model: 'claude-opus-5-5' }],
-    ['budget 50 % → unchanged', { task: task(), budgetPct: 50 }, { model: 'claude-opus-5-5' }],
+    ['budget 85 % spent → unchanged', { task: task(), budgetPct: 85 }, { model: 'claude-opus-5-6' }],
+    ['budget 50 % → unchanged', { task: task(), budgetPct: 50 }, { model: 'claude-opus-5-6' }],
     [
       'test mode: dev rules do not apply',
       { mode: 'test', task: task({ type: 'chore' }) },
-      { model: 'claude-sonnet-5-5', effort: 'low', reason: 'model table (test, claude)' },
+      { model: 'claude-sonnet-5-6', effort: 'low', reason: 'model table (test, claude)' },
     ],
     [
       'task model_override wins over rules',
@@ -86,7 +86,7 @@ describe('chooseModel (task 175)', () => {
     [
       'override of another mode is ignored',
       { task: task({ model_override: { test: 'x' } }) },
-      { model: 'claude-opus-5-5' },
+      { model: 'claude-opus-5-6' },
     ],
   ];
   it.each(cases)('%s', (_name, input, expected) => {
@@ -100,7 +100,7 @@ describe('chooseModel (task 175)', () => {
   it('names the deciding rule with its conditions and change; an override or the profile names none (VM-1674)', () => {
     const small = choose({ mode: 'dev', config: DEFAULT_CONFIG, task: task({ size: 'S' }) });
     const at = DEFAULT_CONFIG.model_policy.rules.findIndex((r) => r.reason === 'size S: cheaper model') + 1;
-    expect(small.rule).toBe(`rule ${at}: modes dev · sizes S · providers claude → model claude-sonnet-5-5`);
+    expect(small.rule).toBe(`rule ${at}: modes dev · sizes S · providers claude → model claude-sonnet-5-6`);
     const budget = withConfig({
       model_policy: {
         ...DEFAULT_CONFIG.model_policy,
@@ -152,7 +152,7 @@ describe('chooseModel (task 175)', () => {
       models: {
         ...DEFAULT_CONFIG.models,
         controller: {
-          claude: { model: 'claude-sonnet-5-5', effort: 'low' },
+          claude: { model: 'claude-sonnet-5-6', effort: 'low' },
           codex: { model: 'gpt-6', effort: 'high' },
         },
         chat: { claude: { model: 'claude-haiku-5-5', effort: 'low' }, codex: { model: 'gpt-6', effort: 'low' } },
@@ -175,7 +175,7 @@ describe('chooseModel (task 175)', () => {
       effort: 'max',
     });
     // A design variant on another provider takes the design row's cell of that provider (VM-1957).
-    const own = { provider: 'claude' as const, model: 'claude-opus-5-5', effort: 'high' as const };
+    const own = { provider: 'claude' as const, model: 'claude-opus-5-6', effort: 'high' as const };
     expect(variantModel(config, own, { name: 'b', provider: 'codex' })).toMatchObject({ model: 'gpt-6-luna' });
     expect(variantModel(config, own, { name: 'a', provider: 'claude' })).toMatchObject({ effort: 'high' });
   });
@@ -205,9 +205,9 @@ describe('chooseModel (task 175)', () => {
 
   it("a model of another provider is replaced by the provider's own cell (task 317)", () => {
     const only = withCell;
-    const c = choose({ mode: 'dev', provider: 'codex', config: only('codex', 'claude-opus-5-5'), task: task() });
+    const c = choose({ mode: 'dev', provider: 'codex', config: only('codex', 'claude-opus-5-6'), task: task() });
     expect(c).toMatchObject({ provider: 'codex', model: 'gpt-6-luna', effort: 'medium' });
-    expect(c.reason).toMatch(/claude-opus-5-5 is a claude model: codex uses the default of models\.dev\.codex/);
+    expect(c.reason).toMatch(/claude-opus-5-6 is a claude model: codex uses the default of models\.dev\.codex/);
     // An explicit codex model or an unknown custom model is kept.
     expect(choose({ mode: 'dev', provider: 'codex', config: only('codex', 'gpt-6'), task: task() }).model).toBe(
       'gpt-6',
@@ -216,8 +216,8 @@ describe('chooseModel (task 175)', () => {
       choose({ mode: 'dev', provider: 'codex', config: only('codex', 'my-local-model'), task: task() }).model,
     ).toBe('my-local-model');
     // The other way round, and for a task override of the wrong provider.
-    expect(choose({ mode: 'test', config: withConfig({}), task: task() }).model).toBe('claude-sonnet-5-5');
-    expect(choose({ mode: 'dev', config: only('claude', 'gpt-6'), task: task() }).model).toBe('claude-opus-5-5');
+    expect(choose({ mode: 'test', config: withConfig({}), task: task() }).model).toBe('claude-sonnet-5-6');
+    expect(choose({ mode: 'dev', config: only('claude', 'gpt-6'), task: task() }).model).toBe('claude-opus-5-6');
     expect(
       choose({
         mode: 'dev',
@@ -253,7 +253,7 @@ describe('chooseModel with a run profile (VM-1911): task > lane > rules > cell, 
       task: task({ size: 'S' }),
       profile: profile({ effort: 'max' }),
     });
-    expect(c).toMatchObject({ provider: 'claude', model: 'claude-sonnet-5-5', effort: 'max' });
+    expect(c).toMatchObject({ provider: 'claude', model: 'claude-sonnet-5-6', effort: 'max' });
     expect(c.profile).toBe('task VM-12 run profile: effort max');
     expect(c.reason).toMatch(/^task VM-12 run profile: effort max; under it: size S: cheaper model/);
     expect(c.rule).toMatch(/sizes S/);
@@ -268,7 +268,7 @@ describe('chooseModel with a run profile (VM-1911): task > lane > rules > cell, 
   });
 
   it('precedence: task profile > task model_override > lane profile > lane model > rules > cell', () => {
-    const lane = profile({ model: 'claude-sonnet-5-5', effort: 'high' }, { source: 'lane', key: 'UI' });
+    const lane = profile({ model: 'claude-sonnet-5-6', effort: 'high' }, { source: 'lane', key: 'UI' });
     // Lane profile over the lane model and the cell.
     const l = choose({
       mode: 'dev',
@@ -278,9 +278,9 @@ describe('chooseModel with a run profile (VM-1911): task > lane > rules > cell, 
       profile: lane,
     });
     expect(l).toMatchObject({
-      model: 'claude-sonnet-5-5',
+      model: 'claude-sonnet-5-6',
       effort: 'high',
-      profile: 'lane UI run profile: model claude-sonnet-5-5, effort high',
+      profile: 'lane UI run profile: model claude-sonnet-5-6, effort high',
     });
     // A task's model_override wins over the lane profile's model; the lane's effort stays.
     const o = choose({
@@ -295,10 +295,10 @@ describe('chooseModel with a run profile (VM-1911): task > lane > rules > cell, 
       mode: 'dev',
       config: DEFAULT_CONFIG,
       task: task({ model_override: { dev: 'claude-haiku-5-5' } }),
-      profile: profile({ model: 'claude-opus-5-5' }),
+      profile: profile({ model: 'claude-opus-5-6' }),
     });
-    expect(t).toMatchObject({ model: 'claude-opus-5-5', effort: 'medium' });
-    expect(t.reason).toMatch(/^task VM-12 run profile: model claude-opus-5-5; under it: task model_override/);
+    expect(t).toMatchObject({ model: 'claude-opus-5-6', effort: 'medium' });
+    expect(t.reason).toMatch(/^task VM-12 run profile: model claude-opus-5-6; under it: task model_override/);
   });
 
   it('a pinned account picks its provider and is placed there; a rule does not switch a pinned provider', () => {
@@ -395,11 +395,11 @@ describe('chooseModel with a run profile (VM-1911): task > lane > rules > cell, 
 
   it('a fallback to the other provider checks its cell like a direct choice: a mismatched cell takes the default (VM-1966)', () => {
     const config = resolveConfig({
-      project: { models: { dev: { codex: { model: 'claude-opus-5-5' } } }, limits: { on_limit: 'fallback' } },
+      project: { models: { dev: { codex: { model: 'claude-opus-5-6' } } }, limits: { on_limit: 'fallback' } },
     }).config;
     const input = { mode: 'dev' as const, config, task: task(), usable: usableOn(['codex']) };
     const codexDefault = DEFAULT_CONFIG.models.dev.codex.model;
-    const why = `model claude-opus-5-5 is a claude model: codex uses the default of models.dev.codex (${codexDefault})`;
+    const why = `model claude-opus-5-6 is a claude model: codex uses the default of models.dev.codex (${codexDefault})`;
     const direct = choose({ ...input, provider: 'codex' });
     expect(direct).toMatchObject({ provider: 'codex', model: codexDefault });
     expect(direct.reason).toContain(why);
@@ -480,15 +480,15 @@ describe('limit pacing takes the cheapest cell (VM-1809)', () => {
   it('a dev run of an S task takes the cheapest of the dev, test and merge cells; M and L keep the dev cell', () => {
     const noRules = withConfig({ model_policy: { rules: [] } });
     const s = choose({ mode: 'dev', config: noRules, task: task({ size: 'S' }), pacing: why });
-    expect(s).toMatchObject({ provider: 'claude', model: 'claude-sonnet-5-5', effort: 'low' });
+    expect(s).toMatchObject({ provider: 'claude', model: 'claude-sonnet-5-6', effort: 'low' });
     expect(s.reason).toBe(`${why}: the cheapest cell models.test.claude (instead of model table (dev, claude))`);
     for (const size of ['M', 'L'] as const) {
-      expect(choose({ mode: 'dev', config: noRules, task: task({ size }), pacing: why }).model).toBe('claude-opus-5-5');
+      expect(choose({ mode: 'dev', config: noRules, task: task({ size }), pacing: why }).model).toBe('claude-opus-5-6');
     }
-    expect(choose({ mode: 'dev', config: noRules, task: task({ size: 'S' }) }).model).toBe('claude-opus-5-5');
+    expect(choose({ mode: 'dev', config: noRules, task: task({ size: 'S' }) }).model).toBe('claude-opus-5-6');
     // The default size-S rule already chose Sonnet: nothing cheaper, the rule's choice stays.
     const rule = choose({ mode: 'dev', config: DEFAULT_CONFIG, task: task({ size: 'S' }), pacing: why });
-    expect(rule).toMatchObject({ model: 'claude-sonnet-5-5', effort: 'medium' });
+    expect(rule).toMatchObject({ model: 'claude-sonnet-5-6', effort: 'medium' });
     expect(rule.reason).toMatch(/^size S: cheaper model/);
   });
 
@@ -498,12 +498,12 @@ describe('limit pacing takes the cheapest cell (VM-1809)', () => {
       reason: `${why}: the cheapest cell models.merge.claude (instead of model table (test, claude))`,
     });
     const merge = choose({ mode: 'merge', config: DEFAULT_CONFIG, pacing: why });
-    expect(merge).toMatchObject({ model: 'claude-sonnet-5-5', reason: 'model table (merge, claude)' });
+    expect(merge).toMatchObject({ model: 'claude-sonnet-5-6', reason: 'model table (merge, claude)' });
   });
 
   it('a task override still wins; unpriced models (codex) are never switched; sessions are not paced', () => {
-    const over = task({ size: 'S', model_override: { dev: 'claude-opus-5-5' } });
-    expect(choose({ mode: 'dev', config: DEFAULT_CONFIG, task: over, pacing: why }).model).toBe('claude-opus-5-5');
+    const over = task({ size: 'S', model_override: { dev: 'claude-opus-5-6' } });
+    expect(choose({ mode: 'dev', config: DEFAULT_CONFIG, task: over, pacing: why }).model).toBe('claude-opus-5-6');
     expect(choose({ mode: 'test', provider: 'codex', config: haikuMerge, pacing: why }).model).toBe('gpt-6-luna');
     expect(choose({ mode: 'dev', session: 'controller', config: haikuMerge, pacing: why }).reason).not.toContain(
       'pacing',
@@ -517,19 +517,19 @@ describe('task type rows of the model table (VM-1957)', () => {
 
   it('a research or design row set on the global or the project layer is the model their dev tasks get', () => {
     const global = resolveConfig({
-      global: { models: { research: { claude: { model: 'claude-sonnet-5-5', effort: 'max' } } } },
+      global: { models: { research: { claude: { model: 'claude-sonnet-5-6', effort: 'max' } } } },
     }).config;
     expect(choose({ mode: 'dev', config: global, task: research })).toMatchObject({
-      model: 'claude-sonnet-5-5',
+      model: 'claude-sonnet-5-6',
       effort: 'max',
       reason: 'model table (research, claude)',
     });
     // The design row and the dev row keep their values.
-    expect(choose({ mode: 'dev', config: global, task: design })).toMatchObject({ model: 'claude-opus-5-5' });
+    expect(choose({ mode: 'dev', config: global, task: design })).toMatchObject({ model: 'claude-opus-5-6' });
     expect(choose({ mode: 'dev', config: global, task: task() })).toMatchObject({ effort: 'medium' });
 
     const project = resolveConfig({
-      global: { models: { research: { claude: { model: 'claude-sonnet-5-5' } } } },
+      global: { models: { research: { claude: { model: 'claude-sonnet-5-6' } } } },
       project: {
         models: {
           research: { claude: { model: 'claude-haiku-5-5' } },
@@ -548,7 +548,7 @@ describe('task type rows of the model table (VM-1957)', () => {
       reason: 'model table (design, codex)',
     });
     // A design variant on the other provider takes the design row's cell.
-    const own = { provider: 'claude' as const, model: 'claude-opus-5-5', effort: 'high' as const };
+    const own = { provider: 'claude' as const, model: 'claude-opus-5-6', effort: 'high' as const };
     expect(variantModel(project, own, { name: 'b', provider: 'codex' })).toMatchObject({ model: 'gpt-6' });
   });
 
@@ -556,13 +556,13 @@ describe('task type rows of the model table (VM-1957)', () => {
     const config = withConfig({
       models: {
         ...DEFAULT_CONFIG.models,
-        research: { ...DEFAULT_CONFIG.models.research, claude: { model: 'claude-sonnet-5-5', effort: 'low' } },
+        research: { ...DEFAULT_CONFIG.models.research, claude: { model: 'claude-sonnet-5-6', effort: 'low' } },
       },
       model_policy: {
         rules: [
           {
             when: { types: ['research'], labels: ['deep'] },
-            set: { model: 'claude-opus-5-5' },
+            set: { model: 'claude-opus-5-6' },
             reason: 'deep research',
           },
           { when: { min_attempts: 2 }, set: { model: 'claude-haiku-5-5', effort: 'high' }, reason: 'retry' },
@@ -570,12 +570,12 @@ describe('task type rows of the model table (VM-1957)', () => {
       },
     });
     expect(choose({ mode: 'dev', config, task: task({ type: 'research', labels: ['deep'] }) })).toMatchObject({
-      model: 'claude-opus-5-5',
+      model: 'claude-opus-5-6',
       effort: 'low',
       reason: /^deep research \(models\.research\.claude, rule 1: /,
     });
     expect(choose({ mode: 'dev', config, task: task({ type: 'research', attempts: 2 }) })).toMatchObject({
-      model: 'claude-sonnet-5-5',
+      model: 'claude-sonnet-5-6',
       effort: 'high',
       rule: 'rule 2: attempts ≥ 2 → effort high',
     });
@@ -583,6 +583,6 @@ describe('task type rows of the model table (VM-1957)', () => {
     expect(choose({ mode: 'dev', config, task: task({ attempts: 2 }) })).toMatchObject({ model: 'claude-haiku-5-5' });
     expect(choose({ mode: 'test', config, task: research })).toMatchObject({ reason: 'model table (test, claude)' });
     // A research run recorded before VM-1839 reads the dev settings, now the research row.
-    expect(choose({ mode: 'research' as never, config, task: research })).toMatchObject({ model: 'claude-sonnet-5-5' });
+    expect(choose({ mode: 'research' as never, config, task: research })).toMatchObject({ model: 'claude-sonnet-5-6' });
   });
 });

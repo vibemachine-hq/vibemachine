@@ -5,6 +5,9 @@
  */
 const WINDOWS: readonly [provider: string, modelPrefix: string, tokens: number][] = [
   ['claude', '', 200_000],
+  // Claude Opus 5.6 and Sonnet 5.6 (VM-2217): 1M tokens.
+  ['claude', 'claude-opus-5-6', 1_000_000],
+  ['claude', 'claude-sonnet-5-6', 1_000_000],
   ['codex', '', 272_000],
 ];
 

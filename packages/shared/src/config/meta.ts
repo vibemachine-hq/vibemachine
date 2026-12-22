@@ -470,12 +470,12 @@ function modelRow(row: string, basic: boolean): Record<string, Entry> {
       subgroup: 'models',
       label: `Model (${mode}, {p${p}})`,
       description:
-        `The model ${mode} sessions on {p${p}} use (the model table), e.g. claude-opus-5-5 for hard work or ` +
-        'claude-sonnet-5-5 to save limits. The run’s provider picks the column; the model policy and a task’s model ' +
+        `The model ${mode} sessions on {p${p}} use (the model table), e.g. claude-opus-5-6 for hard work or ` +
+        'claude-sonnet-5-6 to save limits. The run’s provider picks the column; the model policy and a task’s model ' +
         'override can change it for a single run.',
       control: { kind: 'model', providerPath: `{${p}}` },
       ...(basic ? { basic: true } : {}),
-      example: 'claude-opus-5-5',
+      example: 'claude-opus-5-6',
       related: [`${rowPath}.{${p}}.effort`, 'model_policy.rules'],
     },
     [`${pattern}.effort`]: {

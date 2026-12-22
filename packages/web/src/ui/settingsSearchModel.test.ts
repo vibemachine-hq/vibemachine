@@ -28,7 +28,7 @@ describe('searchSettings', () => {
     expect(searchSettings('stall.cooldown').map((h) => h.id)).toContain('stall.cooldown_minutes');
     expect(searchSettings('stall.cooldown')[0]).toMatchObject({ advanced: true, where: 'Work cycle' });
     expect(searchSettings('burning limits').map((h) => h.id)).toContain('stall.limit'); // description
-    expect(searchSettings('claude-opus-5-5').map((h) => h.id)).toContain('models.dev.claude.model'); // value
+    expect(searchSettings('claude-opus-5-6').map((h) => h.id)).toContain('models.dev.claude.model'); // value
     const tg = searchSettings('telegram');
     expect(tg.some((h) => h.kind === 'section' && h.id === 'notifications')).toBe(true);
     expect(searchSettings('x')).toEqual([]);

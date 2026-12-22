@@ -11,16 +11,22 @@ describe('model picker', () => {
     expect(ids('')).toContain('gpt-6-luna');
     expect(ids('', 'claude')).not.toContain('gpt-6-luna');
     // Without a provider every provider's models match (VM-1338).
-    expect(ids('son')).toEqual(['claude-sonnet-5-5', 'custom:son']);
-    expect(ids('son', 'claude')).toEqual(['claude-sonnet-5-5', 'custom:son']);
+    expect(ids('son')).toEqual(['claude-sonnet-5-6', 'claude-sonnet-5-5', 'custom:son']);
+    expect(ids('son', 'claude')).toEqual(['claude-sonnet-5-6', 'claude-sonnet-5-5', 'custom:son']);
     expect(ids('claude-sonnet-5-5')).toEqual(['claude-sonnet-5-5']);
-    expect(ids('sonnet', 'claude')).toEqual(['claude-sonnet-5-5']);
+    expect(ids('claude-opus-5-6')).toEqual(['claude-opus-5-6']);
+    // The alias names the newest Sonnet (VM-2217); both 5.x Sonnets match the word.
+    expect(ids('sonnet', 'claude')).toEqual(['claude-sonnet-5-6', 'claude-sonnet-5-5']);
     expect(ids('my-finetune-v2')).toEqual(['custom:my-finetune-v2']);
   });
 
   it('explains a known model, warns for an unknown one or one of the other provider', () => {
     expect(modelNote('', 'claude')).toBeNull();
-    expect(modelNote('opus', 'claude')).toEqual({ text: expect.stringContaining('Claude Opus 5.5'), warn: false });
+    expect(modelNote('opus', 'claude')).toEqual({
+      text: 'Claude Opus 5.6 · strongest for hard work · highest cost · default effort medium',
+      warn: false,
+    });
+    expect(modelNote('claude-sonnet-5-6', 'claude')?.text).toContain('Claude Sonnet 5.6');
     expect(modelNote('my-model', 'claude')?.warn).toBe(true);
     expect(modelNote('gpt-6-luna', 'claude')).toEqual({
       text: 'GPT-6 Luna is a Codex model, not Claude',
@@ -34,7 +40,7 @@ describe('model picker', () => {
       text: 'gpt-5.5 is retired (retired from Codex 2026-10-14) — use gpt-6.2-sol.',
       warn: true,
     });
-    expect(modelNote('claude-sonnet-4-5', 'claude')?.text).toMatch(/is retired .* use claude-sonnet-5-5\.$/);
+    expect(modelNote('claude-sonnet-4-5', 'claude')?.text).toMatch(/is retired .* use claude-sonnet-5-6\.$/);
   });
 
   it('renders a closed combobox with the note', () => {

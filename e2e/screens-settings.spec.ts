@@ -2105,7 +2105,7 @@ test('settings: model picker and renames', async ({ page }, info) => {
       await box.click();
       const list = row.getByRole('listbox');
       // Opening lists every model of the provider, the current one marked.
-      await expect(list.getByRole('option')).toHaveCount(4);
+      await expect(list.getByRole('option')).toHaveCount(6);
       await box.fill('son');
       await expect(list.getByRole('option', { name: /claude-sonnet-5-5/ })).toBeVisible();
       await expect(list.getByRole('option', { name: /opus/ })).toHaveCount(0);
@@ -2130,10 +2130,10 @@ test('settings: model picker and renames', async ({ page }, info) => {
       // Back to the catalog model with the keyboard: search, Enter picks the first match.
       await box.fill('sonnet');
       await box.press('Enter');
-      await expect(box).toHaveValue('claude-sonnet-5-5');
-      await expect(row).toContainText('Claude Sonnet 5.5');
+      await expect(box).toHaveValue('claude-sonnet-5-6');
+      await expect(row).toContainText('Claude Sonnet 5.6');
       await page.getByRole('button', { name: 'Save', exact: true }).click();
-      await saved('claude-sonnet-5-5');
+      await saved('claude-sonnet-5-6');
 
       // The New chat dialog uses the same picker, limited to the chosen provider.
       await page.goto(`${base()}/projects/shop/chats`);
@@ -2323,14 +2323,14 @@ test('settings: model picker and renames', async ({ page }, info) => {
     await expect(rules).toBeInViewport();
     // Rule 3 is the built-in size S rule (the research/design rules became model table rows, VM-1957).
     const model = rules.getByRole('combobox', { name: 'Model policy rules 3: model' });
-    await expect(model).toHaveValue('claude-sonnet-5-5');
+    await expect(model).toHaveValue('claude-sonnet-5-6');
     await model.fill('opus-5-5');
     await expect(rules.getByRole('option', { name: /claude-opus-5-5/ })).toBeVisible();
     await model.press('Enter');
     await expect(model).toHaveValue('claude-opus-5-5');
     // Research and design tasks have rows of their own under Dev runs (VM-1957), with the built-in stronger model.
     for (const row of ['research', 'design']) {
-      await expect(page.getByRole('combobox', { name: `Model (${row} tasks, Claude)` })).toHaveValue('claude-opus-5-5');
+      await expect(page.getByRole('combobox', { name: `Model (${row} tasks, Claude)` })).toHaveValue('claude-opus-5-6');
     }
     // The Codex column of the model table's dev row (VM-1675).
     const profile = page.locator('[data-setting="models.dev.codex.model"]');
@@ -2366,11 +2366,11 @@ test('settings: model picker and renames', async ({ page }, info) => {
     const dev = dialog.getByRole('combobox', { name: 'Model for dev runs' });
     await dev.fill('opus');
     await dev.press('Enter');
-    await expect(dev).toHaveValue('claude-opus-5-5');
+    await expect(dev).toHaveValue('claude-opus-5-6');
     await check(page, w, info, 'task-model-override');
     await dialog.getByRole('button', { name: 'Save' }).click();
     await expect(dialog).toHaveCount(0);
-    await expect(drawer).toContainText('claude-opus-5-5');
+    await expect(drawer).toContainText('claude-opus-5-6');
     // Clear it again.
     await drawer.getByRole('button', { name: 'Edit the model override' }).click();
     const devAgain = page.getByRole('dialog').getByRole('combobox', { name: 'Model for dev runs' });

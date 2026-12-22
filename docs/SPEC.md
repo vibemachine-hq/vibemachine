@@ -1754,13 +1754,13 @@ modes:   # Settings › Work cycle › Run limits (VM-1739) with cycle.max_hours
   test:  { max_run_minutes: 60 }
   merge: { max_run_minutes: 30 }
 models:   # the model table (VM-1675, §17.23): per session mode and provider the model and effort; the only place they live
-  dev:        { claude: { model: claude-opus-5-5,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
-  test:       { claude: { model: claude-sonnet-5-5, effort: low },    codex: { model: gpt-6-luna, effort: medium } }
-  merge:      { claude: { model: claude-sonnet-5-5, effort: low },    codex: { model: gpt-6-luna, effort: medium } }
-  controller: { claude: { model: claude-opus-5-5,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
-  chat:       { claude: { model: claude-opus-5-5,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
-  research:   { claude: { model: claude-opus-5-5,   effort: high },   codex: { model: gpt-6-luna, effort: medium } }
-  design:     { claude: { model: claude-opus-5-5,   effort: high },   codex: { model: gpt-6-luna, effort: medium } }
+  dev:        { claude: { model: claude-opus-5-6,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
+  test:       { claude: { model: claude-sonnet-5-6, effort: low },    codex: { model: gpt-6-luna, effort: medium } }
+  merge:      { claude: { model: claude-sonnet-5-6, effort: low },    codex: { model: gpt-6-luna, effort: medium } }
+  controller: { claude: { model: claude-opus-5-6,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
+  chat:       { claude: { model: claude-opus-5-6,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
+  research:   { claude: { model: claude-opus-5-6,   effort: high },   codex: { model: gpt-6-luna, effort: medium } }
+  design:     { claude: { model: claude-opus-5-6,   effort: high },   codex: { model: gpt-6-luna, effort: medium } }
 # research/design: rows of the dev task types (VM-1957): a dev run of such a task starts from that row, not dev (they
 #   replaced the built-in "research/design task: stronger model" rules; a stored copy of those is dropped with a notice)
 # the run's provider picks the column: the provider of the account the run gets, the first serviceable account by
@@ -1800,7 +1800,7 @@ budget: { daily_usd: null, per_run_usd: null, task_cost_outlier: 3 }   # task_co
 model_policy:                   # §17.23 (task 175): first matching rule adjusts the model table's cell for one run
   rules:                        # default: dev attempts ≥ 2 → effort high; label
     - { when: { modes: [dev], sizes: [S], providers: [claude] },   # architecture → effort high; size S → sonnet;
-        set: { model: claude-sonnet-5-5 }, reason: "size S: cheaper model" }  # size L → effort high (VM-1674: no chore/budget rule)
+        set: { model: claude-sonnet-5-6 }, reason: "size S: cheaper model" }  # size L → effort high (VM-1674: no chore/budget rule)
 placement:
   dev:   { require: {}, prefer: {} }
   test:  { require: {}, prefer: {} }
@@ -5835,7 +5835,7 @@ Further tasks of that profile go to that run through `vibem next`. A dedicated s
 
 **Task size and model scorecard (task VM-1659, proposal VM-1597 §3.5).** A task has a `size` S|M|L (default M; `vibem
 task add|set --size`, the task form, MCP `create_task`); rules match it with `when.sizes`. The built-in rules send a
-Claude dev run of a size S task to `claude-sonnet-5-5` and give a size L dev run effort `high`; the old `small` label
+Claude dev run of a size S task to `claude-sonnet-5-6` and give a size L dev run effort `high`; the old `small` label
 rule is gone — migration 0136 sets size S on tasks labelled `small` (the label stays). Whether a cheaper profile is
 good enough is measured, not guessed: `GET /projects/:id/cycle/models?days=30[&until=]` (`vibem cycle models`, the
 "Models" card on a project's Runs tab) lists per mode × model × effort the work runs (dev, test, merge, research,

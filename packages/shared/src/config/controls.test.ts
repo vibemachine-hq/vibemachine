@@ -58,8 +58,8 @@ describe('model catalog (task 560)', () => {
   });
 
   it('searches ids, names and aliases; every word must match', () => {
-    expect(searchModels('son').map((m) => m.id)).toEqual(['claude-sonnet-5-5']);
-    expect(searchModels('son', 'claude').map((m) => m.id)).toEqual(['claude-sonnet-5-5']);
+    expect(searchModels('son').map((m) => m.id)).toEqual(['claude-sonnet-5-6', 'claude-sonnet-5-5']);
+    expect(searchModels('sonnet 5.5', 'claude').map((m) => m.id)).toEqual(['claude-sonnet-5-5']);
     expect(searchModels('claude cheap').map((m) => m.id)).toEqual(['claude-haiku-5-5']);
     expect(searchModels('', 'codex').map((m) => m.id)).toEqual([
       'gpt-6.3-astra',
@@ -71,7 +71,11 @@ describe('model catalog (task 560)', () => {
   });
 
   it('finds a model by id or alias, case-insensitively, within a provider', () => {
-    expect(findModel('OPUS')?.id).toBe('claude-opus-5-5');
+    expect(findModel('OPUS')?.id).toBe('claude-opus-5-6');
+    expect(findModel('sonnet')?.id).toBe('claude-sonnet-5-6');
+    // The newest models name the provider's default effort (VM-2217).
+    expect(findModel('claude-opus-5-6')?.defaultEffort).toBe('medium');
+    expect(findModel('claude-sonnet-5-6')?.defaultEffort).toBe('medium');
     expect(findModel('claude-haiku-5-5', 'claude')?.name).toBe('Claude Haiku 5.5');
     expect(findModel('claude-haiku-5-5', 'codex')).toBeUndefined();
     expect(findModel('my-finetune')).toBeUndefined();
@@ -81,7 +85,14 @@ describe('model catalog (task 560)', () => {
 describe('current and retired models (VM-1725)', () => {
   it('offers exactly the current models of both providers', () => {
     expect([...MODEL_SUGGESTIONS.claude].sort()).toEqual(
-      ['claude-fable-5-2', 'claude-haiku-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5'].sort(),
+      [
+        'claude-fable-5-2',
+        'claude-haiku-5-5',
+        'claude-opus-5-6',
+        'claude-sonnet-5-6',
+        'claude-opus-5-5',
+        'claude-sonnet-5-5',
+      ].sort(),
     );
     expect(MODEL_SUGGESTIONS.codex).toEqual(['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna']);
   });
@@ -112,7 +123,7 @@ describe('current and retired models (VM-1725)', () => {
         prompt: 'gpt-5.5 is mentioned in a sentence',
       }),
     ).toEqual([
-      'models.dev.claude.model: claude-opus-4-1 is retired (retired 2026-08-05) — use claude-opus-5-5',
+      'models.dev.claude.model: claude-opus-4-1 is retired (retired 2026-08-05) — use claude-opus-5-6',
       'model_policy.rules[0].set.model: gpt-5.4-mini is retired (retired from Codex 2026-08-31) — use gpt-6-luna',
     ]);
     expect(retiredModelNotices({})).toEqual([]);

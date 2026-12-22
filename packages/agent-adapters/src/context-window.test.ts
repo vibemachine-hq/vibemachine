@@ -8,4 +8,9 @@ describe('contextWindowOf', () => {
     expect(contextWindowOf('codex', 'gpt-5.5-codex')).toBe(272_000);
     expect(contextWindowOf('fake', 'x')).toBeNull();
   });
+
+  it('knows the 1M window of Claude Opus 5.6 and Sonnet 5.6 (VM-2217)', () => {
+    expect(contextWindowOf('claude', 'claude-opus-5-6')).toBe(1_000_000);
+    expect(contextWindowOf('claude', 'claude-sonnet-5-6')).toBe(1_000_000);
+  });
 });

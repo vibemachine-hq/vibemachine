@@ -31,7 +31,10 @@ export function modelNote(value: string, provider?: Provider | null): { text: st
   const v = value.trim();
   if (!v) return null;
   const m = findModel(v, provider);
-  if (m) return { text: `${m.name} · ${m.hint}`, warn: false };
+  if (m) {
+    const effort = m.defaultEffort ? ` · default effort ${m.defaultEffort}` : '';
+    return { text: `${m.name} · ${m.hint}${effort}`, warn: false };
+  }
   // A retired model (VM-1725) left the catalog; a config that still names one says so and what replaces it.
   const retired = retiredModel(v);
   if (retired) return { text: `${retiredModelNotice(retired)}.`, warn: true };

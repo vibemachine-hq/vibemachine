@@ -1219,8 +1219,20 @@ function sweptSideRules(
     moved.push({ kind, set: rule.set, rule });
   }
   if (moved.length === 0) return null;
-  return sameJson(rules.slice(moved.length), DEFAULT_CONFIG.model_policy.rules) ? moved : null;
+  const rest = rules.slice(moved.length);
+  return BUILT_IN_RULE_VERSIONS.some((v) => sameJson(rest, v)) ? moved : null;
 }
+
+/**
+ * The built-in model rules as they are now and as earlier releases stored them: before VM-2217 (2026-12-22) the
+ * size S rule set `claude-sonnet-5-5`, so a list swept before then still counts as the built-ins.
+ */
+const BUILT_IN_RULE_VERSIONS: readonly unknown[] = [
+  DEFAULT_CONFIG.model_policy.rules,
+  DEFAULT_CONFIG.model_policy.rules.map((r) =>
+    r.reason === 'size S: cheaper model' ? { ...r, set: { ...r.set, model: 'claude-sonnet-5-5' } } : r,
+  ),
+];
 
 /**
  * Research and design are task types of dev runs (VM-1840): a layer's `modes.research|design` move to
