@@ -121,6 +121,13 @@ describe('SetupHoldMonitor (task VM-49)', () => {
     expect(setupErrorKey('clone into /tmp/vibem-a1/x failed')).toBe(setupErrorKey('clone into /tmp/vibem-b2/y failed'));
     expect(setupErrorKey(TRANSPORT)).not.toBe(setupErrorKey('image: pull failed'));
     expect(setupFixHint(TRANSPORT)).toMatch(/repo remotes/);
+    for (const missing of [
+      'session directory incomplete: a mounted directory does not exist on the node: /data/node-prod/sessions/x/meta',
+      'POST /containers/create: invalid mount config for type "bind": bind source path does not exist: /data/node-prod/sessions/x/meta',
+    ]) {
+      expect(setupFixHint(missing)).toMatch(/start a fresh session/);
+      expect(setupFixHint(missing)).not.toMatch(/suitable node/);
+    }
     expect(setupFixHint('no account available for claude')).toMatch(/accounts/);
     expect(isSetupFailure({ mode: 'chat', status: 'failed', started_at: null })).toBe(false);
     expect(isSetupFailure({ mode: 'merge', status: 'failed', started_at: null })).toBe(true);

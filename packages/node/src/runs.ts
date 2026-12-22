@@ -617,6 +617,8 @@ export class RunExecutor {
   private readonly closing = new AbortController();
   /** Workspace terminals a previous node process left behind (task 498), until their push ended. */
   private readonly salvaging = new Set<string>();
+  /** Salvages of lost runs in progress: a resume of the run stops its salvage and waits for it (VM-2220). */
+  private readonly runSalvages = new Map<string, { resumed: AbortController; done: Promise<void> }>();
   /** Gets what a salvaged terminal pushed (the terminal manager reports it to the master, task 498). */
   private terminalEnded: ((end: SalvagedTerminal) => void) | undefined;
   private readonly now: () => number;
@@ -1190,6 +1192,8 @@ export class RunExecutor {
         branch: run.branch,
         repos: run.repos,
         memory_mb: run.resources.mem_limit_mb,
+        provider: run.provider,
+        network: run.network,
         ...(run.git_identity ? { git_identity: run.git_identity } : {}),
       },
       ws,
@@ -1290,22 +1294,73 @@ export class RunExecutor {
   }
 
   /**
-   * Salvage of a run that died with the previous node process (task VM-155, owner decision 2026-11-30): its
-   * uncommitted work becomes a `WIP from lost run <id>` commit per writable repo — in a fresh network-less run-image
-   * container on the kept checkout, hooks off, never on the node — then, with fresh git credentials from the master
-   * (`secrets.request` on the lost run), the run branch of every writable repo with commits is pushed (never forced).
-   * Only after every push worked is the session dir removed and `run.salvaged` reported; a failed push keeps the dir
-   * and the bookkeeping for the next start. A master that refuses the salvage (the run is not lost here, or too old)
-   * ends it: the dir is removed as before.
+   * Salvage of a run that died with the previous node process (task VM-155, owner decision 2026-11-30). The master is
+   * asked first (`secrets.request` on the run). For a lost run it answers with fresh git credentials: its uncommitted
+   * work becomes a `WIP from lost run <id>` commit per writable repo — in a fresh network-less run-image container on
+   * the kept checkout, hooks off, never on the node — and the run branch of every writable repo with commits is pushed
+   * (never forced). Only after every push worked is the session dir removed and `run.salvaged` reported; a failed push
+   * keeps the dir and the bookkeeping for the next start. An interactive session the master keeps `idle` (or resumes
+   * already) is not lost: its dir stays for the resume (VM-2220). Any other refusal (the run ended, or too old) ends
+   * the salvage: the dir is removed. A {@link start} of the same run takes over: the salvage stops and removes nothing.
    */
-  private async salvageRun(state: RunState): Promise<void> {
+  private salvageRun(state: RunState): Promise<void> {
+    const id = state.run.id;
+    // Resumed while the reaping ran: the session dir is in use.
+    if (this.active.has(id)) return Promise.resolve();
+    const resumed = new AbortController();
+    const salvage = { resumed, done: Promise.resolve() };
+    this.runSalvages.set(id, salvage);
+    salvage.done = this.salvageLostRun(state, resumed.signal).finally(() => {
+      if (this.runSalvages.get(id) === salvage) this.runSalvages.delete(id);
+    });
+    return salvage.done;
+  }
+
+  private async salvageLostRun(state: RunState, resumed: AbortSignal): Promise<void> {
     const { run, ws } = state;
     const id = run.id;
     const log = (msg: string) => this.opts.log?.(`run ${id}: ${msg}`);
     this.salvaging.add(id);
     const errors: string[] = [];
     let settled = false;
+    const stop = AbortSignal.any([this.closing.signal, resumed]);
     try {
+      const delays = this.opts.salvageRetryMs ?? SALVAGE_RETRY_MS;
+      let secrets: Record<string, string> | undefined;
+      for (let attempt = 0; secrets === undefined; attempt++) {
+        if (attempt > delays.length * 3) {
+          log('the master gave no credentials to save its work; trying again on the next start');
+          return;
+        }
+        const delay = attempt === 0 ? 0 : delays[Math.min(attempt - 1, delays.length - 1)]!;
+        if (delay > 0 && !(await abortableDelay(delay, stop))) return;
+        if (stop.aborted) return;
+        try {
+          if (!this.channel) throw Object.assign(new Error('the node channel is not ready'), { code: 'disconnected' });
+          secrets = await untilAborted(this.channel.requestSecrets(id), stop);
+        } catch (err) {
+          const code = (err as { code?: string }).code;
+          if (stop.aborted) return;
+          if (code === 'disconnected' || code === 'timeout') continue;
+          if (code === 'forbidden' && /\bis idle\b/.test((err as Error).message)) {
+            await this.keepLostSession(state);
+            settled = true;
+            return;
+          }
+          // The master does not let this run be salvaged (not lost on this node, or too long ago): nothing to save.
+          log(`not salvaged (${(err as Error).message}); removing its session dir`);
+          await this.releaseLostRun(state);
+          settled = true;
+          return;
+        }
+      }
+      if (stop.aborted) return;
+      // The run's whole env instead of a salvage's git credentials: the master is resuming the session right now.
+      if (secrets.VIBEM_TOKEN) {
+        await this.keepLostSession(state);
+        settled = true;
+        return;
+      }
       let handle: RuntimeHandle | undefined;
       try {
         handle = await this.opts.runtime.start({
@@ -1331,29 +1386,6 @@ export class RunExecutor {
         errors.push(`WIP commit after a node restart: ${(err as Error).message}`.slice(0, 2000));
       } finally {
         if (handle) await handle.stop(0).catch(() => undefined);
-      }
-      const delays = this.opts.salvageRetryMs ?? SALVAGE_RETRY_MS;
-      let secrets: Record<string, string> | undefined;
-      for (let attempt = 0; secrets === undefined; attempt++) {
-        if (attempt > delays.length * 3) {
-          log('the master gave no credentials to save its work; trying again on the next start');
-          return;
-        }
-        const delay = attempt === 0 ? 0 : delays[Math.min(attempt - 1, delays.length - 1)]!;
-        if (delay > 0 && !(await abortableDelay(delay, this.closing.signal))) return;
-        if (this.closing.signal.aborted) return;
-        try {
-          if (!this.channel) throw Object.assign(new Error('the node channel is not ready'), { code: 'disconnected' });
-          secrets = await this.channel.requestSecrets(id);
-        } catch (err) {
-          const code = (err as { code?: string }).code;
-          if (code === 'disconnected' || code === 'timeout') continue;
-          // The master does not let this run be salvaged (not lost on this node, or too long ago): nothing to save.
-          log(`not salvaged (${(err as Error).message}); removing its session dir`);
-          await this.releaseLostRun(state);
-          settled = true;
-          return;
-        }
       }
       const credentials = gitCredentials(secrets);
       const remoteCreds = remoteCredentials(secrets, log);
@@ -1390,6 +1422,7 @@ export class RunExecutor {
         for (const f of failed) log(`salvage push failed: ${f}; the session dir is kept for the next start`);
         return;
       }
+      if (resumed.aborted) return;
       await this.releaseLostRun(state);
       settled = true;
       if (pushed.length) {
@@ -1406,6 +1439,33 @@ export class RunExecutor {
     } finally {
       if (!settled) this.salvaging.delete(id);
     }
+  }
+
+  /**
+   * A session that died with the previous node process but goes on (VM-2220): the master keeps it idle or is resuming
+   * it. It becomes a kept session like one that went idle by itself.
+   */
+  private async keepLostSession(state: RunState): Promise<void> {
+    const { run, ws } = state;
+    // State files of older nodes lack provider and network; the kept state of its last idle time may have them.
+    const before = (await this.loadKeptStates()).find((k) => k.id === run.id)?.kept;
+    const kept: KeptSession = {
+      projectId: run.project_id,
+      projectSlug: run.project_slug,
+      provider: run.provider ?? before?.provider ?? 'claude',
+      network: run.network ?? before?.network ?? { policy: 'none', allow: [] },
+      memoryMb: Math.min(run.memory_mb, 2048),
+      dir: ws.dir,
+      user: ws.user,
+      mounts: ws.mounts,
+      env: ws.env,
+      repos: run.repos,
+    };
+    this.kept.set(run.id, kept);
+    await this.saveKeptState(run.id, kept);
+    await this.dropRunState(run.id);
+    this.salvaging.delete(run.id);
+    this.opts.log?.(`run ${run.id}: its session ended with the previous node process; kept for its next message`);
   }
 
   private async releaseLostRun(state: RunState): Promise<void> {
@@ -2468,7 +2528,13 @@ export class RunExecutor {
       ...(run.resources.max_load_per_core !== undefined ? { maxLoadPerCore: run.resources.max_load_per_core } : {}),
     };
     this.active.set(run.id, entry);
-    const done: Promise<void> = this.execute(run, entry, this.channel)
+    const channel = this.channel;
+    // A salvage of this run's previous session must not touch the session dir any more (VM-2220).
+    const salvage = this.runSalvages.get(run.id);
+    salvage?.resumed.abort();
+    const done: Promise<void> = (
+      salvage ? salvage.done.then(() => this.execute(run, entry, channel)) : this.execute(run, entry, channel)
+    )
       .catch((err: unknown) => this.opts.log?.(`run ${run.id}: ${(err as Error).message ?? String(err)}`))
       .finally(() => this.executing.delete(done));
     this.executing.add(done);
@@ -4787,7 +4853,7 @@ interface TerminalState {
 interface RunState {
   run: Pick<RunStart, 'id' | 'project_id' | 'project_slug' | 'branch' | 'repos' | 'git_identity'> & {
     memory_mb: number;
-  };
+  } & Partial<Pick<RunStart, 'provider' | 'network'>>;
   ws: PreparedWorkspace;
   /** Set while the run's Docker container runs and could be re-adopted by a later node process (VM-1661). */
   adopt?: AdoptState;
@@ -5493,6 +5559,16 @@ export async function resolveRunImage(input: {
       `this node has no ${master} (the master's run image) and ${reason}; running this node's ${own} instead — ` +
       'push the run image for this architecture to the registry or build it on this node',
   };
+}
+
+/** `p`, or a rejection as soon as `signal` aborts (the result is then ignored). */
+function untilAborted<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(new Error('aborted'));
+    if (signal.aborted) abort();
+    signal.addEventListener('abort', abort, { once: true });
+    p.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
 }
 
 /**

@@ -553,10 +553,24 @@ export class WorkspaceManager {
     return this.git.run([...HARDENED, ...args], opts);
   }
 
-  /** Clones or fetches every repo, then creates the session's repos. Re-preparing a session reuses it. */
+  /**
+   * Clones or fetches every repo, then creates the session's repos. Re-preparing a session reuses it and creates again
+   * what it lacks of the directories it mounts (VM-2220): the meta dir is rewritten on every prepare; without its
+   * worktree the session is prepared afresh, with a warning.
+   */
   async prepare(input: PrepareInput): Promise<PreparedWorkspace> {
     assertSafeName(input.projectSlug, 'project slug');
     assertSafeName(input.sessionId, 'session id');
+    const session = this.sessionDir(input.projectSlug, input.sessionId);
+    const statePath = join(session, 'state.json');
+    if (!(await readState(statePath)) || (await isDir(join(session, 'ws')))) return this.prepareSession(input);
+    await rm(statePath, { force: true });
+    const prepared = await this.prepareSession(input);
+    const warning = 'session directory incomplete (its worktree was gone); recreated from the remotes';
+    return { ...prepared, warnings: [warning, ...(prepared.warnings ?? [])] };
+  }
+
+  private async prepareSession(input: PrepareInput): Promise<PreparedWorkspace> {
     // A project without repos (the global controller's internal project on a master whose git provider hosts none,
     // task 428) gets a local scratch workspace: an empty git repo on the session branch, no remote, nothing pushed.
     if (input.repos.length === 0) return this.prepareScratch(input);

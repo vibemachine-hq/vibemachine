@@ -304,6 +304,8 @@ export class DockerRuntime implements Runtime {
     } catch (err) {
       if (spec.egress) await this.removeEgress(spec.runId);
       if (projectNet) await this.releaseProjectNetwork(projectNet);
+      const missing = /bind source path does not exist: (.+)/.exec(err instanceof Error ? err.message : '')?.[1];
+      if (missing) throw new Error(`${MISSING_MOUNT_SOURCE} ${missing.trim()}`, { cause: err });
       throw err;
     }
     return this.startCreated(spec, created.Id);
@@ -1338,6 +1340,9 @@ export interface SharePlan {
   /** What must match for a session to join a holder: image, user, the other mounts, network and the rest. */
   compat: string;
 }
+
+/** Start of the error for a session container whose bind mount has no source on the node (VM-2220); then the path. */
+const MISSING_MOUNT_SOURCE = 'session directory incomplete: a mounted directory does not exist on the node:';
 
 /**
  * Whether and how a session runs in a shared session container (VM-2121). Its own dirs (worktree, CLI config, meta: the

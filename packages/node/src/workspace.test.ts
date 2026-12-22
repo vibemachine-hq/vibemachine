@@ -529,6 +529,30 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     await wm.release('global-controller', 'G1', []);
     expect(existsSync(first.dir)).toBe(false);
   });
+
+  it('a resume creates every directory it mounts again; without its worktree the session is recreated (VM-2220)', async () => {
+    const ws = remote('ws', { 'a.md': 'a\n' });
+    const repos = [repo({ name: 'workspace', role: 'workspace', path: '.', remote: ws })];
+    for (const input of [
+      { projectSlug: 'p', sessionId: 'INC1', branch: 'vibem/run-inc1', repos },
+      { projectSlug: 'p', sessionId: 'INC2', branch: 'vibem/run-inc2', repos: [] },
+    ]) {
+      const first = await wm.prepare(input);
+      writeFileSync(join(first.dir, 'notes.md'), 'kept\n');
+      await rm(first.metaDir, { recursive: true });
+      const again = await wm.prepare(input);
+      for (const m of again.mounts) expect(existsSync(m.source)).toBe(true);
+      expect(existsSync(again.env.GIT_CONFIG_GLOBAL!)).toBe(true);
+      expect(readFileSync(join(again.dir, 'notes.md'), 'utf8')).toBe('kept\n');
+      expect(again.warnings ?? []).toEqual([]);
+
+      await rm(first.dir, { recursive: true });
+      const fresh = await wm.prepare(input);
+      for (const m of fresh.mounts) expect(existsSync(m.source)).toBe(true);
+      expect(existsSync(join(fresh.dir, 'a.md'))).toBe(input.repos.length > 0);
+      expect(fresh.warnings?.[0]).toMatch(/session directory incomplete/);
+    }
+  });
 });
 
 describe('WorkspaceManager.reapSessions (task 274)', () => {

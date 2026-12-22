@@ -6186,3 +6186,14 @@ took that for a failure, and the native bundles and the GitHub Release were skip
 to 6 times, 5 s apart. A release tag never moves, so a tag's own scripts can never be fixed: `release.yml` therefore
 takes `github-release.sh` from the ref it runs on (develop when started by hand), and that script accepts an Images run
 started by hand on the tag as well as the one of the push. Release files and notes still come from the tag.
+
+### 2026-12-22 — A session that was mid-turn at a node restart is kept, not salvaged (VM-2220)
+
+After the update to 0.5.3 a controller failed to resume with "bind source path does not exist: …/meta". The session
+layout had not changed. The node treated the interrupted session as a lost run and salvaged it, which ends with
+removing its dir, while the master kept it `idle` and resumed it 3 s later: the dir went away under the starting
+container. Without a quick resume the dir, and with it the conversation of sessions without a node login, was lost
+silently. The salvage now asks the master before it touches anything and keeps the session when the run is idle or
+resuming, and a start of the same run takes over from its salvage. This replaces the last sentence of the VM-288 entry
+(a run that died during a resumed turn is salvaged) for interactive sessions. The node reads "is idle" from the
+master's refusal text, so it works with masters of either version; a test on the master pins that text.

@@ -49,6 +49,10 @@ export function setupErrorKey(reason: string | null | undefined): string {
 
 /** What the owner can do about a setup error (a hint, not a diagnosis); null when nothing specific matches. */
 export function fixHint(reason: string): string | null {
+  // A mount without its source on the node (VM-2220; the second form is Docker's own text, from older nodes).
+  if (/session directory incomplete|bind source path does not exist/i.test(reason)) {
+    return "A directory the session mounts is gone on the node: start a fresh session (a new message or run). If the path is one of the node's automatic mounts, fix it there (`vibem node mount ls <node>`).";
+  }
   // A clone container stopped from outside (VM-1568): the remotes are fine; the activity log says who stopped it.
   if (/stopped from outside the clone step/i.test(reason)) {
     return "Not a repo problem: something stopped the clone container (see the node's activity: docker.orphan_stopped, docker stops). Retry the run; if it repeats, report it with the run id.";

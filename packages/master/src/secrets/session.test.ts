@@ -131,6 +131,12 @@ describe('SessionSecrets.forRun (task 214)', () => {
     }
     expect(t.publish).toHaveBeenCalledTimes(1);
   });
+
+  it('names an idle run in its refusal: the node then keeps the session instead of salvaging it (VM-2220)', () => {
+    const t = fixture();
+    t.db.repos.runs.update(t.run.id, { status: 'idle' } as never);
+    expect(() => t.sessions.forRun(t.node.id, t.run.id, { secure: true })).toThrow(/\bis idle\b/);
+  });
 });
 
 describe('pipeline node steps (VM-848)', () => {

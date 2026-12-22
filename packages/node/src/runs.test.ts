@@ -3309,6 +3309,72 @@ describe('idle sessions survive a node restart (VM-288)', () => {
     expect(existsSync(join(sessions(), RUN))).toBe(false);
   });
 
+  /** A chat whose node process dies in the middle of a turn: run state on disk, no exit, no kept state. */
+  async function dyingChat(): Promise<void> {
+    const before = new FakeRuntime();
+    before.script({ hang: true });
+    await nodeProcess(before, { interactiveIdleMs: 60_000 }).start(chat());
+    await until(() => before.started.length === 1 && existsSync(runState()));
+    writeFileSync(join(configDir(), 'conversation.jsonl'), '{"session":"S1"}\n');
+    reports = [];
+  }
+  const runState = () => join(tmp, 'run-state', `${RUN}.json`);
+  const idleRefusal = () =>
+    Promise.reject(
+      Object.assign(new Error(`run ${RUN} is idle; secrets are only delivered to active runs`), { code: 'forbidden' }),
+    );
+  /** The next node process with its first secrets request (the salvage's) answered by `salvage`. */
+  function restarted(rt: FakeRuntime, salvage: () => Promise<Record<string, string>>): RunExecutor {
+    rt.script({ hang: true, output: [result('again')], echo: () => [] });
+    const next = nodeProcess(rt, { salvageRetryMs: [10] });
+    let asked = 0;
+    next.attach({ ...channel, requestSecrets: (id) => (++asked === 1 ? salvage() : channel.requestSecrets(id)) });
+    return next;
+  }
+  async function resumes(next: RunExecutor, rt: FakeRuntime): Promise<void> {
+    await next.start(chat({ resume_session: 'S1' }));
+    await until(() => rt.started.length === 1);
+    expect(rt.started[0]!.argv).toEqual(expect.arrayContaining(['--resume', 'S1']));
+    expect(readFileSync(join(configDir(), 'conversation.jsonl'), 'utf8')).toContain('S1');
+    expect(existsSync(join(sessions(), RUN, 'meta'))).toBe(true);
+    await until(() => exitReport() !== undefined, 2000);
+    expect(exitReport()).toMatchObject({ outcome: 'idle' });
+    expect(released).toEqual([]);
+  }
+
+  it('a session that died mid-turn and is idle on the master is kept, not salvaged away (VM-2220)', async () => {
+    await dyingChat();
+    const rt = new FakeRuntime();
+    const next = restarted(rt, idleRefusal);
+    await next.reapOrphans();
+    await until(() => next.hasKeptSession(RUN) && !existsSync(runState()));
+    expect(existsSync(keptFile())).toBe(true);
+    expect(rt.started).toEqual([]);
+    await resumes(next, rt);
+  });
+
+  it('a session the master is already resuming (whole env instead of salvage credentials) is kept (VM-2220)', async () => {
+    await dyingChat();
+    const rt = new FakeRuntime();
+    const next = restarted(rt, () => Promise.resolve({ VIBEM_TOKEN: 'resumed-token' })); // secret-scan: allow (fake)
+    await next.reapOrphans();
+    await until(() => next.hasKeptSession(RUN) && !existsSync(runState()));
+    await resumes(next, rt);
+  });
+
+  it('a resume while the salvage waits for the master takes the session dir over (VM-2220)', async () => {
+    await dyingChat();
+    const rt = new FakeRuntime();
+    let refuse!: (err: Error) => void;
+    const next = restarted(rt, () => new Promise((_, reject) => (refuse = reject)));
+    await next.reapOrphans();
+    await until(() => refuse !== undefined);
+    const resumed = resumes(next, rt);
+    // The late answer to the salvage would have removed the dir under the resumed session.
+    refuse(Object.assign(new Error(`run ${RUN} is stopped`), { code: 'forbidden' }));
+    await resumed;
+  });
+
   it('kept sessions past their time to live and unreadable ones are reaped', async () => {
     await idleChat();
     mkdirSync(join(tmp, 'run-state', 'kept'), { recursive: true });
@@ -4912,9 +4978,9 @@ describe('salvage of lost runs after a node restart (VM-155)', () => {
     expect(started.mounts).toEqual([{ source: '/host/w', target: '/w', readonly: false }]);
     // Only the writable repo; never the reference repo; the push uses the salvage token.
     expect(order.slice(1)).toEqual([
+      `secrets ${RUN}`,
+      `secrets ${RUN}`,
       `exec /w WIP from lost run ${RUN}`,
-      `secrets ${RUN}`,
-      `secrets ${RUN}`,
       'commits workspace',
       `push ${RUN} workspace ${branch} salvage-push`,
       `release ${RUN}`,
