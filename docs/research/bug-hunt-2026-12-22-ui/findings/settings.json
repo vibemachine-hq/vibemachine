@@ -274,6 +274,33 @@
     "light"
    ],
    "mode": "expert"
+  },
+  {
+   "id": "SE11",
+   "severity": "P3",
+   "title": "Settings search: Open on 25 settings (Tool update policy, Gate webhooks, Permissions of ...) shows a page without them; Permissions, Templates, Updates and Diagnostics are not found as sections",
+   "screen": "Settings > Search settings (/settings)",
+   "steps": "1. Settings, type 'tool policy' into Search settings, click Open on 'Tool update policy'. 2. The same with 'gate hooks' > 'Gate webhooks', 'approve from telegram' and 'permissions' > 'Permissions of dev'. 3. Search 'templates', then 'permissions', 'backup' and 'diagnostics'. 4. Search 'run' and count the results.",
+   "expected": "Open shows the setting where it can be changed: Tools, Permissions, the notification table. Every section of the Settings navigation can be found by its name. A cut list says that there are more results.",
+   "actual": "Steps 1 and 2: the page opens /settings?setting=<key> at the top of General with nothing highlighted and no word that the setting is edited elsewhere. All 371 keys were tried: 25 end like this (tools.policy, tools.pins, tools.custom, tools.skip, tools.exclude, gate_hooks, notifications.approvals.ntfy, telegram and slack, permissions.* and permissions_until.*). Step 3: 'templates' finds nothing at all, the other three find settings but never the section of that name. Step 4: exactly 20 results are listed, without a word that the rest is left out.",
+   "cause": "packages/web/src/ui/settingsSearchModel.ts: DEDICATED_SECTION names only mcp, skills and prompt_builder, so platformHref() falls through to /settings?setting=<key> for keys that General does not show as a row; SETTINGS_SECTIONS has no entry for permissions, templates, updates and diagnostics; searchSettings() cuts at max = 20 and SettingsSearch.tsx does not say so.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r5-open-tools.policy.png",
+    ".playwright-mcp/hunt/shots/r5-phone-open-permissions.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/settingsSearchModel.ts",
+    "packages/web/src/ui/SettingsSearch.tsx"
+   ],
+   "dup": "vibem task similar --all: only VM-430 and VM-865 (done, other matters). Seen at 1280 light and 390 light on two masters.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
   }
  ],
  "suspicions": [

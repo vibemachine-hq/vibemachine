@@ -291,6 +291,93 @@
     "light"
    ],
    "mode": "expert"
+  },
+  {
+   "id": "FL12",
+   "severity": "P3",
+   "title": "Pipeline editor: after the pipeline was changed elsewhere, Save fails for good with 'Stale version: expected 2, current is 3.' and even Discard does not load the current version",
+   "screen": "Project > Automation > Pipelines > a pipeline (/projects/<slug>/automation/pipelines/<name>)",
+   "steps": "1. Open a pipeline. 2. Change it elsewhere: the CLI, a controller, another tab (PATCH /pipelines/:id with another command). 3. Change the description on the open page and click Save, twice. 4. Click Discard, look at the command, change the description again and click Save.",
+   "expected": "The page says in plain words that the pipeline was changed elsewhere, shows the newer version and lets the owner keep or apply their edit. Discard loads what is stored now.",
+   "actual": "Every Save answers 'Stale version: expected 2, current is 3.' in red, the third and fourth one too. Discard brings back the old command, not the stored one, and the next Save fails again. Only a reload of the browser page helps, and it throws the edits away. Nothing says so.",
+   "cause": "packages/web/src/pages/pipelines/PipelinesPage.tsx, save: it sends ifVersion pipeline.version from the query ['pipelines','one'], and neither onError nor the live events (VM-2550) refresh that query, so the version stays the old one. Discard resets to the same cached copy.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r5-pipe-stale.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/pipelines/PipelinesPage.tsx"
+   ],
+   "dup": "Same message as VM-2578 (schedules) and VM-2571 (AI accounts), but another page and cause; VM-2550 is the missing live refresh. Seen twice, 1280 light and 390 dark.",
+   "not_duplicate": true,
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "FL13",
+   "severity": "P3",
+   "title": "Edits made while Save is still running are erased without a word: pipeline editor and Settings > Permissions",
+   "screen": "Project > Automation > Pipelines > a pipeline; Settings > Permissions",
+   "steps": "1. Slow network (the PATCH takes 2 to 3 seconds). Open a pipeline, change the description, click Save. 2. While it saves, go on typing in Command. 3. Settings > Permissions: set 'Dev runs: tasks.note' to deny, Save, and while it saves set 'tasks.priority' to deny ('2 unsaved permission changes').",
+   "expected": "What was entered after the click stays as an unsaved change, or the fields are locked while the save runs, as the rows of Settings > General are.",
+   "actual": "Step 2: when the save ends the command jumps back to its old text and the page shows no unsaved change. Step 3: the second permission is back to allow, the bar is gone and the master stores only the first one.",
+   "cause": "packages/web/src/pages/pipelines/PipelinesPage.tsx, save.onSuccess: setDraft(draftOf(p)) replaces the whole draft by the answer; packages/web/src/pages/settings/PermissionsSettings.tsx, save.onSuccess: setPending(new Map()) drops cells added after the click. The fields stay enabled during the save. Rules keep such text (nextDraft() in RulesPanel.tsx).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r5-pipe-during-save.png",
+    ".playwright-mcp/hunt/shots/r5-perm-lost.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/pipelines/PipelinesPage.tsx",
+    "packages/web/src/pages/settings/PermissionsSettings.tsx"
+   ],
+   "dup": "VM-2584 (FL9) is the same kind of loss in the inbox discussion and task notes, another cause. Pipeline seen twice (1280 light, 390 dark), Permissions once.",
+   "not_duplicate": true,
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "FL14",
+   "severity": "P2",
+   "title": "Phones and tablets: reordering by touch never works for milestones, ordered lanes and pinned projects; the row lifts on a long press and drops back as soon as the finger moves",
+   "screen": "Board > Milestones, Board > Lanes (ordered lane), sidebar > Pinned (touch screens)",
+   "steps": "1. On a phone open Board > Milestones with two open milestones; the group says 'plan order · drag to reorder'. 2. Hold a row until it lifts (0.4 s) and move the finger over the next row. 3. The same with a task of an ordered lane (Board > Lanes, 390 px) and, on a tablet (1180 px, touch), with a pinned project in the sidebar. 4. For comparison: the same with a mouse, and Alt+Arrow on a milestone.",
+   "expected": "The lifted row follows the finger and is dropped where the finger is released.",
+   "actual": "The row lifts (the cursor style turns to grabbing), but at the first 15 to 20 px of movement the browser takes the finger over as a scroll (pointercancel) and the drag ends. The order is never changed: milestones, lane and pins, two tries each for milestones and pins. The mouse and Alt+Arrow work. A phone has no other way to reorder milestones.",
+   "cause": "packages/web/src/ui/dnd.ts listens for touchmove on window and calls preventDefault() to keep the browser from scrolling. MilestoneTable.tsx (shownOpen), board/LaneOrder.tsx (shown) and shell/SidebarProjects.tsx (shownPinned) take the dragged row out of the list while dragging. Touch events go to the element that was touched; once it is removed from the document they no longer bubble to window, so nothing prevents the scroll. Checked on an empty page with the same listeners: with the element kept there is no pointercancel, with the element removed there is one. The board's cards are kept in place (opacity 40 %), so they are not affected by this.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r5-ms-touch-hold.png",
+    ".playwright-mcp/hunt/shots/r5-ms-touch-drag.png",
+    ".playwright-mcp/hunt/shots/r5-lane-hold.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/dnd.ts",
+    "packages/web/src/pages/milestones/MilestoneTable.tsx",
+    "packages/web/src/pages/board/LaneOrder.tsx",
+    "packages/web/src/shell/SidebarProjects.tsx"
+   ],
+   "dup": "vibem task similar --all: only VM-424 and VM-1629 (done, layout and the Move/Run sheet). Touch was sent through Chromium's own input (CDP Input.dispatchTouchEvent), not on a real phone.",
+   "viewports": [
+    "390",
+    "1180"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert"
   }
  ],
  "suspicions": [
