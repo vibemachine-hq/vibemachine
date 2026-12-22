@@ -8598,8 +8598,10 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
 
 *Implemented (VM-848):* `packages/master/src/pipelines/targets/{node,ssh,http}.ts`; a target may add `validate`
 (problems at save, answered in the same 400) and `dryRun` (its checks in the plan). Command steps run in a small
-wrapper that gives the command `$VIBEM_OUTPUT` and prints the file after a random marker line, so the outputs come
-back over any transport that returns output. **node**: the node's `script.run` (`AutomationScripts.dispatch`); the
+wrapper that gives the command `$VIBEM_OUTPUT` and prints the file between a random marker line and an end marker, so
+the outputs come back over any transport that returns output; text after the end marker is log (VM-2370). The run
+image entrypoint's own `vibem: pids:` / `vibem: oom-kill:` lines are never part of a node step's outputs, wherever the
+node's merge of stdout and stderr puts them; the log shows them only for an OOM kill or a refused process. **node**: the node's `script.run` (`AutomationScripts.dispatch`); the
 step's env reaches the container as session env (fetched by the node like a run's secrets, never in a message or the
 container config) and it is **isolated**: no other project vault secret. The command travels the same way
 (`VIBEM_STEP_COMMAND`, unset before it runs). The first node step of a run records the commits it checked out and

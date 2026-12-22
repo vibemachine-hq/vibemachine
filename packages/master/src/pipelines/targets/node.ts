@@ -28,7 +28,7 @@ import type {
   PipelineTargetPipeline,
   PipelineTargetRunner,
 } from '../targets.js';
-import { MarkerSplitter, outputMarker, wrapCommand } from './shell.js';
+import { MarkerSplitter, outputMarker, takeEntrypointReports, wrapCommand } from './shell.js';
 
 const DEFAULT_MEMORY_MB = 1024;
 /** `script.run.timeout_s` at most (protocol). */
@@ -205,8 +205,10 @@ export class NodeTarget implements PipelineTargetRunner {
     }
     if (res.truncated) noted('earlier output cut (the node keeps the last 64 KiB)');
     const split = new MarkerSplitter(marker, (text) => ctx.log(text));
-    split.write(res.output.endsWith('\n') || !res.output ? res.output : `${res.output}\n`);
+    const { text, notable } = takeEntrypointReports(res.output);
+    split.write(text.endsWith('\n') || !text ? text : `${text}\n`);
     const output = split.end();
+    for (const line of notable) ctx.log(`${line}\n`);
     if (res.timed_out) throw new Error(`timed out on node ${node.name} after ${timeoutS} s`);
     if (res.oom) throw new Error(`killed on node ${node.name}: out of memory (${t.memory_mb ?? DEFAULT_MEMORY_MB} MB)`);
     return { exit_code: res.exit_code ?? 1, ...(output ? { output } : {}) };
