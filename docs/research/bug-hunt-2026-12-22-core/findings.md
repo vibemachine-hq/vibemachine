@@ -2,9 +2,9 @@
 
 Status: **not finished** after five runs. The first two ended on the platform's context limit, the third on the owner's
 decision of 2026-12-22 (the hunt had used up two account limits; effort xhigh instead of max from then on), the fourth
-early, on the platform's context warning. **172 findings are filed** (12 P1, 83 P2, 77 P3) as bug tasks in M30 with the label `bug-hunt`,
+and the fifth early, on the platform's context warning. **179 findings are filed** (12 P1, 87 P2, 80 P3) as bug tasks in M30 with the label `bug-hunt`,
 **all in the backlog**: the owner reviews the list before any of them becomes ready (decision of 2026-12-22).
-14 more candidates have a reproduction test and wait for their second read. No product code was changed.
+9 more candidates have a reproduction test and wait for their second read. No product code was changed.
 
 This repo is public, so open security holes appear here by task key only. Their details are in the tasks.
 
@@ -17,7 +17,9 @@ This repo is public, so open security holes appear here by task key only. Their 
   and usage. Third run: rights and answers of the API, controller chats with follow-ups and the inbox, migrations with
   backups, retention and memory, the master's node service, the second part of the CLI, updates with the native install
   and the release scripts. Fourth run (develop `2d6cfa8ee`): mostly second reads, and the lead's own reading of release
-  workflows, node service and self-test. No area is covered completely.
+  workflows, node service and self-test. Fifth run (develop `46260584b`): the second read of all candidates left, then
+  notifications with registry adapters and CI, the node's host runtime and disk code, live events and proxies, the data
+  layer with schedules, hosted git providers and trackers, pipelines at a restart. No area is covered completely.
 - A finding is filed only after a second reader, who did not write it, tried to refute it (`verifier-brief.md`), and only
   with a test that asserts the correct behaviour and fails on its own assertion. Exceptions: the first six (VM-2226 to
   VM-2231) and VM-2239 were checked by the lead of their run.
@@ -123,6 +125,10 @@ This repo is public, so open security holes appear here by task key only. Their 
 | VM-2409 | P2 | node workspace, post-run git | A symlinked git hook (`ln -s ../../scripts/pre-commit .git/hooks/`, as many projects install theirs) makes the node refuse a run's whole work at its end | `repro/nodb-hook-symlink-refuses-work.test.ts` | `01MAF6GZW5AN8C9SA6K2PAC19B` |
 | VM-2410 | P2 | node workspace, post-run git | Files a run commits through Git LFS are lost: the node pushes only their pointers, reports a clean push and deletes the contents with the session | `repro/nodb-lfs-content-lost.test.ts` | `01MAF6H0E4W3ZVK1QMMDQ6Z8K7` |
 | VM-2411 | P2 | master / pause points | A pause point "after tasks reach review" is missed when one of them is already verified and waits for the owner | `repro/repo-pause-point-review-verified.test.ts`<br>Create task A with owner_review: true and task B in an active project.<br>Set a pause point after A and B with on: review.<br>A: start, review, verify (status verified, waits for the owner's approval). B: start, review.<br>Look at the project's status. | `01MAF6K9VED3W412W2JQKZG7GE` |
+| VM-2416 | P2 | node host runtime | A secret with line breaks (SSH key, certificate, JSON key file) reaches a host run broken: each line break arrives as the two characters \n | `repro/nodb-host-secret-newlines.test.ts` | `01MAF6NQ8ESMR8JJNXDYG985Z3` |
+| VM-2417 | P2 | node host runtime | A host run whose setup script hangs cannot be stopped or killed and has no time limit; every other host run of the project waits with it | `repro/nodb-host-setup-cannot-be-stopped.test.ts` | `01MAF6NQDZ0ZXPCDQXMZ3TJSH6` |
+| VM-2418 | P2 | node host runtime | Host runs: the node ignores failed systemctl calls. One failed status call ends a run as "succeeded" while its agent works on, and on older systemd a stop has no effect | `repro/nodb-host-failed-status-call-ends-run.test.ts`<br>`repro/nodb-host-failed-status-call-ends-run-node.test.ts`<br>`repro/nodb-host-stop-ignored-old-systemd.test.ts` | `01MAF6NQCEZW9Q6A0HNZP2S1HW` |
+| VM-2422 | P2 | node workspace, post-run git | Commits a run made on another branch or on a detached HEAD are deleted at its end without a word: the run succeeds with "nothing to push" | `repro/nodb-commits-off-run-branch-lost.test.ts` | `01MAF6RH301RSTKK5923X9B9QY` |
 | VM-2227 | P3 | Git webhooks and provider polling | A push the poller already reported is reported again when its webhook delivery arrives late: a merge pipeline deploys the same commit twice | `repro/lead-late-webhook-push-reported-twice.test.ts` | `01MAEQ68FKNCZETAHKWGEKBX5N` |
 | VM-2264 | P3 | pipelines (docker, kubernetes and portainer steps, master restart) | A master restart between a deploy and its failed health check loses the version to go back to: the rollback fails, or deploys the new version again and reports success | `repro/pipe-restart-loses-rollback-point.test.ts` | `01MAEWMTQ48103KTC4CA59DEY2` |
 | VM-2265 | P3 | run-end merges (master restart) | A master restart drops the run-end merge of a repo that is merged on its node (a remote with its own credential): it fails before the node is back and is not tried again | `repro/rst-node-merge-at-master-restart.test.ts` | `01MAEWMV155RVZ609RWJCGAS5G` |
@@ -200,10 +206,13 @@ This repo is public, so open security holes appear here by task key only. Their 
 | VM-2412 | P3 | HTTP API: idempotency | A file copy into a test machine sent with an Idempotency-Key answers 500: the master tries to fingerprint the open upload stream and runs into endless recursion | `repro/apib-idempotency-key-streamed-upload.test.ts` | `01MAF6J323NTK2G245Z4ZY0KQD` |
 | VM-2414 | P3 | master / project and settings import, schedules | Imported schedules fire within 30 seconds of a project or settings import when their stored next time has passed | `repro/repo-imported-schedule-fires-at-once.test.ts`<br>Create a project with a schedule that creates a task (for example yearly) and export the project.<br>Import the archive into another master after the schedule's stored next_run_at has passed.<br>Wait for the next schedule tick (30 s). | `01MAF6MC6RK386MG55Z5S5GE2V` |
 | VM-2415 | P3 | master: shutdown | A controller that waits for an approval holds up the master's restart: the shutdown waits for that answer, runs into its 30 s limit and ends hard, without stopping jobs or closing the database | `repro/apib-approval-wait-blocks-shutdown.test.ts` | `01MAF6KWVXJRQVVMHWBCB95NE6` |
+| VM-2419 | P3 | node host runtime | Host sessions on a Mac: a program left in the background keeps a finished setup script or session open, and a restarted node can kill a program that is not its own | `repro/nodb-mac-background-child-holds-run.test.ts`<br>`repro/nodb-mac-kills-foreign-process-group.test.ts` | `01MAF6NQR0QW3MB4JZXSNFX1PF` |
+| VM-2420 | P3 | jobs | While a long master job runs and the retry time of another job has passed, the job queue wakes up about 600 times a second and keeps the master busy until the long job ends | `repro/repo-job-queue-busy-loop.test.ts` | `01MAF6P0A0A7HQJA40J21WQ7WE` |
+| VM-2421 | P3 | node disk cleanup | The node's disk cleanup can delete the package cache of a running session when its project is paused, or when its only session was started more than a week ago | `repro/nodb-gc-deletes-cache-of-live-run.test.ts` | `01MAF6RH2K15N2T8Q9M8F74JJ7` |
 
 ## Candidates not filed yet
 
-14 candidates wait for their second read (newest snapshot artifact of VM-2222).
+9 candidates wait for their second read (newest snapshot artifact of VM-2222).
 
 ## Details
 
@@ -1009,6 +1018,51 @@ This repo is public, so open security holes appear here by task key only. Their 
 - **Verification:** Read satisfied() in pause-points.ts: for 'reach review' only the statuses review and done count, so a task that a test run verified and that waits for the owner makes the condition false again. SPEC 6.2 says 'after given tasks reach review or done', and a verified task has passed review; the cycle report in the same file counts it. The test's control (the same tasks without the verified step) pauses the project. Objection tried: the point fires later. Only when every task is in review or done at one moment, which for a verified task needs the owner's approval.
 - **Duplicate check:** vibem task similar "pause point verified task review" --all: VM-95 (the feature), VM-2386, VM-2311, VM-2244 are other defects. findings.json has none for this.
 
+### VM-2416 · P2 · A secret with line breaks (SSH key, certificate, JSON key file) reaches a host run broken: each line break arrives as the two characters \n
+
+- **Impact:** Every secret with several lines is unusable in host runs on Linux: ssh, openssl and cloud tools refuse the key. The same secret works in Docker runs and on a Mac, so the cause is hard to find. It happens every time.
+- **How it happens:** 1. The vault holds a secret with several lines, for example an SSH key (a secret type of its own), and allows it to a project. 2. The project uses the host runtime on a Linux node. 3. The node writes the secrets of the run to a file that systemd reads (EnvironmentFile). It writes each line break as backslash and n. 4. Inside double quotes systemd turns only an escaped quote, backslash, backtick and dollar sign back; any other backslash stays. 5. The agent gets one long line with "\n" in it.
+- **Where:** packages/node/src/host/runtime.ts, envFileLine() (about :288): a line break is written as backslash and n; used by start() for the unit's EnvironmentFile. packages/node/src/host/runtime.test.ts:130 asserts the wrong form.
+- **Failing assertion:** a multi-line secret arrives with its line breaks: Expected "-----BEGIN KEY-----⏎AAAA⏎BBBB…", Received "-----BEGIN KEY-----\nAAAA\nBBBB\n…" (one line with backslash-n)
+- **Expected:** Every runtime hands the secrets of a run over unchanged, as Docker runs and Macs do (SPEC section 3.4: secrets go through a 0600 EnvironmentFile).
+- **Fix hint:** Write the line break itself inside the quotes and keep the escapes of backslash, quote and dollar sign; the backtick needs none. Correct the unit test that states the wrong form.
+- **Verification:** I called the function of the installed libsystemd 252 that reads such files with a value of today's form: it returned backslash and n. With real line breaks inside the quotes the same function returned the original value, also with quotes, dollar signs, backslashes, backticks and empty lines in it, and systemd accepts a variable with line breaks as valid. The parser in the test gives the same results. Docker runs send the values base64-encoded and a Mac passes them directly, so only Linux host runs are affected. The existing unit test only repeats the implementation; no decision asks for this form. VM-2280 is about hiding such values in transcripts, another place.
+- **Duplicate check:** grep newline/secret in bugs-dec.txt; vibem task similar --all; findings.json. Closest: VM-2280 (redaction of vault values with line breaks in transcripts), another place.
+
+### VM-2417 · P2 · A host run whose setup script hangs cannot be stopped or killed and has no time limit; every other host run of the project waits with it
+
+- **Impact:** The run shows as starting for good and keeps its tasks and its slot. Stop and Kill do nothing. More runs pile up behind the same script. Only a restart of the node ends it, and the next run starts the same script again. Only host runs with a setup script that hangs.
+- **How it happens:** 1. The owner sets a host setup script or a root setup script, or the repo has `.vibemachine/setup.sh` (which agents write). 2. The script waits for ever: a tool asks a question, a download has no timeout, a server starts in the foreground. 3. The run stays in the step "tools". Stop and Kill reach the node, which finds no session to stop and answers yes; the master notes the request and waits for an end that never comes. 4. The time limit of the run is not running yet. 5. Every later host run of the project with the same script joins the same execution and hangs too. The root script is shared by all projects of the node.
+- **Where:** packages/node/src/runs.ts, execute() (about :3958): waits for the setup script without the run's stop signal and before the session's handle exists; stop() (about :2633) then only sets that signal and answers "delivered"; the time limit starts after the session has started (about :4083). packages/node/src/host/setup.ts, HostSetups.ensure()/execute(): keeps the script's handle to itself, no time limit, one shared execution for all waiting runs.
+- **Failing assertion:** a stop while the setup script hangs ends the run: expected [] to deeply equal [ 'stopped' ]
+- **Expected:** Comment of the node's stop(): "before its container started the run is abandoned". A stop during the clone, the image build or the wait for an account does that already. A failed script "fails the run before the session" (SPEC section 3.4).
+- **Fix hint:** Give each waiting run its stop signal: a stopped run stops waiting at once, and the script is stopped when nobody waits for it any more. Give the script a time limit (that of the run, or a fixed one) after which it counts as failed.
+- **Verification:** I read the start of a run, stop(), the shared execution of the scripts and the master's side. I looked for something else that ends such a run and found nothing: the unit has no time limit of its own, the master only ends "starting" runs when their node restarts or stays away, and a second Stop or a Kill takes the same path. The clone, the project image and the wait for an account all get the stop signal; the setup script is the one step without it. The repro uses the real run executor, host runtime and setup code on a fake systemd; it fails on the missing end, and the control with a script that finishes passes. No open or done task covers it.
+- **Duplicate check:** grep setup/host in bugs-dec.txt; vibem task similar --all "host setup script hangs run cannot be stopped"; findings.json. Closest: VM-33/VM-35 (the feature), no bug.
+
+### VM-2418 · P2 · Host runs: the node ignores failed systemctl calls. One failed status call ends a run as "succeeded" while its agent works on, and on older systemd a stop has no effect
+
+- **Open path or regression of:** VM-714
+- **Impact:**  1. The run shows as succeeded in the middle of its work, and the master merges the commits it has so far. The agent goes on without anyone watching: it spends the owner's limits and works in a deleted folder, so its uncommitted work is lost. Stop has no effect any more, and a restart of the node does not end the agent either, as the notes are gone. A setup script hit by it counts as done and never runs again, although it was still running. Rare per call, but a single failed call in hours is enough. Host runs on Linux only. 2. Host runs on such a machine go on and spend until the agent finishes by itself. Rare today: the native release needs a newer system than Ubuntu 22.04 (docs/INSTALL-NATIVE.md), so only a node started from source gets there.
+- **How it happens:**  1. 1. A project uses the host runtime on a Linux node. 2. For the whole run the node asks systemd about twice a second whether the unit still runs, each time with a new process. 3. One of these calls fails. Examples: systemd restarts itself (every update of the Debian packages systemd and libc6 does that) and drops its connections; systemd answers too late on an overloaded machine; the process cannot be started for lack of memory or process slots. 4. The failed call prints nothing. The node takes that for "the unit is gone", and "gone" for "ended with code 0". 5. The node deletes the notes about the unit, pushes what is committed, reports the run as succeeded and deletes the session folder. 2. 1. A node on a machine with systemd 249 to 251 offers the host runtime; nothing checks the version for this (VM-714 made the start work there on purpose). 2. Stop, Kill, a time limit or a budget ends a host run. 3. The option `--kill-whom` exists since systemd 252; older versions call it `--kill-who` and refuse the call. 4. No signal is sent, neither the soft nor the hard one, and the node waits for the end of the unit.
+- **Where:**  1. packages/node/src/host/runtime.ts, attach(): the poll loop `ended` (about :671-683) never reads the exit code of `systemctl show`, so an empty answer reads as "unit gone"; `done` (about :694-742) starts from exit code 0 and keeps it, also when its own `show` says the unit still runs. Same reading in adopt() (:646) and start() (:602-615). packages/node/src/runs.ts, outcomeOf(): exit code 0 without a result of the agent counts as succeeded. 2. packages/node/src/host/runtime.ts, stop() in attach() (about :783-796): `systemctl kill --kill-whom=all`, twice; the result is not looked at. packages/node/src/host/runtime.test.ts:408-415 asserts the option.
+- **Failing assertion:**  1. Runtime: expected { unitAlive: true, reportedAsEnded: true, stateKept: false, exitCode: 0 } to deeply equal { unitAlive: true, reportedAsEnded: false, stateKept: true, exitCode: 3 } Node agent: exits [ "succeeded: agent finished" ], workspace [ commits, push vibem/run-…, release ], stopTaken false, aliveAfterStop true; expected no exit, no workspace call, and a stop that ends the agent. Both controls (no failed call) pass. 2. expected { stopped: 'still running 2 s after a stop with 0.1 s of grace', processAlive: true } to deeply equal { stopped: 'stopped', processAlive: false }; the control with systemd 252 passes
+- **Expected:**  1. The exit of a unit comes from systemd (SPEC section 6.1 step 4, VM-1673; comment of adopt(): "a unit that exited 0 is gone, which reads as exit 0"). A call that failed says nothing about the unit: the node must ask again. 2. "Stop = SIGINT to the whole cgroup, SIGKILL after the grace" (SPEC section 3.4, which names Ubuntu 22.04 as handled).
+- **Fix hint:**  1. Use one helper for all status calls: an exit code other than 0, or an answer without LoadState, means "unknown", so ask again and log it once. For a unit that is really gone systemd answers LoadState=not-found with exit code 0. Do not finish the run while the second call still says that the unit runs. 2. Leave the option out: "all" is the default in every version. Log a kill call that failed, and try again before giving up.
+- **Verification:**  1. I read start(), adopt(), attach() and the code of the node that finishes a run, and looked for a second check: there is none, one empty answer is enough, and exit code 0 without any result of the agent counts as success. I added a second test with the real run executor: one failed call gives "succeeded: agent finished", a push of the branch and the release of the folder; after that a stop finds no run and the agent lives on. The master merges the branch of every succeeded run (MERGED_OUTCOMES in runs/merge.ts). That such calls fail is backed: the installed systemctl 252 prints nothing and exits with 1 when it cannot reach systemd, exactly what the test returns; Debian's package scripts for systemd and libc6 re-execute systemd on an update; and the source of systemctl says that a re-execution drops the connection. A live hit could not be tried here (no booted systemd).. 2. The source of systemctl 249 lists only `--kill-who`, and the manual page of Ubuntu 22.04 has only that name and says "If omitted, defaults to all". An unknown option ends the installed systemctl with "unrecognized option", as the test assumes. I looked for a guard: the runtime check asks for no version, and the result of the call is dropped. The two calls in stop() are the only places with this option. The native install does not run on such systems, so priority 3 stays. Same function and same missing check as the failed status call, so both go into one task.
+- **Duplicate check:**  1. vibem task similar --all, grep systemctl/host in bugs-dec.txt, findings.json. Closest: VM-2285 (a reboot makes the unit really disappear; its fix would still leave the agent running and delete its folder here). 2. grep systemd/Ubuntu in bugs-dec.txt; vibem task similar --all. Closest: VM-714 (the start on the same systemd versions; the stop was not looked at). Was lead 9 of node-notes.md.
+
+### VM-2422 · P2 · Commits a run made on another branch or on a detached HEAD are deleted at its end without a word: the run succeeds with "nothing to push"
+
+- **Impact:** Finished and committed work is gone, and nothing says so: no git error, no note, and the run counts as succeeded. How often agents leave the run branch is not measured. When it happens, nothing can be recovered.
+- **How it happens:** 1. The agent leaves `vibem/run-<id>`: a project rule or a habit makes it start a feature branch (`git checkout -b feature/x`), or it ends on a detached HEAD after a rebase, a bisect or `git checkout <sha>`. 2. It commits there and finishes with an ok result. Its own push to that branch is refused (only the run branch may be pushed, VM-806), with the advice that the platform pushes after the run. 3. Post-run git finds no commit on the run branch, reports the step `push` as ok with "nothing to push" and the session folder is removed. The salvage of a lost run reads the same branch.
+- **Where:** packages/node/src/runs.ts:4714-4760 (postRun(): `if (found.length === 0) continue`), packages/node/src/workspace.ts:1357-1395 (commits() looks at the run branch only; a missing branch gives [] too), then release() at runs.ts:4400
+- **Failing assertion:** work committed on a branch of the agent is pushed or reported: expected { outcome: 'succeeded', workKnown: false } to deeply equal { outcome: 'succeeded', workKnown: true }; the same for a detached HEAD; the control on the run branch passes
+- **Expected:** Committed work is not deleted silently. SPEC section 6.1 has a list of git errors in the report of a run's end for what could not be pushed; it should name such commits. Neither SPEC nor DECISIONS has a rule for commits on other branches: they only say that the node pushes the run branch and that agents cannot push elsewhere. The fix should add that rule to the SPEC.
+- **Fix hint:** When the checked-out HEAD, or another local branch, has commits that neither the run branch nor any origin branch contains: if the run branch is an ancestor of HEAD, take HEAD as the run branch; otherwise add a git error that names the branch and its commits, and keep the session as for a failed push (VM-2283). Read HEAD and refs only after assertPlainGitDir().
+- **Verification:** I read the code after a run: the list of commits is taken from the run branch only, an empty list skips the repo without an error, and the session folder is released whatever the result. The repro uses the real workspace code, real git and the real run executor; both cases fail because the work is neither on the server nor reported, and the control on the run branch passes. I compared it with VM-2283: there a push fails, here nothing fails, so it is a task of its own, best done after VM-2283. SPEC and DECISIONS promise nothing explicit for other branches; I corrected the field "expected", which read more into DECISIONS than it says, and removed a claim about the run prompt that I could not find.
+- **Duplicate check:** grep branch/detached in bugs-dec.txt; vibem task similar --all; findings.json. Closest: VM-2283 (a push that failed) and VM-155 (salvage of lost runs). The rule of VM-2283, "delete the folder only when everything was pushed", does not help here unless it also looks at other branches: the run branch has nothing to push and nothing fails.
+
 ### VM-2227 · P3 · A push the poller already reported is reported again when its webhook delivery arrives late: a merge pipeline deploys the same commit twice
 
 - **Impact:** Every pipeline with a merge trigger on that branch, and every automation on repo.pushed, runs twice for one push. Rare: it needs a delivery that is later than a poll pass.
@@ -1712,6 +1766,39 @@ This repo is public, so open security holes appear here by task key only. Their 
 - **Verification:** Read the waiting read of a confirmation (up to 60 s in one request, not woken by a closing master) and the close hooks of app.ts, which close idle connections only, so a request in flight holds the shutdown until its answer. The test closes a real listening app during such a wait and it does not end in time; the control without a waiting request does. Objection tried: the hard end after 30 s is harmless. Jobs that ran then count as crashed attempts and the database is not closed in order, though SQLite recovers from that.
 - **Duplicate check:** bugs-dec.txt (shutdown, graceful, long poll). VM-331 closed the case of idle keep-alive connections; VM-1376 and VM-329 are test flakes of the same function; VM-2381 is the CLI side of a restart.
 
+### VM-2419 · P3 · Host sessions on a Mac: a program left in the background keeps a finished setup script or session open, and a restarted node can kill a program that is not its own
+
+- **Impact:**  1. With a setup script the run hangs in the step "tools" and cannot be stopped (nodb-host-setup-cannot-be-stopped); every host run of the project on that Mac hangs too, also after a restart of the node, as the script runs again. A finished Claude session only ends 5 minutes late, when the node stops what it left behind. A session without live input (Codex) stays until its time limit or a stop. Only on Macs, and only when the background program did not redirect its output. 2. An app or a service is killed without a word, and unsaved work in it is lost. With the recommended install (services of the owner's user) this can be any program of the owner; a system install runs as a user of its own and reaches only its own programs, unless it was installed to run as root. Rare: it needs a session that was cut off and a number that is taken again.
+- **How it happens:**  1. 1. A Mac node runs a setup script (`host_setup` or `.vibemachine/setup.sh`) or a session. 2. It starts a program in the background that keeps writing to the same output, for example `server &`. 3. The script ends, but its output stays open, so the node does not see the end. 4. The step that would kill the background program, and so close the output, comes after that wait. 2. 1. A Mac node runs a session; a file holds the number of its process group. 2. The Mac loses power, crashes or restarts, or the node is killed and stays off for a long time. The file stays. 3. The system gives process numbers out again, after a restart from the start. 4. When the node starts, it kills the group with the stored number. Most apps and services on a Mac lead a group of their own, so one of them can have that number. This is most likely when the session had a low number, that is, when it was started soon after a boot.
+- **Where:**  1. packages/node/src/host/darwin.ts, start() (about :343-349): the end of a session is the `close` event of its process, which waits for everybody who holds its output; the rest of the group is killed only after that (about :360-363). 2. packages/node/src/host/darwin.ts, reapOrphans() (about :525) and killLeftover() (about :495): SIGKILL to the stored group number without any check; the state file written by start() keeps only that number.
+- **Failing assertion:**  1. the session ends with its main process: expected 'not ended after 3000 ms' to match object { exitCode: +0 }; a project's setup script that starts a server does not block its runs: the same 2. AssertionError: expected false to be true (the foreign program is gone), twice: the reaping at the start of the node, and a new session of the same run. The control passes: the session the node left behind is ended.
+- **Expected:**  1. "What the session left running in its group goes with it, as with a unit's cgroup" (comment in host/darwin.ts). On Linux the end of the main process ends the unit and what is left in it. 2. VibeMachine never stops what it did not start (CLAUDE.md, hard rule 1). The comment of reapOrphans says "Sessions of runs that are not active": only its own.
+- **Fix hint:**  1. React to the `exit` event of the process: kill the rest of its group then; the output closes and `close` follows with everything read. Close the pipes by hand after a few seconds for a program that left the group. 2. Store the start time of the session's process and the boot time with the number, and kill the group only when both still match. After a reboot only the file is removed.
+- **Verification:**  1. I ran the repro here on Linux: the class uses only Node's process events, which are documented to behave the same on a Mac (`close` comes after the end of the process and of its output). The control with redirected output passes, both cases with inherited output hang. I checked what frees a run and corrected the claim: after the final result of a Claude session the node stops leftovers after 5 minutes and the run succeeds, so sessions are only late. What stays stuck is the setup script, which has no stop and no time limit. That needs a Mac and a script of this kind, so I lowered the priority from 2 to 3. 2. I read start(), killLeftover(), list() and reapOrphans(): the number is the only thing stored and nothing else is checked. I rewrote the repro so that the state file is the one the runtime itself writes and only the number is changed, and added a control that a real leftover is still ended; two tests fail on the killed program. Three claims were too strong and are corrected: a Mac system service does not run as root by default, reuse of the number is not likely for every restart, and session folders are not kept by it, because the reaping removes the file first. Whether macOS hands out exactly such a number could not be tried here; that numbers are reused after a restart is how every Unix works. Priority lowered from 2 to 3 because it is rare.
+- **Duplicate check:**  1. grep darwin/background in bugs-dec.txt; vibem task similar --all; findings.json. Closest: VM-2369 (flaky darwin test about stopping the group), VM-596 (Docker, done). 2. vibem task similar --all; grep darwin/macos/pid in bugs-dec.txt; findings.json. Closest: VM-2383 (lock files of the master and of accounts after a power cut: the same mistake in other files, no program is killed there).
+
+### VM-2420 · P3 · While a long master job runs and the retry time of another job has passed, the job queue wakes up about 600 times a second and keeps the master busy until the long job ends
+
+- **Impact:** More than a third of a CPU core on a fast machine, more on a small board, for the minutes the long job takes: exactly while an image build or a backup already loads the machine. Each round asks the database on the master's only thread, so requests and node messages get slower. Nothing is lost. The queues of pipeline runs and node updates are not affected, as their jobs are never retried.
+- **How it happens:** 1. The main job queue runs one job at a time (SPEC section 17.20). 2. A job fails and waits for its next try (2 s to 5 min: cleanup, backup, mirror push, vulnerability scan, package index), or it puts itself off (the tool installation on a node without a run image: 1 to 15 min). 3. Meanwhile a long job takes the only slot, for example an image build, a backup or a tool installation. 4. The time of the retry passes. The timer fires, nothing can start, and the queue sets the timer to 0 ms again. This repeats until the long job ends.
+- **Where:** packages/master/src/jobs/service.ts, schedule() (about :412-436): the first branch checks for a free slot, the second arms the timer for the next retry without that check, and a time in the past gives a delay of 0; tick() (about :378) returns at once without a free slot.
+- **Failing assertion:** AssertionError: expected 1000 to be less than or equal to 1 (the timer fired 1000 times, the limit of the test, without the clock moving) Measured with real timers and an in-memory database: 1856 wake-ups and 1.2 s of CPU time in 3 s (first reader: 2071 and 0.98 s).
+- **Expected:** Comment of schedule(): "Arms the wake-up timer: now when work is runnable, else at the earliest backoff expiry." Without a free slot nothing can run, and the end of the running job calls schedule() anyway.
+- **Fix hint:** In schedule(), set no timer while all slots are taken; the end of the running job arms it again.
+- **Verification:** I read schedule(), tick(), execute(), finish() and the two database queries. Nothing else slows the loop down: the delay is computed from a time in the past for as long as the slot is taken. I repeated the measurement with real timers and got the same size of numbers. The state is normal use: the default is three tries per job, and one slot is the documented setting. One claim was wrong and is gone: pipeline runs have a single try and are never put off, so their queue has no retry time and cannot loop. No matching task, open or done.
+- **Duplicate check:** grep of bugs-dec.txt and findings.json for job, queue, cpu, spin, busy, loop; vibem task similar --all "job queue busy loop timer cpu". Closest: VM-1130 (done, node.update blocked the slot), VM-2234 (done, refetch storm of the web app). None matches.
+
+### VM-2421 · P3 · The node's disk cleanup can delete the package cache of a running session when its project is paused, or when its only session was started more than a week ago
+
+- **Impact:** The package cache is removed under a working session, so a build in it can fail with missing files. Rare: the node must be above 90 % of its disk budget, removing old images must not free enough, and the project must be paused with a run still going, or have no session younger than 7 days. The effect on the build inside the session was not tried.
+- **How it happens:** 1. A project is paused while its runs go on (Pause lets them finish, a pause point fires, the owner writes to a chat of a paused project), or its only session of the week is a controller or chat that was created before (`runs.list({ since })` filters by created_at, and one controller run lives for weeks). 2. The node's disk use passes 90 % of its budget, or its caches their own budget, and the master sends disk.gc by itself (at most every 10 minutes). 3. The images do not free enough, and the caches step removes `<data>/cache/<project id>`, which the session has mounted at /vibem/cache.
+- **Where:** packages/master/src/nodes/disk.ts:73-93 (gcInput(): every project that is not `active` with a run created in the last 7 days is `inactive`; the live runs go only into `active_runs`), packages/node/src/disk.ts:207-208 (candidates(): the caches step does not look at `active_runs`; the workspaces step does)
+- **Failing assertion:** a paused project keeps the cache its running run works with: expected [ '/d/cache/<project>' ] to deeply equal []; the same for a controller started 8 days ago; the control passes
+- **Expected:** What a live session uses is not removed: the cleanup already spares images in use and workspaces with an active session, and active runs of a paused project go on (SPEC). SPEC section 4.7.1 defines "active" only as "status active with a run in the last 7 days" and did not think of live runs; the fix should add them there.
+- **Fix hint:** Master: count a project with a queued, starting or running run as `active`, whatever its status and however old the run (and use the last activity instead of created_at). Node: also skip the caches of projects that have a live session on this node.
+- **Verification:** I read both sides. The master sends the list of live runs, but the node uses it only for the step that removes workspaces, not for the caches. The "last 7 days" go by the creation of a run, not by its activity. The code follows the wording of SPEC 4.7.1, so I checked whether this is intended: nothing there says that live runs may lose their cache, and the same SPEC lets the runs of a paused project go on. The repro uses the real database and both real functions; both cases fail on the removed cache, and the control passes. Several rare conditions must meet and nothing but a cache is lost, so I lowered the priority from 2 to 3.
+- **Duplicate check:** grep disk/cache/gc in bugs-dec.txt; vibem task similar --all "disk GC removes cache of paused project"; findings.json. Closest: VM-132/VM-134 (the feature). SPEC 4.7.1 calls everything but active projects inactive; it does not say that live runs lose their cache.
+
 ## Unconfirmed leads (not filed)
 
 The reviewers' leads, from reading only, are kept per area with what they found sound and what they did not reach:
@@ -1748,7 +1835,8 @@ API.md and the VM-1736 decision say UTC.
 Every area below was started and none was finished: the lists are the reviewers' own, from reading only unless they name a
 test. The second and third run went to what the runs before had not reached. The account's usage limit stopped the six
 hunters of the third run after 10 to 31 minutes; four of them had not written their notes, so their lists come from the
-commands they ran. All suspicions of VM-1993 have a verdict (table above).
+commands they ran. Five of the six hunters of the fifth run were stopped after 4 to 12 minutes, when the
+platform asked the run to end; their notes say what they read. All suspicions of VM-1993 have a verdict (table above).
 
 **The probes of VM-1958** (`docs/research/bug-hunt-2026-12-14-core/repro.patch`, a passing probe reproduces the defect)
 ran on this tree in the second run: 14 of 16 no longer reproduce. The other two pass by design: `L1` tests the pure tag
@@ -1780,8 +1868,11 @@ which is right since VM-1673 keeps the output of host runs in files instead of m
 | CLI, second part (third run) | VM-2381, VM-2382, VM-2385 | 0 | `parts/notes/clib-notes.md` |
 | Releases, updates, native install (third run) | VM-2371, VM-2389, VM-2390, VM-2378, VM-2379, VM-2380, VM-2391 | 0 | `parts/notes/rel-notes.md` |
 | Notifications, registry adapters, CI, poller (fifth run) | VM-2393, VM-2394, VM-2398, VM-2403, VM-2399, VM-2400, VM-2405, VM-2406 | 0 | `parts/notes/chan-notes.md` |
-| Node runtime, second part (fifth run) | VM-2409, VM-2410 | 11 | `parts/notes/nodb-notes.md` |
-| Repositories, schedules, memory, history (fifth run) | VM-2402, VM-2411, VM-2408, VM-2414 | 1 | `parts/notes/repo-notes.md` |
+| Node runtime, second part (fifth run) | VM-2409, VM-2410, VM-2416, VM-2417, VM-2418, VM-2422, VM-2419, VM-2421 | 3 | `parts/notes/nodb-notes.md` |
+| API rights, proxies, live events (fifth run) | VM-2412, VM-2415 | 0 | `parts/notes/apib-notes.md` |
+| Repositories, schedules, memory, history (fifth run) | VM-2402, VM-2411, VM-2408, VM-2414, VM-2420 | 2 | `parts/notes/repo-notes.md` |
+| Hosted git providers, built-in registry, trackers (fifth run) | none | 2 | `parts/notes/prov-notes.md` |
+| Pipelines at a restart, leases, chat extras (fifth run) | none | 2 | `parts/notes/step-notes.md` |
 
 ### Accounts, models, limits
 
@@ -2294,16 +2385,66 @@ Files of the area its commands never opened:
 
 **Read, no defect found**
 
-- `host/detect.ts`; `host/runtime.ts`, `host/darwin.ts`, `host/setup.ts` besides their six candidates; `docker/engine.ts`
-  (stream parsing, timeouts, premature ends).
+- `run-monitor.ts`, `gpu-usage.ts`, `host-inspect.ts`, `host/detect.ts`, `docker/engine.ts`.
+- `disk.ts`, `host/runtime.ts`, `host/darwin.ts`, `host/setup.ts`, `workspace.ts`, `probe/{client,inventory,main,ws}.ts`,
+  `join.ts`: read; no defect besides the candidates and the leads below.
+- Around the area, in parts only: `runs.ts` (start, stop, adoption, post-run), `capabilities.ts`, master `nodes/disk.ts`,
+  `nodes/probes.ts`, `runs/service.ts` (session keeping).
 
 **Refuted**
 
-
+- A missing or renamed `merge_to` branch starts on an unborn branch: by design (SPEC 6.1, VM-69).
+- "A login takes the account while a dead host run is re-adopted, so its last output is lost": not reachable as set up.
+  The dead run's session lease still holds the account and the exclusive lock fails with `AccountBusyError`. With
+  10 ms per systemctl call and no contention the last lines survived. The repro was deleted; it proved nothing.
 
 **Not reached**
 
+- A full disk during workspace preparation.
+- Submodules: nothing seen that handles them, not tested.
+- What a launchd stop or restart of the node does to host sessions on macOS. The two macOS candidates ran on Linux with
+  stand-ins, never on a Mac; `nodb-mac-kills-foreign-process-group` has no control test.
+- Salvage of uncommitted work when a work run ends normally.
+- `host/runtime.ts` list() and adopt() with a failing systemctl (named in the failed-status finding, not tested).
+- `repro/nodb-host-failed-status-call-ends-run-node.test.ts` is not from this reviewer; not read or run.
 
+### API rights, proxies, live events (fifth run)
+
+**Read, no defect found**
+
+By test:
+
+- Every GET route open to controllers or runs, called with a project controller token and a run token of one project
+  while a second project held marker data: the results are in the private notes.
+  Not seeded, so not covered: lanes, runbooks, schedules, MCP servers, pipelines, project config.
+- Unknown query parameters on list routes: 400 as documented. Unknown body keys are dropped without a message; API.md
+  says so.
+- Removing a node closes its channel.
+
+By reading:
+
+- `nodes/prune.ts`: `only` can only narrow the plan the master made.
+- `api/nodes.ts` after line 400: delete, join (a join under an existing name closes the old socket), mounts, env.
+- `api/register.ts`, `auth/authorize.ts`, `auth/permission-routes.ts`, `events/ws.ts`, `web.ts`, `api/preview.ts`,
+  `runs/uploads.ts` (an upload id belongs to its actor), `api/`: activity, search, history, jobs, mcp, integrations,
+  artifacts, test-machines, tokens, wait, inbox, the usage and permission routes of runs.
+- `app.ts`, parts only: the hooks at the top, 1115-1535, 4275-4330, 4775-4835, 6385-6582.
+
+**Refuted**
+
+- 500 for artifact names outside Latin-1 in `Content-Disposition`: the name schema refuses them (by test).
+- `/usage/accounts` shows all projects: documented in API.md.
+- `deleteNode`, `listMcp`, `getMcp`, `startChat`, `exportMemory` without a capability: a deliberate list in
+  `permission-routes.test.ts`.
+- Deep links with a dot answer 404 in `web.ts`: the UI links I looked at use ids and slugs only.
+- A run started with a lane of another project: the lane is loaded by project.
+
+**Not reached**
+
+- `app.ts` outside the parts above: most of the wiring and the full shutdown order.
+- The built-in registry's `/v2/` rights (area `pipe` read its files); `POST /tasks/bulk` and `/inbox/bulk` item by item.
+- `docs/API.md` against the code route by route; the permission catalog against service-level checks.
+- WebSocket payloads of each event type per caller.
 
 ### Repositories, schedules, memory, history (fifth run)
 
@@ -2317,6 +2458,11 @@ By reading, no tests of mine. The findings and leads are the exceptions.
 - Services: runbooks, schedules, automations, transcripts (service, store, retention), memory (service, export,
   retention), jobs/service, dbmaint/service, history, milestones, tasks/followups, tasks/flaky-tests, prompts/service,
   prompts/diff, prompts/preview; most of dbmaint/stats, skills, usage (service, insights, budget), pause-points.
+- Repositories chat-requests, controller-chats, git-links, lanes, master-samples, master-updates, nodes, pipeline-runs,
+  projects, repos, system, account-samples, accounts, auth, controller-pending, cycles, diagnoses, git-providers,
+  integrations, pipelines. `tasks/duplicates.ts` 1-260. `prompts/builder.ts`, `jobs/gc.ts`, `dbmaint/health.ts`, `dbmaint/sql-guard.ts`,
+  `memory/review.ts`, `memory/stale.ts`, `integrations/mcp-run-tokens.ts`, `events/outbox.ts`, `runs/test-gate.ts`,
+  `runs/test-continuation.ts`; `projects/template-service.ts` 1-400.
 - `scripts/migrations-check.mjs`, `packages/shared/src/config/cron.ts`, `api/list.ts`, the idempotency part of
   `api/register.ts`, `nodes/devices.ts` sync().
 - In part: `projects/import.ts` 640-985, `config/settings-archive.ts` 200-330.
@@ -2328,41 +2474,89 @@ By reading, no tests of mine. The findings and leads are the exceptions.
   stored flag changes or the device is new.
 - `taskTransitions` losing the previous status through retention: `history.purge` keeps each entity's newest record.
 - A scheduled `start_run` or runbook failing with 409 in a paused project: intended (VM-2019, VM-939).
+- A recurring pause point that fires again after a master restart: true, but filed already (VM-2244).
 
 **Not reached**
 
-- `prompts/harness.ts`, `prompts/builder.ts`, `jobs/gc.ts`, `dbmaint/health.ts`, `dbmaint/sql-guard.ts`,
-  `memory/review.ts`, `memory/stale.ts`, `skills/builtin.ts`, `confirmations/service.ts`, `inbox/service.ts`,
-  `tasks/duplicates.ts` (start only), the callers of integration-run-tokens and git-grants.
-- Repositories account-samples, accounts, auth, chat-requests, controller-chats, controller-pending, cycles, diagnoses,
-  git-links, git-providers, integrations, lanes, master-samples, master-updates, nodes, pipeline-runs, pipelines,
-  projects, repos, run-log, system.
+- `prompts/harness.ts` (first 150 lines read), `skills/builtin.ts`, the rest of `tasks/duplicates.ts` and
+  `projects/template-service.ts`, the git-grants caller `git/read-proxy.ts`, repository run-log.
+- `inbox/service.ts` and `confirmations/service.ts`: not read here, see gchat-notes.
+
+### Hosted git providers, built-in registry, trackers (fifth run)
+
+**Read, no defect found**
+
+"Read" means reading only; no test was written for these files unless a finding names them.
+
+- `integrations/git-poll.ts` (from the settings to the end), `git/github-app.ts`, `git/provider-http.ts`,
+  `git/push-ancestry.ts`, `git/ref-events.ts`, `git/naming.ts`, `git/builtin.ts`, `git/builtin-adapter.ts`.
+- `git/gitea.ts`, `git/gitlab.ts`, `git/bitbucket.ts`: whole files or nearly; leads below.
+- `git/mirrors.ts`; `git/merge-scan.ts` in parts (header, options, fetch, scan, answers).
+- `git/provider-sync.ts` 170-1010; `integrations/tracker-jira.ts` 1-520, `integrations/tracker-plane.ts` 60-560.
+- `registry/builtin/{auth,store,http,host}.ts`, `registry/cleanup.ts`; `registry/catalog.ts` 1-140.
+
+**Refuted**
+
+- Two mirror pushes of one repo at the same time (they share a cache): the main job queue of `app.ts` sets no
+  `concurrency`, and `JobService` then runs one job at a time.
+- Built-in registry, a node token may push every repository: stated as intended in `registry/builtin/auth.ts`.
+
+**Not reached**
+
+- `git/mirror-scan.ts`, `git/github.ts` (only the lookup of open pull requests, `listIssues` and paging), the adapters
+  `gitea-`, `gitlab-`, `bitbucket-`, `github-` and `forgejo-adapter.ts`, `git/protect.ts`, `git/gitlab-registry.ts`.
+- Webhooks and poller together; moved or renamed repos; two hosts with the same repo name; lost edits of issue text.
+- `registry/catalog.ts` from line 140, `registry/{service,facet,of-row}.ts`; a registry test with real concurrent pushes.
+- Linear: the integrations folder has only Jira and Plane as separate trackers.
+
+### Pipelines at a restart, leases, chat extras (fifth run)
+
+**Read, no defect found (reading only, no tests)**
+
+- `pipelines/executor.ts`, `triggers.ts`, `rules.ts`, `targets.ts`, `targets/agent.ts`, `agent-prompt.ts`; the wiring of
+  pipelines and approval cards in `app.ts` 5195-5390. The findings and leads are the exceptions.
+- `nodes/devices.ts`; `runs/dispatch.ts` 255-1000; `runs/test-machines.ts` (master side).
+- S 690-1340, 1575-1835, 2095-2330, 3225-3290, 3500-3640, 3700-3900; `runs/limit-resume.ts`, `runs/setup-retry.ts`.
+- `runs/chat-files.ts`, `runs/chat-logins.ts`, `api/chat-requests.ts`.
+
+**Refuted**
+
+- Lead 10 of `run-notes.md` (devices stay locked when a run ends without an exit report): a lock of an ended run counts
+  as stale in `pickDevices` / `pickGpus`, so the next run takes the device.
+- An approval card closed by archiving the project leaves its run waiting: `closeForProject` publishes `inbox.resolved`,
+  which rejects the run.
+- Agent runs taken for runs of the project's loop: `mode.ts`, `stall.ts`, `test-gate.ts`, `cycles.ts`, `review-gate.ts`
+  and the scheduler leave `pipeline_step` runs out.
+
+**Not reached**
+
+Test machines on the node (`packages/node/src`), a node restart during a takeover, `chat-data.ts`, `chat-forms.ts`,
+`chat-secrets.ts`, `chat-owner-actions.ts`, `chat-progress.ts`, controllers of paused, archived and deleted projects,
+login cards in `chat-requests.ts`. Pipelines have no step that calls another pipeline that I saw in `targets/`.
 
 ## Next run
 
 Run everything from the repo root; `T` stands for `docs/research/bug-hunt-2026-12-22-core/tools`.
 
 1. `pnpm install --frozen-lockfile`, then `sh T/setup.sh` (writes the lists the briefs name to `/tmp/hunt/`).
-2. Unpack the newest `hunt-snapshot-*.tgz` (artifact of VM-2222) over this folder. It has what git ignores: `candidates/`,
-   `private/` and the repros of everything that is not filed yet. A candidate with a `verdict` has had its
-   second read; one with a `reader_note` was started. Keep the report's own files from git, they are newer.
-3. Give the waiting candidates to second readers (`verifier-brief.md`), about ten each, `private/` first. A `state` field
-   says where a hunter was cut off before the write-up. Candidates of one topic go to one reader, who gives what one task
-   should fix the same `group`: the eight `gchat` ones left, self-update, native uninstall, the update check. The two
-   newest (`rel-darwin-job-blocks-release`, `nsvc-thermal-restart-keeps-half-cpu`) come from the lead of the fourth run.
-4. File what they confirm: `node T/file.mjs check <slug>` (`NO_RUN=1` when the reader has just run the tests), then
-   `node T/file.mjs file <slug>`. Security holes first, then by priority. The guard allows 50 tasks per run; ask the
+2. Unpack the newest `hunt-snapshot-*.tgz` (artifact of VM-2222) into an empty folder and copy only the files that are
+   missing here: git ignores `candidates/`, `private/` and the repros of what is not filed, and has the newer report.
+3. Give the waiting candidates to second readers (`verifier-brief.md`), about
+   ten each, `private/` first; one with a `reader_note` was started. Candidates that one task should fix get the same
+   `group` and a `group_title`; `node T/file.mjs merge <new slug> "<title>" <slug>...` makes one of them.
+4. File: `NO_RUN=1 node T/file.mjs check <slug>...` (the reader has just run the tests), then
+   `node T/file.mjs file <slug>...`. Security holes first, then by priority. The guard allows 50 tasks per run; ask the
    controller early for more, the raise only works once a call was refused.
-5. Then go on hunting (`reviewer-brief.md`): first the files no run has named in any note: notification channels
-   (`integrations/notify-*.ts`), registry adapters (`registry/*-adapter.ts`), CI failures and logs (`git/ci-*.ts`),
-   `git/poll.ts` and `git/http.ts` on the master; `disk.ts`, `run-monitor.ts`, `gpu-usage.ts`, `join.ts` and `host-inspect.ts`
-   on the node; `wait.ts`, `account-plan.ts` and `client/core.ts` in shared. Then the files under "Not reached" of migrations, node service, CLI and updates;
-   then placement and webhooks, whose hunters left no list of what they read; then the other "Not reached" lists above.
-6. Three or four agents at a time. At effort max, ten agents used up an account's 5-hour limit in 40 minutes; in the third
-   run the limit came after about 190 agent minutes, in a window that earlier sessions may have used too. So let every
-   agent write each result the moment it has it.
-7. Watch the lead's context: the platform asks a run to end at 300k tokens, and long command output fills it (the fourth
-   run was there after 15 minutes, by printing whole source files). Leave the reading to agents, and file early.
-8. `tools/vt.sh` runs all files of a call in one vitest process: 60 repros take about 66 s (133 s before).
-9. Before every commit: `node T/render.mjs`, then `node T/stage.mjs`, and read the lines it prints. Never use `git add` on
-   this folder. Save work in progress with `T/snapshot.sh`.
+5. Then go on hunting (`reviewer-brief.md`): first the "Not reached" lists of `chan`, `nodb`, `apib`, `repo`, `prov` and
+   `step` in `parts/notes/`, whose hunters were stopped early; then those of migrations, node service, CLI and updates;
+   then placement and webhooks, whose hunters left no list of what they read. Leads worth a test first: branches past the
+   tenth page look deleted (`integrations/git-poll.ts`), tag lists without paging (`registry/catalog.ts`).
+6. Five or six agents at a time worked at effort xhigh without a usage limit in the fifth run (about 90 agent minutes in
+   all). At effort max, ten agents used up an account's 5-hour limit in 40 minutes. Every agent writes each result at once.
+7. Watch the lead's context: the platform asks a run to end at 300k tokens. The fifth run was there after 20 minutes with
+   50 tasks filed, mostly by reading candidates and code itself: give second reads to agents and print only
+   slug, verdict, priority and title.
+8. A turn that ends while agents work is held for ten minutes only: keep working, or wait in short steps.
+9. `tools/vt.sh` runs all files of a call in one vitest process: 60 repros take about 66 s (133 s before).
+10. Before every commit: `node T/render.mjs`, then `node T/stage.mjs`, and read the lines it prints. Never use `git add`
+    on this folder. Save work in progress with `T/snapshot.sh`.
