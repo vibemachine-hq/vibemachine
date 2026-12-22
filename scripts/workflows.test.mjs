@@ -363,6 +363,13 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
     expect(text).toMatch(/^ {10}ref: develop\n {10}path: develop$/m);
   });
 
+  it('release.yml: started by hand it publishes an old tag with the scripts of its own ref (VM-2219)', () => {
+    const text = read('release.yml');
+    expect(text).toMatch(/^ {10}ref: refs\/tags\/\$\{\{ env\.TAG \}\}$/m);
+    expect(text).toMatch(/^ {10}ref: \$\{\{ github\.sha \}\}\n {10}path: publish$/m);
+    expect(text).toContain('run: publish/scripts/github-release.sh release');
+  });
+
   it('a job with a skippable job in its needs chain uses a status function, unless listed as skipped with it (VM-1711)', () => {
     for (const f of ['ci.yml', 'nightly.yml', 'images.yml', 'release.yml']) {
       const allowed = SKIPPED_WITH_NEEDS[f] ?? {};

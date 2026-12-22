@@ -3,8 +3,10 @@
 # a nightly pre-release X.Y.Z-nightly.YYYYMMDD[.N] (task VM-1476, .N: VM-1949, the prerelease job of .github/workflows/images.yml).
 #   TAG=<tag> [DRY_RUN=1] [VIBEM_RELEASE_IMAGES_DONE=1] scripts/github-release.sh <dir>
 # <dir> holds `node scripts/release.mjs assets --tag $TAG --out <dir>`: notes.md and assets/*.
-# 1. Waits for the Images workflow (images.yml) of the tag's push to finish: the release links images that must exist
-#    first. Fails when that run failed or did not finish within VIBEM_RELEASE_WAIT_MIN minutes (120).
+# 1. Waits for the Images workflow (images.yml) of the tag to finish: the release links images that must exist first.
+#    Runs of the tag's push and runs started by hand on the tag both count (VM-2219): while one is unfinished it
+#    waits, then the newest successful one is used. Fails when none succeeded or none finished within
+#    VIBEM_RELEASE_WAIT_MIN minutes (120).
 #    VIBEM_RELEASE_IMAGES_DONE=1 skips the wait: the caller runs after the images (a nightly, in images.yml itself).
 # 2. Creates the release (a stable vX.Y.Z is marked latest — install.sh resolves its default version from
 #    releases/latest; vX.Y.Z-rc.N and nightlies are pre-releases, never latest) with the notes and the assets; a
@@ -56,10 +58,13 @@ fi
 deadline=$(( $(date +%s) + WAIT_MIN * 60 ))
 [ "${VIBEM_RELEASE_IMAGES_DONE:-0}" = "1" ] && echo "github-release: images of $TAG published before this step"
 while [ "${VIBEM_RELEASE_IMAGES_DONE:-0}" != "1" ]; do
-  # The newest run of the workflow for this commit and tag: "<status> <conclusion> <url>".
-  run="$(gh run list --workflow "$WORKFLOW" --commit "$sha" --event push --limit 20 \
-    --json status,conclusion,headBranch,url,databaseId \
-    --jq "[.[] | select(.headBranch == \"$TAG\")][0] | \"\(.status) \(.conclusion) \(.url) \(.databaseId)\"" 2>/dev/null || true)"
+  # The run of the workflow for this commit and tag that decides: an unfinished one, else the newest successful one,
+  # else the newest: "<status> <conclusion> <url> <id>". `-`: gh prints an unfinished run's conclusion as ''.
+  run="$(gh run list --workflow "$WORKFLOW" --commit "$sha" --limit 50 \
+    --json status,conclusion,event,headBranch,url,databaseId \
+    --jq "[.[] | select(.headBranch == \"$TAG\" and (.event == \"push\" or .event == \"workflow_dispatch\"))]
+      | (map(select(.status != \"completed\")) + map(select(.conclusion == \"success\")) + .)[0] // empty
+      | \"\(.status) \(if (.conclusion // \"\") == \"\" then \"-\" else .conclusion end) \(.url) \(.databaseId)\"" 2>/dev/null || true)"
   read -r status conclusion url run_id <<<"${run:-}" || true
   if [ "${status:-}" = "completed" ]; then
     if [ "$conclusion" = "success" ]; then

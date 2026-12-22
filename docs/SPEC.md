@@ -158,7 +158,8 @@ one project.
   `ghcr.io/vibemachine-hq/vibemachine-run`: `sha-<8 hex>` on every push to main, `main` on main, `vX.Y.Z` + `latest`
   on a git tag `v<package.json version>` (pre-releases without `latest`; tags computed by `scripts/image-release.mjs`).
   A release tag builds nothing (VM-1589): the job *retag* copies the tagged commit's main build `sha-<8 hex>` of both
-  images to the release tags byte for byte (`scripts/image-retag.mjs`: the same digest and attestations; refused
+  images to the release tags byte for byte (`scripts/image-retag.mjs`: the same digest and attestations; each tag read back up to 6 times, 5 s apart, since GHCR
+  may answer with the previous digest right after a push, VM-2219; refused
   when the commit is not on main or has no such build). Its images keep their nightly stamp
   `X.Y.Z-nightly.YYYYMMDD+<sha>`; the master reports the release (version `X.Y.Z`, `release` true; `/version`, the
   update check, node auto-update `stable`) when `VIBEM_IMAGE` names the tag `vX.Y.Z[-rc.N]` of that nightly's
@@ -184,10 +185,12 @@ one project.
   `scripts/changelog-develop.sh` commits it to develop's CHANGELOG.md after the release, its Unreleased notes leave
   that section) and writes the notes (the section + install line + image refs) and the assets
   `install.sh`, `docker-compose.yml`, `docker-compose.release.yml`, `SHA256SUMS`; `scripts/github-release.sh` waits
-  for that tag's Images run (fails if it failed or takes over 120 min) and creates the GitHub Release (stable →
+  for that tag's Images run, from the push or started by hand on the tag (fails if none succeeded or it takes over
+  120 min) and creates the GitHub Release (stable →
   `--latest`, which install.sh's default version and the update check's notes read; `-rc.N` → pre-release; a rerun
   replaces notes and assets). `workflow_dispatch` with a tag and `dry_run` (default on) prints everything and
-  publishes nothing. Pushing a release tag is a public action: agents prepare it and ask the owner.
+  publishes nothing; with `dry_run` off it finishes a failed release without a new tag (VM-2219, RELEASING.md).
+  Pushing a release tag is a public action: agents prepare it and ask the owner.
 - **Native install without Docker** (owner 2026-11-25), §3.4: the same build ships as an installable bundle
   (Node app + systemd units); master and node run as services; runs use the `host` runtime when Docker is absent.
 - VibeMachine runs **next to** whatever else the host runs: own directory, own systemd unit / compose project, own

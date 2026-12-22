@@ -1,7 +1,7 @@
 // scripts/image-retag.mjs (VM-1589): a release copies the main build's index to its tags, byte for byte.
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { parseImage, retag } from './image-retag.mjs';
+import { parseImage, retag, VERIFY_ATTEMPTS, VERIFY_DELAY_MS } from './image-retag.mjs';
 
 const IMAGE = 'ghcr.io/vibemachine-hq/vibemachine';
 const COMMIT = '0123456789abcdef0123456789abcdef01234567';
@@ -55,7 +55,16 @@ function registry(store) {
   return { fetch, calls };
 }
 
-const opts = (fetch, extra = {}) => ({ image: IMAGE, user: 'bot', token: 'tok', fetch, commit: COMMIT, ...extra }); // secret-scan: allow (fake)
+const quiet = { sleep: async () => {}, log: () => {} };
+const opts = (fetch, extra = {}) => ({
+  image: IMAGE,
+  user: 'bot',
+  token: 'tok',
+  fetch,
+  commit: COMMIT,
+  ...quiet,
+  ...extra,
+}); // secret-scan: allow (fake)
 
 describe('image retag (VM-1589)', () => {
   it('copies sha-<short> to the release tags: same bytes, same digest, attestations included', async () => {
@@ -112,6 +121,53 @@ describe('image retag (VM-1589)', () => {
     await expect(retag(opts(drifting, { source: 'sha-01234567', tags: ['v0.5.2'] }))).rejects.toThrow(
       `is sha256:${'9'.repeat(64)} after the copy`,
     );
+  });
+
+  /** Answers the first `stale` read-backs with the tag's previous digest, as GHCR did for v0.5.3's `latest`. */
+  const staleReads = (fetch, stale) => {
+    const seen = { heads: 0, puts: 0 };
+    const old = `sha256:${'2'.repeat(64)}`;
+    const wrapped = async (url, init = {}) => {
+      if (init.method === 'PUT') seen.puts++;
+      if (init.method === 'HEAD' && ++seen.heads <= stale)
+        return new Response(null, { status: 200, headers: { 'content-type': INDEX, 'docker-content-digest': old } });
+      return fetch(url, init);
+    };
+    return { fetch: wrapped, seen, old };
+  };
+
+  it('a stale first read after the push is read again and logged with both digests and types (VM-2219)', async () => {
+    const bytes = indexOf();
+    const { fetch, seen, old } = staleReads(registry({ 'sha-01234567': { type: INDEX, bytes } }).fetch, 1);
+    const sleeps = [];
+    const lines = [];
+    const out = await retag(
+      opts(fetch, {
+        source: 'sha-01234567',
+        tags: ['latest'],
+        sleep: async (ms) => sleeps.push(ms),
+        log: (l) => lines.push(l),
+      }),
+    );
+    expect(out.digest).toBe(sha256(bytes));
+    expect(seen).toEqual({ heads: 2, puts: 1 });
+    expect(sleeps).toEqual([VERIFY_DELAY_MS]);
+    const want = `expected ${sha256(bytes)} (${INDEX})`;
+    expect(lines).toEqual([
+      `${IMAGE}:latest read 1/${VERIFY_ATTEMPTS}: ${old} (${INDEX}), ${want}`,
+      `${IMAGE}:latest read 2/${VERIFY_ATTEMPTS}: ${sha256(bytes)} (${INDEX}), ${want}`,
+    ]);
+  });
+
+  it('a tag that stays on another digest fails after a bounded number of reads (VM-2219)', async () => {
+    const { fetch, seen, old } = staleReads(
+      registry({ 'sha-01234567': { type: INDEX, bytes: indexOf() } }).fetch,
+      Infinity,
+    );
+    await expect(retag(opts(fetch, { source: 'sha-01234567', tags: ['latest'] }))).rejects.toThrow(
+      `latest is ${old} after the copy`,
+    );
+    expect(seen).toEqual({ heads: VERIFY_ATTEMPTS, puts: 1 });
   });
 
   it('parses registry images and refuses a tagged or local one', () => {

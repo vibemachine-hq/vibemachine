@@ -423,6 +423,13 @@ describe('changelog-develop.sh (VM-1477)', () => {
   });
 });
 
+/** The logged call that starts with `start`, with its continuation lines (a multi-line --jq filter). */
+const readCall = (calls, start) => {
+  const at = calls.findIndex((c) => c.startsWith(start));
+  const next = calls.findIndex((c, i) => i > at && c.startsWith('gh '));
+  return calls.slice(at, next < 0 ? undefined : next).join('\n');
+};
+
 describe('github-release.sh', () => {
   /** A stub `gh` that logs its calls and answers `run list` with $GH_RUN and `release view` with $GH_VIEW. */
   const setup = () => {
@@ -483,6 +490,37 @@ describe('github-release.sh', () => {
     expect(rerun.calls().some((c) => c.startsWith('gh release upload v0.5.0') && c.endsWith('--clobber'))).toBe(true);
     expect(rerun.calls().some((c) => c.startsWith('gh release create'))).toBe(false);
   });
+
+  it.skipIf(spawnSync('jq', ['--version']).status !== 0)(
+    'takes a run started by hand on the tag, waits for an unfinished one first (VM-2219)',
+    () => {
+      const { run, calls } = setup();
+      expect(run({ GH_RUN: 'completed success u 1' }).status).toBe(0);
+      const listed = readCall(calls(), 'gh run list');
+      expect(listed).not.toContain('--event');
+      const filter = listed.slice(listed.indexOf('--jq ') + 5);
+      const pick = (runs) =>
+        execFileSync('jq', ['-r', filter], { input: JSON.stringify(runs), encoding: 'utf8' }).trim();
+      const row = (databaseId, status, conclusion, extra = {}) => ({
+        databaseId,
+        status,
+        conclusion,
+        event: 'push',
+        headBranch: 'v0.5.0',
+        url: `u${databaseId}`,
+        ...extra,
+      });
+      const hand = { event: 'workflow_dispatch' };
+      const failed = row(1, 'completed', 'failure');
+      expect(pick([row(2, 'completed', 'success', hand), failed])).toBe('completed success u2 2');
+      expect(pick([row(2, 'in_progress', '', hand), failed])).toBe('in_progress - u2 2');
+      expect(pick([row(3, 'completed', 'failure', hand), row(2, 'completed', 'success')])).toBe(
+        'completed success u2 2',
+      );
+      expect(pick([row(2, 'completed', 'success', { headBranch: 'main' }), failed])).toBe('completed failure u1 1');
+      expect(pick([])).toBe('');
+    },
+  );
 
   it('gives up after the wait and does nothing on a dry run', () => {
     const waiting = setup();

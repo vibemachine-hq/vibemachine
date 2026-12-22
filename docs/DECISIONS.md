@@ -6178,3 +6178,11 @@ not replaced: subscription logins have no API key, and the API gives no hints, a
 models it still serves, which the catalog leaves out on purpose, so only models released after the newest maintained one of
 their family are added. Defaults and aliases never move to a provider model by themselves, and it has no cost estimate
 until `pricing.ts` knows its price.
+
+### 2026-12-22 — A failed release is finished by dispatch, with develop's publish scripts (VM-2219)
+
+v0.5.3 was tagged but not published: right after the push GHCR still answered `latest` with v0.5.2's digest, the retag
+took that for a failure, and the native bundles and the GitHub Release were skipped. The retag now reads a tag back up
+to 6 times, 5 s apart. A release tag never moves, so a tag's own scripts can never be fixed: `release.yml` therefore
+takes `github-release.sh` from the ref it runs on (develop when started by hand), and that script accepts an Images run
+started by hand on the tag as well as the one of the push. Release files and notes still come from the tag.

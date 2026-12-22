@@ -207,7 +207,7 @@ optional, step 3), then start the release pipeline and approve it (step 5). The 
      Release with `install.sh`, `docker-compose.yml`, `docker-compose.release.yml`, the native bundles
      `vibemachine-<version>-linux-{amd64,arm64}.tar.gz` + `.sha256` (job *Native bundles* of that Images run, VM-1484;
      nightlies get them too) and `SHA256SUMS` over all of them. If the images
-     fail, no release is created. Fix the problem and rerun the failed jobs. A rerun replaces the notes and assets of
+     fail, no release is created: [finish it](#finish-a-failed-release) without a new tag. A rerun replaces the notes and assets of
      an existing release. Generated notes then go into develop's CHANGELOG.md (step *CHANGELOG.md on develop*, a
      commit `docs(changelog): vX.Y.Z release notes` by `github-actions[bot]`); if that push is refused, rerun the job
      or add the section by hand from the release body.
@@ -217,6 +217,35 @@ optional, step 3), then start the release pipeline and approve it (step 5). The 
    - `docker pull ghcr.io/vibemachine-hq/vibemachine:v$v` works anonymously on amd64 and arm64.
    - A master on the previous release shows the update in Settings > Updates (Check now) with the command that
      installs it; that command (install.sh --update, or the deployment's own) finishes healthy.
+
+## Finish a failed release
+
+The tag is out but the Images or the Release workflow failed: never move or re-push the tag. Finish it in this order,
+Images before Release. Every step may be repeated: the image copy is byte for byte, and an existing release gets its
+notes and assets replaced.
+
+- **Re-run** (GitHub › Actions): *Re-run failed jobs* on the tag's Images run; once it is green, *Re-run failed jobs* on
+  its Release run (started earlier it fails again, or waits if the Images re-run is already going). It uses the
+  workflows and scripts of the tag. The bundles of the first attempt are kept for 3 days; later use *Re-run all jobs*
+  or the dispatch.
+- **Dispatch** (also from VibeMachine, needs `integrations.ops_write`: controllers): start Images on the tag, then
+  Release with the tag as its input:
+
+  ```sh
+  vibem ci run images.yml --ref vX.Y.Z --wait
+  vibem ci run release.yml --ref develop --input tag=vX.Y.Z --input dry_run=false --wait
+  ```
+
+  Skip the first line when the tag has a green Images run less than 3 days old. The Release run takes its publish
+  scripts from `develop`, so a fix merged after the tag applies (VM-2219); the release files and notes are the tag's.
+  Images always runs the tag's own scripts.
+
+Both set `latest` (the image tag and the GitHub Release) to this version: do not finish a stable release this way once a
+newer one is out.
+
+The image copy reads each tag back up to 6 times, 5 s apart, and logs both digests and manifest types: GHCR can
+answer a read right after the push with the tag's previous digest (v0.5.3: `latest` still showed v0.5.2). If it still
+fails, compare `docker buildx imagetools inspect ghcr.io/vibemachine-hq/vibemachine:vX.Y.Z` with `:sha-<short>`.
 
 ## Release notes
 
