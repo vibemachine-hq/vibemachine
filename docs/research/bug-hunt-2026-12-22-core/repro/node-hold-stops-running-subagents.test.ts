@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unused-vars -- repro copies the setup of runs.test.ts */
 // VM-2222: a session that ended its turn while its background subagents still work is stopped after the hold time as
 // soon as ONE background command of the session itself is open too. The subagents die with it and
 // their work is lost. Expected: background subagents keep the session alive until they report (packages/node/src/runs.ts,
