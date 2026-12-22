@@ -430,7 +430,8 @@ export class TerminalManager {
     socket.on('end', () => this.ended(session));
     socket.on('close', () => this.ended(session));
     socket.on('error', (err) => {
-      this.opts.log?.(`terminal ${spec.id}: ${err.message}`);
+      // Destroying the socket ourselves (close, or after the shell's exit) surfaces as an AbortError: not a failure.
+      if (!session.closing && !session.ended) this.opts.log?.(`terminal ${spec.id}: ${err.message}`);
       this.ended(session);
     });
     return this.view(session);

@@ -176,6 +176,36 @@ describe('TerminalManager (task 480)', () => {
     expect(await tm.close(TERM)).toEqual({ closed: false });
   });
 
+  it('a close or a shell exit logs nothing; a broken connection is logged (VM-2257)', async () => {
+    const { engine, execs } = fakeEngine({ [`vibem-run-${RUN.toLowerCase()}`]: { labels: managed } });
+    const logs: string[] = [];
+    const tm = new TerminalManager({ engine, reapEveryMs: 0, log: (m) => logs.push(m) });
+    const errors: string[] = [];
+    const open = async () => {
+      await tm.open(spec());
+      const { socket } = execs.at(-1)!;
+      socket.on('error', (err: Error) => errors.push(err.name));
+      return { socket, closed: new Promise<void>((r) => socket.once('close', () => r())) };
+    };
+
+    const byUser = await open();
+    await tm.close(TERM);
+    await byUser.closed;
+    // The socket does report its own teardown as an error; it must not reach the log.
+    expect(errors).toContain('AbortError');
+
+    const byShell = await open();
+    execs.at(-1)!.exit();
+    await byShell.closed;
+    expect(logs).toEqual([]);
+
+    const broken = await open();
+    broken.socket.destroy(new Error('read ECONNRESET'));
+    await broken.closed;
+    expect(logs).toEqual([`terminal ${TERM}: read ECONNRESET`]);
+    expect(tm.list()).toEqual([]);
+  });
+
   it('reaps terminals nobody attached to for their idle minutes', async () => {
     let now = Date.parse('2026-11-28T10:00:00Z');
     const { engine } = fakeEngine({ box: { labels: managed } });
