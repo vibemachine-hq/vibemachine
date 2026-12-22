@@ -493,6 +493,15 @@ export class NodeService {
     return this.repos.nodes.list();
   }
 
+  /**
+   * The status the API shows (VM-2375): a `ready` node whose agent never connected (just joined: no heartbeat yet, no
+   * live connection) reads `unreachable`, as placement refuses it. Only shown, not stored: a stored `unreachable`
+   * would raise the "Node is offline" item and push on every join; the sweep stores it after the limit.
+   */
+  shownStatus(node: Pick<Node, 'id' | 'status' | 'last_heartbeat'>): NodeStatus {
+    return node.status === 'ready' && !node.last_heartbeat && !this.connected(node.id) ? 'unreachable' : node.status;
+  }
+
   /** A node by ULID or name (404 otherwise). */
   load(ref: string): Node {
     const node = this.repos.nodes.get(ref) ?? this.repos.nodes.getByName(ref) ?? this.byFormerName(ref);
@@ -2480,7 +2489,11 @@ export class NodeService {
     // A re-registered node may still be connected with its old token: drop that socket.
     this.connections.get(result.node.id)?.socket.close(NODE_WS_CLOSE.replaced, 'node re-registered');
     this.publish('node.status', result.node, `node ${result.node.name} ${result.rejoined ? 're-joined' : 'joined'}`);
-    return { node: result.node, token: result.token, heartbeat_interval_ms: this.heartbeatMs };
+    return {
+      node: { ...result.node, status: this.shownStatus(result.node) },
+      token: result.token,
+      heartbeat_interval_ms: this.heartbeatMs,
+    };
   }
 
   /**

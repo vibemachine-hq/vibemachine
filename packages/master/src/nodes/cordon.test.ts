@@ -216,11 +216,14 @@ describe('cordon of an offline node (task VM-557)', () => {
   it('a node that greeted but has no heartbeat yet is not offline while reconnecting (VM-715)', async () => {
     const node = offline.repos.nodes.create({ name: 'fresh', arch: 'arm64' });
     offline.repos.nodes.update(node.id, { status: 'ready' });
+    expect(nodes.shownStatus(nodes.load('fresh'))).toBe('unreachable');
     const sock = new FakeSocket();
     nodes.attach(node.id, sock);
     sock.emit({ type: 'hello', proto: PROTOCOL_VERSION, vibem_version: '0.4.0', arch: 'arm64' });
     await flush();
     expect(nodes.connected(node.id)).toBe(true);
+    // Connected without a heartbeat yet: shown ready (VM-2375).
+    expect(nodes.shownStatus(nodes.load('fresh'))).toBe('ready');
     nodes.cordon('fresh', 'owner');
     // Its connection drops a few seconds after the hello, before the first heartbeat landed.
     sock.drop();

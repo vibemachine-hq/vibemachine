@@ -420,7 +420,10 @@ one project.
   first (10 s), the master answers `welcome` with the heartbeat interval; heartbeats update `last_heartbeat` (stamped
   with the master's clock, `at`) without bumping the node's concurrency `version`, and are published as the
   ephemeral `node.heartbeat` event. A sweep every 10 s marks `ready`/`draining` nodes `unreachable` (no heartbeat
-  for 60 s, or never connected); the next `hello`/heartbeat makes them `ready` again. Like heartbeats, the state
+  for 60 s, or never connected); the next `hello`/heartbeat makes them `ready` again. A node that joined but whose agent
+  has not connected yet (no heartbeat, no connection) is shown `unreachable` ("Never connected") by the join answer and
+  `GET /nodes(/:id)` until its first `hello`; the stored status stays `ready` until the sweep, so a join raises no
+  offline item (VM-2375). Like heartbeats, the state
   changes the master makes on its own keep `version` (task VM-729): the sweep, coming back, the hello's arch and
   version, the protocol cordon and its lift, update cordons and their lift and a drain that ends — an owner's open
   edit (`If-Match`) does not turn stale; owner actions (cordon, drain, uncordon, `PATCH`) bump it. The node reconnects with
