@@ -184,5 +184,14 @@
  ".playwright-mcp/hunt/shots/r6-pipe-trigger.png": "01MAFKWXFAYRQSB756J2YXQ8B5",
  ".playwright-mcp/hunt/shots/r6-pipe-new.png": "01MAFKWXK6S024C1GRNVB4EECC",
  ".playwright-mcp/hunt/shots/r6-hidsort.png": "01MAFM2V2RQN9ZF5PDK7JMQZ43",
- ".playwright-mcp/hunt/shots/r6-urlgone.png": "01MAFM2W68N7R4S6B6NS6JCJB5"
+ ".playwright-mcp/hunt/shots/r6-urlgone.png": "01MAFM2W68N7R4S6B6NS6JCJB5",
+ ".playwright-mcp/hunt/shots/secret-row-cleared.png": "01MAFMVA959FGB366APCAQCK47",
+ ".playwright-mcp/hunt/shots/simple-waits-1280-dark.png": "01MAFMVAW21971HRQ0W5NV2RH9",
+ ".playwright-mcp/hunt/shots/deps-done-simple.png": "01MAFMVB3QHET2ZSMAZRJQ9AGB",
+ ".playwright-mcp/hunt/shots/node-setting-stale-error.png": "01MAFMVBB9CDJSDJFKPKNA5V7B",
+ ".playwright-mcp/hunt/shots/health-episode-expert.png": "01MAFMVBJZBYYAE3R0MW90GSTA",
+ ".playwright-mcp/hunt/shots/health-episode-simple.png": "01MAFMVBTJ5H2SAT8JAPB4HSJB",
+ ".playwright-mcp/hunt/shots/lan-task-copy.png": "01MAFMVC20HYAP241QFDMT9V8W",
+ ".playwright-mcp/hunt/shots/lan-project-copy.png": "01MAFMVC9J306AEN4G7SHY69SW",
+ ".playwright-mcp/hunt/shots/mem-deleted.png": "01MAFMVCHAMHPXA2V2391TVPYH"
 }

@@ -301,6 +301,31 @@
     "light"
    ],
    "mode": "expert"
+  },
+  {
+   "id": "SE12",
+   "severity": "P3",
+   "title": "Settings, secret rows: 'Paste value' and then 'Use existing secret' clears the chosen secret, and Save removes it from the setting",
+   "screen": "Settings > a row that takes a vault secret (tried: Companion repo credential, controllers.danger_companion_credential)",
+   "steps": "1. Choose a stored secret in the row and save. 2. Press 'Paste value', type nothing. 3. Press 'Use existing secret' to go back. 4. Press Save.",
+   "expected": "Going back without typing leaves the chosen secret as it was, and nothing is unsaved.",
+   "actual": "The list shows the empty choice, the bar says '1 unsaved change', and Save stores null: the setting has lost its secret. Seen twice in this run (1280 light, expert) and once in an earlier one.",
+   "cause": "packages/web/src/ui/SettingField.tsx:1013 (SecretPicker): the button calls onChange(null) whenever it leaves the paste mode, whether or not something was typed.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/secret-row-cleared.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/SettingField.tsx"
+   ],
+   "dup": "VM-2563 is the other direction in the Edit repo dialog, another component.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "not_duplicate": "VM-2563 and VM-2554 are the secret field of the repo dialogs (other component, other direction); VM-2592 and VM-2591 only share the words of the save bar"
   }
  ],
  "suspicions": [

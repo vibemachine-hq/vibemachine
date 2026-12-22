@@ -319,6 +319,31 @@
    ],
    "mode": "expert",
    "not_duplicate": true
+  },
+  {
+   "id": "NO13",
+   "severity": "P3",
+   "title": "Node > Settings: the error of a refused save is shown again in the dialog of the next, unrelated setting",
+   "screen": "Node page > Settings, Edit dialogs",
+   "steps": "1. Open Edit of a setting (for example Max dev runs), Save, and let the master refuse it (tried with an injected 422). 2. Close the dialog. 3. Open Edit of another setting (Kept run images).",
+   "expected": "A dialog that was just opened shows no error.",
+   "actual": "The new dialog shows 'Max dev runs: test refusal.' in red above Save, before anything was changed. Seen with two pairs of settings, and it stayed until a save succeeded (1280 light).",
+   "cause": "packages/web/src/pages/NodeSettingsCard.tsx:208 has one mutation for the rows, every dialog and Reset section; the dialog gets error={patch.error} (line 434) and nothing calls patch.reset() when a dialog opens or closes.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/node-setting-stale-error.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/NodeSettingsCard.tsx"
+   ],
+   "dup": "VM-2569 has the same class on the Join tokens card, another component.",
+   "not_duplicate": "another component and another dialog than VM-2569",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
   }
  ],
  "suspicions": [

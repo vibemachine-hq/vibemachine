@@ -17,6 +17,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FINDINGS = os.path.join(HERE, 'findings')
+os.chdir(os.path.join(HERE, '../../..'))  # screenshot paths are relative to the repo root
 ARTS = os.path.join(HERE, 'artifacts.json')
 FILED = os.path.join(HERE, 'filed.json')
 ORDER = ['simple', 'connect', 'repos', 'nodes', 'links', 'errors', 'settings', 'work', 'flows', 'lead']

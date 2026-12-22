@@ -462,6 +462,30 @@
     "light"
    ],
    "mode": "expert"
+  },
+  {
+   "id": "FL18",
+   "severity": "P3",
+   "title": "Memory: deleting an entry that was opened by a link ends with a red 'Entry not found' instead of closing it",
+   "screen": "Project > Memory, an entry that is not in the loaded list (for example a note: notes are hidden by default)",
+   "steps": "1. Create a note. 2. Open /projects/shop/memory?entry=<its id>, as Search and Activity link to it. 3. Delete entry, confirm.",
+   "expected": "The entry closes and the page shows the list, as after deleting an entry that is in the list.",
+   "actual": "The address keeps ?entry=<id> and the detail side says 'Entry not found', as if the deletion had failed. Seen with two notes (1280 light).",
+   "cause": "packages/web/src/pages/memory/MemoryPage.tsx:428: EntryById passes onDeleted={() => {}} to EntryView, while the list passes one that clears the address (line 350).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/mem-deleted.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/memory/MemoryPage.tsx"
+   ],
+   "dup": "vibem task similar --all: nothing.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
   }
  ],
  "suspicions": [

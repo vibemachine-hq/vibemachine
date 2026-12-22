@@ -364,6 +364,59 @@
     "light"
    ],
    "mode": "any"
+  },
+  {
+   "id": "WO14",
+   "severity": "P3",
+   "title": "Inbox: a system health card ends with the raw machine marker '<!-- vibem-episode 1 2026-... -->' in its Context text",
+   "screen": "Inbox, an opened system health card (Self-test failed, Node offline)",
+   "steps": "1. Leave a node or an account broken for a few minutes, so that the health watch files its item and sees it again. 2. Open the item in the Inbox.",
+   "expected": "Machine markers are hidden, as packages/shared/src/format/markers.ts says ('They are not for people: CLI and UI render the text without them').",
+   "actual": "The last line of Context is '<!-- vibem-episode 1 2026-12-22T19:42:13.256Z - 2026-12-22T19:45:13.217Z -->', in simple and in expert mode. The opened card (Account codex-pi) was seen in both modes at 1280 dark; the node item of the same master carries the marker as well.",
+   "cause": "The web UI never calls hideMarkers() (only the CLI does: packages/cli/src/commands/inbox.ts). InboxPage.tsx renders <Markdown text={item.context}> (lines 2696, 2708, 2716), and the Markdown component shows HTML comments as text. The markers of limit and budget items (accounts/limits.ts:111, usage/budget.ts:313 and 340, inbox/health-events.ts:238) go the same way; these were not tried.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/health-episode-expert.png",
+    ".playwright-mcp/hunt/shots/health-episode-simple.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/InboxPage.tsx"
+   ],
+   "dup": "vibem task similar --all: nothing about markers in the web UI (task 318 did it for the CLI and the UI of that time).",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "dark"
+   ],
+   "mode": "both"
+  },
+  {
+   "id": "WO15",
+   "severity": "P3",
+   "title": "Opened over plain HTTP on the LAN, 'Copy link' in the task and project menus does nothing and says nothing",
+   "screen": "Phone: Board > task > More actions > Copy link; project page > Project menu > Copy link",
+   "steps": "1. Open the UI at an http address that is not localhost, the usual case for a self-hosted master on the LAN (tried with http://vibemachine.example:3101 mapped to the test master; window.isSecureContext is false there). 2. At 390 px open a task, More actions, Copy link. 3. Open a project, Project menu, Copy link.",
+   "expected": "The link is copied like everywhere else in the UI: ui/clipboard.ts has a fallback for exactly this case ('plain-HTTP LAN origins have no navigator.clipboard').",
+   "actual": "The label stays 'Copy link', nothing is copied and no error is shown. Seen with two tasks and two projects.",
+   "cause": "They call navigator.clipboard?.writeText directly instead of copyText()/useCopied() of packages/web/src/ui/clipboard.ts: pages/board/TaskDrawer.tsx:519 and pages/ProjectTopBar.tsx:479. Read in the code only, same pattern: pages/OwnerCheck.tsx:174 (Copy of the build commands on an owner check) and pages/workbench/TerminalPane.tsx:487 and 563 (Ctrl+Shift+C and the Paste key of the terminal).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/lan-task-copy.png",
+    ".playwright-mcp/hunt/shots/lan-project-copy.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/TaskDrawer.tsx",
+    "packages/web/src/pages/ProjectTopBar.tsx",
+    "packages/web/src/pages/OwnerCheck.tsx",
+    "packages/web/src/pages/workbench/TerminalPane.tsx"
+   ],
+   "dup": "vibem task similar --all: nothing about the clipboard on http.",
+   "viewports": [
+    "390"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
   }
  ],
  "suspicions": [

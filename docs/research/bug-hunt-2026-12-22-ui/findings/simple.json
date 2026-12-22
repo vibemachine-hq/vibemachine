@@ -370,6 +370,32 @@
     "light"
    ],
    "mode": "simple"
+  },
+  {
+   "id": "SI14",
+   "severity": "P3",
+   "title": "Board, simple mode: a card says 'waits for 1' although the task it depends on is already done",
+   "screen": "Project > Board (Kanban), cards in To do",
+   "steps": "1. Create task A and task B in a project, B depends on A. 2. Set A to done. 3. Turn Expert mode off and open the board.",
+   "expected": "'waits for N' counts only dependencies that are still open; a task whose dependencies are done says nothing, because it is ready to start.",
+   "actual": "Card B keeps 'waits for 1' for good. Its drawer lists the dependency as done. Seen in two projects (1280 light and 1280 dark); a task of the seed whose dependency is still open shows the same words, so the two cannot be told apart. Expert mode says 'deps 1', which is true.",
+   "cause": "packages/web/src/pages/board/model.ts:1087 cardMeta() uses task.depends_on.length for both modes; the simple words 'waits for N' promise open dependencies.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/simple-waits-1280-dark.png",
+    ".playwright-mcp/hunt/shots/deps-done-simple.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/model.ts"
+   ],
+   "dup": "vibem task similar --all: nothing about the dependency words of a card.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "simple"
   }
  ],
  "suspicions": [
