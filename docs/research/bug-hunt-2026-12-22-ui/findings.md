@@ -1,11 +1,11 @@
 # Web UI bug hunt, 22 December 2026 · VM-2223
 
 <!-- BEGIN summary -->
-**71 bug tasks filed** in the backlog of M33 (labels `ui`, `bug-hunt`) for 76 confirmed findings: 0 P1, 18 P2, 53 P3. 48 unconfirmed suspicions are listed apart and not filed.
+**82 bug tasks filed** in the backlog of M33 (labels `ui`, `bug-hunt`) for 87 confirmed findings: 0 P1, 24 P2, 58 P3. 56 unconfirmed suspicions are listed apart and not filed.
 <!-- END summary -->
 
-**This hunt is not finished.** Two runs worked on it so far (`01MAFDTB`, `01MAFEXD`, builds `28f1b59ed` and `e80382556`, the
-same product code); both stopped early on their context limit. The section "Not covered yet" says what a next run has to
+**This hunt is not finished.** Three runs worked on it so far (`01MAFDTB`, `01MAFEXD`, `01MAFG6G`, builds `28f1b59ed`,
+`e80382556` and `2315d9d12`, the same product code); all stopped early on their context limit. The section "Not covered yet" says what a next run has to
 do. Every task is in the backlog: the owner reviews the list before any of them becomes ready (decision of 2026-12-22).
 This report contains no product changes.
 
@@ -26,6 +26,8 @@ One more finding of the second run is described only in its task: VM-2567 (P2).
 - **Second run.** Three helpers with narrow areas (repos and secrets, nodes and AI accounts, errors and links), each with
   its own master and an open browser (`drive.mjs`); the lead did tasks, board, lanes, milestones, inbox, the 390 px sweep
   and one check in other time zones. The lead read every helper finding before filing it and repeated the ones seen once.
+- **Third run.** No helpers: the lead read the code of memory, automation, runbooks, pipelines, workbench files, the
+  sidebar and the inbox discussion, then tried each suspicion on two masters at the same time (`flows`, ER14).
 - **Each finding** has its steps, its cause in the code (file and line) and screenshots in its task. Findings of the
   earlier rounds (VM-1222, VM-1722, VM-1959, VM-1994) and of the core hunt VM-2222 were excluded with
   `vibem task similar --all`.
@@ -56,15 +58,15 @@ One more finding of the second run is described only in its task: VM-2567 (P2).
 
 In this order. The areas' own lists at the end of this report have the details.
 
-1. **Work flows** (`work`): memory, workbench (files, terminal, containers), schedules, rules and runbooks, workshops,
-   pipeline editor and run page, sidebar projects (VM-2155); task delete and undo, attachments upload, milestone create,
-   reorder and close, inbox reject with a reason, mute, discuss and swipe.
-2. **Settings** (`settings`): Recent changes and Revert, the settings search, the actions inside each section (tokens,
-   permissions, tools, automations, skills, prompts, rules, templates, notifications, updates and backups), project
-   settings beyond General and Repos.
+1. **Work flows** (`work`, `flows`): workshops, runs of runbooks and rules, workbench with a live node (tree, search, diff,
+   terminal, containers), pipeline Test, Run, run page and triggers, sidebar rail and drag (VM-2155); task delete and undo,
+   attachments upload, milestone create, reorder and close, inbox mute and swipe.
+2. **Settings** (`settings`): Revert from the History page, the settings search, the actions inside each section (tokens,
+   permissions, tools, prompts, rules, templates, notifications, updates and backups), project settings beyond General
+   and Repos. Recent changes with its Revert was tried once and works.
 3. **Errors** (`errors`): failed and slow saves, 403, 401 in mid-session, offline, a refused WebSocket on the pages changed
-   since 2026-12-15; whether the fixes of E1 to E10 (VM-1994) hold there. A failed background refresh that replaces a
-   filled page was found on three pages (VM-2547, VM-2568): look for the same `q.error` before `q.data` elsewhere.
+   since 2026-12-15; whether the fixes of E1 to E10 (VM-1994) hold there. A failed background refresh was tried
+   on 14 pages (VM-2547, VM-2568, VM-2575); it is still open for Usage, Settings and the workbench terminal.
 4. **Nodes and connections**: MCP (add, test, edit, import), model pickers, Check login, pool order, cordon, drain and
    remove, macOS card, provisioning; add dialogs of Trackers, Deploy, Registry and Notifications.
 5. **Simple mode** (`simple`): mode switch from the phone menu, command palette, project settings, the areas above.
@@ -132,6 +134,7 @@ In this order. The areas' own lists at the end of this report have the details.
 | ER11 | VM-2550 | P2 | Board > Lanes (/projects/shop/board?view=lanes), Pipelines (/pipeline… | 1280 | light | expert | Pages marked 'live' miss changes made elsewhere: Board > Lanes, Pipelines, Secrets and Skills do not refresh on their events, a closed lane stays and a new pipeline does not appear | `01MAFFXGBCP8FZ84MQ52SMK8ND`, `01MAFFXGF20HGZZKHXN354JW9H` |
 | ER12 | VM-2551 | P3 | Sidebar > Sign out (any page; seen on /projects/shop/controller) | 1280 | light | expert | Sign out: when the request fails, nothing is said, the user stays signed in and all unsent drafts on this device are deleted | `01MAFFXHD5A5MAQNMEQYR1AJHE` |
 | ER13 | VM-2566 | P3 | Task page (/projects/<slug>/tasks/<ref>); any page address | 1280 | light | expert | Task page: an address with a percent sign (/projects/shop/tasks/100%25) breaks the whole project page with 'URI malformed'; a cut-off percent sequence in any address shows raw JSON | `01MAFFXJEFBYWGTG1DY9F1VM7K`, `01MAFFXJJ6QMH0P7RGNPGYT7CZ` |
+| ER14 | VM-2575 | P2 | Pipelines > a pipeline; Board, Run page, Jobs, History, Workbench > C… | 1280 | light | expert | One failed background refresh replaces the pipeline editor by 'Pipeline not found' and drops unsaved edits; Board, run page, Jobs, History and Containers lose their content too | `01MAFGK2B9RPRG6W5YQJNJ9ZZQ`, `01MAFGK2G0SKW3XCNDAAKE7NT4`, `01MAFGK2P1324GTK28D5PXM4B0` |
 | SE1 | VM-2530 | P2 | Settings > General > Advanced (/settings?advanced=1) and project Sett… | 1280, 390 | light | expert | Settings: changing a '(default)' row also overwrites the exceptions listed under it, although the page shows them unchanged until Save (a project loses 'test runs: no network') | `01MAFERK8GYXHGX9R2ZHBYS168`, `01MAFERKC9JB3J9QAP4H0TNPYP`, `01MAFERKG6JT5SA4DM4A756E6V` |
 | SE2 | VM-2520 | P3 | Settings > General > Advanced > Schedule > Inbox (/settings?advanced=… | 1280, 390 | light | expert | Settings: 'Auto-resolve default (urgent)' shows 0 min although the value is 'never', and no default row of the auto-resolve times can be set to 'never' | `01MAFERKQV8EC5GSTX5Y9Z58DW`, `01MAFERKVMSFMAPW20BK3VVGJ1` |
 | SE3 | VM-2521 | P3 | Settings > General > Advanced > Schedule > Work windows (/settings?se… | 1280 | light, dark | expert | Settings > Work windows: typing a time loses the focus after the first number, so '05:30 PM' becomes 05:00 PM and the rest of the typing goes nowhere | `01MAFERMSKQD2P4RCFGWSVVWB6` |
@@ -149,6 +152,16 @@ In this order. The areas' own lists at the end of this report have the details.
 | WO10 | VM-2538 | P3 | Board > Milestones, column Done by | 1280 | light | both | Milestones: the 'Done by' forecast shows dates without a year, so 'Jun 29 - Jan 16' ends before it starts, and a range over a full year can read as a few days | `01MAFFW5S64Q7B39J50YN4KSWT` |
 | WO11 | VM-2539 | P3 | Board > Lanes > Settings (/projects/<slug>/board?view=lanes&lane_sett… | 1280 | light | expert | Lane settings: a misspelled or removed node in 'Preferred node' is saved without an error, and the lane then never starts a run ('node not found'), although the board shows it as ready | `01MAFFW6SK9S8HBXH185TD0VWC`, `01MAFFW6XE59CD3PBFDGM7GQY2` |
 | WO12 | VM-2540 | P2 | Usage (/usage?range=7d, 30d) | 1280 | light | both | Usage: west of UTC (all of the Americas) the daily chart labels every day one day early, so today's cost stands under yesterday's date | `01MAFFW7VS53GEBA857HD73DZF`, `01MAFFW7ZS67AEP05TA5T68RRX` |
+| FL1 | VM-2576 | P2 | Project > Memory > Project state (/projects/<slug>/memory?entry=state) | 1280, 390 | light, dark | both | Memory > Project state: saving an edit silently overwrites what a run or the controller wrote to the state meanwhile | `01MAFGK3R2JZM3J4ZXTJKMY3EX`, `01MAFGK3VTYSHECBHM6AMDBCKD`, `01MAFGK3ZJEX77491H8PMJ699S` |
+| FL2 | VM-2577 | P3 | Project > Automation > Schedules > Edit (/projects/<slug>/automation) | 1280 | light | expert | Schedules: editing a schedule in the UI silently removes the priority of the task it creates | `01MAFGK5MNBK1W9V7QR66F7SRE`, `01MAFGK5RE34H3DS5KC6JVZCQ1` |
+| FL3 | VM-2578 | P3 | Project > Automation > Schedules > Edit | 1280 | light | expert | Schedules: an edit is refused with 'Stale version: expected 1, current is 2.' when the schedule fires while the dialog is open | `01MAFGK6QQXTB8AP8NEQBQ2WT0` |
+| FL4 | VM-2579 | P2 | Project > Workbench > Files (/projects/<slug>/workbench) | 1280, 390 | light, dark | expert | Workbench > Files: 'Other ref...' in the source list does nothing, so no other branch, tag or commit can be opened | `01MAFGK7RY7ADGJ21GZ2PW2XAM`, `01MAFGK7WS1WWBSQC4NZVGEGKN` |
+| FL5 | VM-2580 | P2 | Pipelines > a pipeline > Definition (/pipelines/<name>) | 1280, 390 | light, dark | expert | Pipeline editor: a condition or variable line it cannot read is dropped without a word, so a pipeline meant for one branch runs on every event | `01MAFGK8W77AYEB4B6Q0JKSQA4`, `01MAFGK90AF568NECG6ZR0RPKB` |
+| FL6 | VM-2581 | P2 | Pipelines > a pipeline > Definition > YAML | 1280, 390 | light, dark | expert | Pipeline editor, YAML view: Discard leaves the edited text in place, and switching to the form puts the discarded edits back as unsaved changes | `01MAFGKAP6E9SX5H08JFCD2Y89`, `01MAFGKAT1P2TS8T918SVKY835`, `01MAFGKAXRZCZ4YT65T4JVXY1Q` |
+| FL7 | VM-2582 | P3 | Pipelines > a pipeline > Definition | 1280 | light | expert | Pipeline editor: saving any change removes environment variables with an empty value (DEBUG=) from the steps | `01MAFGKBXCQDNSXT95K5DVSKWS` |
+| FL8 | VM-2583 | P3 | Pipelines > a pipeline > Definition; Pipelines list | 1280 | light | expert | Pipelines: the editor says a switched-off pipeline can still be run by hand and offers Run, but the master refuses it | `01MAFGKCZAGKMVMSXXR0RAD004` |
+| FL9 | VM-2584 | P3 | Inbox > Discuss (/inbox?discuss=<id>), task page > Notes (/projects/<… | 1280 | light | expert | Inbox discussion and task notes: text typed while the previous message is still being sent is erased when that send finishes | `01MAFGPTRJ07GA1TQ5WHXQNXSR`, `01MAFGPTWCWPGEF4WDGCD10VWV` |
+| FL10 | VM-2585 | P2 | Memory > New, Automation > Runbook, Rule, Schedule, and every other f… | 1280 | light | both | A click beside a dialog or Escape throws away what was typed in it (memory entry, runbook, rule, schedule), without asking | `01MAFGPVZ1BG976NMTG6Q1QV2S`, `01MAFGPW2VGVTCMS52RCK7TKBP`, `01MAFGPW6H32T1M7S19CKFX5GC` |
 | LE1 | VM-2527 | P2 | Controller with several chats (/controller, /controller?chat=<id>) | 1280, 390 | light | both | Controller chats: after 'Make main chat' the unsent text of the two chats changes places, so a message typed for one conversation is sent to the other | `01MAFERWDC06TAFS8R0VDJ8CB5`, `01MAFERWH64WHPRZH7K5A9Y5HP`, `01MAFERWMYWPRBSYSQF04EKTW6` |
 | LE2 | VM-2531 | P3 | Integrations > AI, 'When an account hits its limit' (/integrations/ai) | 1280 | light | both | Keyboard: picking an option with the arrow keys in a choice that saves at once (for example 'When an account hits its limit') throws the focus back to the top of the page | `01MAFERXMP8G4TV0AQ0VWQ4T81` |
 | LE3 | VM-2528 | P3 | Project controller and Controller side chat without a session (/proje… | 1280 | light, dark | simple | Simple mode: a controller chat without a session shows the internal name 'controller:<project>' or 'controller:global' in its header | `01MAFERXWMNA6ETBPKD6ZYRYM9`, `01MAFERY0M1FB4FTX1YJ7C4HRR` |
@@ -199,6 +212,14 @@ In this order. The areas' own lists at the end of this report have the details.
 - **work** · Automation: 'Execution log: N today' counts by the UTC day, the Dashboard's 'Tasks done today' by the local day — Read in the code only (automations/AutomationsPanel.tsx:72, DashboardPage.tsx:92); not tried in another time zone.
 - **work** · Task attachments: an empty file and a 5-byte file both say '1 KB' before they are attached — Seen once, cosmetic.
 - **work** · Pipeline runs (50) and earlier controller sessions (50) stop silently like History and Jobs (WO9) — Read in the code only; named in the task of WO9 as places to check.
+- **flows** · Automation: 'Execution log: N today' counts at most 20 executions per rule, so a busy rule reads 20 — Only read: automations/AutomationsPanel.tsx useRules asks for limit 20 per rule and ExecutionLogLine counts those. Not tried with a rule that ran more often.
+- **flows** · Memory: after deleting an entry opened by a link that is not in the loaded list (for example a note, notes are hidden by default) the page says 'Entry not found' instead of closing it — Seen once at 1280 (memory/MemoryPage.tsx EntryById passes an empty onDeleted). Minor.
+- **flows** · Memory: sorting by title or time sorts only the entries loaded so far, before 'Load more' — Only read (useTableSort over the loaded pages); not tried with more than one page.
+- **flows** · Settings > Permissions: unsaved permission changes are lost when another section is opened, unlike other settings — Only read: PermissionsSettings.tsx keeps `pending` in its own state. Not tried.
+- **flows** · Runbooks: an edit is refused after the runbook was started while the dialog was open (as FL3) — Only read: runbooks/service.ts:194 and 211 update the row when a run starts and ends; named in the task of FL3.
+- **flows** · Runbooks: an input whose default is the empty string shows the placeholder 'empty = required' in Edit, although it is optional — Only read: RunbooksPage.tsx RunbookDialog, hasDefault stays true with an empty default. Not tried.
+- **flows** · Run page: text typed into Steer while the previous note is being sent may be erased (as FL9) — Tried once with a replaced answer and the text stayed; the try is not conclusive because the first send was not verified. The code clears the draft in onSuccess.
+- **flows** · Usage: a failed background refresh replaces most of the page by about ten error lines — Seen once in the pass over 14 pages of ER14; which cards keep their data was not looked at.
 - **lead** · Phones, expert mode: node, account and project links inside cards are 16 to 19 px high (Runs cards, Jobs cards, Board list, History task link); beside them the whole card opens something else, so a near miss opens the run or job — Measured once by the sweep with the e2e touch-target function at 390 light; not reproduced a second time and not checked by tapping. DESIGN section 6 asks for 44 px; ENTITY_HIT (ui/EntityLink.tsx) exists for this and is not used there.
 - **lead** · Inbox, expert mode: the 'Owner checks' filter chip holds a glossary button inside the chip button (nested click targets) — Seen by the sweep on every Inbox screen at 1280; the effect of a click or Enter on the inner button was not tested.
 - **lead** · Glossary and Share pages have two h1 headings (the class of VM-2056) — Sweep result only, effect not judged.
@@ -341,6 +362,21 @@ In this order. The areas' own lists at the end of this report have the details.
 - not covered: Setup wizard: rate limit after many wrong codes, malformed time zone or address, unfinished login, existing repository, Start the first run from the wizard; dark at 1280 and light at 390
 - not covered: Second run: memory, workbench, runbooks, schedules and rules, workshops, pipelines as an editor, sidebar projects (VM-2155), task delete and undo, attachments upload, milestone create / reorder / close, inbox reject with reason, mute, discuss, swipe
 - not covered: Time zones on every other page than Usage; the whole hunt before ran in UTC
+
+**flows**
+
+- Memory (1280 light, partly 390 dark, expert): project state edit against a write from outside, new entry, delete by link, back; code read in full
+- Automation (1280 light, expert): schedule edit, fire while editing, rule, runbook and schedule dialogs closed with typed text; code of rules, schedules and runbooks read
+- Workbench > Files (1280 light, 390 dark): repo and source picker only; no node with a copy was joined, so tree, search, diff and viewer were not opened
+- Pipelines (1280 light, 390 dark): list, editor form and YAML view, conditions, variables, step env, Discard, broken YAML, switched-off pipeline
+- Sidebar projects (1280 light): context menu, pin, unpin, Alt+arrow order, All projects
+- Inbox: Discuss on a slow connection and closed with Escape (1280), reject with a reason that is too short and then accepted (390 light); the Mute menu was opened without a check of its result
+- Settings: Recent changes and Revert of one setting while another was changed through the API (1280 light): correct; skill editor with unsaved text
+- A failed background refresh (503 for 10 s) on 14 pages at 1280 light; Inbox kept its content
+- not covered: Workshops, runbook runs, rules that really fire; workbench terminal, browser and containers with a live node
+- not covered: Pipelines: Test, Run with variables, run page, rerun, approval, delete, triggers and target fields
+- not covered: Sidebar: collapsed rail, drag; Inbox: mute result, swipe; task delete and undo, attachments, milestone create, reorder and close
+- not covered: Simple mode in this area; 390 px beyond the cases named above
 
 **lead**
 

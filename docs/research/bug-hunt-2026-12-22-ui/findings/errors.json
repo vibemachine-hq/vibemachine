@@ -356,6 +356,38 @@
    "dup": "checked with vibem task similar: nothing similar. It was an unconfirmed suspicion of the first run (area links). The similarity check matches VM-2546 on 'task not found' only: that one is about links of the Activity list, this one is a crash on a percent sign in the address.",
    "regression_of": null,
    "not_duplicate": true
+  },
+  {
+   "id": "ER14",
+   "severity": "P2",
+   "title": "One failed background refresh replaces the pipeline editor by 'Pipeline not found' and drops unsaved edits; Board, run page, Jobs, History and Containers lose their content too",
+   "screen": "Pipelines > a pipeline; Board, Run page, Jobs, History, Workbench > Containers, Memory",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "steps": "1. Open a pipeline and change the description (unsaved). 2. The master answers 503 for about 8 s (a restart, an update) while the page refreshes: it does so when the window gets the focus. 3. Let the master come back. The same with the other pages.",
+   "expected": "The page keeps what it shows, says that it could not refresh, and unsaved input stays (as Inbox does).",
+   "actual": "Pipeline: 'Pipeline not found - The master is restarting.'; afterwards the editor is back without the edits. Run page: 'Run not loaded'. Board: the Kanban is one red line. Jobs, History, Containers, the runs of a pipeline and the memory list: one red line instead of the rows. They come back with the next good refresh.",
+   "cause": "The views return the error on `q.error` although q.data is still there: pages/pipelines/PipelinesPage.tsx:283, pages/pipelines/PipelineRuns.tsx:53 and 176, pages/runs/RunPage.tsx:137, pages/JobsPage.tsx:203, pages/containers/ContainersPanel.tsx:108, pages/memory/MemoryPage.tsx (list.error), HistoryPage.tsx and the board. The same pattern as VM-2568 (Nodes, node page, AI accounts) and VM-2547 (Activity).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/er-refresh-pipeline-editor.png",
+    ".playwright-mcp/hunt/shots/er-refresh-board.png",
+    ".playwright-mcp/hunt/shots/er-refresh-run.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/pipelines/**",
+    "packages/web/src/pages/board/**",
+    "packages/web/src/pages/runs/RunPage.tsx",
+    "packages/web/src/pages/JobsPage.tsx",
+    "packages/web/src/pages/HistoryPage.tsx",
+    "packages/web/src/pages/containers/ContainersPanel.tsx",
+    "packages/web/src/pages/memory/MemoryPage.tsx"
+   ],
+   "dup": "VM-2568 names Nodes, node page and AI accounts, VM-2547 Activity; these pages are others. One pass over 14 pages; the pipeline editor lost its edits in it."
   }
  ],
  "suspicions": [

@@ -1,0 +1,320 @@
+{
+ "area": "flows",
+ "findings": [
+  {
+   "id": "FL1",
+   "severity": "P2",
+   "title": "Memory > Project state: saving an edit silently overwrites what a run or the controller wrote to the state meanwhile",
+   "screen": "Project > Memory > Project state (/projects/<slug>/memory?entry=state)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "both",
+   "steps": "1. Open Project state and click Edit, add a line. 2. Meanwhile a run (or the controller) writes the state: PUT /projects/<id>/state, what `vibem state --set` does. 3. Click Save.",
+   "expected": "Save notices that the state changed since Edit was opened (as task, memory and settings edits do) and offers both texts; the run's lines are not lost.",
+   "actual": "Save succeeds without a word and the run's line is gone. While editing, nothing shows that the state changed (only the header's 'updated just now'). The state goes into every run prompt, so the next runs miss what the last run recorded.",
+   "cause": "packages/web/src/pages/memory/MemoryPage.tsx StateView: the save sends putProjectState with the body only, no version and no comparison of the loaded text with the current one; EditDialog in the same file sends ifVersion.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/me1-editing.png",
+    ".playwright-mcp/hunt/shots/me1-after.png",
+    ".playwright-mcp/hunt/shots/me1-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/memory/MemoryPage.tsx",
+    "packages/master/src/memory/**"
+   ],
+   "dup": "checked with vibem task similar --all: nothing on it. Seen three times (two masters, 1280 light and 390 dark)."
+  },
+  {
+   "id": "FL2",
+   "severity": "P3",
+   "title": "Schedules: editing a schedule in the UI silently removes the priority of the task it creates",
+   "screen": "Project > Automation > Schedules > Edit (/projects/<slug>/automation)",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "steps": "1. Create a schedule through the API or CLI with action {kind: create_task, title, priority: 0}. 2. Automation > Schedules > ... > Edit, change only the name, Save.",
+   "expected": "Fields the dialog does not show are kept, or the dialog has a Priority field like the rule dialog.",
+   "actual": "The stored action is {kind, title, description}: the priority is gone, and later tasks get the default priority. The dialog never shows that there was one.",
+   "cause": "packages/web/src/pages/automations/SchedulesSection.tsx ScheduleDialog builds the action from its own fields only; ScheduleAction (packages/shared/src/schemas/misc.ts) also has priority.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/au1-dialog.png",
+    ".playwright-mcp/hunt/shots/au1-after.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/automations/SchedulesSection.tsx"
+   ],
+   "dup": "checked with vibem task similar --all: nothing on it. Seen on two masters."
+  },
+  {
+   "id": "FL3",
+   "severity": "P3",
+   "title": "Schedules: an edit is refused with 'Stale version: expected 1, current is 2.' when the schedule fires while the dialog is open",
+   "screen": "Project > Automation > Schedules > Edit",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "steps": "1. Open Edit of a schedule and change the name. 2. The schedule fires (or Run is pressed) while the dialog is open. 3. Save.",
+   "expected": "A fire only records the last run and does not get in the way of an edit; if there is a conflict, the text says what to do.",
+   "actual": "409, the dialog says 'Stale version: expected 1, current is 2.' on every Save. The only way out is Cancel, which loses the edit. A schedule that fires every few minutes can hardly be edited.",
+   "cause": "packages/master/src/schedules/service.ts:297, 309, 441, 454 and 459 record last_run_at with repos.schedules.update, which raises the version; ScheduleDialog sends the version it was opened with. Runbooks do the same when a run starts or ends (packages/master/src/runbooks/service.ts:194 and 211, from the code). VM-2571 is the same class for AI accounts.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/au2-conflict.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/automations/SchedulesSection.tsx",
+    "packages/master/src/schedules/service.ts"
+   ],
+   "dup": "VM-2571 is the same class on AI accounts (other table, other page). Seen on two masters."
+  },
+  {
+   "id": "FL4",
+   "severity": "P2",
+   "title": "Workbench > Files: 'Other ref...' in the source list does nothing, so no other branch, tag or commit can be opened",
+   "screen": "Project > Workbench > Files (/projects/<slug>/workbench)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Open Workbench > Files of a project with a code repo. 2. Choose 'Other ref...' in the Source list (from the default branch or from the merge branch).",
+   "expected": "A field for the branch, tag or commit appears, as the code intends.",
+   "actual": "The list jumps back to the branch it had and no field appears. The field only shows when the address already holds an unlisted ?ref=.",
+   "cause": "packages/web/src/pages/workbench/FilesPane.tsx SourceBar: the choice calls onChange({ref: otherRef.trim() || state.ref || null}); with nothing typed yet the ref stays null (or the listed branch), and `value` is 'other' only for a ref that is not in the list.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/wb1-other-ref.png",
+    ".playwright-mcp/hunt/shots/wb1-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/workbench/FilesPane.tsx"
+   ],
+   "dup": "checked with vibem task similar --all and the earlier findings: nothing on it."
+  },
+  {
+   "id": "FL5",
+   "severity": "P2",
+   "title": "Pipeline editor: a condition or variable line it cannot read is dropped without a word, so a pipeline meant for one branch runs on every event",
+   "screen": "Pipelines > a pipeline > Definition (/pipelines/<name>)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Open a pipeline, type 'data.branch: main' (a colon instead of =) into Rules > Conditions and 'REGION eu-west-1' into Variables, change the description. 2. Save. 3. Reload.",
+   "expected": "The line is marked as wrong and Save is refused, as the automation rule dialog does ('Line 1: write path = value').",
+   "actual": "Save succeeds. The stored pipeline has no condition ({}), so it runs for every event of its trigger. The Conditions field keeps showing the typed line until the page is reloaded. The variable line disappears from its field.",
+   "cause": "packages/web/src/pages/pipelines/model.ts parseConditions, parseKv and parseHeaders skip lines without a separator; TextLines in PipelineEditor.tsx shows no problem. The rule dialog uses its own parseConditions (automations/model.ts), which returns an error per line. The variables of Run and Test go through parseKv as well (from the code).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/pl2-condition.png",
+    ".playwright-mcp/hunt/shots/pl2-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/pipelines/**"
+   ],
+   "dup": "checked with vibem task similar --all: nothing on it. Seen on two masters."
+  },
+  {
+   "id": "FL6",
+   "severity": "P2",
+   "title": "Pipeline editor, YAML view: Discard leaves the edited text in place, and switching to the form puts the discarded edits back as unsaved changes",
+   "screen": "Pipelines > a pipeline > Definition > YAML",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Open YAML and change a URL. 2. Click Discard. 3. Switch to Form. Second case: open YAML of an unchanged pipeline, type something that does not parse.",
+   "expected": "Discard restores the saved definition in the YAML text too; broken YAML can be discarded.",
+   "actual": "After Discard the 'unsaved' mark goes away but the text still holds the edit; back in the form the pipeline is 'unsaved' with the discarded URL and the next Save stores it. With broken YAML and no other change there is no Discard at all and Form does not open: only a reload helps.",
+   "cause": "packages/web/src/pages/pipelines/PipelineEditor.tsx keeps yamlText in its own state, set only when the view opens; Discard in PipelinesPage.tsx resets the draft only, and switchTo('form') parses the old text again. Discard shows only while the draft differs, which broken YAML does not change.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/pl3-discard-yaml.png",
+    ".playwright-mcp/hunt/shots/pl3-form.png",
+    ".playwright-mcp/hunt/shots/pl3-broken.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/pipelines/**"
+   ],
+   "dup": "checked with vibem task similar --all: nothing on it. The first case was seen on 1280 light and 390 dark, the second once."
+  },
+  {
+   "id": "FL7",
+   "severity": "P3",
+   "title": "Pipeline editor: saving any change removes environment variables with an empty value (DEBUG=) from the steps",
+   "screen": "Pipelines > a pipeline > Definition",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "steps": "1. A pipeline has a step with env {DEBUG: '', MODE: 'fast'} (created through the API, vibem pipeline add or typed as 'DEBUG='). 2. Change only the description and save.",
+   "expected": "The empty value stays: an empty variable is not the same as a missing one.",
+   "actual": "The step's env is {MODE: 'fast'} afterwards; nothing says so.",
+   "cause": "packages/web/src/pages/pipelines/model.ts cleanStep runs clean() over the whole step, env included; clean() drops empty strings. The pipeline's own vars are sent as they are.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/pl-editor.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/pipelines/model.ts"
+   ],
+   "dup": "checked with vibem task similar --all: nothing on it. Seen once in the browser; the cause is plain in the code."
+  },
+  {
+   "id": "FL8",
+   "severity": "P3",
+   "title": "Pipelines: the editor says a switched-off pipeline can still be run by hand and offers Run, but the master refuses it",
+   "screen": "Pipelines > a pipeline > Definition; Pipelines list",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "steps": "1. Switch a pipeline's Enabled off and save. 2. Read the text beside the switch and press Run. 3. Compare with the list.",
+   "expected": "One rule everywhere: either manual runs work, or the text and the Run button say they do not.",
+   "actual": "The switch says 'Off: triggers start nothing (manual runs still work).' and Run is active, but POST /pipelines/<id>/run answers 409 'pipeline deploy-web is disabled'. In the list Run is greyed out with 'The pipeline is disabled'.",
+   "cause": "packages/web/src/pages/pipelines/PipelineEditor.tsx (the help text of Enabled) and PipelineScreen in PipelinesPage.tsx (Run ignores pipeline.enabled); PipelineRow disables it.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/pl5-list-disabled.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/pipelines/**"
+   ],
+   "dup": "checked with vibem task similar --all: nothing on it."
+  },
+  {
+   "id": "FL9",
+   "severity": "P3",
+   "title": "Inbox discussion and task notes: text typed while the previous message is still being sent is erased when that send finishes",
+   "screen": "Inbox > Discuss (/inbox?discuss=<id>), task page > Notes (/projects/<slug>/tasks/<key>)",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "steps": "1. On a slow connection (answers delayed by 2.5 s) send a message in the Discuss panel. 2. Type the next message right away. 3. Wait for the first one to arrive. The same with a task note.",
+   "expected": "The field is emptied when the message leaves it, or is locked while sending; what was typed later stays.",
+   "actual": "The field stays open for typing, and as soon as the first send finishes everything typed since is gone.",
+   "cause": "packages/web/src/pages/inbox/DiscussPanel.tsx:104 and packages/web/src/pages/board/TaskNotes.tsx:44 clear the text in onSuccess without comparing it with what was sent. The same line, not tried: InboxPage.tsx:2530, 2559 and 2994, provisions/ProvisionPages.tsx:446, runs/RunTakeover.tsx:115, runs/RunPage.tsx:413.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/dp1-typing.png",
+    ".playwright-mcp/hunt/shots/dp1-after.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/inbox/DiscussPanel.tsx",
+    "packages/web/src/pages/board/TaskNotes.tsx",
+    "packages/web/src/pages/InboxPage.tsx"
+   ],
+   "dup": "checked with vibem task similar --all: nothing on it. Seen on two different screens."
+  },
+  {
+   "id": "FL10",
+   "severity": "P2",
+   "title": "A click beside a dialog or Escape throws away what was typed in it (memory entry, runbook, rule, schedule), without asking",
+   "screen": "Memory > New, Automation > Runbook, Rule, Schedule, and every other form in the shared dialog; Inbox > Discuss",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "both",
+   "steps": "1. Memory > New: type a text. 2. Click the dimmed page beside the dialog, or press Escape. 3. Open New again. The same with Automation > Add runbook (its steps), Add rule and Add schedule.",
+   "expected": "The dialog asks before it drops typed text, or keeps it as a draft.",
+   "actual": "The dialog closes at once and is empty when opened again. In the Discuss panel of the inbox Escape does the same with an unsent message. Project state (Memory) drops its edit when another entry is opened. Settings > Skills: an unsaved skill text is gone after a click on another skill in the list.",
+   "cause": "packages/web/src/pages/controls.tsx Dialog: Escape (:252) and the scrim button (:268) call onClose; none of the forms looks at its fields first. inbox/DiscussPanel.tsx closes on Escape; memory/MemoryPage.tsx StateView keeps the draft in its own state only.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/fl10-dialog.png",
+    ".playwright-mcp/hunt/shots/fl10-reopened.png",
+    ".playwright-mcp/hunt/shots/sk-edit.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/controls.tsx",
+    "packages/web/src/pages/inbox/DiscussPanel.tsx",
+    "packages/web/src/pages/memory/MemoryPage.tsx"
+   ],
+   "dup": "VM-2529 is the same loss in New task, which has its own dialog (board/TaskForm.tsx); this is the shared Dialog.",
+   "not_duplicate": true
+  }
+ ],
+ "suspicions": [
+  {
+   "title": "Automation: 'Execution log: N today' counts at most 20 executions per rule, so a busy rule reads 20",
+   "why_unconfirmed": "Only read: automations/AutomationsPanel.tsx useRules asks for limit 20 per rule and ExecutionLogLine counts those. Not tried with a rule that ran more often."
+  },
+  {
+   "title": "Memory: after deleting an entry opened by a link that is not in the loaded list (for example a note, notes are hidden by default) the page says 'Entry not found' instead of closing it",
+   "why_unconfirmed": "Seen once at 1280 (memory/MemoryPage.tsx EntryById passes an empty onDeleted). Minor."
+  },
+  {
+   "title": "Memory: sorting by title or time sorts only the entries loaded so far, before 'Load more'",
+   "why_unconfirmed": "Only read (useTableSort over the loaded pages); not tried with more than one page."
+  },
+  {
+   "title": "Settings > Permissions: unsaved permission changes are lost when another section is opened, unlike other settings",
+   "why_unconfirmed": "Only read: PermissionsSettings.tsx keeps `pending` in its own state. Not tried."
+  },
+  {
+   "title": "Runbooks: an edit is refused after the runbook was started while the dialog was open (as FL3)",
+   "why_unconfirmed": "Only read: runbooks/service.ts:194 and 211 update the row when a run starts and ends; named in the task of FL3."
+  },
+  {
+   "title": "Runbooks: an input whose default is the empty string shows the placeholder 'empty = required' in Edit, although it is optional",
+   "why_unconfirmed": "Only read: RunbooksPage.tsx RunbookDialog, hasDefault stays true with an empty default. Not tried."
+  },
+  {
+   "title": "Run page: text typed into Steer while the previous note is being sent may be erased (as FL9)",
+   "why_unconfirmed": "Tried once with a replaced answer and the text stayed; the try is not conclusive because the first send was not verified. The code clears the draft in onSuccess."
+  },
+  {
+   "title": "Usage: a failed background refresh replaces most of the page by about ten error lines",
+   "why_unconfirmed": "Seen once in the pass over 14 pages of ER14; which cards keep their data was not looked at."
+  }
+ ],
+ "covered": [
+  "Memory (1280 light, partly 390 dark, expert): project state edit against a write from outside, new entry, delete by link, back; code read in full",
+  "Automation (1280 light, expert): schedule edit, fire while editing, rule, runbook and schedule dialogs closed with typed text; code of rules, schedules and runbooks read",
+  "Workbench > Files (1280 light, 390 dark): repo and source picker only; no node with a copy was joined, so tree, search, diff and viewer were not opened",
+  "Pipelines (1280 light, 390 dark): list, editor form and YAML view, conditions, variables, step env, Discard, broken YAML, switched-off pipeline",
+  "Sidebar projects (1280 light): context menu, pin, unpin, Alt+arrow order, All projects",
+  "Inbox: Discuss on a slow connection and closed with Escape (1280), reject with a reason that is too short and then accepted (390 light); the Mute menu was opened without a check of its result",
+  "Settings: Recent changes and Revert of one setting while another was changed through the API (1280 light): correct; skill editor with unsaved text",
+  "A failed background refresh (503 for 10 s) on 14 pages at 1280 light; Inbox kept its content"
+ ],
+ "not_covered": [
+  "Workshops, runbook runs, rules that really fire; workbench terminal, browser and containers with a live node",
+  "Pipelines: Test, Run with variables, run page, rerun, approval, delete, triggers and target fields",
+  "Sidebar: collapsed rail, drag; Inbox: mute result, swipe; task delete and undo, attachments, milestone create, reorder and close",
+  "Simple mode in this area; 390 px beyond the cases named above"
+ ]
+}
