@@ -326,6 +326,64 @@
    ],
    "mode": "expert",
    "not_duplicate": "VM-2563 and VM-2554 are the secret field of the repo dialogs (other component, other direction); VM-2592 and VM-2591 only share the words of the save bar"
+  },
+  {
+   "id": "SE13",
+   "severity": "P3",
+   "title": "Integrations > Registry: the built-in registry's address fields keep old values after a change elsewhere, and the second 'Save address' overwrites that change",
+   "screen": "Integrations > Registry > built-in registry (/integrations/registry)",
+   "steps": "1. Open the page; both fields are empty. 2. Another device or a controller sets the address https://192.0.2.10:3100 and the namespace team-a. 3. Wait for the live update, type team-b as namespace, press 'Save address': 'Stale version: expected 1, current is 2.' 4. Press 'Save address' again.",
+   "expected": "The fields show the new address after the live update (or after the refusal), or the page says that the entry changed and what it is now. A second press does not remove a value the user never touched.",
+   "actual": "The fields stay as they were when the page was opened. The refusal refreshes the version but not the fields, so the second press is accepted: the address is null again (1280 light) or the older address is back (390 dark, 192.0.2.77 became 192.0.2.10). Nothing says so.",
+   "cause": "packages/web/src/pages/settings/RegistrySettings.tsx, BuiltinEditor: useState(row.url) and useState(ns) are read once, while save sends both fields with ifVersion: row.version, and onSettled refetches that version after the 409.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/settings/reg-builtin-409.png",
+    ".playwright-mcp/hunt/shots/settings/reg-builtin-409-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/RegistrySettings.tsx"
+   ],
+   "dup": "Same class as VM-2614 (lane settings) and VM-2615 (memory entry), another form.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "VM-2614, VM-2615 and VM-2454 are other forms (lanes, memory, renaming an integration); this is the address form of the built-in registry"
+  },
+  {
+   "id": "SE14",
+   "severity": "P3",
+   "title": "Settings: leaving the page while a save still runs leaves the saved change as '1 unsaved change', and the next Save puts it back over a newer value",
+   "screen": "Settings, every section with the save bar (tried: Updates & backups > Check every)",
+   "steps": "1. Settings > Updates & backups, change 'Check every' to 15, press Save. 2. Open another page while the bar still says 'Saving…' (the test held the answer for 2 s, as a slow phone network does). 3. The save goes through. On another device set the value back to 6. 4. Go Back to the settings. 5. Change another setting and press Save.",
+   "expected": "A change that was saved is no longer listed as unsaved, wherever the user is when the answer arrives.",
+   "actual": "The page shows 15 and '1 unsaved change' although 15 was saved. Closing the tab asks for a confirmation, and the Save in step 5 writes 15 again over the 6 that was set in between. Seen at 1280 light and 390 dark; the overwritten value was checked in the second try.",
+   "cause": "packages/web/src/ui/ConfigEditor.tsx, useConfigEditing: the draft is removed from sessionStorage only by the effect on `pending`, and onSuccess changes `pending` with setPending. After the page is left there is no component any more, so the stored draft (vm-config-draft:<scope>) stays and is read on return.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/settings/save-leave-phone.png",
+    ".playwright-mcp/hunt/shots/settings/save-leave-1.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/ConfigEditor.tsx"
+   ],
+   "dup": "VM-2637 is the same pattern in chats and Steer. VM-2073 (done) brought the draft.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "VM-2073 (done) added the draft, VM-2637 is about chat messages, VM-2591 and VM-2594 are about losing edits; this one keeps an edit that was already saved"
   }
  ],
  "suspicions": [

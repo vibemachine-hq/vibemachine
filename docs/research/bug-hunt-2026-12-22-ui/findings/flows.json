@@ -968,6 +968,68 @@
    ],
    "dup": "VM-2627 is another problem of this page (the project list that cannot be loaded). The failure of the attachment request was injected. Seen at 1280 light and 390 dark, each with its requests and the stored task read back.",
    "not_duplicate": true
+  },
+  {
+   "id": "FL36",
+   "severity": "P3",
+   "title": "Attachments: a file with a Cyrillic or Chinese name loses its name, every one is shown as '<time>-attachment.pdf' and accented letters become '_'",
+   "screen": "Task page and drawer > Attachments (the same function names files in chats, Steer and forms)",
+   "steps": "1. Open a task, pick three files: 'Договор поставки.pdf', '設計図面.txt' and 'Договор возврата.pdf'. The chosen files show their names. 2. Press 'Attach 3'. 3. Repeat with 'Zeichnung größe.txt'.",
+   "expected": "The list, the download and the agent see the name the user gave, or at least one that tells the files apart.",
+   "actual": "The list shows '213059-attachment.pdf', '213059-attachment.txt' and '213059-attachment-2.pdf', and '213038-Zeichnung gr__e.txt'. The original names are stored nowhere, the tooltip and the download use the replaced one, so nobody can tell which contract is which.",
+   "cause": "packages/shared/src/schemas/attachment.ts:163 attachmentFileName() replaces everything outside A-Za-z0-9 ._()+,=@- and falls back to 'attachment'; packages/master/src/runs/attachments.ts:245 stores that as the artifact's name. SPEC section 10 asks for safe characters in the workspace path only. The code in chats, Steer and forms was only read.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/flows/att-names.png",
+    ".playwright-mcp/hunt/shots/flows/att-names-phone.png"
+   ],
+   "paths": [
+    "packages/shared/src/schemas/attachment.ts",
+    "packages/master/src/runs/attachments.ts",
+    "packages/web/src/pages/board/TaskAttachments.tsx"
+   ],
+   "dup": "No similar task.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "The similar tasks only share words such as file, name and attachment"
+  },
+  {
+   "id": "FL37",
+   "severity": "P2",
+   "title": "One tap deletes a task's attachment for good, without a question or Undo; the same for a push device and an ended provisioning session",
+   "screen": "Task page and drawer > Attachments; Integrations > Notifications > Web push",
+   "steps": "1. Attach a file to a task. 2. Press the bin beside it. 3. Integrations > Notifications > Web push: press the bin beside another device.",
+   "expected": "A dialog that names the file or device (DESIGN section 6: destructive actions confirm in a dialog naming the object), as for every other delete in the app, or an Undo.",
+   "actual": "The file is deleted at once and no text says so. Its content is removed from the store and neither the task's history nor Undo brings it back; the activity list only says 'artifact ... removed'. On the phone the bin stands right beside the link that downloads the file. A push device is removed the same way and can be added again only from that device. Each seen twice (1280 light, 390 dark).",
+   "cause": "packages/web/src/pages/board/TaskAttachments.tsx:125 (onRemove calls remove.mutate) and packages/web/src/pages/settings/NotificationsSettings.tsx:265; packages/master/src/artifacts/service.ts:227 deletes the stored file. The Delete button of an ended provisioning session (pages/provisions/ProvisionPages.tsx:592) has no question either; that one was only read.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/flows/att-names-phone.png",
+    ".playwright-mcp/hunt/shots/flows/push-before-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/TaskAttachments.tsx",
+    "packages/web/src/pages/settings/NotificationsSettings.tsx",
+    "packages/web/src/pages/provisions/ProvisionPages.tsx"
+   ],
+   "dup": "No similar task.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "The similar tasks only share words such as delete, file and Undo"
   }
  ],
  "suspicions": [
