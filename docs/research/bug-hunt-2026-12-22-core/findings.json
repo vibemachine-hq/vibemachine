@@ -4600,5 +4600,156 @@
   "verdict": "confirmed",
   "size": "M",
   "verification": "I read the code after a run: the list of commits is taken from the run branch only, an empty list skips the repo without an error, and the session folder is released whatever the result. The repro uses the real workspace code, real git and the real run executor; both cases fail because the work is neither on the server nor reported, and the control on the run branch passes. I compared it with VM-2283: there a push fails, here nothing fails, so it is a task of its own, best done after VM-2283. SPEC and DECISIONS promise nothing explicit for other branches; I corrected the field \"expected\", which read more into DECISIONS than it says, and removed a claim about the run prompt that I could not find."
+ },
+ {
+  "slug": "step-archived-project-pipeline-fires",
+  "task": "VM-2423",
+  "artifact": "01MAF8127T0WNDJPW4Q946AG6R",
+  "title": "Pipelines of an archived project, or of one in the trash, go on: nightly deploys still run, and a run that waited for its time window starts",
+  "area": "pipelines: triggers",
+  "priority": "2",
+  "where": "packages/master/src/pipelines/triggers.ts:203 tick(), :133 onEvent(), :258 webhook() (all through fire(), :155) and packages/master/src/pipelines/executor.ts:551 tickWindows(): they check only the pipeline's own `enabled`, never the status of its project; execute() (:843) does not check it either. Archiving or trashing a project does not touch its pipelines (nothing in projects/ or on the project.archived/project.deleted events does)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/step-archived-project-pipeline-fires.test.ts"
+  ],
+  "fail": "a cron trigger starts no run in a project that is archived: AssertionError: expected [ 'queued' ] to deeply equal []\nthe same for a project that is deleted (in the trash)\na run waiting for its window does not start once the project is archived: expected [ 'queued' ] to not deeply equal [ 'queued' ]\nThe control passes: an active project's trigger fires.",
+  "reach": "1. A project has a pipeline with a schedule (a nightly deploy or backup), a webhook, or a trigger on pushes or CI runs of its repo. 2. The owner archives the project, or deletes it (7 days in the trash by default). Neither step touches the pipelines. 3. Every 30 s the master looks at the enabled pipelines of all projects and starts what is due, without looking at the project's status. A webhook, a push event and a waiting run whose window opens take the same path. 4. The run's steps are carried out on a node, over SSH, Docker or Kubernetes. Only a step that starts an agent is refused, because starting a run checks the project.",
+  "impact": "What the owner put away goes on changing servers: a deploy, a restart or a script runs every night with the project's secrets, unseen, because the project is hidden. It can bring back a service that was taken down by hand. In the trash this lasts until the purge, in the archive for good. A failure opens an inbox card for the hidden project. Every archived or deleted project with an enabled pipeline that has a trigger is affected.",
+  "expected": "SPEC 4.1: \"Archived/done projects start nothing\", and the trash is \"hidden, frozen, no runs\". SPEC 17.38 for the sibling feature: \"A project that is archived or in the trash is skipped\" (schedules/service.ts, fire()). SPEC 17.45 (pipelines) names no exception.",
+  "fix_hint": "Skip pipelines of archived and deleted projects in the common start of all triggers (fire()) and in tickWindows(), as the schedules do. When a project is archived or trashed, cancel its waiting runs (cancelActive() exists). Decide in the same change whether a project marked done counts too: SPEC 4.1 says so, the schedules do not check it.",
+  "dup_check": "grep archiv/trash/pipeline in bugs-dec.txt and findings.json; vibem task similar --all \"pipeline of an archived or trashed project still runs on schedule\". Closest: VM-2331 (a kept work run resumes in an archived project), another component and cause.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/pipelines/triggers.ts",
+   "packages/master/src/pipelines/executor.ts",
+   "packages/master/test/pipeline-triggers.test.ts",
+   "packages/master/src/app.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "I read the triggers, the window tick, the start and the execution of a run, the archive and trash code and every listener on the two project events: nothing checks the project or switches its pipelines off; only the inbox items are closed. The test sets the project's status directly, which is all that the archive and trash actions change that pipelines could see. The repro fails for a schedule in an archived and in a trashed project and for a waiting run; the control passes. I looked for an exception in SPEC 17.45 and DECISIONS and found none. No open task has this cause (closest VM-2331, VM-2414)."
+ },
+ {
+  "slug": "step-takeover-message-ends-run",
+  "task": "VM-2424",
+  "artifact": "01MAF84E1PHH49HBNFQ9NYMWBX",
+  "title": "A message to a run the owner took over ends the takeover, starts a plain chat and drops uncommitted work when the run's account is at its limit or its node is briefly away",
+  "area": "runs: takeover",
+  "priority": "2",
+  "where": "packages/master/src/runs/service.ts:2135 input() (the wakeBlocker check has no takeover exception), :3758 wakeElsewhere(), :3843 continueLost(): every run that is not a controller is replaced by a session of mode `chat`",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/step-takeover-message-ends-run.test.ts"
+  ],
+  "fail": "its account is at the usage limit: AssertionError: expected { status: 'stopped', worktree_dropped: true, started: [ 'chat' ] } to deeply equal { status: 'idle', worktree_dropped: false, started: [] }\nits node is disconnected for a moment: expected { status: 'stopped', started: [ 'chat' ] } to deeply equal { status: 'idle', started: [] }\nThe control passes: with account and node available the same session resumes.",
+  "reach": "1. The owner takes over a running dev, test or merge run. It goes idle; its session and working copy stay on the node. 2. Its account reaches the usage limit or is switched off, or its node is draining or not connected, as during every node update. 3. Another account or node could start a chat. 4. The owner writes the next message in the run page's box, which says \"your message resumes it\". The master finds the obstacle, ends the taken-over run as stopped (\"refreshed\"), tells the node to drop the kept session, and starts a new chat elsewhere with the message.",
+  "impact": "The owner's message goes to a new chat on a new branch, without the run's task. The takeover is over, so the project's loop goes on and can give the task to another run while the owner still works on it. What was not committed is lost: a takeover skips the usual commit of leftovers because the same copy is to be used again, and a connected node deletes that copy at once. A node that was away keeps the folder until a later cleanup, but no session leads to it any more. A short disconnect of the node is enough.",
+  "expected": "SPEC 6.6: the owner's messages \"resume the same provider session interactively on the same branch\", and the loop pauses until the release. SPEC describes waking elsewhere (VM-959) for controllers and chats only. For a conversation the provider lost, SPEC says \"Taken-over work runs only fail\" (VM-252: \"do not silently restart a work run\"). So: 409 `resume_blocked` with the reason, and the run stays taken over.",
+  "fix_hint": "In input(), when the run is taken over, answer 409 resume_blocked with the obstacle instead of calling wakeElsewhere(). The message can be sent again when the account or node is back, and Release still ends the run.",
+  "dup_check": "grep takeover / taken over in bugs-dec.txt and findings.json; vibem task similar --all \"message to a taken-over run ends it and starts a chat\". Was lead 3 of parts/notes/run-notes.md, now proven. Closest: VM-959 (the feature), VM-252 (has the exception).",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/runs/service.ts",
+   "packages/master/src/runs/service.test.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "I read input(), wakeBlocker(), wakeElsewhere(), continueLost() and the node's stop and release of a kept session, and the message box of the run page. The lost-conversation path excludes taken-over runs, the wake-elsewhere path does not, and it was added later (VM-959) with controllers and chats in mind in its task, SPEC and DECISIONS text. The repro fails for both causes and its control passes; its fake dispatcher matches the real one. I corrected one claim: a node that was away does not delete the working copy when it comes back, since it reports only live sessions. No open task has this cause."
+ },
+ {
+  "slug": "prov-tracker-cancelled-task-comes-back",
+  "task": "VM-2425",
+  "artifact": "01MAF86PWGRWXRAG88QFR3J9Y1",
+  "title": "A cancelled or finished task comes back by itself when its Jira issue cannot be moved to Done in one step: the sync takes the still open issue for one somebody reopened",
+  "area": "issue sync with trackers (Jira)",
+  "priority": "2",
+  "where": "packages/master/src/integrations/tracker-jira.ts commentIssue(): it drops the `false` of setTaskStatus() (no transition leads there); the same in tracker-plane.ts. packages/master/src/git/provider-sync.ts syncIssues(): the link is stored `state: 'closed'` after commentIssue() whatever happened, the next pass reads \"issue open, link closed\" as reopened, and the pass after it lets syncStatus() move a finished task to the backlog",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/prov-tracker-cancelled-task-comes-back.test.ts"
+  ],
+  "fail": "a cancelled task: expected 'ready' to be 'cancelled'\na finished task: expected 'backlog' to be 'done'\nBoth controls (a workflow with a direct step to Done) pass.",
+  "reach": "1. A project takes its issues from Jira, and the Jira workflow is stepwise: To Do leads only to In Progress, In Progress to Done. Many company workflows are like that; the default workflow of a new Jira project allows every step. A step that Jira hides because of a condition has the same effect. 2. The owner cancels a task whose issue is still in To Do, or marks it done. 3. The first pass (every 5 minutes) writes its comment, finds no step to Done, says nothing about it and records the issue as closed. 4. The next pass finds the issue open and takes it for reopened: a cancelled task is made ready again (an untrusted one nobody approved goes to the backlog). A finished task goes to the backlog one pass later.",
+  "impact": "Within about 10 to 15 minutes a dropped task is ready again and an agent run is spent on it, or a finished task is open again. Doing it again repeats the cycle; the only way out is to move the issue in Jira by hand. The history says that somebody reopened or moved the issue, and that it was closed before; neither is true.",
+  "expected": "SPEC 17.13: \"reopening it reopens a cancelled task\" (nobody reopened it here) and, for Jira, \"Statuses move by the issue's workflow transitions (none leading there = no move)\". The task keeps its status.",
+  "fix_hint": "Let commentIssue() say whether the issue was closed and store the link as closed only then. That alone is not enough: with an open link the status sync would move the task to the backlog in the next pass, so also remember which status the issue really had when both sides were last compared, and move the task only when that changed (the same change fixes prov-tracker-ready-task-back-to-backlog). Note on the task that the issue could not be closed.",
+  "dup_check": "bugs-dec.txt, findings.json: Jira, tracker, issue, reopen, cancelled; vibem task similar. Closest: VM-2317 (a reopened pull request is no longer followed), VM-2312 (links after a repo moved): other causes.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/integrations/tracker-jira.ts",
+   "packages/master/src/integrations/tracker-plane.ts",
+   "packages/master/src/git/provider-sync.ts",
+   "packages/master/src/**/*.test.ts",
+   "packages/master/test/fake-jira.ts",
+   "packages/master/test/tracker-contract.ts",
+   "packages/shared/src/**"
+  ],
+  "verdict": "confirmed",
+  "size": "M",
+  "verification": "I read both tracker adapters and the whole issue branch of the sync, SPEC 17.13 and the handoff of VM-846, and found no sign that this is intended and no later step that repairs it. The transition list in the test has the shape of the recorded fixture jira-tracker.json, and that a status offers only the steps its workflow has is what the adapter's own \"none leading there\" case is for. The repro fails and its control passes. I added a second case: a finished task goes back to the backlog through the status sync. Git hosts are not affected, since closing an issue there needs no workflow step. No open task has this cause (VM-2317 and VM-2312 are about pull requests and moved repos)."
+ },
+ {
+  "slug": "prov-tracker-ready-task-back-to-backlog",
+  "task": "VM-2426",
+  "artifact": "01MAF86PWPSTXP0XQM9XPADSVN",
+  "title": "With Jira and its default status mapping, a ready or blocked task falls back to the backlog by itself within two sync passes; with Plane a blocked task becomes ready again",
+  "area": "issue sync with trackers (Jira)",
+  "priority": "2",
+  "where": "packages/master/src/git/provider-sync.ts syncStatus(): `reported` stores the task's status (\"ready\", \"blocked\") as the agreed one although the issue's own mapped status is another; the next pass compares the two and moves the task. packages/master/src/integrations/tracker-jira.ts setTaskStatus(): with no Jira status mapped to ready, an issue in To Do counts as \"there\"; for blocked and waiting it returns false in both tracker adapters (nothing to move to), which syncStatus() ignores",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/prov-tracker-ready-task-back-to-backlog.test.ts"
+  ],
+  "fail": "Jira, ready: expected [ 'ready', 'backlog', 'backlog', 'backlog' ] to deeply equal [ 'ready', 'ready', 'ready', 'ready' ]\nJira, blocked: expected [ 'blocked', 'backlog', … ] to deeply equal [ 'blocked', 'blocked', … ]\nPlane, blocked: expected [ 'blocked', 'ready', … ] to deeply equal [ 'blocked', 'blocked', … ]\nThe control (a Jira status mapped to ready) passes.",
+  "reach": "1. A project takes its issues from Jira and sets no status mapping, which is optional. To Do then stands for backlog and ready alike. 2. The owner or a controller makes a synced task ready, or a ready task becomes blocked. 3. The first pass (every 5 minutes) finds the issue where it belongs, moves nothing and records \"ready\" as agreed. 4. The next pass reads the untouched issue as \"backlog\", takes that for a move made in Jira, and moves the task to the backlog.",
+  "impact": "A ready task that does not start within 5 to 10 minutes goes back to the backlog, where no run picks it up. That happens whenever another task runs first, no account is free or the project is outside its work hours. A blocked task loses its status in the same way; with Plane it becomes ready, so a run starts on work that was blocked on purpose. The history says the issue was moved in the tracker, which nobody did. Every Jira project without its own mapping for ready is affected.",
+  "expected": "SPEC 17.13 (trackers): \"an issue moved to a status mapped to backlog, ready, done or cancelled moves the task\"; here nobody moved the issue. SPEC also describes this mapping as supported: \"a task status nothing maps to exactly moves the issue to a status of its category\".",
+  "fix_hint": "Remember on the link which mapped status the issue had when both sides were last compared, and move the task only when the issue's status changed since. The same change is needed for prov-tracker-cancelled-task-comes-back.",
+  "dup_check": "vibem task similar --all \"ready task goes back to the backlog Jira status sync\"; bugs-dec.txt and findings.json for Jira, tracker, status. Closest: VM-2271, VM-2319 (other causes).",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/git/provider-sync.ts",
+   "packages/master/src/integrations/tracker-jira.ts",
+   "packages/master/src/integrations/tracker-plane.ts",
+   "packages/master/src/integrations/*.test.ts",
+   "packages/master/src/db/**",
+   "packages/shared/src/**"
+  ],
+  "verdict": "confirmed",
+  "size": "M",
+  "verification": "A second person, who had not written it, read syncStatus() and the Jira adapter line by line: the first pass stores ready as the agreed status although the issue still maps to backlog, and the next pass takes that difference for a move made in Jira. The repro uses the project's own scripted Jira and Plane sites without changes, runs four passes in which nobody touches the issue, and fails on the second one. The control with a Jira status mapped to ready passes; the existing product test uses such a mapping, which is why it never saw this. SPEC 17.13 names the mapping as optional and gives no reason to move a task whose issue did not move."
+ },
+ {
+  "slug": "prov-tracker-close-refused-comments-every-pass",
+  "task": "VM-2427",
+  "artifact": "01MAF87FFCF2CVHHSGQYYGJQ7K",
+  "title": "When a finished task's issue cannot be closed, the sync posts the same report on it every 5 minutes, or every 2 seconds on Gitea with webhooks, and skips the other issues",
+  "area": "issue sync (trackers and git providers)",
+  "priority": "2",
+  "where": "packages/master/src/git/provider-sync.ts syncIssues(): `await git.commentIssue(..., {close})` and only then `gitLinks.update(link.id, {reported})`; commentIssue() in integrations/tracker-jira.ts, integrations/tracker-plane.ts, git/gitea.ts, git/gitlab.ts and git/github.ts posts the comment first and throws when the close fails; the error leaves the loop over all issues of the repo (one guard() around them). packages/master/src/webhooks/git.ts receive(): every issue_comment delivery, the master's own included, asks for the next pass",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/prov-tracker-close-refused-comments-every-pass.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/prov-tracker-close-refused-webhook-loop.test.ts"
+  ],
+  "fail": "Jira: is reported on the issue once, not on every pass: expected 4 to be 1\nJira: does not keep the other finished tasks from being reported: expected { reported: 0, status: 'To Do' } to deeply equal { reported: 1, status: 'Done' }\nGitea with webhooks, one minute: expected 31 to be 1\nThe controls (the close is accepted) pass.",
+  "reach": "1. Issue sync is on, and so is closing the issue with its task (the default). 2. A task is finished. The next pass posts the report as a comment and then tries to close the issue. 3. The close is refused: Gitea refuses it while the issue has open dependencies; Jira refuses it when the workflow demands a field such as the resolution, which the master does not send. 4. The refusal is an error, so nothing is recorded, and the next pass starts again with the comment. 5. On a git host with webhooks the new comment is reported to the master, which starts the next pass 2 seconds later: the loop has no pause.",
+  "impact": "The issue fills up with copies of the task's handoff, each mailed to its watchers: about 290 a day with Jira, about 30 a minute on Gitea with webhooks, until someone closes the issue or removes its dependencies. Every issue listed after it is skipped in each pass: finished tasks are not reported, statuses and comments do not sync. The error is only in the sync report and the log; the owner gets no inbox item.",
+  "expected": "SPEC 17.13: \"a synced task that is done or cancelled is reported once on its issue with a comment\". A refused close is retried or noted without a second comment, and the other issues go on.",
+  "fix_hint": "Record the report as soon as the comment is posted, and close the issue in a second step that may fail alone, with a note on the task. Guard each issue of the loop separately. Do not start a pass for a delivery of the master's own comment (it carries the VibeMachine mark).",
+  "dup_check": "bugs-dec.txt, findings.json: comment, issue, close, Jira, sync; vibem task similar. Closest: VM-2290 (one unreadable repo stops the poller), VM-2319 (switching trackers on): other code.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/git/provider-sync.ts",
+   "packages/master/src/git/{gitea,github,gitlab}.ts",
+   "packages/master/src/integrations/tracker-*.ts",
+   "packages/master/src/webhooks/git.ts",
+   "packages/master/src/**/*.test.ts",
+   "packages/shared/src/**"
+  ],
+  "verdict": "confirmed",
+  "size": "M",
+  "verification": "I read the sync loop, its guard, the adapters and the webhook receiver: nothing remembers a posted comment when the close fails, and the receiver does not leave out the master's own comments. Outside the repo, Gitea's source (1.22) answers 412 \"cannot close this issue because it still has open dependencies\", and Atlassian describes transitions refused for a missing resolution when a workflow rule demands it. The Jira repro fails as claimed. I added a second repro with the real Gitea adapter, sync and webhook receiver, which turned the untested loop claim into a proof: 31 reports in one minute. GitHub and GitLab share the code, but I know no common case in which they refuse. No open task has this cause."
  }
 ]
