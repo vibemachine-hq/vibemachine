@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { freeTestPort, listenOnTestPort } from '../test/ports.js';
 import { loadEnv } from './env.js';
-import { accountLoginCheckOn, installShutdown, startMaster, type RunningMaster } from './server.js';
+import { accountLoginCheckOn, installShutdown, modelListCheckOn, startMaster, type RunningMaster } from './server.js';
 
 let master: RunningMaster | undefined;
 let dir: string | undefined;
@@ -229,5 +229,9 @@ describe('account login check switch (VM-2208)', () => {
     expect(accountLoginCheckOn({ VIBEM_TESTING: '1' })).toBe(false);
     expect(accountLoginCheckOn({ VIBEM_TESTING: '1', VIBEM_ACCOUNT_LOGIN_CHECK: '1' })).toBe(true);
     expect(accountLoginCheckOn({ VIBEM_ACCOUNT_LOGIN_CHECK: 'off' })).toBe(false);
+    expect(modelListCheckOn({})).toBe(true);
+    expect(modelListCheckOn({ VIBEM_TESTING: '1' })).toBe(false);
+    expect(modelListCheckOn({ VIBEM_TESTING: '1', VIBEM_MODEL_LIST_CHECK: '1' })).toBe(true);
+    expect(modelListCheckOn({ VIBEM_MODEL_LIST_CHECK: '0' })).toBe(false);
   });
 });

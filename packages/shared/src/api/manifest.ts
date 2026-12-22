@@ -468,6 +468,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getNodeCa: { operationId: 'getNodeCa', method: 'GET', path: '/nodes/ca', body: false },
   joinNode: { operationId: 'joinNode', method: 'POST', path: '/nodes/join', body: true },
   listAccounts: { operationId: 'listAccounts', method: 'GET', path: '/accounts', body: false },
+  getProviderModels: { operationId: 'getProviderModels', method: 'GET', path: '/provider-models', body: false },
   createAccount: { operationId: 'createAccount', method: 'POST', path: '/accounts', body: true, deprecated: {"since_version":"0.4.0","since_date":"2026-12-06","removal_version":"0.6.0","removal_date":"2027-02-04","use":"POST /integrations","successor":"/integrations"} },
   getAccount: { operationId: 'getAccount', method: 'GET', path: '/accounts/:id', body: false },
   updateAccount: { operationId: 'updateAccount', method: 'PATCH', path: '/accounts/:id', body: true },

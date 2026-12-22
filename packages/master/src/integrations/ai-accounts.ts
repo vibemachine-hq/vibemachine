@@ -42,9 +42,9 @@ export interface AccountAdapterOptions {
 export type AiProvider = 'claude' | 'codex';
 
 /** The provider's model list: cheapest authenticated call of each API. */
-const MODELS: Record<AiProvider, { url: string; headers: (key: string) => Record<string, string> }> = {
+export const MODEL_LIST_API: Record<AiProvider, { url: string; headers: (key: string) => Record<string, string> }> = {
   claude: {
-    url: 'https://api.anthropic.com/v1/models?limit=1',
+    url: 'https://api.anthropic.com/v1/models',
     headers: (key) => ({ 'x-api-key': key, 'anthropic-version': '2023-06-01' }),
   },
   codex: {
@@ -169,9 +169,10 @@ export async function checkApiKey(
   opts: { fetch?: FetchLike | undefined; timeoutMs?: number | undefined } = {},
 ): Promise<ApiKeyCheck> {
   const f = opts.fetch ?? (globalThis.fetch as unknown as FetchLike);
-  const api = MODELS[provider];
+  const api = MODEL_LIST_API[provider];
+  const url = provider === 'claude' ? `${api.url}?limit=1` : api.url;
   try {
-    const res = await f(api.url, {
+    const res = await f(url, {
       method: 'GET',
       headers: api.headers(key),
       signal: AbortSignal.timeout(opts.timeoutMs ?? 10_000),

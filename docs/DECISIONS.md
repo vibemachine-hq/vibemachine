@@ -6167,6 +6167,14 @@ per MTok, cache reads 5 % of input, 1M context, effort `low`…`max`, default `m
 price table; the `opus` and `sonnet` aliases name them, and retired models now point to them. The built-in model table
 uses Opus 5.6 for dev, controller, chat, research and design and Sonnet 5.6 for test and merge; the size S rule sets
 Sonnet 5.6. Opus 5.5 and Sonnet 5.5 stay in the catalog and stay selectable; explicit pins in stored config are not
-rewritten (a stored copy of the old built-in rules still counts as the built-ins). The catalog stays a maintained list
-for now: reading it from the provider's Models API needs an API key, which subscription-login accounts do not have, so
-that is a follow-up with the list as the fallback.
+rewritten (a stored copy of the old built-in rules still counts as the built-ins). The maintained catalog stays the
+base for subscription logins, which cannot read the provider's Models API (next entry, VM-2218).
+
+### 2026-12-22 — New Claude models come from the Models API, the maintained catalog stays the base (VM-2218)
+
+Every Claude release needed a code change before the pickers offered it. With an Anthropic API-key account the master now
+reads `GET /v1/models` once a day and the pickers add what is new, marked "from the provider". The maintained catalog is
+not replaced: subscription logins have no API key, and the API gives no hints, aliases or prices. The API also lists older
+models it still serves, which the catalog leaves out on purpose, so only models released after the newest maintained one of
+their family are added. Defaults and aliases never move to a provider model by themselves, and it has no cost estimate
+until `pricing.ts` knows its price.

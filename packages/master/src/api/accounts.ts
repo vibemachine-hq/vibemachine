@@ -9,6 +9,7 @@ import {
 } from '../accounts/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import type { ProviderModels } from '../integrations/model-catalog.js';
 import type { NodeService } from '../nodes/index.js';
 import { actorOf } from './actor.js';
 import { ownerOnlyFields, permissionOpens } from './owner-only.js';
@@ -25,6 +26,7 @@ export function registerAccountRoutes(
   probes?: AccountProbes,
   setupTokens?: SetupTokens,
   loginChecks?: AccountLoginChecks,
+  models?: ProviderModels,
 ): void {
   // Limits refresh (task 541): one cheap provider call on a node, waits for its answer.
   registerRoute(api, routes.refreshAccountLimits, deps, async ({ params, body, principal }) => {
@@ -75,6 +77,8 @@ export function registerAccountRoutes(
     });
     return { account_id: account.id, node_id: node.id, node_name: node.name, ...prompt };
   });
+  // The provider's Claude models for the pickers (VM-2218): what the daily read found, never a call.
+  registerRoute(api, routes.getProviderModels, deps, () => models?.list() ?? { checked_at: null, models: [] });
   registerRoute(api, routes.listAccounts, deps, ({ query, principal }) =>
     pageList(
       service.list().map((a) => service.present(a)),

@@ -133,6 +133,12 @@ import { IntegrationMcpProxy } from './integrations/mcp-proxy.js';
 import { McpRunTokens } from './integrations/mcp-run-tokens.js';
 import { IntegrationOpsService } from './integrations/ops.js';
 import { LiveSmokeService } from './integrations/live-smoke.js';
+import {
+  fileModelListStore,
+  MODEL_LIST_FIRST_MS,
+  MODEL_LIST_TICK_MS,
+  ProviderModels,
+} from './integrations/model-catalog.js';
 import { AccountIntegrationAdapter, checkApiKey, type FetchLike as ProviderFetch } from './integrations/ai-accounts.js';
 import { IntegrationService } from './integrations/service.js';
 import { registerGitLinkRoutes } from './api/git-links.js';
@@ -556,6 +562,13 @@ export interface AppDeps {
    * `server.ts` turns it on (off for test masters unless `VIBEM_ACCOUNT_LOGIN_CHECK=1`); omitted (tests) = off.
    */
   accountLoginCheck?: boolean;
+  /**
+   * The daily read of Anthropic's model list with an API-key account (VM-2218). `server.ts` turns it on (off for test
+   * masters unless `VIBEM_MODEL_LIST_CHECK=1`); omitted (tests) = off.
+   */
+  modelListCheck?: boolean;
+  /** File of the provider's model list (`server.ts`: `<data dir>/provider-models.json`); in memory when omitted. */
+  modelListFile?: string;
   /** File for what the update check found (`server.ts`: `<data dir>/update-check.json`); in memory when omitted. */
   releaseStateFile?: string;
   /** Registry catalog for the cleanup and usage (task VM-317); the OCI distribution API when omitted. */
@@ -697,6 +710,8 @@ export async function buildApp({
   releaseSource,
   releaseStateFile,
   accountLoginCheck = false,
+  modelListCheck = false,
+  modelListFile,
   registryCatalog,
   scheduler: schedulerEnabled = false,
   sampleMaster = false,
@@ -2709,6 +2724,30 @@ export async function buildApp({
       loginTimer.unref();
     });
     app.addHook('onClose', async () => clearInterval(loginTimer));
+  }
+  // The provider's Claude models for the pickers (VM-2218), read daily with an API-key account.
+  const providerModels = accountService
+    ? new ProviderModels({
+        accounts: accountService,
+        ...(modelListFile ? { store: fileModelListStore(modelListFile) } : {}),
+        ...(providerFetch ? { fetch: providerFetch } : {}),
+        now,
+        log: (msg, data) => app.log.warn(data ?? {}, msg),
+      })
+    : undefined;
+  if (providerModels && modelListCheck) {
+    let modelTimer: NodeJS.Timeout | undefined;
+    const modelTick = () =>
+      void providerModels.refresh().catch((err: unknown) => app.log.warn({ err }, 'provider model list failed'));
+    app.addHook('onReady', async () => {
+      modelTimer = setTimeout(() => {
+        modelTick();
+        modelTimer = setInterval(modelTick, MODEL_LIST_TICK_MS);
+        modelTimer.unref();
+      }, MODEL_LIST_FIRST_MS);
+      modelTimer.unref();
+    });
+    app.addHook('onClose', async () => clearInterval(modelTimer));
   }
   if (accountService && nodeService) {
     accountProbes = new AccountProbes({
@@ -5678,6 +5717,7 @@ export async function buildApp({
           accountProbes,
           setupTokens,
           accountLoginChecks,
+          providerModels,
         );
       }
       if (db) {

@@ -2,9 +2,11 @@
  * Model picker (task 560): a searchable dropdown over the maintained model catalog (`MODEL_CATALOG` in
  * `@vibem/shared`), grouped by provider with short hints, that also takes any other model id or a CLI alias
  * (`opus`). An id that is not in the catalog is kept with a warning — the run checks it when it starts; a retired one
- * (`RETIRED_MODELS`, VM-1725) names its replacement.
+ * (`RETIRED_MODELS`, VM-1725) names its replacement. New Claude models the master read from the provider are listed
+ * too, marked "from the provider" (`useModelCatalog`, VM-2218).
  */
 import {
+  MODEL_CATALOG,
   PROVIDER_NAMES,
   findModel,
   retiredModel,
@@ -14,23 +16,32 @@ import {
   type Provider,
 } from '@vibem/shared';
 import { Check, ChevronDown } from 'lucide-react';
+import { useModelCatalog } from './modelCatalog.js';
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 
 type Option = { kind: 'model'; model: CatalogModel } | { kind: 'custom'; id: string };
 
 /** What the picker lists for a query: matching catalog models, then "use <typed id>" if it is not one of them. */
-export function modelOptions(query: string, provider?: Provider | null): Option[] {
+export function modelOptions(
+  query: string,
+  provider?: Provider | null,
+  catalog: readonly CatalogModel[] = MODEL_CATALOG,
+): Option[] {
   const typed = query.trim();
-  const found: Option[] = searchModels(typed, provider).map((model) => ({ kind: 'model', model }));
-  if (typed && !findModel(typed, provider)) found.push({ kind: 'custom', id: typed });
+  const found: Option[] = searchModels(typed, provider, catalog).map((model) => ({ kind: 'model', model }));
+  if (typed && !findModel(typed, provider, catalog)) found.push({ kind: 'custom', id: typed });
   return found;
 }
 
 /** The line under the picker: the model's name and hint, or a warning for an id the catalog does not know. */
-export function modelNote(value: string, provider?: Provider | null): { text: string; warn: boolean } | null {
+export function modelNote(
+  value: string,
+  provider?: Provider | null,
+  catalog: readonly CatalogModel[] = MODEL_CATALOG,
+): { text: string; warn: boolean } | null {
   const v = value.trim();
   if (!v) return null;
-  const m = findModel(v, provider);
+  const m = findModel(v, provider, catalog);
   if (m) {
     const effort = m.defaultEffort ? ` · default effort ${m.defaultEffort}` : '';
     return { text: `${m.name} · ${m.hint}${effort}`, warn: false };
@@ -38,7 +49,7 @@ export function modelNote(value: string, provider?: Provider | null): { text: st
   // A retired model (VM-1725) left the catalog; a config that still names one says so and what replaces it.
   const retired = retiredModel(v);
   if (retired) return { text: `${retiredModelNotice(retired)}.`, warn: true };
-  const other = findModel(v);
+  const other = findModel(v, null, catalog);
   if (other && provider) {
     return {
       text: `${other.name} is a ${PROVIDER_NAMES[other.provider]} model, not ${PROVIDER_NAMES[provider]}`,
@@ -49,8 +60,8 @@ export function modelNote(value: string, provider?: Provider | null): { text: st
 }
 
 /** Index of the option holding the current value (its id or alias), 0 if none. */
-function currentIndex(options: Option[], value: string): number {
-  const m = findModel(value);
+function currentIndex(options: Option[], value: string, catalog: readonly CatalogModel[]): number {
+  const m = findModel(value, null, catalog);
   const i = m ? options.findIndex((o) => o.kind === 'model' && o.model.id === m.id) : -1;
   return Math.max(0, i);
 }
@@ -79,11 +90,12 @@ export function ModelPicker({
   // Opening lists every model; only what the owner types filters (the current value would match only itself).
   const [typed, setTyped] = useState(false);
   const [active, setActive] = useState(0);
+  const catalog = useModelCatalog();
   const listId = useId();
   const input = useRef<HTMLInputElement>(null);
-  const options = useMemo(() => modelOptions(typed ? value : '', provider), [typed, value, provider]);
-  const note = modelNote(value, provider);
-  const currentId = findModel(value, provider)?.id;
+  const options = useMemo(() => modelOptions(typed ? value : '', provider, catalog), [typed, value, provider, catalog]);
+  const note = modelNote(value, provider, catalog);
+  const currentId = findModel(value, provider, catalog)?.id;
   const pick = (o: Option) => {
     onChange(o.kind === 'model' ? o.model.id : o.id);
     setOpen(false);
@@ -134,7 +146,7 @@ export function ModelPicker({
           }}
           onFocus={() => {
             setTyped(false);
-            setActive(currentIndex(modelOptions('', provider), value));
+            setActive(currentIndex(modelOptions('', provider, catalog), value, catalog));
           }}
           onClick={() => setOpen((o) => !o)}
           onBlur={() => {

@@ -3,16 +3,8 @@
  * aliases and order; models of Anthropic's Models API (`GET /v1/models`) that are newer than the maintained ones are
  * added, marked `from the provider`. Pure: the master fetches, the pickers merge.
  */
+import type { ProviderModel } from '../schemas/account.js';
 import { MODEL_CATALOG, retiredModel, type CatalogModel } from './controls.js';
-
-/** A Claude model as the Models API lists it (the fields VibeMachine uses). */
-export interface ProviderModel {
-  id: string;
-  display_name: string;
-  created_at: string | null;
-  max_input_tokens: number | null;
-  max_tokens: number | null;
-}
 
 export const PROVIDER_MODEL_HINT = 'from the provider';
 

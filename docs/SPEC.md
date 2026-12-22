@@ -1901,7 +1901,8 @@ duration (amount + min/hours/days + quick picks); time and time-window pickers (
 with inline create; provider, model (suggestions per provider, any id may be typed; the suggestions are exactly the
 providers' current models, `MODEL_CATALOG`, and the models they retired are `RETIRED_MODELS`, both in
 `packages/shared/src/config/controls.ts` (VM-1725): a field, a controller `/model` or a saved config layer (the patch
-answer's `warnings`, `<path>: <id> is retired (…) — use <model>`) that names a retired model gets a notice), effort (the levels the key's
+answer's `warnings`, `<path>: <id> is retired (…) — use <model>`) that names a retired model gets a notice; new Claude
+models the master read from the provider are added, see **Provider model list** in §6.4), effort (the levels the key's
 provider accepts), account (ordered list), node, project and timezone pickers; records/rule lists show a summary and
 open as JSON only behind "Edit as JSON". A nullable key whose control cannot be empty gets an on/off switch (off =
 `null`, shown with its `nullLabel`). Values are checked inline against the key's zod schema (`validateSetting`,
@@ -2835,6 +2836,16 @@ dev|test|merge] [--global]`.
   /accounts/:id/check-login` or `vibem account check <a>`; it also checks logins proven lately, answers each outcome
   and the stored account, and is refused (409, reason `busy`) while a check of the account runs. Available on every
   master, also where the periodic pass is off.
+  **Provider model list** (VM-2218, `packages/master/src/integrations/model-catalog.ts`): with an enabled Claude API-key
+  account that is not `invalid`, the master reads Anthropic's `GET /v1/models` (free, no tokens) once a day; it looks
+  hourly (first 1 min after start) whether a read is due, so a failed read, which keeps the previous list, is retried
+  after an hour. The list is stored in `<data dir>/provider-models.json` and served by `GET /provider-models`; without
+  such an account nothing is called and it is empty. The web pickers and the controller's `/model` add its new models
+  after the maintained Claude ones, with the hint "from the provider" (`mergeModelCatalog`): a model is new when it was
+  released after the newest maintained model of its family (the API also lists older models), and never when it is
+  retired. Subscription logins have no API key, so `MODEL_CATALOG` stays the fallback and the only source of hints,
+  aliases and order; a model without an entry in `pricing.ts` gets no cost estimate. Off on test masters
+  (`VIBEM_TESTING=1`) unless `VIBEM_MODEL_LIST_CHECK=1`; `VIBEM_MODEL_LIST_CHECK=0` turns it off.
 - Budgets (task 55, `packages/master/src/usage/budget.ts`), checked after every recorded usage event and before the
   scheduler starts a project: a run whose cost reaches the project's effective `budget.per_run_usd` is stopped (reason
   `budget: …`) with one non-blocking `limit` item; the next run has a fresh budget. `budget.daily_usd` set in the
