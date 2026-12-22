@@ -9,7 +9,8 @@
  *   {@link CRASH_LOOP_WINDOW_MS} → "Runs of <project> keep failing", key `crash-loop:<project>`; the project's next
  *   succeeded work run resolves it.
  * - Job crash loop (VM-167): {@link CRASH_LOOP_JOBS} failed jobs of one kind (per project, or global) in a row within
- *   the window → key `job-loop:<kind>@<project|global>`; the next succeeded job of that kind resolves it. The streak
+ *   the window → key `job-loop:<kind>@<project|global>`; the next succeeded job of that kind resolves it (a test-machine
+ *   script that ran and exited non-zero counts as succeeded: the platform did its part, VM-2336). The streak
  *   lives in memory (a restart starts counting again; an open item stays open in the database).
  * - OOM kill (VM-167): a run ending with reason `oom…` (the node saw the kernel kill it) → key `oom:<project>`; the
  *   project's next succeeded run resolves it.
@@ -21,6 +22,7 @@
 import { WORK_MODES, type InboxItem, type Job, type Node, type Run } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
+import { isScriptExit } from '../jobs/script-exit.js';
 import { HealthItems } from './health.js';
 
 /** Key of a node's connection item (shared with `doctor:` checks, `checkKey` of `node.connection`). */
@@ -240,9 +242,10 @@ export class HealthEvents {
   private jobFinished(job: Job | undefined): InboxItem | null {
     if (!job || (job.status !== 'failed' && job.status !== 'succeeded')) return null;
     const key = jobLoopKey(job.kind, job.project_id);
-    if (job.status === 'succeeded') {
+    const scriptExit = isScriptExit(job);
+    if (job.status === 'succeeded' || scriptExit) {
       this.jobStreaks.delete(key);
-      return this.health.resolve(key, `job ${job.id} succeeded`);
+      return this.health.resolve(key, `job ${job.id} ${scriptExit ? 'ran its script' : 'succeeded'}`);
     }
     const now = this.now();
     const streak = [...(this.jobStreaks.get(key) ?? []), now].filter((t) => now - t <= CRASH_LOOP_WINDOW_MS);

@@ -2905,7 +2905,9 @@ dev|test|merge] [--global]`.
   - Jobs (task VM-1122): a job that ends `failed` while the job of the same kind and owner (project, node) that ended
     before it also failed with the same cause (its error, normalized like a run's reason) is a diagnosis of kind
     `job_failed`. One failure is left to the job's own retries; a success in between resets it; cancelled jobs do not
-    count. Facts: `job {id, kind, exit_code (from `result.exit_code` or the error) | null, previous_id}`, the reason,
+    count. A run's own test-machine script (`test_machine.exec`) that ran and exited non-zero is an answer to that
+    run, not a failure (VM-2336); one that did not run or was cut short (machine gone, node offline, exec not started,
+    timeout) counts. Facts: `job {id, kind, exit_code (from `result.exit_code` or the error) | null, previous_id}`, the reason,
     the node and the job's last 8 log lines; the cause groups by job kind. A project's job goes to its controller; a
     global or node job (or one of the internal project) goes to the global controller under the internal project.
     Same grouping, rate limit and `failures.auto_diagnose`.
@@ -7273,7 +7275,8 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   reason `oom…` (a succeeded run with only a child killed for memory raises none, VM-313) → "<project>: a run was killed for using too much memory" with the `resources.limits.memory_mb` fix
   (`oom:<project>`), both resolved by the project's next succeeded work run; a **job crash loop** — 3 failed jobs of
   one kind and project (or global) in a row within 60 min (`job-loop:<kind>@<project|global>`, streak kept in memory),
-  resolved by the next succeeded job of that kind; a **usage-limit wait** — a work run ending `limited` → low-urgency
+  resolved by the next succeeded job of that kind (a test-machine script that ran and exited non-zero counts as
+  succeeded, VM-2336); a **usage-limit wait** — a work run ending `limited` → low-urgency
   (not pushed) "Runs wait for <provider> usage limits", one item per provider and episode (`limit-wait:<provider>`,
   VM-1672; one per project before: 22 items for a few limit episodes) listing each waiting project with the earliest
   reset of the accounts it may use (the list in a hidden `<!-- vibem-limit-wait … -->` marker); a project is not
