@@ -17,8 +17,6 @@ Duplicate search done for the first four (nothing found; closest VM-583, VM-668/
 - scripts/release.mjs:324 previousTag + scripts/image-release.mjs:90, 199 (P3, maybe by design): a claimed nightly tag whose build failed becomes the next nightly's previous tag, so its commits miss the notes; a re-run on a later UTC day claims a second tag; orphan tags count towards the 14 kept (scripts/prune-nightlies.sh:11).
 - .github/workflows/images.yml:59 (P3): concurrency group per commit; two main pushes finishing out of order could move the `main`/`nightly` image tags back. Check: is there an ancestor or date test before the push?
 - packages/cli/src/self-update.ts:376 and images/native/install.sh:429 (P3): killed updates leave `releases/.update-*` and `releases/.<version>.new`; the prune glob seems to skip dot directories.
-- images/native/install.sh:679-717, 842 (P3, security): the LaunchDaemon log holds the one-time setup code; `<data>/logs` is made with the default umask and the plist sets no Umask. Check: resulting modes of the directory and the log; lifetime of the code.
-- install.sh:917-919 and 973 (P3): `.env.tmp` with the join token has the default umask until `chmod 600` after the mv.
 - install.sh:990-998 + images/vibemachine/Dockerfile:155 (P3): the loop promises 3 minutes but dies on `unhealthy`, which the HEALTHCHECK can reach at about 2 minutes.
 - install.sh:203-206 (P3): `--channel prerelease` takes GitHub's first list entry, not the highest version.
 - internal/deploy/images.sh:95 deploy_tag_pattern (companion repo, sibling of VM-1949): the dev pattern seems not to match `.N` nightlies, so they are neither pruned nor offered to `--rollback`.

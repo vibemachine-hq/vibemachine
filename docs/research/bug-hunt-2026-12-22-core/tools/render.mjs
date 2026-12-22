@@ -4,10 +4,10 @@ const DIR = 'docs/research/bug-hunt-2026-12-22-core';
 const part = (n) =>
   existsSync(`${DIR}/parts/${n}.md`) ? readFileSync(`${DIR}/parts/${n}.md`, 'utf8').trimEnd() + '\n' : '';
 const all = JSON.parse(readFileSync(`${DIR}/findings.json`, 'utf8'));
-const waiting = readdirSync(`${DIR}/candidates`)
-  .filter((f) => f.endsWith('.json'))
-  .map((f) => ({ slug: f.slice(0, -5), ...JSON.parse(readFileSync(`${DIR}/candidates/${f}`, 'utf8')) }))
-  .sort((a, b) => a.priority - b.priority || a.slug.localeCompare(b.slug));
+const waiting = ['candidates', 'private']
+  .filter((d) => existsSync(`${DIR}/${d}`))
+  .flatMap((d) => readdirSync(`${DIR}/${d}`).filter((f) => f.endsWith('.json') && !f.startsWith('findings-')))
+  .map((f) => ({ slug: f.slice(0, -5) }));
 const num = (k) => Number(k.split('-')[1]);
 all.sort((a, b) => a.priority - b.priority || num(a.task) - num(b.task));
 const esc = (s) => String(s).replace(/\|/g, '\\|').replace(/\n+/g, ' ');
@@ -21,14 +21,12 @@ let out = part('head')
   .replace('{{CANDIDATES}}', waiting.length);
 out += `\n## Findings\n\n| Task | Prio | Area | Finding | Reproduction | Evidence |\n|---|---|---|---|---|---|\n`;
 for (const f of all)
-  out += `| ${f.task} | P${f.priority} | ${esc(f.area)} | ${esc(f.title)} | ${f.repro.map((r) => (r.includes('.test.ts') ? `\`${short(r)}\`` : esc(r))).join('<br>')} | ${f.artifact ? `\`${f.artifact}\`` : 'code path'} |\n`;
-if (waiting.length) {
-  out +=
-    "\n## Proven candidates (not filed yet)\n\nEach has `candidates/<slug>.json` with every field of the task. The priority is the reviewer's.\n\n| Candidate | Prio | Finding |\n|---|---|---|\n";
-  for (const f of waiting) out += `| ` + '`' + `${f.slug}` + '`' + ` | P${f.priority} | ${esc(f.title)} |\n`;
-}
+  out += `| ${f.task} | P${f.priority} | ${esc(f.area)} | ${esc(f.title)} | ${f.repro.map((r) => (r.includes('.test.ts') ? `\`${short(r)}\`` : esc(r))).join('<br>')} | ${f.private ? 'in the task' : f.artifact ? `\`${f.artifact}\`` : 'code path'} |\n`;
+// Never the titles: a candidate may be an open security hole until its second read, and this repo is public.
+if (waiting.length)
+  out += `\n## Candidates not filed yet\n\n${waiting.length} candidates wait for their second read or for filing (artifacts of VM-2222).\n`;
 out += '\n## Details\n';
-for (const f of all) {
+for (const f of all.filter((x) => !x.private)) {
   out += `\n### ${f.task} · P${f.priority} · ${f.title}\n\n`;
   if (f.regression_of) out += `- **Open path or regression of:** ${f.regression_of}\n`;
   for (const [k, l] of [
@@ -55,15 +53,29 @@ const AREAS = {
   rights: 'Rights, inbox, events',
   data: 'Config, data, import and export',
   cli: 'CLI and node service',
+  rst: 'Restarts and reconnects (second run)',
+  nrt: 'Node containers, workspace, files (second run)',
+  pipe: 'Pipeline targets, registry, MCP (second run)',
+  nsvc: "The master's node service (second run)",
+  hook: 'Webhooks, provider sync, git proxy (second run)',
+  plc: 'Placement, resources, parallel runs (second run)',
+  mdl: 'Models, usage, account rotation (second run)',
+  rapi: 'API rights and answers (second run)',
+  mig: 'Migrations, retention, memory, prompts (second run)',
+  gchat: 'Controller chats, follow-ups, inbox (second run)',
+  clib: 'CLI, second part (second run)',
+  rel: 'Releases, updates, native install (second run)',
 };
 const area = (slug) => (slug.startsWith('lead-') ? 'git' : slug.split('-')[0]);
 let cov = '\n| Area | Filed | Proven, not filed | Leads and notes |\n|---|---|---|---|\n';
 let lists = '';
 for (const [id, name] of Object.entries(AREAS)) {
+  if (!existsSync(`${DIR}/parts/notes/${id}-notes.md`)) continue;
   const filed = all.filter((f) => area(f.slug) === id).map((f) => f.task);
   cov += `| ${name} | ${filed.join(', ') || 'none'} | ${waiting.filter((f) => area(f.slug) === id).length} | \`parts/notes/${id}-notes.md\` |\n`;
   lists += `\n### ${name}\n`;
-  for (const s of readFileSync(`${DIR}/parts/notes/${id}-notes.md`, 'utf8').split(/^## /m).slice(1)) {
+  const notes = `${DIR}/parts/notes/${id}-notes.md`;
+  for (const s of (existsSync(notes) ? readFileSync(notes, 'utf8') : '').split(/^## /m).slice(1)) {
     const [title, ...body] = s.split('\n');
     if (/^(Read|Reviewed|Refuted|Not reached)/.test(title)) lists += `\n**${title.trim()}**\n\n${body.join('\n').trim()}\n`;
   }

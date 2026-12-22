@@ -1,17 +1,21 @@
 # Core bug hunt, 22 December 2026 (VM-2222)
 
-Status: **not finished**. The first run stopped early on the platform's context limit; the next run continues from here.
-**{{COUNT}} findings are filed** ({{P1}} P1, {{P2}} P2, {{P3}} P3) as bug tasks in M30 with the label `bug-hunt`, **all in the backlog**: the
-owner reviews the list before any of them becomes ready (decision of 2026-12-22). **{{CANDIDATES}} more are proven by a failing test
-but not yet read a second time or filed** (table "Proven candidates"). No product code was changed.
+Status: **not finished** after two runs; both ended on the platform's context limit. **{{COUNT}} findings are filed**
+({{P1}} P1, {{P2}} P2, {{P3}} P3) as bug tasks in M30 with the label `bug-hunt`, **all in the backlog**: the owner reviews
+the list before any of them becomes ready (decision of 2026-12-22). {{CANDIDATES}} more candidates have a failing test and
+wait for their second read or for filing. No product code was changed.
+
+This repo is public, so open security holes appear here by task key only. Their details are in the tasks.
 
 ## Method
 
-- Tree: develop `7355a4834`. Ten reviewer agents, one area each, worked from `reviewer-brief.md`: accounts and limits,
-  the node runtime, install and release scripts, the scheduler, the run lifecycle, git, pipelines and integrations,
-  rights, config and data, the CLI with the node service. They were stopped after at most 14 minutes of a planned
-  two hours, so no area is covered completely.
-- A candidate counts as proven only with a test in `repro/` that asserts the correct behaviour and fails on its own
-  assertion; `tools/file.mjs check <slug>` runs it again and lists similar tasks.
-- The reproduction tests of the last round (VM-1993) were run again on this tree: no fixed finding has come back in
-  them. The ones that still fail are its unconfirmed suspicions and five tests whose setup the fixes made out of date.
+- Tree: develop `7355a4834`. Reviewer agents worked from `reviewer-brief.md`, one area each. First run: accounts and
+  limits, the node runtime, install and release scripts, the scheduler, the run lifecycle, git, pipelines and
+  integrations, rights, config and data, the CLI. Second run: restarts and reconnects, the node's containers and
+  workspace, pipeline targets with registry and MCP, placement, webhooks with provider sync and the git proxy, models
+  and usage. No area is covered completely.
+- A finding is filed only after a second reader, who did not write it, tried to refute it (`verifier-brief.md`), and only
+  with a test that asserts the correct behaviour and fails on its own assertion. Exceptions: the first six (VM-2226 to
+  VM-2231) and VM-2239 were checked by the lead of their run.
+- No fixed finding of the earlier rounds has come back in their own reproduction tests (VM-1721, VM-1958, VM-1993). The
+  VM-1993 ones that still fail are its suspicions and five tests whose setup the fixes made out of date.

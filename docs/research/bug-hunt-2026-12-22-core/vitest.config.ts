@@ -9,5 +9,5 @@ export default defineConfig({
   ...base,
   root: new URL('../../../', import.meta.url).pathname,
   // No chunk projects of the base config (they would run every repro file once per chunk).
-  test: { ...base.test, projects: undefined, include: ['docs/research/bug-hunt-2026-12-22-core/repro/**/*.test.ts'] },
+  test: { ...base.test, projects: undefined, include: ['docs/research/bug-hunt-2026-12-22-core/{repro,private}/**/*.test.ts'] },
 });

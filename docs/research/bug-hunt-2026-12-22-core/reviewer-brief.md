@@ -23,6 +23,7 @@ again, or that closed one path and left a sibling path open, **is** a finding: n
 - `docs/research/BACKEND-BUG-HUNT-2026-12-08.md` (VM-1269..VM-1302), `docs/research/bug-hunt-2026-12-13/findings.md`
   (VM-1788..VM-1807), `docs/research/bug-hunt-2026-12-14-core/findings.md` (VM-1960..VM-1976): read their tables and
   their "unconfirmed" lists, which are good leads
+- What this hunt has already: `findings.json` (filed) and `candidates/*.json` next to this file (`grep -h '"title"'`)
 - `/tmp/hunt/bugs-dec.txt`: every bug task since 2026-12-01 with its status. Grep it before you report.
 
 Start with what changed since the last hunt: `git log --since=2026-12-14T18:00 --no-merges --stat -- <paths>`, and
@@ -76,7 +77,7 @@ Severity: 1 = authorization bypass, cross-project access, secret leaks, or lost 
 
 ## Rules
 
-- Write only under `repro/` and `candidates/` of `docs/research/bug-hunt-2026-12-22-core/`, plus your own temp dirs.
+- Write only under `repro/`, `candidates/` and `parts/notes/` of `docs/research/bug-hunt-2026-12-22-core/`, plus your own temp dirs.
   Change no product code. No `git` command that changes the tree, index or branches: the lead commits.
 - Do not file tasks, notes, memory, inbox items or requests: the lead does. Only read-only `vibem` commands: `task
 show|ls|similar`, `search`, `activity`, `run ls|show`, `memory search`, `config get`. Never write to the real master.
@@ -84,13 +85,20 @@ show|ls|similar`, `search`, `activity`, `run ls|show`, `memory search`, `config 
   `app.inject` to a port; if a test must listen, `freeTestPort()` (`packages/master/test/ports.ts`). No `pnpm install`,
   build, gate, full suite or Playwright. Do not start other agents.
 - Keep commands short: aim for under a minute each, and run independent ones at the same time in one call. The machine
-  is shared: 8 CPUs, 7 GB of memory, ten reviewers.
+  is shared: 8 CPUs, 7 GB of memory, up to eight reviewers.
+- **Open security holes never go into this public repo** (`docs/SECURITY.md`): authorization bypasses, access to another
+  project's data, secret leaks, code execution, crashes an outsider can cause. Write candidate, repro and leads into
+  `private/` next to this file (git ignores it, `tools/vt.sh` runs tests there), never into `candidates/`, `repro/` or
+  `parts/notes/`. The lead files them with `tools/file.mjs`, which attaches the files to the private task.
 - The repo is public: no personal names, real host names or addresses in test files. A fake secret gets a
   `secret-scan: allow (fake)` comment on its line.
 - **Stop at the time your prompt gives** (`date -u`) and report what you have. A few proven findings beat many guesses.
 
-## Final message (short; the findings are in the files)
+## Notes and final message
 
-- the finding files you wrote, one line each
-- **unconfirmed** candidates: one line each, with the place in the code and why it is not proven
-- **coverage**: what you reviewed (files, functions), what you found sound, what you did not reach
+Keep `parts/notes/<prefix>-notes.md` up to date while you work (from the first finding on, at most 8 KB), with these
+sections: `## Read, no defect found` (files and functions), `## Refuted` (suspicions you dropped, and why),
+`## Leads` (unconfirmed, with the place in the code and what is missing for a proof), `## Not reached`.
+
+The final message has at most 15 lines: one line per finding file (slug, priority, the defect in at most 20 words), the
+best two or three leads, and what you did not reach. No code, no logs: they are in the files.

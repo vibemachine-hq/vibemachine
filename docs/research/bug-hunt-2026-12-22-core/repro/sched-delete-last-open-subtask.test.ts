@@ -32,17 +32,21 @@ const leave = {
   cancelled: () => void tasks.act(last, 'cancel', owner, 'not needed'),
   detached: () => void tasks.update(last, { parent_id: null }, owner),
   deleted: () => tasks.delete(last, owner),
+  'deleted in a bulk request': () => {
+    expect(tasks.bulk([{ op: 'delete', id: last.id }], null, owner).results).toMatchObject([{ ok: true }]);
+  },
 };
 
-describe.each(['cancelled', 'detached', 'deleted'] as const)('the last open subtask is %s', (how) => {
-  it('the parent completes and is no dev work', () => {
-    leave[how]();
-    const next = tasks
-      .next(p.id, 'dev')
-      .task?.key;
-    expect({ parent: mdb.repos.tasks.get(parent.id)!.status, dev_gets_parent: next === parent.key }).toEqual({
-      parent: 'done',
-      dev_gets_parent: false,
+describe.each(['cancelled', 'detached', 'deleted', 'deleted in a bulk request'] as const)(
+  'the last open subtask is %s',
+  (how) => {
+    it('the parent completes and is no dev work', () => {
+      leave[how]();
+      const next = tasks.next(p.id, 'dev').task?.key;
+      expect({ parent: mdb.repos.tasks.get(parent.id)!.status, dev_gets_parent: next === parent.key }).toEqual({
+        parent: 'done',
+        dev_gets_parent: false,
+      });
     });
-  });
-});
+  },
+);

@@ -5,6 +5,10 @@
 // `mergeRefusedByRemote` does not know: no merge task, no inbox item, and test runs are offered the unmerged task.
 // Expected: SPEC §6.5 "A merge the remote refuses (VM-2183: branch protection, rulesets, ...) files the same merge task
 // in `backlog` with label `merge-blocked`, the run's review tasks depend on it, one `health` inbox item per repo".
+// The provider answers are scripted, not recorded by this repo. Sources: GitHub 409 with the rule text on POST /merges:
+// github.com/devmasx/merge-branch issue 26 (the PROTECTED text), and the text runs/merge-refused.test.ts expects of
+// GitHub (RULESET); GitLab: docs.gitlab.com/api/merge_requests (405 "cannot be merged", status `not_approved`);
+// Gitea: MergePullRequest in routers/api/v1/repo/pull.go, release/v1.22 (405 "User not allowed to merge PR").
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Run } from '../../../../packages/shared/src/index.js';
 import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
@@ -59,8 +63,23 @@ function world(remote: string, git: GitProvider) {
     runLog: new RunLogService({ repos: mdb.repos, events }),
   });
   const mergeTasks = () => mdb.repos.tasks.list(project.id).filter((t) => t.type === 'merge');
+  const branch = (id: string) => ({ branches: { app: `vibem/run-${id}` } });
   return {
     mergeTasks,
+    /** `vibem task review` inside a dev run: the master merges the task's commit now (VM-1603). */
+    async review() {
+      const task = mdb.repos.tasks.create({ project_id: project.id, title: 'Add a README' } as never);
+      const r = mdb.repos.runs.create({
+        project_id: project.id,
+        mode: 'dev',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        task_ids: [task.id],
+      } as never);
+      const run = mdb.repos.runs.update(r.id, { status: 'running', ...branch(r.id) } as never) as Run;
+      return merges.integrateTask(run, mdb.repos.tasks.get(task.id) as never, [{ repo: 'app', sha: 'head1' }]);
+    },
     async end(mode: 'dev' | 'merge', taskId?: string) {
       const id = taskId ?? mdb.repos.tasks.create({ project_id: project.id, title: 'Add a README' } as never).id;
       mdb.repos.tasks.update(id, { status: 'review', handoff: 'done' } as never);
@@ -75,7 +94,7 @@ function world(remote: string, git: GitProvider) {
       const run = mdb.repos.runs.update(r.id, {
         status: 'succeeded',
         ended_at: new Date().toISOString(),
-        branches: { app: `vibem/run-${r.id}` },
+        ...branch(r.id),
         commits: [{ repo: 'app', sha: 'head1', message: 'docs: README' }],
       } as never) as Run;
       await merges.afterRun(run);
@@ -97,6 +116,9 @@ const REFUSED = {
 
 describe('GitHub', () => {
   const RULESET = 'Repository rule violations found\n\nChanges must be made through a pull request.\n\n';
+  const PROTECTED =
+    "protected branch 'main' check failed: 3 of 3 required status checks are expected. At least 1 approving review is " +
+    'required by reviewers with write access.';
   /** github.com with `main` and one run branch ahead of it; a ruleset refuses a ref move with 422, a merge with 409. */
   const github = (state: 'ahead' | 'diverged', message: string) =>
     world(
@@ -108,6 +130,7 @@ describe('GitHub', () => {
           if (path === '/user') return [200, { login: 'octo' }];
           if (path === '/users/octo') return [200, { login: 'octo', type: 'User' }];
           if (path === '/repos/octo/app/git/ref/heads/main') return [200, { object: { sha: 'base1' } }];
+          if (path === '/repos/octo/app/commits/head1') return [200, { sha: 'head1' }];
           if (path.startsWith('/repos/octo/app/git/ref/heads/vibem/run-')) return [200, { object: { sha: 'head1' } }];
           if (path.startsWith('/repos/octo/app/compare/main...'))
             return [200, { status: state, ahead_by: 1, files: [{ filename: 'README.md' }] }];
@@ -121,8 +144,7 @@ describe('GitHub', () => {
   for (const [name, state, message] of [
     ['a ruleset, fast-forward possible', 'ahead', RULESET],
     ['a ruleset, diverged', 'diverged', RULESET],
-    ['a required status check', 'diverged', 'Required status check "ci" is expected.'],
-    ['a required review', 'diverged', 'At least 1 approving review is required by reviewers with write access.'],
+    ['required checks and reviews', 'diverged', PROTECTED],
   ] as const) {
     it(`${name}: a refused merge is blocked, not a conflict for a merge run`, async () => {
       const w = github(state, message);
@@ -140,6 +162,11 @@ describe('GitHub', () => {
       if (next) await w.end('merge', next.id);
     }
     expect(w.mergeTasks().filter((t) => t.status !== 'backlog')).toHaveLength(0);
+  });
+
+  it('the merge on review names the refusal, not a conflict', async () => {
+    const [merge] = await github('diverged', RULESET).review();
+    expect(merge).toMatchObject({ status: 'error', message: expect.stringContaining('rule violations') });
   });
 
   it('control: a real conflict (409 Merge conflict) files a ready merge task', async () => {

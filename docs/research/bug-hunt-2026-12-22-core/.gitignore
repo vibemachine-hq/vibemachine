@@ -1,0 +1,6 @@
+# This repo is public. Open security findings and everything without a second read live in the VibeMachine tasks and
+# artifacts only (tools/file.mjs hide, tools/snapshot.sh). A repro is added by tools/stage.mjs once its finding is filed;
+# until then git ignores it, so that no automatic commit of leftovers can publish it.
+private/
+candidates/
+repro/*

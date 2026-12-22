@@ -1,12 +1,17 @@
 // VM-2222 (core bug hunt 2026-12-22): a run ends on its node while the channel is down (its `run.exit` waits in the
-// node's outbox, its branch is pushed) and a stop is pending on it (VM-2014). When the node answers the pending
-// `run.stop` with "not active" before its queued exit arrives, the master ends the run "(not running on its node)" and
-// drops the exit: the pushed branch is never merged. Expected (SPEC §17.19, VM-2014; VM-630): the exit decides, its
-// branch is merged. The last test is a reach check over a real channel; it passes on loopback (the exit came in first).
+// node's outbox, its branch is pushed) and a stop is pending on it (VM-2014). At the reconnect the master sends the
+// `run.stop` before `welcome`; the node answers "not active" and sends the queued exit only after `welcome`. When the
+// master reads that answer first it ends the run "(not running on its node)" and drops the exit: the pushed branch is
+// never merged. Expected (SPEC §17.19, VM-2014; VM-630): the exit decides, its branch is merged.
+// The last two tests use a real master, a real NodeAgent in a process of its own and a TCP relay with the latency of a
+// remote link (40 ms one way; at 15 ms 3 of 5 rounds lost the branch, at 0, 1 and 5 ms none: the master is still busy
+// with `hello` then and reads answer and exit together).
+import { fork, type ChildProcess } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import type { Project, Run } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { NodeAgent, joinMaster, nodeHello } from '../../../../packages/node/src/index.js';
+import { joinMaster, nodeHello } from '../../../../packages/node/src/index.js';
 import { buildApp } from '../../../../packages/master/src/app.js';
 import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
 import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
@@ -21,7 +26,7 @@ import { NodeRunDispatcher } from '../../../../packages/master/src/runs/dispatch
 import { MergeService } from '../../../../packages/master/src/runs/merge.js';
 import { RunService } from '../../../../packages/master/src/runs/service.js';
 import { memoryDb } from '../../../../packages/master/test/db.js';
-import { listenOnTestPort } from '../../../../packages/master/test/ports.js';
+import { freeTestPort, listenOnTestPort } from '../../../../packages/master/test/ports.js';
 
 const exitOf = (run: Run) => ({
   type: 'run.exit' as const,
@@ -79,8 +84,7 @@ describe('dispatcher: a pending stop and a queued exit', () => {
       nodes: {
         startRun: () => Promise.resolve(),
         // The session ended while the channel was down: the node answers `run <id> is not active on this node`.
-        stopRun: () =>
-          connected ? Promise.resolve(false) : Promise.reject(new Error('node pi is not connected')),
+        stopRun: () => (connected ? Promise.resolve(false) : Promise.reject(new Error('node pi is not connected'))),
         connected: () => connected,
       },
       runs,
@@ -133,19 +137,20 @@ describe('dispatcher: a pending stop and a queued exit', () => {
   });
 });
 
-describe('reach check: real master and node agent on loopback (passes: the queued exit is handled first)', () => {
+describe('a real master and a real node agent (own process) over a link with 40 ms latency', () => {
+  const here = (file: string) => fileURLToPath(new URL(file, import.meta.url));
   let app: FastifyInstance;
   let db: MasterDatabase;
-  let agent: NodeAgent | undefined;
-  afterEach(async () => {
-    agent?.stop();
-    await app?.close();
-    db?.close();
-  });
+  let git: FakeGitProvider;
+  let project: Project;
+  let nodeId: string;
+  let state = '';
+  let node: ChildProcess;
+  let relay: ChildProcess;
 
-  it('merges the branch of a run that ended while its node was away and a stop was pending', async () => {
+  beforeEach(async () => {
     db = memoryDb();
-    const git = new FakeGitProvider();
+    git = new FakeGitProvider();
     await git.createRepo({ name: 'alpha-workspace' } as never);
     app = await buildApp({
       env: loadEnv({ VIBEM_ROLE: 'master' }),
@@ -155,8 +160,7 @@ describe('reach check: real master and node agent on loopback (passes: the queue
       git,
     });
     const port = await listenOnTestPort((p) => app.listen({ port: p, host: '127.0.0.1' }));
-    const url = `http://127.0.0.1:${port}`;
-    const project = db.repos.projects.create({ slug: 'alpha', name: 'Alpha' }) as Project;
+    project = db.repos.projects.create({ slug: 'alpha', name: 'Alpha' }) as Project;
     db.repos.repos.create({
       provider_access: true,
       project_id: project.id,
@@ -164,29 +168,36 @@ describe('reach check: real master and node agent on loopback (passes: the queue
       role: 'workspace',
       remote: git.repos.get('alpha-workspace')!.cloneUrl,
     } as never);
+    const relayPort = await freeTestPort();
+    relay = fork(here('latency-relay.mjs'), [String(relayPort), String(port), '40']);
+    await new Promise((r) => relay.once('message', r));
     const join = app.nodes!.createJoinToken({ name: 'pi' });
-    const joined = await joinMaster({ master: url, joinToken: join.secret, name: 'pi', hello: nodeHello() });
-    const active = new Set<string>();
-    const asked: string[] = [];
-    agent = new NodeAgent({
-      master: url,
-      token: joined.token,
-      hello: () => ({ ...nodeHello({ arch: 'arm64' }), active_runs: [...active] }),
-      heartbeat: () => ({ cpu: 1 }),
-      runs: {
-        start: () => Promise.resolve(),
-        stop: (id: string) => {
-          asked.push(id);
-          return Promise.resolve(active.has(id));
-        },
-      },
-      // The channel is down for half a second.
-      initialBackoffMs: 500,
-      maxBackoffMs: 500,
+    const joined = await joinMaster({
+      master: `http://127.0.0.1:${port}`,
+      joinToken: join.secret,
+      name: 'pi',
+      hello: nodeHello(),
     });
-    agent.start();
-    await until(() => agent!.state === 'connected');
-    const node = db.repos.nodes.list()[0]!;
+    state = '';
+    node = fork(here('run-pending-stop-node-process.ts'), [`http://127.0.0.1:${relayPort}`, joined.token], {
+      execArgv: [
+        ...['--import', here('ts-hooks.mjs')],
+        ...['--conditions=@vibem/source', '--experimental-transform-types', '--no-warnings'],
+      ],
+    });
+    node.on('message', (m: { state: string }) => (state = m.state));
+    await until(() => state === 'connected', 20_000);
+    nodeId = db.repos.nodes.list()[0]!.id;
+  }, 30_000);
+  afterEach(async () => {
+    node?.kill('SIGKILL');
+    relay?.kill('SIGKILL');
+    await app?.close();
+    db?.close();
+  });
+
+  /** The channel drops, the session ends meanwhile (pushed), someone presses Stop or not, the node comes back. */
+  async function round(stop: boolean) {
     const run = db.repos.runs.create({
       project_id: project.id,
       mode: 'dev',
@@ -194,39 +205,36 @@ describe('reach check: real master and node agent on loopback (passes: the queue
       model: 'm',
       effort: 'low',
       status: 'running',
-      node_id: node.id,
+      node_id: nodeId,
     } as never) as Run;
-    active.add(run.id);
-
-    // The channel drops; the session ends before it is back (its exit waits in the node's outbox).
-    (agent as unknown as { ws: { close(): void } }).ws.close();
-    await until(() => agent!.state !== 'connected');
-    active.delete(run.id);
-    agent.reportRun(exitOf(run));
-    const stopped = await app.inject({
-      method: 'POST',
-      url: `/api/v1/runs/${run.id}/stop`,
-      headers: { authorization: `Bearer ${new TokenService({ repos: db.repos }).create({ scope: 'owner' }).secret}` },
-      payload: {},
-    });
-    const pendingWhileAway = (db.repos.runs.get(run.id) as Run).stamps.stop_pending !== undefined;
-    await until(() => agent!.state === 'connected');
-    await until(() => !['running'].includes((db.repos.runs.get(run.id) as Run).status));
-    await new Promise((r) => setTimeout(r, 300));
+    node.send({ active: run.id });
+    node.send({ drop: true });
+    await until(() => state !== 'connected' && !app.nodes!.connected(nodeId));
+    node.send({ exit: exitOf(run) });
+    if (stop) {
+      const authorization = `Bearer ${new TokenService({ repos: db.repos }).create({ scope: 'owner' }).secret}`;
+      await app.inject({
+        method: 'POST',
+        url: `/api/v1/runs/${run.id}/stop`,
+        headers: { authorization },
+        payload: {},
+      });
+      expect((db.repos.runs.get(run.id) as Run).stamps.stop_pending).toBeDefined();
+    }
+    await until(() => (db.repos.runs.get(run.id) as Run).status !== 'running');
+    await until(() => state === 'connected');
+    await until(() => git.merges.some((m) => m.head === `vibem/run-${run.id}`), 1000);
     const ended = db.repos.runs.get(run.id) as Run;
-    expect({
-      stop: stopped.statusCode,
-      pendingWhileAway,
-      asked,
-      status: ended.status,
-      reason: ended.reason,
-      branches: ended.branches,
-      merged: git.merges.map((m) => m.head),
-    }).toMatchObject({
-      pendingWhileAway: true,
-      asked: [run.id],
-      branches: { workspace: `vibem/run-${run.id}` },
-      merged: [`vibem/run-${run.id}`],
-    });
-  });
+    return { reason: ended.reason, merged: git.merges.some((m) => m.head === `vibem/run-${run.id}`) };
+  }
+
+  it('control: without a pending stop the queued exit merges the branch', async () => {
+    expect(await round(false)).toEqual({ reason: 'agent finished', merged: true });
+  }, 30_000);
+
+  it('merges the branch of a run that ended while its node was away and a stop was pending (5 rounds)', async () => {
+    const rounds: { reason: string | null; merged: boolean }[] = [];
+    for (let i = 0; i < 5; i++) rounds.push(await round(true));
+    expect(rounds.filter((r) => !r.merged)).toEqual([]);
+  }, 60_000);
 });

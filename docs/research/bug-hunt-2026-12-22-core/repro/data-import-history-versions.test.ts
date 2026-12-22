@@ -1,10 +1,11 @@
-// VM-2222: a project import writes the archived versions 1..N of the *source* project under the new project's id, but
-// the new project row starts again at version 1 and the imported settings are never recorded as a version. "The version
-// before" the first edit is then the source's version 1 (its empty config at creation): a revert or an undo of that
-// one edit throws the whole imported config and definition of done away.
+// VM-2222: a project import writes the archived versions 1..N of the *source* project under the target project's id, and
+// writes the imported settings with a raw UPDATE that is no version. A new project starts again at version 1, so "the
+// version before" its first edit is the source's version 1 (its empty config): a revert or an undo of that edit throws
+// the whole imported config and definition of done away. An existing project that gets an archive of another project
+// has two entries per version number: a revert to its own version turns it into the archived project, name included.
 // Expected (SPEC §17.18): every version of the project settings is kept; a revert to the version before a change, and
 // an undo by actor, restore the state right before that change (§17.16: the archive travels "with versions").
-import type { HistoryEntry, Project, ProjectArchive, ProjectImportResult } from '@vibem/shared';
+import type { HistoryEntry, Pipeline, Project, ProjectArchive, ProjectImportResult } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from '../../../../packages/master/node_modules/pino/pino.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -114,6 +115,53 @@ describe('VM-2222 history of an imported project', () => {
     expect(versions).toEqual([...new Set(versions)]);
     expect(items[0]!.version).toBe(stored(dst, copy.id).version);
     expect(items[0]!.data).toMatchObject({ config_overrides: CONFIG });
+  });
+
+  it('an existing project keeps its own versions: a revert to one of them never turns it into the archived project', async () => {
+    const other = (await src.call<Project>('POST', '/projects', { name: 'Other', key_prefix: 'OT' })).body;
+    expect((await src.call('PATCH', `/projects/${other.slug}/config`, CONFIG)).status).toBe(200);
+    expect((await src.call('PATCH', `/projects/${other.slug}`, { definition_of_done: 'Other rules.' })).status).toBe(200);
+    await src.call('POST', `/projects/${other.slug}/tasks`, { title: 'Alpha' });
+    const archive = (await src.call<ProjectArchive>('GET', `/projects/${other.slug}/export`)).body;
+
+    const mine = (await dst.call<Project>('POST', '/projects', { name: 'Mine', key_prefix: 'MI' })).body;
+    const own = { workflow: { max_dev_runs: 1 } };
+    expect((await dst.call('PATCH', `/projects/${mine.slug}/config`, own)).status).toBe(200);
+    expect((await dst.call('PATCH', `/projects/${mine.slug}`, { definition_of_done: 'My rules.' })).status).toBe(200);
+    const before = stored(dst, mine.id);
+    const res = await dst.call<ProjectImportResult>('POST', '/projects/import', { archive, into: mine.slug });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+
+    // The owner does not like the imported settings and goes back to the version the project had before the import.
+    const back = await dst.call('POST', '/history/revert', { entity: 'project', id: mine.id, version: before.version });
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    const now = stored(dst, mine.id);
+    expect({ name: now.name, dod: now.definition_of_done, config: now.config_overrides }).toEqual({
+      name: 'Mine',
+      dod: 'My rules.',
+      config: own,
+    });
+  });
+
+  it('a pipeline that arrives switched off stays off when its first edit is reverted', async () => {
+    const p = (await src.call<Project>('POST', '/projects', { name: 'Shop', key_prefix: 'SH' })).body;
+    const made = await src.call<Pipeline>('POST', '/pipelines', {
+      project: p.slug,
+      name: 'deploy',
+      triggers: [{ type: 'schedule', cron: '0 3 * * *' }],
+      steps: [{ name: 'ping', target: { http: { url: 'https://example.com/' } } }],
+    });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    expect(made.body.enabled).toBe(true);
+    const archive = (await src.call<ProjectArchive>('GET', `/projects/${p.slug}/export`)).body;
+    const copy = (await dst.call<ProjectImportResult>('POST', '/projects/import', { archive })).body.project!;
+    const row = dst.db.repos.pipelines.list().find((x) => x.project_id === copy.id)!;
+    expect(row.enabled, 'imported pipelines arrive switched off').toBe(false);
+
+    expect((await dst.call('PATCH', `/pipelines/${row.id}`, { description: 'edited' })).status).toBe(200);
+    const back = await dst.call('POST', '/history/revert', { entity: 'pipeline', id: row.id, version: row.version });
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    expect(dst.db.repos.pipelines.get(row.id)!.enabled).toBe(false);
   });
 
   it('control: on the source the same revert keeps the settings', async () => {
