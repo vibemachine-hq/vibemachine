@@ -13,3 +13,9 @@
 ## Not reached
 engine.ts internals; host/* (setup/detect/pty); self-update/self-remove; browsers/mcp-sidecar; codex-limits;
 clone salvage of uncommitted work / submodules / LFS / default-branch change / disk-full in workspace.ts prepare.
+
+## Fifth run (the lead's own reading)
+
+- Sound: `images/vibemachine-run/entrypoint.sh`, `images/vibemachine/entrypoint.sh`, `vibem-clone.mjs`.
+- Refuted: a clone killed between `git clone --no-checkout` and the checkout leaves a repo without files that a later start
+  keeps. `state.json` is written only after the clone step (`workspace.ts` prepareInRun, afterClone), so it is redone.

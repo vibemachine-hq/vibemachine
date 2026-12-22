@@ -3190,5 +3190,1415 @@
   "verdict": "confirmed",
   "size": "S",
   "verification": "Read the table of counted operations, the check, and the routes for follow-ups, notices, assumptions and controller requests, and ran the repro: 4 fail on their assertions, both controls pass. SPEC 17.19 limits the tasks and inbox items a run creates and names no exception; VM-882, which built the notices, does not mention the guard (the tasks of the other three were not read). The run still has its limit of 3000 API calls, so it is not without any end. For controller requests an exception could be sensible, which the fix hint leaves to the owner."
+ },
+ {
+  "slug": "rel-native-uninstall-paths",
+  "task": "VM-2371",
+  "artifact": "01MAF61B3XE1CAPE6RV8YSJ7GB",
+  "title": "The native uninstaller handles moved paths wrongly: it deletes files that are not its own in the directories it is given, and forgets the ones the install really used",
+  "area": "native install",
+  "priority": "2",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. Everything in the given directory is deleted without a question. With the data below the app directory a plain --uninstall deletes the database, the vault key and the backups in it, and then prints that data and settings were kept. The loss is final. Default paths are not affected, and the one-line installer does not offer these options, so only few installs are.\n2. \"VibeMachine removed with its data and settings\", but the database, the vault key and the provider logins are still on the disk, or the app is when that was moved. install.conf, the only file that names the real paths, is deleted, so a second try cannot find them either. Someone who gives the machine away believes the secrets are gone.",
+  "reach": "\n1. 1. An install by hand with moved paths, which the documentation offers: `install.sh --prefix … --data …`. The installer makes its own subdirectories in them (`releases`, `master`, `node`). 2. The directory holds other things: the mount point of a second disk (`--data /mnt/ssd`), or VibeMachine's own data below the app (`--prefix /srv/vibemachine --data /srv/vibemachine/data`). 3. `install.sh --uninstall` with the same options, with or without --purge. It has to be given the options again, else it looks at the default paths.\n2. 1. An install by hand with `--data`, `--prefix`, `--etc` or `--bin` on another place. 2. Later the documented command `<app>/current/install.sh --uninstall --purge`, without repeating these options. 3. The script looks at the default paths only, removes the service and install.conf, and reports success.",
+  "where": "\n1. images/native/install.sh:240 (`rm -rf \"$prefix\"`, also without --purge) and :243 (`rm -rf \"$data\" \"$etc\"`)\n2. images/native/install.sh:214-273 (the uninstall branch uses the default paths or the options; from install.conf it reads only the created users) and :241 (it deletes install.conf)",
+  "fail": "\n1. AssertionError: expected false to be true (three times: a foreign file in --prefix, a foreign file in --data after --purge, and the database below --prefix after a plain --uninstall)\n(control: foreign files in --bin stay)\n2. AssertionError: expected true to be false (twice: `<data>/master` after --uninstall --purge, and `<prefix>/releases` after --uninstall)\n(control: with the default paths everything goes)",
+  "expected": "\n1. The header of images/native/install.sh: \"--uninstall … remove the app, units and commands; data and config stay unless --purge\". For the commands it removes \"Only our own wrappers\". Only what the installer made is removed.\n2. docs/INSTALL-NATIVE.md, section Uninstall: \"--uninstall --purge  # also /var/lib/vibemachine, /etc/vibemachine and the --user it created\", and the options \"to move the paths below\". The paths of this install are removed. self-update reads them from install.conf already.",
+  "fix_hint": "\n1. Remove what the installer created, by name: `releases`, `current`, `previous` in the app directory; `master`, `node`, `logs` in the data directory; the two settings files and install.conf. Then remove the directories themselves only when they are empty. Fix it together with rel-native-uninstall-forgets-own-paths: once the uninstaller reads the real paths by itself, this deletion would happen without anyone naming the directory.\n2. In the uninstall branch take the paths from install.conf unless an option gives them. The file is in the settings directory; for a moved one the installed `vibem` command names it (VIBEM_INSTALL_CONF). Print which directories were removed. Together with rel-native-uninstall-deletes-foreign-files.",
+  "verification": "\n1. I read the uninstall branch: the only check for own files is the one for the commands. I looked for a hint in the documentation that these directories must be VibeMachine's alone: there is none for the native install. The Docker installer does say that --purge removes its directory, so it is not included. I added the case of data below the app directory, the worst one: the test shows the database gone and the message that it was kept. All three assertions fail, the control passes.\n2. I read the uninstall branch: of install.conf it uses only the two entries about created users, then deletes it. The top installer's `--native --uninstall` passes on no data path either. The test installs with the data elsewhere, runs the documented command and finds the complete data directory with the message that it was removed; I added the same for a moved app. Both fail, the control with default paths passes. The documentation does not say that the options must be repeated.",
+  "dup_check": "\n1. bugs-dec.txt (uninstall, purge), findings.json, `vibem task similar --all`: no match. Closest VM-582 (the installer), VM-670 (purge removes the user it created), both done.\n2. bugs-dec.txt (uninstall, purge), findings.json, `vibem task similar --all`: no match. Closest VM-670 (done: the created user, read from install.conf since then).",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/rel-native-uninstall-deletes-foreign-files.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/rel-native-uninstall-forgets-own-paths.test.ts"
+  ],
+  "paths": [
+   "images/native/install.sh",
+   "scripts/native-install-it.sh",
+   "scripts/native-macos-check.sh",
+   "docs/INSTALL-NATIVE.md"
+  ],
+  "regression_of": "",
+  "evidence": "none",
+  "acceptance": [
+   "The header of images/native/install.sh: \"--uninstall … remove the app, units and commands; data and config stay unless --purge\". For the commands it removes \"Only our own wrappers\". Only what the installer made is removed.",
+   "docs/INSTALL-NATIVE.md, section Uninstall: \"--uninstall --purge  # also /var/lib/vibemachine, /etc/vibemachine and the --user it created\", and the options \"to move the paths below\". The paths of this install are removed. self-update reads them from install.conf already."
+  ]
+ },
+ {
+  "slug": "gchat-got-it-hides-next-outage",
+  "task": "VM-2372",
+  "artifact": "01MAF61B3NMT2JNRW1JY6779RQ",
+  "title": "After \"Got it\" on a system health card, the next failure of the same check within 24 h makes no card and no push, although the check had recovered in between",
+  "area": "Inbox / system health items",
+  "priority": "2",
+  "size": "M",
+  "where": "HealthItems.resolve(key) (packages/master/src/inbox/health.ts:266) is what ends the quiet time after \"Got it\", but these callers look for an open card first, and an acknowledged one is not open: packages/master/src/doctor/watch.ts:145-149 (recover(): the health watch for disk, backups, nodes, accounts, git, jobs, …) and doctor/service.ts:250 (daily self-test); inbox/health-events.ts:205-217 (limitThrough(): usage limits); app.ts:5020-5029 (resolveFailure(): automations and schedules); by reading also integrations/git-poll.ts:710 and :769 (API budget, webhooks). inbox/master-down.ts:183-212 (record()) never calls resolve(): an outage is over when its card appears",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/gchat-got-it-hides-next-outage.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/gchat-got-it-hides-automation-failure.test.ts"
+  ],
+  "fail": "4 failed | 4 passed. Health watch: expected [] to deeply equal [ 'Node connection (pi): failing' ] (failed at 02:00, Got it at 07:00, good since 07:30, fails again at 14:00). Outage of the master: expected [] to deeply equal [ 'The master was unreachable for 30 min' ]. Usage limits and automation: expected [] to have a length of 1 but got +0. The four controls, the same without \"Got it\", pass.",
+  "reach": "1. A check of the health watch fails, for example the backup or the data disk: an urgent card opens. 2. The owner presses Got it, the button every health card has. 3. The problem is fixed; the check passes again for minutes or hours. 4. It fails again within 24 h of the Got it. The master still counts the check as acknowledged and creates nothing. The same for \"Runs wait for <provider> usage limits\", a failing automation or schedule, and \"The master was unreachable\".",
+  "impact": "The owner believes that all is well: no card, no push, not even for urgent failures like a full disk or a failing backup, for up to 24 h after his last Got it. If the check still fails after that time, the card comes. For an outage of the master there is no later card at all; it stands only in the node's log, unless the node could push by itself. The owner who does not press Got it is told each time.",
+  "expected": "SPEC §17.37 Got it (VM-447): the check is quiet \"until the condition clears — … so the next failure is a new episode — and at most 24 h\". The card's own text says \"no new item for this check until it recovers\".",
+  "fix_hint": "Let the callers call resolve(key) whenever the check is good, also without an open card; it then only ends the quiet time and leaves a mute the owner set. Better in one place: a list of open and acknowledged keys in HealthItems for the loops. Usage limits: read the waiting projects from the acknowledged card too, so another project's run does not end the quiet time early. Master outage: raise again for an outage whose line is not in the acknowledged card yet, so a repeated report stays quiet.",
+  "dup_check": "vibem task similar \"Got it on a health item hides the next failure of the check although it recovered in between\" --all; bugs-dec.txt (acknowledg, got it, muted, master-down): VM-604 is the grouping of the button, VM-2295 is about integration cards that never close, VM-2350 about who may acknowledge; nothing like this.",
+  "regression_of": "VM-447",
+  "evidence": "Live activity log of this project: 29 of its last 200 closed inbox items were closed with Got it, among them \"wait for claude usage limits\" on two days in a row. Whether a failure was hidden cannot be seen there.",
+  "paths": [
+   "packages/master/src/inbox/health.ts",
+   "packages/master/src/inbox/health-events.ts",
+   "packages/master/src/inbox/master-down.ts",
+   "packages/master/src/doctor/watch.ts",
+   "packages/master/src/doctor/service.ts",
+   "packages/master/src/app.ts",
+   "packages/master/src/integrations/git-poll.ts",
+   "packages/master/src/doctor/watch.test.ts",
+   "packages/master/src/inbox/health*.test.ts"
+  ],
+  "verdict": "confirmed",
+  "verification": "I read the health helper, the acknowledge call and every place in the master that raises a health card, to see how each ends the quiet time. The hunter had two places; I found that the health watch and the automations have the same gap and wrote tests for both, each with a control. All four tests fail on their assertions, all controls pass. Checks that call resolve without looking first are fine (node offline, disk of a node, crash loop, pipelines, database). I raised the priority from 3 to 2, because the watch covers disks, backups and accounts, its failures are urgent, and Got it is the normal answer to such a card. The hunter's fix would have repeated a card for an outage the owner had already seen; the hint now avoids that."
+ },
+ {
+  "slug": "gchat-context-refresh-starts-two-sessions",
+  "task": "VM-2373",
+  "artifact": "01MAF61B420WPEME44MHM842YA",
+  "title": "Two messages at the same moment to a sleeping controller that is due for a fresh session start two controller sessions side by side",
+  "area": "Controllers / refresh at the context warning",
+  "priority": "3",
+  "size": "S",
+  "where": "packages/master/src/runs/service.ts:3158-3179 (controllerSayNow: after the awaits of preflight() and refreshSession() it sets current = null and starts a session without looking again whether one runs by now; moveController has that second look, :2832-2834) and :738-741 (start() waits for the check of the message's files before the run exists)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/gchat-context-refresh-starts-two-sessions.test.ts"
+  ],
+  "fail": "AssertionError: expected { starts: 2, live: 2 } to deeply equal { starts: 1, live: 1 } (two follow-ups of one trigger, session at 170k of 200k tokens). The same result for a first message with a file and a second message during the check of the file. Controls pass: one follow-up past the warning starts one session; two follow-ups below the warning wake the one session.",
+  "reach": "1. A project controller works for days and falls asleep past its context warning (400k tokens by default, at most 80 % of the window); its next message is to start a fresh session. 2. Two follow-ups `--for controller` wait for the same event, for example the same merged task. 3. The event happens: the follow-up service sends both in one loop and does not wait in between. 4. Both messages see the sleeping session, both end it, both start a new one. Second way: the first message of a controller without a session has a file, and another message comes in while the file is checked.",
+  "impact": "Two controller sessions with full rights work on the same project at the same time, each with one half of the instructions and each with a full start prompt to pay. The master treats only the newest as the controller: the chat, the owner's messages, Stop and Refresh reach that one; the other works on unseen. No message is lost. It is rare: the messages must come in the same instant, and the live log has one automatic refresh in a month.",
+  "expected": "SPEC §1: \"one pinned chat per project + one global\"; §10 Refresh: \"The next message starts a fresh session\" (one). VM-2018: a message the controller cannot take because its session is starting is held and goes in once it runs.",
+  "fix_hint": "Allow one delivery at a time per project and chat (a promise chain in controllerSend); the same change fixes VM-2361, so do both together. Or read controllerOf() again after the awaits, and once more in start() right before the run is created.",
+  "dup_check": "vibem task similar \"controller two sessions at once after an automatic context refresh\" --all and \"two follow-ups fire at once controller session duplicate\" --all: VM-1296 (done) is the same race for a sleeping session that is resumed, not for one that is replaced; VM-1679/VM-1681 built the refresh; bugs-dec.txt (two sessions, second session): nothing.",
+  "regression_of": "",
+  "evidence": "Live activity log: run.refreshed with an automatic reason once since 29 November; no double start seen.",
+  "paths": [
+   "packages/master/src/runs/service.ts",
+   "packages/master/src/runs/controller-queue.test.ts"
+  ],
+  "verdict": "confirmed",
+  "verification": "I read the send path of controller messages, the start of a session, the refresh, the stop of a sleeping session and the follow-up service. The follow-up service sends each fired message without waiting, and a sleeping session past its warning is replaced after two waits without a second look, so both messages create a session. No unique check in the start or the database stops the second one. I ran the test: two of its cases fail on their assertions (two starts, two live sessions), and the controls with one follow-up, and with two below the warning, pass. I dropped two claims: follow-ups on a new master build mostly fire while no node is connected and are then held and sent together, and the case of a lost node was not proven. VM-2361 is a neighbour with another cause (held rows sent twice), but one lock fixes both. Rare, so priority 3 stays."
+ },
+ {
+  "slug": "gchat-chat-lists-other-chats-requests",
+  "task": "VM-2374",
+  "artifact": "01MAF61B4CPYC4JKQTS2VF2JEG",
+  "title": "Each chat with the global controller also lists the waiting follow-ups of all other chats, and the open questions of their ended sessions, as its own",
+  "area": "Global controller chats / chat requests",
+  "priority": "3",
+  "size": "S",
+  "where": "packages/master/src/runs/chat-requests.ts:357-371 (inherited(): every controller session of the project, the chat is not compared); used by list() for GET /runs/:id/chat-requests and by listFollowUps() for GET /runs/:id/follow-ups",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/gchat-chat-lists-other-chats-requests.test.ts"
+  ],
+  "fail": "1 failed | 1 passed. AssertionError: expected { main: ['check the release', 'look at the swap again'], other: ['check the release', 'look at the swap again'] } to deeply equal { main: ['check the release'], other: ['look at the swap again'] }",
+  "reach": "1. The owner opens a second chat with the global controller. 2. In either chat the controller sets a follow-up (vibem chat follow-up). 3. The requests button in the header of both chats counts and lists it, with Cancel. 4. The same for a question, form or plan that still waits when the session of its chat ended (refresh, lost): every chat shows it, under \"Requests from earlier sessions\" when that chat has an earlier session of its own.",
+  "impact": "The owner sees a question or follow-up in a chat that did not ask for it, and may answer or cancel it without the conversation it belongs to. The answer still goes to the chat that asked. The controller's own list (vibem chat follow-up ls) has the same foreign entries, so it can take them for its own and cancel them. Nothing is lost.",
+  "expected": "SPEC §10 Chats: the Controller page \"switches between them with ?chat=<id> (each chat its own history, request windows and follow-up cards)\"; VM-2120: a session's requests, follow-ups and answers return to its chat (to the main chat once it is closed).",
+  "fix_hint": "In inherited(): leave out requests of sessions of another open chat. Requests of a closed chat belong to the main chat, because their answers go there. Say \"of its chat\" in the two rows of docs/API.md (chat-requests, follow-ups).",
+  "dup_check": "bugs-dec.txt (follow-up, chat request); VM-1265 (requests of ended sessions) and VM-1002 built the list before there were chats; VM-2117 changed the page only.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/runs/chat-requests.ts",
+   "packages/master/test/chat-requests.test.ts",
+   "docs/API.md"
+  ],
+  "verdict": "confirmed",
+  "verification": "I read the list function, its two routes, the delivery of answers and the web page. The list takes every controller session of the internal project; it was written for project controllers, which have one chat (VM-1002, VM-1265), and the chats of December 17 did not change it. The page does not filter either: it draws only its own session's cards in the transcript, but the header panel and the row of earlier requests use the list as it comes. API.md still describes the list per project; SPEC says per chat and is newer, so this is an omission and not a choice. The test fails on its assertion, the control (a fresh session of the same chat keeps the follow-up) passes. Answers go to the right chat, so priority 3 stays."
+ },
+ {
+  "slug": "gchat-followup-renamed-pipeline",
+  "task": "VM-2376",
+  "artifact": "01MAF61KGWMRPWK4M7NH6VC3RT",
+  "title": "A follow-up that waits for a deploy by a named pipeline waits for ever, without a word, once that pipeline is renamed or deleted",
+  "area": "Task follow-ups",
+  "priority": "3",
+  "size": "S",
+  "where": "packages/master/src/tasks/followups.ts, holds() (looks the pipeline up by the stored name and returns null when it finds none) and dropped() (looks at the tasks and the inbox item, not at the pipeline). Same cause in packages/master/src/runs/chat-follow-ups.ts:178-180: a renamed pipeline counts as gone",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/gchat-followup-renamed-pipeline.test.ts"
+  ],
+  "fail": "3 failed | 2 passed (controls: the task follow-up fires with the pipeline unchanged; the chat follow-up waits). AssertionError: expected 'waiting' to be 'fired' (renamed); expected 'waiting' to be 'cancelled' (deleted); chat follow-up after a rename: expected { met: false, note: 'pipeline deploy-prod is gone' } to be null.",
+  "reach": "1. A run or the owner files `vibem followup \"Announce the cart\" --when deployed:VM-12@deploy-prod`. 2. The owner renames the pipeline (its editor, PATCH /pipelines/:id with another name) or deletes it. 3. VM-12 is done and the pipeline succeeds under its new name. 4. The check looks for the old name, finds nothing and keeps waiting. A chat follow-up (`vibem chat follow-up --when deployed:<pipeline>`) does the opposite: after a rename it ends at once with \"pipeline deploy-prod is gone\".",
+  "impact": "What was to happen after the deploy does not happen, and nobody is told: the task stays in the backlog with the label followup and no note. In a chat the session is told that the pipeline is gone although it was only renamed, and stops waiting. It needs a rename or a deletion while such a follow-up waits, so it is rare.",
+  "expected": "SPEC §4.3 Follow-ups (VM-1792/1793): \"A follow-up that can no longer be acted on is cancelled\", also when \"its trigger can never hold\", with a note on its task. A renamed pipeline is still the pipeline that was named.",
+  "fix_hint": "Store the pipeline's id with both kinds of follow-up when they are created and look it up by id; the name is only shown. When the pipeline no longer exists, cancel the task follow-up with the note \"pipeline X is gone\". The target @master keeps its meaning.",
+  "dup_check": "bugs-dec.txt (follow-up): VM-1792 and VM-1793 (cancelled task, item gone), VM-2018, VM-2226; none about pipelines. The rename of an integration (pipe-secrets-integration-rename-breaks-refs) is another reference.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/tasks/followups.ts",
+   "packages/master/src/tasks/followups*.test.ts",
+   "packages/master/src/runs/chat-follow-ups.ts",
+   "packages/master/test/chat-follow-ups.test.ts",
+   "packages/master/src/db/repositories/followups.ts",
+   "packages/shared/src/schemas/chat-request.ts"
+  ],
+  "verdict": "confirmed",
+  "verification": "I read the follow-up service, the pipeline service and the chat follow-ups. Creating a follow-up checks that the pipeline exists, but only its name is stored; renaming and deleting a pipeline do not look at follow-ups, and no sweep does. The SPEC list of dead triggers names tasks and inbox items and leaves the pipeline out, while the chat side handles the deleted one, so it is an omission. I found the same cause in the chat follow-ups, which take a renamed pipeline for a deleted one, and added a test and a control for it. All three tests fail on their assertions. Priority 3 stays."
+ },
+ {
+  "slug": "gchat-follow-up-time-passed-is-expired",
+  "task": "VM-2377",
+  "artifact": "01MAF61KGQ0WGCV88XPNHJ7FNN",
+  "title": "A chat follow-up set for a time more than a week ahead ends as \"expired\" instead of firing when the master was off at that time",
+  "area": "Chat follow-ups",
+  "priority": "3",
+  "size": "S",
+  "where": "packages/master/src/runs/chat-requests.ts:1123-1157 (settle(): applies the expiry to a follow-up without asking whether its condition holds; called by the sweep, checkFollowUp() :981-985, and by every read of the chat's requests) with :212-218 (a far date expires one hour after its time)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/gchat-follow-up-time-passed-is-expired.test.ts"
+  ],
+  "fail": "2 failed | 2 passed. AssertionError: expected { state: 'expired' } to match object { state: 'answered' } (follow-up for 5 January 03:00, the master starts at 07:30; the same when the chat page reads the requests first). The controls pass: within the week it fires at the start however late; two weeks ahead it fires when the master was off for half an hour.",
+  "reach": "1. A controller sets `vibem chat follow-up --when at:<two weeks ahead, 03:00> \"Renew the domain\"`. It expires at 04:00 on that day. 2. The master runs on a laptop, or is stopped for the night; it starts again at 07:30. 3. The first check finds the expiry passed and does not look at the time any more. The same happens when the open chat page reads the requests before that check.",
+  "impact": "The reminder is not carried out. The session is told \"the condition did not hold before …; it no longer waits\", which is false: the time did come. For a wait of less than a week the same late start fires it. It needs a date more than a week ahead and a master that is off for more than an hour at that time.",
+  "expected": "SPEC §10 Follow-ups (VM-1002): checked \"at start …; so a follow-up whose event happened while the master was down or the session slept still fires\". The expiry an hour after the time is for a condition that did not come true, and a time always comes true.",
+  "fix_hint": "In settle(): before a follow-up expires, ask whether its condition holds; if it does, leave it pending so the check fires it. A change in checkFollowUp() alone is not enough, because reading the list applies the expiry too.",
+  "dup_check": "vibem task similar \"chat follow-up expired although its time passed while the master was down\" --all; bugs-dec.txt (follow-up): VM-1298, VM-1710 and VM-1791 are about events before the registration, VM-2226 about a session that cannot wake.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/runs/chat-requests.ts",
+   "packages/master/test/chat-follow-ups.test.ts"
+  ],
+  "verdict": "confirmed",
+  "verification": "I read how the expiry is set, the check of a follow-up, the shared expiry function and its callers. The expiry is applied first everywhere, so a time that passed more than an hour before the start is never looked at. I looked for the intent: SPEC has both sentences, \"still fires\" after a down time and \"expires an hour after its time\"; the message to the session says the condition did not hold, so nobody had this case in mind. I added a second test, because reading the list expires the follow-up too and the hunter's fix would have missed that. Both fail on their assertions, both controls pass. Rare, priority 3 stays."
+ },
+ {
+  "slug": "rel-selfupdate-health-timeout-ignored",
+  "task": "VM-2378",
+  "artifact": "01MAF61MNXK9DZBQTTT1V674R7",
+  "title": "vibem self-update rolls back every native master that needs more than about a minute to start: its option for a longer wait (--health-timeout, default 120 s) has no effect",
+  "area": "native install: self-update",
+  "priority": "3",
+  "where": "images/native/install.sh:786-798 (60 tries one second apart, then `die \"the master did not become healthy\"`) with packages/cli/src/self-update.ts:460-485 (selfUpdate: any exit code of install.sh after the switch counts as a failed update; its own wait with the timeout starts only when install.sh exits 0)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/rel-selfupdate-health-timeout-ignored.test.ts"
+  ],
+  "fail": "AssertionError: expected { status: 'rolled_back', … } to deeply equal { status: 'updated', … }\n+   \"error\": \"install.sh of 1.1.0 failed (exit 1)\",\n+   \"runs\": \"releases/1.0.0\",\n(a start of 75 s with the default, and of 300 s with --health-timeout 600; a start of 20 s is updated)",
+  "reach": "1. A native install with a master, on Linux or macOS. 2. The owner runs `vibem self-update` or `install.sh --update`. 3. self-update takes a backup and runs the install.sh of the new release, which switches to it, restarts the service and asks 60 times, a second apart, whether the master is healthy. 4. The first start of a new release copies the database, runs its migrations and, for some migrations, takes a full backup, all before the master listens. On a large database, a slow disk or a busy small board this can take over a minute. 5. install.sh exits 1. self-update takes that for a broken release and rolls back; its own wait of 120 s, or whatever --health-timeout says, never begins.",
+  "impact": "An install whose first start takes over a minute cannot be updated this way: every try ends as rolled back, and the option made for this case changes nothing. The way out is not mentioned: install with --no-restart and restart the service by hand. Usual installs start within seconds and are not affected; no start this long has been measured yet.",
+  "expected": "docs/INSTALL-NATIVE.md, section vibem self-update: \"then it waits up to `--health-timeout` seconds (default 120) for the services\". The help text of the option says the same. The Docker installer waits 3 minutes for the same start.",
+  "fix_hint": "Let self-update do the waiting: tell the bundled install.sh, by an option or an environment variable, to restart the service without waiting, or hand it the timeout. The bundle's install.sh is the new release's, so an older self-update must keep working with it. For an install by hand the wait of 60 s could grow to the 3 minutes of the Docker installer.",
+  "dup_check": "bugs-dec.txt (self-update, health, timeout), findings.json, `vibem task similar`; closest VM-583 (self-update, done), VM-1485",
+  "paths": [
+   "images/native/install.sh",
+   "packages/cli/src/self-update.ts",
+   "packages/cli/src/self-update.test.ts",
+   "scripts/native-install-it.sh"
+  ],
+  "regression_of": "",
+  "evidence": "none",
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "I read install.sh, self-update and the master's start (database copy, migrations and data migrations run before it listens). The repro runs the real install.sh and the real self-update with a stand-in clock: a start of 20 s is updated, 75 s with the default and 300 s with --health-timeout 600 are rolled back. A node-only install is not affected, install.sh does not wait for it. I looked for another place that passes the timeout on and found none; install.sh --update hands it to self-update only. Lowered from 2 to 3: the option is dead, but I found no evidence of a master that takes over a minute, and --no-restart is a documented way round."
+ },
+ {
+  "slug": "rel-native-move-user-settings-unreadable",
+  "task": "VM-2379",
+  "artifact": "01MAF61MEX3PQ43EB9WAMWZYZD",
+  "title": "After a native install is moved from root to the system user, every later vibem self-update stops at the backup, because the new user cannot read the settings file",
+  "area": "native install",
+  "priority": "3",
+  "where": "images/native/install.sh:417-423 (a move to another user changes the owner of the data only) with :518-519 and :542-543 (the settings files get the user's group only when they are created) and :579-588 (the command wrapper skips a settings file it cannot read, without a word)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/rel-native-move-user-settings-unreadable.test.ts"
+  ],
+  "fail": "AssertionError: expected 'the master backup failed (exit 1); --no-backup skips it' to be 'updated'\nAssertionError: expected 'root' to be 'vibemachine' (macOS: the group of vibemachine.env after the move)\n(control: a new install as vibemachine is updated)",
+  "reach": "1. A native install that runs as root (made before VM-1665, or with `--user root`). 2. The owner moves it as the documentation says: `install.sh --user vibemachine`. The data gets the new owner; the settings file stays readable for root only. 3. On Linux the master goes on working, because systemd reads the settings as root. 4. The next `vibem self-update` or `install.sh --update` runs `vibem-master backup` as the user vibemachine. The command cannot read the settings, looks in a wrong place and finds no database.",
+  "impact": "Every update is refused before it starts, with \"the master backup failed; --no-backup skips it\", which leads the owner to update without a backup. Nothing names the cause; changing the group of the file by hand helps. On a Mac the service itself starts through that command, so after such a move it does not find its settings and data (read in the code, not run). Only installs that were moved are affected.",
+  "expected": "docs/INSTALL-NATIVE.md, section Service user, describes the move, and section Upgrade the update after it. For a new install the installer gives the file to the group of the service user (`chown root:<group>`).",
+  "fix_hint": "Set group and mode of the settings files (vibemachine.env, vibemachine-node.env) on every install, or at least on a move. Let the command wrapper say when the settings file is there but not readable, instead of going on without it.",
+  "dup_check": "bugs-dec.txt (settings file, install.sh, self-update), findings.json, `vibem task similar --all`: no match. Closest VM-1665 (done: introduced the move; its test checks the owner of the data and the unit, not the settings file).",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "images/native/install.sh",
+   "scripts/native-user-it.sh",
+   "packages/cli/src/self-update.test.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "I read every place in install.sh that sets owner or mode of the settings files: only the branch that creates them does. The wrapper tests `[ -r file ]` and goes on without the settings, and self-update runs the backup through it as the service user. The repro runs the real scripts; its stand-in for runuser hides the file from a user outside its group, as the mode 0640 does on a real machine. Both tests fail on their assertions, the control passes. Lowered from 2 to 3: it hits only moved installs, nothing is lost, and there is a way round."
+ },
+ {
+  "slug": "rel-selfupdate-rollback",
+  "task": "VM-2380",
+  "artifact": "01MAF61WQJAGEQM76VM7GAW5F2",
+  "title": "The rollback of vibem self-update is incomplete: it keeps the failed release's service file, and on a Mac it can miss the job or give up after one refused start",
+  "area": "native install: self-update",
+  "priority": "3",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. Runs, tool installs and account logins of the restored release use the run image of another release, a combination nobody tested. Any other change of the new unit stays as well. It lasts until the next update that works. install.conf and `vibem version` name the old release, so nothing hints at it. An own VIBEM_RUN_IMAGE in the settings file wins and avoids it.\n2. The update ends as rollback_failed. The failed release keeps running from a directory that has been deleted, on the data it migrated; the old release is not started. The owner has to stop the job, restore the backup and start the old release by hand. The hint after --no-restart names the wrong domain too. It needs a Mac used over SSH only and a failed update.\n3. The Mac is left without a running master although the old release and its data are back in place. The job is not loaded, so launchd does not restart it either; the owner has to load it by hand. It needs a failed update and a refusal at that moment, so it is rare.",
+  "reach": "\n1. 1. A native install of a published release or nightly. 2. A self-update (or `install.sh --update`) to the next one, whose master or node does not become healthy. 3. The new release's install.sh had already rewritten the systemd unit (macOS: the launchd plist) with its own run image. 4. The rollback puts back the release, install.conf and the database and restarts the service. The unit still names the run image of the rejected release.\n2. 1. A user installs with `install.sh --native` over SSH on a Mac where nobody is logged in at the screen. The installer then puts the job into the domain `user/<uid>`; the documentation names this case. 2. An update whose new master stays up without getting healthy, for example one that hangs or needs more than a minute to start. 3. The rollback asks launchd to stop the job in `gui/<uid>`, where it is not. That counts as stopped. 4. The restore of the backup is refused, because the failed master still holds the lock of the data directory. 5. Starting the old release in `gui/<uid>` fails as well.\n3. 1. A native install on a Mac. 2. An update that fails after the switch to the new release. 3. The rollback unloads the launchd job to restore the backup, or the job is not loaded because the new release's own load had failed. 4. The restart therefore has to load the job again. launchd can refuse that for a moment after an unload (\"Bootstrap failed: 5: Input/output error\"). self-update tries once and only writes a log line.",
+  "where": "\n1. packages/cli/src/self-update.ts:488-520 (the rollback restores `current`, `previous`, install.conf and the database, then only restarts) with images/native/install.sh:633-672 (systemd unit) and :680-745 (launchd plist), which already wrote the run image of the new release (VIBEM_RUN_IMAGE)\n2. packages/cli/src/self-update.ts:204 launchdDomain (always `gui/<uid>` for a user's install), used by stopService, restartService and the hint of --no-restart; images/native/install.sh:142-150 mac_domain falls back to `user/<uid>`\n3. packages/cli/src/self-update.ts:232-243 restartService (one `launchctl bootstrap`, a failure is only logged), after stopService :219-229 booted the job out; images/native/install.sh:164-173 mac_bootstrap retries",
+  "fail": "\n1. AssertionError: expected { image: 'v1.1.0', conf: '1.0.0' } to deeply equal …\n-   \"image\": \"v1.0.0\",\n+   \"image\": \"v1.1.0\",\n(systemd unit and launchd plist; control: a successful update moves the image)\n2. 1. expected 'restore refused' to be 'restored'\n2. expected { runs: 'releases/1.1.0', status: 'rollback_failed' } to deeply equal { runs: 'releases/1.0.0', status: 'rolled_back' }\n(control with gui/501 passes)\n3. AssertionError: expected { status: 'rollback_failed', runs: '' } to deeply equal …\n-   \"runs\": \"releases/1.0.0\",\n-   \"status\": \"rolled_back\",\n+   \"runs\": \"\",\n+   \"status\": \"rollback_failed\",\n(control: a refused bootstrap in install.sh is retried and the update goes through)",
+  "expected": "\n1. docs/INSTALL-NATIVE.md: install.conf is restored \"and the units restart on the old one\", and \"the units also set `VIBEM_RUN_IMAGE` to the release's run image\". The Docker installer writes its old settings file back.\n2. docs/INSTALL-NATIVE.md, section macOS: the jobs run in \"`gui/<uid>`; `user/<uid>` over SSH without a login\"; Update: \"health check and rollback as on Linux\".\n3. The comment in images/native/install.sh (mac_bootstrap): \"retried a few times: launchd can refuse it for a moment after a bootout of the same label\". docs/INSTALL-NATIVE.md, section macOS: \"health check and rollback as on Linux\".",
+  "fix_hint": "\n1. Keep the text of the unit files (macOS: plists) next to install.conf before install.sh runs, and write them back in the rollback. Then run `systemctl daemon-reload`. On a Mac the job must be unloaded and loaded again: a mere restart (`kickstart`, used for nodes and with --no-backup) keeps the old definition in launchd's memory.\n2. Find the domain as the installer does (`launchctl print gui/<uid>`, else `user/<uid>`), best where the job is loaded. Check once on a real Mac that launchd accepts the job in `user/<uid>` at all: the plist names no session type (LimitLoadToSessionType).\n3. Retry the load in restartService as the installer does: 5 times, 2 s apart. Same function as rel-selfupdate-mac-rollback-wrong-domain.",
+  "verification": "\n1. I read the rollback and the part of install.sh that writes units and plists; nothing else writes them back, and no systemd reload follows. Both assertions (Linux unit, macOS plist) fail with v1.1.0 where v1.0.0 is expected, the control shows that a good update moves the image. Dropped from the impact: pruned nightlies do not lose their images, scripts/prune-nightlies.sh leaves GHCR alone. VM-668 fixed the same omission for install.conf only.\n2. I read both sides: the installer chooses between two domains, self-update always uses one. Corrected: the candidate said the database is replaced under a running master. That does not happen, `vibem-master restore` waits for the lock of the data directory and refuses (admin.ts whileStopped, lock.ts); I made the stand-in do the same and rewrote the test. The effect is that no rollback takes place. Both assertions fail, the control with a login session passes. No Mac was available: that the job runs in `user/<uid>` rests on the installer's comment and the documentation, the macOS runners only test with a login session.\n3. I compared restartService with mac_bootstrap in the installer. VM-2173 gave the installer a wait and a retry, self-update only the wait. No Mac was available; the evidence for the refusal is the installer's own comment, its stand-in script (scripts/native-macos-check.sh refuses one load on purpose) and VM-2173, where macOS runners answered with this error while a job was still shutting down. The wait of up to 30 s that VM-2173 added covers most of that, so what is left is rare. The repro fails on its assertion (rollback_failed, nothing runs); the control shows that the installer survives the same refusal.",
+  "dup_check": "\n1. bugs-dec.txt (self-update, rollback, run image), findings.json, `vibem task similar`; closest VM-668 (install.conf only), VM-1848 (run image in the unit)\n2. bugs-dec.txt (launchd, macOS, self-update), findings.json, `vibem task similar`; closest VM-2168 (macOS native), VM-2173\n3. bugs-dec.txt (launchd, bootstrap, macOS), findings.json, `vibem task similar`; closest VM-2173 (fixed in install.sh and stopService only)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/rel-selfupdate-rollback-keeps-new-unit.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/rel-selfupdate-mac-rollback-wrong-domain.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/rel-selfupdate-mac-rollback-bootstrap-once.test.ts"
+  ],
+  "paths": [
+   "packages/cli/src/self-update.ts",
+   "packages/cli/src/self-update.test.ts",
+   "scripts/native-install-it.sh"
+  ],
+  "regression_of": "VM-668, VM-2173",
+  "evidence": "none",
+  "acceptance": [
+   "docs/INSTALL-NATIVE.md: install.conf is restored \"and the units restart on the old one\", and \"the units also set `VIBEM_RUN_IMAGE` to the release's run image\". The Docker installer writes its old settings file back.",
+   "docs/INSTALL-NATIVE.md, section macOS: the jobs run in \"`gui/<uid>`; `user/<uid>` over SSH without a login\"; Update: \"health check and rollback as on Linux\".",
+   "The comment in images/native/install.sh (mac_bootstrap): \"retried a few times: launchd can refuse it for a moment after a bootout of the same label\". docs/INSTALL-NATIVE.md, section macOS: \"health check and rollback as on Linux\"."
+  ]
+ },
+ {
+  "slug": "clib-wait-dies-on-master-restart",
+  "task": "VM-2381",
+  "artifact": "01MAF62RZDANM3YE92QKTDWB16",
+  "title": "The waiting commands of the CLI (approve-request, inbox wait, run wait, job wait, tool add) give up with exit 1 as soon as the master restarts, with most of their time left",
+  "area": "cli",
+  "priority": "2",
+  "where": "packages/cli/src/context.ts:82-83 and :297-306 call() (three tries, no pause between them); no wait loop goes on after a connection error: packages/cli/src/commands/inbox.ts:185 and :224, packages/shared/src/wait.ts:274, packages/cli/src/commands/ops.ts:109, packages.ts:89, chat-requests.ts:64",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/clib-wait-dies-on-master-restart.test.ts"
+  ],
+  "fail": "The master is away from second 10 to 25, the answer comes at second 60, the timeout is 1800-3600 s:\nrun wait, job wait: AssertionError: ended after 13 s, last line:   hint: is the master running? check VIBEM_API or --api: expected 1 to be +0\napprove-request, inbox wait, tool add: the same after 10 s\nControls: without the gap all five end with exit 0.",
+  "reach": "1. A run asks for an approval (`vibem approve-request`, waits up to an hour) or waits with `vibem run wait`, `job wait`, `inbox wait` or `tool add`. A controller waits for its runs in the same way; the prompts tell both to use these commands. 2. The master restarts, for example for an update. Runs go on across a restart by design. 3. The next poll finds no master (connection refused, or 502 through the proxy of the run). The CLI tries three times within the same moment, then the command ends.",
+  "impact": "An agent that waits for the owner sees exit 1, which for `approve-request` means \"not approved, do not do it\". Only the text on stderr says that the master was away. The answer to an approval is not sent to the run by any other way, so the approved step is left out, or the agent asks again and the owner gets a second card. A controller takes a run or job for finished or failed too early. It happens to every wait that is open during a restart; an agent that reads the message can start the wait again.",
+  "expected": "SPEC \"Waits\" (VM-809): the commands poll and exit 0 when reached, 1 on timeout or when the state can no longer be reached. `approve-request`: 1 when rejected, dismissed or still open at the timeout. A master that is away for some seconds is none of these: the wait goes on until its own deadline.",
+  "fix_hint": "One helper for all wait loops: a poll that fails without an answer or with 502-504 counts as \"not yet\". Print one note on stderr, wait for the normal interval and go on until the deadline; end with the connection error only then. Leave single calls as they are (API.md: at most 2 retries). The same helper fits the waits for approvals inside other calls (Context.awaitApproval, owner actions), `ci wait`, `node drain --wait`, `node exec` and `run log --system -f`.",
+  "dup_check": "vibem task similar --all \"vibem inbox wait run wait fail when the master restarts\", bugs-dec.txt (wait, restart): closest VM-1794 (done: a run kept on a usage limit counted as ended) and VM-2287 (a node restart makes a run forget what it waits for): other causes.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/cli/src/context.ts",
+   "packages/cli/src/commands/*.ts",
+   "packages/shared/src/wait.ts",
+   "packages/shared/src/wait.test.ts",
+   "packages/cli/src/**/*.test.ts",
+   "packages/cli/test/**"
+  ],
+  "size": "M",
+  "verification": "Repaired the test: the fake master lacked the project route approve-request needs, so its control failed. Now five controls pass and five waits fail on their exit code; `job wait` is new. Read Context.call and every wait loop: none catches a connection error. Objections: \"at most 2 retries\" is documented, but for a single call, not for a command whose job is to wait; and an agent can repeat the wait, so nothing is lost for good. It stays priority 2 because an approval reaches a run only through this poll (SPEC, live answers) and exit 1 is defined as a refusal.",
+  "verdict": "confirmed"
+ },
+ {
+  "slug": "clib-integration-token-rotation-changes-method",
+  "task": "VM-2382",
+  "artifact": "01MAF62S8JXRRR1D8B676Y6ESA",
+  "title": "Rotating a credential with `vibem integration set <name> --token -` also changes the login method to token: Jira, Bitbucket and Vault then refuse the new, correct credential",
+  "area": "CLI / integrations",
+  "priority": "2",
+  "where": "packages/cli/src/commands/integrations.ts:186-206 authInput(): the stored method is read only when --extra-secret was given; a new secret alone means method \"token\". packages/master/src/integrations/service.ts:854 auth() stores the method it is sent",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/clib-integration-token-rotation-changes-method.test.ts"
+  ],
+  "fail": "basic integration, `integration set jira --token -`: AssertionError: expected { method: 'token', username: 'bot' } to match object { method: 'basic', username: 'bot' }\nprovider that takes only basic (as smtp): expected 'error: bad_request: provider fakesmtp takes auth basic, none' to be ''\nControl: a token integration keeps its method.",
+  "reach": "1. An integration logs in with something other than a token: Jira Cloud or Bitbucket with user and password (`basic`), Vault with an AppRole, GitHub as an App, ntfy or SMTP with user and password. 2. Its credential expires or is changed. 3. Somebody sets the new one on the command line: `vibem integration set <name> --token -`. The inbox item \"Integration <name> is failing\" tells the owner to run exactly this command. The edit dialog of the web page keeps the method and is not affected.",
+  "impact": "The service answers 401 although the new credential is right: the password is sent as a bearer token, the Vault secret id is used as a token, the App's private key is sent as a token. SMTP takes no token, so there the command is refused with 400. Issue sync, git access, secrets or notifications of that integration stop. The command itself reports success; the next failing item gives the same advice again. Registries (Docker Hub, Harbor, plain OCI) go on working, they ignore the method. Way out: repeat with `--auth basic`.",
+  "expected": "The command's own summary: \"--token - (a new value rotates its secret and re-tests)\", with --auth as the option that changes the method. `--extra-secret` alone keeps the method for this reason (VM-1208), and so does the web dialog.",
+  "fix_hint": "In authInput(), on `integration set`, read the stored integration whenever a credential is given without --auth, and keep its method. Only a stored method `none` becomes `token`. Do the same for `--token-secret`, and let `--username` alone keep the method too (today a usage error).",
+  "dup_check": "bugs-dec.txt: integration set, rotat, auth method; vibem task similar \"integration set token rotates secret changes auth method basic to token\": no match.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/cli/src/commands/integrations.ts",
+   "packages/cli/test/integrations.e2e.test.ts"
+  ],
+  "size": "S",
+  "verification": "Read authInput(), the master's patch and auth(), the adapters of Jira, Bitbucket, GitHub, Vault, ntfy, SMTP and the registries, the web dialog and the health item. Ran the repro against a real in-process master: a basic integration becomes a token one, a basic-only provider answers 400, the control passes. Objection: the help of --auth says \"default token with a token\"; that is right for `integration add`, but on `set` nothing says that the method changes. Corrected: the command does print that it re-tests, registries are not harmed, and the master's own inbox item recommends the command. No similar task (open or done).",
+  "verdict": "confirmed"
+ },
+ {
+  "slug": "mig-master-lock-reused-pid",
+  "task": "VM-2383",
+  "artifact": "01MAF62SDW2BKNJRV2M560KMDW",
+  "title": "After a power cut a native master may refuse to start, again and again: its old lock file counts as held because another process now has the old process id",
+  "area": "Master start / single-master lock",
+  "priority": "2",
+  "where": "packages/master/src/lock.ts:160 deadReason(): for a lock of the same host only the process id is checked, the age of the last heartbeat is not looked at. The same rule in the node: packages/node/src/data-dir.ts:840 live()",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/mig-master-lock-reused-pid.test.ts"
+  ],
+  "fail": "AssertionError: expected 'another master is using this data (/t…' to be 'started'\nReceived: \"another master is using this data (…/master.lock held by pid 106436 on …, started …); stop it first, or remove the lock file if you are sure no master is running\"\nNode, device login after a power cut: AssertionError: expected false to be true\nControls: a lock of another host is taken over by its age; a lock with a live heartbeat is refused; the login works when nobody has the old id.",
+  "reach": "1. A native install (Linux with systemd, or macOS), started at boot. 2. The machine loses power or is reset: `master.lock` and `<db>.lock` stay, because only a clean stop removes them. 3. After the boot process ids are given out from the start again in nearly the same order, so the old id of the master lies among those of the other boot services and their threads (a thread id counts too). 4. If one of them has it, the start waits 35 s and exits with code 2, and systemd repeats that for as long as the other service runs. In a container the id is the master's own and the lock is taken over. A crash without a reboot is hardly affected: the id is free for a long time.",
+  "impact": "The master stays down after the power is back until the owner reads the log and deletes the lock file by hand. Nothing runs, and no message reaches the owner, as the master is what sends them. `vibem-master restore` is refused in the same way. How often: only when the old id is taken, so after some power cuts, not all. On a native node a leftover lock with a taken id refuses device logins and checks of that account (sessions too when the lock was a login's) until the file is deleted.",
+  "expected": "SPEC §17.27: the lock prevents two masters on one data dir, may be taken over when it is provably dead, and its holder refreshes it every 10 s. A lock written before the machine booted, or without a heartbeat for hours, has no holder, whatever process has the number now. The spec's words \"same host and the pid is gone\" do not think of a reused id and need the addition.",
+  "fix_hint": "Master: also treat a lock of the same host as dead when its last heartbeat is much older than the stale time (some minutes, as a blocked master may miss a few beats), or when it is older than the boot of the machine. Node: its locks have no heartbeat, so compare with the boot time (os.uptime()) or store the boot id. Beware of small boards without a clock that start with a wrong time. Update SPEC §17.27 and §17.30.",
+  "dup_check": "bugs-dec.txt: lock, pid; vibem task similar --all with the title. Closest: VM-2034 (done): the node's locks with the node's own id in a restarted container, the opposite mistake. Its decision keeps judging another process's id by its existence and says native nodes are not affected, which is true for its case only.",
+  "regression_of": "",
+  "evidence": "none; that the id of a thread counts as a live process id was checked on Linux with kill(tid, 0)",
+  "paths": [
+   "packages/master/src/lock.ts",
+   "packages/master/src/lock.test.ts",
+   "packages/node/src/data-dir.ts",
+   "packages/node/src/data-dir.test.ts",
+   "docs/SPEC.md",
+   "docs/DECISIONS.md"
+  ],
+  "size": "S",
+  "verification": "Read the lock, its callers in the server start and the restore, the exit code, the systemd unit of install.sh, SPEC §17.27, DECISIONS 2026-11-25 and 2026-12-15. Ran the repro with a real process that has the old id: the start is refused, both controls pass. Objection: the spec itself writes the id rule, so the code follows its letter; but the lock is meant to be taken over when its holder is dead, and there is no other way out than deleting the file. Narrowed the claim to a power cut or reset (after a mere crash the id stays free). Added the node's account locks with a test, as they have the same gap.",
+  "verdict": "confirmed"
+ },
+ {
+  "slug": "mig-partial-backup-replaces-full",
+  "task": "VM-2384",
+  "artifact": "01MAF62SMDY29BF66EACDZ874R",
+  "title": "Backups of single parts push out the full ones: each delays the scheduled backup by a day, and after seven of them no full backup is left to restore from",
+  "area": "Backups / retention and schedule",
+  "priority": "2",
+  "where": "packages/master/src/backups/snapshot.ts:348 pruneBackups() counts every backup alike; packages/master/src/backups/service.ts:87 due() lets the newest backup of any kind reset the clock",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/mig-partial-backup-replaces-full.test.ts"
+  ],
+  "fail": "AssertionError: after 10 days: 7 backups (keep 7), parts [\"tls\",\"tls\",\"tls\",\"tls\",\"tls\",\"tls\",\"tls\"]: expected 0 to be greater than 0",
+  "reach": "1. Scheduled backups are on (default: every 24 h, the newest 7 kept). 2. The owner also takes backups of chosen parts: Settings › Updates & backups › Back up now with some parts ticked, or `vibem backup --only repos` from a cron job. 3. The hourly check sees a backup younger than 24 h and takes no scheduled one. 4. Each new backup deletes the oldest beyond seven, whatever they hold.",
+  "impact": "With a daily copy of one part, no full backup is made any more, and a week later all earlier ones are deleted. Seven partial backups in one afternoon delete all full ones at once. The list shows seven fresh backups and the doctor's backup check says ok, so the owner learns only when restoring that the database, the vault key or the repos are missing. A single partial backup costs one day and one full backup. What remains then: the copies of the database made before upgrades, and the full backup before a data migration, as long as it is among the newest seven.",
+  "expected": "SPEC §15, Backups: a scheduled backup every `backups.interval_hours` and the newest `backups.keep` kept, so that the master can be restored. These rules are older than partial backups. The owner's request for those (VM-1486) says \"Scheduled backups keep their own part selection\"; nothing says that a partial backup replaces a scheduled one.",
+  "fix_hint": "due(): look only at backups that hold every part a scheduled one would take now. pruneBackups(): count those and the partial ones apart, `keep` of each, or never delete the newest backup that holds a part no other kept one has. Let the doctor's check look for a backup with the database. Update SPEC §15 and the schedule line in the settings.",
+  "dup_check": "bugs-dec.txt: backup; vibem task similar --all 'partial backup retention full backup deleted'. Closest: VM-1486 and VM-1530 (the feature, done). It was a lead in parts/notes/data-notes.md.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/backups/**",
+   "packages/master/src/doctor/checks.ts",
+   "packages/master/src/doctor/*.test.ts",
+   "packages/web/src/pages/settings/BackupsSettings.tsx",
+   "docs/SPEC.md"
+  ],
+  "size": "M",
+  "verification": "Read the backup service, the pruning, the hourly tick, the settings page, the doctor check, SPEC §15 and the tasks VM-1486 and VM-1530 (neither they nor DECISIONS mention retention). Ran the repro with the real service and a fake clock: after ten days seven backups of one part are left and none with the database; the control keeps seven full ones. Objection: SPEC says \"checked against the newest backup's age\" and \"all but the newest keep are deleted\", so the code follows the words; they were written before a backup could be partial. Added the doctor's false ok and what copies remain.",
+  "verdict": "confirmed"
+ },
+ {
+  "slug": "clib-small-2",
+  "task": "VM-2385",
+  "artifact": "01MAF62Y8G71HVZ95VK84Z42BD",
+  "title": "Small CLI defects, second part: a changed runbook loses its devices, some options are dropped without a word, a flaky test with a comma in its name is not found",
+  "area": "cli",
+  "priority": "3",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. The caller, often an agent, believes a wrong number or a change that did not happen. The command exits 0 and says nothing.\n2. The other list is gone without a word; the command prints only `<name>: version n`. The next run of the runbook is no longer told that it needs the device (or the tools): its first message has a line \"Needs: …\" made from both lists, and the runbook page shows them. Where the run is placed does not depend on these lists. Runbooks have no version history, so the lost list has to be typed again.\n3. The owner gets \"no flaky test … in the registry (vibem test flakes lists them)\", although that list shows the test. The gate keeps failing on the test, or keeps tolerating it after `--off` was refused. The flaky-test list on the Runs page of the web UI works.",
+  "reach": "\n1. 1. `vibem usage --group-by project --account work`: the totals are those of all accounts, printed as if they were filtered; the API for grouped totals has no such filter. The other way round, `--kind` and `--limit` do nothing without --group-by. 2. `vibem schedule set <id> --cron … --title …` or `vibem automation set <id> --enable --title …`: the options of the action (title, text, priority, mode, runbook, url …) count only together with --do. Alone they give \"nothing to change\"; beside another option they are dropped. 3. `vibem schedule add … --do inbox --priority 1`: an option that belongs to another action is dropped.\n2. Somebody changes one of the two lists of a runbook that has both, on the command line: the owner, a chat or a controller.\n3. `vibem test quarantine <file> <name>`, also with `--off`, for a test with a comma in its name. That is common: about 3,100 of the 8,000 test titles of this repo have one.",
+  "where": "\n1. packages/cli/src/commands/usage.ts:42 and :190 breakdown() (reads project, period, kind and limit only); packages/cli/src/commands/schedules.ts:58 and packages/cli/src/commands/automations.ts:75 action() (returns nothing without --do, and reads only the options of the chosen action)\n2. packages/cli/src/commands/runbooks.ts:230 (`runbook set` sends both lists as soon as one of them was given)\n3. packages/cli/src/commands/flaky.ts:34-47 recordOf() asks for `filter[file]` and `filter[name]`; packages/master/src/api/list.ts:111 predicate() splits the value of an equality filter at its commas (\"any of these\")",
+  "fail": "\n1. usage --group-by project --account work (also --provider, --model): AssertionError: exit 0, stdout: (no usage in this period), stderr: (empty): expected false to be true (the request carries no such filter)\nusage --kind work: the same\nschedule set nightly --cron '0 4 * * *' --title 'New title': exit 0, title: Old title, stdout: nightly: next 2026-12-23 04:00, stderr: (empty)\nautomation set <id> --name 'follow 2' --title 'New title': exit 0, title: Old title\nschedule add --do inbox --title Look --priority 1: exit 0, the priority is nowhere\nControl: usage --account work sends the filter.\n2. `runbook set <id> --tool adb --tool scrcpy` on {tools: [adb], devices: [TCL TV]}: AssertionError: expected { tools: ['adb','scrcpy'], devices: [] } to deeply equal { tools: ['adb','scrcpy'], devices: ['TCL TV'] }\n`runbook set <id> --device 'Bedroom TV'`: expected { tools: [], devices: ['Bedroom TV'] } to deeply equal { tools: ['adb'], devices: ['Bedroom TV'] }\nControl: `runbook set <id> --policy auto` leaves both lists alone.\n3. AssertionError: expected 'vibem: no flaky test packages/web/src…' to be ''\n+ vibem: no flaky test packages/web/src/cart.test.ts › cart > adds, changes and removes an item in the registry (vibem test flakes lists them)\nThe same test shows the record in `vibem test flakes`; control: a name without a comma is quarantined.",
+  "expected": "\n1. The option works, or the command refuses it with exit 2, or a note on stderr says that it is ignored. VM-1768 made that the rule for options without effect (packages/cli/src/command.ts, \"Accepted and ignored\").\n2. API.md, PATCH runbooks: \"a patch keeps the `requires` keys it leaves out\". The command's summary: \"--input/--tool/--device replace their lists\", each its own.\n3. The command finds the record by file and name, the registry's key (SPEC \"Flaky-test registry\", VM-1669).",
+  "fix_hint": "\n1. `usage`: refuse --account, --provider, --model, --by and --by-account with --group-by, and --kind and --limit without it (or add the filters to `GET /usage/breakdown`). `schedule` and `automation`: refuse action options without --do, and options the chosen action does not take, naming the option.\n2. Send only the list that was given; the master already keeps the rest (requiresOf() in packages/master/src/runbooks/service.ts, as `--reserve-*` relies on).\n3. Ask for the name with `filter[name][contains]`, which is not split at commas, page through the answer and compare file and name exactly as today. The file filter has the same weakness for a path with a comma.",
+  "verification": "\n1. Repaired the test: its schedule check called a repository method with a wrong argument and failed there. All seven cases now fail on their own assertion against a real in-process master, the control passes, and a refusal (exit 2) or a note would make them pass. Read usage.ts, schedules.ts and automations.ts. Objection: the summaries say \"--do replaces the action\" and the help of --kind says \"with --group-by\", so a careful reader could know; but the command accepts the options, reports success and does not apply them. Added two more cases of the same kind. Not in VM-2293.\n2. Read `runbook set`, the master's patch and requiresOf(), the message a runbook run starts with and the web form (which sends the devices along). Ran the repro against a real in-process master: both directions lose the other list, the control passes. Corrected the impact: the candidate said the run would be placed on a node without the device, but the lists are never used for placement, only for the text of the first message. That keeps it at priority 3. No similar task.\n3. Read recordOf(), the list filter code and API.md: the comma list is a documented rule of the list API, so the caller is wrong, not the filter. Ran the repro against a real in-process master: `vibem test flakes` lists the test and `quarantine` does not find it; the control without a comma passes. Checked the other filter values the CLI builds: only this one holds free text. Counted the titles with a comma. VM-2293 (repeated --filter) and VM-2307 are other defects.",
+  "dup_check": "\n1. vibem task similar --all \"CLI options accepted and silently dropped usage group-by account schedule set title\" and bugs-dec.txt: closest is VM-2293 (open), which names two other options without effect (milestone check --note, controller chat ls --limit); its scan looked for options that no code reads, these are read in one branch only.\n2. bugs-dec.txt: runbook, requires, devices; vibem task similar \"runbook set wipes devices tools requires\": no match (VM-2298 is about the questions of runbooks).\n3. bugs-dec.txt: quarantine, comma; vibem task similar \"vibem test quarantine name with a comma not found\": VM-2307 (needless bug task) and VM-2293 (repeated --filter) are other defects.",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/clib-set-options-dropped.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/clib-runbook-set-tool-wipes-devices.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/clib-quarantine-name-with-comma.test.ts"
+  ],
+  "paths": [
+   "packages/cli/src/commands/usage.ts",
+   "packages/cli/src/commands/schedules.ts",
+   "packages/cli/src/commands/automations.ts",
+   "packages/cli/src/**/*.test.ts",
+   "packages/cli/test/**",
+   "packages/cli/src/commands/runbooks.ts",
+   "packages/cli/test/runbooks.e2e.test.ts",
+   "packages/cli/src/commands/flaky.ts"
+  ],
+  "regression_of": "",
+  "evidence": "none",
+  "acceptance": [
+   "The option works, or the command refuses it with exit 2, or a note on stderr says that it is ignored. VM-1768 made that the rule for options without effect (packages/cli/src/command.ts, \"Accepted and ignored\").",
+   "API.md, PATCH runbooks: \"a patch keeps the `requires` keys it leaves out\". The command's summary: \"--input/--tool/--device replace their lists\", each its own.",
+   "The command finds the record by file and name, the registry's key (SPEC \"Flaky-test registry\", VM-1669)."
+  ]
+ },
+ {
+  "slug": "mig-focus-point-deleted-milestone",
+  "task": "VM-2386",
+  "artifact": "01MAF62Y8XVSHB6H1WDH755A51",
+  "title": "Deleting a milestone that a pause point with focus waits for stops the project: the point can never fire, and until somebody removes it no run gets any task",
+  "area": "Pause points / deleted milestones",
+  "priority": "3",
+  "where": "packages/master/src/projects/pause-points.ts:201 satisfied() (a milestone that is gone is never reached), :406 pauseFocus() (its tasks are looked up by a milestone id no task has any more); packages/master/src/milestones/service.ts:102 delete() and packages/master/src/history/service.ts:430 remove() leave the point",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/mig-focus-point-deleted-milestone.test.ts"
+  ],
+  "fail": "AssertionError: pending points: [{… \"trigger\":{\"kind\":\"milestone\",…},\"focus\":true,\"fired_at\":null}]: expected { mode: null, … } to match object { mode: 'dev' }\n-   \"mode\": \"dev\",\n+   \"mode\": null,",
+  "reach": "1. The owner or a controller sets \"Pause after this\" with \"Focus\" on a milestone (milestone drawer, `vibem pause-point add --after-milestone M1 --focus`, or the controller's tool). 2. The milestone is deleted: in its drawer, with `vibem milestone rm`, or by undoing the change that created it. Its tasks stay, without a milestone. 3. The point stays pending and allows only the tasks of a milestone that no longer exists, so none.",
+  "impact": "The project is active and has ready tasks, but no run starts, in any mode. The scheduler says \"no work in any mode\" and does not name the pause point. It lasts until somebody notices the leftover chip under the project header and removes it. The delete dialog does not mention the point. Without focus the point is only a dead entry.",
+  "expected": "SPEC §6.2, pause points: with focus the scheduler gives out only the trigger's tasks while the point is pending. A trigger that is gone has no tasks and must not hold back all others. A point after tasks already behaves so: a deleted task counts as reached.",
+  "fix_hint": "Delete the pending points of a milestone together with it, also in the undo path, and say so in the delete dialog. Let pauseFocus() skip a point whose milestone is gone, for points left by earlier deletes. A milestone that still exists but has no tasks never fires by decision (DECISIONS 2026-11-30, VM-95): leave that. VM-2311 changes the same function: do both together.",
+  "dup_check": "bugs-dec.txt: pause point, focus, milestone; vibem task similar --all with the title. Closest: VM-2311 (open; a recurring point keeps its focus after it fired) and VM-2244 (open; fires again after a restart). Their fixes would not help here.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/projects/pause-points.ts",
+   "packages/master/src/milestones/service.ts",
+   "packages/master/src/history/service.ts",
+   "packages/master/test/pause-points.test.ts",
+   "packages/web/src/pages/milestones/MilestonesPage.tsx"
+  ],
+  "size": "S",
+  "verification": "Read the pause point service, pauseFocus and its use in `task next`, both delete paths of milestones, the delete dialog, SPEC and DECISIONS. Ran the repro through the API: with two ready tasks the next mode is dev before the delete and null after it; the control without focus passes. Objection: \"a milestone without tasks never fires\" is an owner-visible decision, but it is about an existing milestone, not a deleted one. Lowered to priority 3: it needs the focus option and a delete, as VM-2311, whose effect is the same, is priority 3 too.",
+  "verdict": "confirmed"
+ },
+ {
+  "slug": "mig-superseded-by-older-entry-deleted",
+  "task": "VM-2387",
+  "artifact": "01MAF62Y92KZVFKTF2DPNT7VG5",
+  "title": "A memory entry that is replaced by an old one is deleted for good by the next daily cleanup instead of 90 days later",
+  "area": "Memory / retention",
+  "priority": "3",
+  "where": "packages/master/src/memory/retention.ts:97 retiredAt(): a superseded entry counts as retired since the day its replacement was written",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/mig-superseded-by-older-entry-deleted.test.ts"
+  ],
+  "fail": "AssertionError: gc deleted 1 entry retired 1 day ago: expected undefined to be defined\n(both ways: vibem memory supersede, PATCH superseded_by)",
+  "reach": "1. Two decisions say the same, and one was written more than 90 days ago (`memory.retired_delete_days`). 2. Somebody keeps the old one and retires the other: `vibem memory supersede <kept> <other>`, or `vibem memory set <other> --superseded-by <kept>`. Runs may use the first too. 3. The daily cleanup takes the age of the kept entry for the time since the other was retired, and deletes it.",
+  "impact": "The entry and its text are gone within a day, so a wrong supersede cannot be taken back; memory entries have no version history and the activity log keeps only the title. In the same way an entry replaced by one that is 80 days old gets 10 days instead of 90. It takes a project older than the setting, so it is rare.",
+  "expected": "The setting's own text: \"Days after which superseded and stale memory entries are deleted for good (counted from when they were retired)\", and SPEC §4.10: \"deleted … (default 90) after they were retired\". SPEC adds in brackets how the date is found (\"superseded: when the entry that replaced it was written\"). That equals the date of retirement only when the replacement is new.",
+  "fix_hint": "Record when an entry was superseded: a column `superseded_at`, set wherever `superseded_by` is set (create, patch, supersede) and cleared with it, filled from the replacement's date for existing rows, and carried by project export and import. Use it in retiredAt() and correct the brackets in SPEC §4.10.",
+  "dup_check": "bugs-dec.txt: memory, retention, superseded; vibem task similar --all 'superseded memory deleted by gc'. Closest: VM-1926 (the feature), VM-1938 (supersede after adding): both done, neither mentions it.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/memory/**",
+   "packages/master/src/db/schema.ts",
+   "packages/master/src/db/repositories/memory.ts",
+   "packages/master/src/projects/import.ts",
+   "packages/master/drizzle/**",
+   "packages/shared/src/schemas/memory.ts",
+   "packages/master/test/memory*.test.ts",
+   "docs/SPEC.md"
+  ],
+  "size": "M",
+  "verification": "Read the retention code, the three ways an entry gets superseded, the setting's text, SPEC §4.10 and the commits of VM-1926 and VM-1938. Ran the repro: both ways lose the entry one day after it was retired, the control (a new replacement) keeps it 90 days. Objection: SPEC writes the rule the code follows. I still count it as a defect: the same sentence and the setting promise the time from retirement, and the result is a deletion after one day. Corrected the history: `--superseded-by` existed before the cleanup was built, so the case was overlooked, not added later. Rare, hence priority 3.",
+  "verdict": "confirmed"
+ },
+ {
+  "slug": "nsvc-thermal-restart-keeps-half-cpu",
+  "task": "VM-2388",
+  "artifact": "01MAF62YCM5NW1531YSRV0Z0KD",
+  "title": "After a master restart, runs on a node that was too hot keep half their CPU limit until they end, or are halved again to a quarter",
+  "area": "nodes / thermal policy",
+  "priority": "3",
+  "size": "S",
+  "where": "packages/master/src/nodes/thermal.ts:56 (the limits to give back are only in memory), :80 cool() (takes the run's current, already halved limit as the one to give back), :111 restore()",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/nsvc-thermal-restart-keeps-half-cpu.test.ts"
+  ],
+  "fail": "1. node cooled down during the restart: AssertionError: expected 2 to be 4\n2. node still hot after it: AssertionError: expected { whileHot: 1, after: 2 } to deeply equal { whileHot: 2, after: 4 }\nControl: without a restart the run gets its 4 CPUs back.",
+  "reach": "1. A Docker node gets hot (80 °C by default, or a Raspberry Pi reports throttling). With the default policy each running run gets half its CPUs, and the lower limit is stored on the run. 2. The master restarts, for example for an update; the runs go on. 3a. The node cooled down meanwhile: the new process does not know that the runs were lowered and gives nothing back. 3b. The node is still hot: the halved limit is halved again and later \"restored\" to the half.",
+  "impact": "The run builds and tests with half or a quarter of its CPUs until it ends, and nothing says so. Test runs get slower and time-dependent tests may fail. New runs are not affected. It needs a hot node and a restart at the same time.",
+  "expected": "SPEC, Thermal policy (VM-3): when the node is 5 °C below its limit and not throttled, the runs get their limits back.",
+  "fix_hint": "Store on the run the limit to give back, and begin the hot episode from the runs that have one: then a restart neither halves twice nor forgets. Keep it outside `run.control`, which each control call replaces with the node's answer. An owner's change during the episode must still win, as today.",
+  "dup_check": "bugs-dec.txt: thermal, hot node, throttl; vibem task similar with this title (open and done): no match.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/nodes/thermal.ts",
+   "packages/master/src/nodes/thermal.test.ts",
+   "packages/shared/src/schemas/run.ts"
+  ],
+  "verification": "Read the monitor, its wiring, the run's control call (it stores the state the node answers, so the halved limit survives a restart) and SPEC. Nothing at master start or in a node's hello resets the limit. Ran the repro with two monitors on one database: 2 instead of 4 CPUs after a cool-down during the restart; 1, then 2, when the node is still hot; the control passes. The test's control function stores the limit as the real one does. Corrected the fix hint: `run.control` is overwritten by each control call. No similar task.",
+  "verdict": "confirmed"
+ },
+ {
+  "slug": "rel-docker-update-rollback",
+  "task": "VM-2389",
+  "artifact": "01MAF63E44Q33N0DVCKMEFAEYR",
+  "title": "install.sh --update (Docker): the rollback resets a master that never stopped working, and needs the network to get the old version's files back",
+  "area": "install and release: install.sh --update (Docker)",
+  "priority": "2",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. What the master stored since the backup is gone from it, although no other version ever ran: reports and handoffs of runs, tasks, the owner's answers, merges it made. That is minutes of work, for an install from source the whole build time. Running runs lose their master for a restart nobody needed. The restore moves the newer data to a `pre-restore-<time>` directory and names it in one line of its output, but nothing puts it back. The last message says the rollback worked. If the network is gone altogether, rel-update-offline-stuck-already-on happens instead.\n2. First way: the machine stays on the old version, and every update to that release is refused with a success message, while the inbox keeps offering it. A later `docker compose up -d` in the directory starts the new version without a backup. Only --force or editing .env helps, and the message names neither. Second way: the broken version stays and there is no master until the owner repairs it by hand; the backup exists.",
+  "reach": "\n1. 1. A Docker install and the documented line `curl … | sudo sh -s -- --update`. 2. install.sh pulls the master image, takes the backup and runs the install.sh of the new release. 3. That one downloads the compose files and pulls the rest, among it the run image of about 1 GB; an install from source builds all images. The old master keeps running and working meanwhile. 4. The download or the build fails: a timeout, a rate limit, too little memory for the build. 5. The rollback writes the old settings back, stops the running master, restores the backup from step 2 over its data and starts it.\n2. First way: 1. `install.sh --update` on a Docker install; .env already names the new version. 2. The connection drops while the images load. 3. The rollback wants the old release's install.sh from the network, fails too and ends with exit code 2. 4. The network is back and the owner runs the same command again: it reads the version from .env, finds it equal to the target and stops with exit code 0. Second way, with a working network: 1. The install runs a nightly whose git tag was pruned (the newest 14 are kept). 2. The new version starts and is unhealthy. 3. The files of the old nightly are no longer on GitHub, so nothing is rolled back.",
+  "where": "\n1. install.sh:614-638 (every exit code of the new release's install.sh except 0 and 3 leads to `compose stop master` and `vibem-master restore … --force`). That install.sh can fail before it replaces the container: the compose files (:854), the image build (:941), `compose pull` (:964)\n2. install.sh:631 (`installer \"$current\" … --no-start` downloads the old release's install.sh and compose files again, :609 and :854) with :893 (.env gets the new version before `compose pull` at :964) and :551, :567-570 (the installed version is read from .env only)",
+  "fail": "\n1. AssertionError: expected { runs: 'v1.0.0', env: 'v1.0.0', … } to deeply equal …\n-   \"events\": [],\n+   \"events\": [ \"stop\", \"restore\" ],\n2. 1. AssertionError: expected 'VibeMachine master (Docker, …' not to contain 'Already on v1.1.0' (output: v1.1.0 → v1.1.0, nothing to do)\n2. AssertionError: expected { status: 2, runs: 'v1.1.0' } to deeply equal { status: 1, runs: 'v1.0.0' } (could not download install.sh of v1.0.0)\n(control: when only the image download fails, the same command works the next time)",
+  "expected": "\n1. docs/INSTALL.md, section Updating: \"When the new version does not start, it installs the previous version again …, restores the backup and starts it\". A version that was never downloaded did not start. The native way does it right: vibem self-update restores only after the switch, before that it says \"<old> still runs\".\n2. docs/INSTALL.md, section Updating: \"already on the target, it does nothing\", and \"When the new version does not start, it installs the previous version again\". An update that did not happen can be repeated.",
+  "fix_hint": "\n1. Tell the two cases apart: remember the running master container before the new install.sh runs, and stop, restore and start only when it was replaced. Otherwise only put the old .env and compose files back. Download or build everything before the backup, so the backup is also fresh when a new version does start and fails. Fix it together with rel-update-offline-stuck-already-on (same block).\n2. Before the update copy .env and the two compose files, and put them back from that copy: no network needed, the old release's image is still on the machine. Compare the target with the version of the running container (its image tag or GET /api/v1/version), not only with .env. Same block as rel-update-failed-pull-restores-backup.",
+  "verification": "\n1. I followed the update block and every way the new install.sh can fail before `compose up`; nothing checks whether the container was replaced. The repro runs the real install.sh with a stand-in for docker: after a failed `compose pull` the events are stop and restore, where none are expected. Two controls pass (a good update; a version that starts and is unhealthy is rolled back with the backup). Corrected: the replaced data is set aside, not destroyed. The build case is by reading. A disk with less than 5 GB free does not get this far: the same check stops the rollback too and the master stays as it is.\n2. I read the update block: the rollback has no local copy of the old files, and the installed version comes from .env alone, which is written before the images are there. The repro runs the real install.sh; after a lost network the second try prints \"Already on v1.1.0\" while v1.0.0 runs. I looked for the same cause elsewhere and found the pruned nightly (scripts/prune-nightlies.sh deletes release and tag, the images stay); I added a test for it, which ends with exit code 2 and the broken version. The control passes. The first failure is reported with exit code 2, so the owner knows that something went wrong; the misleading part is the retry.",
+  "dup_check": "\n1. bugs-dec.txt (install, update, rollback), findings.json, `vibem task similar`; closest VM-1485 (introduced --update, done), VM-1395 (pipeline self-update, removed since)\n2. bugs-dec.txt (install, update), findings.json, `vibem task similar`; closest VM-1485, VM-2238 (re-run without --port), rel-update-failed-pull-restores-backup (same block, other cause)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/rel-update-failed-pull-restores-backup.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/rel-update-offline-stuck-already-on.test.ts"
+  ],
+  "paths": [
+   "install.sh",
+   "scripts/install-it.sh",
+   "scripts/install-*.test.mjs",
+   "docs/INSTALL.md"
+  ],
+  "regression_of": "",
+  "evidence": "none",
+  "acceptance": [
+   "docs/INSTALL.md, section Updating: \"When the new version does not start, it installs the previous version again …, restores the backup and starts it\". A version that was never downloaded did not start. The native way does it right: vibem self-update restores only after the switch, before that it says \"<old> still runs\".",
+   "docs/INSTALL.md, section Updating: \"already on the target, it does nothing\", and \"When the new version does not start, it installs the previous version again\". An update that did not happen can be repeated."
+  ]
+ },
+ {
+  "slug": "rel-darwin-job-blocks-release",
+  "task": "VM-2391",
+  "artifact": "01MAF63E49Y4ECAS1FSAC5EJ5R",
+  "title": "A failed macOS bundle job holds back a whole release with the message that its images are missing, although the images and the Linux bundles are published",
+  "area": "release scripts / macOS bundles",
+  "priority": "3",
+  "size": "S",
+  "where": "scripts/github-release.sh:75-108 (only the conclusion of the whole Images run is read; `!= success` ends with exit 1); .github/workflows/images.yml darwin-bundles (a job of the same run, without continue-on-error)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/rel-darwin-job-blocks-release.test.ts"
+  ],
+  "fail": "AssertionError: github-release: the images.yml run of v1.2.3 ended 'failure' (…): no release without its images: expected { released: false, linux: false } to deeply equal { released: true, linux: true }\nControl: with a green run the release goes out with both kinds of bundle.",
+  "reach": "1. The owner pushes the tag vX.Y.Z. 2. The Images workflow copies the images, cuts the Linux bundles and builds the macOS bundles on two GitHub macOS runners, with a real install there. 3. One macOS job fails: a runner outage, a failed download, a timing problem. 4. The whole run counts as failed. The Release workflow reads only that and stops. The lines of the script that warn about missing macOS bundles and go on are never reached this way.",
+  "impact": "There is no GitHub Release, so install.sh and its --update do not offer the version, although the image tags vX.Y.Z and `latest` are out already. The message names the wrong cause. The documented way out is to run the failed jobs again; it helps once the macOS runner works.",
+  "expected": "DECISIONS 2026-12-19 (VM-2168): the nightly waits for the macOS jobs \"but does not require them; a missing darwin bundle is a warning on the run\". The script for releases says the same in a comment: \"The darwin bundles …: not required\". The nightly does go out in this case.",
+  "fix_hint": "When the run did not succeed, read its jobs (`gh run view --json jobs`) and go on with a warning if only the jobs \"Native bundle darwin (…)\" failed. If a release should wait for a repeat of the macOS job instead, say so in the message and in docs/RELEASING.md, and drop the warning that cannot be reached.",
+  "dup_check": "vibem task similar (open and done): no match. Closest: VM-2219 (done: finish a failed release by dispatch), VM-2168 (done: the bundles).",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "scripts/github-release.sh",
+   "scripts/release.test.mjs",
+   "docs/RELEASING.md"
+  ],
+  "verdict": "confirmed",
+  "verification": "I read github-release.sh, both workflows and docs/RELEASING.md, section Finish a failed release. The nightly job reads the result of each job it needs, the release script only the conclusion of the run. The rule \"no release without its images\" is intended, holding it back for a macOS bundle is written nowhere and contradicts the script's own comment. The decision text names the nightly only, so the fix may also settle the rule for releases. The repro runs the real script with a stand-in for gh and fails with the wrong message; the control with a green run passes. No release has met this yet as far as I could see."
+ },
+ {
+  "slug": "rel-update-nightly-downgrades",
+  "task": "VM-2390",
+  "artifact": "01MAF63E3YMQFSBJFNDCEZ8BBZ",
+  "title": "A plain install.sh --update on a nightly or release candidate installs the older stable release over it; the newer database then makes every later update fail at its backup",
+  "area": "install and release: install.sh --update (Docker and native)",
+  "priority": "2",
+  "where": "install.sh:324 (without --version the target is GitHub's newest stable release) with :567-570 (Docker) and :348 (native): only equality with the installed version is tested. `ver_gt` (:222) exists but is used for nodes only. packages/master/src/admin.ts:120 and openAdminDb: `vibem-master backup` refuses a database with unknown migrations",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/rel-update-nightly-downgrades.test.ts"
+  ],
+  "fail": "AssertionError: expected { runs: 'v0.6.0', out: '→ v0.6.0' } to deeply equal { runs: '0.6.1-nightly.20261221', out: null }\nNative: expected 'self-update --to …/vibemachine-0.6.0-linux-amd64.tar.gz …' to be ''",
+  "reach": "1. An install that went to a nightly or release candidate (`--update --channel prerelease`, `--update --version nightly`, both documented). 2. Later the owner runs the short documented line `curl … | sudo sh -s -- --update` (docs/INSTALL.md, docs/OPERATIONS.md \"The short way\"). 3. The target is the newest stable release. Until the next release comes out it is older than the nightly. 4. The script prints \"0.6.1-nightly.20261221 → v0.6.0\" and \"Updated\", exit code 0. The line in the Updates inbox item is safe, it names the version.",
+  "impact": "The master goes back to an older version without a question, on a database the newer one has migrated. The old version ignores the unknown migrations and starts. `vibem-master backup` and the other local admin commands refuse such a database, so every later `--update` stops at its backup, also the one to a newer version that would repair it; the owner has to update by hand. Nearly every nightly so far had migrations the stable release before it lacks. Features of the nightly disappear.",
+  "expected": "docs/DECISIONS.md, VM-590: self-update \"takes the newest, never downgrading on its own\"; `vibem self-update` without --to checks it. The master's own update check offers a release only when it is newer. `--version` stays the way to go back on purpose.",
+  "fix_hint": "Without --version compare with ver_gt: when the installed version is newer than the target, say so, name `--channel prerelease` and `--version`, and exit 0. Both kinds share the place where the target is chosen, so one check covers Docker and native.",
+  "dup_check": "bugs-dec.txt (install, update, nightly), findings.json, `vibem task similar`; closest VM-590 (decision, bundles of the master only), VM-1949 (order of nightlies), VM-1360",
+  "paths": [
+   "install.sh",
+   "scripts/install-nightly-order.test.mjs",
+   "scripts/install-it.sh",
+   "docs/INSTALL.md",
+   "docs/OPERATIONS.md"
+  ],
+  "regression_of": "",
+  "evidence": "none",
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "I read the choice of the target for both kinds. The documentation says that --channel stable is the default, but nowhere that it goes back to an older version; the decision for self-update says the opposite. New tests: the native path hands the older bundle to self-update too, and the older master opens a database with an unknown migration while its backup command refuses it (that one passes and shows the effect). I counted the migrations of the tags in this repo: for example v0.5.2 has 149, the nightlies after it 151 and 152. Both controls pass (stable to stable; --version goes back on purpose)."
+ },
+ {
+  "slug": "chan-registry-rows-without-url-unusable",
+  "task": "VM-2393",
+  "artifact": "01MAF678NCV6R23581XAFPG62V",
+  "title": "GHCR, Docker Hub and Harbor integrations cannot serve as the container registry: Test passes and the role accepts them, but every use answers that the address or the namespace is missing",
+  "area": "registry / integrations",
+  "priority": "2",
+  "where": "packages/master/src/registry/of-row.ts:96-107 (registryOfRow: any provider other than vibemachine, gitea and gitlab needs `row.url` and reads only `settings.namespace`); packages/master/src/registry/service.ts:245-246 (locate: no namespace / no username is a 409) and :284 (facetAt picks the adapter by the host name through registryProviderFor, not by the row's provider)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/chan-registry-rows-without-url-unusable.test.ts"
+  ],
+  "fail": "Four tests fail, the control (an `oci` row for ghcr.io with a namespace) passes.\nghcr and dockerhub: AssertionError: expected 'incomplete: the integration reg is no container registry with an address (Integrations › reg)' to match /^node_unavailable: /\nharbor with settings.project: AssertionError: expected 'incomplete: the registry integration has no namespace' to match /^node_unavailable: /\nharbor on registry.example.com with settings.namespace: AssertionError: expected [ '/v2/_catalog' ] to deeply equal [ '/api/v2.0/projects/team/repositories' ]",
+  "reach": "1. The owner adds a registry on Integrations › Registry: GitHub Container Registry or Docker Hub (the dialog has no URL field for them, both adapters say `needsUrl = false`), or Harbor with its URL and the `project` field the dialog offers first. 2. Test passes, because it talks to the adapter directly. 3. The owner picks it on Settings › Registry (or `vibem integration use <name> --role registry`); the check looks only at the kind, so it is accepted. 4. From then on RegistryService.effective/locate reads the row through registryOfRow, which wants a URL and `settings.namespace`, and throws 409 `incomplete`. The adapters' own rules (fixed host, `owner` / `project`, the login name as the default namespace) are never asked. 5. A Harbor that has `namespace` set too gets past this, but unless its host name contains \"harbor\" it is served by the plain `oci` adapter. A GitHub row (kinds git + registry, URL https://github.com) falls into the same branch: its host would be github.com, not ghcr.io (read, not tested).",
+  "impact": "Every owner who picks one of these three providers, which SPEC lists for the role. Registry test answers 409; imageAccess() gives runs no registry, so images are silently not pushed and stay on the node that built them; the usage page and the nightly cleanup skip the projects. The message sends the owner to the integration to set an address, where the dialog has no such field. On a Harbor with another host name listing, usage and cleanup ask /v2/_catalog, which a robot account may not read. Way out: add the registry again as provider `oci` with URL and namespace; for a Harbor with a robot account there is none for the cleanup.",
+  "expected": "SPEC §17.44.5 role table: `registry` | run and deploy images of projects | `vibemachine`, `gitea`/`forgejo` packages, `harbor`, `ghcr`, `gitlab`, `dockerhub`, `oci`; its own example is `vibem config set integrations.roles.registry harbor --project p`. SPEC on VM-835: \"setting `project` (the images' namespace; `namespace` is accepted …)\", \"the registry facet's catalog and the cleanup use the Harbor API, not `/v2/_catalog` (robots cannot list it)\". SPEC on VM-836: ghcr \"setting `owner`, default the token's login\", dockerhub \"setting `namespace`, default the Docker ID\", \"one GitHub integration serves git and GHCR\". Acceptance of VM-835: \"Push, pull and cleanup work from runs and nodes\".",
+  "fix_hint": "Build the facet of a registry row from the row's own provider and adapter (host, namespace, login come from its facet) instead of translating the row into the old `registry.*` shape and guessing the provider from the host. At least: registryOfRow knows ghcr (https://ghcr.io, owner), github (the same), dockerhub (registry-1.docker.io API, docker.io images, namespace or username) and harbor (project), and facetAt gets the row's provider. The role check should refuse a row that cannot be a registry.",
+  "dup_check": "grep of bugs-dec.txt and findings.json for registry, ghcr, harbor, docker hub; `vibem task similar --all \"registry role ghcr dockerhub harbor integration not usable as registry\"`: closest VM-1691 and VM-1695 (done, they moved the setting onto the rows), VM-835/VM-836 (done, the adapters), VM-1250 (done, cosmetics). None reports it. VM-2262 is the cleanup's dates.",
+  "regression_of": "VM-1695",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/registry/**",
+   "packages/master/src/integrations/legacy.ts",
+   "packages/master/src/integrations/service.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "M",
+  "verification": "Read registryOfRow, RegistryService.locate and facetAt, the needsUrl flags of the four adapters and the test. registryOfRow has branches for the built-in registry, Gitea and GitLab only; every other registry row needs an address and reads its namespace from the setting 'namespace', so ghcr, Docker Hub and Harbor (with 'project') end in 409. The adapters themselves say that ghcr and Docker Hub need no address. Objection tried: the role check or the row's own adapter may fill in the values later. It does not: facetAt gets only the translated values and picks the adapter by the host name. The control with a plain oci row works in the same test. That a GitHub row behaves the same is from reading only."
+ },
+ {
+  "slug": "chan-ci-poll-sees-only-30-runs",
+  "task": "VM-2394",
+  "artifact": "01MAF678Y2QRAX1FNKV0GMNF8X",
+  "title": "Without webhooks the end of a long CI run is missed on a busy repo: only the 30 newest workflow runs are read, so a follow-up or a pipeline that waits for a nightly never starts",
+  "area": "git / CI",
+  "priority": "2",
+  "where": "packages/master/src/git/github.ts:783-823 (workflowRuns: one request, `per_page=30`, no second page; GitHub sorts by creation, not by completion) called by packages/master/src/git/ci-workflow-runs.ts:181-226 (CiWorkflowRuns.poll: knows the workflow and the pinned run id, passes on only the branch and the time)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/chan-ci-poll-sees-only-30-runs.test.ts"
+  ],
+  "fail": "The two cases with 40 younger runs fail, the same two with 10 pass (controls).\nAssertionError: expected '' to contain 'Nightly on develop finished: success' (a 90 minute nightly; the poller ran every 2.5 minutes until half an hour after its end)\nAssertionError: expected '' to contain 'Nightly on develop finished: success' (a follow-up on one run id)",
+  "reach": "1. The master gets no webhooks: it is not reachable from the internet, the usual case at home, for which the poll exists. 2. A chat follow-up `ci:nightly.yml` waits, or an enabled pipeline has a `ci` trigger. 3. Every 2.5 minutes the poll asks GitHub for the 30 completed runs created last (on the branch, if one is named). 4. While the long run works, 30 younger runs of other workflows are created and end. Five workflows per push and six merges are enough; without a branch the runs of all branches and pull requests count too. 5. When the long run ends it is on page two. It moves only further back, so no later poll sees it. 6. A follow-up pinned to a run id (`ci:<workflow>:<run id>`) looks back one day in the same list instead of reading that run, so it misses a run that ended earlier the same day.",
+  "impact": "The controller is never told that the nightly passed or failed; the follow-up expires after 7 days. A pipeline that promotes or deploys after a green nightly does not start that night, without any message. The longer the workflow and the busier the repo, the more often: agents that merge many times an hour are the normal use of VibeMachine.",
+  "expected": "SPEC §10: `ci:<workflow>` is met by \"the first run of that GitHub Actions workflow … that completed after it was registered, also one that was queued or running then; `:<run id>` waits for that one run only, also when it completed before\", and it works \"from polling the Actions API every 2.5 min (no webhook needed)\". SPEC on `ci` triggers (VM-1845): \"runs since the pipeline's last change and at most 6 h back\".",
+  "fix_hint": "Ask per workflow (`/actions/workflows/<file>/runs`, as ciRuns does) when the wanted workflow is a file name, and read further pages until a run was created before the time window (with a limit). Read a pinned run by its id with ciRun().",
+  "dup_check": "grep of bugs-dec.txt and findings.json for ci:, follow-up, workflow run, trigger; closest VM-1710 (done, a run that was queued or running when the follow-up was set), VM-1791 (done, runs without a file name), VM-2016 (done, trust). None is about the length of the list.",
+  "regression_of": "VM-1710",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/git/github.ts",
+   "packages/master/src/git/ci-workflow-runs.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "Read GitHubProvider.workflowRuns (one request with per_page=30, no second page, filter on the end time only after that) and CiWorkflowRuns.poll, which passes on branch and time but neither the workflow nor the pinned run. The fake host of the test sorts by creation, as GitHub documents for this list. Objection tried: webhooks bring the same event. They do, but the poll exists for masters that get none. Objection tried: a branch filter keeps the list short. It helps, but pushes to that branch start several workflows each, so 30 runs are a few merges."
+ },
+ {
+  "slug": "gchat-weekly-report-quiet-evening",
+  "task": "VM-2395",
+  "artifact": "01MAF67KSPHR3PYBY3WKEGDZ4K",
+  "title": "The weekly report never comes when its time lies in the quiet hours before midnight: when they end it is the next day, and the report is skipped",
+  "area": "Weekly project report",
+  "priority": "3",
+  "size": "S",
+  "where": "packages/master/src/inbox/weekly-report.ts:463-476 (maybeCreate: returns while it is quiet, then requires today to be the report's weekday)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/gchat-weekly-report-quiet-evening.test.ts"
+  ],
+  "fail": "AssertionError: expected [] to deeply equal [ '2026-12-21T07:00' ]. The control (18:00, before the quiet hours) passes.",
+  "reach": "1. Quiet hours cross midnight, as the default 23:00-08:00 does. 2. The owner sets the weekly report to a time after they begin, for example Sunday 23:30, or moves the start of the quiet hours before the report's time. 3. From 23:00 on nothing is sent because it is quiet; at 08:00 it is Monday, not Sunday, so the report is not due any more.",
+  "impact": "No project gets a weekly report, in any week, and nothing says why. It concerns only owners who chose such a time; the default (Monday 09:00) works, and a time in the quiet hours after midnight works too.",
+  "expected": "SPEC §4 (VM-1778), the help text of the setting and the module comment: \"inside the quiet hours it waits until they end\". The morning digest handles the same case.",
+  "fix_hint": "When the report's time lies in the quiet hours, make it due at their end, and on the next weekday when they end after midnight (like digestMinute() of the morning digest). Keep the day of the report in its key, so there is still one per week.",
+  "dup_check": "vibem task similar \"weekly report quiet hours\" --all, bugs-dec.txt (report, quiet): VM-1941 is a flaky test; no match.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/inbox/weekly-report.ts",
+   "packages/master/src/inbox/weekly-report.test.ts"
+  ],
+  "verdict": "confirmed",
+  "verification": "I read the timer function of the report, the quiet hours check, the morning digest and the help text of the setting. The report returns while it is quiet and then demands the same weekday, so with this combination no minute of the week is left. Nothing in the settings refuses or warns about it. The existing test covers only a time after midnight. The test fails on its assertion, the control at 18:00 passes. I corrected the default quiet hours, which are 23:00-08:00 and not off. Priority 3 stays."
+ },
+ {
+  "slug": "gchat-shared-container-keeps-ended-chats-processes",
+  "task": "VM-2396",
+  "artifact": "01MAF67M0NFS394169EPMK3TBM",
+  "title": "Programs a global controller chat left running in the background go on in the shared container after the chat went to sleep or was closed, as long as another chat works",
+  "area": "Global controller chats / shared session container",
+  "priority": "3",
+  "size": "S",
+  "where": "packages/node/src/docker/runtime.ts:1010-1031 (execSession(), the end of a session: removes its pid file and lowers the limits, kills nothing) and :1041-1054 (stop(): KILL for the session's processes only when it did not end within the grace)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/gchat-shared-container-keeps-ended-chats-processes.test.ts"
+  ],
+  "fail": "2 failed | 1 passed (control: the last session, the container goes with it). AssertionError: expected [ '01RUNA', '01RUNB' ] to deeply equal [ '01RUNB' ]: the processes of the ended session A are never killed, after a stop and after an end by itself. The fake Docker keeps one background process per session and applies SESSION_SIGNAL_SCRIPT as written: INT to the session, KILL to all its processes.",
+  "reach": "1. Two chats with the global controller have live sessions; both run in one shared container (the default, unless Docker-in-run is on). 2. One of them started a program that is detached from its shell (nohup or setsid: a dev server, a watcher, a tunnel). 3. Its session goes to sleep after the idle time, is refreshed, or its chat is closed. The session ends by itself or on the interrupt, so the kill that finds all its processes is never sent.",
+  "impact": "The programs run on without an owner until every chat sleeps. They keep their ports and files, so the chat meets a port in use when it starts them again after it wakes. They also count against the memory and process limits of the container, which were just lowered to those of the chats that still work. After a scheduled wake-up the chat is even told that its background jobs are gone. As long as VM-2337 is open the container is stopped after about ten minutes, which hides this.",
+  "expected": "SPEC §10 Chats (VM-2121): \"a stop sends INT to the session's process and then KILL to every process of that run id in the holder\"; the task's acceptance: \"A chat's stop, idle and exit work as with a container per run\", where everything ends with the session.",
+  "fix_hint": "When a session ended and others live on, run the existing signal script with KILL for its run id, before its limits are taken off the container. The unit test in shared-sessions.test.ts (\"INT first, KILL after the grace\") expects INT only and has to change.",
+  "dup_check": "vibem task similar \"background processes of a chat session go on in the shared container after it ended\" --all: VM-2337 (the shared container is stopped too early) and VM-596 (a session that waits for background work) have other causes; nothing like this.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/node/src/docker/runtime.ts",
+   "packages/node/src/docker/shared-sessions.test.ts"
+  ],
+  "verdict": "confirmed",
+  "verification": "I read the shared container code, the signal script, the node's handling of sleeping sessions and the task that built it (VM-2121). No other cleanup exists: the watch for left background jobs covers work runs only. The test uses a fake Docker, so I checked its assumption with the real tini on this machine, started as the runtime does: after the interrupt it exits, and a nohup and a setsid process go on; the KILL part of the script ends both. Two tests fail on their assertions, the control passes. I corrected one claim: only a scheduled wake-up tells the chat that its jobs are gone, an ordinary message does not. What the provider's CLI cleans up itself at its exit is not known here, so the task speaks of detached programs only."
+ },
+ {
+  "slug": "gchat-refused-chat-stays-open",
+  "task": "VM-2397",
+  "artifact": "01MAF67M0T124SBWHTG72M6NFG",
+  "title": "A new chat with the global controller whose first message is refused stays open and empty; after four tries no chat can be opened, and at the usage limit every try repeats the work",
+  "area": "Global controller chats",
+  "priority": "3",
+  "size": "S",
+  "where": "packages/master/src/runs/global-controller.ts:383-384 (openChat(): stores the chat, then sends the first message; nothing removes the chat when say() throws) and packages/master/src/runs/service.ts:2664-2672 (controllerSay(): at the usage limit without an earlier session it answers 409 controller_queued although the message is held and goes in later)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/gchat-refused-chat-stays-open.test.ts"
+  ],
+  "fail": "3 failed | 1 passed (control: with a ready node the chat opens). AssertionError: expected [ 'main', <id> ] to deeply equal [ 'main' ]. Six tries, the node ready again before the last: got no_placement ×4, chat_limit ×2, expected no_placement ×5, 'opened'. Three tries at the usage limit: expected 3 to be less than or equal to 1 (chats that start the same work after the reset).",
+  "reach": "1. No session can start now: the only node restarts for an update or is full, the budget is used up, or every account is at its usage limit. 2. The owner opens a new chat with a first message (New chat on the Controller page, `vibem controller chat new \"…\"`). 3. The call fails (409 no_placement, budget_exceeded or controller_queued), but the chat is in the list and counts to the five. 4. He presses Start chat again in the same dialog; after the fourth try the answer is chat_limit, also when the node is back.",
+  "impact": "The list fills with empty chats of the same title, which the owner must close by hand before a new chat opens. The reason he sees changes from \"no node\" to \"too many chats\". At the usage limit the dialog shows an error, but the message is held: each further try holds it once more in a chat of its own, and after the reset all of them do the same work side by side.",
+  "expected": "A call that fails leaves nothing behind. SPEC §10 Chats (VM-2116): the refusal chat_limit is for the sixth open chat; \"messages held for a usage limit wait per chat\", so at the limit the chat is open and its message waits, which is no error.",
+  "fix_hint": "In openChat(): when the first message is held for the usage limit, answer with the chat (its message waits there). On any other refusal remove the stored chat and pass the error on.",
+  "dup_check": "vibem task similar \"opening a chat fails but the empty chat stays and counts to the limit\" --all; bugs-dec.txt (chat_limit, open chats, New chat): nothing.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/runs/global-controller.ts",
+   "packages/master/src/runs/global-controller-chats.test.ts"
+  ],
+  "verdict": "confirmed",
+  "verification": "I read openChat, the send path below it, the dialog on the Controller page and the CLI command. The chat is stored first and nothing takes it back; the dialog stays open with the error, so pressing the button again is the natural next step. I tried other refusals and found a worse one: at the usage limit the call also fails, but the message is held, so three tries start three chats with the same message after the reset. I added a test for it. All three tests fail on their assertions, the control passes. Priority 3 stays: it needs a refusal at the moment a chat is opened, and the error text at the limit does say that the message is queued."
+ },
+ {
+  "slug": "chan-builtin-channel-ignores-row-config",
+  "task": "VM-2398",
+  "artifact": "01MAF684Z0DFNHQH750SWKTK5H",
+  "title": "Notifications through an ntfy integration with a user and password all fail (HTTP 401) although its Test passes: the built-in channel sends the password as a token. Discord with webhook_id never posts",
+  "area": "notifications",
+  "priority": "2",
+  "where": "packages/master/src/push/channel-rows.ts:80-100 (channelView: ntfy keeps only server, topic and secret, not the auth method or user name; discord keeps no webhook_id; matrix keeps no room_id); used by packages/master/src/push/ntfy.ts:151-161 (config(): method `token`), push/discord.ts:77-87, push/matrix.ts:50-60, and by packages/master/src/inbox/master-down.ts:96 (the nodes' master-down alert: `Bearer <secret>`)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/chan-builtin-channel-ignores-row-config.test.ts"
+  ],
+  "fail": "Two tests fail, the control (Discord with the whole webhook URL) passes. In both the Test of the same row passes first.\nntfy: AssertionError: expected 'ntfy answered 401: {\"error\":\"unauthorized\"}' to be 'delivered'\ndiscord: AssertionError: expected 'Discord is not set up: the secret must be a webhook URL (https://discord.com/api/webhooks/…) or a bot token with settings.channel_id' to be 'delivered'",
+  "reach": "1. The owner adds ntfy on Integrations › Notifications with its URL, topic and a user name and password, the usual protection of a self-hosted ntfy; the dialog offers it, the adapter supports it. The name it suggests, `ntfy`, is the one of the built-in channel. 2. Test uses the row's own config (`Authorization: Basic`) and passes with the user's name. 3. A notification routed to `ntfy` does not go through that config: PushService calls NtfyChannel, which reads the row through channelView (server, topic, secret name) and builds a config with method `token`, so the password goes out as `Bearer <password>`. 4. The same row named `ntfy-phone` works, because IntegrationChannel uses the row's own config.",
+  "impact": "Every notification of that channel is lost: urgent questions, approvals, offline nodes, the digest. After the first lost one the integration shows as degraded and after the second a health item opens, but Test and the periodic check go on passing, and Test even turns it back to ok. The alert the nodes send when the master is down carries the same wrong login (read, not tested). Discord with a webhook token and `webhook_id`, which the SPEC offers, behaves the same way; that setup is rare.",
+  "expected": "SPEC §17.44.2 (VM-838): `ntfy` takes \"auth `none`/`token`/`basic`\"; \"the push service reads the row's url, settings and auth and sends through the facet\". SPEC §11 (VM-1693): \"each built-in channel sends through its notify integration … its credential the row's `auth` (vault secrets), its destination the row's `settings`\". VM-839: the Discord secret is \"a channel webhook URL — or its token with setting `webhook_id`\".",
+  "fix_hint": "Let the built-in senders build their adapter config from the whole row (method, user name, all settings), as IntegrationChannel does through adapterConfig(row), instead of from the narrowed views of channel-rows.ts. Take the login for the nodes' alert from ntfyAuth of the same config.",
+  "dup_check": "grep of bugs-dec.txt and findings.json for ntfy, notif, basic, discord, channel; closest VM-1249 (done, added integrations could not be routed), VM-1991 (done, routing columns), VM-2295 (health of a channel after a failed send) and VM-2187/VM-2188 (done). None is about the login.",
+  "regression_of": "VM-1693",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/push/**",
+   "packages/master/src/inbox/master-down.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "M",
+  "verification": "Read channelView and NtfyChannel.config and compared them with ntfyAuth of the adapter. The view keeps server, topic and secret of an ntfy row but not the login method and the user name, and the sender then always builds a config of method 'token', so a password goes out as a Bearer token. The adapter can do Basic and its Test uses the row directly, which is why Test passes. The Discord view drops webhook_id in the same way, and the test shows its refusal. The control (a token row) is delivered. The nodes' master-down alert and Matrix's room_id are from reading only."
+ },
+ {
+  "slug": "chan-ntfy-redirect-counts-as-delivered",
+  "task": "VM-2399",
+  "artifact": "01MAF686GW5ABQQM4BH8R3TVEJ",
+  "title": "A notification to an ntfy server whose address redirects (http to https, a login page) is lost but counted as delivered: the message is dropped on the way and the web page's answer taken for success",
+  "area": "notifications",
+  "priority": "3",
+  "where": "packages/master/src/integrations/notify-ntfy.ts:41-55 (fetchNtfyTransport.publish: fetch without `redirect`, so the default `follow`); the same in packages/master/src/push/ntfy.ts:28-40 (fetchNtfy, the fallback transport)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/chan-ntfy-redirect-counts-as-delivered.test.ts"
+  ],
+  "fail": "Two tests fail (301 and 302), the control without a redirect passes.\nAssertionError: expected { result: 'delivered 1', published: +0 } to deeply equal { result: 'failed', published: +0 }",
+  "reach": "1. The ntfy integration names `http://ntfy.example.com`, and the reverse proxy in front of the server answers 301 or 302 to the https address; or an address that worked starts to redirect later: the owner turns on forced https or puts a login portal in front. 2. Each notification is a POST to the server's root. 3. fetch follows the redirect and, as the standard says for 301/302/303, repeats it as a GET without the body. 4. ntfy's web page or the login page answers 200. 5. The adapter reports `delivered: 1`, and PushService notes a delivered send on the integration.",
+  "impact": "No notification of the channel arrives, and nothing says so where the owner looks: the test message answers ok, the last delivery in Settings › Notifications is ok. The adapter's own Test and the periodic check refuse the redirect and mark the integration, but each `delivered` notification sets it back to ok, so with notifications between the checks (15 minutes apart) the two failures in a row that raise the health item may never come together.",
+  "expected": "A send that did not reach the topic is a failed send (SPEC §17.44.3, VM-2188: a failed send counts as a failure of the integration). Every other channel refuses redirects: `redirect: 'error'` in notify-slack, notify-discord and notify-matrix, `manual` in notify-webhook (SPEC: \"redirects are not followed\"); so does the ntfy adapter's own Test.",
+  "fix_hint": "`redirect: 'error'` in both transports; fetchFailure already words it (\"redirect refused\"). Better: say in the error that the server redirects to another address, so the owner can correct the URL.",
+  "dup_check": "grep of bugs-dec.txt, known-1993.txt and findings.json for ntfy and redirect: none about sends. Closest VM-2295 (health of a channel after a failed send) and VM-2188 (done, deliveries count for health).",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/integrations/notify-ntfy.ts",
+   "packages/master/src/push/ntfy.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "Read both ntfy transports: neither sets 'redirect', so fetch follows, while the channels for Slack, Discord, Matrix and webhooks and the ntfy adapter's own Test all refuse redirects. That a POST answered with 301, 302 or 303 is repeated as a GET without its body is the fetch standard, and the test shows it against a real local server: the send reports success and nothing is published. Objection tried: the periodic Test finds it. It marks the integration, but the next send counted as delivered clears the mark again."
+ },
+ {
+  "slug": "gchat-automation-failure-stays-open",
+  "task": "VM-2401",
+  "artifact": "01MAF68735DYV9A0SM6GETVV2W",
+  "title": "The failure card of an automation or schedule that failed a second time stays open for ever, although the rule works again",
+  "area": "Automations and schedules / system health items",
+  "priority": "3",
+  "size": "S",
+  "where": "packages/master/src/automations/service.ts:145-153 (automationFailureItems(): finds the card by its title and knows only \"… failed\" and \"… failed (N times)\") used by packages/master/src/app.ts:5000 and :5023 (reportFailure, resolveFailure); packages/master/src/inbox/health.ts reopen() gives a card that comes back the title \"… failed (2×)\"",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/gchat-automation-failure-stays-open.test.ts"
+  ],
+  "fail": "1 failed | 1 passed (control: the first failure card is resolved by the next success). AssertionError: expected [ 'Automation tell the shop failed (2×)' ] to deeply equal [].",
+  "reach": "1. An automation (or a schedule) fails once, for example because a webhook receiver is down: a card opens. 2. It works again: the card is resolved. 3. It fails again, days later: the same card is reopened with the counter (2×). 4. It works again. The master looks for the card by its title, does not recognise the counter and resolves nothing.",
+  "impact": "The inbox and the red health badge show a failure that is over, until the owner closes it by hand. From the second failure on this happens every time. While the card is open, further failures no longer count up in its title and thread. The automation itself is not affected.",
+  "expected": "Comments in app.ts and automations/service.ts (task 362): the failure item is \"updated by later failures and resolved by the next success\"; health items resolve themselves when the check recovers (SPEC §17.37).",
+  "fix_hint": "Find the card by its key (`failure:<actor>`) instead of its title, with the title only for items from before VM-166. That also makes the success end the quiet time after \"Got it\" (VM-2372), when resolve(key) is called without looking for an open card first.",
+  "dup_check": "bugs-dec.txt (automation, schedule, failure item); vibem task similar \"failure item of an automation or schedule stays open after it works again once it came back a second time\" --all: no match. VM-2295 is about cards of integrations and another cause.",
+  "regression_of": "VM-1619",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/app.ts",
+   "packages/master/src/automations/service.ts",
+   "packages/master/test/automations.test.ts"
+  ],
+  "verdict": "confirmed",
+  "verification": "Read the candidate's code path in the test: it drives the real app with a real local receiver. The control shows that the first failure card is resolved by the next success; after the second failure the card carries a counter in its title and the next success leaves it open. The lookup by title is the cause, as the hunter says. The rule itself goes on working, so P3."
+ },
+ {
+  "slug": "chan-git-credential-backslash",
+  "task": "VM-2400",
+  "artifact": "01MAF686Q6D2KBKBP48AXKYZ17",
+  "title": "A git login with a backslash (a domain user like CORP\\alice, a generated password) never works: the credential helper's echo changes it, and the owner reads \"Authentication failed\" for a correct credential",
+  "area": "git / generic remotes",
+  "priority": "3",
+  "where": "packages/master/src/git/poll.ts:207 (lsRemote: access test, branch lists, poller), packages/master/src/git/mirrors.ts:192 (credentialArgs: mirror pushes), packages/node/src/workspace.ts:1799 (credentialArgsFromEnv: clone, fetch and push on the node); the same `echo` in workspace.ts:1903-1931 (session helper) and packages/cli/src/repo-git.ts:57, which carry only tokens VibeMachine makes",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/chan-git-credential-backslash.test.ts"
+  ],
+  "fail": "6 of 9 tests fail, the three controls without a backslash pass.\nAssertionError: expected 'alice:fake' to be 'alice:fake\\not\\copied' (the password `fake\\not\\copied`: `\\n` becomes a line break, git reads the password up to it)\nand the user `CORP\\alice` arrives as `CORP<BEL>lice`, in ls-remote (seen by the server), mirror push and the node's git.",
+  "reach": "1. A repo on a server without a provider integration has a credential in the vault, `user:password`. 2. The user name or password holds a backslash followed by a, b, c, f, n, r, t, v, 0 or another backslash: a Windows domain login (`DOMAIN\\user`, as Azure DevOps Server, Bitbucket Server or a git behind IIS ask for) or a generated password. parseCredential takes it over unchanged. 3. The master and the node hand it to git with an inline helper, `!f() { …; echo \"username=$VIBEM_…\"; echo \"password=$VIBEM_…\"; }; f`. 4. git runs it with /bin/sh, which is dash in the Debian images and on Debian and Ubuntu hosts (macOS's /bin/sh behaves the same); dash's echo interprets these sequences.",
+  "impact": "The repo cannot be tested, polled, cloned or pushed, or mirrored to; each place reports a refused login although the same login works in the browser and with git on the owner's machine. Nothing hints at the backslash. The push check of the access test sends the credential itself and passes, so the test contradicts itself. Few owners have such a login; for them there is no way out but another password or a token.",
+  "expected": "The credential as stored: SPEC §17.33 (\"a vault secret holding `user:password` or a bare token\") and the header of poll.ts (\"with its own credential\").",
+  "fix_hint": "`printf '%s\\n' \"username=$VIBEM_GIT_USER\" \"password=$VIBEM_GIT_TOKEN\"` in all five helpers, from one shared function.",
+  "dup_check": "grep of bugs-dec.txt and the candidates for backslash, echo, dash, credential; `vibem task similar --all \"git credential with a backslash changed by echo in credential helper\"`: closest VM-2280 (backslashes in transcripts, another place). None.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/git/poll.ts",
+   "packages/master/src/git/mirrors.ts",
+   "packages/node/src/workspace.ts",
+   "packages/cli/src/repo-git.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "Read the helper lines in the poller, the mirrors and the node's workspace code: all use echo with the login in a shell variable. Ran dash's echo by hand with CORP\\alice: the \\a becomes a bell character. The test calls the real git with the real helper lines and gets the changed login back; controls without a backslash pass. The Debian images and Debian and Ubuntu hosts use dash as /bin/sh. The statement about macOS is not checked."
+ },
+ {
+  "slug": "repo-schedule-tick-overlap",
+  "task": "VM-2402",
+  "artifact": "01MAF69AX1EFJY35EKNAFA6QYJ",
+  "title": "Schedules due at the same time fire twice when one of them takes over 30 seconds: the next tick runs those behind it, then the first tick runs them again, even ones switched off meanwhile",
+  "area": "schedules",
+  "priority": "2",
+  "where": "packages/master/src/schedules/service.ts:255-269 (ScheduleService.tick: loops over the list `due()` gave at its start, awaits each action, and claims each row without looking at it again); packages/master/src/app.ts:5624-5629 (setInterval starts a tick every 30 s without waiting for the running one)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/repo-schedule-tick-overlap.test.ts"
+  ],
+  "fail": "AssertionError: expected [ 'Update deps', 'Update deps' ] to deeply equal [ 'Update deps' ] (the nightly task was created twice)\nAssertionError: expected { tasks: [ 'Update deps' ], next: '2026-11-29T03:00:00.000Z' } to deeply equal { tasks: [], next: null } (a schedule switched off during the wait fires and gets a next time again)\nThe control (no second tick during the slow action) passes.",
+  "reach": "1. Several schedules are due in the same tick: `0 3 * * *` or `@daily` in several projects, or all missed ones in the catch-up tick after the master was down. 2. tick() reads them all, then awaits one action after the other. start_run and an `auto` runbook wait in RunService.start -> dispatcher.start -> nodes.startRun for the node's answer: up to 30 s per start (RUN_START_TIMEOUT_MS, longer with attachments), plus git credentials and host keys before it; integration_smoke waits for several provider calls of up to 10 s each. One start on a node that does not answer, or a few starts of some seconds each, passes 30 s. 3. The timer starts the next tick. It finds the schedules the first one has not reached (still due), claims and fires them. 4. The first tick goes on through its old list and claims and fires the same schedules again.",
+  "impact": "A scheduled task is created twice and then worked on twice, a second nightly run or runbook starts beside the first, an inbox reminder comes twice. With more than two ticks waiting, more often. A schedule the owner switched off or deleted in that moment still fires, and a switched-off one keeps a next time. It happens to people with several nightly schedules, on nights when a node is slow or does not answer.",
+  "expected": "SPEC 17.38 Firing: \"the master ticks every 30 s and fires each enabled schedule whose `next_run_at` passed **once**\"; the comment in tick(): \"Claim first: the next fire moves before the action runs, so a slow action is never fired twice\".",
+  "fix_hint": "Claim with a compare-and-set (update next_run_at only where id, enabled and the next_run_at that was read still hold; skip when no row changed), or claim all due rows before the first action runs. Fire the row as read again after the claim. Optionally skip a tick while one is running.",
+  "dup_check": "grep of bugs-dec.txt and findings.json for schedule, tick, twice, overlap; vibem task similar --all. Closest: VM-2039 (done, DST hour fires twice, another cause), VM-2019 (done, paused project). None is about overlapping ticks.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/schedules/service.ts",
+   "packages/master/src/db/repositories/schedules.ts",
+   "packages/master/src/app.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "Read ScheduleService.tick and the timer in app.ts. tick() reads all due schedules once, then waits for each action and claims each row only when its turn comes, without reading it again; the timer starts a new tick every 30 s and does not wait. So everything behind a slow action is fired by both ticks. The comment in the code wants the claim to prevent exactly this, but the claim only covers the schedule being fired. The control (no second tick) passes. Objection tried: actions are quick. A run start may wait up to 30 s for its node, which is one tick."
+ },
+ {
+  "slug": "chan-project-cleanup-takes-other-projects-images",
+  "task": "VM-2403",
+  "artifact": "01MAF69CH2X6QYC8WM7X5XNWAY",
+  "title": "vibem registry cleanup --project shop --keep 0 also deletes the images of project shop-api: with one project named, the cleanup forgets that a longer project slug owns them",
+  "area": "registry",
+  "priority": "2",
+  "where": "packages/master/src/registry/cleanup.ts:146 (inventory: `const projects = only ? [only] : …`), used by the assignment at :182-189 (`bySlug.find(name.startsWith(slug + '-'))`); callers request() :345-360 (preview) and the job runner :418 (deletion)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/chan-project-cleanup-takes-other-projects-images.test.ts"
+  ],
+  "fail": "Two tests fail (the deletion job with keep 0, the preview of the 409 with keep 1), the control (usage over all projects assigns three versions to each) passes.\nAssertionError: expected { shop: [], shopApi: [] } to deeply equal { shop: [], shopApi: ['v1','v2','v3'] }",
+  "reach": "1. Two projects share a registry and namespace (the normal global setting) and one slug is the start of the other: shop and shop-api. 2. The owner or a global controller runs `vibem registry cleanup --project shop --keep 0 --yes` or `--keep 1 --yes` (or POST /registry/cleanup with project). 3. The inventory holds only project shop, so `<ns>/shop-api-server` matches the prefix `shop-` and is cleaned with it. The web UI sends no project, so only the CLI, the API and MCP reach it.",
+  "impact": "Images of a project nobody named are deleted for good: with keep 0 all of them, with keep 1 the previous version a rollback needs. Without --yes the 409 preview does list the foreign repository names, so an attentive owner can notice; with --yes straight away nothing warns. With keep 2 or more the project loses only what the daily cleanup removes anyway.",
+  "expected": "SPEC §17.40: 'A project owns the repositories `<ns>/<slug>-*` (the longest matching slug wins …)'; the code's own comment says 'shop-api-run belongs to project shop-api, not shop'; the CLI help of --project says 'only this project's images'.",
+  "fix_hint": "Assign the repositories with the slugs of all projects and filter to `only` after it. Read only, not proven: groups are keyed by user name and secret too, so two projects with the same address and namespace but different credentials are also assigned without knowing each other; and a deleted project's slug no longer claims its repositories. Assign per address and namespace.",
+  "dup_check": "grep of bugs-dec.txt, known-1993.txt and findings.json for registry, cleanup, slug; `vibem task similar … --all`. Closest VM-2262 (backlog: the daily cleanup deletes the newest multi-arch image, a missing creation date) and VM-317 (done, built the cleanup). Neither covers the project filter. The existing test in registry/cleanup.test.ts filters only by the longer slug.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/registry/cleanup.ts",
+   "packages/master/src/registry/cleanup.test.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "Read inventory(): with one project named, the list of projects holds only that one, and the rule 'longest slug first' has nothing to compare with, so an image of shop-api counts as shop's. The code's own comment names this very pair as the case to avoid. The test deletes through the real job runner and finds the images of the other project gone; the control passes. Objection tried: the preview shows the names. It does, but only without --yes, and it presents them as the project's own."
+ },
+ {
+  "slug": "security-38",
+  "task": "VM-2404",
+  "artifact": "01MAF69AX7HFBDYHNTBPV83NEF",
+  "title": "Security finding, details only in the task until it is fixed",
+  "area": "security",
+  "priority": "3",
+  "repro": [
+   "attached to the task"
+  ],
+  "private": true
+ },
+ {
+  "slug": "chan-ci-fold-drops-build-failure",
+  "task": "VM-2405",
+  "artifact": "01MAF6A5CS1DB3N00RMDNJKXV0",
+  "title": "A failed build or lint job of a CI run disappears from open work when the run's tests already fail in an older task: the run's task is cancelled as a duplicate with the build failure on it",
+  "area": "git / CI failure tasks",
+  "priority": "3",
+  "where": "packages/master/src/git/ci-log-attach.ts:182-219 (place: the fold checks only the failing tests carried so far, foldNote passes on only the section of the job that triggered it; sections of jobs without failing tests stay on the cancelled task)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/chan-ci-fold-drops-build-failure.test.ts"
+  ],
+  "fail": "Two tests fail, the control (tests first, then the build) passes.\nAssertionError: expected { buildNamed: false, buildError: false } to deeply equal { buildNamed: true, buildError: true }\nAfter a pass of the provider sync: expected { buildNamed: true, buildError: false } to deeply equal { buildNamed: true, buildError: true }",
+  "reach": "1. An open task names a failing test, e.g. a known red e2e test. 2. A push to develop breaks the build or lint; that job fails first (such jobs are the short ones) and files the run's task. 3. The e2e job of the same run fails in the known test. Its log is read, the older task covers every failing test, and the run's task is cancelled. In the other order the build failure is noted on the older task.",
+  "impact": "Until the provider sync reads the checks (git.poll_minutes, default 5) no open task mentions the build failure. The sync then adds one line with the job's name and link to the older task, but not the error lines: the job counts as read. With the poll off (0), or when the branch head moved on before the pass, the line is not added either. The same happens on each later run while the older task is open.",
+  "expected": "VM-1963 acceptance: 'Keep every distinct failed job on open work … independent of job arrival order'; its recorded assumption for build errors: 'They stay noted on open work either way'. SPEC (one task per workflow run, VM-1897) speaks only of failing tests.",
+  "fix_hint": "When folding, also note on the older task the sections and 'Another job of the same CI run failed' lines the run's task carries. Folding itself may stay: keeping the run open for every job without tests would stop Nightlies with a summary job from folding (VM-1897).",
+  "dup_check": "grep of bugs-dec.txt, known-1993.txt and findings.json for fold, CI task, CI failure; `vibem task similar … --all`. Closest VM-1963 (done: siblings with failing tests), VM-1967 (done: line matching), VM-1897 (done, the feature). None covers a job without failing tests that arrives first.",
+  "regression_of": "VM-1963",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/git/ci-log-attach.ts",
+   "packages/master/src/git/ci-log-attach.test.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "Read CiLogAttach.place: when the run's own task is folded, foldNote writes only the section of the job that triggered the fold to the older task; sections of earlier jobs without failing tests stay on the task that is cancelled. The control in the other order keeps the build failure on the open task, so the result depends on which job ends first, which VM-1963 rules out in its acceptance. Objection tried: the provider sync repairs it. It adds the job's name but not the error, as the third test shows."
+ },
+ {
+  "slug": "chan-ci-logs-show-cancelled-not-failed",
+  "task": "VM-2406",
+  "artifact": "01MAF6CV2WPGW1F00AXV9TZ35S",
+  "title": "vibem ci logs of a failed matrix run can show five cancelled jobs and not the one that failed, without saying that jobs are missing",
+  "area": "git / CI logs",
+  "priority": "3",
+  "where": "packages/master/src/git/ci-logs.ts:98 (FAILED contains cancelled) and the pick in readCiLogs (`failed.length ? failed : jobs).slice(0, JOBS_MAX)`, JOBS_MAX 5, in the host's order)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/chan-ci-logs-show-cancelled-not-failed.test.ts"
+  ],
+  "fail": "One test fails (eight jobs), the control (five jobs) passes.\nAssertionError: expected [] to deeply equal [ 'test (8)' ]",
+  "reach": "1. A GitHub Actions matrix with six or more jobs and fail-fast (GitHub's default). 2. One job fails, the host cancels the others that still run. 3. An agent or the owner runs `vibem ci logs <run>` (op ci.logs) without --job. When five cancelled jobs come before the failed one in the host's list, only those five are returned.",
+  "impact": "The answer to 'why is CI red' holds the logs of cancelled jobs only; the failed job is not named and nothing says the list was cut. An agent may take the cancellation for the cause. `--job <name>` finds the job for a caller who knows its name from `vibem ci jobs`.",
+  "expected": "SPEC §17.44.6: 'ci.logs (VM-1382: a run's failed or named jobs with their highlights and last lines)'; the command's help: 'its failed jobs'.",
+  "fix_hint": "Take jobs that failed (failure, timed_out, startup_failure) before cancelled ones, then cut to five; return the number of failed jobs left out and print it.",
+  "dup_check": "grep of bugs-dec.txt, known-1993.txt and findings.json for ci logs / ci.logs; `vibem task similar … --all`. Closest VM-1538 (done: trust of CI logs) and VM-2268 (terminal codes in the output). None about which jobs are picked.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/git/ci-logs.ts",
+   "packages/master/src/git/ci-logs.test.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "Read readCiLogs: cancelled counts as failed, and the list is cut to five jobs in the order of the host. The test has a matrix with cancelled jobs before the failed one and gets no failed job; the control with fewer jobs passes. Objection tried: the answer may say that jobs are missing. It does not."
+ },
+ {
+  "slug": "security-39",
+  "task": "VM-2407",
+  "artifact": "01MAF6DFNMEDCJN2WDC2439E4G",
+  "title": "Security finding, details only in the task until it is fixed",
+  "area": "security",
+  "priority": "2",
+  "repro": [
+   "attached to the task"
+  ],
+  "private": true
+ },
+ {
+  "slug": "repo-milestone-revert-keeps-check",
+  "task": "VM-2408",
+  "artifact": "01MAF6E1HZC2QY85W5T0QY4H5X",
+  "title": "Reverting a milestone to other acceptance criteria keeps the passed check: the milestone stays done although nobody checked the criteria it now has",
+  "area": "milestones / history",
+  "priority": "3",
+  "where": "packages/master/src/history/service.ts:320-334 (HistoryService.apply, case 'milestone': writes title, acceptance and order directly into the repository). The rule is in packages/master/src/milestones/service.ts:88-100 (update: a change of `acceptance` clears `checked`, then refresh() derives the status).",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/repo-milestone-revert-keeps-check.test.ts"
+  ],
+  "fail": "AssertionError: expected { acceptance: ['works offline'], status: 'done', checked: { at, by: 'owner' } } to deeply equal { acceptance: ['works offline'], status: 'open', checked: null }\nThe control (the same change by an ordinary edit) passes.",
+  "reach": "1. A milestone gets easier acceptance criteria, its tasks finish and a test run (or the owner) records the check as passed: it is done. 2. The owner or the controller puts the old, stricter criteria back with History > Revert, `vibem history revert milestone <id> <version>`, or undoes the edit by actor and time (undo uses the same apply()). 3. The criteria change, the check and the status do not.",
+  "impact": "The milestone shows as done and checked for criteria that were never checked. No run is asked to check it again, and what waits for the milestone (pause points, the forecast) goes on as if it were finished. Rare: it needs a revert of a milestone after its check.",
+  "expected": "milestones/service.ts, update(): \"New acceptance criteria need a new check.\" SPEC 4.4: a milestone is done when its tasks are done and its acceptance was checked.",
+  "fix_hint": "Restore a milestone through MilestoneService.update (it clears the check and derives the status), or do both steps in apply().",
+  "dup_check": "grep of bugs-dec.txt and findings.json for revert, undo, milestone; vibem task similar --all \"revert milestone stays done acceptance not checked\". Closest: VM-2247 and VM-2292 (backlog, reverts of tasks and skills; VM-2247 names a milestone that stays done after a task revert, not the check). Can be fixed together with them.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/history/service.ts",
+   "packages/master/src/milestones/service.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "Read HistoryService.apply: the milestone case writes title, acceptance and order straight into the repository, while MilestoneService.update clears the check when the criteria change and derives the status again. The control (the same edit through the service) clears it. Same pattern as VM-2230 (pipeline revert), but another entity and another fix place. Objection tried: a later task change refreshes the status. It does, but the check itself stays and keeps the milestone done."
+ },
+ {
+  "slug": "nodb-hook-symlink-refuses-work",
+  "task": "VM-2409",
+  "artifact": "01MAF6GZW5AN8C9SA6K2PAC19B",
+  "title": "A symlinked git hook (`ln -s ../../scripts/pre-commit .git/hooks/`, as many projects install theirs) makes the node refuse a run's whole work at its end",
+  "area": "node workspace, post-run git",
+  "priority": "2",
+  "where": "packages/node/src/workspace.ts:1712-1756 (assertPlainGitDir() / assertNoLinks(): any link below `.git` rejects the repo), called by importBranch() :1462 for commits(), push() and changedPaths()",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-hook-symlink-refuses-work.test.ts"
+  ],
+  "fail": "a linked hook does not keep the work of the run from being pushed: Expected \"pushed 1: the work of the run\", Received \"session repo /nodes/demo/sessions/RUN1/ws/.git rejected: hooks/pre-commit is not a regular file or directory\"",
+  "reach": "1. The agent runs the project's setup (`make setup`, an npm `prepare` or `postinstall` script, `scripts/install-hooks.sh`) and that links the hooks from the repo into `.git/hooks`. 2. The agent commits and ends. 3. RunExecutor.postRun() calls commits(), importBranch() checks the session's `.git` and throws. 4. The branch is neither listed nor pushed; the run ends with only a git error, and the session folder is removed (VM-2283). `vibem run push` and the push of `vibem task review` go through the same check. The sibling refusal of an `[include]` in `.git/config` hits projects that tell developers to run `git config --local include.path ../.gitconfig`; that one was decided in task 338, but it costs the run its work in the same way.",
+  "impact": "Every run of such a project loses all of its commits unless the agent pushed them itself through the git proxy; the owner sees a git error that names a path inside the node. It happens again with every run, because the setup script is part of the project.",
+  "expected": "The check exists so that the host's git follows no link out of the session (task 220, SPEC \"Run isolation\": objects, refs, packed-refs, HEAD). Hooks are never read: every git call of the node has core.hooksPath=/dev/null (task 206).",
+  "fix_hint": "Skip `.git/hooks` in assertNoLinks(). More robust: build a clean repo directory next to the session with only `objects`, `refs`, `packed-refs` and `HEAD` (checked as today) and an own config, and fetch from that; then neither links elsewhere in `.git` nor includes in its config matter.",
+  "verification": "Read assertPlainGitDir and assertNoLinks: the walk covers all of .git and refuses the first entry that is no plain file or directory, so a linked hook (or a socket in .git) stops the import that commits(), push() and changedPaths() need. The test does what the end of a run does, with real git; the control with a copied hook is pushed. Objection tried: the rule protects the host. It does for objects, refs and HEAD, but the node never reads hooks, because it runs git with an empty hooks path.",
+  "dup_check": "grep symlink/rejected in bugs-dec.txt; vibem task similar --all; findings.json. Closest: VM-2283 (the folder is deleted although the push failed): another defect, it makes this one lose the work for good. SPEC states the check for \"anywhere below .git\", so the fix should change that sentence too.",
+  "evidence": "none",
+  "paths": [
+   "packages/node/src/workspace.ts",
+   "packages/node/src/workspace*.test.ts"
+  ],
+  "size": "S",
+  "verdict": "confirmed"
+ },
+ {
+  "slug": "nodb-lfs-content-lost",
+  "task": "VM-2410",
+  "artifact": "01MAF6H0E4W3ZVK1QMMDQ6Z8K7",
+  "title": "Files a run commits through Git LFS are lost: the node pushes only their pointers, reports a clean push and deletes the contents with the session",
+  "area": "node workspace, post-run git",
+  "priority": "2",
+  "where": "packages/node/src/workspace.ts:1220-1280 (push(): hooks off, no `git lfs push`, no check for pointers), :1290-1350 (checkPushedFiles() sees a pointer as a small file); release() then removes `<session>/ws/.git/lfs/objects`",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-lfs-content-lost.test.ts"
+  ],
+  "fail": "the node's push after the run does not lose the contents: expected [ 'the contents are on the remote', 'refused with a reason' ] to include 'only the pointer is on the remote, the contents are gone'",
+  "reach": "1. A project keeps large files in Git LFS and its runs have git-lfs (VibeMachine's own tool catalog offers it, or the project's image) with its filter set up. 2. The agent adds or changes such a file: the commit holds a pointer, the contents lie in the session's `.git/lfs/objects`. 3. The run ends; the node imports the branch into its staging repo and pushes it with core.hooksPath=/dev/null, so the pre-push hook of git-lfs, which uploads the contents, never runs. 4. A server that does not check (the built-in one, Gitea) takes the branch, it is merged, and the session folder with the only copy of the contents is deleted. GitHub and GitLab refuse such a push, which ends in VM-2283.",
+  "impact": "The merged branch holds pointers to files nobody has: checkouts fail with \"object does not exist on the server\" and the work cannot be brought back. The run and its merge look fine. Projects with Git LFS only.",
+  "expected": "Post-run git brings the run's work to the remote or refuses with a reason, as checkPushedFiles() does (VM-675, \"The last guard before a run branch leaves the node\"). No document says that LFS is unsupported.",
+  "fix_hint": "At least: refuse in checkPushedFiles() when a new commit adds an LFS pointer (`version https://git-lfs.github.com/spec/v1`) whose object the remote does not have, name the files and keep the session. Better: copy the session's `lfs/objects` of the pushed commits (plain files only) to the staging repo and run `git lfs push` with the node's credentials.",
+  "dup_check": "grep lfs in bugs-dec.txt, SPEC.md, DECISIONS.md: nothing; vibem task similar --all \"git lfs objects not pushed\": only unrelated proxy tasks. Closest: VM-675 (size limit, which is what leads projects to LFS).",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/node/src/workspace.ts",
+   "packages/node/src/workspace.test.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "M",
+  "verification": "Read push(), checkPushedFiles() and the git arguments the node uses: hooks are switched off for every git call of the node, nothing in the node or the master mentions LFS, and the file check sees a pointer as a small file. The test uses the real git-lfs and a real bare remote: with the hooks the contents arrive (control), with the node's push only the pointer does, and the session with the only copy is then released. Objection tried: LFS is not supported. No document says so, and the tool catalog offers git-lfs. A run that pushes its branch itself was not tested here."
+ },
+ {
+  "slug": "repo-pause-point-review-verified",
+  "task": "VM-2411",
+  "artifact": "01MAF6K9VED3W412W2JQKZG7GE",
+  "title": "A pause point \"after tasks reach review\" is missed when one of them is already verified and waits for the owner",
+  "area": "master / pause points",
+  "priority": "2",
+  "where": "packages/master/src/projects/pause-points.ts:201-206 (satisfied(): the statuses that count for `on: review` are only review and done)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/repo-pause-point-review-verified.test.ts",
+   "Create task A with owner_review: true and task B in an active project.",
+   "Set a pause point after A and B with on: review.",
+   "A: start, review, verify (status verified, waits for the owner's approval). B: start, review.",
+   "Look at the project's status."
+  ],
+  "fail": "The project stays active: verified is not in the list, so the point is not satisfied when B reaches review. The control without the verify step pauses.",
+  "reach": "Normal use: any task with the owner's review that a test run verified before the last task of the point reaches review. The more tasks the point names, the likelier. The point fires only once every task is in review or done at the same time, for a verified task after the owner's approval.",
+  "impact": "The stop the owner asked for does not happen: the scheduler goes on starting runs past the point, using limits and building on work the owner wanted to check first. Nothing tells the owner.",
+  "expected": "A verified task is past review and counts: the project pauses when B reaches review. docs/SPEC.md 6.2, Pause points: \"after given tasks reach review or done\". The same file counts review, verified and done as merged work in its cycle report (line 296).",
+  "fix_hint": "Accept review, verified and done for on: review.",
+  "dup_check": "vibem task similar \"pause point verified task review\" --all: VM-95 (the feature), VM-2386, VM-2311, VM-2244 are other defects. findings.json has none for this.",
+  "regression_of": "",
+  "evidence": "docs/research/bug-hunt-2026-12-22-core/repro/repo-pause-point-review-verified.test.ts: 1 failed (expected 'active' to be 'paused'), control passed.",
+  "paths": [
+   "packages/master/src/projects/pause-points.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "Read satisfied() in pause-points.ts: for 'reach review' only the statuses review and done count, so a task that a test run verified and that waits for the owner makes the condition false again. SPEC 6.2 says 'after given tasks reach review or done', and a verified task has passed review; the cycle report in the same file counts it. The test's control (the same tasks without the verified step) pauses the project. Objection tried: the point fires later. Only when every task is in review or done at one moment, which for a verified task needs the owner's approval."
+ },
+ {
+  "slug": "apib-idempotency-key-streamed-upload",
+  "task": "VM-2412",
+  "artifact": "01MAF6J323NTK2G245Z4ZY0KQD",
+  "title": "A file copy into a test machine sent with an Idempotency-Key answers 500: the master tries to fingerprint the open upload stream and runs into endless recursion",
+  "area": "HTTP API: idempotency",
+  "priority": "3",
+  "where": "packages/master/src/api/register.ts:71 (NOT_IDEMPOTENT names uploadArtifact and uploadAttachment, not copyIntoTestMachine) and :454 (idempotencyContext: stableJson(raw.body))",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/apib-idempotency-key-streamed-upload.test.ts"
+  ],
+  "fail": "x a copy into a test machine answers the same with and without an Idempotency-Key\nAssertionError: expected 500 to be 404\nmaster log: RangeError: Maximum call stack size exceeded at stableJson (register.ts:83)\ncontrol passes: POST /uploads and POST /runs/:id/artifacts with the header answer 201",
+  "reach": "1. Since VM-2004 the header is honoured on PUT too. 2. A client that sends it on every write, as API.md recommends for retries (the typed client with idempotencyKeys 'auto', or a script of an agent with curl), calls PUT /runs/:id/test-machines/:tm/files with a tar body. 3. The content type parser passes the request stream on as body; idempotencyContext() walks it as JSON, the request object refers to itself, the recursion ends in a RangeError and a 500. `vibem test-machine cp` sends no key on this call and works.",
+  "impact": "The copy never works for such a client, and the answer 'internal server error' names no cause. Repeats fail the same way. No data is lost.",
+  "expected": "docs/API.md, Idempotency: every authenticated write accepts Idempotency-Key; the comment on NOT_IDEMPOTENT: routes whose body is a stream are not fingerprinted.",
+  "fix_hint": "Add copyIntoTestMachine to NOT_IDEMPOTENT, or better skip every body that is a stream (typeof body.pipe === 'function'), so the next streamed route is safe without the list.",
+  "dup_check": "bugs-dec.txt (idempot, test-machine). VM-2004 brought the header to PUT; the lead is from the rapi and rights notes of this hunt, now proven.",
+  "regression_of": "VM-2004",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/api/register.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "Read idempotencyContext and its list of routes without fingerprint: the two uploads are named, the file copy into a test machine is not, and its body is the open request stream. The test gets a 500 with the header and the expected answer without it. Objection tried: does the CLI send the header here? It does not, so the command itself works and only other clients are affected."
+ },
+ {
+  "slug": "security-40",
+  "task": "VM-2413",
+  "artifact": "01MAF6JYXAKDQ5Q0N37AASPNZ9",
+  "title": "Security finding, details only in the task until it is fixed",
+  "area": "security",
+  "priority": "1",
+  "repro": [
+   "attached to the task"
+  ],
+  "private": true
+ },
+ {
+  "slug": "repo-imported-schedule-fires-at-once",
+  "task": "VM-2414",
+  "artifact": "01MAF6MC6RK386MG55Z5S5GE2V",
+  "title": "Imported schedules fire within 30 seconds of a project or settings import when their stored next time has passed",
+  "area": "master / project and settings import, schedules",
+  "priority": "3",
+  "where": "packages/master/src/projects/import.ts (rows.schedules, about line 797) and packages/master/src/config/settings-archive.ts:223: the row is inserted with the archive's next_run_at; packages/master/src/schedules/service.ts:253 tick() then takes it as due",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/repo-imported-schedule-fires-at-once.test.ts",
+   "Create a project with a schedule that creates a task (for example yearly) and export the project.",
+   "Import the archive into another master after the schedule's stored next_run_at has passed.",
+   "Wait for the next schedule tick (30 s)."
+  ],
+  "fail": "The new project gets the task at once, although the expression's next time is months away. The same with a global schedule that asks a question, after a settings import.",
+  "reach": "Every import of an archive older than the next time of one of its enabled schedules: a nightly schedule and an archive from the day before are enough. The project arrives paused, but schedules only skip archived and deleted projects.",
+  "impact": "An extra task or question outside the schedule; a second one when the source fired it already (a copy next to its source, or an archive kept as a backup). A start_run action fails in the paused project and leaves a failure item in the inbox.",
+  "expected": "An imported schedule waits for its next time after the import. docs/SPEC.md 17.38: a catch-up fire is for fires \"missed while it was down\", which this master never was for this schedule; 17.16: \"Live state does not travel\". If the source was switched off for a move, one catch-up could be argued for, but nothing in SPEC or the import notes says so.",
+  "fix_hint": "Set next_run_at (and last_run_at, last_status, last_error) to null on import and let ScheduleService.recompute() compute the next time in this master's time zone.",
+  "dup_check": "vibem task similar \"imported schedules fire right after a project import\" --all: VM-2248, VM-2294, VM-2246, VM-1544 are other import defects. findings.json has none for this.",
+  "regression_of": "",
+  "evidence": "docs/research/bug-hunt-2026-12-22-core/repro/repo-imported-schedule-fires-at-once.test.ts: 2 failed (project import, settings import), control with a next time still ahead passed.",
+  "paths": [
+   "packages/master/src/projects/import.ts",
+   "packages/master/src/config/settings-archive.ts",
+   "packages/master/src/schedules/service.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "Read both imports: the schedule row is taken over with the archive's next_run_at, while the runbook rows beside it get their last run cleaned. recompute() keeps a next time that has passed on purpose, for the catch-up after a downtime, so the next tick fires it. The test shows it for the project and for the settings import; the control (a next time in the future) waits. Objection tried: a paused project does not fire schedules. It does; only archived and deleted ones are skipped."
+ },
+ {
+  "slug": "apib-approval-wait-blocks-shutdown",
+  "task": "VM-2415",
+  "artifact": "01MAF6KWVXJRQVVMHWBCB95NE6",
+  "title": "A controller that waits for an approval holds up the master's restart: the shutdown waits for that answer, runs into its 30 s limit and ends hard, without stopping jobs or closing the database",
+  "area": "master: shutdown",
+  "priority": "3",
+  "where": "packages/master/src/confirmations/service.ts:671 (view: waits up to 60 s, knows nothing of a closing master) and packages/master/src/app.ts:777 (preClose reaps idle connections only)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/apib-approval-wait-blocks-shutdown.test.ts"
+  ],
+  "fail": "x closes at once while a controller waits for an approval\nAssertionError: expected { closedInTime: false, onCloseHooksRan: false } to deeply equal { closedInTime: true, onCloseHooksRan: true }\ncontrol passes: without a waiting call the same app closes at once",
+  "reach": "1. A controller session makes a call that needs the owner's confirmation (remove a node, exec, a delete). 2. Its CLI waits for the answer with GET /confirmations/:id?wait=60, again and again for 120 s (--approval-wait). 3. The owner restarts or updates the master: SIGTERM, app.close(). Fastify runs the preClose hooks (node connections are closed), then waits for all requests in flight; the waiting call has up to 60 s left. 4. After VIBEM_SHUTDOWN_TIMEOUT_MS (30 s) installShutdown() calls exit(1).",
+  "impact": "For up to 30 s the master takes no connections although it could be back in seconds. When the limit is hit, no onClose hook has run: running jobs are cut off as in a crash (the attempt counts, see DECISIONS on crash recovery), the outbox and the timers are not stopped in order, db.close() and the lock release are skipped, and the container ends with exit code 1. While it waits, the job runner still starts new jobs.",
+  "expected": "Comment on the preClose hook (VM-331): closing must not hang on open connections. DECISIONS (jobs): a graceful shutdown does not count the attempt, which needs the onClose hooks to run.",
+  "fix_hint": "Wake all waiters of the confirmation service in a preClose hook, so they answer with the current state. As a net for every other long answer (git packs, MCP calls of 60 s, the exec long-poll), close the remaining connections some seconds before the shutdown limit, and stop the job runner in preClose.",
+  "dup_check": "bugs-dec.txt (shutdown, graceful, long poll). VM-331 closed the case of idle keep-alive connections; VM-1376 and VM-329 are test flakes of the same function; VM-2381 is the CLI side of a restart.",
+  "regression_of": "VM-331",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/app.ts",
+   "packages/master/src/confirmations/service.ts",
+   "packages/master/src/server.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "Read the waiting read of a confirmation (up to 60 s in one request, not woken by a closing master) and the close hooks of app.ts, which close idle connections only, so a request in flight holds the shutdown until its answer. The test closes a real listening app during such a wait and it does not end in time; the control without a waiting request does. Objection tried: the hard end after 30 s is harmless. Jobs that ran then count as crashed attempts and the database is not closed in order, though SQLite recovers from that."
+ },
+ {
+  "slug": "nodb-host-secret-newlines",
+  "task": "VM-2416",
+  "artifact": "01MAF6NQ8ESMR8JJNXDYG985Z3",
+  "title": "A secret with line breaks (SSH key, certificate, JSON key file) reaches a host run broken: each line break arrives as the two characters \\n",
+  "area": "node host runtime",
+  "priority": "2",
+  "where": "packages/node/src/host/runtime.ts, envFileLine() (about :288): a line break is written as backslash and n; used by start() for the unit's EnvironmentFile. packages/node/src/host/runtime.test.ts:130 asserts the wrong form.",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-host-secret-newlines.test.ts"
+  ],
+  "fail": "a multi-line secret arrives with its line breaks: Expected \"-----BEGIN KEY-----⏎AAAA⏎BBBB…\", Received \"-----BEGIN KEY-----\\nAAAA\\nBBBB\\n…\" (one line with backslash-n)",
+  "reach": "1. The vault holds a secret with several lines, for example an SSH key (a secret type of its own), and allows it to a project. 2. The project uses the host runtime on a Linux node. 3. The node writes the secrets of the run to a file that systemd reads (EnvironmentFile). It writes each line break as backslash and n. 4. Inside double quotes systemd turns only an escaped quote, backslash, backtick and dollar sign back; any other backslash stays. 5. The agent gets one long line with \"\\n\" in it.",
+  "impact": "Every secret with several lines is unusable in host runs on Linux: ssh, openssl and cloud tools refuse the key. The same secret works in Docker runs and on a Mac, so the cause is hard to find. It happens every time.",
+  "expected": "Every runtime hands the secrets of a run over unchanged, as Docker runs and Macs do (SPEC section 3.4: secrets go through a 0600 EnvironmentFile).",
+  "fix_hint": "Write the line break itself inside the quotes and keep the escapes of backslash, quote and dollar sign; the backtick needs none. Correct the unit test that states the wrong form.",
+  "dup_check": "grep newline/secret in bugs-dec.txt; vibem task similar --all; findings.json. Closest: VM-2280 (redaction of vault values with line breaks in transcripts), another place.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/node/src/host/runtime.ts",
+   "packages/node/src/host/runtime.test.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "I called the function of the installed libsystemd 252 that reads such files with a value of today's form: it returned backslash and n. With real line breaks inside the quotes the same function returned the original value, also with quotes, dollar signs, backslashes, backticks and empty lines in it, and systemd accepts a variable with line breaks as valid. The parser in the test gives the same results. Docker runs send the values base64-encoded and a Mac passes them directly, so only Linux host runs are affected. The existing unit test only repeats the implementation; no decision asks for this form. VM-2280 is about hiding such values in transcripts, another place."
+ },
+ {
+  "slug": "nodb-host-setup-cannot-be-stopped",
+  "task": "VM-2417",
+  "artifact": "01MAF6NQDZ0ZXPCDQXMZ3TJSH6",
+  "title": "A host run whose setup script hangs cannot be stopped or killed and has no time limit; every other host run of the project waits with it",
+  "area": "node host runtime",
+  "priority": "2",
+  "where": "packages/node/src/runs.ts, execute() (about :3958): waits for the setup script without the run's stop signal and before the session's handle exists; stop() (about :2633) then only sets that signal and answers \"delivered\"; the time limit starts after the session has started (about :4083). packages/node/src/host/setup.ts, HostSetups.ensure()/execute(): keeps the script's handle to itself, no time limit, one shared execution for all waiting runs.",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-host-setup-cannot-be-stopped.test.ts"
+  ],
+  "fail": "a stop while the setup script hangs ends the run: expected [] to deeply equal [ 'stopped' ]",
+  "reach": "1. The owner sets a host setup script or a root setup script, or the repo has `.vibemachine/setup.sh` (which agents write). 2. The script waits for ever: a tool asks a question, a download has no timeout, a server starts in the foreground. 3. The run stays in the step \"tools\". Stop and Kill reach the node, which finds no session to stop and answers yes; the master notes the request and waits for an end that never comes. 4. The time limit of the run is not running yet. 5. Every later host run of the project with the same script joins the same execution and hangs too. The root script is shared by all projects of the node.",
+  "impact": "The run shows as starting for good and keeps its tasks and its slot. Stop and Kill do nothing. More runs pile up behind the same script. Only a restart of the node ends it, and the next run starts the same script again. Only host runs with a setup script that hangs.",
+  "expected": "Comment of the node's stop(): \"before its container started the run is abandoned\". A stop during the clone, the image build or the wait for an account does that already. A failed script \"fails the run before the session\" (SPEC section 3.4).",
+  "fix_hint": "Give each waiting run its stop signal: a stopped run stops waiting at once, and the script is stopped when nobody waits for it any more. Give the script a time limit (that of the run, or a fixed one) after which it counts as failed.",
+  "dup_check": "grep setup/host in bugs-dec.txt; vibem task similar --all \"host setup script hangs run cannot be stopped\"; findings.json. Closest: VM-33/VM-35 (the feature), no bug.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/node/src/runs.ts",
+   "packages/node/src/runs.test.ts",
+   "packages/node/src/host/setup.ts",
+   "packages/node/src/host/setup.test.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "M",
+  "verification": "I read the start of a run, stop(), the shared execution of the scripts and the master's side. I looked for something else that ends such a run and found nothing: the unit has no time limit of its own, the master only ends \"starting\" runs when their node restarts or stays away, and a second Stop or a Kill takes the same path. The clone, the project image and the wait for an account all get the stop signal; the setup script is the one step without it. The repro uses the real run executor, host runtime and setup code on a fake systemd; it fails on the missing end, and the control with a script that finishes passes. No open or done task covers it."
+ },
+ {
+  "slug": "nodb-host-systemctl-answers",
+  "task": "VM-2418",
+  "artifact": "01MAF6NQCEZW9Q6A0HNZP2S1HW",
+  "title": "Host runs: the node ignores failed systemctl calls. One failed status call ends a run as \"succeeded\" while its agent works on, and on older systemd a stop has no effect",
+  "area": "node host runtime",
+  "priority": "2",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. The run shows as succeeded in the middle of its work, and the master merges the commits it has so far. The agent goes on without anyone watching: it spends the owner's limits and works in a deleted folder, so its uncommitted work is lost. Stop has no effect any more, and a restart of the node does not end the agent either, as the notes are gone. A setup script hit by it counts as done and never runs again, although it was still running. Rare per call, but a single failed call in hours is enough. Host runs on Linux only.\n2. Host runs on such a machine go on and spend until the agent finishes by itself. Rare today: the native release needs a newer system than Ubuntu 22.04 (docs/INSTALL-NATIVE.md), so only a node started from source gets there.",
+  "reach": "\n1. 1. A project uses the host runtime on a Linux node. 2. For the whole run the node asks systemd about twice a second whether the unit still runs, each time with a new process. 3. One of these calls fails. Examples: systemd restarts itself (every update of the Debian packages systemd and libc6 does that) and drops its connections; systemd answers too late on an overloaded machine; the process cannot be started for lack of memory or process slots. 4. The failed call prints nothing. The node takes that for \"the unit is gone\", and \"gone\" for \"ended with code 0\". 5. The node deletes the notes about the unit, pushes what is committed, reports the run as succeeded and deletes the session folder.\n2. 1. A node on a machine with systemd 249 to 251 offers the host runtime; nothing checks the version for this (VM-714 made the start work there on purpose). 2. Stop, Kill, a time limit or a budget ends a host run. 3. The option `--kill-whom` exists since systemd 252; older versions call it `--kill-who` and refuse the call. 4. No signal is sent, neither the soft nor the hard one, and the node waits for the end of the unit.",
+  "where": "\n1. packages/node/src/host/runtime.ts, attach(): the poll loop `ended` (about :671-683) never reads the exit code of `systemctl show`, so an empty answer reads as \"unit gone\"; `done` (about :694-742) starts from exit code 0 and keeps it, also when its own `show` says the unit still runs. Same reading in adopt() (:646) and start() (:602-615). packages/node/src/runs.ts, outcomeOf(): exit code 0 without a result of the agent counts as succeeded.\n2. packages/node/src/host/runtime.ts, stop() in attach() (about :783-796): `systemctl kill --kill-whom=all`, twice; the result is not looked at. packages/node/src/host/runtime.test.ts:408-415 asserts the option.",
+  "fail": "\n1. Runtime: expected { unitAlive: true, reportedAsEnded: true, stateKept: false, exitCode: 0 } to deeply equal { unitAlive: true, reportedAsEnded: false, stateKept: true, exitCode: 3 }\nNode agent: exits [ \"succeeded: agent finished\" ], workspace [ commits, push vibem/run-…, release ], stopTaken false, aliveAfterStop true; expected no exit, no workspace call, and a stop that ends the agent. Both controls (no failed call) pass.\n2. expected { stopped: 'still running 2 s after a stop with 0.1 s of grace', processAlive: true } to deeply equal { stopped: 'stopped', processAlive: false }; the control with systemd 252 passes",
+  "expected": "\n1. The exit of a unit comes from systemd (SPEC section 6.1 step 4, VM-1673; comment of adopt(): \"a unit that exited 0 is gone, which reads as exit 0\"). A call that failed says nothing about the unit: the node must ask again.\n2. \"Stop = SIGINT to the whole cgroup, SIGKILL after the grace\" (SPEC section 3.4, which names Ubuntu 22.04 as handled).",
+  "fix_hint": "\n1. Use one helper for all status calls: an exit code other than 0, or an answer without LoadState, means \"unknown\", so ask again and log it once. For a unit that is really gone systemd answers LoadState=not-found with exit code 0. Do not finish the run while the second call still says that the unit runs.\n2. Leave the option out: \"all\" is the default in every version. Log a kill call that failed, and try again before giving up.",
+  "verification": "\n1. I read start(), adopt(), attach() and the code of the node that finishes a run, and looked for a second check: there is none, one empty answer is enough, and exit code 0 without any result of the agent counts as success. I added a second test with the real run executor: one failed call gives \"succeeded: agent finished\", a push of the branch and the release of the folder; after that a stop finds no run and the agent lives on. The master merges the branch of every succeeded run (MERGED_OUTCOMES in runs/merge.ts). That such calls fail is backed: the installed systemctl 252 prints nothing and exits with 1 when it cannot reach systemd, exactly what the test returns; Debian's package scripts for systemd and libc6 re-execute systemd on an update; and the source of systemctl says that a re-execution drops the connection. A live hit could not be tried here (no booted systemd)..\n2. The source of systemctl 249 lists only `--kill-who`, and the manual page of Ubuntu 22.04 has only that name and says \"If omitted, defaults to all\". An unknown option ends the installed systemctl with \"unrecognized option\", as the test assumes. I looked for a guard: the runtime check asks for no version, and the result of the call is dropped. The two calls in stop() are the only places with this option. The native install does not run on such systems, so priority 3 stays. Same function and same missing check as the failed status call, so both go into one task.",
+  "dup_check": "\n1. vibem task similar --all, grep systemctl/host in bugs-dec.txt, findings.json. Closest: VM-2285 (a reboot makes the unit really disappear; its fix would still leave the agent running and delete its folder here).\n2. grep systemd/Ubuntu in bugs-dec.txt; vibem task similar --all. Closest: VM-714 (the start on the same systemd versions; the stop was not looked at). Was lead 9 of node-notes.md.",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-host-failed-status-call-ends-run.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-host-failed-status-call-ends-run-node.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-host-stop-ignored-old-systemd.test.ts"
+  ],
+  "paths": [
+   "packages/node/src/host/runtime.ts",
+   "packages/node/src/host/runtime.test.ts"
+  ],
+  "regression_of": "VM-714",
+  "evidence": "none",
+  "acceptance": [
+   "The exit of a unit comes from systemd (SPEC section 6.1 step 4, VM-1673; comment of adopt(): \"a unit that exited 0 is gone, which reads as exit 0\"). A call that failed says nothing about the unit: the node must ask again.",
+   "\"Stop = SIGINT to the whole cgroup, SIGKILL after the grace\" (SPEC section 3.4, which names Ubuntu 22.04 as handled)."
+  ]
+ },
+ {
+  "slug": "nodb-mac-host-sessions",
+  "task": "VM-2419",
+  "artifact": "01MAF6NQR0QW3MB4JZXSNFX1PF",
+  "title": "Host sessions on a Mac: a program left in the background keeps a finished setup script or session open, and a restarted node can kill a program that is not its own",
+  "area": "node host runtime",
+  "priority": "3",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. With a setup script the run hangs in the step \"tools\" and cannot be stopped (nodb-host-setup-cannot-be-stopped); every host run of the project on that Mac hangs too, also after a restart of the node, as the script runs again. A finished Claude session only ends 5 minutes late, when the node stops what it left behind. A session without live input (Codex) stays until its time limit or a stop. Only on Macs, and only when the background program did not redirect its output.\n2. An app or a service is killed without a word, and unsaved work in it is lost. With the recommended install (services of the owner's user) this can be any program of the owner; a system install runs as a user of its own and reaches only its own programs, unless it was installed to run as root. Rare: it needs a session that was cut off and a number that is taken again.",
+  "reach": "\n1. 1. A Mac node runs a setup script (`host_setup` or `.vibemachine/setup.sh`) or a session. 2. It starts a program in the background that keeps writing to the same output, for example `server &`. 3. The script ends, but its output stays open, so the node does not see the end. 4. The step that would kill the background program, and so close the output, comes after that wait.\n2. 1. A Mac node runs a session; a file holds the number of its process group. 2. The Mac loses power, crashes or restarts, or the node is killed and stays off for a long time. The file stays. 3. The system gives process numbers out again, after a restart from the start. 4. When the node starts, it kills the group with the stored number. Most apps and services on a Mac lead a group of their own, so one of them can have that number. This is most likely when the session had a low number, that is, when it was started soon after a boot.",
+  "where": "\n1. packages/node/src/host/darwin.ts, start() (about :343-349): the end of a session is the `close` event of its process, which waits for everybody who holds its output; the rest of the group is killed only after that (about :360-363).\n2. packages/node/src/host/darwin.ts, reapOrphans() (about :525) and killLeftover() (about :495): SIGKILL to the stored group number without any check; the state file written by start() keeps only that number.",
+  "fail": "\n1. the session ends with its main process: expected 'not ended after 3000 ms' to match object { exitCode: +0 }; a project's setup script that starts a server does not block its runs: the same\n2. AssertionError: expected false to be true (the foreign program is gone), twice: the reaping at the start of the node, and a new session of the same run. The control passes: the session the node left behind is ended.",
+  "expected": "\n1. \"What the session left running in its group goes with it, as with a unit's cgroup\" (comment in host/darwin.ts). On Linux the end of the main process ends the unit and what is left in it.\n2. VibeMachine never stops what it did not start (CLAUDE.md, hard rule 1). The comment of reapOrphans says \"Sessions of runs that are not active\": only its own.",
+  "fix_hint": "\n1. React to the `exit` event of the process: kill the rest of its group then; the output closes and `close` follows with everything read. Close the pipes by hand after a few seconds for a program that left the group.\n2. Store the start time of the session's process and the boot time with the number, and kill the group only when both still match. After a reboot only the file is removed.",
+  "verification": "\n1. I ran the repro here on Linux: the class uses only Node's process events, which are documented to behave the same on a Mac (`close` comes after the end of the process and of its output). The control with redirected output passes, both cases with inherited output hang. I checked what frees a run and corrected the claim: after the final result of a Claude session the node stops leftovers after 5 minutes and the run succeeds, so sessions are only late. What stays stuck is the setup script, which has no stop and no time limit. That needs a Mac and a script of this kind, so I lowered the priority from 2 to 3.\n2. I read start(), killLeftover(), list() and reapOrphans(): the number is the only thing stored and nothing else is checked. I rewrote the repro so that the state file is the one the runtime itself writes and only the number is changed, and added a control that a real leftover is still ended; two tests fail on the killed program. Three claims were too strong and are corrected: a Mac system service does not run as root by default, reuse of the number is not likely for every restart, and session folders are not kept by it, because the reaping removes the file first. Whether macOS hands out exactly such a number could not be tried here; that numbers are reused after a restart is how every Unix works. Priority lowered from 2 to 3 because it is rare.",
+  "dup_check": "\n1. grep darwin/background in bugs-dec.txt; vibem task similar --all; findings.json. Closest: VM-2369 (flaky darwin test about stopping the group), VM-596 (Docker, done).\n2. vibem task similar --all; grep darwin/macos/pid in bugs-dec.txt; findings.json. Closest: VM-2383 (lock files of the master and of accounts after a power cut: the same mistake in other files, no program is killed there).",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-mac-background-child-holds-run.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-mac-kills-foreign-process-group.test.ts"
+  ],
+  "paths": [
+   "packages/node/src/host/darwin.ts",
+   "packages/node/src/host/darwin.test.ts"
+  ],
+  "regression_of": "",
+  "evidence": "none",
+  "acceptance": [
+   "\"What the session left running in its group goes with it, as with a unit's cgroup\" (comment in host/darwin.ts). On Linux the end of the main process ends the unit and what is left in it.",
+   "VibeMachine never stops what it did not start (CLAUDE.md, hard rule 1). The comment of reapOrphans says \"Sessions of runs that are not active\": only its own."
+  ]
+ },
+ {
+  "slug": "repo-job-queue-busy-loop",
+  "task": "VM-2420",
+  "artifact": "01MAF6P0A0A7HQJA40J21WQ7WE",
+  "title": "While a long master job runs and the retry time of another job has passed, the job queue wakes up about 600 times a second and keeps the master busy until the long job ends",
+  "area": "jobs",
+  "priority": "3",
+  "where": "packages/master/src/jobs/service.ts, schedule() (about :412-436): the first branch checks for a free slot, the second arms the timer for the next retry without that check, and a time in the past gives a delay of 0; tick() (about :378) returns at once without a free slot.",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/repo-job-queue-busy-loop.test.ts"
+  ],
+  "fail": "AssertionError: expected 1000 to be less than or equal to 1 (the timer fired 1000 times, the limit of the test, without the clock moving)\nMeasured with real timers and an in-memory database: 1856 wake-ups and 1.2 s of CPU time in 3 s (first reader: 2071 and 0.98 s).",
+  "reach": "1. The main job queue runs one job at a time (SPEC section 17.20). 2. A job fails and waits for its next try (2 s to 5 min: cleanup, backup, mirror push, vulnerability scan, package index), or it puts itself off (the tool installation on a node without a run image: 1 to 15 min). 3. Meanwhile a long job takes the only slot, for example an image build, a backup or a tool installation. 4. The time of the retry passes. The timer fires, nothing can start, and the queue sets the timer to 0 ms again. This repeats until the long job ends.",
+  "impact": "More than a third of a CPU core on a fast machine, more on a small board, for the minutes the long job takes: exactly while an image build or a backup already loads the machine. Each round asks the database on the master's only thread, so requests and node messages get slower. Nothing is lost. The queues of pipeline runs and node updates are not affected, as their jobs are never retried.",
+  "expected": "Comment of schedule(): \"Arms the wake-up timer: now when work is runnable, else at the earliest backoff expiry.\" Without a free slot nothing can run, and the end of the running job calls schedule() anyway.",
+  "fix_hint": "In schedule(), set no timer while all slots are taken; the end of the running job arms it again.",
+  "dup_check": "grep of bugs-dec.txt and findings.json for job, queue, cpu, spin, busy, loop; vibem task similar --all \"job queue busy loop timer cpu\". Closest: VM-1130 (done, node.update blocked the slot), VM-2234 (done, refetch storm of the web app). None matches.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/jobs/service.ts",
+   "packages/master/src/jobs/service.test.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "I read schedule(), tick(), execute(), finish() and the two database queries. Nothing else slows the loop down: the delay is computed from a time in the past for as long as the slot is taken. I repeated the measurement with real timers and got the same size of numbers. The state is normal use: the default is three tries per job, and one slot is the documented setting. One claim was wrong and is gone: pipeline runs have a single try and are never put off, so their queue has no retry time and cannot loop. No matching task, open or done."
+ },
+ {
+  "slug": "nodb-gc-deletes-cache-of-live-run",
+  "task": "VM-2421",
+  "artifact": "01MAF6RH2K15N2T8Q9M8F74JJ7",
+  "title": "The node's disk cleanup can delete the package cache of a running session when its project is paused, or when its only session was started more than a week ago",
+  "area": "node disk cleanup",
+  "priority": "3",
+  "where": "packages/master/src/nodes/disk.ts:73-93 (gcInput(): every project that is not `active` with a run created in the last 7 days is `inactive`; the live runs go only into `active_runs`), packages/node/src/disk.ts:207-208 (candidates(): the caches step does not look at `active_runs`; the workspaces step does)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-gc-deletes-cache-of-live-run.test.ts"
+  ],
+  "fail": "a paused project keeps the cache its running run works with: expected [ '/d/cache/<project>' ] to deeply equal []; the same for a controller started 8 days ago; the control passes",
+  "reach": "1. A project is paused while its runs go on (Pause lets them finish, a pause point fires, the owner writes to a chat of a paused project), or its only session of the week is a controller or chat that was created before (`runs.list({ since })` filters by created_at, and one controller run lives for weeks). 2. The node's disk use passes 90 % of its budget, or its caches their own budget, and the master sends disk.gc by itself (at most every 10 minutes). 3. The images do not free enough, and the caches step removes `<data>/cache/<project id>`, which the session has mounted at /vibem/cache.",
+  "impact": "The package cache is removed under a working session, so a build in it can fail with missing files. Rare: the node must be above 90 % of its disk budget, removing old images must not free enough, and the project must be paused with a run still going, or have no session younger than 7 days. The effect on the build inside the session was not tried.",
+  "expected": "What a live session uses is not removed: the cleanup already spares images in use and workspaces with an active session, and active runs of a paused project go on (SPEC). SPEC section 4.7.1 defines \"active\" only as \"status active with a run in the last 7 days\" and did not think of live runs; the fix should add them there.",
+  "fix_hint": "Master: count a project with a queued, starting or running run as `active`, whatever its status and however old the run (and use the last activity instead of created_at). Node: also skip the caches of projects that have a live session on this node.",
+  "dup_check": "grep disk/cache/gc in bugs-dec.txt; vibem task similar --all \"disk GC removes cache of paused project\"; findings.json. Closest: VM-132/VM-134 (the feature). SPEC 4.7.1 calls everything but active projects inactive; it does not say that live runs lose their cache.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/nodes/disk.ts",
+   "packages/master/src/nodes/disk.test.ts",
+   "packages/node/src/disk.ts",
+   "packages/node/src/disk.test.ts",
+   "docs/SPEC.md"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "I read both sides. The master sends the list of live runs, but the node uses it only for the step that removes workspaces, not for the caches. The \"last 7 days\" go by the creation of a run, not by its activity. The code follows the wording of SPEC 4.7.1, so I checked whether this is intended: nothing there says that live runs may lose their cache, and the same SPEC lets the runs of a paused project go on. The repro uses the real database and both real functions; both cases fail on the removed cache, and the control passes. Several rare conditions must meet and nothing but a cache is lost, so I lowered the priority from 2 to 3."
+ },
+ {
+  "slug": "nodb-commits-off-run-branch-lost",
+  "task": "VM-2422",
+  "artifact": "01MAF6RH301RSTKK5923X9B9QY",
+  "title": "Commits a run made on another branch or on a detached HEAD are deleted at its end without a word: the run succeeds with \"nothing to push\"",
+  "area": "node workspace, post-run git",
+  "priority": "2",
+  "where": "packages/node/src/runs.ts:4714-4760 (postRun(): `if (found.length === 0) continue`), packages/node/src/workspace.ts:1357-1395 (commits() looks at the run branch only; a missing branch gives [] too), then release() at runs.ts:4400",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-commits-off-run-branch-lost.test.ts"
+  ],
+  "fail": "work committed on a branch of the agent is pushed or reported: expected { outcome: 'succeeded', workKnown: false } to deeply equal { outcome: 'succeeded', workKnown: true }; the same for a detached HEAD; the control on the run branch passes",
+  "reach": "1. The agent leaves `vibem/run-<id>`: a project rule or a habit makes it start a feature branch (`git checkout -b feature/x`), or it ends on a detached HEAD after a rebase, a bisect or `git checkout <sha>`. 2. It commits there and finishes with an ok result. Its own push to that branch is refused (only the run branch may be pushed, VM-806), with the advice that the platform pushes after the run. 3. Post-run git finds no commit on the run branch, reports the step `push` as ok with \"nothing to push\" and the session folder is removed. The salvage of a lost run reads the same branch.",
+  "impact": "Finished and committed work is gone, and nothing says so: no git error, no note, and the run counts as succeeded. How often agents leave the run branch is not measured. When it happens, nothing can be recovered.",
+  "expected": "Committed work is not deleted silently. SPEC section 6.1 has a list of git errors in the report of a run's end for what could not be pushed; it should name such commits. Neither SPEC nor DECISIONS has a rule for commits on other branches: they only say that the node pushes the run branch and that agents cannot push elsewhere. The fix should add that rule to the SPEC.",
+  "fix_hint": "When the checked-out HEAD, or another local branch, has commits that neither the run branch nor any origin branch contains: if the run branch is an ancestor of HEAD, take HEAD as the run branch; otherwise add a git error that names the branch and its commits, and keep the session as for a failed push (VM-2283). Read HEAD and refs only after assertPlainGitDir().",
+  "dup_check": "grep branch/detached in bugs-dec.txt; vibem task similar --all; findings.json. Closest: VM-2283 (a push that failed) and VM-155 (salvage of lost runs). The rule of VM-2283, \"delete the folder only when everything was pushed\", does not help here unless it also looks at other branches: the run branch has nothing to push and nothing fails.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/node/src/workspace.ts",
+   "packages/node/src/workspace.test.ts",
+   "packages/node/src/runs.ts",
+   "packages/node/src/runs.test.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "M",
+  "verification": "I read the code after a run: the list of commits is taken from the run branch only, an empty list skips the repo without an error, and the session folder is released whatever the result. The repro uses the real workspace code, real git and the real run executor; both cases fail because the work is neither on the server nor reported, and the control on the run branch passes. I compared it with VM-2283: there a push fails, here nothing fails, so it is a task of its own, best done after VM-2283. SPEC and DECISIONS promise nothing explicit for other branches; I corrected the field \"expected\", which read more into DECISIONS than it says, and removed a claim about the run prompt that I could not find."
  }
 ]
