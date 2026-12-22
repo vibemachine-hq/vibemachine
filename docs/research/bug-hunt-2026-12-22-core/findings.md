@@ -1,8 +1,8 @@
 # Core bug hunt, 22 December 2026 (VM-2222)
 
 Status: **not finished**. The first run stopped early on the platform's context limit; the next run continues from here.
-**2 findings are filed** (0 P1, 1 P2, 1 P3) as bug tasks in M30 with the label `bug-hunt`, **all in the backlog**: the
-owner reviews the list before any of them becomes ready (decision of 2026-12-22). **20 more are proven by a failing test
+**6 findings are filed** (4 P1, 1 P2, 1 P3) as bug tasks in M30 with the label `bug-hunt`, **all in the backlog**: the
+owner reviews the list before any of them becomes ready (decision of 2026-12-22). **33 more are proven by a failing test
 but not yet read a second time or filed** (table "Proven candidates"). No product code was changed.
 
 ## Method
@@ -20,6 +20,10 @@ but not yet read a second time or filed** (table "Proven candidates"). No produc
 
 | Task | Prio | Area | Finding | Reproduction | Evidence |
 |---|---|---|---|---|---|
+| VM-2228 | P1 | rights / project isolation | A project controller can change another project's package list: with ?project=<own> the route guard checks the query, but the handler acts on the project in the body | `repro/rights-packages-query-project-bypass.test.ts` | `01MAEQGR16E7B6MDSAJ2WTVYGG` |
+| VM-2229 | P1 | rights / terminals | An attached terminal (owner shell, root on a node) stays usable after its session signed out or its token was revoked | `repro/rights-terminal-survives-signout.test.ts` | `01MAEQGTKS10EB7CRF5EVSMPQW` |
+| VM-2230 | P1 | pipelines / permissions / history | POST /history/revert on a pipeline skips the pipeline rules: the global controller can rewrite and re-enable the owner's global pipeline | `repro/integ-history-revert-pipeline-rights.test.ts (2 failing tests; control: the owner's revert passes)` | `01MAEQGTCJ8TAS09EZQ6N78QE7` |
+| VM-2231 | P1 | Installer (macOS, Docker Compose) | install.sh on macOS: the documented curl \| sh stops after 'Pulling the images' with exit code 0 and starts nothing, because docker compose run reads the rest of the script | `repro/inst-macos-curl-pipe-install-stops.test.ts` | `01MAEQGTKYX5EE6CS7SRC5Q6XN` |
 | VM-2226 | P2 | Chat follow-ups / controller delivery after a master restart | A due chat follow-up or progress card is lost when the sleeping controller session cannot wake (its node is not connected yet), e.g. at every master start | `repro/run-sleeping-session-followup-lost.test.ts` | `01MAEQ5Z2SCNC1PFJ8Z7NVWY13` |
 | VM-2227 | P3 | Git webhooks and provider polling | A push the poller already reported is reported again when its webhook delivery arrives late: a merge pipeline deploys the same commit twice | `repro/lead-late-webhook-push-reported-twice.test.ts` | `01MAEQ68FKNCZETAHKWGEKBX5N` |
 
@@ -29,10 +33,15 @@ Each has `candidates/<slug>.json` with every field of the task. The priority is 
 
 | Candidate | Prio | Finding |
 |---|---|---|
-| `inst-macos-curl-pipe-install-stops` | P1 | install.sh on macOS: the documented `curl … \| sh` stops after "Pulling the images" with exit code 0 and starts nothing, because `docker compose run` eats the rest of the script |
-| `integ-history-revert-bypasses-pipeline-rules` | P1 | `POST /history/revert` on a pipeline skips the pipeline rules: the global controller rewrites and re-enables the owner's global pipeline, and a project controller with `pipelines.edit: deny` changes its project's pipeline |
-| `rights-packages-query-project-bypass` | P1 | A project controller can change another project's package list: POST /packages and /packages/remove with `?project=<own>` pass the project guard and then act on the `project` in the body |
-| `rights-terminal-survives-signout` | P1 | An attached terminal (owner shell, root on a node) stays usable after its session signed out or its API token was revoked: keystrokes still reach the shell and output still streams |
+| `acct-codex-resume-usage-cumulative` | P2 | Every resumed Codex process counts all earlier turns of its thread again: turn.completed reports the thread total, the master adds it as one turn |
+| `acct-login-check-403-api-key` | P2 | The periodic login check turns an API-key account invalid on HTTP 403, although only a 401 may do that |
+| `acct-stale-auth-error-new-credential` | P2 | A refusal of the old credential marks the account invalid again after the owner stored a fresh one |
+| `cli-failed-repo-exits-zero` | P2 | vibem run push exits 0 when the push of a repo failed; git webhooks install and registry test also report a failure with exit 0 |
+| `cli-provision-exec-quoting` | P2 | vibem provision exec joins its words without quoting, so an argument with a space runs as a different root command |
+| `cli-terminal-escapes` | P2 | vibem issue show and run log print outside text with raw terminal escape codes |
+| `data-explicit-null-lost` | P2 | Settings switched off with an explicit null (scheduled backups, a lifted budget) are lost by a settings import and by a project template: the key is removed, so the default or the global value applies again |
+| `data-import-into-config-no-history` | P2 | Importing an archive into an existing project overwrites its config and definition of done without a new version or history entry: the old settings cannot be brought back and a stale edit is accepted |
+| `data-import-repo-pull-request-mode` | P2 | A project import drops each repo's pull request mode and issue sync: a kept repo arrives as `direct` with issue sync off, and no note says so |
 | `git-provider-refusal-taken-as-conflict` | P2 | A merge that GitHub, GitLab or Gitea refuses through its merge API (rulesets, required checks or reviews, branch protection) is not treated as refused: on GitHub it becomes a merge conflict and merge runs repeat, on GitLab and Gitea the unmerged task goes to test runs |
 | `inst-rerun-resets-port` | P2 | Running install.sh again without --port moves a master installed on another port back to 3100: the port is not read back from .env, and the busy-port check is skipped because the master runs |
 | `integ-health-item-never-resolved-with-scope-gap` | P2 | The "Integration X is failing" inbox item stays open for ever when the integration also lacks a role scope: recovery lands on `degraded`, and only `ok` resolves it |
@@ -45,12 +54,67 @@ Each has `candidates/<slug>.json` with every field of the task. The priority is 
 | `sched-merge-status-cancelled-holds-review` | P2 | Cancelling a merge task by a status edit (vibem task set --status cancelled, PATCH status) keeps it as a dependency of the run's review tasks: no test run ever takes them and a rejected one is no dev work |
 | `sched-owner-wait-dependency-deadlock` | P2 | A review task whose dependency waits for the owner (owner check, open approval) still counts as test work: direct mode deadlocks past cycle.max_hours, the review-queue limit pauses dev and pause-after-cycle never ends |
 | `sched-recurring-pause-point-restart` | P2 | A recurring pause point pauses the project again after every master restart although its condition never stopped holding |
+| `acct-failed-session-proves-login` | P3 | A session that failed without reaching the provider counts as proof of the login (checked_at / last_ok_at) |
+| `cli-account-login-wait-json` | P3 | vibem account login --wait --json prints a plain "Logged in" line after the JSON, so stdout is not JSON |
+| `cli-empty-number-is-zero` | P3 | An empty value of a number option counts as 0: task set --attempts "" resets the count, and node set --max-runs "" uses the same parser |
+| `cli-json-hides-failed-items` | P3 | With --json, node update-packages --wait and container prune --apply exit 0 although the work failed; without --json they exit 1 |
+| `cli-milestone-check-note-dropped` | P3 | vibem milestone check --note is accepted as "same as -m" but the note is silently dropped |
+| `cli-repeated-filter-last-wins` | P3 | Two --filter options on one field silently keep only the last: --filter status=ready --filter status=backlog lists backlog only |
+| `data-revert-task-cycle` | P3 | Reverting a task to an older version can make two tasks depend on each other, or be each other's parent |
 | `integ-health-old-failed-send-blocks-recovery` | P3 | A notification channel whose failed send was cleared by a passing Test stays degraded (then failing) after any later single failed check, although every following check passes |
 | `rights-confirm-running-after-restart` | P3 | An approved call whose execution a master restart interrupts blocks that call for ever: every repeat answers "the owner already approved this call: the master executes it", nothing runs and the owner is never asked again |
+| `run-pending-stop-drops-queued-exit` | P3 | A stop pending from a disconnect can end a run before its queued exit is read: the branch the node pushed is never merged |
 | `sched-device-runbook-run-now-paused` | P3 | The owner's Run now on a device-triggered runbook's question is refused in a paused project (VM-2019 fixed only scheduled runbooks) |
 | `sched-snooze-lost` | P3 | 'Ask again in 24 h' on a scheduled runbook's question is lost with the next config change or master restart: the question comes back at the next cron time, days later |
 
 ## Details
+
+### VM-2228 · P1 · A project controller can change another project's package list: with ?project=<own> the route guard checks the query, but the handler acts on the project in the body
+
+- **Open path or regression of:** VM-895
+- **Impact:** A controller confined to one project adds packages to, or removes them from, `packages.project` of any other project. The control test without the query gets 403, so the isolation is meant to hold here.
+- **How it happens:** 1. A `controller:<shop>` token (every project controller session has one). 2. It sends POST /api/v1/packages?project=shop with body {attrs, project: "blog"}. The route has no query schema, so the extra parameter is not refused. 3. The guard resolves the target from the query (its own project) and lets the call through. 4. The handler uses the body's project. The CLI never sends the query, so this takes a hand-made request (an agent with curl, or one steered by untrusted content).
+- **Where:** packages/master/src/auth/authorize.ts:99 `resolveTarget()` (`?project=` wins over the body's project, also on routes that define no query) with packages/master/src/api/packages.ts:28 `listProject()` and :93, :96 (trust the guard and pass `body.project` on) → packages/master/src/packages/service.ts:949 `edit()`, :961 `config.patchProject()`, no caller check
+- **Failing assertion:** AssertionError: expected { status: 200, …(1) } to deeply equal { status: 403, blog: [ 'ripgrep' ] } - Expected + Received   {     "blog": [       "ripgrep", +     "jq",     ], -   "status": 403, +   "status": 200,   } --- AssertionError: expected { status: 200, blog: [] } to deeply equal { status: 403, blog: [ 'ripgrep' ] } - Expected + Received   { -   "blog": [ -     "ripgrep", -   ], -   "status": 403, +   "blog": [], +   "status": 200,   }
+- **Expected:** docs/API.md, scopes: a controller:<project> token reaching another project's object (path `:id`, `?project=`, body) is refused with 403; comment of `listProject` (VM-895): "Naming another project is refused by the route guard."
+- **Fix hint:** In resolveTarget() check every project a request names (path, query, body) and refuse when one is not the caller's; besides, let listProject() compare the resolved project with grant.project. createSchedule, createPipeline and callIntegrationOp also take a project in the body and were not checked for the same hole.
+- **Verification:** Confirmed in code, P1 kept (cross-project write). auth/authorize.ts:99 takes the query's project before the body's, POST /packages and /packages/remove declare no query and act on body.project, and packages/service.ts edit() checks no caller. The root cause is the guard, so other routes that name their project in the body may share it (leads in parts/notes/rights-notes.md: schedules, pipelines, integration ops); check them in the same fix.
+- **Duplicate check:** grep -i 'package|tool list' in bugs-dec.txt and vibem task similar "project controller edits another project's package list" --all: closest VM-895 (the shared list without a project, done)
+
+### VM-2229 · P1 · An attached terminal (owner shell, root on a node) stays usable after its session signed out or its token was revoked
+
+- **Open path or regression of:** VM-2011
+- **Impact:** Signing out a lost or shared device, or revoking a leaked owner token, does not take away its open shell: whoever holds it keeps a root-capable shell on the node or in a container for as long as the socket lives, while the UI and every REST call say the credential is dead. The owner has no sign that the shell is still held.
+- **How it happens:** 1. The owner opens a terminal (Workbench, node or container shell) in a browser, or a client attaches with an owner token. 2. That login ends: "Sign out" of the session or of the others in Settings > Security, a password change, logout, a revoked or expired token. 3. GET /terminals/:id/attach checked the owner only at the WebSocket upgrade; the socket has no recheck on input, output or ping and is not in the list `onSessionsEnded` closes. Tested: DELETE /tokens/:id and logout. Token expiry, a password change and signing out other sessions follow from the code (no recheck anywhere), not from a test.
+- **Where:** packages/master/src/api/terminals.ts:33-101 (`owner` preValidation runs once at the upgrade; `attach` never rechecks) and packages/master/src/terminals/service.ts (`attach().input`); nobody listens to `AuthService.onSessionsEnded` except packages/master/src/events/ws.ts:134
+- **Failing assertion:** AssertionError: expected { closed: false, reachedShell: true } to deeply equal { closed: true, reachedShell: false } (owner token deleted with DELETE /tokens/:id: REST with it answers 401, the typed line still reaches the shell; the same after POST /auth/logout of the browser session)
+- **Expected:** docs/DECISIONS.md VM-2011 ("a dead credential closes the stream with code 4401") and VM-2089 (a session sign-out ends its open sockets at once); docs/SPEC.md section 12: a signed-out session or a deleted token no longer has access.
+- **Fix hint:** Move the recheck of events/ws.ts (`authenticated()` by token or session id, `onSessionsEnded`, a 30 s ping) into a shared helper and use it for the terminal attach socket (before each input frame and on the ping, close with 4401). The browser CDP proxy (`/browsers/:id/cdp`) and the preview WebSocket proxy (packages/master/src/api/preview.ts `ws`) check only at the upgrade in the same way (read, not tested) and should use it too.
+- **Verification:** Confirmed in code, P1 kept. api/terminals.ts checks the owner once in preValidation of the upgrade; attach() never looks again, and only events/ws.ts listens to onSessionsEnded. VM-2011 was P1 for the read-only event stream; this one also accepts keystrokes.
+- **Duplicate check:** grep -i 'terminal|sign.out|session.*revok|signed out|token.*revok' in bugs-dec.txt: VM-2011 and VM-2089 (events WebSocket only), VM-401 and VM-1296 (unrelated); vibem task show VM-2011, VM-2089: neither names terminals
+
+### VM-2230 · P1 · POST /history/revert on a pipeline skips the pipeline rules: the global controller can rewrite and re-enable the owner's global pipeline
+
+- **Open path or regression of:** VM-2025
+- **Impact:** An agent can switch a global pipeline the owner disabled back on, with older steps, secrets and triggers, so the next trigger deploys with the owner's global secrets. Limit: only versions that existed can be restored, and `approval`/`runs_may_run` are not restored (documented in RESTORED). An explicit owner deny of `pipelines.edit` has no effect on this path.
+- **How it happens:** 1. The owner has a global pipeline and changes or disables it (each write is a version). 2. The global controller calls `vibem history revert pipeline <id> <version>` (route scope O C, permission `tasks.history_revert`, which it has by default); HistoryService.resolve() only confines project controllers to their project. 3. apply() restores description, enabled, triggers, rules, vars, secrets, steps and rollback_steps of the old version. The same call by a project controller whose `pipelines.edit` the owner denied changes its project's pipeline. In both tests PATCH /pipelines/:id by the same token answers 403 just before.
+- **Where:** packages/master/src/history/service.ts:363 (apply(), case 'pipeline': writes `repos.pipelines.update(id, values)` with no caller rule); route permission is only `tasks.history_revert` (packages/master/src/auth/permission-routes.ts:28), while PATCH goes through PipelineService.mayWrite (packages/master/src/pipelines/service.ts:143) and `pipelines.edit`
+- **Failing assertion:** AssertionError: expected { status: 200, …(2) } to deeply equal { status: 403, …(2) } -   "enabled": false, "status": 403, "url": "https://app.example.com/new" +   "enabled": true, "status": 200, "url": "https://app.example.com/old" AssertionError: expected { status: 200, …(1) } to deeply equal { status: 403, …(1) }
+- **Expected:** SPEC §17.45.6: "Global pipelines are owner-only"; a project controller edits its pipelines "when its permissions allow it (`pipelines.edit`)". Config reverts already follow the PATCH rules (VM-603, VM-2025).
+- **Fix hint:** In HistoryService.revert/undo route a pipeline through the PipelineService's write rule (mayWrite with the caller) and check `pipelines.edit` for it, as restoreLayer does for config.
+- **Verification:** Confirmed in code, P1 kept (authorization bypass). history/service.ts apply() writes repos.pipelines.update() for a pipeline without PipelineService.mayWrite(), which refuses global pipelines to everyone but the owner; the route only asks for tasks.history_revert. VM-2025 closed the same path for config layers only.
+- **Duplicate check:** grep bugs-dec.txt and the earlier findings.md for revert: closest VM-2025 and VM-603 (config layers only). No vibem task similar search was run for this one
+
+### VM-2231 · P1 · install.sh on macOS: the documented curl | sh stops after 'Pulling the images' with exit code 0 and starts nothing, because docker compose run reads the rest of the script
+
+- **Impact:** The documented install on a Mac ends silently and successfully after the pull: .env and the compose files are written, the containers are never started, no URL and no setup code are printed, and scripts see exit 0. The same for a node's join line: it never joins, and its join token stays in .env. Running the line again does the same. Only downloading the script and running it as a file works, which is what CI does (scripts/install-macos-check.sh with a stub docker that does not read stdin), so CI does not see it.
+- **How it happens:** 1. A Mac with Docker Desktop, OrbStack or Colima. 2. The one line of README / docs/INSTALL.md › macOS: `curl -fsSL …/install.sh | sh` (also `| sh -s -- --role node --master … --token …` from Nodes › Add node). 3. sh reads the script from the pipe piece by piece; `compose run` has `--interactive` on by default (-T only drops the TTY), so it forwards the shell's stdin, which is the unread rest of install.sh, to the container. 4. sh then reads end of file and leaves with status 0. Linux does not go through this line (the group is read with stat on the host; the chown step uses `run -d`, which does not attach).
+- **Where:** install.sh:969 (macOS step: `sg="$(compose run --rm --no-deps -T --user 0:0 --entrypoint sh "$role" -c 'stat -c %g /var/run/docker.sock' …)"`, no </dev/null) and install.sh:521 compose()
+- **Failing assertion:** AssertionError: expected { status: +0, started: false, …(1) } to match object { status: +0, started: true } - "started": true, + "started": false The control (the same install.sh run from a file with the same stubs) passes. Checked with the real client too: docker-compose 5.6.1 against a fake Docker API on a private unix socket creates the container with OpenStdin=true AttachStdin=true, and 400 script lines waiting on stdin are all gone after `compose run --rm --no-deps -T … -c 'stat …'` (0 left).
+- **Expected:** docs/INSTALL.md › macOS and the acceptance of VM-2165 ("`curl … install.sh | sh` works on macOS"); install.sh's header gives the pipe as its usage.
+- **Fix hint:** Give the call `</dev/null` (or `--interactive=false`), best in compose() and for every $DOCKER call; and wrap the script in `main() { …; }; main "$@"` so that sh has read all of it before anything runs (also covers a download cut half-way). Let install-macos-check.sh and install-macos.test.mjs run the script through a pipe with a stub docker that reads its stdin on `compose run`.
+- **Verification:** Confirmed in code, P1 kept: the documented macOS install does nothing and reports success. install.sh:969 runs compose run -T without </dev/null while sh still reads the script from the same pipe. The repro uses a stand-in docker that reads stdin as compose run does by default (--interactive is on); not observed on a real Mac. Workaround: download install.sh and run it as a file.
+- **Duplicate check:** grep -i 'install.sh|macos|stdin|pipe' in bugs-dec.txt; vibem task similar "install.sh macOS curl pipe stdin" --all: closest VM-2165 (the macOS installer itself, done; the owner's note there says it works, but the real-Docker check in its handoff ran the script from a file)
 
 ### VM-2226 · P2 · A due chat follow-up or progress card is lost when the sleeping controller session cannot wake (its node is not connected yet), e.g. at every master start
 
@@ -108,3 +172,18 @@ The reviewers' leads, from reading only, are kept per area with what they found 
 
 Every area was started and none was finished. What was read, found sound and not reached is in `parts/notes/`.
 The VM-1993 suspicions are settled (table above).
+
+## Next run
+
+1. `pnpm install --frozen-lockfile`, then `tools/setup.sh`.
+2. File the proven candidates. For each: read the code behind it once more and try to refute it, set `title` (short) and
+   `verification` in `candidates/<slug>.json`, then `node tools/file.mjs file <slug>` from the repo root. It attaches the
+   test log, files the task as **backlog** and moves the candidate into `findings.json`.
+3. Check these before filing: `run-pending-stop-drops-queued-exit` fails only when the test drives the dispatcher
+   directly (with a real master and node agent the branch merged in 3 of 3 runs); `git-provider-refusal-taken-as-conflict`
+   uses scripted provider answers; `node-relay-continuation-no-input` uses a stand-in CLI, not a container.
+4. Continue the hunt from `parts/notes/`, first where nothing was reached: the master's node service, `workspace.ts` and
+   the Docker socket proxy on the node, registry and MCP, kubernetes and portainer targets, webhooks and provider sync,
+   placement and resources, the model catalog diffs (VM-2217, VM-2218).
+5. `node tools/render.mjs` rebuilds `findings.md`. Prefer three or four reviewers at a time to ten: ten used up one
+   run's context in 15 minutes.

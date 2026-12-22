@@ -50,5 +50,112 @@
    "packages/master/src/integrations/git-poll.ts"
   ],
   "verification": "Confirmed with the real poller and webhook handler, P3: it needs a delivery later than a poll pass. Was an unconfirmed suspicion of VM-1993."
+ },
+ {
+  "slug": "rights-packages-query-project-bypass",
+  "task": "VM-2228",
+  "artifact": "01MAEQGR16E7B6MDSAJ2WTVYGG",
+  "title": "A project controller can change another project's package list: with ?project=<own> the route guard checks the query, but the handler acts on the project in the body",
+  "area": "rights / project isolation",
+  "priority": "1",
+  "where": "packages/master/src/auth/authorize.ts:99 `resolveTarget()` (`?project=` wins over the body's project, also on routes that define no query) with packages/master/src/api/packages.ts:28 `listProject()` and :93, :96 (trust the guard and pass `body.project` on) → packages/master/src/packages/service.ts:949 `edit()`, :961 `config.patchProject()`, no caller check",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/rights-packages-query-project-bypass.test.ts"
+  ],
+  "fail": "AssertionError: expected { status: 200, …(1) } to deeply equal { status: 403, blog: [ 'ripgrep' ] }\n- Expected\n+ Received\n  {\n    \"blog\": [\n      \"ripgrep\",\n+     \"jq\",\n    ],\n-   \"status\": 403,\n+   \"status\": 200,\n  }\n---\nAssertionError: expected { status: 200, blog: [] } to deeply equal { status: 403, blog: [ 'ripgrep' ] }\n- Expected\n+ Received\n  {\n-   \"blog\": [\n-     \"ripgrep\",\n-   ],\n-   \"status\": 403,\n+   \"blog\": [],\n+   \"status\": 200,\n  }",
+  "reach": "1. A `controller:<shop>` token (every project controller session has one). 2. It sends POST /api/v1/packages?project=shop with body {attrs, project: \"blog\"}. The route has no query schema, so the extra parameter is not refused. 3. The guard resolves the target from the query (its own project) and lets the call through. 4. The handler uses the body's project. The CLI never sends the query, so this takes a hand-made request (an agent with curl, or one steered by untrusted content).",
+  "impact": "A controller confined to one project adds packages to, or removes them from, `packages.project` of any other project. The control test without the query gets 403, so the isolation is meant to hold here.",
+  "expected": "docs/API.md, scopes: a controller:<project> token reaching another project's object (path `:id`, `?project=`, body) is refused with 403; comment of `listProject` (VM-895): \"Naming another project is refused by the route guard.\"",
+  "fix_hint": "In resolveTarget() check every project a request names (path, query, body) and refuse when one is not the caller's; besides, let listProject() compare the resolved project with grant.project. createSchedule, createPipeline and callIntegrationOp also take a project in the body and were not checked for the same hole.",
+  "dup_check": "grep -i 'package|tool list' in bugs-dec.txt and vibem task similar \"project controller edits another project's package list\" --all: closest VM-895 (the shared list without a project, done)",
+  "regression_of": "VM-895",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/auth/authorize.ts",
+   "packages/master/src/api/packages.ts",
+   "packages/master/src/packages/service.ts"
+  ],
+  "verification": "Confirmed in code, P1 kept (cross-project write). auth/authorize.ts:99 takes the query's project before the body's, POST /packages and /packages/remove declare no query and act on body.project, and packages/service.ts edit() checks no caller. The root cause is the guard, so other routes that name their project in the body may share it (leads in parts/notes/rights-notes.md: schedules, pipelines, integration ops); check them in the same fix."
+ },
+ {
+  "slug": "rights-terminal-survives-signout",
+  "task": "VM-2229",
+  "artifact": "01MAEQGTKS10EB7CRF5EVSMPQW",
+  "title": "An attached terminal (owner shell, root on a node) stays usable after its session signed out or its token was revoked",
+  "area": "rights / terminals",
+  "priority": "1",
+  "where": "packages/master/src/api/terminals.ts:33-101 (`owner` preValidation runs once at the upgrade; `attach` never rechecks) and packages/master/src/terminals/service.ts (`attach().input`); nobody listens to `AuthService.onSessionsEnded` except packages/master/src/events/ws.ts:134",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/rights-terminal-survives-signout.test.ts"
+  ],
+  "fail": "AssertionError: expected { closed: false, reachedShell: true } to deeply equal { closed: true, reachedShell: false }\n(owner token deleted with DELETE /tokens/:id: REST with it answers 401, the typed line still reaches the shell; the same after POST /auth/logout of the browser session)",
+  "reach": "1. The owner opens a terminal (Workbench, node or container shell) in a browser, or a client attaches with an owner token. 2. That login ends: \"Sign out\" of the session or of the others in Settings > Security, a password change, logout, a revoked or expired token. 3. GET /terminals/:id/attach checked the owner only at the WebSocket upgrade; the socket has no recheck on input, output or ping and is not in the list `onSessionsEnded` closes. Tested: DELETE /tokens/:id and logout. Token expiry, a password change and signing out other sessions follow from the code (no recheck anywhere), not from a test.",
+  "impact": "Signing out a lost or shared device, or revoking a leaked owner token, does not take away its open shell: whoever holds it keeps a root-capable shell on the node or in a container for as long as the socket lives, while the UI and every REST call say the credential is dead. The owner has no sign that the shell is still held.",
+  "expected": "docs/DECISIONS.md VM-2011 (\"a dead credential closes the stream with code 4401\") and VM-2089 (a session sign-out ends its open sockets at once); docs/SPEC.md section 12: a signed-out session or a deleted token no longer has access.",
+  "fix_hint": "Move the recheck of events/ws.ts (`authenticated()` by token or session id, `onSessionsEnded`, a 30 s ping) into a shared helper and use it for the terminal attach socket (before each input frame and on the ping, close with 4401). The browser CDP proxy (`/browsers/:id/cdp`) and the preview WebSocket proxy (packages/master/src/api/preview.ts `ws`) check only at the upgrade in the same way (read, not tested) and should use it too.",
+  "dup_check": "grep -i 'terminal|sign.out|session.*revok|signed out|token.*revok' in bugs-dec.txt: VM-2011 and VM-2089 (events WebSocket only), VM-401 and VM-1296 (unrelated); vibem task show VM-2011, VM-2089: neither names terminals",
+  "regression_of": "VM-2011",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/api/terminals.ts",
+   "packages/master/src/terminals/**",
+   "packages/master/src/api/browsers.ts",
+   "packages/master/src/api/preview.ts",
+   "packages/master/src/events/ws.ts",
+   "packages/master/src/auth/**"
+  ],
+  "verification": "Confirmed in code, P1 kept. api/terminals.ts checks the owner once in preValidation of the upgrade; attach() never looks again, and only events/ws.ts listens to onSessionsEnded. VM-2011 was P1 for the read-only event stream; this one also accepts keystrokes."
+ },
+ {
+  "slug": "integ-history-revert-bypasses-pipeline-rules",
+  "task": "VM-2230",
+  "artifact": "01MAEQGTCJ8TAS09EZQ6N78QE7",
+  "title": "POST /history/revert on a pipeline skips the pipeline rules: the global controller can rewrite and re-enable the owner's global pipeline",
+  "area": "pipelines / permissions / history",
+  "priority": "1",
+  "where": "packages/master/src/history/service.ts:363 (apply(), case 'pipeline': writes `repos.pipelines.update(id, values)` with no caller rule); route permission is only `tasks.history_revert` (packages/master/src/auth/permission-routes.ts:28), while PATCH goes through PipelineService.mayWrite (packages/master/src/pipelines/service.ts:143) and `pipelines.edit`",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/integ-history-revert-pipeline-rights.test.ts (2 failing tests; control: the owner's revert passes)"
+  ],
+  "fail": "AssertionError: expected { status: 200, …(2) } to deeply equal { status: 403, …(2) }\n-   \"enabled\": false, \"status\": 403, \"url\": \"https://app.example.com/new\"\n+   \"enabled\": true, \"status\": 200, \"url\": \"https://app.example.com/old\"\nAssertionError: expected { status: 200, …(1) } to deeply equal { status: 403, …(1) }",
+  "reach": "1. The owner has a global pipeline and changes or disables it (each write is a version). 2. The global controller calls `vibem history revert pipeline <id> <version>` (route scope O C, permission `tasks.history_revert`, which it has by default); HistoryService.resolve() only confines project controllers to their project. 3. apply() restores description, enabled, triggers, rules, vars, secrets, steps and rollback_steps of the old version. The same call by a project controller whose `pipelines.edit` the owner denied changes its project's pipeline. In both tests PATCH /pipelines/:id by the same token answers 403 just before.",
+  "impact": "An agent can switch a global pipeline the owner disabled back on, with older steps, secrets and triggers, so the next trigger deploys with the owner's global secrets. Limit: only versions that existed can be restored, and `approval`/`runs_may_run` are not restored (documented in RESTORED). An explicit owner deny of `pipelines.edit` has no effect on this path.",
+  "expected": "SPEC §17.45.6: \"Global pipelines are owner-only\"; a project controller edits its pipelines \"when its permissions allow it (`pipelines.edit`)\". Config reverts already follow the PATCH rules (VM-603, VM-2025).",
+  "fix_hint": "In HistoryService.revert/undo route a pipeline through the PipelineService's write rule (mayWrite with the caller) and check `pipelines.edit` for it, as restoreLayer does for config.",
+  "dup_check": "grep bugs-dec.txt and the earlier findings.md for revert: closest VM-2025 and VM-603 (config layers only). No vibem task similar search was run for this one",
+  "regression_of": "VM-2025",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/history/service.ts",
+   "packages/master/src/api/history.ts",
+   "packages/master/src/pipelines/service.ts"
+  ],
+  "verification": "Confirmed in code, P1 kept (authorization bypass). history/service.ts apply() writes repos.pipelines.update() for a pipeline without PipelineService.mayWrite(), which refuses global pipelines to everyone but the owner; the route only asks for tasks.history_revert. VM-2025 closed the same path for config layers only."
+ },
+ {
+  "slug": "inst-macos-curl-pipe-install-stops",
+  "task": "VM-2231",
+  "artifact": "01MAEQGTKYX5EE6CS7SRC5Q6XN",
+  "title": "install.sh on macOS: the documented curl | sh stops after 'Pulling the images' with exit code 0 and starts nothing, because docker compose run reads the rest of the script",
+  "area": "Installer (macOS, Docker Compose)",
+  "priority": "1",
+  "where": "install.sh:969 (macOS step: `sg=\"$(compose run --rm --no-deps -T --user 0:0 --entrypoint sh \"$role\" -c 'stat -c %g /var/run/docker.sock' …)\"`, no </dev/null) and install.sh:521 compose()",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/inst-macos-curl-pipe-install-stops.test.ts"
+  ],
+  "fail": "AssertionError: expected { status: +0, started: false, …(1) } to match object { status: +0, started: true }\n- \"started\": true, + \"started\": false\nThe control (the same install.sh run from a file with the same stubs) passes.\nChecked with the real client too: docker-compose 5.6.1 against a fake Docker API on a private unix socket creates the container with OpenStdin=true AttachStdin=true, and 400 script lines waiting on stdin are all gone after `compose run --rm --no-deps -T … -c 'stat …'` (0 left).",
+  "reach": "1. A Mac with Docker Desktop, OrbStack or Colima. 2. The one line of README / docs/INSTALL.md › macOS: `curl -fsSL …/install.sh | sh` (also `| sh -s -- --role node --master … --token …` from Nodes › Add node). 3. sh reads the script from the pipe piece by piece; `compose run` has `--interactive` on by default (-T only drops the TTY), so it forwards the shell's stdin, which is the unread rest of install.sh, to the container. 4. sh then reads end of file and leaves with status 0. Linux does not go through this line (the group is read with stat on the host; the chown step uses `run -d`, which does not attach).",
+  "impact": "The documented install on a Mac ends silently and successfully after the pull: .env and the compose files are written, the containers are never started, no URL and no setup code are printed, and scripts see exit 0. The same for a node's join line: it never joins, and its join token stays in .env. Running the line again does the same. Only downloading the script and running it as a file works, which is what CI does (scripts/install-macos-check.sh with a stub docker that does not read stdin), so CI does not see it.",
+  "expected": "docs/INSTALL.md › macOS and the acceptance of VM-2165 (\"`curl … install.sh | sh` works on macOS\"); install.sh's header gives the pipe as its usage.",
+  "fix_hint": "Give the call `</dev/null` (or `--interactive=false`), best in compose() and for every $DOCKER call; and wrap the script in `main() { …; }; main \"$@\"` so that sh has read all of it before anything runs (also covers a download cut half-way). Let install-macos-check.sh and install-macos.test.mjs run the script through a pipe with a stub docker that reads its stdin on `compose run`.",
+  "dup_check": "grep -i 'install.sh|macos|stdin|pipe' in bugs-dec.txt; vibem task similar \"install.sh macOS curl pipe stdin\" --all: closest VM-2165 (the macOS installer itself, done; the owner's note there says it works, but the real-Docker check in its handoff ran the script from a file)",
+  "regression_of": "",
+  "evidence": "none (no Mac here; proven with bash as sh, stub docker, and the real compose client against a fake API)",
+  "paths": [
+   "install.sh",
+   "scripts/install-macos-check.sh",
+   "scripts/install-macos.test.mjs"
+  ],
+  "verification": "Confirmed in code, P1 kept: the documented macOS install does nothing and reports success. install.sh:969 runs compose run -T without </dev/null while sh still reads the script from the same pipe. The repro uses a stand-in docker that reads stdin as compose run does by default (--interactive is on); not observed on a real Mac. Workaround: download install.sh and run it as a file."
  }
 ]

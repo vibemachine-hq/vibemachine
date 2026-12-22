@@ -1,0 +1,22 @@
+{
+  "title": "A stop pending from a disconnect can end a run before its queued exit is read: the branch the node pushed is never merged",
+  "area": "Run lifecycle / pending stops at a node reconnect",
+  "priority": "3",
+  "where": "packages/master/src/runs/service.ts:1591 deliverPendingStop (not delivered + node connected -> end '(not running on its node)'); packages/master/src/runs/dispatch.ts:949 onNodeSessions (treats a run in active_runs as live, though VM-630 also lists runs whose run.exit is only queued); packages/master/src/runs/dispatch.ts:731 onExit (ignores ended runs); packages/master/src/nodes/service.ts:2998 (onNodeSessions, so run.stop, goes out before `welcome` at 3010)",
+  "repro": [
+    "docs/research/bug-hunt-2026-12-22-core/repro/run-pending-stop-drops-queued-exit.test.ts"
+  ],
+  "fail": "AssertionError in 'with a pending stop the queued exit still merges what the node pushed': received { merged: [], branches: {} }, expected the run branch in both. The control (same queued exit, no pending stop) passes.",
+  "reach": "NOT shown end to end. The failing test drives RunService + NodeRunDispatcher + MergeService directly and assumes the event order 'node answers run.stop with not active, then run.exit'. The third test in the file runs a real buildApp master and a real NodeAgent over loopback: the pending stop does reach the node, but the queued exit was handled first and the branch merged (3 of 3 runs passed). From the code, the bad order needs the node to read run.stop and `welcome` in separate socket reads, so that its answer leaves before `welcome` releases the queued exit; I did not produce that. State before it: a soft stop's 2 min window runs out, or someone presses Stop, while the node is disconnected, and the session ends by itself meanwhile.",
+  "impact": "When the order occurs: the run ends `stopped (... not running on its node)`, its branches and commits are not recorded and the pushed branch is not merged; the same damage VM-2014 fixed for sessions still alive at the reconnect.",
+  "expected": "SPEC 17.19 / VM-2014: the exit merges as usual with the stop's reason; VM-630: a run whose exit is queued counts as active until that exit arrives.",
+  "fix_hint": "In deliverPendingStop, do not end the run at once when the node says it is not active right after a hello that listed it: wait for the queued exit (e.g. leave stop_pending for the next 30 s tick), or deliver pending stops after `welcome`.",
+  "dup_check": "vibem task similar --all and grep of bugs-dec.txt: closest VM-2014 (done; covers a session still alive at the reconnect), VM-1295 and VM-630 (done; queued exits, no stop involved), VM-2012 (done; merge lost at a master restart). None covers a pending stop with a queued exit.",
+  "regression_of": "VM-2014",
+  "evidence": "none",
+  "paths": [
+    "packages/master/src/runs/service.ts",
+    "packages/master/src/runs/dispatch.ts",
+    "packages/master/src/nodes/service.ts"
+  ]
+}

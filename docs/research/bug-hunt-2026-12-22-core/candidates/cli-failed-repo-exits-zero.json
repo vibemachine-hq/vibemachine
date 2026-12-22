@@ -1,0 +1,22 @@
+{
+  "title": "vibem run push exits 0 when the push of a repo failed; git webhooks install and registry test also report a failure with exit 0",
+  "area": "cli",
+  "priority": "2",
+  "where": "packages/cli/src/commands/runs.ts:1153 (run push); packages/cli/src/commands/admin.ts:1102 (git webhooks install); packages/cli/src/commands/nodes.ts:929 (registry test)",
+  "repro": [
+    "docs/research/bug-hunt-2026-12-22-core/repro/cli-failed-repo-exits-zero.test.ts"
+  ],
+  "fail": "run push: AssertionError: expected +0 to be 1\ngit webhooks install: AssertionError: expected +0 to be 1\nregistry test: AssertionError: expected +0 to be 1\n(control: run push with status up_to_date exits 0, passes)",
+  "reach": "The node answers run.push with ok and one result per repo; a refused git push is repos[].status \"error\". The command prints \"<repo>: error: ...\" and returns nothing, so main() exits 0. Same shape for repos[].status \"failed\" (webhooks) and any verdict other than ok (registry test).",
+  "impact": "A run that does `vibem run push && ...` to save work early goes on as if it were pushed. The text does say \"error\", so an agent that reads the output can notice; a script cannot.",
+  "expected": "docs/API.md:41 \"Exit codes: 0 ok, 1 error from the master or network\". Sibling commands exit 1 on a failed item: repo test, git provider test, task bulk (API.md:405 \"exit 1 when an op failed\").",
+  "fix_hint": "Return 1 when any repo has status error/failed, or the verdict is not ok, with and without --json. git sync (admin.ts:1076, prints r.errors) has the same shape by reading; no test covers it.",
+  "dup_check": "grep of /tmp/hunt/bugs-dec.txt and `vibem task similar --all`: \"run push\", \"exit\", \"run push exits 0 when push failed\"; none. VM-131 (doctor --node exits 0) is another command.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+    "packages/cli/src/commands/runs.ts",
+    "packages/cli/src/commands/admin.ts",
+    "packages/cli/src/commands/nodes.ts"
+  ]
+}

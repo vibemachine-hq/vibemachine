@@ -1,0 +1,20 @@
+{
+  "title": "vibem provision exec joins its words without quoting, so an argument with a space runs as a different root command",
+  "area": "cli",
+  "priority": "2",
+  "where": "packages/cli/src/commands/provisions.ts:252 (provision exec)",
+  "repro": [
+    "docs/research/bug-hunt-2026-12-22-core/repro/cli-provision-exec-quoting.test.ts"
+  ],
+  "fail": "AssertionError: expected 'rm -rf /opt/old data' to be 'rm -rf \\'/opt/old data\\''\n(control: one quoted word is sent as typed, passes)",
+  "reach": "provision exec <id> --step <s> -- rm -rf \"/opt/old data\": the shell passes three words, words.join(\" \") drops the boundary, and the machine runs `sh -c` as root on the result. Spaces, ;, * and $ in an argument are all affected.",
+  "impact": "Another command than the one typed runs as root on the machine being set up. The provisioning agent is told to pass one quoted script (provision-agent.ts:39), which is safe; the several-words form is accepted without a warning.",
+  "expected": "node exec and test-machine exec quote several words (nodes.ts:107 shellLine: \"one word is a shell line as typed, several are quoted for sh -c\"). SPEC/API do not state a rule for provision exec itself.",
+  "fix_hint": "Use shellLine(words) from nodes.ts.",
+  "dup_check": "grep of /tmp/hunt/bugs-dec.txt and `vibem task similar --all`: \"provision exec\", \"provision exec splits arguments with spaces\"; none (VM-28 is the feature).",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+    "packages/cli/src/commands/provisions.ts"
+  ]
+}

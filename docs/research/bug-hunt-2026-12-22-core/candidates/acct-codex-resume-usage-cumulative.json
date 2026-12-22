@@ -1,0 +1,25 @@
+{
+  "area": "AI accounts, models, limits and usage",
+  "title": "Every resumed Codex process counts all earlier turns of its thread again: turn.completed reports the thread total, the master adds it as one turn",
+  "priority": "2",
+  "where": "packages/agent-adapters/src/codex.ts:95 (CodexAdapter.parse, turn.completed -> usage); packages/master/src/usage/service.ts:69 (UsageService.record adds it)",
+  "repro": [
+    "docs/research/bug-hunt-2026-12-22-core/repro/acct-codex-resume-usage-cumulative.test.ts"
+  ],
+  "fail": "a resumed thread counts only the new turn: AssertionError, expected { input: 3723, cache_read: 41088, output: 47 }, received { input: 7193, cache_read: 67456, output: 88 }\nthe same wrong totals on the run and on the account five_hour window after the live figures (3723 / 41088 / 47) were right\ncontrol passes: the first turn alone counts 3470 / 26368 / 41",
+  "reach": "Any run whose Codex thread is resumed in a new process: controller and chat sessions (one `codex exec resume` per message, task 450) and kept usage-limited sessions (VM-1677). First-turn-only runs are right.",
+  "impact": "run.usage, the usage buckets and the account usage windows add up running totals, so the overcount grows with the square of the number of turns in a long controller session. Costs derived from them are wrong the same way. Not checked: which budgets and capacity estimates read these figures.",
+  "expected": "The run's usage is what the thread spent: SPEC §17.8 takes `turn.completed` as usage per turn; the live figures of the same calls (`last_token_usage`, VM-1984) are per call and right. DECISIONS (usage per turn) avoids the same trap for Claude, whose totals are cumulative over a resumed session.",
+  "fix_hint": "Record the difference to the thread's previous total: keep the last cumulative usage per session id (master), or read the rollout's `total_token_usage` when a resumed process starts (node). Decide what a total lower than the stored one means (new thread, compaction).",
+  "dup_check": "grep codex|usage|token|cumulative in bugs-dec.txt and known-1993.txt; `vibem task similar` twice with --all: nothing for this. Related, other causes: VM-1984 (live Codex usage and windows), VM-1291 (live kept beside exact after a master restart), VM-938 (usage only at the end).",
+  "regression_of": "",
+  "evidence": "No live run ids. The two recorded real fixtures of one thread (codex-cli 0.172, recorded-tool-call.jsonl then recorded-resume.jsonl) report input 29838 / cached 26368 / output 41, then 44811 / 41088 / 47 for a one-word answer. Not re-checked with a newer CLI.",
+  "paths": [
+    "packages/agent-adapters/src/codex*.ts",
+    "packages/master/src/usage/**",
+    "packages/master/src/transcripts/**",
+    "packages/node/src/codex-limits.ts",
+    "packages/node/src/runs.ts",
+    "docs/SPEC.md"
+  ]
+}

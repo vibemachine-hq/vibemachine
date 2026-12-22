@@ -1,0 +1,20 @@
+{
+  "title": "vibem milestone check --note is accepted as \"same as -m\" but the note is silently dropped",
+  "area": "cli",
+  "priority": "3",
+  "where": "packages/cli/src/commands/tasks.ts:1402 (option) and 1408 (milestone check run)",
+  "repro": [
+    "docs/research/bug-hunt-2026-12-22-core/repro/cli-milestone-check-note-dropped.test.ts"
+  ],
+  "fail": "AssertionError: expected { passed: false } to deeply equal { passed: false, note: 'login broken' }\n(control with -m sends the note, passes)",
+  "reach": "milestone check M1 --failed --note \"<why>\": the hidden option parses, run() reads only ctx.str(\"message\").",
+  "impact": "The acceptance check is recorded without its reason and nobody is told.",
+  "expected": "The option description \"same as -m\"; task actions read message ?? note.",
+  "fix_hint": "Read ctx.str(\"message\") ?? ctx.str(\"note\"), or declare note as an alias of message.",
+  "dup_check": "grep of /tmp/hunt/bugs-dec.txt and `vibem task similar --all`: \"milestone check\", \"milestone check --note ignored\"; none. VM-807 added the option.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+    "packages/cli/src/commands/tasks.ts"
+  ]
+}

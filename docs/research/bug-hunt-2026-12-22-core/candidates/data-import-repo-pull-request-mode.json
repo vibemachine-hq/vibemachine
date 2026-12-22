@@ -1,0 +1,20 @@
+{
+  "title": "A project import drops each repo's pull request mode and issue sync: a kept repo arrives as `direct` with issue sync off, and no note says so",
+  "area": "config, migrations, stored data, import and export",
+  "priority": "2",
+  "where": "packages/master/src/projects/import.ts:660 (`planRepos` builds the repo input without `integration` and `issue_sync`); defaults at packages/master/src/db/repositories/repos.ts:80-81",
+  "repro": [
+    "docs/research/bug-hunt-2026-12-22-core/repro/data-import-repo-pull-request-mode.test.ts"
+  ],
+  "fail": "AssertionError: expected { integration: 'direct', issue_sync: false } to deeply equal { integration: 'pull_request', issue_sync: true }\n(the archive holds both values; merge_to of the same repo travels)",
+  "reach": "A project whose repo is on an external provider has `integration: pull_request` and `issue_sync` -> GET /projects/:id/export -> POST /projects/import as a new project; the repo action is `kept`.",
+  "impact": "Once the imported project runs, work is merged into merge_to directly (API.md, repos: `direct` = merged after the run) instead of going through a pull request, and issues are no longer synced. LIMIT OF THE PROOF: in the test the target has no provider of that name, so the repo is linked by URL only and its runs wait until it is connected. That the fields are also dropped with the provider present, and stay dropped after `move-git`, is from reading planRepos, not tested.",
+  "expected": "SPEC 17.16: 'external remotes stay' and the issue links of kept repos travel, 'else the issue intake would take their open issues again as new tasks', which presumes that issue sync goes on. The spec does not name the two fields explicitly.",
+  "fix_hint": "Carry `integration` and `issue_sync` for kept repos; where the provider is missing, set them after creation like the pending credential (`pending`, import.ts:246), or name them in the notes.",
+  "dup_check": "grep of /tmp/hunt/bugs-dec.txt for import, export, archive, revert, undo, template, null; `vibem task similar \"import pull_request integration repo\" --all`. Closest: VM-1541 (done, what travels), VM-1519/VM-1544 (done, external providers).",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+    "packages/master/src/projects/import.ts"
+  ]
+}
