@@ -360,14 +360,6 @@
    "why_unconfirmed": "Only read: NodeLogsCard.tsx clears streamError only when Live is switched on. Not tried."
   },
   {
-   "title": "Node settings: the error of a failed save shows in the next, unrelated setting dialog",
-   "why_unconfirmed": "Only read: NodeSettingsCard.tsx shares one mutation between rows, dialogs and Reset section. Not tried."
-  },
-  {
-   "title": "Table headers stand centred over left-aligned columns (Account pool, Nodes)",
-   "why_unconfirmed": "Seen in screenshots; not checked against DESIGN.md, and cosmetic."
-  },
-  {
    "title": "Nodes: two texts name a tab that does not show the thing: package results 'on each node's Overview' (they are on Tools) and '... and 6 more (System tab)' for pending updates",
    "why_unconfirmed": "Each text seen once in the browser, both fixed in the code (NodePackagesCard.tsx UpdateAllPackagesButton, NodesPage.tsx PendingUpdatesCard); wording only, not filed because of the task guard."
   },

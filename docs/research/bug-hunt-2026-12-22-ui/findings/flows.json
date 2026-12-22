@@ -486,16 +486,88 @@
     "light"
    ],
    "mode": "expert"
+  },
+  {
+   "id": "FL19",
+   "severity": "P3",
+   "title": "New chat always preselects Claude and sends it, so with only a Codex account 'Start chat' is refused, although the same chat without a provider starts",
+   "screen": "Project > Controller > Chats > New chat dialog (also behind Options... in a workshop)",
+   "steps": "1. Have a usable Codex account and no usable Claude account (tried with claude-max switched off). 2. Project > Controller > Chats > New. 3. Type a first message, leave the rest as offered, Start chat.",
+   "expected": "The dialog starts with the provider the project would use (the one a chat without a named provider gets: account priority), or offers 'default' like Model, Effort and Node do.",
+   "actual": "The dialog has only Claude and Codex, Claude is selected, and Start chat answers 'No node can take the run: hunt-live: no usable claude account (claude-max disabled)'. POST /projects/<slug>/chats without a provider starts at once with Codex. Seen in two projects (1280 light and dark). With both accounts usable, a chat started here runs on Claude even when Codex comes first in the account pool (not tried, follows from the request).",
+   "cause": "packages/web/src/pages/chats/ChatsPage.tsx:539 useState<Provider>('claude') and line 565 always sends provider. The master takes the provider by account priority only when none is named (SPEC 6: 'provider/model/effort/node are optional').",
+   "shots": [
+    ".playwright-mcp/hunt/shots/newchat-claude-default.png",
+    ".playwright-mcp/hunt/shots/newchat-claude-sync.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/chats/ChatsPage.tsx"
+   ],
+   "dup": "vibem task similar --all: see the check at filing.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "FL20",
+   "severity": "P2",
+   "title": "Lane settings: after the lane was changed elsewhere an untouched form offers Save, and Save silently puts the old name, paths, model and node back",
+   "screen": "Project > Board > Lanes > lane menu > Lane settings (?lane_settings=<key>)",
+   "steps": "1. Open the settings of a lane and change nothing. 2. Change the lane elsewhere (a controller, vibem lane, another tab), for example its owned paths. 3. Come back to the tab after 15 s, so that the lane list is loaded again. 4. Press Save.",
+   "expected": "An untouched form takes the new values, as the comment in the code says ('A newer lane version resets the form unless the owner is editing it'). A form with one edited field sends only that field.",
+   "actual": "The fields keep the old values, Save and Discard appear as if the owner had edited them, no note says that the lane changed, and Save writes the old values with the new version, so there is no conflict either. Lane C: owned paths src/audio/** plus src/dac/** went back to src/audio/** (1280 dark). Lane A: the new name was reverted the same way (1280 light). Editing only the name while the paths were changed elsewhere reverts the paths, too (follows from the same comparison, not tried).",
+   "cause": "packages/web/src/pages/board/LanesTab.tsx:294: patch = settingsPatch(lane, form) compares the form with the NEW lane before the check 'if (!patch) setForm(initial())' in lines 295 to 298, so every change made elsewhere counts as an edit of the owner. It has to compare with the lane the form was filled from.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r7-lane-form.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/LanesTab.tsx"
+   ],
+   "dup": "vibem task similar --all: nothing. VM-2550 (lanes do not refresh on events) is why it shows only after a refetch; fixing VM-2550 alone makes this one more frequent.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "FL21",
+   "severity": "P2",
+   "title": "Memory > Edit entry: when a run or controller changes the entry while the dialog is open, saving only a new tag also puts the old text back, without a conflict",
+   "screen": "Project > Memory > an entry > Edit",
+   "steps": "1. Open Edit of a decision or fact and change only the tags. 2. Meanwhile change its text elsewhere (vibem memory, a controller; tried with PATCH /memory/<id> {body}). 3. Wait two seconds, press Save.",
+   "expected": "Only the tags are saved, or Save says 'Someone changed this entry meanwhile - close and open it again.', the text the dialog has for this case.",
+   "actual": "The dialog closes as if all was well and the entry has the old text again (version 1 'old text', 2 'NEW TEXT written by the controller', 3 'old text' with the new tag). Seen with a decision and with a fact (1280 dark, expert).",
+   "cause": "packages/web/src/pages/memory/MemoryPage.tsx:687 EditDialog: the form is filled once, but patchOf(m, form) and ifVersion: m.version use the live entry. The memory event refreshes it behind the dialog, so the old text counts as an edit and the version always matches; the conflict message can hardly appear. It has to keep the entry it was opened with, as TaskForm.tsx and MilestoneFormDialog do (base).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r7-memory-edit-1.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/memory/MemoryPage.tsx"
+   ],
+   "dup": "VM-2576 is the Project state editor of the same page, which sends no version at all. VM-2614 is the same class in Lane settings.",
+   "not_duplicate": "VM-2576 is another dialog (Project state) with another cause: it sends no version; this one sends the refreshed version",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "dark"
+   ],
+   "mode": "expert"
   }
  ],
  "suspicions": [
   {
    "title": "Automation: 'Execution log: N today' counts at most 20 executions per rule, so a busy rule reads 20",
    "why_unconfirmed": "Only read: automations/AutomationsPanel.tsx useRules asks for limit 20 per rule and ExecutionLogLine counts those. Not tried with a rule that ran more often."
-  },
-  {
-   "title": "Memory: after deleting an entry opened by a link that is not in the loaded list (for example a note, notes are hidden by default) the page says 'Entry not found' instead of closing it",
-   "why_unconfirmed": "Seen once at 1280 (memory/MemoryPage.tsx EntryById passes an empty onDeleted). Minor."
   },
   {
    "title": "Memory: sorting by title or time sorts only the entries loaded so far, before 'Load more'",
@@ -544,6 +616,18 @@
   {
    "title": "Memory: sorting by title with more than one page",
    "why_unconfirmed": "Tried once with 60 entries: the first six titles were on the first page, so it neither confirms nor drops the entry above."
+  },
+  {
+   "title": "Run page > Live limits: emptying the CPU field and pressing Apply closes the dialog, but the old CPU limit stays",
+   "why_unconfirmed": "Only read: runs/RunLive.tsx LimitsDialog leaves an empty field out of the request and still counts it as a change (the class of VM-2555). Not tried on a live run."
+  },
+  {
+   "title": "Workshop start box ('What should we do?'): typed text is lost when another tab of the project is opened",
+   "why_unconfirmed": "Only read: chats/ChatsPage.tsx keeps it in component state, while the chat composers keep drafts. Not tried."
+  },
+  {
+   "title": "Notification channel > 'Send these here' after Add may be refused with 'Stale version' when a setting changed meanwhile",
+   "why_unconfirmed": "Only read: integrations/RouteAfterAdd.tsx sends the version of a cached config (the class of VM-2578). Not tried."
   }
  ],
  "covered": [

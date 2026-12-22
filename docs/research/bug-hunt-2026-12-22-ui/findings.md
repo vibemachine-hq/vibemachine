@@ -1,11 +1,11 @@
 # Web UI bug hunt, 22 December 2026 · VM-2223
 
 <!-- BEGIN summary -->
-**102 bug tasks filed** in the backlog of M33 (labels `ui`, `bug-hunt`) for 107 confirmed findings: 0 P1, 32 P2, 70 P3. 62 unconfirmed suspicions are listed apart and not filed.
+**112 bug tasks filed** in the backlog of M33 (labels `ui`, `bug-hunt`) for 117 confirmed findings: 0 P1, 34 P2, 78 P3. 59 unconfirmed suspicions are listed apart and not filed.
 <!-- END summary -->
 
-**This hunt is not finished.** Six runs worked on it so far (`01MAFDTB`, `01MAFEXD`, `01MAFG6G`, `01MAFGVP`, `01MAFHFX`,
-`01MAFJYF`, builds `28f1b59ed`, `e80382556`, `2315d9d12`, `f2cc2ae56`, `313bb4d88` and `fe81efa66`, the same product code);
+**This hunt is not finished.** Seven runs worked on it so far (`01MAFDTB`, `01MAFEXD`, `01MAFG6G`, `01MAFGVP`, `01MAFHFX`,
+`01MAFJYF`, `01MAFM6S`, builds `28f1b59ed`, `e80382556`, `2315d9d12`, `f2cc2ae56`, `313bb4d88` and `fe81efa66`, the same product code);
 all stopped early on their context limit. The section "Not covered yet" says what a next run has to
 do. Every task is in the backlog: the owner reviews the list before any of them becomes ready (decision of 2026-12-22).
 This report contains no product changes.
@@ -40,6 +40,10 @@ One more finding of the second run is described only in its task: VM-2567 (P2).
 - **Sixth run.** No helpers: workshops, milestones, pipeline triggers and approvals, permission presets, node drain and
   removal, export and import, and a first pass over the suspicions (FL15 to FL17, WO13, SI13, RE15). `silent.mjs` clicked
   the controls of about 30 pages while every write was refused, to find actions that fail without a word.
+- **Seventh run.** No helpers: about a dozen of the open suspicions were tried (SI14, SE12, NO13, FL18), a text scan of all
+  screens (WO14), the UI over plain HTTP (WO15), Back and the scroll position (ER15), the New chat dialog (FL19), and edit
+  forms while the thing they edit changes elsewhere (FL20, FL21). A monkey made about 1,250
+  counted random actions, plus three runs of a minute before it counted, and found no crash. Layout at 768 and 1024 px was measured and handed to the looks audit VM-2224 as notes.
 - **Each finding** has its steps, its cause in the code (file and line) and screenshots in its task. Findings of the
   earlier rounds (VM-1222, VM-1722, VM-1959, VM-1994) and of the core hunt VM-2222 were excluded with
   `vibem task similar --all`.
@@ -59,6 +63,12 @@ One more finding of the second run is described only in its task: VM-2567 (P2).
 - `silent.mjs <port> <desktop|phone> <start> <count> path…`: refuses every write with 403, clicks each control and lists the
   clicks whose request failed while the page said nothing. Four tabs take about 2 GB: run one at a time. It prints no
   end marker, so a run cut by `timeout` looks like a finished one.
+- `textscan.mjs <port> <simple|expert>`: opens every screen (about 40 s) and lists raw values, ids, machine markers, bad
+  plurals and leftover punctuation.
+- `lan.mjs <port> [sweep] < piece.js`: the UI at `http://vibemachine.example:<port>`, which is no secure context, as on a LAN.
+- `widths.mjs <port> <simple|expert> <width> [theme]`: layout at other widths. Its `overlap` lines are mostly truncated text.
+- `monkey.mjs <port> <seed> <seconds> <desktop|phone> <simple|expert> [regex]`: random actions; prints crashes, page errors
+  and raw values with the last actions, and at the end how much it did. It really saves and deletes: give it its own master.
 - `sheet.mjs`: contact sheets of screenshots.
 - `lib.mjs launch()` shares four browser slots between all scripts. The run container has 7.4 GB: without the slots,
   masters were killed by the memory limit three times. Start masters with `NODE_OPTIONS=--max-old-space-size=700`.
@@ -79,6 +89,11 @@ One more finding of the second run is described only in its task: VM-2567 (P2).
   pool order, drain to cordoned, approval of a pipeline run, project export and import, a task or milestone deleted
   elsewhere while it is open, refused WebSocket (the page polls), model picker with an unknown model.
 
+- Seventh run: error text on nearly every write (only the known account switch fails silently, also at 390 px in simple
+  mode, the first 30 to 40 controls of 12 pages), a new page or section opens at its top, a registry can be added (test adapter), a template deleted
+  elsewhere, the model picker's hint for a model of the other provider, edit forms of tasks and milestones (they keep the
+  version they were opened with; read in the code).
+
 ## Not covered yet
 
 In this order. The areas' own lists at the end of this report have the details.
@@ -86,13 +101,14 @@ In this order. The areas' own lists at the end of this report have the details.
 1. **Work flows** (`work`, `flows`): rules that react to a real run, chats of a workshop with an agent, Browser and
    Containers of the workbench, workspace and run terminals (they need Docker), undo of an attachment through History,
    inbox mute (only the form was read), import into an existing project, pipeline triggers other than task.
-2. **Settings** (`settings`): deleting a template or a backup, held tool updates, project settings beyond General,
+2. **Settings** (`settings`): held tool updates, secrets export and import (the dialogs were only read), project settings beyond General,
    Repos, Tools and MCP.
 3. **Errors** (`errors`): whether the fixes of E1 to E4 and E7 to E10 (VM-1994) hold on the pages changed since
    2026-12-15. Slow saves were tried in the pipeline editor, Permissions and task attachments only (FL13, FL9); try the
    other editors. A failed background refresh is still open for Usage, Settings and the workbench terminal.
 4. **Nodes and connections**: MCP install, macOS card, provisioning, saving in the add dialogs of Trackers, Deploy and
-   Registry, `silent.mjs` at 390 px and in simple mode.
+   Registry, the other edit forms
+   while their object changes elsewhere (schedules, runbooks, repos, integrations; FL20 and FL21 show the pattern).
 5. **Simple mode** (`simple`): mode switch from the phone menu, actions in the project settings, the areas above.
 6. **Time zones**: Usage (VM-2540, VM-2549); Dashboard, Nodes, Activity, Jobs, Automation, milestones and AI accounts in
    Los Angeles time showed nothing wrong at a first look. Settings with a date and time, and all other pages, are open.
@@ -117,6 +133,7 @@ In this order. The areas' own lists at the end of this report have the details.
 | SI11 | VM-2512 | P3 | Settings > General (/settings), project Settings > General | 1280, 390 | light | simple | Settings > General in simple mode announces 7 settings but shows 10, and its Schedule text names settings that are not there | `01MAFER7CVRAY56QRK92Z0E7FP` |
 | SI12 | VM-2513 | P3 | Sidebar footer, Expert mode switch (any page) | 1280 | light, dark | both | A failed Expert mode switch snaps back without a word | `01MAFER9XJYG035JBBPYMYQ9B5` |
 | SI13 | VM-2604 | P3 | Project > Runs, simple mode | 1280 | light | simple | Runs list in simple mode: a sort by a column that simple mode hides (Cost, Tokens, Node, Model) stays active without any sign, so the runs stand in an order nobody can explain | `01MAFM2V2RQN9ZF5PDK7JMQZ43` |
+| SI14 | VM-2606 | P3 | Project > Board (Kanban), cards in To do | 1280 | light, dark | simple | Board, simple mode: a card says 'waits for 1' although the task it depends on is already done | `01MAFMVAW21971HRQ0W5NV2RH9`, `01MAFMVB3QHET2ZSMAZRJQ9AGB` |
 | CO1 | VM-2514 | P3 | Integrations > Git > Add integration (/integrations/git) | 1280, 390 | light | expert | Integrations > Git > Add integration: the name the dialog suggests for Gitea ('gitea') is always refused, after the form is filled in | `01MAFERBG3H7JRTC3H511CFFVS`, `01MAFERBKXFC44HJ9JWS33STBB` |
 | CO2 | VM-2515 | P3 | Integrations > Git (/integrations/git) | 1280, 390 | light, dark | expert | Integrations > Git: a provider added with 'Add integration' does not appear until the page is reloaded, and the failed-test dialog sends the owner to a card that does not exist | `01MAFERD4N1SHGN9YC9BD2RW29`, `01MAFERD8JVV1SCE6GD18XRMS9` |
 | CO3 | VM-2516 | P2 | Integrations > Git > Git providers (/integrations/git) | 1280, 390 | light, dark | expert | Integrations > Git: a provider whose token cannot push or merge is shown as green 'reachable', also after Test, while the inbox says it lacks a scope | `01MAFEREAT27MF3DP3A0GEEH08` |
@@ -149,6 +166,7 @@ In this order. The areas' own lists at the end of this report have the details.
 | NO10 | VM-2574 | P3 | Node page > Logs (/nodes/<id>/logs) | 1280 | light | both | Node > Logs: reading older lines is not possible while the node logs: every new line throws the view back to the end | `01MAFG0HV1E4K36H228EYY140S`, `01MAFG0HYVJN1D6DY7W92JPM05` |
 | NO11 | VM-2569 (with NO2) | P3 | Nodes > Join tokens (/nodes) | 1280 | light | both | Nodes > Join tokens: after a failed Revoke the dialog of the next token already shows 'Token not found.', and the token that is gone stays in the list | `01MAFG0E4QPZZFHJT9W8QWM0Y3` |
 | NO12 | VM-2594 | P3 | Nodes > a node > Resources, Settings (/nodes/<name>/resources, /nodes… | 1280 | light | expert | Node page: unsaved edits on Resources and Settings are lost without a warning when another tab of the node is opened | `01MAFHB0W2EZMA8WQSKKPCCNVH`, `01MAFHB0ZYY5RJEGBJA3BRQNF0`, `01MAFHB13YXYW2EJQ7H0D4X3KA` |
+| NO13 | VM-2607 | P3 | Node page > Settings, Edit dialogs | 1280 | light | expert | Node > Settings: the error of a refused save is shown again in the dialog of the next, unrelated setting | `01MAFMVBB9CDJSDJFKPKNA5V7B` |
 | LI1 | VM-2517 | P2 | Board > Lanes (/projects/sync-music/board?view=lanes) | 1280, 390 | light | expert | Board > Lanes: the link to a lane's run ('dev - running 33 min') opens 'Page not found', because /runs/<id> is not a route | `01MAFERF8AHXE642TV5ZQHAAEB`, `01MAFERFC3670W6W14XGWDJBY3`, `01MAFERFFSCSCPJ8XX69KKY9R8` |
 | LI2 | VM-2518 | P3 | Settings > About (/settings/about), target /settings?setting=history.… | 1280, 390 | light | expert | Settings > About: the link 'history.retention_days' in the database table opens Settings with 'There is no setting history.retention_days - it may have been renamed or removed' | `01MAFERGH4H662NBXCEB8SJFDA`, `01MAFERGMZF18NW18MC9SHMZHT` |
 | LI3 | VM-2519 | P3 | Project settings > General (/projects/shop/settings?section=general) | 1280 | light | expert | Project settings > General: the 'Overridden here' link 'integrations.roles.repo_host = Built-in' seems to do nothing, its explanation appears below the visible page | `01MAFERJ6ZSVS1TYPGXDSY08HD` |
@@ -166,6 +184,7 @@ In this order. The areas' own lists at the end of this report have the details.
 | ER12 | VM-2551 | P3 | Sidebar > Sign out (any page; seen on /projects/shop/controller) | 1280 | light | expert | Sign out: when the request fails, nothing is said, the user stays signed in and all unsent drafts on this device are deleted | `01MAFFXHD5A5MAQNMEQYR1AJHE` |
 | ER13 | VM-2566 | P3 | Task page (/projects/<slug>/tasks/<ref>); any page address | 1280 | light | expert | Task page: an address with a percent sign (/projects/shop/tasks/100%25) breaks the whole project page with 'URI malformed'; a cut-off percent sequence in any address shows raw JSON | `01MAFFXJEFBYWGTG1DY9F1VM7K`, `01MAFFXJJ6QMH0P7RGNPGYT7CZ` |
 | ER14 | VM-2575 | P2 | Pipelines > a pipeline; Board, Run page, Jobs, History, Workbench > C… | 1280 | light | expert | One failed background refresh replaces the pipeline editor by 'Pipeline not found' and drops unsaved edits; Board, run page, Jobs, History and Containers lose their content too | `01MAFGK2B9RPRG6W5YQJNJ9ZZQ`, `01MAFGK2G0SKW3XCNDAAKE7NT4`, `01MAFGK2P1324GTK28D5PXM4B0` |
+| ER15 | VM-2612 | P3 | Runs, Activity, Usage, Search (every page that opens another page) | 1280, 390 | light | expert | Browser Back to a long list always lands at its top: the scroll position is lost on every page | `01MAFNCR7WZT8DYDXHJQTFP0SF`, `01MAFNCRBSXD9MNMRDNTEQ3TQM` |
 | SE1 | VM-2530 | P2 | Settings > General > Advanced (/settings?advanced=1) and project Sett… | 1280, 390 | light | expert | Settings: changing a '(default)' row also overwrites the exceptions listed under it, although the page shows them unchanged until Save (a project loses 'test runs: no network') | `01MAFERK8GYXHGX9R2ZHBYS168`, `01MAFERKC9JB3J9QAP4H0TNPYP`, `01MAFERKG6JT5SA4DM4A756E6V` |
 | SE2 | VM-2520 | P3 | Settings > General > Advanced > Schedule > Inbox (/settings?advanced=… | 1280, 390 | light | expert | Settings: 'Auto-resolve default (urgent)' shows 0 min although the value is 'never', and no default row of the auto-resolve times can be set to 'never' | `01MAFERKQV8EC5GSTX5Y9Z58DW`, `01MAFERKVMSFMAPW20BK3VVGJ1` |
 | SE3 | VM-2521 | P3 | Settings > General > Advanced > Schedule > Work windows (/settings?se… | 1280 | light, dark | expert | Settings > Work windows: typing a time loses the focus after the first number, so '05:30 PM' becomes 05:00 PM and the rest of the typing goes nowhere | `01MAFERMSKQD2P4RCFGWSVVWB6` |
@@ -177,6 +196,7 @@ In this order. The areas' own lists at the end of this report have the details.
 | SE9 | VM-2592 | P3 | Settings > Preview DNS (/settings/preview) | 1280 | light | expert | Settings > Preview DNS: with an invalid name in 'Own wildcard domain' Save stays enabled and stores an earlier part of the text | `01MAFH59VP5ZCYQ3C86RF6DRT2`, `01MAFH59ZF4JF7PSWDCSX9Z97J` |
 | SE10 | VM-2590 | P3 | Settings > API tokens (/settings/tokens) | 1280 | light | expert | Settings > API tokens: the token that is 'shown once' disappears when another section is opened or a second token is created, and a failed Revoke's error shows in the next token's dialog | `01MAFH5BEH645BPZGFEN8JAQDH`, `01MAFH5BJBBEBWFD1FVKEQK44G` |
 | SE11 | VM-2595 | P3 | Settings > Search settings (/settings) | 1280, 390 | light | expert | Settings search: Open on 25 settings (Tool update policy, Gate webhooks, Permissions of ...) shows a page without them; Permissions, Templates, Updates and Diagnostics are not found as sections | `01MAFJ0R4V4HEYVSVWKRZ3PZZK`, `01MAFJ0R8MZGEN7ACQMC54KZH8` |
+| SE12 | VM-2611 | P3 | Settings > a row that takes a vault secret (tried: Companion repo cre… | 1280 | light | expert | Settings, secret rows: 'Paste value' and then 'Use existing secret' clears the chosen secret, and Save removes it from the setting | `01MAFMVA959FGB366APCAQCK47` |
 | WO1 | VM-2524 | P3 | Setup wizard, step 4 First task | 1280, 390 | light, dark | simple | Setup wizard: a page reload on the First task step loses the suggested task title and, without saying so, the project description the first task should carry | — |
 | WO2 | VM-2525 | P3 | Setup wizard, steps 3 to 5 | 1280 | light | simple | Setup wizard: Skip marks a project or task that was already created as skipped | — |
 | WO3 | VM-2526 | P3 | Projects (/projects) | 1280 | light | simple | Projects page: with an archived project the summary line says '5 projects' while the All chip next to it says 4 | `01MAFERTT44JHM51G906RP1CM2` |
@@ -190,6 +210,8 @@ In this order. The areas' own lists at the end of this report have the details.
 | WO11 | VM-2539 | P3 | Board > Lanes > Settings (/projects/<slug>/board?view=lanes&lane_sett… | 1280 | light | expert | Lane settings: a misspelled or removed node in 'Preferred node' is saved without an error, and the lane then never starts a run ('node not found'), although the board shows it as ready | `01MAFFW6SK9S8HBXH185TD0VWC`, `01MAFFW6XE59CD3PBFDGM7GQY2` |
 | WO12 | VM-2540 | P2 | Usage (/usage?range=7d, 30d) | 1280 | light | both | Usage: west of UTC (all of the Americas) the daily chart labels every day one day early, so today's cost stands under yesterday's date | `01MAFFW7VS53GEBA857HD73DZF`, `01MAFFW7ZS67AEP05TA5T68RRX` |
 | WO13 | VM-2600 | P3 | Project page of a trashed project (old link, open tab, Recent) | 1280, 390 | light | any | A project in the trash opens as a normal project page: '+ Task' and the controller chat are offered, but nothing says it is in the trash or how to restore it | `01MAFKGAK0GKE22KHT8C8G0H2V`, `01MAFKGAPQ69FAS45FXKNKP9SQ`, `01MAFKGATGYQJEKS5335Y9X0C1` |
+| WO14 | VM-2608 | P3 | Inbox, an opened system health card (Self-test failed, Node offline) | 1280 | dark | both | Inbox: a system health card ends with the raw machine marker '<!-- vibem-episode 1 2026-... -->' in its Context text | `01MAFMVBJZBYYAE3R0MW90GSTA`, `01MAFMVBTJ5H2SAT8JAPB4HSJB` |
+| WO15 | VM-2609 | P3 | Phone: Board > task > More actions > Copy link; project page > Projec… | 390 | light | expert | Opened over plain HTTP on the LAN, 'Copy link' in the task and project menus does nothing and says nothing | `01MAFMVC20HYAP241QFDMT9V8W`, `01MAFMVC9J306AEN4G7SHY69SW` |
 | FL1 | VM-2576 | P2 | Project > Memory > Project state (/projects/<slug>/memory?entry=state) | 1280, 390 | light, dark | both | Memory > Project state: saving an edit silently overwrites what a run or the controller wrote to the state meanwhile | `01MAFGK3R2JZM3J4ZXTJKMY3EX`, `01MAFGK3VTYSHECBHM6AMDBCKD`, `01MAFGK3ZJEX77491H8PMJ699S` |
 | FL2 | VM-2577 | P3 | Project > Automation > Schedules > Edit (/projects/<slug>/automation) | 1280 | light | expert | Schedules: editing a schedule in the UI silently removes the priority of the task it creates | `01MAFGK5MNBK1W9V7QR66F7SRE`, `01MAFGK5RE34H3DS5KC6JVZCQ1` |
 | FL3 | VM-2578 | P3 | Project > Automation > Schedules > Edit | 1280 | light | expert | Schedules: an edit is refused with 'Stale version: expected 1, current is 2.' when the schedule fires while the dialog is open | `01MAFGK6QQXTB8AP8NEQBQ2WT0` |
@@ -207,6 +229,10 @@ In this order. The areas' own lists at the end of this report have the details.
 | FL15 | VM-2601 | P2 | Workshop page, 'Promote to product...' (every tab; 1280 px button in … | 1280, 390 | light, dark | expert | Promoting a workshop to a product breaks the open project page: 'Something went wrong here - Cannot read properties of undefined (reading 'length')' | `01MAFKGBV1ETSZ78GJ9WGR13VK`, `01MAFKGBYXSY3N8RP7XBP1F061` |
 | FL16 | VM-2602 | P3 | Board > Milestones, milestone row and drawer | 1280, 390 | light, dark | expert | Milestones: after 'Record failure' the milestone says 'Acceptance not checked yet', and the note typed for the failure is shown nowhere on it | `01MAFKGDN68BD4FM37YEQ556XJ`, `01MAFKGDRXT1BB8VZ4EYDGMFX9` |
 | FL17 | VM-2603 | P2 | Project > Automation > Pipelines, editor (new pipeline, Triggers) | 1280 | light | expert | Pipeline editor: a new 'Task status' trigger is set to 'verified', a status ordinary tasks never get, so the pipeline never starts and nothing says why | `01MAFKWXFAYRQSB756J2YXQ8B5`, `01MAFKWXK6S024C1GRNVB4EECC` |
+| FL18 | VM-2610 | P3 | Project > Memory, an entry that is not in the loaded list (for exampl… | 1280 | light | expert | Memory: deleting an entry that was opened by a link ends with a red 'Entry not found' instead of closing it | `01MAFMVCHAMHPXA2V2391TVPYH` |
+| FL19 | VM-2613 | P3 | Project > Controller > Chats > New chat dialog (also behind Options..… | 1280 | light, dark | expert | New chat always preselects Claude and sends it, so with only a Codex account 'Start chat' is refused, although the same chat without a provider starts | `01MAFNCSF0JYM7QHDG3J0E97VQ`, `01MAFNCSJZD9A1WFSPMBMNHG3W` |
+| FL20 | VM-2614 | P2 | Project > Board > Lanes > lane menu > Lane settings (?lane_settings=<… | 1280 | light, dark | expert | Lane settings: after the lane was changed elsewhere an untouched form offers Save, and Save silently puts the old name, paths, model and node back | `01MAFNQGM4M27M04NJ39WPCYFH` |
+| FL21 | VM-2615 | P2 | Project > Memory > an entry > Edit | 1280 | dark | expert | Memory > Edit entry: when a run or controller changes the entry while the dialog is open, saving only a new tag also puts the old text back, without a conflict | `01MAFNRRXK4MV7GFW65CFZSXV5` |
 | LE1 | VM-2527 | P2 | Controller with several chats (/controller, /controller?chat=<id>) | 1280, 390 | light | both | Controller chats: after 'Make main chat' the unsent text of the two chats changes places, so a message typed for one conversation is sent to the other | `01MAFERWDC06TAFS8R0VDJ8CB5`, `01MAFERWH64WHPRZH7K5A9Y5HP`, `01MAFERWMYWPRBSYSQF04EKTW6` |
 | LE2 | VM-2531 | P3 | Integrations > AI, 'When an account hits its limit' (/integrations/ai) | 1280 | light | both | Keyboard: picking an option with the arrow keys in a choice that saves at once (for example 'When an account hits its limit') throws the focus back to the top of the page | `01MAFERXMP8G4TV0AQ0VWQ4T81` |
 | LE3 | VM-2528 | P3 | Project controller and Controller side chat without a session (/proje… | 1280 | light, dark | simple | Simple mode: a controller chat without a session shows the internal name 'controller:<project>' or 'controller:global' in its header | `01MAFERXWMNA6ETBPKD6ZYRYM9`, `01MAFERY0M1FB4FTX1YJ7C4HRR` |
@@ -214,7 +240,6 @@ In this order. The areas' own lists at the end of this report have the details.
 
 ### Unconfirmed suspicions (not filed)
 
-- **simple** · Board card 'waits for N' counts finished dependencies too — From code only (board/model.ts cardMeta uses depends_on.length); not tried with a done dependency.
 - **simple** · Workshop header: the '...' menu with 'Turn into a software project...' has no Escape handler, and its dialog then says 'Promote ... to a product?' — From code only (ProjectPage.tsx PromoteButton); not opened in the browser.
 - **simple** · Phone Dashboard line says 'slots' in simple mode when a machine is ready — From code only (DashboardPage.tsx phone KPI line); the seed has no ready machine and no live node was joined.
 - **simple** · New task opened in expert mode: Paths typed there are still sent after another device switches to simple mode, where the field is hidden — Seen once (the POST carried paths); needs a switch on a second device while the form is open, and keeping the input may be intended.
@@ -233,8 +258,6 @@ In this order. The areas' own lists at the end of this report have the details.
 - **nodes** · Join tokens card keeps a used token after its node joined and later calls it 'not joined yet' — Only read in the code: node events refresh ['nodes'], not ['tokens'] (packages/web/src/lib/events.tsx). A window focus refetches the list, so it may rarely be seen. Not tried with a joining node.
 - **nodes** · Device login dialog never notices a successful login when the browser's clock is ahead of the master's — Only read: AccountLogins.tsx compares last_login_at (master clock) with startedAt (browser clock). Not tried.
 - **nodes** · Node log: the red 'The live follow ended' note stays after Live is switched off — Only read: NodeLogsCard.tsx clears streamError only when Live is switched on. Not tried.
-- **nodes** · Node settings: the error of a failed save shows in the next, unrelated setting dialog — Only read: NodeSettingsCard.tsx shares one mutation between rows, dialogs and Reset section. Not tried.
-- **nodes** · Table headers stand centred over left-aligned columns (Account pool, Nodes) — Seen in screenshots; not checked against DESIGN.md, and cosmetic.
 - **nodes** · Nodes: two texts name a tab that does not show the thing: package results 'on each node's Overview' (they are on Tools) and '... and 6 more (System tab)' for pending updates — Each text seen once in the browser, both fixed in the code (NodePackagesCard.tsx UpdateAllPackagesButton, NodesPage.tsx PendingUpdatesCard); wording only, not filed because of the task guard.
 - **nodes** · Node > Drain: the dialog said 'its 0 active runs finish first' about 3 s after a run was started on the node — Seen once at 1280; the run may still have been starting. The sentence also reads oddly for 0 runs.
 - **links** · LI3 at 390 px — The page stayed at the top right after the click, but the position of the note was not measured at that width.
@@ -244,12 +267,10 @@ In this order. The areas' own lists at the end of this report have the details.
 - **errors** · AI accounts: ?account=<deleted id> shows the page without a word that the account is gone — Opened once at 1280; Activity and History do not link there, other pages may. Same for ?lane= of a closed lane on the board and ?secret= in Settings.
 - **errors** · Board: ?milestone=<deleted id> shows the filter chip 'Milestone: ?' and an empty board — Opened once at 1280; it can be cleared, so it may be good enough.
 - **errors** · Command palette: a transcript hit of the Controller opens /projects/<id>/runs/<id> instead of /controller, which Search does — Code reading only: paletteOptions() calls hitHref() without the `internal` argument (shell/CommandPalette.tsx).
-- **settings** · Settings, secret rows (seen on controllers.danger_companion_credential): 'Paste value' followed by 'Use existing secret' without typing anything clears the chosen secret (HUNT_CRED became empty, '1 unsaved change') — Seen once at 1280, not repeated. The code explains it: SecretPicker in packages/web/src/ui/SettingField.tsx calls onChange(null) when leaving the paste mode, whether or not something was pasted. Shot: .playwright-mcp/hunt/shots/settings/se-secret-toggle.png
 - **settings** · A setting that is being edited and is changed elsewhere meanwhile is overwritten without a warning: 30 staged, 99 saved through the API, the live update refreshed the version, Save stored 30 — Seen once. The row does say 'Changed just now by owner', and it may be intended; no decision was looked up.
 - **settings** · Version conflict while saving: with a change through the API just before the PATCH, one try answered 409, a second try ended without a conflict message — The two tries disagree and the test intercepted the request, so the script may be the reason. The 409 message of the save bar was never seen.
 - **settings** · While a save is running the model table and the run access ladder stay enabled, although the ordinary rows are disabled — Seen once; a ladder click during the save stayed as an unsaved change afterwards, so no loss was found.
 - **work** · Task dialog: using the scrollbar of the page behind the long form may close it and lose the text — Not tested, only read: the backdrop is the scroll container (983 px of content in 860 px) and closes on mousedown on itself (TaskForm.tsx:234); headless Chromium shows no scrollbars.
-- **work** · New project: the name hint is wrong when a project in the trash holds the slug — Seen once at 1280, simple. With hunt-demo-test in the trash the hint promised 'Folder and repos: hunt-demo-test', the project became hunt-demo-test-2. The other half (existing repository) is confirmed as RE2.
 - **work** · Setup wizard, AI account step: the footnote says 'Settings > Accounts', which may not exist (accounts are under Integrations > AI) — The text is in SetupWizard.tsx:536; whether Settings has or redirects an accounts section was not checked.
 - **work** · Setup wizard: the red error of a refused project stays on the Ready check after Skip (SetupWizard.tsx:405 shows createProject.error on every step) — Seen once, with a refusal injected by the test script; the master itself gives a used name a -2 slug.
 - **work** · Inbox card, Add note: Escape closes the field and throws the typed note away without asking — Seen once at 1280 (bulk data); whether Escape means discard here was not looked up. Cause would be inbox/CardAnswers.tsx escape().
@@ -258,7 +279,6 @@ In this order. The areas' own lists at the end of this report have the details.
 - **work** · Task attachments: an empty file and a 5-byte file both say '1 KB' before they are attached — Seen once, cosmetic.
 - **work** · Pipeline runs (50) and earlier controller sessions (50) stop silently like History and Jobs (WO9) — Read in the code only; named in the task of WO9 as places to check.
 - **flows** · Automation: 'Execution log: N today' counts at most 20 executions per rule, so a busy rule reads 20 — Only read: automations/AutomationsPanel.tsx useRules asks for limit 20 per rule and ExecutionLogLine counts those. Not tried with a rule that ran more often.
-- **flows** · Memory: after deleting an entry opened by a link that is not in the loaded list (for example a note, notes are hidden by default) the page says 'Entry not found' instead of closing it — Seen once at 1280 (memory/MemoryPage.tsx EntryById passes an empty onDeleted). Minor.
 - **flows** · Memory: sorting by title or time sorts only the entries loaded so far, before 'Load more' — Only read (useTableSort over the loaded pages); not tried with more than one page.
 - **flows** · Runbooks: an edit is refused after the runbook was started while the dialog was open (as FL3) — Only read: runbooks/service.ts:194 and 211 update the row when a run starts and ends; named in the task of FL3.
 - **flows** · Runbooks: an input whose default is the empty string shows the placeholder 'empty = required' in Edit, although it is optional — Only read: RunbooksPage.tsx RunbookDialog, hasDefault stays true with an empty default. Not tried.
@@ -271,6 +291,9 @@ In this order. The areas' own lists at the end of this report have the details.
 - **flows** · Phone board: while a card is held over the status chips, the lifted card covers the chips, so the target cannot be read — Seen on one screenshot (390 dark); the drop itself was not finished on an allowed column.
 - **flows** · Pipeline run page: a run that waits for approval shows only 'waiting approval' and Cancel, no link to the inbox item and no Approve — Seen once at 1280; whether a link belongs there was not looked up.
 - **flows** · Memory: sorting by title with more than one page — Tried once with 60 entries: the first six titles were on the first page, so it neither confirms nor drops the entry above.
+- **flows** · Run page > Live limits: emptying the CPU field and pressing Apply closes the dialog, but the old CPU limit stays — Only read: runs/RunLive.tsx LimitsDialog leaves an empty field out of the request and still counts it as a change (the class of VM-2555). Not tried on a live run.
+- **flows** · Workshop start box ('What should we do?'): typed text is lost when another tab of the project is opened — Only read: chats/ChatsPage.tsx keeps it in component state, while the chat composers keep drafts. Not tried.
+- **flows** · Notification channel > 'Send these here' after Add may be refused with 'Stale version' when a setting changed meanwhile — Only read: integrations/RouteAfterAdd.tsx sends the version of a cached config (the class of VM-2578). Not tried.
 - **lead** · Phones, expert mode: node, account and project links inside cards are 16 to 19 px high (Runs cards, Jobs cards, Board list, History task link); beside them the whole card opens something else, so a near miss opens the run or job — Measured once by the sweep with the e2e touch-target function at 390 light; not reproduced a second time and not checked by tapping. DESIGN section 6 asks for 44 px; ENTITY_HIT (ui/EntityLink.tsx) exists for this and is not used there.
 - **lead** · Inbox, expert mode: the 'Owner checks' filter chip holds a glossary button inside the chip button (nested click targets) — Seen by the sweep on every Inbox screen at 1280; the effect of a click or Enter on the inner button was not tested.
 - **lead** · Glossary and Share pages have two h1 headings (the class of VM-2056) — Sweep result only, effect not judged.

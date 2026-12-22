@@ -388,6 +388,32 @@
     "packages/web/src/pages/memory/MemoryPage.tsx"
    ],
    "dup": "VM-2568 names Nodes, node page and AI accounts, VM-2547 Activity; these pages are others. One pass over 14 pages; the pipeline editor lost its edits in it."
+  },
+  {
+   "id": "ER15",
+   "severity": "P3",
+   "title": "Browser Back to a long list always lands at its top: the scroll position is lost on every page",
+   "screen": "Runs, Activity, Usage, Search (every page that opens another page)",
+   "steps": "1. Open the Runs list of a project with 100+ runs and scroll down. 2. Open a run. 3. Press the browser's Back.",
+   "expected": "The list stands where it was left, as in any web page, so the next run can be opened.",
+   "actual": "The list is back at the top; the place has to be found again after each opened row. Measured (scrollTop before and after Back): Runs 1500 -> 0, Activity 1500 -> 0, Usage 1500 -> 0, Search 1500 -> 0 at 1280, Runs and Activity 1500 -> 0 at 390. Lists that open a drawer over the page (Board list) keep their place.",
+   "cause": "The page does not scroll the window but <main id=main> (packages/web/src/shell/Shell.tsx:280), so the browser's own scroll restoration has nothing to restore, and nothing stores the offset per history entry.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r7-back-before.png",
+    ".playwright-mcp/hunt/shots/r7-back-after.png"
+   ],
+   "paths": [
+    "packages/web/src/shell/Shell.tsx"
+   ],
+   "dup": "vibem task similar --all: nothing about Back and the scroll position.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
   }
  ],
  "suspicions": [

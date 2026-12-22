@@ -425,10 +425,6 @@
    "why_unconfirmed": "Not tested, only read: the backdrop is the scroll container (983 px of content in 860 px) and closes on mousedown on itself (TaskForm.tsx:234); headless Chromium shows no scrollbars."
   },
   {
-   "title": "New project: the name hint is wrong when a project in the trash holds the slug",
-   "why_unconfirmed": "Seen once at 1280, simple. With hunt-demo-test in the trash the hint promised 'Folder and repos: hunt-demo-test', the project became hunt-demo-test-2. The other half (existing repository) is confirmed as RE2."
-  },
-  {
    "title": "Setup wizard, AI account step: the footnote says 'Settings > Accounts', which may not exist (accounts are under Integrations > AI)",
    "why_unconfirmed": "The text is in SetupWizard.tsx:536; whether Settings has or redirects an accounts section was not checked."
   },

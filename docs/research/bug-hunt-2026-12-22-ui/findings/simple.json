@@ -400,10 +400,6 @@
  ],
  "suspicions": [
   {
-   "title": "Board card 'waits for N' counts finished dependencies too",
-   "why_unconfirmed": "From code only (board/model.ts cardMeta uses depends_on.length); not tried with a done dependency."
-  },
-  {
    "title": "Workshop header: the '...' menu with 'Turn into a software project...' has no Escape handler, and its dialog then says 'Promote ... to a product?'",
    "why_unconfirmed": "From code only (ProjectPage.tsx PromoteButton); not opened in the browser."
   },

@@ -330,10 +330,6 @@
  ],
  "suspicions": [
   {
-   "title": "Settings, secret rows (seen on controllers.danger_companion_credential): 'Paste value' followed by 'Use existing secret' without typing anything clears the chosen secret (HUNT_CRED became empty, '1 unsaved change')",
-   "why_unconfirmed": "Seen once at 1280, not repeated. The code explains it: SecretPicker in packages/web/src/ui/SettingField.tsx calls onChange(null) when leaving the paste mode, whether or not something was pasted. Shot: .playwright-mcp/hunt/shots/settings/se-secret-toggle.png"
-  },
-  {
    "title": "A setting that is being edited and is changed elsewhere meanwhile is overwritten without a warning: 30 staged, 99 saved through the API, the live update refreshed the version, Save stored 30",
    "why_unconfirmed": "Seen once. The row does say 'Changed just now by owner', and it may be intended; no decision was looked up."
   },

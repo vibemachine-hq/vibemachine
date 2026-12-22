@@ -193,5 +193,11 @@
  ".playwright-mcp/hunt/shots/health-episode-simple.png": "01MAFMVBTJ5H2SAT8JAPB4HSJB",
  ".playwright-mcp/hunt/shots/lan-task-copy.png": "01MAFMVC20HYAP241QFDMT9V8W",
  ".playwright-mcp/hunt/shots/lan-project-copy.png": "01MAFMVC9J306AEN4G7SHY69SW",
- ".playwright-mcp/hunt/shots/mem-deleted.png": "01MAFMVCHAMHPXA2V2391TVPYH"
+ ".playwright-mcp/hunt/shots/mem-deleted.png": "01MAFMVCHAMHPXA2V2391TVPYH",
+ ".playwright-mcp/hunt/shots/r7-back-before.png": "01MAFNCR7WZT8DYDXHJQTFP0SF",
+ ".playwright-mcp/hunt/shots/r7-back-after.png": "01MAFNCRBSXD9MNMRDNTEQ3TQM",
+ ".playwright-mcp/hunt/shots/newchat-claude-default.png": "01MAFNCSF0JYM7QHDG3J0E97VQ",
+ ".playwright-mcp/hunt/shots/newchat-claude-sync.png": "01MAFNCSJZD9A1WFSPMBMNHG3W",
+ ".playwright-mcp/hunt/shots/r7-lane-form.png": "01MAFNQGM4M27M04NJ39WPCYFH",
+ ".playwright-mcp/hunt/shots/r7-memory-edit-1.png": "01MAFNRRXK4MV7GFW65CFZSXV5"
 }
