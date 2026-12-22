@@ -5916,5 +5916,411 @@
   "size": "S",
   "verdict": "confirmed",
   "verification": "Read the query, its two users, the clean-up of old versions and the job that calls it. The repro uses the real clean-up job and report: after the clean-up the old task counts as done once, with its versions kept it does not. Objections tried: the clean-up keeps the newest version of each task, which protects a task nobody edits, but after an edit the newest is the edit; the event the version points to does not help, as the query does not check it. Priority 3 is right: a statistic, for edits of tasks finished over 90 days ago."
+ },
+ {
+  "slug": "gitx-ci-rerun-success-not-recorded",
+  "task": "VM-2469",
+  "artifact": "01MAF9C0CF7D6EYFV8EZZQET06",
+  "title": "A failed CI run that is run again on GitHub and passes goes unnoticed: a pipeline or follow-up waiting for its success does not start",
+  "area": "git / CI, pipelines",
+  "priority": "2",
+  "where": "packages/master/src/git/ci-workflow-runs.ts:126-131 record(): a run whose `host_run_id` is stored already is skipped, whatever its attempt, conclusion or completion time; used by the webhook (fromWebhook) and the poll. WorkflowRunInfo and workflowRunOf() do not carry `run_attempt`",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/gitx-ci-rerun-success-not-recorded.test.ts"
+  ],
+  "fail": "1 failed, 1 passed (control: a red nightly and a green one with a new run id: recorded failure, success; one pipeline run)\nthe same run id, first failure, then success: expected { recorded: ['failure', 'success'], started: 1 }, received { recorded: ['failure'], started: 0 }",
+  "reach": "1. A pipeline has the trigger {type: ci, workflow: nightly.yml, conclusion: success}: promote or deploy after a green nightly. 2. The nightly fails on a flaky test. The master records the failure. 3. Somebody clicks 'Re-run failed jobs' on GitHub and the run passes. GitHub keeps the run's id and only raises its attempt number. 4. Webhook and poll both hand the success to the master, which drops it because a run with that id is recorded already.",
+  "impact": "The promote or deploy does not happen and nothing says why: the run is green on GitHub, the pipeline shows no start. The owner has to notice and start it by hand, or wait for the next nightly. Read, not tested: a chat follow-up `ci:<workflow>` set after the failure does not wake on the rerun either; one pinned to that run id fires at once with the old failure.",
+  "expected": "SPEC 17.45.3, trigger `ci`: 'a CI workflow run of the project's repos completed', with `conclusion` as a filter; the run completed with success. SPEC 10 and the decision for VM-1421 say 'recorded once per host run', but explain it with the two sources (webhook and poll) of one completion. A second attempt is another completion; that sentence should say 'once per attempt'.",
+  "fix_hint": "Carry `run_attempt` (in the webhook payload and in the list answer) into WorkflowRunInfo and the event, and skip only the same id with the same attempt. For events without an attempt compare the conclusion, not the time: GitHub also changes `updated_at` for other reasons. A follow-up pinned to a run should take its newest attempt. The poll's `created` filter (one day before the window) hides a rerun of an older run. Best fixed together with VM-2394, which changes the same two functions.",
+  "dup_check": "bugs-dec.txt: ci, workflow, rerun, attempt: VM-1710, VM-1791, VM-2016 (done), VM-2394 (only the 30 newest runs are read) are other causes. `vibem task similar` with three wordings: the same ones.",
+  "paths": [
+   "packages/master/src/git/ci-workflow-runs.ts",
+   "packages/master/src/git/github.ts",
+   "packages/shared/src/extensions/git.ts",
+   "packages/master/src/pipelines/ci-trigger.test.ts",
+   "packages/master/test/ci-follow-ups.test.ts"
+  ],
+  "regression_of": "",
+  "evidence": "The test drives the real poll, event store and trigger code; the host is a stub that reports the same id with another conclusion and time. No recorded delivery of a second attempt is in the fixtures; that the id stays is what `run_attempt` in github.ts stands for.",
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "Read CiWorkflowRuns.record, fromWebhook, poll, GitHubProvider.workflowRuns, the pipeline triggers and the follow-up check. Both sources end in record(), which compares the run id only (its one exception is a missing workflow file, VM-1791). Objection tried: 'once per host run' is in SPEC and DECISIONS. Both texts mean one completion seen by two sources; neither speaks of reruns, and the trigger's own text is not met. Objection tried: the id might change on a rerun. The code's own CiRunInfo has `attempt` from `run_attempt` and reads 'the jobs of a run's latest attempt', so the id stays. The repro fails on the missing success, its control with a new id passes. P2 holds: reruns of a flaky nightly are common and the missed deploy is silent."
+ },
+ {
+  "slug": "security-45",
+  "task": "VM-2470",
+  "artifact": "01MAF9F2RZ0Q7N1YEEBSNDNQZK",
+  "title": "Security finding, details only in the task until it is fixed",
+  "area": "security",
+  "priority": "3",
+  "repro": [
+   "attached to the task"
+  ],
+  "private": true
+ },
+ {
+  "slug": "cfgx-node-settings",
+  "task": "VM-2471",
+  "artifact": "01MAF9FBKV63S5FZ3Z16R54PTT",
+  "title": "Node settings: research and design limits do nothing, an old maximum above a shrunken machine blocks every resource change, and a taint without a valid effect is accepted",
+  "area": "nodes / settings",
+  "priority": "3",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. The change is refused with a message about a setting the owner did not touch. Until the maximum is lowered, a run without limits of its own gets a memory limit above the machine's memory, so only the kernel stops it, and more CPUs than exist. Read, not tested: Docker refuses a container that asks for more CPUs than the machine has, so with a too high CPU maximum the runs on that node would fail to start. Nothing on the node page or in `vibem node show` names the cause. Workaround: send all maxima that are too high in one change. Seldom: it needs a maximum set by hand and a machine that shrank.\n2. Research and design work lands on a node the owner closed for it, for example the small board that should only run tests and merges, and as many at once as Max runs allows. A node set to research only takes no research at all. Nothing says that the setting has no effect. By reading, not tested: node mounts and env variables scoped to research or design no longer reach any run.\n3. A node the owner keeps free for certain work gets all runs, and nothing says that the taint has no effect. NodePatch.capacity sent directly skips the bounds of the catalog the same way (max_runs above 1000 or min_free_ram_mb, max_temp_c out of range; by reading, only through the API, the CLI checks --max-runs).",
+  "reach": "\n1. 1. The owner sets Per-run max for a node (Nodes, Settings, or `vibem node set <node> --per-run-max cpus=6,memory_mb=12000`). 2. The machine gets less CPU or memory (a smaller VM, a memory module removed), or the maximum was set before the first heartbeat, when any value is accepted. 3. Runs start there, or the owner changes another resource value of the node, or lowers the two maxima one at a time.\n2. 1. The owner opens a node's Settings › Scheduling / Runtime, sets Max research runs to 0 or 1 or unticks research (or did so before 2026-12-13); the API stores it. 2. The scheduler or the owner starts a research or design task: the run's mode is dev (RunStart refuses research/design as modes). 3. placement reads max_runs_per_mode.dev and looks for dev in allowed_modes; the research entries are never read.\n3. 1. The owner reserves a node: `vibem node set board --taint dedicated=ci:noschedule` (a misspelt effect) or `--taint dedicated=ci` (none; the help of --taint only says `<taint>`). 2. The master answers 200; `vibem node show board` and the Nodes page list the taint. 3. The next run without the label is placed on board. The settings tab and `--set taints=…` refuse the same text.",
+  "where": "\n1. packages/master/src/nodes/service.ts:2277-2283 NodeService.patch: the loop over limits_per_run_max compares all three stored maxima with the allocatable, whatever keys the patch sets (the check above it, line 2274, looks only at changed keys); packages/shared/src/schemas/node.ts:595 nodeResourceProblems checks allocatable and reserve but not limits_per_run_max, and effectiveNodeResources (:615-619) hands the stored maximum on as it is; packages/master/src/runs/resources.ts:205 resolveRunResources uses it as the limit of every run without limits of its own\n2. packages/shared/src/schemas/node-settings-meta.ts:14 NODE_RUN_MODES still has research and design (max_runs_per_mode.*, runtime.allowed_modes; also the mode scope of node mounts and env in schemas/node-mounts.ts); packages/master/src/runs/placement.ts:188-198 compares them with the run's mode, which is always dev, test, merge, controller or chat since VM-1839\n3. packages/shared/src/schemas/node.ts:847 NodePatch.taints is z.array(z.string()) without the pattern of the catalog key (schemas/node-settings-meta.ts:531 taints); packages/master/src/nodes/service.ts:2240 stores it as sent (only `settings.taints` goes through nodeSettingIssue in routeSettings); packages/cli/src/commands/nodes.ts:1055 sends --taint as body.taints; packages/master/src/runs/placement.ts:107 parseTaint gives null for it and line 205 drops it",
+  "fail": "\n1. 4 failed, 1 passed (control: an allocatable above the new total does not block). Per-run max 12000 MB, then the node reports 8064 MB instead of 16384: setting reserve.disk_gb is refused with `limits_per_run_max.memory_mb (12000) exceeds allocatable.memory_mb (7258)`; with a CPU and a memory maximum too high, setting the memory one to 4000 is refused because of the CPU one; effective_resources.warnings is empty; a run without its own limits gets 6 CPUs on a machine with 4.\n2. 2 failed, 1 passed (control: max_runs_per_mode.dev 0 refuses a run). With max_runs_per_mode.research = 0, and with research left out of runtime.allowed_modes, starting a research task on the node: `expected 'started' not to be 'started'`.\n3. 2 failed, 1 passed (control: the same values as settings.taints answer 400, a right taint is taken either way). PATCH /nodes/:id {taints: ['dedicated=ci:noschedule']} and {taints: ['dedicated=ci']}: `status 200, taints in effect: 0`.",
+  "expected": "\n1. The rule in NodeService.patch itself: \"Only the keys set by this patch are checked, so an older value beyond shrunk totals does not block the fix\", and packages/master/test/node-resources.test.ts (task 224): \"A stale value does not block unrelated resource changes; fixing it works.\" SPEC 4.7.1: \"the per-run max must fit the allocatable\", and effective_resources.warnings \"lists every setting that does not fit the totals (also after the node's hardware shrank)\".\n2. docs/DECISIONS.md VM-1841: 'No screen or CLI list offers research or design as a run mode'; VM-1840: research and design 'leave every per-mode config section'. SPEC 4.7, node settings table: `runtime.allowed_modes`: 'placement refuses other runs', and `max_runs_per_mode.<dev|test|merge|controller|chat|terminal>` without research and design. The node settings and the mount and env scopes were left out of that change.\n3. docs/API.md PATCH /nodes/:id: \"values checked against the catalog …, else 400 with the key\"; docs/SPEC.md 4.7.0: `taints` is a catalog key that keeps its node field, \"Values are checked against the catalog … 400 otherwise\". packages/master/test/node-resources.test.ts:150 sends `slow=yes:prefer` as sample data and expects 200: that value has to change with the fix.",
+  "fix_hint": "\n1. Refuse max > allocatable only when the patch sets limits_per_run_max.k, allocatable.k or reserve.k. Report a stored maximum above the allocatable in nodeResourceProblems, so that the warning shows, and cap the effective per-run maximum at the allocatable and the total.\n2. Take research and design out of NODE_RUN_MODES, so that the node settings and the mount and env scopes no longer offer them, and convert stored values with one notice to the owner. VM-1904 did the same for AI integrations and has the pattern (data migration, old clients still accepted).\n3. In NodeService.patch run nodeSettingIssue for the direct fields labels, taints, work_windows and capacity too, on the items the patch adds (a stored old value must not block a change), and name the form key[=value]:NoSchedule|PreferNoSchedule|NoExecute in the help of --taint.",
+  "verification": "\n1. Read NodeService.patch, routeSettings (the settings page and `--set` end in the same code), nodeResourceProblems, effectiveNodeResources, resolveRunResources and the node's Docker runtime, which passes the CPU limit on without a cap. Objection tried: the check protects a patch that lowers the allocatable. It does, but it also runs when neither value is in the patch, against the comment four lines above and the test of task 224, which covers the allocatable only. I added one case: the stale maximum also becomes the limit of new runs (6 CPUs on a 4 CPU machine). Four cases fail, the control passes. That Docker then refuses the container is its known behaviour, not shown here. P3: the machine must have shrunk.\n2. Read: the settings catalog, placement, the mount and env scope rules, SPEC 4.7 and the decisions of VM-1839, VM-1840, VM-1841 and VM-1904. Research and design tasks run as dev runs, and placement compares the run's mode only. VM-1841 decided that no list offers these two modes any more, and VM-1903 and VM-1904 repaired what it had missed for MCP servers and AI integrations; the node settings are the remaining place. The repro starts a research task through the real run service; two cases fail as claimed, and the control with the dev limit is refused. It also accepts the other fix, removing the options. P3 is right: these settings are rarely used, and the dev limits work.\n3. Read NodePatch, NodeService.patch, routeSettings (it checks only what comes in `settings`), the CLI option, parseTaint and its use in placement. The CLI sends `taints` directly and prints the changed node without a warning. Objection tried: another check could catch it. There is none in the route, the service or the CLI, and placement drops what it cannot parse without a word. Objection tried: a product test sends `slow=yes:prefer` and expects 200. It is sample data of a test about resources, from before the settings catalog (VM-134), whose SPEC text asks for 400. Both wrong forms fail, the control passes. P3: it needs a typing mistake, but the help text does not show the form.",
+  "dup_check": "\n1. grep limits_per_run_max / allocatable in bugs-dec.txt and known-1993.txt: nothing; vibem task similar \"node resource patch refused older value above totals\", \"limits_per_run_max exceeds allocatable\", \"node shrunk memory settings cannot be changed\" --all: nothing of this kind; no candidate or finding names per_run_max\n2. grep max research / allowed modes / research runs in bugs-dec.txt and known-1993.txt: VM-342, VM-404, VM-540, VM-662, VM-1275 (all done, from before VM-1839, other defects); vibem task similar --all with two wordings: nothing. DECISIONS: VM-1903 (MCP) and VM-1904 (AI integrations) closed the same gap elsewhere.\n3. grep taint in bugs-dec.txt and known-1993.txt: nothing; vibem task similar \"node taint typo accepted\", \"vibem node set --taint invalid effect ignored\", \"node patch taints not validated\" --all: nothing of this kind (VM-2293 and VM-2385 list other CLI defects); no candidate or finding names taints",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/cfgx-node-stale-max-blocks-resources.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/cfgx-node-research-limits-dead.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/cfgx-node-taint-not-checked.test.ts"
+  ],
+  "paths": [
+   "packages/master/src/nodes/service.ts",
+   "packages/shared/src/schemas/node.ts",
+   "packages/master/test/node-resources.test.ts",
+   "packages/shared/src/schemas/node-settings-meta.ts",
+   "packages/shared/src/schemas/node-settings.ts",
+   "packages/shared/src/schemas/node-settings.test.ts",
+   "packages/shared/src/schemas/node-mounts.ts",
+   "packages/shared/src/schemas/node-mounts-rules.ts",
+   "packages/master/src/runs/placement.ts",
+   "packages/web/src/pages/NodeSettingsCard.tsx",
+   "packages/web/src/pages/NodeMountsPanel.tsx",
+   "packages/cli/src/commands/nodes.ts"
+  ],
+  "regression_of": "VM-1841",
+  "evidence": "none",
+  "acceptance": [
+   "The rule in NodeService.patch itself: \"Only the keys set by this patch are checked, so an older value beyond shrunk totals does not block the fix\", and packages/master/test/node-resources.test.ts (task 224): \"A stale value does not block unrelated resource changes; fixing it works.\" SPEC 4.7.1: \"the per-run max must fit the allocatable\", and effective_resources.warnings \"lists ",
+   "docs/DECISIONS.md VM-1841: 'No screen or CLI list offers research or design as a run mode'; VM-1840: research and design 'leave every per-mode config section'. SPEC 4.7, node settings table: `runtime.allowed_modes`: 'placement refuses other runs', and `max_runs_per_mode.<dev|test|merge|controller|chat|terminal>` without research and design. The node settings and the mount and e",
+   "docs/API.md PATCH /nodes/:id: \"values checked against the catalog …, else 400 with the key\"; docs/SPEC.md 4.7.0: `taints` is a catalog key that keeps its node field, \"Values are checked against the catalog … 400 otherwise\". packages/master/test/node-resources.test.ts:150 sends `slow=yes:prefer` as sample data and expects 200: that value has to change with the fix."
+  ]
+ },
+ {
+  "slug": "nrem-master-down-alert-lost",
+  "task": "VM-2472",
+  "artifact": "01MAF9FBN79HG2BB1CZG9X26EW",
+  "title": "The alarm that the master is down is tried only once: when that push fails (no internet at that minute, ntfy busy), the owner is never told, however long the master stays down",
+  "area": "node agent / master-down watchdog",
+  "priority": "3",
+  "where": "packages/node/src/watchdog.ts tick() (returns as soon as `this.current` is set, whatever became of the push) and send() (a failed channel is only noted in `event.errors`)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/nrem-master-down-alert-lost.test.ts"
+  ],
+  "fail": "AssertionError: expected { during: [], after: [ 'VibeMachine master reachable again' ] } to deeply equal { during: [ 'VibeMachine master unreachable' ], after: [ 'VibeMachine master reachable again' ] } (an outage of two hours, the push service out of reach for its first 5 minutes). With the push service reachable throughout, the same outage alerts once.",
+  "reach": "1. A separate node with push channels (master and node in one process have no watchdog). 2. The master stays down. 3 minutes later (`notifications.watchdog.after_minutes`) the push cannot go out: after a power cut the machines are up before the router has its line, DNS fails for a moment, or ntfy/Telegram answers 429 or 5xx. 3. The node notes the error in its own log and does nothing more until the master is back. With several nodes each has its one try, all at about the same minute and usually over the same line.",
+  "impact": "Rare, but it hits the one case the watchdog exists for: nothing else can announce that the master is down. Runs, automations and backups stand still until the owner looks by himself. The first thing his phone shows is \"reachable again\".",
+  "expected": "SPEC 17.37: \"the node alerts once per outage on every channel it has\". Once is the number of alerts he should get, not of attempts.",
+  "fix_hint": "While the outage lasts, try the channels that have not taken the alert again (for example after 1, 5 and 15 minutes, then every hour), each until it succeeds once. Nothing to retry when the credentials were withheld or no channel is set.",
+  "dup_check": "bugs-dec.txt: watchdog, unreachable, retry; `vibem task similar \"The master-down alert of a node is lost when its push fails once; no retry during the outage\"`: closest VM-2398 (ntfy with user and password) and VM-144 (the feature), neither covers it.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/node/src/watchdog.ts",
+   "packages/node/src/watchdog.test.ts",
+   "packages/node/test/watchdog.e2e.test.ts"
+  ],
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "Read watchdog.ts, its wiring in main.ts and agent.ts, SPEC 17.37 and VM-144. tick() returns as soon as the outage has an event, whether or not a channel took the push; send() has no second attempt, and nothing else sends during the outage (the 10-minute settings come from the master, which is down). A restart of the node starts a new outage and alerts again, so only a node that keeps running stays silent. The repro uses the real class with a fake clock and fails as claimed. Lowered from P2 to P3: it needs a second failure (internet or push service) in the same minute as a master outage, and a machine that runs master and node in one process has no watchdog at all; what is lost is a message, not work."
+ },
+ {
+  "slug": "apix-search-gaps",
+  "task": "VM-2473",
+  "artifact": "01MAF9FV9RJFP60E44R8MTKBGY",
+  "title": "Search: runs are left out when one run holds the word many times, and Load more repeats some hits and never shows others",
+  "area": "Global search, run transcripts",
+  "priority": "3",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. Somebody who looks for earlier work on a subject misses runs, without a hint except that the count is higher than the list. In the worst case one run is listed and the others are not. 'Load more' does not help: the web page offers it only after a full page. No data is lost. Seldom: of about 60 common words tried on a live installation, one was hit.\n2. The owner who loads more hits misses tasks and sees others twice, without a hint. An agent that pages with `offset` gets a wrong list. The first page is right except for which of the equal hits it shows.",
+  "reach": "\n1. 1. Search for a word, with the type \"run\" or over all types: `vibem search`, the Search page, the MCP tool. 2. For runs the query reads the best limit x 5 transcript lines (100 for the default 20 hits, 250 for the 50 of the web page) and then keeps the best line of each run. 3. A long run about that subject has more matching lines than that; short lines rank best, so they come first. 4. All lines read belong to that one run (or to two or three such runs). The next page reads limit x 5 more, mostly lines of the same runs.\n2. 1. More hits than one page (50 on the web page, 20 by default) with the same rank. A search for words of a script without spaces or for an emoji knows two ranks only: in the title or not. Plain words rank equally in texts of the same length. 2. Some of the tasks, inbox items or memory entries were edited since they were written: a label is enough. The index then holds them at its end. 3. Page 1 reads the first 50 in the order of the index and sorts them by id. Page 2 reads the first 100, sorts all of them by id and shows places 51 to 100: another order, so other rows.",
+  "where": "\n1. packages/master/src/db/repositories/search.ts:163-181 (search(), type run: `LIMIT limit * 5` transcript lines, then one hit per run)\n2. packages/master/src/db/repositories/search.ts:152, 160, 170, 185 (`ORDER BY matched DESC, rank LIMIT n` without a last key) against :195 (the merged list is then sorted by rank and id)",
+  "fail": "\n1. AssertionError: expected Set{ '01M8...' } to deeply equal Set{ ...(6) }: 1 run listed, counts.run is 6. The control (the same runs, 10 matching lines instead of 120 in the first one) passes; paging with limit=2 reaches one run of six too.\n2. AssertionError: expected [ 'SHO-10', 'SHO-10', 'SHO-11', ...(9) ] to deeply equal [ 'SHO-1', 'SHO-10', 'SHO-11', ...(9) ]: five of twelve tasks on no page, others twice. The control (no task edited) passes.",
+  "expected": "\n1. docs/API.md, GET /search: \"one hit per run with its best entry's seq\", `offset` = \"pages of one list\", `counts` = \"hits per requested type over the whole match ... runs count once per run\".\n2. docs/API.md, GET /search: \"`offset` skips that many merged hits, pages of one list\" (VM-699): every hit once.",
+  "fix_hint": "\n1. Group in SQL before the limit: the best line per run (window function row_number() over (partition by run id order by matched desc, rank), or min(rank) ... group by run id), then ORDER BY matched DESC, rank, id LIMIT.\n2. Add the id as the last key of the four ORDER BY clauses (`matched DESC, rank, id`), the same order as the merged sort. localeCompare and SQLite order ULIDs alike.",
+  "verification": "\n1. Read the run branch of search(): it takes the best limit x 5 transcript lines and keeps one per run, while count() counts distinct runs, so the two can differ. API.md promises one hit per run and pages of one list. The two tests fail (1 of 6 runs listed, with and without paging), the control with fewer lines passes. I looked for it on a live installation with read-only searches: one of about 60 words lost a run (9 listed of 15 at limit 10). So the defect is real but much rarer than first written; the impact is corrected and P3 stays.\n2. Read the search route (it asks the repository for offset + limit hits and cuts the page out), the four queries and the merged sort. The queries order by rank only, so SQLite decides between equal ranks by its row order, and an edit gives a row a new place in the index; the merged list is then sorted by id. Objection tried: equal ranks are rare. For words without spaces the rank has two values only (VM-2061), and with plain words titles of one length tie, as the third test shows. The two tests fail with hits listed twice and others missing, the control without an edit passes. P3 holds: it needs more hits than one page.",
+  "dup_check": "\n1. grep search / transcript / run hits in bugs-dec.txt, findings.json, notes; closest VM-699 (counts and offset, done) and VM-9 (transcript search, done). Not known.\n2. grep search / offset / page in bugs-dec.txt, findings.json, notes; closest VM-699 (offset, done) and VM-2061 (substring search, done). Not known.",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/apix-search-runs-hidden.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/apix-search-pages-repeat.test.ts"
+  ],
+  "paths": [
+   "packages/master/src/db/repositories/search.ts",
+   "packages/master/test/search.test.ts"
+  ],
+  "regression_of": "",
+  "evidence": "Live, 2026-12-22: `vibem search candidate --type run -n 10` lists 9 runs, `counts.run` is 15. About 60 other words with limits from 1 to 100 were complete.",
+  "acceptance": [
+   "docs/API.md, GET /search: \"one hit per run with its best entry's seq\", `offset` = \"pages of one list\", `counts` = \"hits per requested type over the whole match ... runs count once per run\".",
+   "docs/API.md, GET /search: \"`offset` skips that many merged hits, pages of one list\" (VM-699): every hit once."
+  ]
+ },
+ {
+  "slug": "salv-resume-after-repo-added",
+  "task": "VM-2474",
+  "artifact": "01MAF9FW87WGSDY2KZ2QK5KGWS",
+  "title": "After a repo is added to a project, none of its sleeping chats, controllers and kept runs can wake any more: the node looks for a clone that was never made and ends the session",
+  "area": "Node agent / workspace of a kept session",
+  "priority": "2",
+  "where": "packages/node/src/workspace.ts prepareInRun() (`if (state) continue` skips the clone of the new repo), writeSessionConfig() (`git -C <missing folder> config remote.origin.pushurl`), prepareSession() (a repo cloned at a resume is not written to state.json, so the next resume runs `git remote add origin` in it again); packages/master/src/runs/dispatch.ts resume() sends the project's repos of today",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/salv-resume-after-repo-added.test.ts"
+  ],
+  "fail": "a session whose run cloned the repos resumes after a repo was added to the project\nAssertionError: expected 'git config failed: fatal: cannot change to .../sessions/CHAT1/ws/api: No such file or directory' to be null\na session whose repos the node cloned resumes twice after a repo was added to the project\nAssertionError: expected [ null, 'git remote failed: error: remote origin already exists.' ] to deeply equal [ null, null ]",
+  "reach": "1. A chat, a controller or a run kept on a limit sleeps. 2. Somebody adds a code repo to the project (Project > Repos, `vibem repo add`, a controller creating one for a new service). 3. The next message wakes the session: the master sends all repos of today, the node finds a session state without the new one. Runs clone their repos in their own container by default, so the first wake-up fails; where the node clones them, the second.",
+  "impact": "The session ends as failed with a git error about a path nobody knows, and the message is not answered. The end also deletes the session's folder (salv-failed-resume-deletes-session), so one added repo costs every sleeping session of the project its conversation and what was not pushed.",
+  "expected": "SPEC 6.1: 'A kept session ... keeps its clone: no plan, nothing cloned or fetched'; SPEC 10: the next message resumes a sleeping session.",
+  "fix_hint": "In a session with a state, take a repo that state.json does not name as `missing` (as for an empty remote, with a workspace note), or clone it and add it to state.json. Skip git calls in folders that do not exist.",
+  "dup_check": "vibem task similar 'Chat or controller session cannot resume after a repo was added to the project' and 'Session cannot wake: git config fails in a repo directory that was never cloned'; vibem search; bugs-dec.txt, findings.json. Closest: VM-2220 (missing meta folder), VM-952: other causes.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/node/src/workspace.ts",
+   "packages/node/src/workspace.test.ts"
+  ],
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "I read prepare(), prepareInRun(), afterClone(), writeSessionConfig() and the master's payload: a resume carries the project's repos of today, the session's state file those of its first start, and nothing compares them. The failing call sets the push address in the missing folder; it is made for every repo runs push through the master, which is the default (`push_allow` is empty). A read-only or reference repo does not break the wake-up, but its folder is missing without a word. The repro drives the real class on real git repos, with a stand-in only for the clone inside the run image; both cases fail as claimed, the control passes. P2 holds: adding a repo is rare, but then the failure is certain and hits every sleeping session of the project at once. Its own fix (workspace.ts); do it together with salv-failed-resume-deletes-session, which turns this error into the loss of the folder."
+ },
+ {
+  "slug": "apix-automation-limits",
+  "task": "VM-2475",
+  "artifact": "01MAF9H08XK25CX7JVQYTBECM0",
+  "title": "Automations: a rule at its hourly limit files an equal inbox item again and again, and the execution log can only show the newest 50 executions",
+  "area": "Automations",
+  "priority": "3",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. The inbox fills with equal items of the type `blocked`, whose notification kind is the one for blocking items, so the phone rings each time. They stay open until the owner closes each one; the failure card of a rule is one item and closes itself, this one does not. The rule itself works as documented.\n2. Who looks for the failure of last night gets an empty list and believes that there was none; a script that reads the whole log gets a part of it. The rows are there: nothing deletes executions.",
+  "reach": "\n1. 1. A rule meets more events than `max_per_hour` (default 20), for example one on `task.updated` or `run.ended` of every project. 2. At the limit an event is skipped and the item is filed. 3. The hour is a rolling one: as soon as the oldest execution is an hour old, the next event runs. 4. The event after it is over the limit again; the last execution was not a skipped one, so another item is filed. This repeats for each slot, as long as the rule stays busy.\n2. 1. A rule sees many events. Those over its hourly limit are logged too (`skipped`), so a rule on `task.updated` writes hundreds a day. 2. `vibem automation log <id> --all`, `--filter status=failed` or the web page reads the log. 3. The repository hands over the newest 500 rows; the page after them has `next_cursor: null`.",
+  "where": "\n1. packages/master/src/automations/service.ts:307-332 (execute(): reports when the execution before this one was not `skipped`) and :517 report(), which always creates a new item\n2. packages/master/src/db/repositories/automations.ts:135 (`executions(automationId, limit = 500)`) used by packages/master/src/automations/service.ts:278 for `GET /automations/:id/executions`, which filters and pages what is left (api/automations.ts:48)",
+  "fail": "\n1. AssertionError: expected [ ...(5) ] to deeply equal [ Array(1) ]: five items `Automation note paused by its limit` in 100 minutes. The control (no slot gets free) passes.\n2. AssertionError: expected [] to deeply equal [ '01M8...' ] (`filter[status]=failed` behind 600 skipped events) and expected 500 to be 601 (all pages). The control with 400 passes.",
+  "expected": "\n1. docs/API.md, Automations: \"`max_per_hour` (default 20) skips further executions in a rolling hour and reports that once\"; SPEC 17.11 the same; the comment in the code: \"One inbox item when a rule starts hitting its limit, not one per skipped event\".\n2. docs/API.md, Lists: `next_cursor` is \"null on the last page\", a filter applies to the list; Automations: \"Each execution is logged\". Every other log with a row limit in its repository passes it by the caller (history: \"All versions, newest first (the API pages them)\").",
+  "fix_hint": "\n1. Report it as a health item with a key of its own (`limit:automation:<id>`), as the pipelines do for their hourly limit (pipelines/triggers.ts), and resolve it once an hour passed without a skipped event or the rule was changed.\n2. Let the service ask for all rows, as history/service.ts does, or page and filter in the database. The doctor and the limit check already pass their own small limit.",
+  "verification": "\n1. Read execute(), report(), countSince() and the wiring in the app: the item is created as type `blocked`, always a new one, while the failure report beside it is one health item per rule. The check for 'already reported' looks at the last execution only, and in a rolling hour one event runs each time the oldest execution is an hour old, so the next skipped event reports again. SPEC and API say 'reported once'. Objection tried: each item marks a new period over the limit. It does not: the rule stays at its limit all the time. The test has five items in 145 minutes with a limit of 3; the control with no free slot has one. P3: noise, no lost work.\n2. Read the repository function, its three callers, the route and pageList: the route gets the newest 500 rows and filters and pages only those, so the last page says null although older rows exist. SPEC 17.11 and API say each execution is logged; no text names a limit of 500, and the database page lists no retention for these rows. Objection tried: 500 entries are plenty. Skipped events are logged too, so a rule on a frequent event writes hundreds a day, and the filter for failures is what one uses after a bad night. Two cases fail, the control with 400 entries passes. P3: a failure also has its own inbox item.",
+  "dup_check": "\n1. grep max_per_hour / limit / automation in bugs-dec.txt, findings.json, notes. sched-notes lead 7 asks whether skipped executions count towards the limit: they do not (countSince). Not known.\n2. grep automation / executions / log in bugs-dec.txt, findings.json, notes; closest nrem-doctor-automation-running (doctor reads 20 rows, other cause). Not known.",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/apix-automation-limit-reports.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/apix-automation-log-cut.test.ts"
+  ],
+  "paths": [
+   "packages/master/src/automations/service.ts",
+   "packages/master/src/app.ts",
+   "packages/master/test/automations.test.ts",
+   "packages/master/src/db/repositories/automations.ts"
+  ],
+  "regression_of": "",
+  "evidence": "none",
+  "acceptance": [
+   "docs/API.md, Automations: \"`max_per_hour` (default 20) skips further executions in a rolling hour and reports that once\"; SPEC 17.11 the same; the comment in the code: \"One inbox item when a rule starts hitting its limit, not one per skipped event\".",
+   "docs/API.md, Lists: `next_cursor` is \"null on the last page\", a filter applies to the list; Automations: \"Each execution is logged\". Every other log with a row limit in its repository passes it by the caller (history: \"All versions, newest first (the API pages them)\")."
+  ]
+ },
+ {
+  "slug": "gitx-pipeline-rerun-other-commits",
+  "task": "VM-2476",
+  "artifact": "01MAF9H0947P7PJTGX8JEC3HR8",
+  "title": "Rerunning a pipeline from its failed deploy step, or resuming it after a master restart, deploys other code than the earlier steps built and tested when the branch has moved",
+  "area": "pipelines",
+  "priority": "2",
+  "where": "packages/master/src/pipelines/targets/node.ts:91-92 `commits`: the commits the first node step checked out live in memory only, keyed by the pipeline run's id (read in runOnNode, written after a step, deleted in cleanup()). packages/master/src/pipelines/executor.ts:628-680 rerun() copies trigger, vars and steps, no commits; the run record has no field for them; :817-835 the resume after a restart has none either",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/gitx-pipeline-rerun-other-commits.test.ts"
+  ],
+  "fail": "2 failed, 1 passed (control: the branch moves during a run, its later step stays on the first step's commit)\nrerun: expected [build aaaa, deploy aaaa, deploy aaaa], received [build aaaa, deploy aaaa, deploy bbbb]\nresumed after a restart: expected [2 checks, build aaaa, deploy aaaa], received [2 checks, build aaaa, deploy bbbb]",
+  "reach": "1. A pipeline has node steps such as build, test, deploy, and its trigger does not name a commit for the repo: started by hand or by a schedule, or a project with several repos (a merge names the commit of one repo only). 2. build and test pass on commit A; deploy fails, for example because the target is down. 3. Meanwhile runs merge B into the branch. 4. The owner presses Rerun, which starts at the failed step by default. Or: the master restarts during a step marked `resume_after_restart`, and a later step runs on another node than the build (on the same node the kept checkout is still A).",
+  "impact": "The deploy step checks out B, which this pipeline neither built nor tested, while the copied outputs (image name, version) are from A: compose files, migrations or scripts of B are applied with the image of A, or untested code goes live. The only trace is the 'checked out app@<sha>' line in the step log.",
+  "expected": "SPEC §17.45: 'Rerun from a step starts a new run of the same pipeline version with the same trigger, commits and vars, copying earlier steps' outputs' (also the comment of PipelineRerunRequest) and §17.45.2: 'The first node step of a run records the commits it checked out and later node steps check out the same ones.'",
+  "fix_hint": "Store the commits on the pipeline run (a `commits` map in the record, written after each node step), read them from there in NodeTarget, and copy them in rerun() when `from` is after the first node step. The docker, kubernetes and portainer targets use the same function. An old run without the record: say in the log that the branch head is used.",
+  "dup_check": "bugs-dec.txt: pipeline, rerun, resume, commit: VM-2261 (resumed runs fail while no node is connected) and VM-2264 (rollback version lost at a restart) are other causes. `vibem task similar` with two wordings: nothing with this cause.",
+  "paths": [
+   "packages/master/src/pipelines/targets/node.ts",
+   "packages/master/src/pipelines/executor.ts",
+   "packages/shared/src/schemas/pipeline.ts",
+   "packages/master/src/db/repositories/pipeline-runs.ts",
+   "packages/master/test/pipeline-resume.test.ts"
+  ],
+  "regression_of": "",
+  "evidence": "The test uses the real app, API, executor and NodeTarget. Stand-ins: the nodes' answer (they check out what they are told to, else the current head, and keep a run's checkout per node like protocol 42) and the http check step. The docker, kubernetes and portainer targets were read, not run.",
+  "size": "M",
+  "verdict": "confirmed",
+  "verification": "Read NodeTarget (the commits are a map in memory under the run's id, emptied when a run ends), the executor's start, rerun and resume, the run schema (no field for commits) and stepCheckout (without a commit in the trigger it gives a branch or nothing, so the node takes the head). SPEC 17.45 says in plain words 'with the same trigger, commits and vars'. Objection tried: a merge trigger pins the commit. It does for its own repo; runs started by hand, by a schedule and the other repos of a project are not pinned. Objection tried: the step log names the commit. Yes, but only after the deploy. Both cases fail through the real API, the control passes. P2 is right: rerun after a failed deploy is the normal use of the button."
+ },
+ {
+  "slug": "salv-failed-resume-deletes-session",
+  "task": "VM-2477",
+  "artifact": "01MAF9KRCA1GX1CBH54M9XAWZ7",
+  "title": "When a sleeping chat, controller or kept run fails to wake before its agent starts (Docker restarting, a folder not mounted), its folder is deleted: open work and history are lost",
+  "area": "Node agent / waking a kept session",
+  "priority": "2",
+  "where": "packages/node/src/runs.ts execute(): the catch (every error is outcome `failed`, `limitKept = false`), the early returns (required mount, clone, tool install) and the finally block (the kept state is dropped, workspace.release() deletes the session folder), also for a resume whose container never started",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/salv-failed-resume-deletes-session.test.ts"
+  ],
+  "fail": "a message that arrives while Docker restarts / while the account is being logged in again / while a required folder of the node is not mounted does not cost the session its folder: 3 failed, 1 passed (control)\nAssertionError: expected 'deleted' to be 'three days of notes\\n'",
+  "reach": "1. A chat, a controller or a run kept on a usage limit sleeps; its folder stays on the node for up to 14 days (36 h for a run). 2. A message, a follow-up or the end of the limit wakes it. 3. Before the agent starts something passing fails: Docker does not answer (restart, update), a required network folder is not mounted, the disk is full, a pinned tool or the run image cannot be fetched, or a Codex account is being logged in again for more than 60 s. 4. The node reports `failed` and deletes the folder.",
+  "impact": "Lost for good: files that were not committed, commits no push took, and for accounts with a token in the vault the conversation, which is kept in that folder. The session itself ends as failed, so a chat of days or a run of hours cannot be continued on any account. A kept run or a follow-up wakes by itself, with nobody watching.",
+  "expected": "SPEC 6.4 (VM-1677): 'A failed resume is retried after 5 min'; SPEC 10 (VM-288): 'Kept sessions survive a node restart ... so the next message resumes it'. A wake-up that never started the agent leaves the session asleep, as a refused start does already.",
+  "fix_hint": "When `resume_session` is set and no container was started, keep the folder and the kept state and report the session as still asleep, with the error. The master then puts the message back (as for a refused start) and tries a kept run again after 5 minutes. Delete the folder only for a stop or an end of the session.",
+  "dup_check": "vibem task similar 'A failed resume deletes the kept session's checkout with uncommitted work', bugs-dec.txt (resum|wake|kept session), findings.json. Closest: VM-2283 (the end of a run deletes its folder when the last push failed; same finally block, other trigger and other fix: there a rescue push, here the session must stay asleep), VM-2285 (Docker restart and running sessions), VM-288 and VM-2220 (node restart), VM-2446 (device lock after a refused resume).",
+  "regression_of": "",
+  "evidence": "run 01M9VW91R9FMXH37X8K6TM3320 (controller session of 2026-12-15, ended failed on 2026-12-22 when its container could not be created)",
+  "paths": [
+   "packages/node/src/runs.ts",
+   "packages/node/src/runs.test.ts",
+   "packages/master/src/runs/service.ts"
+  ],
+  "size": "M",
+  "verdict": "confirmed",
+  "verification": "I read execute() on the node from the first step to its end, the master's resume, exit and end handling, the resume of kept runs (LimitedSessions) and the setup retry. Every error before the container starts, and the refusals that only return, end as `failed`, and the last block then deletes the folder; the setup retry of VM-1744 covers only runs that never started. A refused run.start (node not connected) is safe, the master puts the session back to sleep. I added a third case to the repro, a required folder that is not mounted; all three fail as claimed, the control passes. Live: of 33 controller and chat sessions here one ended like this (2026-12-22, a week old, the container could not be created; that cause is fixed by VM-2220, the deletion is not). P2 holds: it is not frequent, but the loss is total and a wake-up often happens with nobody watching. VM-2283 saves commits at the end of a run; it would neither keep the session nor its conversation, so this stays a task of its own."
+ },
+ {
+  "slug": "plcx-path-overlap",
+  "task": "VM-2478",
+  "artifact": "01MAF9KRF0KJCSXK2CXD97Q5W4",
+  "title": "Parallel dev runs get tasks with overlapping paths: runs started in one scheduler pass are not compared, and path patterns with directories in braces are not understood",
+  "area": "Scheduler / parallel dev runs",
+  "priority": "3",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. Two or more runs change the same files at once, exactly what the footprints are for: merge conflicts, merge tasks and repeated work. Only projects that give tasks their own run profile see it, at a pass that finds several free dev slots: the start of a cycle, after a pause, after a test phase, after a master restart. Between passes the guard works, so it looks random.\n2. Two lanes that own the same files open without the refusal (`lane_overlap`) that exists for it, and parallel dev runs change the same files: the merge conflicts the check is there to prevent. Only for patterns with a slash inside the braces, which are rare; `packages/{web,cli}/**` works.",
+  "reach": "\n1. 1. Ready main-stream tasks with different run profiles, or one with and one without, whose `paths` (or paths named in the text) overlap, or that are linked as parent and subtask. `workflow.max_dev_runs` is 8 by default, and dedicated runs start in both work modes. 2. One pass plans the plain start and, through profileStarts, one start per profile up to the free room. Each task is picked with tasks/next, whose parallel guard sees only tasks `in_progress`; none of the planned ones is yet. 3. The pass starts them one after the other. The plain run takes its task at dispatch, the profile runs carry theirs as `{task}`; nothing checks the overlap for a named task.\n2. 1. A lane is created with the owned path `{packages/web,packages/cli}/**` (LaneGlob accepts it, laneGlobRegExp matches files with it), or a task gets it in `paths`. 2. Another lane or task has `packages/web/**`. 3. globsOverlap compares `{packages` with `packages` (may meet), then `web,packages` with `web`: no wildcard in either, not equal, so 'disjoint'. The lane check (lanes/service.ts:460) and the footprint check of parallel dev runs (footprint.ts:285) both use it.",
+  "where": "\n1. packages/master/src/scheduler/service.ts profileStarts() (its loop) and workPass(), which adds them to the planned plain start; packages/master/src/tasks/service.ts parallelGuard() (looks only at tasks already `in_progress`)\n2. packages/shared/src/lanes.ts:88 globsOverlap (splits both globs at every `/`, also inside braces)",
+  "fail": "\n1. AssertionError: expected [ 'cheap', 'hard' ] to have a length of 1 but got 2 (parallel mode; the same with the default settings)\nAssertionError: expected [ 'hard', 'plain' ] to have a length of 1 but got 2\n(both controls pass: a later pass does hold the overlapping task back, separate paths do start together)\n2. AssertionError: expected { bothOwnIt: true, overlap: false } to deeply equal { bothOwnIt: true, overlap: true }\n(control `packages/{web,cli}/**` passes)",
+  "expected": "\n1. SPEC §17.35 'Auto stream' (VM-1644): beside running dev runs only tasks start that are neither linked to, nor overlap in footprint with, a task in progress in another run. That paragraph has a pass add 'at most one auto run' for that reason; the dedicated runs of VM-1912 were added beside it without the check.\n2. lanes.ts: 'Whether two globs may own a common path, conservative' (VM-300); `{a,b}` is documented as an alternative in lane globs.",
+  "fix_hint": "\n1. Treat the tasks planned in this pass as in progress when the next one is picked (pass their ids to tasks/next), and ask the guard again for a start with a named task when the plain run of the pass has taken its task; or start at most one main-stream dev run per pass, profile runs included.\n2. Expand the brace alternatives before the comparison (with a cap on their number, else count as overlapping), or return true when a brace group contains a `/`.",
+  "verification": "\n1. I read workPass, profileStarts, mainCanStart, the profileTask callback in app.ts, tasks/next with its parallel guard, and SPEC 17.35 and the section on run profiles. The guard compares a task only with tasks `in_progress`; a start planned in the same pass is not yet, and a start with a named task is never compared again. SPEC lets a pass add one dedicated run per profile, so several starts are intended, but not without the overlap rule. I added a case with the default settings (`workflow.mode` direct): it fails too, so the project need not have chosen parallel work. Three cases fail as claimed, two controls pass. Lowered from P2 to P3: it needs tasks with their own run profile (8 of about 2470 tasks in this installation), overlapping ones, both first of their profile in the same pass; the result is a merge conflict that a merge task solves, no work is lost.\n2. Read globsOverlap, segmentsMeet, laneGlobRegExp, the LaneGlob schema and both users (the lane check and the footprints of parallel dev runs). LaneGlob accepts the pattern and laneGlobRegExp matches files with it, so the lane really owns them; globsOverlap cuts at the slash inside the braces and compares `web,packages` with `web` as plain names. Objection tried: the comment says braces count as compatible. That holds only for the piece that still contains the brace sign. The repro shows one file owned by both patterns and 'no overlap'; the control passes. P3: a rare way to write it.",
+  "dup_check": "\n1. bugs-dec: overlap, footprint, run profile. VM-2024 (device question skipped the guard) is done and another path; VM-1973, VM-1899 are about the globs. findings.json: none on overlap.\n2. bugs-dec: brace, lane overlap: nothing. `vibem task similar --all`: VM-300 (false overlaps, done), VM-1973 (brackets in learned file names, done).",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/plcx-profile-starts-overlap.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/plcx-lane-brace-overlap.test.ts"
+  ],
+  "paths": [
+   "packages/master/src/scheduler/service.ts",
+   "packages/master/src/scheduler/service.test.ts",
+   "packages/master/src/tasks/service.ts",
+   "packages/master/src/app.ts",
+   "packages/shared/src/lanes.ts",
+   "packages/shared/src/lanes.test.ts"
+  ],
+  "regression_of": "",
+  "evidence": "none",
+  "acceptance": [
+   "SPEC §17.35 'Auto stream' (VM-1644): beside running dev runs only tasks start that are neither linked to, nor overlap in footprint with, a task in progress in another run. That paragraph has a pass add 'at most one auto run' for that reason; the dedicated runs of VM-1912 were added beside it without the check.",
+   "lanes.ts: 'Whether two globs may own a common path, conservative' (VM-300); `{a,b}` is documented as an alternative in lane globs."
+  ]
+ },
+ {
+  "slug": "salv-terminal-end-lost",
+  "task": "VM-2479",
+  "artifact": "01MAF9KRD7ZPTWCN9ZW3XWNA3G",
+  "title": "Closing a workspace terminal can leave its pushed work unmerged without a word: the master misses its end when the page refreshes, the save is slow, a run ends or the master restarted",
+  "area": "terminals (master)",
+  "priority": "2",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. Nearly every close of the terminal on screen that has something to save, because the page's reload comes some 100 ms after the click. What follows depends on the git server. GitHub, GitLab, Bitbucket and Gitea without admin rights have no token per session, so the push works: the branch stays on the server unmerged, the checkout is gone, Activity says that nothing was pushed, and nobody is told. On the built-in git server and Gitea with admin rights the push usually fails on the withdrawn token: the owner gets a false inbox item 'Work of terminal … not saved yet' that stays open, and the merge comes a minute later. The work itself is not lost, but on hosted git servers the owner must find the branch by hand.\n2. Up to 30 s of exposure for each terminal that ends by itself; on a node with busy lanes a run ends in some of these windows, and typing exit and going to another tab is enough. The branch stays on the git server unmerged, Activity has no entry, no inbox item. The work can be found by hand, but nobody says that it is there. When work could not be saved, the owner hears of it only after the next hourly try, if that fails too.\n3. Every workspace terminal that lives through a master restart and is closed by hand. The checkout is removed, the commits sit on an unmerged vibem/term-<id> branch, and Activity says nothing was pushed. A terminal whose shell exits instead is handled right (control test). The limit of terminals per node starts again at zero, so more can be opened than allowed.\n4. Rare: it needs a close over 30 s, or a drop or restart in exactly those seconds. The terminal is gone, its branch is on the git server but never merged, Activity has no entry and the inbox no item. The owner saw an error at the close ('the node did not answer in time'), which does not say that the work is on a branch. A push that failed is reported by the retry a minute later, so only the successful one goes missing.",
+  "reach": "\n1. 1. The owner closes the workspace terminal he is looking at in the Workbench. 2. The node ends the shell, takes the terminal off its list and ends the attached browser at once. Only then it commits what was left and pushes, which takes from half a second to minutes. 3. The browser sees the end and reloads the terminal list straight away. The page also reloads it every 15 s, and the master asks every 30 s by itself. 4. The master finds the terminal missing from the node's list, takes it for gone, withdraws its git tokens and forgets it. 5. The close is answered, the master no longer knows the terminal, and records a bare 'terminal closed'. A shell that ends by itself (exit typed) loses its push token the same way.\n2. 1. A workspace terminal ends without a close: exit typed, idle, node stop, or a rescue after a restart. The node commits, pushes and keeps the result for the next time the master asks for the terminal list. 2. Within the next 15 to 30 s one of two things asks first. Any run of any project ends on that node: the master then looks for terminals of that run. Or the owner attaches to a terminal there: another tab, a page reload, a reconnect. 3. The node hands its report over with that answer and deletes it, on disk too. Both callers read only the list of open terminals and drop the report. 4. The next regular check sees no report and no terminal, and only withdraws the tokens. An answer lost by a dropped connection has the same effect.\n3. 1. The owner has a workspace terminal open. 2. The master restarts (update, compose restart); the node and the terminal go on, the browser re-attaches. 3. The owner closes the terminal: close() finds no session in memory. The node commits and pushes with the tokens it got at the open and answers with `pushed`. 4. Without a session close() skips ended(): a bare terminal.closed with pushed: [] and no project is written, no merge starts, endWorkspace() does nothing, so the read and push tokens stay. That terminal.closed also stops every later recover().\n4. 1. The owner closes a workspace terminal. 2. The node commits what was left (it may take 60 s per repo) and pushes; with a big change, several repos, a slow git server or a busy node this passes 30 s. 3. The master gives up after 30 s and the owner sees an error. The same happens when the node's connection drops or the master restarts in that time. 4. The node finishes: pushed, checkout removed. It gives the result only as the answer to the close, which nobody waits for any more; its list of terminals that ended by themselves leaves closed ones out. 5. The next list finds the terminal gone and only withdraws its tokens.",
+  "where": "\n1. packages/master/src/terminals/service.ts TerminalService.list() (ends every session the node no longer lists; only salvages are excepted, by `adopting`) and close() (looks the session up only after the node's answer, and does not use recover()); packages/node/src/terminals.ts close() (ended() takes the terminal off the list and ends the clients before shell.close() commits and pushes)\n2. packages/master/src/terminals/service.ts:454 closeRun() and :669 attach(): both send terminal.list and read only `terminals`; packages/node/src/agent.ts:784 drains `ended` and `kept` for every terminal.list\n3. packages/master/src/terminals/service.ts TerminalService.close() (`this.workspaces.get(id)`; recover() is used only for a `kept` answer) and terminalRefusal() (counts the in-memory sessions)\n4. packages/node/src/terminals.ts:532 TerminalManager.close() (`closing` suppresses the report in ended(), the result goes only into the command's answer); packages/master/src/nodes/service.ts:1759 terminal() (30 s for terminal.close); packages/node/src/agent.ts:1424 command() drops an answer whose socket is gone",
+  "fail": "\n1. closing the terminal shown in the Workbench merges the branch (its socket ends first, then the page lists)\nAssertionError: expected [] to deeply equal [ { id: '01M8B0…', pushed: [ { branch: 'vibem/term-…', commits: 2, … } ] } ]\na list while the node pushes does not revoke the push token the node is using\nAssertionError: expected [ 'vibem-term-01m8b0…' ] to deeply equal []\n3 failed, 1 passed (control: a close that no list crosses is merged)\n2. a run that ends on the node before the sweep does not lose the report\nAssertionError: expected [] to deeply equal [ { id: '01M8B0…', pushed: [ … ] } ]\na run end before the sweep does not hide that work was not saved\nAssertionError: expected [] to deeply equal [ 'Work of terminal 01M8B0… not saved yet' ]\n3. a terminal the owner closes after the restart is merged\nAssertionError: expected [] to deeply equal [ { id: '01M8B0…', pushed: [ … ] } ]\na terminal the owner closes after the restart loses its git tokens\nAssertionError: expected [] to have a length of 1 but got +0\na terminal opened before the restart still counts for max_runs_per_mode.terminal\nAssertionError: promise resolved \"{ …(17) }\" instead of rejecting\n4. a close whose push outlasts the request timeout is still merged\nAssertionError: expected [] to deeply equal [ { id: '01M8B0…', pushed: [ { branch: 'vibem/term-…', commits: 3, … } ] } ]",
+  "expected": "\n1. SPEC 14.1: when a terminal ends (closed, shell exited, idle, node stop) the node pushes the branch, and with `terminal.merge: auto` (default) the master merges it. Header of service.ts: the tokens are withdrawn when the terminal ends, after the push.\n2. SPEC 14.1: 'A terminal that ended on its own is reported with the node's next terminal.list … kept in <node-data>/terminals/ended.json until reported, so a restarted node or master still audits and merges it'; the master raises one inbox item for work that is kept.\n3. SPEC 14.1: the master merges the branch of an ended terminal with terminal.merge: auto; task 498: a restarted master 'still audits and merges it' from the audit trail; the tokens are revoked when the terminal ends.\n4. SPEC 14.1: the pushed branch of a closed terminal is merged (`terminal.merge: auto`). An end the master did not hear of is reported with the node's next terminal list, as for closes at a node stop and after idle time.",
+  "fix_hint": "\n1. Do not take a terminal for ended because it is missing from a list. End a session only by a result: the answer to the close, or the node's `ended` or `kept` report. If a terminal must still be dropped by absence, let the node name the ones it is closing in its list answer, and drop only others. In close(), take the session before the wait, or rebuild it with recover().\n2. Send every terminal list request of the master through one method that handles `ended` and `kept`. Let the node keep a report until the master confirms it by id with its next request; that also covers a lost answer.\n3. In close(), take the session before the request to the node, or rebuild it with recover(id, nodeId), for every answer and before endWorkspace(). Take on the workspace terminals the nodes list after a restart, so the limit counts them and their end is found whatever way they end.\n4. Let the node report every end of a workspace terminal through the same `ended` list and keep it until the master has confirmed it; the master ignores ids it has closed already. Give the close a time limit that fits a commit and a push.",
+  "verification": "\n1. I read the master's terminal service, the attach route, the Workbench pane and the node's terminal manager and workspace shell. The order is fixed by the code: the node ends the client first, the route closes the socket with 1000, the page reloads the list, and only then the node commits. I added a test in which the attached client triggers the list exactly like that; it fails too, the control passes. I looked for a guard: the exception for salvages does not cover a close, close() does not rebuild the session, and nothing merges a pushed terminal branch later. The providers' capability `scopedTokens` is false for GitHub, GitLab and Bitbucket, so the silent case is the normal one there. Same component as salv-terminal-slow-close, salv-terminal-ended-report-dropped and salv-terminal-close-after-restart: the master loses the end of a terminal; one task.\n2. Read: agent.ts empties both reports into the answer to every terminal.list; closeRun(), called for every run.ended event, and attach() read only `terminals`. All other list requests of the master go through list(), which is right. recover() cannot help: nothing calls it without a report. The four tests run the real terminal manager and the real service; three fail as claimed, the control passes. P2 holds: the window is short, but it opens at every exit, and the result is unmerged work without a word. VM-2274 added the `kept` report to the same one-time hand-over. One task with salv-terminal-list-during-close and salv-terminal-slow-close.\n3. I read open, list, close, recover, adopt and the sweep of the master's terminal service, and the node's close. After a restart nothing rebuilds the session of a terminal that is still running: recover() is called only for an `ended` or `kept` report and for a node that asks for credentials. close() looks in memory, finds nothing and writes a bare `terminal.closed`, which also blocks every later recover(). The node pushes with the credentials of the opening, and the master's proxy tokens are stored, so the push really works after a restart. The repro uses the real service and terminal manager; three cases fail as claimed, two controls pass. Shares the fix of salv-terminal-list-during-close (close() must find the session before it asks the node, else rebuild it with recover()), so it belongs in the one task planned for that one, salv-terminal-slow-close and salv-terminal-ended-report-dropped. P2 like that one: nothing is lost on the git server, but the work stays unmerged and Activity says that nothing was pushed.\n4. Read: the master's 30 s limit for terminal.close, the node's close() and ended() (a closing terminal is never put into the `ended` report), and command(), which sends an answer only on the socket the request came from. The master drops an answer whose request has timed out. The repro fails as claimed with the real terminal manager and the real master service; only the time limit is played by the test. Lowered from P2 to P3: the owner gets an error, the work is on the git server, and 30 s are seldom passed. The fix is the one of salv-terminal-list-during-close and salv-terminal-ended-report-dropped (one reliable report of every end), so it should be one task with them.",
+  "dup_check": "See the task.",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/salv-terminal-list-during-close.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/salv-terminal-ended-report-dropped.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/salv-terminal-close-after-restart.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/salv-terminal-slow-close.test.ts"
+  ],
+  "paths": [
+   "packages/master/src/terminals/service.ts",
+   "packages/master/test/terminals.test.ts",
+   "packages/node/src/terminals.ts",
+   "packages/node/src/terminals.test.ts",
+   "packages/node/src/agent.ts",
+   "packages/shared/src/schemas/node-protocol.ts",
+   "packages/master/src/terminals/service.test.ts",
+   "packages/master/src/nodes/service.ts"
+  ],
+  "regression_of": "VM-2300, VM-2274",
+  "evidence": "none",
+  "acceptance": [
+   "SPEC 14.1: when a terminal ends (closed, shell exited, idle, node stop) the node pushes the branch, and with `terminal.merge: auto` (default) the master merges it. Header of service.ts: the tokens are withdrawn when the terminal ends, after the push.",
+   "SPEC 14.1: 'A terminal that ended on its own is reported with the node's next terminal.list … kept in <node-data>/terminals/ended.json until reported, so a restarted node or master still audits and merges it'; the master raises one inbox item for work that is kept.",
+   "SPEC 14.1: the master merges the branch of an ended terminal with terminal.merge: auto; task 498: a restarted master 'still audits and merges it' from the audit trail; the tokens are revoked when the terminal ends.",
+   "SPEC 14.1: the pushed branch of a closed terminal is merged (`terminal.merge: auto`). An end the master did not hear of is reported with the node's next terminal list, as for closes at a node stop and after idle time."
+  ]
+ },
+ {
+  "slug": "plcx-oom-retry",
+  "task": "VM-2480",
+  "artifact": "01MAF9KRHZCB81T3NPAJD6MS5Q",
+  "title": "Retry with more memory after a run was killed for memory: it is planned on a node that may not take the run, and for a pipeline step it starts a run the step does not follow",
+  "area": "Runs / OOM retry",
+  "priority": "3",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. Clusters with nodes for some modes only, a tainted node, or nodes of two architectures: the run with more memory never comes, even when a later node would take it. The owner and the controller are told it was retried. The task is repeated with the old limit and no attempt is counted, so nothing on the task shows the repeated failures; the stall check ends it only when the killed runs made no commits. In a paused project only the message is wrong.\n2. A run nobody asked for starts beside the project's other runs, past the scheduler's rules (max_dev_runs, one stream, direct phases, tests that run alone). It takes the next ready task or starts a test session, and spends usage without the step's token cap. The pipeline step it should repeat stays failed, and the run list calls the new run its 'OOM retry'. It happens each time an agent step runs into its memory limit on a node with room for more.",
+  "reach": "\n1. 1. A run ends `failed: oom…`. 2. planOomRetry() takes the node of the run, or, when that one cannot give more, the next by name with status `ready` and enough memory. It does not look at `runtime.allowed_modes`, required labels or taints, the runtime, devices, work windows, free disk, the connection or a usable account. 3. startOomRetry() starts on exactly that node; the start is refused (409 no_placement), also when the project was paused meanwhile or is held for its daily budget. The error is only logged. 4. run.ended was published before with `oom_retry: {retry: true, node}`: the health item says 'Retried automatically with N MB on <node>', the failure diagnosis is skipped, and the tasks went back to ready without a counted attempt. 5. The scheduler starts the task again with the old limit; it can be killed again, and step 1 repeats.\n2. 1. A pipeline has an `agent` step (pipelines/targets/agent.ts run()): it starts a dev or test run with `pipelineStep`, no task. 2. The run's container is killed for its memory limit; the node reports the exit, dispatch.ts onExit calls RunService.end(run, 'failed', 'oom…'). 3. end() asks oomRetryPlan(): the mode is dev or test and `resources.oom_retry` is on by default, so with room for 1.5 x the limit it plans a retry. 4. startOomRetry() calls start(project, {mode, node}, 'system', {oomRetry}): no task, no pipeline step. The new run gets the ordinary task-loop prompt. AgentTarget.run() polls only the first run: the step ends as failed.",
+  "where": "\n1. packages/master/src/runs/oom-retry.ts planOomRetry() (checks only `status` and memory of a node); packages/master/src/runs/service.ts end() (publishes the plan as done) and startOomRetry() (a refused start is only logged)\n2. packages/master/src/runs/oom-retry.ts planOomRetry() (no look at `pipeline_step`); packages/master/src/runs/service.ts startOomRetry() (starts without `opts.pipelineStep`)",
+  "fail": "\n1. AssertionError: expected { retry: null, told: { retry: true, node: 'build' } } to match { retry: 'deck', told: { retry: true, node: 'deck' } }\nAssertionError: expected { started: false, told: true } to deeply equal { started: false, told: false } (no node takes the run; the same in a paused project)\n(control with only suitable nodes passes)\n2. AssertionError: expected [ { mode: 'dev', step: null } ] to deeply equal []\n(the run started after the kill has no pipeline_step; the control, an ordinary dev run, is retried once and passes)",
+  "expected": "\n1. SPEC §4.7.1 (VM-322): the retry goes to 'the same node …, else the first other ready node that fits'; 'No retry when … no node can give more …; the OOM health item then says why'. A retried run's tasks keep their attempts, others do not.\n2. An agent step's run does only its instruction, never the task loop (runs/stall.ts:129 and scheduler/service.ts:341, VM-2036; VM-1190). Either no automatic retry for it (the step's own failure handling decides), or a retry that keeps `pipeline_step`, which the step follows.",
+  "fix_hint": "\n1. Let the plan ask placement (as a dry run with the raised limit) node by node instead of checking memory alone, and plan nothing in a paused or held project. When the start still fails, count the attempt and correct the health item.\n2. Plan no retry for a run with `pipeline_step`, with that reason in the health item. Carrying the step over would also need the pipeline step to follow the new run.",
+  "verification": "\n1. I read planOomRetry(), end(), endRecord(), startOomRetry(), the checks of start(), the health item and the failure diagnosis. The plan looks at a node's status and memory only; run.ended, the health item and the uncounted attempt rest on the plan, before the start is tried, and a refused start is only logged. I added the case of a project paused meanwhile: refused the same way, told the same way; a daily budget hold is a third one (read, not run). Three cases fail as claimed, the control passes. Lowered from P2 to P3: memory kills are rare (3 in this installation since 30 November, none since the retry exists), and the loop needs a cluster whose next node refuses the run. The run's commits stay on its branch. One task with plcx-oom-retry-pipeline-step (same two functions).\n2. I read planOomRetry(), end(), startOomRetry(), start() and the agent target of pipelines. Nothing on the way looks at `pipeline_step`, the retry is started without it, and the target watches only the first run. The setup retry is not affected: it sends the same run again. The repro runs the real run service and fails as claimed, the control (an ordinary run is retried once) passes. Lowered from P2 to P3: agent steps are an optional feature and memory kills are rare (3 in all runs of this installation since 30 November); the extra run does useful queued work, only at the wrong moment and with nobody having asked. Same two functions as plcx-oom-retry-unplaceable-node: one task for both.",
+  "dup_check": "\n1. bugs-dec: oom, killed for memory (VM-1274 own request counted, VM-1275 research runs, VM-2022 wrong task: all done, other causes); findings.json VM-2302, VM-2308: other causes. `vibem task similar`: nothing.\n2. bugs-dec: oom, killed for memory; findings.json: VM-2302 (design variant: its retry uses the wrong model), VM-2308 (retry takes a blocked task); `vibem task similar`. None is about pipeline steps. VM-2036 excluded agent-step runs from the loop's rules but not from this path.",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/plcx-oom-retry-unplaceable-node.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/plcx-oom-retry-pipeline-step.test.ts"
+  ],
+  "paths": [
+   "packages/master/src/runs/oom-retry.ts",
+   "packages/master/src/runs/oom-retry.test.ts",
+   "packages/master/src/runs/service.ts",
+   "packages/master/src/inbox/health-events.ts"
+  ],
+  "regression_of": "VM-2036",
+  "evidence": "none",
+  "acceptance": [
+   "SPEC §4.7.1 (VM-322): the retry goes to 'the same node …, else the first other ready node that fits'; 'No retry when … no node can give more …; the OOM health item then says why'. A retried run's tasks keep their attempts, others do not.",
+   "An agent step's run does only its instruction, never the task loop (runs/stall.ts:129 and scheduler/service.ts:341, VM-2036; VM-1190). Either no automatic retry for it (the step's own failure handling decides), or a retry that keeps `pipeline_step`, which the step follows."
+  ]
+ },
+ {
+  "slug": "plcx-controller-guards",
+  "task": "VM-2481",
+  "artifact": "01MAF9KXHJ4AYNYG2HK8WXP6PM",
+  "title": "The runaway guards for controllers never apply to a project controller's session: it can create tasks and inbox items without any limit but the request rate",
+  "area": "Guards",
+  "priority": "3",
+  "where": "packages/master/src/guards/service.ts:235 GuardService.check (runGuard only for `grant.kind === 'run'`); packages/master/src/runs/dispatch.ts:1057 (a controller session's token has the scope `controller:<project>`, name `run <id>`)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/plcx-controller-guards.test.ts"
+  ],
+  "fail": "AssertionError: expected { …(2) } to deeply equal { …(2) }: statuses 201,201,201,201,201 instead of 201,201,201,429,429; counted null instead of 3\n(control: a chat session over the same limit gets 429 and passes)",
+  "reach": "1. A project controller runs with the token the dispatcher mints: scope `controller:<project id>`. 2. It calls the API past `guards.controller` (20000 API calls, 500 tasks, 50 inbox items, 50 prompt edits, 500 memory entries by default, or what the owner set). 3. check() applies the rate bucket and returns: counters, refusal, hold for the owner and stop exist only for `run:` tokens. limitsOf(), pause() and raise() all have code for mode `controller` that no controller session reaches; the test guards/hold.test.ts gets there only by giving a controller run a grant of kind `run`.",
+  "impact": "A controller in a loop fills the backlog and the inbox and is neither refused nor reported; only its request rate (1200 a minute by default) slows it. The settings 'per controller session' have an effect on chats only, so an owner who lowers them believes in a limit that is not there. The guard counters of the run are empty, too. Seldom: a controller has to loop; its budget and account limits still hold.",
+  "expected": "docs/API.md 'Guards': creations and API calls count 'against `guards.run.<mode>` (`guards.controller` for controller/chat runs)'. The settings' own text: 'Runaway guard for controller and chat sessions: the most tasks one session may make before further requests are refused'. SPEC 17.19: 'Controllers have higher limits', and a guard hold of 'a controller or chat session' goes to the owner (VM-1763).",
+  "fix_hint": "In check(), find a token's run also for `controller:` scopes through its name (`run <id>`, SESSION_TOKEN_NAME in auth/tokens.ts, as VM-2008 does to revoke it) and call runGuard with it; include the global controller's session. Standing controller API tokens without a run keep only the rate limit. Two things to decide: controller sessions live for days, so count per day or raise the defaults; and a hold nobody answers in 15 minutes ends the session, which is harsh for a controller at night. guards.test.ts has a case named 'the owner and controllers are not run-guarded' that only tests the owner: rename it.",
+  "dup_check": "bugs-dec: guards.controller, controller session, guard: nothing. `vibem task similar --all`: closest VM-1763 (hold), VM-1969 (stop during a hold), VM-2367 (creations that are not counted for a `run:` token); all about runs whose guard is reached.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/guards/service.ts",
+   "packages/master/src/auth/tokens.ts",
+   "packages/master/test/guards.test.ts",
+   "docs/SPEC.md"
+  ],
+  "size": "M",
+  "verdict": "confirmed",
+  "verification": "Read GuardService.check, runGuard and limitsOf, and sessionEnv in the dispatcher, which gives every controller session a `controller:` token. check() calls runGuard for `run:` tokens only, so the code for mode `controller` below it is dead. Objection tried: the title of a product test, 'the owner and controllers are not run-guarded', hints at intent. Its body tests the owner only, and the same commit wrote the opposite into API.md; the settings text and VM-1763 repeat it. The repro uses the real app and the token as minted: five tasks at a limit of 3, while a chat gets 429. Lowered to P3: it is a safety net that is missing, not lost work, like VM-2367."
  }
 ]
