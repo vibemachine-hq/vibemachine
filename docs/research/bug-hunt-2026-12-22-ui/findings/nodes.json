@@ -372,6 +372,60 @@
     "packages/web/src/pages/AccountLogins.tsx"
    ],
    "dup": "Nothing on it. The login prompt and the result were injected, the clock was set in the browser; with equal clocks the same test ends with 'Logged in'. Seen at 1280 dark (2 min) and 390 light (90 s)."
+  },
+  {
+   "id": "NO15",
+   "severity": "P2",
+   "title": "Node > Devices > Edit: saving a new label gives back access that was withdrawn meanwhile: Expose, the projects and Protect are written as they were when the dialog was opened",
+   "screen": "Node page > Devices & GPUs > Edit (/nodes/<name>/devices)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Open Edit of a device that is exposed to all projects, Protect 'none'. 2. Meanwhile (other tab, other person, CLI, controller) switch Expose off, take the projects away and set Protect to readonly. 3. In the open dialog change only the label and Save.",
+   "expected": "Only the label changes, or the save is refused because the device changed meanwhile, as other edit forms do.",
+   "actual": "The dialog closes without a word and the device is exposed to all projects again, without write protection. The other way round (exposed elsewhere, saved here) the exposure is lost.",
+   "cause": "packages/web/src/pages/NodesPage.tsx, device dialog (state from about line 2180, patchNodeDevice at 2197): the form takes label, expose, protect, all_projects and allowed_projects once from the device and sends all of them, with no version and no comparison with the current device. Sending only the changed fields, or a version, would be enough. Class of VM-2576, VM-2614 and VM-2615.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/no15-dialog.png",
+    ".playwright-mcp/hunt/shots/no15-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/NodesPage.tsx"
+   ],
+   "dup": "Same class as VM-2576 (Project state), VM-2614 (lane settings) and VM-2615 (memory entry), another form and another route. Seen at 1280 light and 390 dark on a joined test node; the change elsewhere was made through the API."
+  },
+  {
+   "id": "NO16",
+   "severity": "P3",
+   "title": "Node > Logs: the red note 'The live follow ended: the node disconnected.' stays after Live is switched off",
+   "screen": "Node page > Logs (/nodes/<name>/logs)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Switch Live on. 2. The follow ends (node restarts, connection cut). 3. Switch Live off, or wait until the page does it.",
+   "expected": "With Live off the page shows the stored lines without an error; the node is connected.",
+   "actual": "The red note stays above the stored lines of a connected node, until Live is switched on again or the page is left.",
+   "cause": "packages/web/src/pages/NodeLogsCard.tsx: streamError is cleared only when the follow starts (setStreamError(null) inside the effect for live = true); line 158 shows it without looking at live.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/no16-log.png",
+    ".playwright-mcp/hunt/shots/no16-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/NodeLogsCard.tsx"
+   ],
+   "dup": "VM-2574 is about scrolling in the same card. The end of the stream was injected (an empty answer), the rest is the real page. Seen at 1280 light (still there after 12 s) and 390 dark."
   }
  ],
  "suspicions": [
@@ -380,20 +434,8 @@
    "why_unconfirmed": "Only read in the code: node events refresh ['nodes'], not ['tokens'] (packages/web/src/lib/events.tsx). A window focus refetches the list, so it may rarely be seen. Not tried with a joining node."
   },
   {
-   "title": "Node log: the red 'The live follow ended' note stays after Live is switched off",
-   "why_unconfirmed": "Only read: NodeLogsCard.tsx clears streamError only when Live is switched on. Not tried."
-  },
-  {
-   "title": "Nodes: two texts name a tab that does not show the thing: package results 'on each node's Overview' (they are on Tools) and '... and 6 more (System tab)' for pending updates",
-   "why_unconfirmed": "Each text seen once in the browser, both fixed in the code (NodePackagesCard.tsx UpdateAllPackagesButton, NodesPage.tsx PendingUpdatesCard); wording only, not filed because of the task guard."
-  },
-  {
-   "title": "Node > Drain: the dialog said 'its 0 active runs finish first' about 3 s after a run was started on the node",
-   "why_unconfirmed": "Seen once at 1280; the run may still have been starting. The sentence also reads oddly for 0 runs."
-  },
-  {
-   "title": "Node > Devices > Edit: Save sends every field without a version, so a change made elsewhere while the dialog was open is overwritten (the class of VM-2576)",
-   "why_unconfirmed": "Only read: NodesPage.tsx, the device dialog calls patchNodeDevice with all fields and no ifVersion. Not tried."
+   "title": "Nodes: '... and N more (System tab)' under pending updates may name the wrong tab",
+   "why_unconfirmed": "Read in NodesPage.tsx PendingUpdatesCard only; the test node has no pending OS updates. The other half of this old suspicion is in WO16."
   }
  ],
  "covered": [
@@ -404,7 +446,8 @@
   "Code read: NodesPage, NodeSettingsCard, NodeMountsPanel, NodeHistoryCard, NodeLogsCard, NodePackagesCard, NodeSystemCard, NodeUpdateCard, JoinTokensCard, AddNodeDialog, AccountAdd, AccountAddLogin, AccountLogins, AccountsPage; ProvisionPages about half",
   "Fourth run, with a replay node (1280 light, expert): Resources and Settings edits over a tab switch, Remove node dialog, Drain with a run on the node, uncordon through the API",
   "Sixth run: pool order with six accounts, Check login (test masters answer from a fake), drain with a live run to cordoned, node removal (offline with runs: VM-2330; online with a run: refused)",
-  "Eighth run: device login with the browser clock 90 s and 2 min ahead (prompt and result injected), staged node settings (no direct way from one node page to another, so they cannot move), node log"
+  "Eighth run: device login with the browser clock 90 s and 2 min ahead (prompt and result injected), staged node settings (no direct way from one node page to another, so they cannot move), node log",
+  "Tenth run: the Drain dialog named 2 active runs correctly on a node with 2 live sessions; '0 active runs' was not seen again and is dropped"
  ],
  "not_covered": [
   "MCP (pages/mcp/**): nothing, neither code nor browser",

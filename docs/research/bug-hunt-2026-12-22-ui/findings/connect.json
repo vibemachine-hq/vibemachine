@@ -194,10 +194,6 @@
  ],
  "suspicions": [
   {
-   "title": "Integrations > Deploy > Add, Docker host: the help text ends with an internal task number '(VM-1157)'",
-   "why_unconfirmed": "Text seen once (1280 dark); source packages/shared/src/schemas/integration.ts:260. Cosmetic."
-  },
-  {
    "title": "Notification channel added with 'Add anyway': the promised step 'After Add you pick the events it gets' never comes",
    "why_unconfirmed": "Only read in the code: IntegrationsPage.tsx save.onSuccess offers RouteAfterAdd only when the test passed. May be intended (the card has a routing hint)."
   },

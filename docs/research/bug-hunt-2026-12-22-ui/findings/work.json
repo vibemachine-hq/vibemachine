@@ -417,16 +417,42 @@
     "light"
    ],
    "mode": "expert"
+  },
+  {
+   "id": "WO16",
+   "severity": "P3",
+   "title": "Texts that point to the wrong place or show internal task numbers: 'each node's Overview shows the result', 'Settings › Accounts', '(VM-1157)', '(VM-806)'",
+   "screen": "Nodes > Update packages (/nodes), setup wizard, Integrations > Deploy > Add, Settings > Permissions, Inbox",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "Read these texts.\n1. Nodes > Update packages…: 'each node's Overview shows what it did', after the start 'each node's Overview shows the result'.\n2. Setup wizard, step AI account, footnote: 'add more accounts later in Settings › Accounts'.\n3. Integrations > Deploy > Add, Docker host: the help ends with 'Pipeline docker steps use it (VM-1157).'\n4. Settings > Permissions, force push: 'the git proxy refuses force pushes and deletions from every run (VM-806); granting this does not lift it yet'.\n5. Inbox, a request of a run to the controller, tooltip: 'Why the run needed the controller (task VM-888); …' (read in the code).",
+   "expected": "Each text names the page or tab that holds the thing, and no numbers of the development backlog.",
+   "actual": "1. The Overview tab has no package card, the result is on the Tools tab. 2. There is no such section, /settings/accounts opens General; accounts are under Integrations > AI. 3. to 5. The number says nothing to a user of an installation.",
+   "cause": "packages/web/src/pages/NodePackagesCard.tsx:260 and 275 (the card is rendered in tab 'tools', NodesPage.tsx:750); packages/web/src/auth/SetupWizard.tsx:536; packages/shared/src/schemas/integration.ts:260; the 'not checked by the API' note of git.force (shown by PermissionsSettings.tsx); packages/web/src/pages/InboxPage.tsx:2625.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/txt-update-packages.png",
+    ".playwright-mcp/hunt/shots/txt-deploy-vm1157.png",
+    ".playwright-mcp/hunt/shots/txt-permissions-vm806.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/NodePackagesCard.tsx",
+    "packages/web/src/auth/SetupWizard.tsx",
+    "packages/shared/src/schemas/integration.ts",
+    "packages/web/src/pages/InboxPage.tsx"
+   ],
+   "dup": "Nothing on it. 1 to 4 read on the pages (2: the target was opened), 5 only in the code."
   }
  ],
  "suspicions": [
   {
    "title": "Task dialog: using the scrollbar of the page behind the long form may close it and lose the text",
    "why_unconfirmed": "Not tested, only read: the backdrop is the scroll container (983 px of content in 860 px) and closes on mousedown on itself (TaskForm.tsx:234); headless Chromium shows no scrollbars."
-  },
-  {
-   "title": "Setup wizard, AI account step: the footnote says 'Settings > Accounts', which may not exist (accounts are under Integrations > AI)",
-   "why_unconfirmed": "The text is in SetupWizard.tsx:536; whether Settings has or redirects an accounts section was not checked."
   },
   {
    "title": "Setup wizard: the red error of a refused project stays on the Ready check after Skip (SetupWizard.tsx:405 shows createProject.error on every step)",

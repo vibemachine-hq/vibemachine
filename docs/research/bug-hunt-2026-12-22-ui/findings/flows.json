@@ -823,6 +823,93 @@
    ],
    "not_duplicate": true,
    "dup": "VM-2550 is about lists whose query key does not match the event's domain; here the page's own listener does not match. One fix (listeners get the unwrapped type) may solve both. Seen twice at 1280: light in the test of FL29, dark with a timed check."
+  },
+  {
+   "id": "FL31",
+   "severity": "P2",
+   "title": "Chat: leaving the page while a larger file is still uploading drops the file without a word; the text stays and is then sent without it",
+   "screen": "Project > Controller (/projects/<slug>/controller); the same composer in Steer, Takeover and provisioning",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Type 'See the attached log' and attach a text file of 8 MB on a slow connection. 2. While the chip says 'uploading …', open Board (or reload). 3. Come back to the chat. 4. Send.",
+   "expected": "The upload goes on, or the chat says that the file was not uploaded, as it does for a failed upload.",
+   "actual": "The text is back, the file is not and nothing says so. Send is enabled and the message goes out without attachments. A file whose upload had finished does come back.",
+   "cause": "packages/web/src/ui/Attachments.tsx, useComposerAttachments(): when stored drafts are loaded, those with neither data nor upload_id are filtered out silently, and the finished upload of the page that was left finds no draft to write its id to. The filter knows the names it drops.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/up5-0.png",
+    ".playwright-mcp/hunt/shots/up5-2.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/Attachments.tsx"
+   ],
+   "dup": "Nothing on it; VM-2619 and VM-2585 are about lost text. The upload request was held back by the test to stand for a slow line. Seen at 1280 light and 390 dark, the sent body was read."
+  },
+  {
+   "id": "FL32",
+   "severity": "P3",
+   "title": "Chat: a file removed while it uploads keeps Send blocked with 'Preparing…' until the upload ends, and an error about the removed file may follow",
+   "screen": "Project > Controller and every composer with attachments",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Type a message and attach a file of 8 MB on a slow connection. 2. Press Remove on the chip while it says 'uploading …'. 3. Try to send the text.",
+   "expected": "Remove cancels the upload and Send is free at once.",
+   "actual": "The chip is gone, but the composer says 'Preparing…' and Send stays disabled until the upload has ended, which takes minutes on a phone. When it fails, '<file> could not be uploaded' appears for the file that was removed.",
+   "cause": "packages/web/src/ui/Attachments.tsx: remove() only filters the draft; the upload in add() has no abort and holds the pending counter (busy) until it settles. ui/attachmentsModel.ts xhrUpload returns no way to abort.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/up5-1.png",
+    ".playwright-mcp/hunt/shots/up-1.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/Attachments.tsx",
+    "packages/web/src/ui/attachmentsModel.ts"
+   ],
+   "dup": "Nothing on it. The upload request was held back by the test. Seen at 1280 light and 390 dark."
+  },
+  {
+   "id": "FL33",
+   "severity": "P2",
+   "title": "Leaving a chat or run page while a message is being sent brings the sent message back as unsent: the Steer text, and in the controller chat the attached file, which then goes out again",
+   "screen": "Run page > Steer and Take over (/projects/<slug>/runs/<id>), Project > Controller, provisioning chat",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "Slow connection (the answer to the send takes 1.5 to 2.5 s).\nA. Run page of a live run: type 'Use pnpm, not npm', Send, open the Details tab at once, go back to Transcript.\nB. Controller chat: type a text, attach a file, Send, open another page at once, come back.",
+   "expected": "A sent message is gone from the box once the server has taken it, wherever the user is by then.",
+   "actual": "The server answered 200 in both cases. A: the box holds 'Use pnpm, not npm' again, as if it had not been sent; a second Send tells the agent twice. B: the text is gone but the file is still attached under the box, so the next message sends it once more.",
+   "cause": "A: packages/web/src/pages/runs/RunPage.tsx SteerBox and runs/RunTakeover.tsx TakeoverBox clear text and files in the onSuccess of mutate(), which TanStack Query does not call after the component is gone; the stored draft (ui/drafts.ts) stays. B: pages/controller/ControllerChat.tsx (say) and provisions/ProvisionPages.tsx clear in useMutation's onSuccess: setText('') still removes the stored text, but att.clear() is only setDrafts([]) of a component that is gone (ui/Attachments.tsx), so the copy in IndexedDB stays.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/ghost-steer.png",
+    ".playwright-mcp/hunt/shots/ghost-file.png",
+    ".playwright-mcp/hunt/shots/ghost-steer-390.png",
+    ".playwright-mcp/hunt/shots/ghost-file-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/runs/RunPage.tsx",
+    "packages/web/src/pages/runs/RunTakeover.tsx",
+    "packages/web/src/ui/Attachments.tsx",
+    "packages/web/src/pages/controller/ControllerChat.tsx"
+   ],
+   "dup": "The opposite of VM-2635 (a file that is lost). VM-2618, VM-2622 and VM-2527 are about unsent text. Seen at 1280 light and 390 dark with a replay node, the slow answer was made by the test. Take over and provisioning were only read."
   }
  ],
  "suspicions": [
