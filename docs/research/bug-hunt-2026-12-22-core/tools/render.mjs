@@ -24,7 +24,7 @@ for (const f of all)
   out += `| ${f.task} | P${f.priority} | ${esc(f.area)} | ${esc(f.title)} | ${f.repro.map((r) => (r.includes('.test.ts') ? `\`${short(r)}\`` : esc(r))).join('<br>')} | ${f.private ? 'in the task' : f.artifact ? `\`${f.artifact}\`` : 'code path'} |\n`;
 // Never the titles: a candidate may be an open security hole until its second read, and this repo is public.
 if (waiting.length)
-  out += `\n## Candidates not filed yet\n\n${waiting.length} candidates wait for their second read or for filing (artifacts of VM-2222).\n`;
+  out += `\n## Candidates not filed yet\n\n${waiting.length} candidates wait for their second read (newest snapshot artifact of VM-2222).\n`;
 out += '\n## Details\n';
 for (const f of all.filter((x) => !x.private)) {
   out += `\n### ${f.task} · P${f.priority} · ${f.title}\n\n`;
@@ -56,18 +56,18 @@ const AREAS = {
   rst: 'Restarts and reconnects (second run)',
   nrt: 'Node containers, workspace, files (second run)',
   pipe: 'Pipeline targets, registry, MCP (second run)',
-  nsvc: "The master's node service (second run)",
+  nsvc: "The master's node service (third run)",
   hook: 'Webhooks, provider sync, git proxy (second run)',
   plc: 'Placement, resources, parallel runs (second run)',
   mdl: 'Models, usage, account rotation (second run)',
-  rapi: 'API rights and answers (second run)',
-  mig: 'Migrations, retention, memory, prompts (second run)',
-  gchat: 'Controller chats, follow-ups, inbox (second run)',
-  clib: 'CLI, second part (second run)',
-  rel: 'Releases, updates, native install (second run)',
+  rapi: 'API rights and answers (third run)',
+  mig: 'Migrations, backups, retention, memory (third run)',
+  gchat: 'Controller chats, follow-ups, inbox (third run)',
+  clib: 'CLI, second part (third run)',
+  rel: 'Releases, updates, native install (third run)',
 };
 const area = (slug) => (slug.startsWith('lead-') ? 'git' : slug.split('-')[0]);
-let cov = '\n| Area | Filed | Proven, not filed | Leads and notes |\n|---|---|---|---|\n';
+let cov = '\n| Area | Filed | Waiting for a second read | Leads and notes |\n|---|---|---|---|\n';
 let lists = '';
 for (const [id, name] of Object.entries(AREAS)) {
   if (!existsSync(`${DIR}/parts/notes/${id}-notes.md`)) continue;
