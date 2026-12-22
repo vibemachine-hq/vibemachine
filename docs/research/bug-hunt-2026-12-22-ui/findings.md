@@ -1,11 +1,11 @@
 # Web UI bug hunt, 22 December 2026 · VM-2223
 
 <!-- BEGIN summary -->
-**95 bug tasks filed** in the backlog of M33 (labels `ui`, `bug-hunt`) for 100 confirmed findings: 0 P1, 30 P2, 65 P3. 60 unconfirmed suspicions are listed apart and not filed.
+**96 bug tasks filed** in the backlog of M33 (labels `ui`, `bug-hunt`) for 101 confirmed findings: 0 P1, 30 P2, 66 P3. 63 unconfirmed suspicions are listed apart and not filed.
 <!-- END summary -->
 
-**This hunt is not finished.** Four runs worked on it so far (`01MAFDTB`, `01MAFEXD`, `01MAFG6G`, `01MAFGVP`, builds
-`28f1b59ed`, `e80382556`, `2315d9d12` and `f2cc2ae56`, the same product code); all stopped early on their context limit. The section "Not covered yet" says what a next run has to
+**This hunt is not finished.** Five runs worked on it so far (`01MAFDTB`, `01MAFEXD`, `01MAFG6G`, `01MAFGVP`, `01MAFHFX`,
+builds `28f1b59ed`, `e80382556`, `2315d9d12`, `f2cc2ae56` and `313bb4d88`, the same product code); all stopped early on their context limit. The section "Not covered yet" says what a next run has to
 do. Every task is in the backlog: the owner reviews the list before any of them becomes ready (decision of 2026-12-22).
 This report contains no product changes.
 
@@ -30,8 +30,12 @@ One more finding of the second run is described only in its task: VM-2567 (P2).
   sidebar and the inbox discussion, then tried each suspicion on two masters at the same time (`flows`, ER14).
 - **Fourth run.** No helpers: the lead read the code of permissions, rules, prompts, tools, tokens, preview DNS, MCP, the
   node page, new workshop and pipeline runs, and tried the suspicions on two masters, one with a replay node (CO4, CO5,
-  SE6 to SE10, NO12, FL11; all at 1280 light in expert mode). FL11 and NO12 were seen twice. The others were seen once
-  per case and need a second look; their tasks say so.
+  SE6 to SE10, NO12, FL11; all at 1280 light in expert mode). FL11 and NO12 were seen twice there; the fifth
+  run repeated the others.
+- **Fifth run.** No helpers: first the seven findings of the fourth run that had been seen once were repeated at another
+  width, theme or master, all seven hold (the skill editor half of SE7 is still only read in the code). Then the settings
+  search, pipeline runs, milestones, touch gestures, the workbench with a scripted node, MCP and project deletion (SE11,
+  FL12 to FL14, CO6). Touch was sent through Chromium's own input, not on a real phone.
 - **Each finding** has its steps, its cause in the code (file and line) and screenshots in its task. Findings of the
   earlier rounds (VM-1222, VM-1722, VM-1959, VM-1994) and of the core hunt VM-2222 were excluded with
   `vibem task similar --all`.
@@ -41,6 +45,11 @@ One more finding of the second run is described only in its task: VM-2567 (P2).
 - `start-master.sh <port> <dir> seed|bulk|noseed`, `live-node.sh <port> <node-home>`, `observe.mjs`: as in VM-1994.
 - `sweep.mjs <port> <simple|expert> [--only <regex>] [--views …] [--themes …]`: about 1 minute per width and theme.
 - `live.mjs <port> <desktop|phone> <simple|expert> <tag> <mode> name=path…`: about 90 s, most of it the run.
+- `TRANSCRIPT=scripted VIBEM_TEST_SCRIPTED_DEV=$PWD/scenario-hold.yaml ./live-node.sh <port> <new home> <name>`: a node
+  whose dev run clones the repo, commits test files and stays alive for 15 minutes (workbench). It needs an account the
+  master takes as valid (`POST /accounts` with a fake API key). Never reuse the home of a replay node for it: the fifth
+  run did, and the sessions started the real `claude` of the container. It had only fake keys, so every call ended with
+  401 and no tokens. The script now takes provider CLIs off PATH.
 - `drive.mjs <listen-port> <master-port>` keeps one browser page open; `do.sh <listen-port> <<'JS' … JS` runs a piece of
   JavaScript in it (page, API calls, screenshots). Much faster than a script per check, state is kept between steps.
 - `sheet.mjs`: contact sheets of screenshots.
@@ -64,20 +73,19 @@ One more finding of the second run is described only in its task: VM-2567 (P2).
 
 In this order. The areas' own lists at the end of this report have the details.
 
-1. **Work flows** (`work`, `flows`): chats and promotion of a workshop, runs of runbooks and rules, workbench with a live
-   node (tree, search, diff, terminal, containers), pipeline Test, run page after a failure, rerun, cancel and triggers, sidebar rail and drag (VM-2155); task delete and undo,
-   attachments upload, milestone create, reorder and close, inbox mute and swipe.
-2. **Settings** (`settings`): Revert from the History page, the settings search, the actions inside each section (password,
-   permission presets and dangerous grants, templates, notifications table, updates and backups), project settings beyond
-   General, Repos and Tools. Unsaved input was tried in permissions, rules, prompts, tools, tokens and preview DNS. Recent changes with its Revert was tried once and works.
-3. **Errors** (`errors`): slow saves, 403, a refused WebSocket on the pages changed since 2026-12-15; whether the fixes of
-   E1 to E4 and E7 to E10 (VM-1994) hold there. Failed task actions, a session that ends (E5) and a note sent offline
-   (E6) were tried and work. A failed background refresh was tried
-   on 14 pages (VM-2547, VM-2568, VM-2575); it is still open for Usage, Settings and the workbench terminal.
-4. **Nodes and connections**: MCP (check, install, import, delete, project matrix), model pickers, Check login, pool order,
-   the end of a drain, removing a node, macOS card, provisioning; add dialogs of Trackers, Deploy, Registry and Notifications.
+1. **Work flows** (`work`, `flows`): pipeline triggers and approval cards, rules that react to a real run, chats and
+   promotion of a workshop, Browser and Containers of the workbench, workspace and run terminals (they need Docker),
+   milestone check and close, task attachments upload and undo through History, inbox mute, project import and export.
+2. **Settings** (`settings`): applying a permission preset and a dangerous grant, the notification table, deleting a
+   template or a backup, held tool updates, Diagnostics; project settings beyond General, Repos, Tools and MCP.
+3. **Errors** (`errors`): 403, a refused WebSocket on the pages changed since 2026-12-15; whether the fixes of E1 to E4
+   and E7 to E10 (VM-1994) hold there. Slow saves were tried in the pipeline editor and Permissions only (FL13); try the
+   other editors. A failed background refresh is still open for Usage, Settings and the workbench terminal.
+4. **Nodes and connections**: MCP Check all and install, model pickers, Check login, pool order, the end of a drain,
+   removing a node, macOS card, provisioning; add dialogs of Trackers, Deploy, Registry and Notifications.
 5. **Simple mode** (`simple`): mode switch from the phone menu, command palette, project settings, the areas above.
-6. **Time zones**: one look at Usage found VM-2540. No other page was opened outside UTC.
+6. **Time zones**: Usage (VM-2540, VM-2549) and a first look at Dashboard, Nodes, Activity, Automation and AI accounts
+   in Los Angeles time, which showed nothing wrong. Settings with a date and time, and all other pages, are open.
 7. The suspicions below, then those of the VM-1994 report. The console errors of `GET /runs/:id/monitor` (409, 502) were
    seen again, only with the replay node.
 
@@ -103,6 +111,7 @@ In this order. The areas' own lists at the end of this report have the details.
 | CO3 | VM-2516 | P2 | Integrations > Git > Git providers (/integrations/git) | 1280, 390 | light, dark | expert | Integrations > Git: a provider whose token cannot push or merge is shown as green 'reachable', also after Test, while the inbox says it lacks a scope | `01MAFEREAT27MF3DP3A0GEEH08` |
 | CO4 | VM-2586 | P2 | Integrations > MCP > a server (/integrations/mcp) | 1280 | light | expert | MCP server drawer: saving any edit rewrites what the form cannot show: an argument with a line break is split into several, and a binary install loses its checksums, so its Save is refused | `01MAFH52ZEYMVRN4F36ZHZNM12`, `01MAFH533C9MQQS8GSCS2S5JDX` |
 | CO5 | VM-2587 | P3 | Integrations > MCP > a server or Add server (/integrations/mcp) | 1280 | light | expert | MCP server drawer: a secret typed under 'Add a secret variable' but not added with its own button is dropped by Save without a word | `01MAFH54TTH7AYJZETHH3BW6HR` |
+| CO6 | VM-2599 | P3 | Project > Settings > MCP (/projects/<slug>/settings?section=mcp) | 1280 | light | expert | Project settings > MCP: of two switches clicked quickly one after the other only the first is saved, the second is refused with a version conflict and jumps back | `01MAFJSF2V103VTFBSA4690AAR` |
 | RE1 | VM-2552 | P2 | Projects > New project (/projects?new=1), Existing repository | 1280 | light | expert | New project, existing repository: Cancel or Escape while 'Testing access…' runs does not stop it; the project is created anyway, and an edited URL is created without a test | `01MAFFYHBSXSWVENJAGBTH3WJY`, `01MAFFYHFKZ2VV1597EEPX12H5`, `01MAFFYHKESDH87JF875RH3F2Y` |
 | RE2 | VM-2553 | P3 | Projects > New project (/projects?new=1), Existing repository | 1280 | light | expert | New project, existing repository: with a used name the hint only says 'The repository will be attached to this project', then a second project of that name is created as shop-2 | `01MAFFYJJJPRWRN2YMBTBEST83` |
 | RE3 | VM-2554 | P3 | Project settings > Repos & Git > Add repo, Credential (and every othe… | 1280 | light | expert | Secret fields, 'Use existing secret': when the vault list cannot be loaded the picker says 'The vault is empty: paste the value instead.' | `01MAFFYKKAPNDR9FJCWXCZE7S6` |
@@ -244,6 +253,9 @@ In this order. The areas' own lists at the end of this report have the details.
 - **flows** · Usage: a failed background refresh replaces most of the page by about ten error lines — Seen once in the pass over 14 pages of ER14; which cards keep their data was not looked at.
 - **flows** · Pipeline run page: a failed background refresh of an active run shows 'Run not found' (as VM-2575) — Only read: PipelineRuns.tsx PipelineRunView returns on q.error before it looks at q.data.
 - **flows** · Workbench > Files: choosing another repository keeps the ref or run of the previous one, so the tree may answer with an error — Only read: FilesPane.tsx SourceBar sends repo, path, compare and base only. Not tried: no node had a copy of a repo.
+- **flows** · Workbench > Files: a refusal that starts with a path gets a capital letter ('Src is not a file.' for src), and a binary file reads '2.9 KB' in the head and '3 KB' in the body — Seen once each at 1280, cosmetic.
+- **flows** · Workbench > Terminal: the provider account list offers accounts whose login is invalid, without a word — Seen once; it was not tried whether opening such a terminal says so.
+- **flows** · Phone board: while a card is held over the status chips, the lifted card covers the chips, so the target cannot be read — Seen on one screenshot (390 dark); the drop itself was not finished on an allowed column.
 - **lead** · Phones, expert mode: node, account and project links inside cards are 16 to 19 px high (Runs cards, Jobs cards, Board list, History task link); beside them the whole card opens something else, so a near miss opens the run or job — Measured once by the sweep with the e2e touch-target function at 390 light; not reproduced a second time and not checked by tapping. DESIGN section 6 asks for 44 px; ENTITY_HIT (ui/EntityLink.tsx) exists for this and is not used there.
 - **lead** · Inbox, expert mode: the 'Owner checks' filter chip holds a glossary button inside the chip button (nested click targets) — Seen by the sweep on every Inbox screen at 1280; the effect of a click or Enter on the inner button was not tested.
 - **lead** · Glossary and Share pages have two h1 headings (the class of VM-2056) — Sweep result only, effect not judged.
@@ -280,6 +292,7 @@ In this order. The areas' own lists at the end of this report have the details.
 - Integrations > Notifications: ntfy add with stand-in (1280 light), routing step, failed and sent test message, Settings > Notifications table afterwards
 - Add dialogs of Registry (Harbor), Notifications (ntfy, Email, Telegram, Matrix), Trackers, Deploy, Secrets: text of the empty form read at 1280 dark, not submitted
 - Fourth run: Integrations > MCP, edit drawer with multi-line arguments, a binary install and a pasted secret (1280 light, expert); code of the catalog, drawer, import and project matrix read
+- Fifth run (1280): MCP import with broken JSON, secrets and skipped servers, Check, Delete with its secret, project matrix
 - not covered: Simple mode: nothing checked
 - not covered: SSH key field, host key trust, Test access, Add repo, repo settings, New project (VM-2176, VM-2185)
 - not covered: Install webhooks and deliveries on Repos & Git (VM-2195)
@@ -291,6 +304,7 @@ In this order. The areas' own lists at the end of this report have the details.
 - not covered: Integrations: edit, rename, enable switch and delete on a card, roles, issue intake, secrets integration refs, + Provider dialog
 - not covered: Error answers 500 and slow of the save calls; 400 seen only for the ntfy topic, 409 only for the Gitea name
 - not covered: Fourth run: MCP Check, Install, Import, Delete, rename and the project matrix in the browser
+- not covered: Fifth run: MCP Check all, install; model pickers, Check login, add dialogs of Trackers, Deploy, Registry and Notifications
 
 **repos**
 
@@ -365,12 +379,14 @@ In this order. The areas' own lists at the end of this report have the details.
 - Work windows and quiet hours: typing with the keyboard, 1280, light and dark
 - All 16 global and 12 project sections opened once at 1280 light expert: no failed requests and no console errors; screenshots taken, but only two of the three images of General were looked at
 - Fourth run (1280 light, expert): Permissions, Rules, Prompt builder, API tokens, Preview DNS and project Tools with unsaved or invalid input; Security, Notifications, Tools and Diagnostics opened; code of Templates, Backups, Security, Notifications table and Skills read
+- Fifth run (1280 and 390): Settings search with the link of all 371 keys, password form, danger switches with a wrong password, banner and Turn off now, preset dialog, permissions during a slow save, save as template, taking a backup, Revert of a version with a danger switch (refused as the spec says)
 - not covered: A look at the screenshots of every section except General; layout at 390 px and dark theme of all sections; simple mode everywhere, including the switch of the mode with unsaved changes (the script failed there)
 - not covered: Recent changes and its Revert, History & undo, the settings search, ?group= links, unknown and old section names
 - not covered: Model table, run access ladder, verification level, guard level and notification table beyond one click; JSON editor (only opened and cancelled)
 - not covered: Security (password, sessions, trusted networks), permissions, tools, automations and schedules, skills, prompts, rules, templates, notifications, preview DNS, secrets, API tokens, updates and backups, diagnostics, about: only opened, no action tried
 - not covered: Project settings: only General's network default row was changed; integrations, mcp, skills, prompts, rules, tools, registry, repos, secrets, permissions, danger zone, export, test machines, full access: only opened
 - not covered: Fourth run: actions in Security (password), Backups, Templates, Notifications table, Diagnostics, held tool updates; Permissions dialogs (danger, presets)
+- not covered: Fifth run: applying a permission preset and a dangerous grant, notification table, deleting a template or backup, held tool updates, Diagnostics actions
 
 **work**
 
@@ -406,11 +422,13 @@ In this order. The areas' own lists at the end of this report have the details.
 - Settings: Recent changes and Revert of one setting while another was changed through the API (1280 light): correct; skill editor with unsaved text
 - A failed background refresh (503 for 10 s) on 14 pages at 1280 light; Inbox kept its content
 - Fourth run (1280 light, expert): New workshop with a failing repo and with no ready node; pipeline Run dialog with lines it cannot read (noted on VM-2580); the run page while the first step runs
+- Fifth run (1280 light and dark, 390 dark, expert): pipeline run page with a failed step and rollback, rerun, cancel, Test dialog; runbook run with a missing input; milestone create, key check, reorder by mouse, keys and touch; ordered lane and pinned projects by touch; task delete; inbox swipe right with Undo and long press; workbench with a scripted run: tree, search, diff, big, binary, empty an…
 - not covered: Workshops, runbook runs, rules that really fire; workbench terminal, browser and containers with a live node
 - not covered: Pipelines: Test, Run with variables, run page, rerun, approval, delete, triggers and target fields
 - not covered: Sidebar: collapsed rail, drag; Inbox: mute result, swipe; task delete and undo, attachments, milestone create, reorder and close
 - not covered: Simple mode in this area; 390 px beyond the cases named above
 - not covered: Fourth run: the run page after a failure, rollback, cancel and rerun, approval, the Test dialog, delete; workbench Files with a copy of a repo on the node, terminal, browser, containers
+- not covered: Pipeline triggers and approval cards; rules that react to a real run; workshop chats and promotion; Browser and Containers of the workbench, workspace and run terminals (need Docker); milestone check and close; inbox mute; attachments; project import and export
 
 **lead**
 

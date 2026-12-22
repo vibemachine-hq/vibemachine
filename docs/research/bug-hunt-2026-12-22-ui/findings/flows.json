@@ -416,6 +416,18 @@
   {
    "title": "Workbench > Files: choosing another repository keeps the ref or run of the previous one, so the tree may answer with an error",
    "why_unconfirmed": "Only read: FilesPane.tsx SourceBar sends repo, path, compare and base only. Not tried: no node had a copy of a repo."
+  },
+  {
+   "title": "Workbench > Files: a refusal that starts with a path gets a capital letter ('Src is not a file.' for src), and a binary file reads '2.9 KB' in the head and '3 KB' in the body",
+   "why_unconfirmed": "Seen once each at 1280, cosmetic."
+  },
+  {
+   "title": "Workbench > Terminal: the provider account list offers accounts whose login is invalid, without a word",
+   "why_unconfirmed": "Seen once; it was not tried whether opening such a terminal says so."
+  },
+  {
+   "title": "Phone board: while a card is held over the status chips, the lifted card covers the chips, so the target cannot be read",
+   "why_unconfirmed": "Seen on one screenshot (390 dark); the drop itself was not finished on an allowed column."
   }
  ],
  "covered": [
@@ -427,13 +439,15 @@
   "Inbox: Discuss on a slow connection and closed with Escape (1280), reject with a reason that is too short and then accepted (390 light); the Mute menu was opened without a check of its result",
   "Settings: Recent changes and Revert of one setting while another was changed through the API (1280 light): correct; skill editor with unsaved text",
   "A failed background refresh (503 for 10 s) on 14 pages at 1280 light; Inbox kept its content",
-  "Fourth run (1280 light, expert): New workshop with a failing repo and with no ready node; pipeline Run dialog with lines it cannot read (noted on VM-2580); the run page while the first step runs"
+  "Fourth run (1280 light, expert): New workshop with a failing repo and with no ready node; pipeline Run dialog with lines it cannot read (noted on VM-2580); the run page while the first step runs",
+  "Fifth run (1280 light and dark, 390 dark, expert): pipeline run page with a failed step and rollback, rerun, cancel, Test dialog; runbook run with a missing input; milestone create, key check, reorder by mouse, keys and touch; ordered lane and pinned projects by touch; task delete; inbox swipe right with Undo and long press; workbench with a scripted run: tree, search, diff, big, binary, empty and non-Latin files, node shell, reload and exit of a terminal; project delete and restore; Usage, Dashboard, Automation and Activity in Los Angeles time"
  ],
  "not_covered": [
   "Workshops, runbook runs, rules that really fire; workbench terminal, browser and containers with a live node",
   "Pipelines: Test, Run with variables, run page, rerun, approval, delete, triggers and target fields",
   "Sidebar: collapsed rail, drag; Inbox: mute result, swipe; task delete and undo, attachments, milestone create, reorder and close",
   "Simple mode in this area; 390 px beyond the cases named above",
-  "Fourth run: the run page after a failure, rollback, cancel and rerun, approval, the Test dialog, delete; workbench Files with a copy of a repo on the node, terminal, browser, containers"
+  "Fourth run: the run page after a failure, rollback, cancel and rerun, approval, the Test dialog, delete; workbench Files with a copy of a repo on the node, terminal, browser, containers",
+  "Pipeline triggers and approval cards; rules that react to a real run; workshop chats and promotion; Browser and Containers of the workbench, workspace and run terminals (need Docker); milestone check and close; inbox mute; attachments; project import and export"
  ]
 }

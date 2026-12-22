@@ -136,6 +136,31 @@
     "light"
    ],
    "mode": "expert"
+  },
+  {
+   "id": "CO6",
+   "severity": "P3",
+   "title": "Project settings > MCP: of two switches clicked quickly one after the other only the first is saved, the second is refused with a version conflict and jumps back",
+   "screen": "Project > Settings > MCP (/projects/<slug>/settings?section=mcp)",
+   "steps": "1. Open the matrix 'MCP servers per mode'. 2. Click two switches right after each other, for example fetch in merge, then fetch in test. 3. Look at the switches and at the stored settings.",
+   "expected": "Both choices are saved, or the second switch stays locked until the first save is really done.",
+   "actual": "PATCH /projects/:id/config of the second click answers 409. The first switch is on, the second one is off again, and only the first is stored. The page shows the error only under the table, below the visible part at 1280 x 860. Seen twice with other switches; one click at a time works.",
+   "cause": "packages/web/src/pages/mcp/ProjectMcp.tsx: the switches are disabled only while save.isPending, and onSettled does not return the invalidateQueries() promise, so the save counts as done before the new config version is loaded and the next click sends the old one as ifVersion. Rules had the same bug (VM-1987) and wait for the reload now.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r5-proj-mcp-409.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/mcp/ProjectMcp.tsx"
+   ],
+   "dup": "vibem task similar --all: nothing about this page. Same cause as VM-1987 (done, Rules).",
+   "not_duplicate": true,
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
   }
  ],
  "suspicions": [
@@ -165,7 +190,8 @@
   "Integrations > Git > Add integration with a Gitea stand-in (1280 light, partly 390 dark): test 401, missing scopes, edited after and during a test, double click on Test and Add, 409 on save, failed test after save, Remove from the Git providers list",
   "Integrations > Notifications: ntfy add with stand-in (1280 light), routing step, failed and sent test message, Settings > Notifications table afterwards",
   "Add dialogs of Registry (Harbor), Notifications (ntfy, Email, Telegram, Matrix), Trackers, Deploy, Secrets: text of the empty form read at 1280 dark, not submitted",
-  "Fourth run: Integrations > MCP, edit drawer with multi-line arguments, a binary install and a pasted secret (1280 light, expert); code of the catalog, drawer, import and project matrix read"
+  "Fourth run: Integrations > MCP, edit drawer with multi-line arguments, a binary install and a pasted secret (1280 light, expert); code of the catalog, drawer, import and project matrix read",
+  "Fifth run (1280): MCP import with broken JSON, secrets and skipped servers, Check, Delete with its secret, project matrix"
  ],
  "not_covered": [
   "Simple mode: nothing checked",
@@ -178,6 +204,7 @@
   "Nodes: Add node, join tokens, list, node page cards, macOS card, cordon, drain, remove (VM-2196, VM-2170)",
   "Integrations: edit, rename, enable switch and delete on a card, roles, issue intake, secrets integration refs, + Provider dialog",
   "Error answers 500 and slow of the save calls; 400 seen only for the ntfy topic, 409 only for the Gitea name",
-  "Fourth run: MCP Check, Install, Import, Delete, rename and the project matrix in the browser"
+  "Fourth run: MCP Check, Install, Import, Delete, rename and the project matrix in the browser",
+  "Fifth run: MCP Check all, install; model pickers, Check login, add dialogs of Trackers, Deploy, Registry and Notifications"
  ]
 }

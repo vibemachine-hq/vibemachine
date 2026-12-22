@@ -1,0 +1,13 @@
+# UI bug hunt VM-2223: a scripted dev run that commits text, big, binary, empty and non-Latin files, leaves one change
+# uncommitted and then stays alive for 15 minutes (workbench checks). Use: TRANSCRIPT=scripted
+# VIBEM_TEST_SCRIPTED_DEV=<this file> ./live-node.sh <port> <new node home> <node name>
+name: scenario-hold
+turns:
+  - steps:
+      - text: Hunting run, makes files and waits.
+      - shell: >-
+          mkdir -p "src/довга папка/deep/er" bin && printf 'hello\nworld\n' > src/a.ts && printf 'x%.0s' $(seq 5000) > src/longline.txt
+          && seq 30000 > src/big.txt && head -c 3000 /dev/urandom > bin/blob.bin && printf '<script>alert(1)</script>\n# Title\n' > "src/довга папка/deep/er/файл № 1.md" && : > empty.txt
+          && git add -A && git commit -q -m "feat: files for the hunt" && printf 'uncommitted\n' >> src/a.ts && echo ok
+      - shell: sleep 900
+      - text: Done.
