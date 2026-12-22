@@ -430,20 +430,66 @@
     "light"
    ],
    "mode": "expert"
+  },
+  {
+   "id": "RE16",
+   "severity": "P3",
+   "title": "Add repo: a token pasted for an https address stays hidden in the form when the address becomes ssh, and Add is then refused with 'Not an SSH private key' although no key is shown",
+   "screen": "Project settings > Repos & Git > Add repo",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Add repo, enter an https remote and paste a token under Credential. 2. Change the remote to the ssh address of the same repo. 3. Press Add.",
+   "expected": "The token is dropped with its field, as New project does, or the form shows what it is about to send.",
+   "actual": "The form shows the SSH key part with 'Generate' chosen and nothing typed. Add answers 'Not an SSH private key (-----BEGIN ... PRIVATE KEY-----)'. Nothing on the screen explains which text is meant. The other way round (a pasted key, then an https address) is refused too.",
+   "cause": "packages/web/src/pages/repos/ReposPage.tsx RepoDialog keeps form.credentialValue when the kind of remote changes; the field is remounted for ssh in another mode and does not show it. repoBody (repos/model.ts:49) sends it anyway.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/tok-ssh-1.png",
+    ".playwright-mcp/hunt/shots/tok-ssh-2.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/repos/ReposPage.tsx",
+    "packages/web/src/pages/repos/model.ts"
+   ],
+   "dup": "Nothing on it. Seen at 1280 and 390 light in two runs."
+  },
+  {
+   "id": "RE17",
+   "severity": "P3",
+   "title": "Repos & Git: after a page load the SSH deploy key of a project with an ssh repo is folded behind 'Show key', although it is meant to be open there",
+   "screen": "Project settings > Repos & Git, SSH deploy key",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. A project with a repo on an ssh:// remote. 2. Open or reload /projects/<slug>/settings?section=repos. 3. Compare with coming from the Board to the same section.",
+   "expected": "The key is shown both times: the card opens by itself for a project with an ssh remote.",
+   "actual": "After a load the card is folded and only offers 'Show key'; coming from the Board it is open.",
+   "cause": "packages/web/src/pages/repos/ReposPage.tsx:856 DeployKeyCard: useState(usesSsh) is read once, while the repo list is still loading (usesSsh = false).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/deploykey-folded.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/repos/ReposPage.tsx"
+   ],
+   "dup": "Nothing on it. Seen at 1280 and 390 in two runs."
   }
  ],
  "suspicions": [
   {
    "title": "Setup wizard, first project from an existing repository: Back or Skip while the access test runs may still create the project (as RE1)",
    "why_unconfirmed": "Only read in the code: auth/SetupWizard.tsx:369 has the same gate().then(create). The wizard was not opened."
-  },
-  {
-   "title": "Add repo: a token pasted for an https URL stays in the form when the URL becomes ssh; the key field shows 'Generate' with nothing typed, and Add is refused with 'Not an SSH private key'",
-   "why_unconfirmed": "Seen once (1280 light, shots repos/k1.png and k2.png); the other direction (key, then https) is refused too. New project drops the value, RepoDialog does not. Minor."
-  },
-  {
-   "title": "Repos & Git: the SSH deploy key card is folded ('Show key') after a page load although the project has an ssh repo",
-   "why_unconfirmed": "Seen once; DeployKeyCard uses useState(usesSsh) while the repos are still loading, so it looks unintended. Minor."
   },
   {
    "title": "Mirror > Push now says 'without force' for a one-way mirror too, and the line 'Push of <branch> … queued' never goes away",
@@ -463,7 +509,8 @@
   "Repos & Git (1280 light and dark, partly 390 dark): Add repo with http(s) and pasted credential, ssh with Generate and Remove key, wrong kind of credential, Edit with emptied fields, picked secret, access test after save; the Remove dialog was read, not confirmed",
   "Install webhooks with a Gitea stand-in: created and updated, no test delivery within 20 s, all refused (1280 light, 390 dark), address check",
   "Secrets global and per project: add, replace by name, delete (used, scoped, webhook secret), the 'Runs are held' banner with its Add",
-  "Integrations > Trackers and Deploy: cards made through the API; Test, Edit, Remove, rename and switch off (Portainer), draft test (Jira stand-in)"
+  "Integrations > Trackers and Deploy: cards made through the API; Test, Edit, Remove, rename and switch off (Portainer), draft test (Jira stand-in)",
+  "Eighth run: Add repo with a token and then an ssh address, deploy key card after a load and from the Board"
  ],
  "not_covered": [
   "Simple mode: nothing checked in this area",

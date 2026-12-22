@@ -344,16 +344,40 @@
     "light"
    ],
    "mode": "expert"
+  },
+  {
+   "id": "NO14",
+   "severity": "P3",
+   "title": "AI accounts: when the browser's clock is ahead of the master's, 'Log in on <node>' keeps saying 'Waiting for you to confirm' after the login succeeded, and later 'The code expired'",
+   "screen": "Integrations > AI > Logins per node > Log in (/integrations/ai)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. A phone or PC whose clock is 90 s to 2 min ahead of the master. 2. Log in an account on a node and confirm the code within that time. 3. Watch the dialog.",
+   "expected": "'Logged in on <node>.' and Done, as with equal clocks.",
+   "actual": "The dialog goes on with 'Waiting for you to confirm...' although the account already shows the new login, until the code runs out and it asks to start again. A second login then replaces the good one.",
+   "cause": "packages/web/src/pages/AccountLogins.tsx: startedAt is the browser's time and is compared with last_login_at, the master's time (at >= startedAt); the search for a failed login uses the same startedAt. The answer of the login call (or the account's last_login_at before it) would be a safe reference.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/login-skew-120000.png",
+    ".playwright-mcp/hunt/shots/login-skew-390-90000.png",
+    ".playwright-mcp/hunt/shots/login-skew-0.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/AccountLogins.tsx"
+   ],
+   "dup": "Nothing on it. The login prompt and the result were injected, the clock was set in the browser; with equal clocks the same test ends with 'Logged in'. Seen at 1280 dark (2 min) and 390 light (90 s)."
   }
  ],
  "suspicions": [
   {
    "title": "Join tokens card keeps a used token after its node joined and later calls it 'not joined yet'",
    "why_unconfirmed": "Only read in the code: node events refresh ['nodes'], not ['tokens'] (packages/web/src/lib/events.tsx). A window focus refetches the list, so it may rarely be seen. Not tried with a joining node."
-  },
-  {
-   "title": "Device login dialog never notices a successful login when the browser's clock is ahead of the master's",
-   "why_unconfirmed": "Only read: AccountLogins.tsx compares last_login_at (master clock) with startedAt (browser clock). Not tried."
   },
   {
    "title": "Node log: the red 'The live follow ended' note stays after Live is switched off",
@@ -366,6 +390,10 @@
   {
    "title": "Node > Drain: the dialog said 'its 0 active runs finish first' about 3 s after a run was started on the node",
    "why_unconfirmed": "Seen once at 1280; the run may still have been starting. The sentence also reads oddly for 0 runs."
+  },
+  {
+   "title": "Node > Devices > Edit: Save sends every field without a version, so a change made elsewhere while the dialog was open is overwritten (the class of VM-2576)",
+   "why_unconfirmed": "Only read: NodesPage.tsx, the device dialog calls patchNodeDevice with all fields and no ifVersion. Not tried."
   }
  ],
  "covered": [
@@ -375,7 +403,8 @@
   "AI accounts: Add with a refused key (422 patched), Replace token, Edit, on/off switch during replayed runs",
   "Code read: NodesPage, NodeSettingsCard, NodeMountsPanel, NodeHistoryCard, NodeLogsCard, NodePackagesCard, NodeSystemCard, NodeUpdateCard, JoinTokensCard, AddNodeDialog, AccountAdd, AccountAddLogin, AccountLogins, AccountsPage; ProvisionPages about half",
   "Fourth run, with a replay node (1280 light, expert): Resources and Settings edits over a tab switch, Remove node dialog, Drain with a run on the node, uncordon through the API",
-  "Sixth run: pool order with six accounts, Check login (test masters answer from a fake), drain with a live run to cordoned, node removal (offline with runs: VM-2330; online with a run: refused)"
+  "Sixth run: pool order with six accounts, Check login (test masters answer from a fake), drain with a live run to cordoned, node removal (offline with runs: VM-2330; online with a run: refused)",
+  "Eighth run: device login with the browser clock 90 s and 2 min ahead (prompt and result injected), staged node settings (no direct way from one node page to another, so they cannot move), node log"
  ],
  "not_covered": [
   "MCP (pages/mcp/**): nothing, neither code nor browser",

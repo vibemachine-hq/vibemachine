@@ -199,7 +199,8 @@
   "Live runs with a replay node: Dashboard, Runs, Board, drawer, run page, node page, Usage (1280, expert) and Dashboard, Runs, Board, run page, Projects, project controller (390, simple): each page equal to its reloaded version after the run",
   "Controller with several chats: new chat, first message, unread mark, session end, make main (1280, and make main at 390)",
   "Keyboard walk with Tab: 22 screens at 1280, expert mode: every stop has a name and a visible focus ring, none is covered",
-  "Second run: sweep at 390 px in dark (simple and expert mode, 151 screens each) and in light in simple mode (151 screens): no page scrolls sideways, no broken images, no cut text; contact sheets looked at for all 390 dark screens in simple mode"
+  "Second run: sweep at 390 px in dark (simple and expert mode, 151 screens each) and in light in simple mode (151 screens): no page scrolls sideways, no broken images, no cut text; contact sheets looked at for all 390 dark screens in simple mode",
+  "Eighth run: chat drafts while a sent message is edited, project switch during a send and during an edit (nothing mixes), shortcuts with a Cyrillic layout"
  ],
  "not_covered": [
   "Controller chats: rename, close, limit of 5, drafts with attachments",

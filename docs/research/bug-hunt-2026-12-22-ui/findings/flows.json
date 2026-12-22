@@ -748,10 +748,6 @@
    "why_unconfirmed": "Tried once with a replaced answer and the text stayed; the try is not conclusive because the first send was not verified. The code clears the draft in onSuccess."
   },
   {
-   "title": "Usage: a failed background refresh replaces most of the page by about ten error lines",
-   "why_unconfirmed": "Seen once in the pass over 14 pages of ER14; which cards keep their data was not looked at."
-  },
-  {
    "title": "Workbench > Files: choosing another repository keeps the ref or run of the previous one, so the tree may answer with an error",
    "why_unconfirmed": "Only read: FilesPane.tsx SourceBar sends repo, path, compare and base only. Not tried: no node had a copy of a repo."
   },
@@ -774,6 +770,14 @@
   {
    "title": "Notification channel > 'Send these here' after Add may be refused with 'Stale version' when a setting changed meanwhile",
    "why_unconfirmed": "Only read: integrations/RouteAfterAdd.tsx sends the version of a cached config (the class of VM-2578). Not tried."
+  },
+  {
+   "title": "Inbox: an answer that is still held for Undo may be lost when a phone suspends or ends the app in those seconds",
+   "why_unconfirmed": "Only read: inbox/pending.ts sends held answers on beforeunload and pagehide, not when the page becomes hidden, as ui/drafts.ts does. It needs a real phone."
+  },
+  {
+   "title": "Share page: after a draft was created but its files failed to attach, a changed title or text is ignored by the retry",
+   "why_unconfirmed": "Only read: SharePage.tsx reuses created.current.task and only attaches the files again. Not tried."
   }
  ],
  "covered": [
@@ -787,7 +791,8 @@
   "A failed background refresh (503 for 10 s) on 14 pages at 1280 light; Inbox kept its content",
   "Fourth run (1280 light, expert): New workshop with a failing repo and with no ready node; pipeline Run dialog with lines it cannot read (noted on VM-2580); the run page while the first step runs",
   "Fifth run (1280 light and dark, 390 dark, expert): pipeline run page with a failed step and rollback, rerun, cancel, Test dialog; runbook run with a missing input; milestone create, key check, reorder by mouse, keys and touch; ordered lane and pinned projects by touch; task delete; inbox swipe right with Undo and long press; workbench with a scripted run: tree, search, diff, big, binary, empty and non-Latin files, node shell, reload and exit of a terminal; project delete and restore; Usage, Dashboard, Automation and Activity in Los Angeles time",
-  "Sixth run (1280 light, expert): workshop promotion, project export and import as a new project, pipeline triggers (task verified and done), approval from the inbox, saving a pipeline with seven trigger types and rules (nothing lost)"
+  "Sixth run (1280 light, expert): workshop promotion, project export and import as a new project, pipeline triggers (task verified and done), approval from the inbox, saving a pipeline with seven trigger types and rules (nothing lost)",
+  "Eighth run (1280 and 390, light and dark, expert): rule edit with commas and digits, typing in the pipeline editor, workshop start box, live limits, execution count, notes across tasks, a task with markup and Arabic or Japanese text, a runbook with an empty default, unknown addresses below each page"
  ],
  "not_covered": [
   "Workshops, runbook runs, rules that really fire; workbench terminal, browser and containers with a live node",

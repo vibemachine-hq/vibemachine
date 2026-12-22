@@ -414,13 +414,36 @@
     "light"
    ],
    "mode": "expert"
+  },
+  {
+   "id": "ER16",
+   "severity": "P3",
+   "title": "Share page: when the project list cannot be loaded it says 'Loading projects...' for good, the button stays disabled and nothing names the error",
+   "screen": "Share to VibeMachine (/share)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "any",
+   "steps": "1. Share a text to the app (or open /share?title=Hello&text=World) while GET /projects fails (503 for 10 s, or the phone has just lost its connection). 2. Wait until the retries are over.",
+   "expected": "The error with a way to try again, as other lists show it since VM-2087.",
+   "actual": "The project select reads 'Loading projects...' for ever and 'Create task draft' is disabled, without a reason. The shared text sits there with no way to send it but a reload.",
+   "cause": "packages/web/src/pages/SharePage.tsx: the select looks only at projects.isSuccess; projects.isError is not used.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/share-503.png",
+    ".playwright-mcp/hunt/shots/share-503-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/SharePage.tsx"
+   ],
+   "dup": "VM-2087 fixed this class on other lists; the share page was not among them. Seen at 1280 light and 390 dark, the 503 was injected."
   }
  ],
  "suspicions": [
-  {
-   "title": "Dashboard Recent activity and the Activity feed: a failed background refresh of an already loaded feed also replaces the rows by the error line (see ER7)",
-   "why_unconfirmed": "Code reading only: the same `if (q.isError)` branch; only a failed 'Load older' was tried."
-  },
   {
    "title": "History > Undo by actor: the actor list holds only the actors of the newest 200 activity events, so with the range 'Last 7 days' an actor of some days ago cannot be chosen on a busy master",
    "why_unconfirmed": "Code reading only (HistoryPage.tsx UndoCard, listActivity limit 200)."
@@ -428,10 +451,6 @@
   {
    "title": "History > Undo deletes a task of a project that is in the trash, although such a project should be frozen",
    "why_unconfirmed": "Seen once: HG-1 of the trashed project was in the plan as 'delete' and answered 404 afterwards. A master matter, not looked up."
-  },
-  {
-   "title": "AI accounts: ?account=<deleted id> shows the page without a word that the account is gone",
-   "why_unconfirmed": "Opened once at 1280; Activity and History do not link there, other pages may. Same for ?lane= of a closed lane on the board and ?secret= in Settings."
   },
   {
    "title": "Board: ?milestone=<deleted id> shows the filter chip 'Milestone: ?' and an empty board",
@@ -452,7 +471,8 @@
   "Live refresh of lanes, pipelines, secrets and skills while the socket is live",
   "Suspicions of the first run: (a), (b), (c) and (d) confirmed in ER6, ER6, ER5 and ER13",
   "Fourth run (1280 light, expert): note, Mark done, pause point and a card move answered with 500 all say so and keep the text; a session ended elsewhere shows the sign-in layer, and the form under it is kept, also after Escape and a wrong password (VM-2089 holds); a note sent offline says that nothing was sent and keeps the text (VM-2090 holds)",
-  "Sixth run: every write refused with 403 on about 30 pages at 1280 (silent.mjs; some runs hit their time limit, so not every control was clicked): only the pin of a project (VM-2513) and the account switch (NO7) say nothing; refused WebSocket: the page says polling and catches up within 40 s"
+  "Sixth run: every write refused with 403 on about 30 pages at 1280 (silent.mjs; some runs hit their time limit, so not every control was clicked): only the pin of a project (VM-2513) and the account switch (NO7) say nothing; refused WebSocket: the page says polling and catches up within 40 s",
+  "Eighth run: failed background refresh of Dashboard, Usage, Activity, Settings and a pipeline run page, share page without a project list, links with a deleted account, secret, lane or milestone"
  ],
  "not_covered": [
   "Part 3 for the most part: failed and slow writes on the pages changed since 2026-12-15 (only Sign out was tried), 403, timeouts, a session that ends, offline and back, a refused WebSocket; whether the fixes of E1 to E10 hold on newer pages was not checked",
