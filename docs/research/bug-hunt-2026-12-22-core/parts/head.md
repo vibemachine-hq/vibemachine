@@ -1,6 +1,6 @@
 # Core bug hunt, 22 December 2026 (VM-2222)
 
-Status: **not finished** after two runs; both ended on the platform's context limit. **{{COUNT}} findings are filed**
+Status: **not finished**, third run in progress; the first two ended on the platform's context limit. **{{COUNT}} findings are filed**
 ({{P1}} P1, {{P2}} P2, {{P3}} P3) as bug tasks in M30 with the label `bug-hunt`, **all in the backlog**: the owner reviews
 the list before any of them becomes ready (decision of 2026-12-22). {{CANDIDATES}} more candidates have a failing test and
 wait for their second read or for filing. No product code was changed.

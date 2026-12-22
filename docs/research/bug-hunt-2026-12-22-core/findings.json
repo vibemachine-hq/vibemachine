@@ -1263,5 +1263,276 @@
    "SPEC 17.44.3 (docs/SPEC.md:8031ff): 'the master makes one pass per integration over the repos of the projects whose git provider it is'. One failing repository must not stop the others. The provider sync already works that way: it records the error of one repository and goes on with the next (provider-sync.ts:366, guard).",
    "SPEC 17.44.3 'Events: webhooks or polling' (docs/SPEC.md:8031ff): 'run branches, VibeMachine's own recent merges and a head a webhook already reported are skipped; the first pass after a start only records the heads'."
   ]
+ },
+ {
+  "slug": "hook-mirror-merge-on-review",
+  "task": "VM-2291",
+  "artifact": "01MAEX4TBN72Y62HFPEEDPZMVP",
+  "title": "Automatic mirrors are not updated when a task's work is merged on review, the usual way of a dev run: the backup or public copy falls behind without any message",
+  "area": "git / mirrors",
+  "priority": "2",
+  "where": "packages/master/src/git/mirrors.ts:639-671 (MirrorTriggers.onEvent handles run.merged only; afterMerge returns unless its status is merged or fast_forward); packages/master/src/runs/merge.ts:1225 (a merge on review publishes task.merged; the end of the run then publishes run.merged with up_to_date)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/hook-mirror-merge-on-review.test.ts"
+  ],
+  "fail": "1 failed, 1 passed (the control: the same work merged at the run end is pushed).\nAssertionError: expected [] to include 'backup:main' (:96); the events were task.merged:merged, run.merged:up_to_date",
+  "reach": "1. A repository has a mirror with automatic pushes, public or private. 2. A dev run hands a task over for review, and VibeMachine merges the task's work into the merge branch at once. 3. The run ends and finds nothing left to merge. 4. The mirror code listens to merges at the end of a run only, so it pushes nothing and, for a public mirror, asks for no approval.",
+  "impact": "The owner believes that the backup or public mirror follows the merge branch. It moves only when a run ends with work that was not merged on review, when a pipeline step writes the branch, or when someone pushes the mirror by hand. There is no error and no inbox item, so a stale backup is found when it is needed.",
+  "expected": "SPEC 17.33 (docs/SPEC.md:6652): 'auto mirrors follow every merge into merge_to through a push_public approval item when the gate is on'.",
+  "fix_hint": "Handle task.merged in the mirror code too, once per repository that really moved (reviewMoves in git/ref-events.ts, the helper VM-1998 added, gives these), with the same check of the merge branch.",
+  "dup_check": "bugs-dec.txt and known-1993.txt searched for mirror, task.merged, per-task merge; the four earlier hunts' findings; vibem task similar --all: no match. Same class, fixed elsewhere: VM-1998 (pipeline merge triggers and own-merge detection), VM-1790 (chat follow-ups).",
+  "regression_of": "VM-1603",
+  "evidence": "none (no live ids). The test uses the real merge service, event bus and mirror triggers; the job queue is a stub, and the answer up_to_date at the end of the run is set by hand. The claim does not depend on that answer: without new commits the end of the run moves nothing.",
+  "paths": [
+   "packages/master/src/git/mirrors.ts",
+   "packages/master/src/git/mirrors.test.ts"
+  ],
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "I read the mirror triggers, the part of the merge service that publishes task.merged, and every caller that queues a mirror push, and ran the test: 1 failed on the claimed assertion, the control (merge at the end of the run) passed. The other callers are answers of the owner to inbox items and the push by hand; no timer pushes automatic mirrors. SPEC 17.33 says that automatic mirrors follow every merge. No open task has this cause; VM-1998 fixed the same gap for pipeline triggers only."
+ },
+ {
+  "slug": "data-revert-incomplete",
+  "task": "VM-2292",
+  "artifact": "01MAEX4TBFG7CSAKCZYAFABVR2",
+  "title": "Reverting or undoing an edit reports success but leaves parts as they were: size, paths and other fields of a task, and the file name of a renamed skill",
+  "area": "config, migrations, stored data, import and export",
+  "priority": "3",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. The owner or agent is told that the task is back at the old version. The model is still chosen by the edited size, the path rules and the extra checks still follow the edit.\n2. A run gets a skill whose folder and file have different names, so an agent may not find it under the name its instructions use. The next save renames the skill in all settings without being asked, or fails with \"already exists\" when a new skill has the old name. An undo says it was applied, but the skill keeps the new name.",
+  "reach": "\n1. Edit one of these fields of a task, then revert the task (History › Revert, `vibem history revert`, `vibem task revert`) or undo the edit by actor and time.\n2. Rename a skill (`vibem skill rename` or Settings › Skills), then revert it to a version from before the rename (History › Revert, `vibem history revert`) or undo the rename by actor and time. Then save any other change of the skill.",
+  "where": "\n1. packages/master/src/history/service.ts:58 (`RESTORED.task` lacks size, paths, verification and for_task_id).\n2. packages/master/src/history/service.ts:349 (`apply`, case 'skill': writes description, content and files directly). The rule is in packages/master/src/skills/service.ts:184 (`patch`: the name in the file is the name of the skill).",
+  "fail": "\n1. Revert to version 1: size 'L' (expected 'S'), paths packages/node/** (packages/web/**), verification null ('check on a phone').\nAsking task: null, expected the task of version 1.\nUndo of a change of the size alone: 'L', expected 'S', although the item is reported as reverted.\n2. After the revert the skill is called 'ship' and its file says 'release' (expected the same name). The next save, of an extra file only, answers with name 'release'. Undo of the rename: applied true, but the name stays 'ship' while the file says 'release'.",
+  "expected": "\n1. API.md, POST /history/revert: the old content is applied as a new version; only the status is excepted. SPEC 17.18.\n2. SPEC 13.2 and VM-104: the name in the file is the name of the skill, and settings that name it follow a rename. SPEC 17.18: a revert is a consistent new version; undo goes back to the state before the change.",
+  "fix_hint": "\n1. Add the missing fields to the list of restored fields. A test that compares the list with the fields of a task edit keeps new fields from being forgotten.\n2. Restore a skill through the skill service: either keep the current name and write it into the restored file, or rename the skill back with its settings.",
+  "verification": "\n1. I compared the list of restored fields with the fields a task edit can change, and ran the test: 3 of 3 cases fail. Missing are size, paths, extra verification and the asking task; the list was not extended when these fields came. One case is new: the asking task. The other entities are complete: project and milestone restore what an edit can change; the name of a skill is a case of its own (data-revert-skill-rename); for a pipeline some fields are left out on purpose (comment); lanes, prompts and memories are not reverted here. P3: the text and the links that matter most do come back, and a second edit repairs the rest.\n2. Found while I checked the other revertable entities (it was an open lead in the data notes). I read the skill service, the revert and the delivery of skills to runs, and ran the test: 2 of 2 cases fail, the control (an ordinary rename changes the file too) passes. Objection tried: the name may be left out of a revert on purpose, as for pipelines, because a rename changes the settings that name the skill; but then the name inside the file must be kept too, as every other write of a skill does.",
+  "dup_check": "\n1. grep of /tmp/hunt/bugs-dec.txt for revert, undo; `vibem task similar \"task revert does not restore size, paths and verification\" --all`. Closest: VM-2025 and VM-886 (done, other parts of revert).\n2. grep of /tmp/hunt/bugs-dec.txt for skill, revert; `vibem task similar \"Reverting a skill to a version before a rename leaves the old name in its file\" --all`. Closest: VM-234 (done, renames update the settings), VM-2025 (done, config restores).",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/data-revert-task-fields.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/data-revert-skill-rename.test.ts"
+  ],
+  "paths": [
+   "packages/master/src/history/service.ts",
+   "packages/master/test/history.test.ts",
+   "packages/master/src/skills/service.ts"
+  ],
+  "regression_of": "",
+  "evidence": "none",
+  "acceptance": [
+   "API.md, POST /history/revert: the old content is applied as a new version; only the status is excepted. SPEC 17.18.",
+   "SPEC 13.2 and VM-104: the name in the file is the name of the skill, and settings that name it follow a rename. SPEC 17.18: a revert is a consistent new version; undo goes back to the state before the change."
+  ]
+ },
+ {
+  "slug": "cli-input-output-edges",
+  "task": "VM-2293",
+  "artifact": "01MAEX4TCMC0MAVB8RTBFWZ9JK",
+  "title": "Small CLI defects: plain text after JSON output, an empty number read as 0, two options without effect, lost quotes in provision exec, a repeated --filter keeps only the last",
+  "area": "cli",
+  "priority": "3",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. A script that parses the output breaks after a login that worked. At a terminal nothing is wrong.\n2. Tested on a real in-process master: the node's run limit becomes 0. By reading, placement then refuses every work run on it (\"at its run limit\"). The other options store or send 0 the same way: node gc --apply frees all it may, registry cleanup --yes plans every version of the project images for deletion, a runbook reserves 0 MB. It takes a script that passes an empty value, so it is rare.\n3. An acceptance check is recorded as failed without its reason, and nobody is told. The chat list is short (five at most), so there a script only gets rows or fields it did not ask for.\n4. A wrong command runs as root on a machine being set up, at worst a deletion of the wrong path. It takes the form with several words, which is accepted without a warning and is the usual one in node exec and test-machine exec.\n5. A list, a count or a search for duplicates misses rows, and nothing says so.",
+  "reach": "\n1. account login --wait prints the login as JSON, waits, and writes its closing line to standard output too. Every login that succeeds ends this way. The sweep of all commands found one more line of this kind: pkg pin without a revision writes its usage hint to standard output instead of standard error, also with --json (exit 2).\n2. A shell variable that is not set: `vibem node set board --max-runs \"$MAX\"`. The CLI turns the empty text into the number 0, which passes every option that allows 0.\n3. `vibem milestone check M1 --failed --note \"<why>\"`: the help says --note is the \"same as -m\", but only -m is read. `vibem controller chat ls --limit 1`: the command takes --limit, --cursor, --all, --fields and --filter, shows them in its help and prints every chat whatever they say. A scan of all commands for options that are declared and never read found no third one.\n4. `vibem provision exec <id> --step s2 -- rm -rf \"/opt/old data\"`: the words are joined with spaces and the machine gets `rm -rf /opt/old data`. With `-- bash -lc \"apt-get update && apt-get install -y jq\"` the inner shell gets `apt-get` alone. One quoted script is safe; it is the only form the provisioning agent is taught (provision-agent.ts:23 and 39).\n5. `vibem task ls --filter status=ready --filter status=backlog` lists the backlog only: the second value overwrites the first. Two different comparisons on one field (a date range) work and must keep working.",
+  "where": "\n1. packages/cli/src/commands/accounts.ts:197 (account login --wait); packages/cli/src/commands/packages.ts:275 (pkg pin without a revision)\n2. packages/cli/src/context.ts:203 (int, used by all number options); own conversions with the same gap: commands/nodes.ts:417 (--allocatable, --reserve, --per-run-max), commands/runbooks.ts:55 (--reserve-memory, --reserve-pids, --reserve-cpus), commands/accounts.ts:315 (setup-token finish --priority)\n3. packages/cli/src/commands/tasks.ts:1393 (milestone check: --note is declared, line 1408 reads only the message); packages/cli/src/commands/runs.ts:994 (controller chat ls: declared as a list, prints the whole answer)\n4. packages/cli/src/commands/provisions.ts:252 (provision exec); the sister commands use shellLine() (nodes.ts:108)\n5. packages/cli/src/context.ts:558 (listQuery, used by every list command)",
+  "fail": "\n1. account login: AssertionError: expected [Function] to not throw an error but 'SyntaxError: Unexpected non-whitespace character after JSON at position 182' was thrown; the output ends with \"Logged in: codex on board.\"\npkg pin: AssertionError: expected 'give a nixpkgs commit to pin to, or -…' to be ''\n(control: without --wait the output parses, passes)\n2. Real master: node set --max-runs \"\": expected +0 to be 3 (the stored limit); task set --attempts \"\": expected +0 to be 2 (the exit code).\nWhat the CLI sends: node set --max-runs {\"capacity\":{\"max_runs\":0}}, --allocatable memory_mb= {\"memory_mb\":0}, node gc --apply {\"target_mb\":0}, registry cleanup --yes {\"keep\":0}, runbook set {\"memory_mb\":0}, account set {\"priority\":0}, each with exit 0 instead of 2.\n(controls pass: a word and an empty --limit are refused, a real number is sent)\n3. milestone check: AssertionError: expected { passed: false } to deeply equal { passed: false, note: 'login broken' }\ncontroller chat ls --limit 1: AssertionError: exit 0, 2 chats, stderr: (empty): expected false to be true\n(control: -m sends the note, passes)\n4. AssertionError: expected 'rm -rf /opt/old data' to be 'rm -rf \\'/opt/old data\\''\nAssertionError: expected 'bash -lc apt-get update && apt-get in…' to be 'bash -lc \\'apt-get update && apt-get …'\n(control: one quoted script is sent as typed, passes)\n5. AssertionError: exit 0, printed:\nSHO-2  backlog  P2  feature  Backlog one: expected false to be true\n(control: --filter status=ready,backlog prints both, passes; runs against a real in-process master)",
+  "expected": "\n1. With --json the output is the object and nothing else (docs/API.md). VM-2007 fixed the same defect in the wait for an approval: \"stdout stays one JSON document\".\n2. A usage error (exit 2), as for a word: the message is \"must be an integer\". The shared reader of node settings refuses an empty number already (parseNodeSettingText).\n3. The option's own description \"same as -m\", as in the task commands. docs/API.md (VM-1768): an option a command does not use is accepted with \"note: … ignored\" on standard error.\n4. As in node exec and test-machine exec: one word is a script as typed, several words are quoted (comment at shellLine). SPEC and API state no rule for provision exec itself.\n5. docs/API.md:39: an option given twice is \"a usage error, never 'the last one wins'\". VM-854: \"Never silently use the last value. Apply this to every list command\". VM-854 closed it for options, VM-912 for an option next to --filter; this way stayed open.",
+  "fix_hint": "\n1. With --json send the closing line to standard error, as the approval wait does (inbox.ts:197). Raise a usage error in pkg pin.\n2. Refuse a blank value in int() before the conversion and let the three places with their own conversion use the same check.\n3. In milestone check read the message, else the note (or drop the declared option: the CLI then adds --note as a hidden alias of -m by itself). In controller chat ls drop the list options or print through the list printer.\n4. Use the same helper: shellLine(words).\n5. In listQuery refuse a second value for the same field and comparison (exit 2), or join the values with a comma, which already means either of them. Options that take key=value pairs (ci run --input, node set --set) also keep the last value of a repeated key; that is common practice and not part of this.",
+  "verification": "\n1. I read the wait loop and ran the test: the JSON is followed by the plain line. The fake answers the two calls with the fields the command reads, and the control without --wait parses. I went through every place in the CLI commands that writes to standard output directly: the others are skipped with --json, go to standard error, or hand through a program's output. VM-2007 repaired one such place and did not look at this one.\n2. I read the parser and all of its uses with a smallest value of 0, and every direct conversion in the commands; the ones with their own pattern or a smallest value of 1 are safe. Two cases run against a real in-process master, six more check what is sent, each with a control that sends a real number. The claim about node set, untested before, is now proven up to the stored limit. Priority stays 3: it needs an empty value from a script.\n3. I read the command, the options the CLI adds by itself and VM-807, which declared --note because controllers guess it. The test shows the note missing from the request, while -m sends it. I scanned the options of every command against what its code reads and checked each hit by hand; the only other one is controller chat ls, now with a test.\n4. I read the three commands that send a command to a machine; only this one joins the words without quoting, and no other place in the CLI does. The test compares the script in the request with the words typed, now also for the usual `bash -lc` form. Lowered from 2 to 3: every documented use passes one quoted script. By reading, the master checks the script it receives, so no approval is bypassed.\n5. I read the query builder and the rules from VM-854 and VM-912, which sit in other functions and never see this case. The test runs against a real in-process master: the repeated option prints one of two tasks with exit 0, while the comma form prints both. No comment or document makes the last value win on purpose.",
+  "dup_check": "\n1. grep of /tmp/hunt/bugs-dec.txt and `vibem task similar --all`: \"login\", \"json\"; closest VM-2007 (approve-request --json), done; this path was not part of it.\n2. grep of /tmp/hunt/bugs-dec.txt and `vibem task similar --all`: \"empty option value counts as 0\"; none.\n3. grep of /tmp/hunt/bugs-dec.txt and `vibem task similar --all`: \"milestone check\", \"milestone check --note ignored\"; none. VM-807 added the option.\n4. grep of /tmp/hunt/bugs-dec.txt and `vibem task similar --all`: \"provision exec\", \"provision exec splits arguments with spaces\"; none (VM-28 is the feature).\n5. grep of /tmp/hunt/bugs-dec.txt and `vibem task similar --all`: \"filter\", \"repeated --filter last value wins\"; closest VM-854 (repeated flags) and VM-912 (a flag plus --filter), both done.",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/cli-account-login-wait-json.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/cli-empty-number-is-zero.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/cli-milestone-check-note-dropped.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/cli-provision-exec-quoting.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/cli-repeated-filter-last-wins.test.ts"
+  ],
+  "paths": [
+   "packages/cli/src/commands/accounts.ts",
+   "packages/cli/src/commands/packages.ts",
+   "packages/cli/src/**/*.test.ts",
+   "packages/cli/test/**",
+   "packages/cli/src/context.ts",
+   "packages/cli/src/commands/nodes.ts",
+   "packages/cli/src/commands/runbooks.ts",
+   "packages/cli/src/commands/tasks.ts",
+   "packages/cli/src/commands/runs.ts",
+   "packages/cli/src/commands/provisions.ts",
+   "packages/cli/src/commands/*.test.ts"
+  ],
+  "regression_of": "VM-2007, VM-854",
+  "evidence": "none",
+  "acceptance": [
+   "With --json the output is the object and nothing else (docs/API.md). VM-2007 fixed the same defect in the wait for an approval: \"stdout stays one JSON document\".",
+   "A usage error (exit 2), as for a word: the message is \"must be an integer\". The shared reader of node settings refuses an empty number already (parseNodeSettingText).",
+   "The option's own description \"same as -m\", as in the task commands. docs/API.md (VM-1768): an option a command does not use is accepted with \"note: … ignored\" on standard error.",
+   "As in node exec and test-machine exec: one word is a script as typed, several words are quoted (comment at shellLine). SPEC and API state no rule for provision exec itself.",
+   "docs/API.md:39: an option given twice is \"a usage error, never 'the last one wins'\". VM-854: \"Never silently use the last value. Apply this to every list command\". VM-854 closed it for options, VM-912 for an option next to --filter; this way stayed open."
+  ]
+ },
+ {
+  "slug": "data-import-into-overwrites-rules",
+  "task": "VM-2294",
+  "artifact": "01MAEX4TCDAZ5P79M973RKA2QF",
+  "title": "Importing an archive from before VM-1735 into a project that exists replaces the project's own rules with the archived instructions",
+  "area": "config, migrations, stored data, import and export",
+  "priority": "3",
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "I read the import, the conversion of old run instructions (`putRules` writes a new version over an existing prompt of the name) and the name check of the global controller's import, and ran the test: 2 cases fail, the control passes. Added a direct sibling: the import into the global controller's own project refuses a taken prompt name with 409, but rules made from old instructions pass that check and replace its rules. Objection tried: the note names the prompt (in the dry run too), but it does not say that the project already had one. The old text stays in the versions of the prompt, so P3 is right.",
+  "where": "packages/master/src/projects/import.ts:165 (`import` skips only names that are in the archive, not names the project has); `importInternal` checks names at :290 and :335 (`checkClashes`), but only of rows in the archive. Written by packages/master/src/prompts/rules-migration.ts `putRules`.",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/data-import-into-overwrites-rules.test.ts"
+  ],
+  "fail": "Import into an existing project: rules prompt expected 'My project rules: never touch the billing code.', received 'Archived instructions.'\nImport into the global controller's project: the same, answer 201.",
+  "reach": "An archive whose config still has the old run instructions (exported before VM-1735) is imported into a project with rules of its own, or into the global controller's project after somebody wrote rules for it.",
+  "impact": "Runs of the project follow the instructions of another project instead of the owner's rules, for example a rule about code they must not touch. The import says which prompt it writes, not that one was there. The old text can be brought back from the prompt's versions. Only old archives.",
+  "expected": "SPEC 17.16 (VM-1487): prompts of a name the project has are kept as they are and counted as skipped; the global controller's project refuses an archive with a taken name (409, VM-1542).",
+  "fix_hint": "Turn the old instructions into prompt rows of the archive before the import plans what to keep, so that the existing rule for taken names covers them in all three kinds of import (and counts them as skipped).",
+  "dup_check": "grep of /tmp/hunt/bugs-dec.txt for import, archive; `vibem task similar \"import of an older archive replaces the project's own rules prompt\" --all`. Closest: VM-2028 (done), whose conversion of old instructions left this open.",
+  "regression_of": "VM-2028",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/projects/import.ts",
+   "packages/master/src/projects/import*.test.ts"
+  ]
+ },
+ {
+  "slug": "integ-health-card-edges",
+  "task": "VM-2295",
+  "artifact": "01MAEX4XS1C7K9K9S15NCCYZQT",
+  "title": "Health of integrations: a failure card never closes when a permission is missing too, and an old failed send turns a working notification channel degraded again after one bad check",
+  "area": "integrations / health",
+  "priority": "3",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. The owner keeps a card that says a working integration is failing, until they dismiss it (Got it) or grant the scope. While that card is open, the next real outage only updates it: no new card and no notification.\n2. A working channel is shown as degraded until a notification is delivered through it. Two unrelated short timeouts raise the card \"Integration X is failing\" and a notification, although many checks passed in between. Only channels whose last recorded send failed are affected.",
+  "reach": "\n1. 1. An integration works, but its credential lacks a scope that one of its roles needs, for example a git token that can read but not push. The master shows it as degraded and opens a card that names the scope. The owner leaves it at that. 2. The provider fails two health checks in a row (15 minutes apart by default). The card \"Integration X is failing\" opens and notifies the owner. 3. The provider answers again. Because of the missing scope the result counts as degraded, not ok, and only ok closes the card.\n2. 1. A notification through a channel (ntfy, Slack, mail) fails. 2. The owner fixes the credential and presses Test. The Test passes and the channel is ok, but the failed send stays on record. 3. No notification goes through the channel for a while. 4. One periodic check fails, for example a timeout: degraded. 5. All later checks pass, but they are ignored because the last recorded send failed. 6. The next single failed check, even days later, counts as the second in a row.",
+  "where": "\n1. packages/master/src/integrations/service.ts:1669 (applyHealth closes the card only when the final state is \"ok\"); :1630-1638 lowers \"ok\" to \"degraded\" while a needed scope is missing\n2. packages/master/src/integrations/service.ts:204 (healthAfter ignores a passing check while the last recorded send failed, also when a Test has passed since)",
+  "fail": "\n1. Tests \"with a scope gap …\" and \"an outage a day after the first one is announced again (scope gap: true)\". AssertionError: expected [ …(2) ] to not include 'integration:<id>' (three good checks after the outage, state degraded, failures 0, the card is still open). AssertionError: expected [ Array(1) ] to have a length of 2 but got 1 (the second outage is not announced). The same steps without a missing scope pass.\n2. Tests \"a failed send cleared by a passing Test …\" and \"two single failed checks days apart …\". AssertionError: expected { state: 'degraded', …(5) } to match object { state: 'ok', failures: +0 } (three passing checks after one failed check). AssertionError: expected { state: 'failing', …(1) } to deeply equal { state: 'degraded', items: [] } (two single failed checks three days apart).",
+  "expected": "\n1. SPEC §17.44.3 Health: two failures in a row raise one item per integration and \"the next success resolves it\". The missing scope has a card of its own (VM-2187).\n2. SPEC §17.44.3: \"a later delivered send (or a passing Test without missing scopes) resolves\" a failed send, and failing means two failed checks in a row. After the Test the old failed send must not count any more.",
+  "fix_hint": "\n1. Close the failing card whenever the check itself succeeded, also when a missing scope then lowers the state to degraded.\n2. Let a passing Test settle the recorded failed send, for example with a time stamp beside it, and ignore passing checks only while the failed send is not settled.",
+  "verification": "\n1. Read the health code and every place that closes this card: a success, and an integration that is disabled or removed. Nothing else does. Ran the repro on the real integration service with a fake provider: it fails as described, the control without a missing scope passes. Added the second outage as a test of its own. Lowered from 2 to 3: it takes a missing scope the owner leaves as it is plus an outage of two checks, and the card can be dismissed by hand.\n2. Read the health code and ran the repro on the real service with a fake channel: both tests fail as described. Main objection: API.md says that only a delivered send or a Test resolves the state \"while the last send failed\", and the code follows that to the letter. But the Test did resolve it here, and the later failed check has nothing to do with the old send. The second test, which I added, shows a false alarm that no text intends. Rare, so it stays at 3.",
+  "dup_check": "\n1. `vibem task similar` over all tasks and the December bug list: closest are VM-2187 (done, added the missing-scope state) and VM-1351 (other cause). No open task.\n2. `vibem task similar` over all tasks and the December bug list: closest is VM-2188 (done, added the rule). No open task.",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/integ-health-recovery.test.ts"
+  ],
+  "paths": [
+   "packages/master/src/integrations/service.ts",
+   "packages/master/src/integrations/service.test.ts",
+   "packages/shared/src/schemas/integration.ts"
+  ],
+  "regression_of": "VM-2187, VM-2188",
+  "evidence": "none",
+  "acceptance": [
+   "SPEC §17.44.3 Health: two failures in a row raise one item per integration and \"the next success resolves it\". The missing scope has a card of its own (VM-2187).",
+   "SPEC §17.44.3: \"a later delivered send (or a passing Test without missing scopes) resolves\" a failed send, and failing means two failed checks in a row. After the Test the old failed send must not count any more."
+  ]
+ },
+ {
+  "slug": "integ-secret-rename-breaks-pinned-pipeline-runs",
+  "task": "VM-2296",
+  "artifact": "01MAEX4XZ3NGS6H3J6WAGH5R21",
+  "title": "After a vault secret is renamed, waiting pipeline runs, reruns of older runs and pipelines put back to an older version fail with \"secret <old name> not found\"",
+  "area": "pipelines / secrets",
+  "priority": "3",
+  "size": "S",
+  "where": "packages/master/src/pipelines/executor.ts:985 (reveal asks the vault for exactly the name in the definition); :788 and :918 a run uses the pipeline version it was created with; packages/master/src/app.ts (rename source of pipelines) rewrites only the current version",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/integ-secret-rename-pipeline-run.test.ts"
+  ],
+  "fail": "Three tests: a run that waits for approval, a rerun, a pipeline put back to its first version. AssertionError: expected { status: 'failed', …(1) } to deeply equal { status: 'succeeded', error: null }, error \"secret WEB_TOKEN not found\". The control, a new run after the rename, passes.",
+  "reach": "1. A pipeline uses the secret WEB_TOKEN. A run of it waits for an approval, for its time window or for another run, or an earlier run has ended. 2. The owner renames the secret. The pipeline gets a new version with the new name. 3. The waiting run starts, or the owner reruns the earlier run, or puts the pipeline back to an older version. All of these use the old version, which still says WEB_TOKEN, and the vault is asked for exactly that name.",
+  "impact": "An approved deploy fails although the secret exists. No run from before the rename can be rerun any more, also not to go back to an older release. The credentials of a deploy target are read when their step starts, so a run can stop after earlier steps have already deployed. The error is visible, and there are ways out: start a fresh run, or add a secret with the old name.",
+  "expected": "API.md, rename of a secret: \"every reference follows in the same transaction\", pipelines included (VM-2190). SPEC §12 (VM-105): the old name keeps resolving through the rename event. SPEC §17.45.5: a rerun uses the same pipeline version, so that version has to stay runnable.",
+  "fix_hint": "When the vault has no secret of that name, look up the new name with the lookup that already exists for inline secrets (`secretRenamedTo`), in the run and in the check that reports missing secrets. The lookup reads the rename event, so it ends when old activity is removed.",
+  "dup_check": "`vibem task similar` over all tasks and the December bug list: closest is VM-2190 (done, renames follow into the current version of a pipeline). No open task.",
+  "regression_of": "VM-2190",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/pipelines/executor.ts",
+   "packages/master/src/pipelines/secret-uses.ts",
+   "packages/master/src/app.ts",
+   "packages/master/test/secret-rename.test.ts"
+  ],
+  "verdict": "confirmed",
+  "verification": "Ran the repro through the API of a real master: a run waiting for approval, a rerun and a pipeline put back to its first version fail, a new run passes. The last case is one I added. Looked for a fallback to the old name: inline secrets and integration names have one, pipelines do not. Lowered from 2 to 3: secrets are rarely renamed, the error names the old secret, and a fresh run or a secret with the old name helps."
+ },
+ {
+  "slug": "rights-approved-call-edges",
+  "task": "VM-2297",
+  "artifact": "01MAEX4Y0NMYBGGEPEKT5B2DYG",
+  "title": "Calls the owner approves later: a version check sent with the call is dropped, and one that a master restart interrupts blocks the same call for ever",
+  "area": "rights / confirmations",
+  "priority": "3",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. The change that was meant only for version N replaces a newer one, for example the owner's own setting, and the approval ends as done. The card shows the old value of that time and does not say that the condition is gone.\n2. The controller can never make that exact call again, and the owner cannot help: the card is answered, there is nothing left to approve. The message says that the master is executing the call, which is not true. The outcome is never delivered. Only a changed request gets out of it. Rare, as the restart must fall into the seconds or minutes of the call.",
+  "reach": "\n1. 1. A controller sends a change with `--if-version N` that needs the owner: an owner-only setting (card in the chat, default settings), a call whose permission is `ask`, or a destructive call. 2. The owner or somebody else changes the same thing before the answer (a confirmation lives 30 minutes, a card 7 days). 3. The owner approves; the master runs the stored call without the condition.\n2. 1. A controller makes a call that needs the owner (a destructive one or one set to `ask`). 2. The owner approves; the master runs the call. 3. The master restarts before the call has answered; slow ones are a move to another git provider, a node update, a cleanup. 4. The controller makes the same call again.",
+  "where": "\n1. packages/master/src/api/register.ts:392 (`callFacts` keeps method, URL and token only) → packages/master/src/confirmations/service.ts `required()` (the stored request and its fingerprint have no condition) → packages/master/src/app.ts ~4781 (`confirmations.executor` sends only its own headers). Cards: packages/master/src/runs/owner-only-cards.ts and packages/master/src/api/chat-requests.ts `ownerCallFor`.\n2. packages/master/src/confirmations/service.ts `execute()` (state `running` before the call) and `required()` (reuses a row in state `running`, with no expiry); `expireDue()` and `pendingRequests()` look at `pending` only; nothing settles `running` rows at the start; packages/master/src/server.ts `close()` does not wait for a running call.",
+  "fail": "\n1. Approved edit of a task with an old version number: expected { status: 409, title: 'Owner edit' }, received { status: 200, title: 'Controller edit' }.\nOwner-only setting applied from its card: max_dev_runs expected 6 (the owner's newer value), received 3.\n2. Second master on the same database: the same call names the old, already answered card and the old confirmation still says `running`. Expected { sameCard: false, status: 'open', ended: true }, received { sameCard: true, status: 'answered', ended: false }.",
+  "expected": "\n1. SPEC 17.1 and API.md: writes accept `If-Match`; a stale version answers 409 `version_conflict`. API.md \"Executed on approval\" (VM-1035): the item stores the exact request and the master runs it once.\n2. API.md \"Executed on approval\": a confirmation ends as done, failed, rejected, expired or invalid and its outcome is delivered; after that the same call asks again.",
+  "fix_hint": "\n1. Store the condition with the request and the card, count it into the fingerprint, show it to the owner and send it when the call runs. A 409 then ends the confirmation as failed with the current version. The reason a caller gives (header with the why) is lost on the same way and can travel with it.\n2. At the start, end every `running` confirmation as failed (\"interrupted by a restart; it may have run partly\"), say so on the card and deliver it; the next call then asks the owner again. A stop could wait a few seconds for running calls.",
+  "verification": "\n1. I read the route guard, the confirmation service, the executor and the cards for owner-only calls, and ran the test: 2 cases fail, the control (the same stale condition without an approval) answers 409. Added a direct sibling that needs no special setting: an owner-only call of a controller becomes a card in its chat that stays open for 7 days, and Apply repeats it without the condition too (tested). Corrected: MCP tools do not send this condition; their `expected_version` is part of the body of bulk calls and does travel. The sender is the CLI option `--if-version` or a direct API call. Lowered to P3 for that reason: the condition is optional and rarely used, and only the same fields are overwritten.\n2. I read the confirmation service, the executor, the start and the stop of the master, and ran the test: it fails as claimed. The test had a stand-in for the execution; it now uses the real one: an approved move to another git provider that is slow to answer, a normal stop, a second master on the same database. That settles the open question: a normal stop does not wait for the call, so every restart or update during such a call gets here, not only a crash. Objection tried: the caller could wait or change the request; the CLI waits 2 minutes and then says the owner has not answered, and the same request is blocked with no end.",
+  "dup_check": "\n1. grep of /tmp/hunt/bugs-dec.txt for if-match, version_conflict, confirm, approval; `vibem task similar \"approved call replays without If-Match\" --all`. Closest: VM-1270 (done, closed or expired confirmations), VM-1035 and VM-1767 (done, the features). Nothing about the header.\n2. grep of /tmp/hunt/bugs-dec.txt for confirm, approval; `vibem task similar \"confirmation stays running after a master restart\" --all`. Closest: VM-1270 (done, the same for `pending` when the card is closed or expires), VM-1277 (done, runs).",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/rights-confirm-replay-drops-if-match.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/rights-confirm-running-after-restart.test.ts"
+  ],
+  "paths": [
+   "packages/master/src/confirmations/**",
+   "packages/master/src/api/register.ts",
+   "packages/master/src/api/chat-requests.ts",
+   "packages/master/src/runs/owner-only-cards.ts",
+   "packages/master/src/runs/chat-owner-actions.ts",
+   "packages/master/src/app.ts",
+   "packages/shared/src/schemas/**",
+   "packages/master/test/confirm*.test.ts",
+   "packages/master/test/owner-only-cards.test.ts",
+   "packages/master/src/db/repositories/confirmations.ts",
+   "packages/master/src/server.ts"
+  ],
+  "regression_of": "VM-1270",
+  "evidence": "none",
+  "acceptance": [
+   "SPEC 17.1 and API.md: writes accept `If-Match`; a stale version answers 409 `version_conflict`. API.md \"Executed on approval\" (VM-1035): the item stores the exact request and the master runs it once.",
+   "API.md \"Executed on approval\": a confirmation ends as done, failed, rejected, expired or invalid and its outcome is delivered; after that the same call asks again."
+  ]
+ },
+ {
+  "slug": "sched-runbook-question-edges",
+  "task": "VM-2298",
+  "artifact": "01MAEX4Y1282N3S3C1EW6V419R",
+  "title": "Questions of runbooks: Run now is refused for a device runbook in a paused project, and 'Ask again in 24 h' is lost with the next saved setting or master restart",
+  "area": "Runbooks",
+  "priority": "3",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. The owner's Run now does nothing except leave the note \"Runbook start failed\" in a question that is already answered. The same answer to a scheduled runbook works. Starting the runbook from its own page works too.\n2. The question does not come back the next day but at the next regular time, a week or a month later. Until then the runbook, for example a check of the backups, does not run, and nothing tells the owner.",
+  "reach": "\n1. 1. A runbook that asks first is triggered when a device connects. It opens the question \"Run runbook X now?\". 2. The project is paused, before or after the question opened. 3. The owner answers Run now. The master starts the runbook in the name of its trigger instead of the owner, and a paused project refuses automatic starts.\n2. 1. A schedule starts a runbook that asks first, for example once a week. The question opens. 2. The owner answers \"Ask again in 24 h\", and the next start moves to 24 hours from now. 3. Within that day somebody saves any setting, also one of another project, or the master restarts. The master then recalculates all schedules and puts this one back on its regular time.",
+  "where": "\n1. packages/master/src/runbooks/service.ts:329 (the answer starts the runbook in the name of its trigger, not of the person who answered); refused in packages/master/src/runs/service.ts:728\n2. packages/master/src/schedules/service.ts:274 (recompute puts every future start back on the regular time); called at packages/master/src/app.ts:5627 (start) and :5636 (every saved setting)",
+  "fail": "\n1. AssertionError: expected { chats: [], …(1) } to deeply equal { chats: [ 'chat' ], notes: [] }, note \"Runbook start failed: project shop is paused: no automatic run starts (runbook:<id>); start it by hand or resume the project\". The same answer in an active project passes.\n2. AssertionError: expected { in_hours: 93, back_on_cron: true } to deeply equal { in_hours: 24, back_on_cron: false }, after a change of a global setting, after a change of a setting of another project, and after a restart (the number of hours depends on the time of day). Right after the answer the next start is in 24 h.",
+  "expected": "\n1. SPEC §4.1, paused projects (VM-2019): \"the owner's or a controller's Run now on a runbook question starts it by hand\".\n2. SPEC §17.34, scheduled runbooks: \"Ask again in 24 h (the schedule's next fire moves to 24 h from now unless its regular time is sooner; the cron cadence resumes after it)\".",
+  "fix_hint": "\n1. Start the runbook as the person who answered when that is the owner or a controller, as the schedule service does. Keep the trigger as the actor for starts without a question.\n2. A postponed start is always sooner than the regular one, so the recalculation can keep a stored time that is sooner. Recalculate everything only when the time zone setting changed. Or store the postponed time with the schedule.",
+  "verification": "\n1. Rewrote the repro to use the real runbook service and the real run service instead of a stub. The question opens, the answer is refused with the paused-project message, and the same steps in an active project start the session. Read the sibling for scheduled runbooks, which VM-2019 fixed; the device path was left out. Stays at 3: it needs a paused project and a device trigger, and there is a workaround.\n2. Rewrote the repro to go through the API of a real master: run the schedule, answer the question, then save an unrelated setting, save a setting of another project, or restart. All three lose the 24 hours; the earlier version called the recalculation directly. This service keeps no other state in memory. Stays at 3: it needs a postponed question and a change within a day, and the regular time still comes.",
+  "dup_check": "\n1. `vibem task similar` over all tasks and the December bug list: VM-2019 (done) made the rule and fixed scheduled runbooks only. No open task.\n2. `vibem task similar` over all tasks and the December bug list: nothing on the postponed question; VM-2039 and VM-2019 (done) touch the same service. No open task.",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/sched-device-runbook-run-now-paused.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/sched-snooze-lost.test.ts"
+  ],
+  "paths": [
+   "packages/master/src/runbooks/service.ts",
+   "packages/master/test/runbook-trigger.test.ts",
+   "packages/master/src/schedules/service.ts",
+   "packages/master/src/app.ts",
+   "packages/master/test/schedules.test.ts"
+  ],
+  "regression_of": "VM-2019",
+  "evidence": "none",
+  "acceptance": [
+   "SPEC §4.1, paused projects (VM-2019): \"the owner's or a controller's Run now on a runbook question starts it by hand\".",
+   "SPEC §17.34, scheduled runbooks: \"Ask again in 24 h (the schedule's next fire moves to 24 h from now unless its regular time is sooner; the cron cadence resumes after it)\"."
+  ]
  }
 ]
