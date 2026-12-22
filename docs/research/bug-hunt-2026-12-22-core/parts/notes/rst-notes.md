@@ -50,10 +50,21 @@ S = packages/master/src/runs/service.ts, N = packages/master/src/nodes/service.t
 5. D `startOnNode` catch: a drop between `run.start` and its answer on a resume revokes the git credentials while the node
    runs the session; `onNodeSessions` skips live runs that are `idle` or `queued`.
 6. S:1268: a stop of a `starting` run whose node is away ends it without merging what an earlier segment pushed.
-7. nodes/update-plan.ts:114/162: the `update_plan` cordon stays after a master crash (class of VM-1801).
+7. Proven by the second reader, now part of rst-node-update-cordon-after-master-restart: the `update_plan` cordon.
 8. Node jobs with `max_attempts: 1` requeued by a shutdown start before nodes connect: tools/updates.ts:391,
    nodes/packages-update.ts:35, gates/service.ts:82, api/mcp.ts:50, docker.prune (app.ts:3818), registry/cleanup.ts:378.
 9. SPEC §17.45.5 describes `reconcile` (VM-1395); `recover()` has none.
+
+10. docker/runtime.ts `handle()`: `done` reads only `StatusCode` of `POST /containers/<id>/wait`. After a cut connection
+   (or an `Error` in the answer) the run ends while its container may still run (Docker `live-restore`), on a session dir
+   that is being removed. No repro.
+
+## Second reading (merges)
+- rst-push-failed-work-deleted now has rst-returning-node-loses-work; rst-reboot-drops-uncommitted-work has
+  rst-reboot-host-run-succeeds; rst-node-stop-during-adoption has rst-pending-stop-node-restart-no-exit;
+  rst-adopted-session-forgets-jobs has rst-paused-run-frozen-after-node-restart. All repro files stay.
+- Refuted: "a stop hits a frozen agent" (paused run): Docker resumes a paused container it sends a signal to.
+- New, not read twice yet: rst-refused-node-not-auto-updated.
 
 ## Not reached
 Pipeline steps that start agent runs at a master restart, device leases, test machines, workspace terminals on a drop,

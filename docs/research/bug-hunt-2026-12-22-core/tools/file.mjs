@@ -93,7 +93,8 @@ if (cmd === 'merge') {
   }
 } else if (cmd === 'check') {
   const [, near] = await Promise.all([
-    run([...new Set(all.flatMap(tests))]),
+    // NO_RUN=1 reads the logs of the last runs (a second reader has just run them).
+    process.env.NO_RUN ? null : run([...new Set(all.flatMap(tests))]),
     // --all includes the open tasks: one search per candidate.
     pool(all, 6, (f) => sh('vibem', ['task', 'similar', f.title, '-n', '4', '--all'])),
   ]);
@@ -121,6 +122,12 @@ if (cmd === 'merge') {
       return;
     }
     const ts = tests(f);
+    // Only what fails on an assertion in its last run is filed; the log is of the test as it is now.
+    const weak = ts.find((t) => !existsSync(logOf(t)) || !/^\s*AssertionError/m.test(clean(readFileSync(logOf(t), 'utf8'))));
+    if (weak || (f.verdict && f.verdict !== 'confirmed')) {
+      console.log(`${f.slug}: not filed, ${weak ? `no failed assertion in the log of ${weak}` : `verdict ${f.verdict}`}`);
+      return;
+    }
     let evidence = '';
     if (ts.length) {
       const bundle = `/tmp/hunt/logs/evidence-${f.slug}.log`;
