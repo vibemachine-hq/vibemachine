@@ -262,6 +262,7 @@ interface NodeRow {
   name: string;
   status: string;
   arch: string;
+  last_heartbeat?: unknown;
 }
 
 describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', () => {
@@ -1229,7 +1230,8 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
         async () => {
           const r = await api<{ items: NodeRow[] }>('GET', '/nodes');
           const n = r.body.items.find((i) => i.name === nodeName);
-          return n?.status === 'ready' ? n : undefined;
+          // The join alone shows the node `ready`; emulated, its agent connects seconds later.
+          return n?.status === 'ready' && n.last_heartbeat ? n : undefined;
         },
         () => logs(container),
         480_000,
