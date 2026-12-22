@@ -6,8 +6,10 @@
  * (never the run token, vault secrets or the account's credential). The node pushes the run branch (never forced),
  * removes the session dir and reports `run.salvaged`; the master then revokes the tokens, puts a note on top of the
  * run's open tasks' handoffs (the branch to continue from) and raises one inbox item listing the saved work — all by
- * code, no LLM.
+ * code, no LLM. When the uncommitted work could not be committed (`kept`, VM-2256) the node keeps the dir and tries
+ * again on its next start; the item says so, also when nothing was pushed.
  */
+import { createHash } from 'node:crypto';
 import { activeHolders, claimIds, superseded } from '../tasks/claims.js';
 import type { JsonObject, NodeRunSalvagedMessage, NodeRunStartMessage, Run } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
@@ -125,7 +127,8 @@ export class RunSalvage {
 
   /**
    * `run.salvaged` from the run's node: revokes the salvage tokens, notes the branch on the run's open tasks and raises
-   * the inbox item. Reports for other nodes' runs or runs that are not lost are ignored.
+   * the inbox item. Reports for other nodes' runs or runs that are not lost are ignored, and so is a `kept` report that
+   * repeats an earlier one (the node sends it on every start until the work is saved, VM-2256).
    */
   onSalvaged(nodeId: string, msg: NodeRunSalvagedMessage): void {
     const run = this.opts.repos.runs.get(msg.run_id) as Run | undefined;
@@ -143,16 +146,23 @@ export class RunSalvage {
         }),
       );
     }
-    if (!run || run.node_id !== nodeId || run.status !== 'lost' || msg.pushed.length === 0) return;
+    if (!run || run.node_id !== nodeId || run.status !== 'lost' || (msg.pushed.length === 0 && !msg.kept)) return;
+    const keptKey = msg.kept ? keptReportKey(msg) : null;
+    if (keptKey && this.opts.repos.inbox.list({ project_id: run.project_id }).some((i) => i.dedup_key === keptKey))
+      return;
     const project = this.opts.repos.projects.get(run.project_id);
     const saved = msg.pushed.map(
       (p) => `${p.repo} → ${p.branch} (${p.commits.length} commit${p.commits.length === 1 ? '' : 's'})`,
     );
     const at = new Date(this.now()).toISOString();
-    const note =
-      `Salvaged from lost run ${run.id} at ${at}: its committed work (uncommitted changes as a "WIP from lost run" ` +
-      `commit) is on ${saved.join(', ')}. Continue from that branch (fetch it and merge it into your run branch) ` +
-      'instead of redoing the work.';
+    const keptNote =
+      'Its uncommitted changes could not be committed: they are still on the node, which tries again on its next start.';
+    const note = saved.length
+      ? `Salvaged from lost run ${run.id} at ${at}: its committed work ` +
+        `${msg.kept ? '' : '(uncommitted changes as a "WIP from lost run" commit) '}is on ${saved.join(', ')}. ` +
+        'Continue from that branch (fetch it and merge it into your run branch) instead of redoing the work.' +
+        (msg.kept ? ` ${keptNote}` : '')
+      : `Lost run ${run.id} left work that is not saved yet (${at}). ${keptNote}`;
     // Tasks the run had moved to review, put back to ready when it was lost (VM-632): with a merge task for the salvaged
     // branch they can wait in review again (decided before the salvage note goes on top of their handoff).
     const reopened = new Set(
@@ -172,23 +182,31 @@ export class RunSalvage {
     }
     const merges = this.mergeTasks(run, msg, tasks, reopened);
     const lines = [
-      `Run ${run.id} (${run.mode}) was lost when its node restarted; the node saved its work and pushed it:`,
+      saved.length
+        ? `Run ${run.id} (${run.mode}) was lost when its node restarted; the node saved its ${msg.kept ? 'committed ' : ''}work and pushed it:`
+        : `Run ${run.id} (${run.mode}) was lost when its node restarted; the node could not save its uncommitted work and had no commits to push.`,
       ...msg.pushed.flatMap((p) => [
         `- ${p.repo}: branch ${p.branch}`,
         ...p.commits.slice(0, 20).map((c) => `  - ${c.sha.slice(0, 12)} ${c.message.split('\n')[0]!.slice(0, 160)}`),
         ...(p.commits.length > 20 ? [`  - … ${p.commits.length - 20} more`] : []),
       ]),
       tasks.length
-        ? `Tasks: ${tasks.map((t) => `${t.key} ${t.title} (${t.status})`).join('; ')}. Open ones got a handoff note pointing at the branch; the next run continues from it.`
+        ? `Tasks: ${tasks.map((t) => `${t.key} ${t.title} (${t.status})`).join('; ')}. Open ones got a handoff note${saved.length ? ' pointing at the branch; the next run continues from it' : ''}.`
         : 'The run had no tasks.',
-      merges.length
-        ? `Merge task${merges.length === 1 ? '' : 's'} ${merges.map((m) => m.key).join(', ')} merge${merges.length === 1 ? 's' : ''} the salvaged branch (a merge run, like a conflict); the run's tasks in review wait for ${merges.length === 1 ? 'it' : 'them'} before a test run verifies them.${run.mode === 'merge' ? " The branch holds the lost merge run's resolution: the next merge run merges it instead of resolving the conflicts again." : ''}`
-        : msg.pushed.every((p) => this.unmerged(run, p).commits.length === 0)
-          ? "Its tasks' reviews merged this work already (per-task merge): nothing is left to merge."
-          : 'The branch is not merged automatically (a lost run was not finished): the next run on the task merges it, or merge it by hand.',
+      ...(saved.length ? [this.mergeLine(run, msg, merges)] : []),
       ...(msg.errors.length ? ['Not saved:', ...msg.errors.map((e) => `- ${e}`)] : []),
+      ...(msg.kept
+        ? [
+            `The session dir with the uncommitted changes stays on the node. It tries again on its next start; ` +
+              `${SALVAGE_WINDOW_MS / 86_400_000} days after the run was lost the dir is removed.`,
+          ]
+        : []),
     ];
-    const title = `Work of lost ${runLabel(run)} saved on ${msg.pushed.map((p) => p.branch)[0]}`.slice(0, 200);
+    const title = (
+      saved.length
+        ? `${msg.kept ? 'Only committed work' : 'Work'} of lost ${runLabel(run)} saved on ${msg.pushed[0]!.branch}`
+        : `Work of lost ${runLabel(run)} not saved yet`
+    ).slice(0, 200);
     const item = this.opts.repos.inbox.create({
       project_id: run.project_id,
       type: 'node',
@@ -196,6 +214,7 @@ export class RunSalvage {
       context: lines.join('\n').slice(0, 20_000),
       urgency: 'normal',
       created_by: 'system',
+      ...(keptKey ? { dedup_key: keptKey } : {}),
     } as never);
     this.opts.events?.publish({
       type: 'inbox.created',
@@ -210,14 +229,24 @@ export class RunSalvage {
       project_id: run.project_id,
       run_id: run.id,
       node_id: nodeId,
-      summary: `${runLabel(run)}: work saved after a node restart: ${saved.join(', ')}${project ? ` (${project.slug})` : ''}`,
+      summary: `${runLabel(run)}: ${saved.length ? `${msg.kept ? 'only committed ' : ''}work saved after a node restart: ${saved.join(', ')}` : 'uncommitted work not saved yet after a node restart'}${project ? ` (${project.slug})` : ''}`,
       data: {
         pushed: msg.pushed,
         errors: msg.errors,
+        ...(msg.kept ? { kept: true } : {}),
         inbox_id: item.id,
         ...(merges.length ? { merge_tasks: merges.map((m) => m.key) } : {}),
       } as unknown as JsonObject,
     });
+  }
+
+  /** The inbox item's line about how the salvaged branches get merged. */
+  private mergeLine(run: Run, msg: NodeRunSalvagedMessage, merges: readonly { key: string }[]): string {
+    return merges.length
+      ? `Merge task${merges.length === 1 ? '' : 's'} ${merges.map((m) => m.key).join(', ')} merge${merges.length === 1 ? 's' : ''} the salvaged branch (a merge run, like a conflict); the run's tasks in review wait for ${merges.length === 1 ? 'it' : 'them'} before a test run verifies them.${run.mode === 'merge' ? " The branch holds the lost merge run's resolution: the next merge run merges it instead of resolving the conflicts again." : ''}`
+      : msg.pushed.every((p) => this.unmerged(run, p).commits.length === 0)
+        ? "Its tasks' reviews merged this work already (per-task merge): nothing is left to merge."
+        : 'The branch is not merged automatically (a lost run was not finished): the next run on the task merges it, or merge it by hand.';
   }
 
   private heldByActiveRun(projectId: string, taskId: string): boolean {
@@ -304,7 +333,7 @@ export class RunSalvage {
               description:
                 `Run ${run.id} (${run.mode}${keys.length ? `, ${keys.join(', ')}` : ''}) was lost when its node ` +
                 `restarted; the node salvaged its work to \`${p.branch}\` in repo \`${repo.name}\` ` +
-                `(${p.commits.length} commit${p.commits.length === 1 ? '' : 's'}, uncommitted changes as a "WIP from lost run" commit). ` +
+                `(${p.commits.length} commit${p.commits.length === 1 ? '' : 's'}, ${msg.kept ? 'uncommitted changes could not be saved yet' : 'uncommitted changes as a "WIP from lost run" commit'}). ` +
                 `It is not in \`${repo.merge_to}\` yet, so its tasks in review cannot be verified.\n\n` +
                 `Commits:\n` +
                 p.commits
@@ -370,6 +399,13 @@ export class RunSalvage {
     }
     return out;
   }
+}
+
+/** `dedup_key` of the inbox item of a `kept` report (VM-2256): the same run and pushed commits. Not the errors: their text may name a container. */
+function keptReportKey(msg: NodeRunSalvagedMessage): string {
+  const heads = msg.pushed.map((p) => [p.repo, p.branch, p.commits[0]?.sha ?? '']);
+  const hash = createHash('sha256').update(JSON.stringify(heads)).digest('hex');
+  return `salvage-kept:${msg.run_id}:${hash.slice(0, 16)}`;
 }
 
 /**

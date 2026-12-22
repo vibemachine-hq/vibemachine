@@ -1858,7 +1858,8 @@ export const RUN_SALVAGE_PROTOCOL = 28;
  * Node → master (protocol 28, task VM-155): a restarted node saved the work of a run that died with its previous
  * process — uncommitted changes committed as `WIP from lost run <id>`, the run branch pushed with fresh git credentials
  * (`secrets.request` on the lost run) — and removed its session dir. Per repo: the branch and the run's commits on it.
- * Sent only when something was pushed (`errors`: what could not be saved, e.g. the WIP commit of one repo).
+ * Sent when something was pushed, and with `kept` when the uncommitted work could not be committed (VM-2256): `errors`
+ * says why, `pushed` may be empty, and the node keeps the session dir and tries again on its next start.
  */
 export const NodeRunSalvagedMessage = z.object({
   type: z.literal('run.salvaged'),
@@ -1874,6 +1875,8 @@ export const NodeRunSalvagedMessage = z.object({
     )
     .max(100),
   errors: z.array(z.string().max(2000)).max(100),
+  /** The session dir with uncommitted work stays on the node for another try (VM-2256). Older masters drop the field. */
+  kept: z.boolean().optional(),
 });
 export type NodeRunSalvagedMessage = z.infer<typeof NodeRunSalvagedMessage>;
 

@@ -1298,8 +1298,10 @@ export class RunExecutor {
    * asked first (`secrets.request` on the run). For a lost run it answers with fresh git credentials: its uncommitted
    * work becomes a `WIP from lost run <id>` commit per writable repo — in a fresh network-less run-image container on
    * the kept checkout, hooks off, never on the node — and the run branch of every writable repo with commits is pushed
-   * (never forced). Only after every push worked is the session dir removed and `run.salvaged` reported; a failed push
-   * keeps the dir and the bookkeeping for the next start. An interactive session the master keeps `idle` (or resumes
+   * (never forced). Only after the WIP commit and every push worked is the session dir removed and `run.salvaged`
+   * reported; a failed push keeps the dir and the bookkeeping for the next start. So does a failed WIP commit
+   * (VM-2256): the dir holds the only copy of the uncommitted work. What was committed is pushed all the same, and
+   * `run.salvaged` with `kept` reports the error. An interactive session the master keeps `idle` (or resumes
    * already) is not lost: its dir stays for the resume (VM-2220). Any other refusal (the run ended, or too old) ends
    * the salvage: the dir is removed. A {@link start} of the same run takes over: the salvage stops and removes nothing.
    */
@@ -1381,8 +1383,10 @@ export class RunExecutor {
           user: ws.user,
           network: 'none',
         });
-        await this.commitWorktree(ws, handle, `${LOST_RUN_WIP_SUBJECT} ${id}`, log, run.git_identity);
+        await this.commitWorktree(ws, handle, `${LOST_RUN_WIP_SUBJECT} ${id}`, log, run.git_identity, true);
       } catch (err) {
+        // Stopped meanwhile: the next node process salvages the run, or its resume has the dir.
+        if (stop.aborted) return;
         errors.push(`WIP commit after a node restart: ${(err as Error).message}`.slice(0, 2000));
       } finally {
         if (handle) await handle.stop(0).catch(() => undefined);
@@ -1418,11 +1422,22 @@ export class RunExecutor {
           failed.push(`${repo.name}: ${(err as Error).message}`.slice(0, 2000));
         }
       }
-      if (failed.length) {
-        for (const f of failed) log(`salvage push failed: ${f}; the session dir is kept for the next start`);
+      for (const f of failed) log(`salvage push failed: ${f}; the session dir is kept for the next start`);
+      for (const e of errors) log(`${e}; the session dir is kept for the next start`);
+      if (resumed.aborted) return;
+      if (errors.length) {
+        // The uncommitted work is only in the session dir (VM-2256): kept, and the owner hears why.
+        this.channel?.reportRun({
+          type: 'run.salvaged',
+          run_id: id,
+          at: new Date(this.now()).toISOString(),
+          pushed,
+          errors: [...errors, ...failed],
+          kept: true,
+        });
         return;
       }
-      if (resumed.aborted) return;
+      if (failed.length) return;
       await this.releaseLostRun(state);
       settled = true;
       if (pushed.length) {
@@ -2316,6 +2331,8 @@ export class RunExecutor {
     log: (msg: string) => void,
     /** Author and committer (VM-1337: the run's `git_identity`); default the node's. */
     identity?: GitIdentity,
+    /** The checkout's session is dead: git locks it left are stale and removed first (VM-2256). */
+    staleLocks = false,
   ): Promise<void> {
     if (!handle.exec) return;
     const errors: string[] = [];
@@ -2326,7 +2343,7 @@ export class RunExecutor {
       let timer: NodeJS.Timeout | undefined;
       try {
         const out = await Promise.race([
-          handle.exec(autoCommitArgv(p.dir, subject, 1, excludes, identity)),
+          handle.exec(autoCommitArgv(p.dir, subject, 1, excludes, identity, staleLocks)),
           new Promise<never>((_, reject) => {
             timer = setTimeout(() => reject(new Error('timed out after 60 s')), AUTOCOMMIT_TIMEOUT_MS);
             timer.unref?.();
@@ -4976,6 +4993,16 @@ files=$(g diff --cached --name-only | head -n 20)
 out=$(g -c user.name="$name" -c user.email="$email" commit --quiet --no-verify -m "$subject" -m "$files" 2>&1) || { echo "VIBEM_AUTOCOMMIT error $out" | head -c 600; exit 0; }
 echo "VIBEM_AUTOCOMMIT $(g rev-parse HEAD)"`;
 
+/**
+ * Removes the locks a killed git left on what the auto-commit writes: the index, HEAD and the current branch
+ * (VM-2256). Only for a checkout no process uses any more.
+ */
+const STALE_LOCKS_SCRIPT = `(cd "$1" 2>/dev/null || exit 0
+for ref in index HEAD "$(git symbolic-ref -q HEAD)"; do
+  [ -n "$ref" ] && lock=$(git rev-parse --git-path "$ref.lock" 2>/dev/null) && rm -f -- "$lock"
+done) >/dev/null 2>&1
+`;
+
 /** Subject of a workshop chat's per-turn auto-commit (task 439), numbered per branch. */
 const WORKSHOP_TURN_SUBJECT = 'Workshop chat turn';
 
@@ -5007,10 +5034,13 @@ export function autoCommitArgv(
   turn: number,
   excludes: readonly string[],
   identity: GitIdentity = NODE_DEFAULT_GIT_IDENTITY,
+  /** Remove stale git locks first (VM-2256); only when no other process uses the checkout. */
+  staleLocks = false,
 ): string[] {
   // The identity goes in as arguments (VM-1337): never through the shell's parser.
   const who = [identity.name, identity.email];
-  return ['sh', '-c', AUTOCOMMIT_SCRIPT, 'vibem-autocommit', dir, prefix, String(turn), ...who, ...excludes];
+  const script = staleLocks ? STALE_LOCKS_SCRIPT + AUTOCOMMIT_SCRIPT : AUTOCOMMIT_SCRIPT;
+  return ['sh', '-c', script, 'vibem-autocommit', dir, prefix, String(turn), ...who, ...excludes];
 }
 
 function tallyEvent(t: Tally, ev: AgentEvent): void {

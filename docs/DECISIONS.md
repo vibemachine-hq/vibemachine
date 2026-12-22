@@ -6218,3 +6218,13 @@ now watches the real memory of the command's processes and kills them past the l
 private writable memory, not reservations. Accepted: a command can be over its limit for about 100 ms. This replaces the
 `ulimit -v` part of the VM-347 entry. In `sudo` mode the node now signals root's processes through `sudo`, since it may
 not signal them itself.
+
+### 2026-12-22 — A lost run's session dir stays until its uncommitted work is committed (VM-2256)
+
+The salvage of a lost run removed the session dir also when the WIP commit had failed, for example on an `index.lock`
+of a git killed with the node. The dir was the only copy of that work, and with nothing pushed nobody heard of the error.
+Now the dir stays and the next node start tries again, like after a failed push, and the owner gets an inbox item. The
+salvage also removes stale git locks before it commits, or each retry would fail the same way; that is safe because no
+container of the run is left. Commits the run made are pushed at once rather than held back until the rest is saved. The
+7-day window of VM-155 still ends the retries. `run.salvaged.kept` is an additive field: an older master ignores it, and
+a report without pushed commits.

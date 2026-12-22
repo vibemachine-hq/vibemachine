@@ -12,6 +12,7 @@ import {
   type AgentEvent,
   type NodeRunExitMessage,
   type NodeRunStatusMessage,
+  type NodeRunSalvagedMessage,
   type NodeRunStepMessage,
 } from '@vibem/shared';
 import { FakeRuntime } from '@vibem/shared/testing';
@@ -5042,6 +5043,58 @@ describe('salvage of lost runs after a node restart (VM-155)', () => {
     expect(existsSync(stateFile())).toBe(false);
   });
 
+  describe('a WIP commit that fails (VM-2256)', () => {
+    /** One node start; `exec` answers the auto-commit (null: the salvage container does not start). */
+    async function salvageOnce(exec: string | null, commits: { sha: string; message: string }[]) {
+      const rt = new FakeRuntime();
+      rt.script({ hang: true, exec: () => exec ?? '' });
+      if (exec === null) rt.start = () => Promise.reject(new Error('no such image'));
+      const logs: string[] = [];
+      const next = executorWith(rt, { log: (m) => logs.push(m) });
+      const workspace = (next as unknown as { opts: RunExecutorOptions }).opts.workspace;
+      workspace.commits = () => Promise.resolve(commits);
+      const salvaged: NodeRunSalvagedMessage[] = [];
+      next.attach({
+        ...channel,
+        reportRun: (msg) => (msg.type === 'run.salvaged' ? salvaged.push(msg) : undefined),
+        requestSecrets: () => Promise.resolve(freshCreds),
+      });
+      await next.reapOrphans();
+      await until(() => salvaged.length > 0);
+      return { salvaged, logs };
+    }
+
+    it.each([
+      ['the commit fails', 'VIBEM_AUTOCOMMIT error index.lock exists\n', 'index.lock exists'],
+      ['its container does not start', null, 'no such image'],
+    ])('%s: the dir is kept, the error logged and reported, the next start saves the work', async (_n, exec, why) => {
+      await dyingRun();
+      const { salvaged, logs } = await salvageOnce(exec, []);
+      expect(salvaged).toEqual([
+        expect.objectContaining({ run_id: RUN, pushed: [], kept: true, errors: [expect.stringContaining(why)] }),
+      ]);
+      expect(logs.join('\n')).toMatch(new RegExp(`${why}.*; the session dir is kept for the next start`));
+      expect(logs.join('\n')).not.toContain('nothing to salvage');
+      expect(order).not.toContain(`release ${RUN}`);
+      expect(existsSync(stateFile())).toBe(true);
+      order = [];
+      const again = await salvageOnce('VIBEM_AUTOCOMMIT c1\n', [{ sha: 'c1', message: 'WIP' }]);
+      expect(again.salvaged[0]).toMatchObject({ errors: [], pushed: [{ repo: 'workspace' }] });
+      expect(again.salvaged[0]!.kept).toBeUndefined();
+      expect(order).toContain(`release ${RUN}`);
+      expect(existsSync(stateFile())).toBe(false);
+    });
+
+    it('commits the run made are pushed and reported, the dir is still kept', async () => {
+      await dyingRun();
+      const { salvaged } = await salvageOnce('VIBEM_AUTOCOMMIT error disk full\n', [{ sha: 'c1', message: 'feat' }]);
+      expect(order).toContain(`push ${RUN} workspace ${branch} salvage-push`);
+      expect(salvaged[0]).toMatchObject({ kept: true, pushed: [{ repo: 'workspace', commits: [{ sha: 'c1' }] }] });
+      expect(order).not.toContain(`release ${RUN}`);
+      expect(existsSync(stateFile())).toBe(true);
+    });
+  });
+
   it('a master that refuses the salvage (not lost here, too old): no push, the dir goes, no report', async () => {
     await dyingRun();
     const rt = new FakeRuntime();
@@ -5106,6 +5159,9 @@ describe('salvage of lost runs after a node restart (VM-155)', () => {
     git(dir, '-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '--quiet', '-am', 'feat: half done');
     writeFileSync(join(dir, 'README.md'), 'committed\nand more\n');
     writeFileSync(join(dir, 'new.txt'), 'untracked\n');
+    // Git was killed in the middle of a commit: its locks are still there (VM-2256).
+    const staleLocks = ['index.lock', 'HEAD.lock', `refs/heads/${branch}.lock`].map((f) => join(dir, '.git', f));
+    for (const f of staleLocks) writeFileSync(f, '');
     // The next node process: the WIP commit runs the real auto-commit script (here on the host, in tests only).
     const rt = new FakeRuntime();
     rt.script({

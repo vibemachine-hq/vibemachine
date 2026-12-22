@@ -466,6 +466,7 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
           }),
         ),
         errors: z.array(z.string()),
+        kept: z.boolean().optional(),
       }),
     ),
   )

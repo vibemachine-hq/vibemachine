@@ -464,10 +464,14 @@ one project.
   read + push tokens of the project's machine account under a salvage name (plus generic-remote credentials and, for SSH repos, the node token of the master's git proxy, VM-963; never
   the run token, vault secrets or account credentials). Then the run's uncommitted changes become a
   `WIP from lost run <id>` commit per writable repo — in a fresh network-less run-image container on the kept checkout,
-  hooks off (like workspace terminals, task 498). The node pushes the run branch of every writable repo with
+  hooks off (like workspace terminals, task 498); git locks (`index`, `HEAD`, the branch) the killed session left are
+  removed first (**VM-2256**). The node pushes the run branch of every writable repo with
   commits (never forced) and only then removes the session dir and reports `run.salvaged {run_id, pushed[{repo,
   branch, commits}], errors}` (protocol 28); a failed push keeps the dir and the bookkeeping and is retried on the next
-  start (bounded by disk GC). A master that refuses (the run is not lost there, or too old) ends the salvage: the dir
+  start (bounded by disk GC). When the WIP commit fails or its container does not start (**VM-2256**), the dir and the
+  bookkeeping are kept the same way: what was committed is still pushed, the error is logged, and `run.salvaged` goes out
+  with `kept: true` and the errors, also with nothing pushed; the master raises the inbox item and handoff note once per
+  state of the pushed commits. A master that refuses (the run is not lost there, or too old) ends the salvage: the dir
   is removed as before. An interactive session that was mid-turn is not lost (**VM-2220**): the master keeps it
   `idle` and refuses with `run <id> is idle`, or already resumes it and answers with the run's whole env; the node then
   keeps the session dir like that of a session that went idle by itself (§10, VM-288). A `run.start` of a run whose
