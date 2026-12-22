@@ -383,6 +383,8 @@ export interface RunExecutorOptions {
   adoptRetryMs?: number;
   /** Delays between push attempts of a salvaged terminal while the master is unreachable (tests; default 5 s … 5 min). */
   salvageRetryMs?: readonly number[];
+  /** When a kept terminal is tried again: after its first failure, then after each later one (default 1 min, 1 h). */
+  keptTerminalRetryMs?: readonly [number, number];
   /** How long a run waits for its node-login account (default 60 s). */
   accountWaitMs?: number;
   /** How often a running Codex session's rollout is read for usage and account windows (VM-1984; default 30 s). */
@@ -1543,8 +1545,9 @@ export class RunExecutor {
    * then, once the master answers with fresh git credentials for it, its branch is pushed like on a close, the checkout
    * removed and the end reported (`terminal.closed`, merge per `terminal.merge`). While the master is unreachable the
    * push is retried; a node stopped meanwhile tries again on its next start. When the commit or a push fails (VM-2274)
-   * the checkout stays too, for {@link SALVAGE_KEEP_MS} after the first failure: the terminal is reported as `kept`,
-   * not as ended, so the master still answers the next try.
+   * the checkout stays too, for {@link SALVAGE_KEEP_MS} after the first failure, and is tried again every hour and on
+   * the next node start: the terminal is reported as `kept`, not as ended, so the master still answers the next try. A
+   * close whose commit or push failed comes here the same way (VM-2300).
    */
   private async salvageTerminal(state: TerminalState): Promise<void> {
     const { spec, ws } = state;
@@ -1574,7 +1577,7 @@ export class RunExecutor {
         await this.commitLeftovers(spec, ws, handle, true);
       } catch (err) {
         if (this.closing.signal.aborted) return; // the next node process salvages it
-        errors.push(`auto-commit after a node restart: ${(err as Error).message}`.slice(0, 2000));
+        errors.push(`auto-commit: ${(err as Error).message}`.slice(0, 2000));
       } finally {
         if (handle) await handle.stop(0).catch(() => undefined);
       }
@@ -1597,7 +1600,7 @@ export class RunExecutor {
           const code = (err as { code?: string }).code;
           if (code === 'disconnected' || code === 'timeout') continue;
           // The master no longer knows the terminal as open (or delivers no secrets): nothing can be pushed.
-          errors.push(`push after a node restart: ${(err as Error).message}`.slice(0, 2000));
+          errors.push(`push: ${(err as Error).message}`.slice(0, 2000));
           break;
         }
         const credentials = gitCredentials(secrets);
@@ -1605,7 +1608,10 @@ export class RunExecutor {
         const ssh = await this.sshProxy(secrets);
         const end = await this.pushTerminal(spec, ws, credentials, remoteCreds, ssh);
         errors.push(...end.errors);
-        if (errors.length && (await this.keepTerminal(state, end.pushed, errors))) return;
+        if (errors.length && (await this.keepTerminal(state, errors))) {
+          this.terminalEnded?.({ id: spec.id, project_id: spec.project_id, pushed: end.pushed, errors, kept: true });
+          return;
+        }
         await this.finishSalvage(spec, end.pushed, errors);
         finished = true;
         return;
@@ -1620,29 +1626,30 @@ export class RunExecutor {
   }
 
   /**
-   * Keeps a terminal's checkout and bookkeeping after a failed salvage (VM-2274) and reports why. False once the first
-   * failure is {@link SALVAGE_KEEP_MS} ago: then it ends like any other.
+   * Keeps a terminal's checkout and bookkeeping after a failed close or salvage (VM-2274, VM-2300) and plans the next
+   * try. False once the first failure is {@link SALVAGE_KEEP_MS} ago: then it ends like any other.
    */
-  private async keepTerminal(
-    state: TerminalState,
-    pushed: WorkspaceShellEnd['pushed'],
-    errors: string[],
-  ): Promise<boolean> {
+  private async keepTerminal(state: TerminalState, errors: readonly string[]): Promise<boolean> {
     const { spec } = state;
     const since = state.salvage_failed_at ?? new Date(this.now()).toISOString();
     if (this.now() - Date.parse(since) > SALVAGE_KEEP_MS) return false;
+    const next: TerminalState = { ...state, salvage_failed_at: since };
     if (!state.salvage_failed_at)
-      await this.saveTerminalState({ ...state, salvage_failed_at: since }).catch((err: Error) =>
-        this.opts.log?.(`terminal ${spec.id}: ${err.message}`),
-      );
-    for (const e of errors) this.opts.log?.(`terminal ${spec.id}: ${e}; its checkout is kept for the next start`);
-    this.terminalEnded?.({ id: spec.id, project_id: spec.project_id, pushed, errors, kept: true });
+      await this.saveTerminalState(next).catch((err: Error) => this.opts.log?.(`terminal ${spec.id}: ${err.message}`));
+    for (const e of errors) this.opts.log?.(`terminal ${spec.id}: ${e}; its checkout is kept for another try`);
+    const [first, later] = this.opts.keptTerminalRetryMs ?? KEPT_TERMINAL_RETRY_MS;
+    const timer = setTimeout(
+      () => {
+        if (!this.closing.signal.aborted && !this.salvaging.has(spec.id)) void this.salvageTerminal(next);
+      },
+      state.salvage_failed_at ? later : first,
+    );
+    timer.unref?.();
     return true;
   }
 
   private async finishSalvage(spec: WorkspaceShellSpec, pushed: WorkspaceShellEnd['pushed'], errors: string[]) {
-    for (const p of pushed)
-      this.opts.log?.(`terminal ${spec.id}: pushed ${p.branch} of ${p.repo} after a node restart`);
+    for (const p of pushed) this.opts.log?.(`terminal ${spec.id}: pushed ${p.branch} of ${p.repo} (salvaged)`);
     for (const e of errors) this.opts.log?.(`terminal ${spec.id}: ${e}`);
     await this.opts.workspace
       .release?.(spec.project_slug, spec.id, spec.repos)
@@ -2123,11 +2130,15 @@ export class RunExecutor {
     let ws: PreparedWorkspace | undefined;
     let handle: RuntimeHandle | undefined;
     let lease: AccountLease | undefined;
-    const release = async () => {
+    /** Stops the container and frees the account; the checkout stays. */
+    const stop = async () => {
       if (handle) await handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
       // The account is free again once nothing in the container can use it (task 496).
       await lease?.release().catch(() => undefined);
       this.scripts.delete(spec.id);
+    };
+    const release = async () => {
+      await stop();
       await this.opts.workspace
         .release?.(spec.project_slug, spec.id, spec.repos)
         .catch((err: Error) => this.opts.log?.(`terminal ${spec.id}: releasing the workspace failed: ${err.message}`));
@@ -2232,6 +2243,11 @@ export class RunExecutor {
             );
             const end = await this.pushTerminal(spec, prepared, credentials, remoteCreds, ssh);
             end.errors.unshift(...errors);
+            if (end.errors.length) {
+              // The checkout has the only copy of what failed (VM-2300): kept, and the salvage tries again.
+              await stop();
+              if (await this.keepTerminal({ spec, ws: prepared }, end.errors)) return { ...end, kept: true };
+            }
             await release();
             return end;
           })()),
@@ -4873,6 +4889,8 @@ const KEPT_SESSION_TTL_MS = 14 * 24 * 3600_000;
 export interface WorkspaceShellEnd {
   pushed: { repo: string; branch: string; commits: number }[];
   errors: string[];
+  /** Not over: the commit or a push failed, the checkout is kept for another try (VM-2274, VM-2300). */
+  kept?: boolean;
 }
 
 export interface WorkspaceShell {
@@ -4984,12 +5002,12 @@ export const LOST_RUN_WIP_SUBJECT = 'WIP from lost run';
 export interface SalvagedTerminal extends WorkspaceShellEnd {
   id: string;
   project_id: string;
-  /** Not ended: the salvage failed and the checkout stays for the next node start (VM-2274). */
-  kept?: boolean;
 }
 
 /** How long a terminal whose salvage fails is kept (VM-2274), as long as the master lets a lost run be salvaged. */
 const SALVAGE_KEEP_MS = 7 * 24 * 60 * 60_000;
+/** When a kept terminal is tried again: soon after its first failure (its container may have died), then hourly. */
+const KEPT_TERMINAL_RETRY_MS = [60_000, 3600_000] as const;
 const TERMINAL_ID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 /** Push attempts of a salvaged terminal while the master is unreachable. */
 const SALVAGE_RETRY_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 300_000];

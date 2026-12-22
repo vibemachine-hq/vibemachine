@@ -3954,6 +3954,35 @@ describe('workspace terminals left by a dead node process (task 498)', () => {
     },
   );
 
+  it('a close whose commit or push fails keeps the checkout; the retry saves it without a restart (VM-2300)', async () => {
+    const order: string[] = [];
+    const rt = new FakeRuntime();
+    rt.script({ hang: true, exec: () => 'VIBEM_AUTOCOMMIT error disk full\n' });
+    const ex = executorWith(rt, order, { keptTerminalRetryMs: [10, 10] });
+    const workspace = (ex as unknown as { opts: RunExecutorOptions }).opts.workspace;
+    const push = workspace.push!;
+    workspace.push = () => Promise.reject(new Error('connection refused'));
+    ex.attach({ ...channel, requestSecrets: () => Promise.resolve({ VIBEM_GIT_PUSH_TOKEN: 'p' }) });
+    const ended: { kept?: boolean; errors: string[] }[] = [];
+    ex.onTerminalSalvaged((e) => ended.push(e));
+    const shell = await ex.workspaceShell(spec());
+    const end = await shell.close();
+    expect(end).toMatchObject({
+      kept: true,
+      errors: ['auto-commit: workspace: disk full', 'workspace: connection refused'],
+    });
+    expect(existsSync(stateFile())).toBe(true);
+    expect(order).not.toContain(`release ${TERM}`);
+    // The first container is stopped; the retry uses its own.
+    expect((await rt.list()).find((i) => i.runId === TERM)?.state).toBe('exited');
+    rt.script({ hang: true, exec: () => 'VIBEM_AUTOCOMMIT abc123\n' });
+    workspace.push = push;
+    await until(() => ended.some((e) => !e.kept));
+    expect(ended.at(-1)!.errors).toEqual([]);
+    expect(order).toContain(`release ${TERM}`);
+    expect(existsSync(stateFile())).toBe(false);
+  });
+
   it('a closed terminal leaves no bookkeeping behind', async () => {
     const order: string[] = [];
     const rt = new FakeRuntime();

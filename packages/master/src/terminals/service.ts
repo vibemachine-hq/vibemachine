@@ -107,6 +107,8 @@ const RECOVER_EVENTS = 2000;
 export class TerminalService {
   private readonly where = new Map<string, string>();
   private readonly workspaces = new Map<string, WorkspaceSession>();
+  /** Terminals whose credentials are being issued for a salvage: a sweep must not forget them meanwhile (VM-2300). */
+  private readonly adopting = new Set<string>();
   private sweepTimer: NodeJS.Timeout | undefined;
   private sweeping = false;
 
@@ -174,6 +176,7 @@ export class TerminalService {
     if (!session) return;
     const repos = this.deps.repos.repos.list(session.project_id).map(runStartRepo);
     let env: Record<string, string> = {};
+    this.adopting.add(id);
     try {
       env = (await this.deps.git?.issue(session.project_id, session.slug, repos, session.tokenName)) ?? {};
     } catch (err) {
@@ -181,6 +184,8 @@ export class TerminalService {
         terminal_id: id,
         error: err instanceof Error ? err.message : String(err),
       });
+    } finally {
+      this.adopting.delete(id);
     }
     if (this.deps.readProxy) env = { ...env, ...sessionReadProxyEnv(this.deps.readProxy, id, session.project_id) };
     // Still the same session and still open (no end reported meanwhile).
@@ -507,7 +512,8 @@ export class TerminalService {
         }
         // Workspace terminals whose shell exited on its own (the node pushed and cleaned up): revoke their tokens.
         for (const s of [...this.workspaces.values()]) {
-          if (s.node_id === node.id && s.env === null && !live.has(s.id)) this.endWorkspace(s.id);
+          if (s.node_id === node.id && s.env === null && !live.has(s.id) && !this.adopting.has(s.id))
+            this.endWorkspace(s.id);
         }
       } catch {
         // an outdated or busy node: its terminals are not listed this time
@@ -551,12 +557,18 @@ export class TerminalService {
       closed?: boolean;
       pushed?: { repo: string; branch: string; commits: number }[];
       errors?: string[];
+      kept?: boolean;
     };
     this.where.delete(id);
     const workspace = this.workspaces.get(id);
     if (!res.closed) {
       this.endWorkspace(id);
       throw HttpError.notFound('terminal not found');
+    }
+    const kept = res.kept ? this.recover(id, nodeId) : null;
+    if (kept) {
+      this.kept(kept, this.deps.repos.nodes.get(nodeId)?.name ?? nodeId, res.pushed ?? [], res.errors ?? []);
+      return { ok: true };
     }
     if (workspace) {
       this.ended(workspace, res.pushed ?? [], res.errors ?? [], actor);
@@ -603,9 +615,9 @@ export class TerminalService {
   }
 
   /**
-   * A restarted node could not save all work of a workspace terminal and keeps its checkout (VM-2274). The terminal
-   * stays open in the audit trail, so the node's next try gets credentials again ({@link adopt}); its tokens go until
-   * then. What was pushed merges when the terminal ends. The owner hears of it once.
+   * A node could not save all work of a closed or salvaged workspace terminal and keeps its checkout (VM-2274,
+   * VM-2300). The terminal stays open in the audit trail, so the node's next try gets credentials again
+   * ({@link adopt}); its tokens go until then. What was pushed merges when the terminal ends. The owner hears of it once.
    */
   private kept(s: WorkspaceSession, node: string, pushed: TerminalPush['pushed'], errors: string[]): void {
     this.endWorkspace(s.id);
@@ -618,10 +630,10 @@ export class TerminalService {
       type: 'node',
       title,
       context: [
-        `Node ${node} restarted while this workspace terminal was open and could not save all of its work:`,
+        `Node ${node} could not save all work of this workspace terminal when it ended:`,
         ...errors.map((e) => `- ${e}`),
         ...(pushed.length ? [`Pushed so far: ${pushed.map((p) => `${p.branch} of ${p.repo}`).join(', ')}.`] : []),
-        'The checkout stays on the node, which tries again on its next start. 7 days after the first failure it is removed.',
+        'The checkout stays on the node, which tries again every hour and on its next start. 7 days after the first failure it is removed.',
       ]
         .join('\n')
         .slice(0, 20_000),

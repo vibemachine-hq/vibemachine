@@ -6236,3 +6236,10 @@ after a failed push. It now keeps the checkout and tries again on the next node 
 new list, `terminal.list` `kept`, not in `ended`: an ended terminal is closed on the master, which would then refuse the
 credentials of the next try, and an older master ignores the new field. A terminal has no end date the master could
 measure from, so the node stops 7 days after the first failure, the same time a lost run gets.
+
+### 2026-12-22 — Closing a terminal keeps its checkout too when the commit or push fails (VM-2300)
+
+The normal end of a workspace terminal (close, shell exit, idle, node stop) lost work the same way. It now hands over to
+the salvage of VM-2274. A node can run for weeks, so waiting for its next start is too long for work the owner just
+closed: the node tries again after a minute, which also covers a container that died before the commit, and then every
+hour. The close still succeeds for the owner; the inbox item says what is not saved yet.
