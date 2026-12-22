@@ -468,12 +468,32 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
         '--memory',
         '128',
         '--',
-        'id -un; id -u; echo "env=${VIBEM_JOIN_TOKEN:-}${VIBEM_TESTING:-}"; ulimit -v',
+        'id -un; id -u; echo "env=${VIBEM_JOIN_TOKEN:-}${VIBEM_TESTING:-}"; ulimit -d',
       );
       const lines = out.trim().split('\n');
       expect(lines[0]).not.toBe('root');
       expect(lines[1]).not.toBe('0');
-      expect(lines.slice(2)).toEqual(['env=', String(128 * 1024)]);
+      expect(lines.slice(2)).toEqual(['env=', String((128 + 1024) * 1024)]);
+      // Node.js starts under the default limit; real use past the limit stops the command (VM-2235).
+      expect(vibem('node', 'exec', 'it-1', '--', 'node', '-e', 'console.log(1)').trim()).toBe('1');
+      const hog = spawnSync(
+        process.execPath,
+        [
+          CLI,
+          'node',
+          'exec',
+          'it-1',
+          '--memory',
+          '64',
+          '--',
+          'node',
+          '-e',
+          'b=Buffer.alloc(1e8,1);setTimeout(()=>{},3e4)',
+        ],
+        { encoding: 'utf8', env: { ...env, VIBEM_API: url, VIBEM_TOKEN: token }, timeout: 60_000 },
+      );
+      expect(hog.status).toBe(1);
+      expect(hog.stderr).toMatch(/failed: stopped at its memory limit of 64 MB .*--memory/);
       const failing = spawnSync(process.execPath, [CLI, 'node', 'exec', 'it-1', '--', 'echo oops >&2; exit 3'], {
         encoding: 'utf8',
         env: { ...env, VIBEM_API: url, VIBEM_TOKEN: token },

@@ -7547,8 +7547,14 @@ of VM-136 (root on joined nodes).
 - **`as: node`** (no switch): `sh -c` as the node's own service user in the node's own environment — the node
   container (user `node`) or, for a native install, the node service; a node running as root drops to its host run
   user (`VIBEM_HOST_RUN_USER`, default `vibem`; `nobody` without it). Never root. A clean environment (PATH, HOME, LANG,
-  USER — no node token, no `VIBEM_*`), its own process group, an address-space cap (`ulimit -v` = `memory_mb`; a shell
-  that cannot set it refuses with exit 125) and the time limit (TERM to the group, KILL 5 s later). It can read what the
+  USER — no node token, no `VIBEM_*`), its own process group, the memory limit and the time limit (TERM to the group,
+  KILL 5 s later). **Memory limit** (task VM-2235): the node adds up what the command's processes really use (anonymous,
+  shared and swapped memory of its session and all descendants, shared pages by share) every 100 ms and kills them all
+  past `memory_mb`; the job error is `stopped at its memory limit of N MB (it used M MB); raise it with --memory …`.
+  Between two looks a per-process data cap holds (`ulimit -d` = `memory_mb` + 1024 MB; a shell that cannot set it
+  refuses with exit 125); a command that fails after such a refused allocation gets an error naming `--memory` too.
+  Reserved address space is free, so Node.js, Go and WebAssembly work under the default. Processes still running in the
+  background after the command ended keep only the data cap. It can read what the
   node user reads (e.g. the node's data dir); output redaction keeps the node token out of the log.
 - **`as: host`** (root on the machine): only when the node's owner-only setting `runtime.allow_host_exec` is on
   (default off; a controller's `PATCH` of it → 403; the owner turns it off per node at any time, refused at once).
@@ -7556,8 +7562,8 @@ of VM-136 (root on joined nodes).
   for `as: host`: every controller call answers 409 `confirmation_required` and runs once with the owner's approval
   (API.md "Owner confirmation"); the owner's own calls run directly. On the node: a container node starts a short-lived
   privileged helper container of its own image (`vibem-node-exec-*`, labels `vibem.managed`/`vibem.kind=node-exec`)
-  that enters PID 1's namespaces (`nsenter -t 1 -m -u -i -n -p`), with a Docker memory limit (`memory_mb`, no swap),
-  512 pids, the time limit (kill) and removal afterwards; a native root node runs it itself; a native non-root node uses
+  that enters PID 1's namespaces (`nsenter -t 1 -m -u -i -n -p`), with a Docker memory limit (`memory_mb`, no swap;
+  an OOM kill is named in the job error like above), 512 pids, the time limit (kill) and removal afterwards; a native root node runs it itself; a native non-root node uses
   `sudo -n` in `VIBEM_HOST_RUNTIME=sudo` mode; otherwise the job fails (`no root on this node: …`). The machine's
   admin can refuse root commands on the node itself with `VIBEM_HOST_EXEC=off` (the job fails: `this machine refuses
   root commands`), whatever the master says.

@@ -6197,3 +6197,14 @@ silently. The salvage now asks the master before it touches anything and keeps t
 resuming, and a start of the same run takes over from its salvage. This replaces the last sentence of the VM-288 entry
 (a run that died during a resumed turn is salvaged) for interactive sessions. The node reads "is idle" from the
 master's refusal text, so it works with masters of either version; a test on the master pins that text.
+
+### 2026-12-22 — `node exec` limits the memory a command uses, not its address space (VM-2235)
+
+`--memory` was `ulimit -v`. V8 and Go reserve far more address space than they use, so `node` and `docker` crashed at
+startup under the default 512 MB, and even at 4096 MB `fetch` in Node.js failed (WebAssembly reserves gigabytes). The
+node often runs in a container without systemd or a writable cgroup, so a cgroup per command is not available. The node
+now watches the real memory of the command's processes and kills them past the limit, with an error that names
+`--memory`. `ulimit -d`, 1 GB above the limit, bounds what one process can take between two looks: it counts only
+private writable memory, not reservations. Accepted: a command can be over its limit for about 100 ms. This replaces the
+`ulimit -v` part of the VM-347 entry. In `sudo` mode the node now signals root's processes through `sudo`, since it may
+not signal them itself.
