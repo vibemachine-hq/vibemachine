@@ -142,6 +142,138 @@
    ],
    "dup": "checked: nothing similar",
    "regression_of": null
+  },
+  {
+   "id": "SE6",
+   "severity": "P2",
+   "title": "Settings > Permissions and Rules: unsaved changes are lost without a warning when another section or page is opened",
+   "screen": "Settings > Permissions, Rules (/settings/permissions, /settings/rules), also in project settings",
+   "steps": "1. Settings > Permissions: set a cell to deny ('1 unsaved permission change'). 2. Click Security in the section list, then Permissions. 3. Settings > Rules: type into 'Every run', open Security, come back.",
+   "expected": "The changes are kept, as in every other settings section since VM-2073, or leaving asks first.",
+   "actual": "The permission is back to allow and the bar is gone; the typed rule text is gone. Nothing warns.",
+   "cause": "packages/web/src/pages/settings/PermissionsSettings.tsx keeps `pending` in component state, packages/web/src/pages/prompts/RulesPanel.tsx RuleCard keeps `draft` in component state; both unmount with the section. The other sections stage into the shared editor of ConfigEditor.tsx, which VM-2073 made survive.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/perm-pending.png",
+    ".playwright-mcp/hunt/shots/perm-lost.png",
+    ".playwright-mcp/hunt/shots/rules-typed.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/PermissionsSettings.tsx",
+    "packages/web/src/pages/prompts/**"
+   ],
+   "dup": "VM-2073 (done) fixed this for the settings of the shared save bar; these sections have a save bar of their own and were not covered.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "SE7",
+   "severity": "P2",
+   "title": "Prompt builder and skill editor: unsaved edits vanish when any setting or the skill is changed elsewhere, for example by a controller",
+   "screen": "Settings > Prompt builder, Skills (/settings/prompts, /settings/skills), also in project settings",
+   "steps": "1. Settings > Prompt builder: change an option ('1 change unsaved'). 2. Change any unrelated global setting elsewhere: PATCH /config {updates: {check: false}} (a controller, the CLI, another tab). 3. Wait two seconds.",
+   "expected": "The unsaved change stays, as the Rules page does since VM-1987.",
+   "actual": "The option jumps back and the save bar disappears, without a message.",
+   "cause": "packages/web/src/pages/prompts/PromptBuilder.tsx: useEffect(() => setDraft(saved), [saved]), and `saved` is a new object whenever the config document changes. packages/web/src/pages/skills/SkillsPanel.tsx keys the editor by id@version, so a new version of the skill remounts it with an empty draft (read in the code, not tried).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/pb-dirty.png",
+    ".playwright-mcp/hunt/shots/pb-after.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/prompts/PromptBuilder.tsx",
+    "packages/web/src/pages/skills/SkillsPanel.tsx"
+   ],
+   "dup": "vibem task similar --all: nothing on it. VM-1987 fixed the same for the Rules page.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "SE8",
+   "severity": "P2",
+   "title": "Project settings > Tools: with an unsaved tool change, a tool added meanwhile (an approved agent request, the package search) is removed again by Save",
+   "screen": "Project settings > Tools (/projects/<slug>/settings?section=tools)",
+   "steps": "1. Open the page, click Add on a catalog tool ('1 unsaved change'). 2. Add another tool to the project's list as Approve on a request, the package search on the same page or an agent does: POST /tools/list {add: [\"imagemagick\"], project}. 3. Click Save.",
+   "expected": "Both tools are on the list, or the page says the list changed.",
+   "actual": "The stored list holds only the staged tool; imagemagick is gone. The list on the page never showed it. The run that asked for it was told it is approved.",
+   "cause": "packages/web/src/pages/tools/ProjectTools.tsx set() stages the whole list tools.project from the values at the click; the save sends that list with the refreshed version (ui/ConfigEditor.tsx), so there is no conflict. Requests from agents and NixSearch on the same page write to the list directly (tools/parts.tsx editToolList).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/pt-staged.png",
+    ".playwright-mcp/hunt/shots/pt-after-elsewhere.png",
+    ".playwright-mcp/hunt/shots/pt-saved.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/tools/**",
+    "packages/web/src/ui/ConfigEditor.tsx"
+   ],
+   "dup": "vibem task similar --all: nothing on it. Confirms for lists the suspicion of part 1 that a setting changed elsewhere is overwritten. VM-2530 and VM-2522 share only the words of the save bar: another page and another cause.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "not_duplicate": true
+  },
+  {
+   "id": "SE9",
+   "severity": "P3",
+   "title": "Settings > Preview DNS: with an invalid name in 'Own wildcard domain' Save stays enabled and stores an earlier part of the text",
+   "screen": "Settings > Preview DNS (/settings/preview)",
+   "steps": "1. Choose Own wildcard domain and type preview.home.example.com. 2. Go on typing _x; the field turns red ('Expected a lower-case DNS name'). 3. Click Save.",
+   "expected": "Save is blocked while the field is invalid, as for other settings.",
+   "actual": "'1 unsaved change' and Save stay enabled. preview.home.example.com is stored while the field still shows preview.home.example.com_x in red.",
+   "cause": "packages/web/src/pages/settings/PreviewDnsSettings.tsx: onChange stages the value only when it is valid and leaves the last valid one staged; an emptied field keeps it too.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/dns-invalid.png",
+    ".playwright-mcp/hunt/shots/dns-invalid-saved.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/PreviewDnsSettings.tsx"
+   ],
+   "dup": "vibem task similar --all: nothing on it. The class of VM-2522 (an emptied number field saves its first digit). VM-2530 and VM-2522 share only the words of the save bar: another page and another cause.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "not_duplicate": true
+  },
+  {
+   "id": "SE10",
+   "severity": "P3",
+   "title": "Settings > API tokens: the token that is 'shown once' disappears when another section is opened or a second token is created, and a failed Revoke's error shows in the next token's dialog",
+   "screen": "Settings > API tokens (/settings/tokens)",
+   "steps": "1. Create a token; the banner 'Copy ... now - shown once' appears. 2. Open Security and come back. 3. Create two tokens one after the other. 4. Let one Revoke fail (HTTP 500), Cancel, click Revoke on another token.",
+   "expected": "The banner stays until it is dismissed, one per token; a new Revoke dialog starts without an error.",
+   "actual": "After step 2 the banner is gone and the token cannot be read any more. In step 3 the second banner replaces the first without a word. In step 4 the second token's dialog opens with the first one's error 'Boom.'.",
+   "cause": "packages/web/src/pages/settings/VaultSettings.tsx Tokens: `created` holds one token in component state; the shared `revoke` mutation is not reset when the dialog closes.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/tok-created.png",
+    ".playwright-mcp/hunt/shots/tok-revoke-stale.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/VaultSettings.tsx"
+   ],
+   "dup": "The class of VM-2569 (Add node and join tokens), another page and component.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
   }
  ],
  "suspicions": [
@@ -168,13 +300,15 @@
   "Unsaved changes, 1280 expert: kept over section switch, Back, a sidebar link and Back, reload; shown on Integrations > Notifications too",
   "Default rows of per-mode groups: global and project, 1280 and 390, light, expert",
   "Work windows and quiet hours: typing with the keyboard, 1280, light and dark",
-  "All 16 global and 12 project sections opened once at 1280 light expert: no failed requests and no console errors; screenshots taken, but only two of the three images of General were looked at"
+  "All 16 global and 12 project sections opened once at 1280 light expert: no failed requests and no console errors; screenshots taken, but only two of the three images of General were looked at",
+  "Fourth run (1280 light, expert): Permissions, Rules, Prompt builder, API tokens, Preview DNS and project Tools with unsaved or invalid input; Security, Notifications, Tools and Diagnostics opened; code of Templates, Backups, Security, Notifications table and Skills read"
  ],
  "not_covered": [
   "A look at the screenshots of every section except General; layout at 390 px and dark theme of all sections; simple mode everywhere, including the switch of the mode with unsaved changes (the script failed there)",
   "Recent changes and its Revert, History & undo, the settings search, ?group= links, unknown and old section names",
   "Model table, run access ladder, verification level, guard level and notification table beyond one click; JSON editor (only opened and cancelled)",
   "Security (password, sessions, trusted networks), permissions, tools, automations and schedules, skills, prompts, rules, templates, notifications, preview DNS, secrets, API tokens, updates and backups, diagnostics, about: only opened, no action tried",
-  "Project settings: only General's network default row was changed; integrations, mcp, skills, prompts, rules, tools, registry, repos, secrets, permissions, danger zone, export, test machines, full access: only opened"
+  "Project settings: only General's network default row was changed; integrations, mcp, skills, prompts, rules, tools, registry, repos, secrets, permissions, danger zone, export, test machines, full access: only opened",
+  "Fourth run: actions in Security (password), Backups, Templates, Notifications table, Diagnostics, held tool updates; Permissions dialogs (danger, presets)"
  ]
 }

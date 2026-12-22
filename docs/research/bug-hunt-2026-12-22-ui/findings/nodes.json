@@ -291,6 +291,34 @@
    "dup": "no similar title in the findings lists read; not searched with vibem task similar. The list part was checked once",
    "regression_of": null,
    "merged_into": "NO2"
+  },
+  {
+   "id": "NO12",
+   "severity": "P3",
+   "title": "Node page: unsaved edits on Resources and Settings are lost without a warning when another tab of the node is opened",
+   "screen": "Nodes > a node > Resources, Settings (/nodes/<name>/resources, /nodes/<name>/settings)",
+   "steps": "1. Node > Resources: type 99999999 into 'CPU per-run max' (Discard and Save 1 appear). 2. Click Runs, then Resources. 3. Node > Settings: type 2000 into Reserve memory ('Save 1 change'), click Logs, then Settings.",
+   "expected": "The edits are kept, as in Settings since VM-2073, or leaving asks first.",
+   "actual": "Both fields are empty again and the save bar is gone. Nothing warns.",
+   "cause": "packages/web/src/pages/NodesPage.tsx ResourcesCard and packages/web/src/pages/NodeSettingsCard.tsx keep `drafts` in component state; NodesPage renders only the open tab, so the card unmounts.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/nd-res-typed.png",
+    ".playwright-mcp/hunt/shots/nd-set-typed.png",
+    ".playwright-mcp/hunt/shots/nd-set-lost.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/NodesPage.tsx",
+    "packages/web/src/pages/NodeSettingsCard.tsx"
+   ],
+   "dup": "The class of VM-2588 (Settings > Permissions and Rules) and VM-2073 (done), another page and component. VM-2568 is about a failed refresh. Not VM-2588: that one is Settings > Permissions and Rules; these are two cards of the node page with their own save bars.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "not_duplicate": true
   }
  ],
  "suspicions": [
@@ -317,6 +345,10 @@
   {
    "title": "Nodes: two texts name a tab that does not show the thing: package results 'on each node's Overview' (they are on Tools) and '... and 6 more (System tab)' for pending updates",
    "why_unconfirmed": "Each text seen once in the browser, both fixed in the code (NodePackagesCard.tsx UpdateAllPackagesButton, NodesPage.tsx PendingUpdatesCard); wording only, not filed because of the task guard."
+  },
+  {
+   "title": "Node > Drain: the dialog said 'its 0 active runs finish first' about 3 s after a run was started on the node",
+   "why_unconfirmed": "Seen once at 1280; the run may still have been starting. The sentence also reads oddly for 0 runs."
   }
  ],
  "covered": [
@@ -324,7 +356,8 @@
   "Node settings: number fields, invalid value, save bar, labels, taints, work windows, Reset section; behaviour when refreshes fail",
   "Node update dialog with an active run (1280 light, 390 dark); Update packages; pending updates and logs with patched answers",
   "AI accounts: Add with a refused key (422 patched), Replace token, Edit, on/off switch during replayed runs",
-  "Code read: NodesPage, NodeSettingsCard, NodeMountsPanel, NodeHistoryCard, NodeLogsCard, NodePackagesCard, NodeSystemCard, NodeUpdateCard, JoinTokensCard, AddNodeDialog, AccountAdd, AccountAddLogin, AccountLogins, AccountsPage; ProvisionPages about half"
+  "Code read: NodesPage, NodeSettingsCard, NodeMountsPanel, NodeHistoryCard, NodeLogsCard, NodePackagesCard, NodeSystemCard, NodeUpdateCard, JoinTokensCard, AddNodeDialog, AccountAdd, AccountAddLogin, AccountLogins, AccountsPage; ProvisionPages about half",
+  "Fourth run, with a replay node (1280 light, expert): Resources and Settings edits over a tab switch, Remove node dialog, Drain with a run on the node, uncordon through the API"
  ],
  "not_covered": [
   "MCP (pages/mcp/**): nothing, neither code nor browser",
@@ -332,6 +365,7 @@
   "In the browser: Autonomous add node and provisioning pages, copy buttons, an expired token, a machine joining with a token from the dialog",
   "In the browser: pool order, Check login, Refresh limits, Logins per node, device login, Log in here, model pickers (VM-2218, code not read either). No control to remove an account was found (no deleteAccount call in packages/web)",
   "Simple mode was not opened; phone and dark only for two dialogs",
-  "A real master restart: the outage of NO1 was made by refusing the page's API calls"
+  "A real master restart: the outage of NO1 was made by refusing the page's API calls",
+  "Fourth run: removing a node to the end, the end of a drain, mounts and env dialogs (code read only), devices and GPUs"
  ]
 }

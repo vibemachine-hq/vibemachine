@@ -87,6 +87,55 @@
     "1280",
     "390"
    ]
+  },
+  {
+   "id": "CO4",
+   "severity": "P2",
+   "title": "MCP server drawer: saving any edit rewrites what the form cannot show: an argument with a line break is split into several, and a binary install loses its checksums, so its Save is refused",
+   "screen": "Integrations > MCP > a server (/integrations/mcp)",
+   "steps": "1. Add a server through the API or CLI with args [\"-c\", \"set -e\\nexec node server.js\", \"\"]. 2. Integrations > MCP, open it, change only the description, Save. 3. Do the same with a server whose install is {kind: binary, package, version, sha256, member}.",
+   "expected": "Fields the user did not touch stay as they are; Save is disabled until something changes.",
+   "actual": "Step 2: stored args become [\"-c\", \"set -e\", \"exec node server.js\"], so the server no longer starts; the empty argument is gone too. Step 3: Save is always refused with 'Install binary needs sha256 (per arch) or a checksums URL.', which the form has no field for, so a binary server cannot be edited in the UI at all. In both cases Save is enabled right after opening, without any change.",
+   "cause": "packages/web/src/pages/mcp/model.ts fields(): args are joined and split by line and filtered (Boolean), install is rebuilt from kind, package and version only (sha256, checksums, arch, os, member dropped); patchBody() then sees a difference and sends both.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/mcp-args-edit.png",
+    ".playwright-mcp/hunt/shots/mcp-bin-saved.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/mcp/**"
+   ],
+   "dup": "vibem task similar --all: nothing on it. The same class as VM-2580 and VM-2582 (pipeline editor).",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "CO5",
+   "severity": "P3",
+   "title": "MCP server drawer: a secret typed under 'Add a secret variable' but not added with its own button is dropped by Save without a word",
+   "screen": "Integrations > MCP > a server or Add server (/integrations/mcp)",
+   "steps": "1. Open a server, click Add a secret variable, type the name API_KEY and paste a value. 2. Do not click 'Add environment variable'; change the description too (without another change Save stays disabled, also without a word) and click Save at the bottom.",
+   "expected": "Save adds the filled-in secret, or stops and points at it.",
+   "actual": "The drawer closes as saved. The server has no API_KEY and the vault has no secret; nothing says so. The next check or run fails for a missing key.",
+   "cause": "packages/web/src/pages/mcp/McpDrawer.tsx PasteSecret keeps the name and value in its own state until its Add button is clicked; the drawer's submit does not look at it.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/mcp-secret-typed.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/mcp/**"
+   ],
+   "dup": "vibem task similar --all: nothing on it.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
   }
  ],
  "suspicions": [
@@ -101,13 +150,22 @@
   {
    "title": "Notification channel added with 'Add anyway': the promised step 'After Add you pick the events it gets' never comes",
    "why_unconfirmed": "Only read in the code: IntegrationsPage.tsx save.onSuccess offers RouteAfterAdd only when the test passed. May be intended (the card has a routing hint)."
+  },
+  {
+   "title": "MCP server drawer: Escape closes it and throws typed text away without asking (as VM-2585)",
+   "why_unconfirmed": "Only read: McpDrawer.tsx closes on Escape whatever was typed. Not tried."
+  },
+  {
+   "title": "Project settings > MCP: a name under 'Enabled but not in the catalog' can only be removed by Reset, which also drops the project's other choices of that mode",
+   "why_unconfirmed": "Only read: ProjectMcp.tsx lists the missing names as text, and toggled() keeps them."
   }
  ],
  "covered": [
   "Integrations: all eight tabs loaded at 1280 light and 390 dark, expert mode: overflow and raw-text heuristics and console clean; screenshots looked at only for Git (1280), Registry (1280) and AI (1280, 390)",
   "Integrations > Git > Add integration with a Gitea stand-in (1280 light, partly 390 dark): test 401, missing scopes, edited after and during a test, double click on Test and Add, 409 on save, failed test after save, Remove from the Git providers list",
   "Integrations > Notifications: ntfy add with stand-in (1280 light), routing step, failed and sent test message, Settings > Notifications table afterwards",
-  "Add dialogs of Registry (Harbor), Notifications (ntfy, Email, Telegram, Matrix), Trackers, Deploy, Secrets: text of the empty form read at 1280 dark, not submitted"
+  "Add dialogs of Registry (Harbor), Notifications (ntfy, Email, Telegram, Matrix), Trackers, Deploy, Secrets: text of the empty form read at 1280 dark, not submitted",
+  "Fourth run: Integrations > MCP, edit drawer with multi-line arguments, a binary install and a pasted secret (1280 light, expert); code of the catalog, drawer, import and project matrix read"
  ],
  "not_covered": [
   "Simple mode: nothing checked",
@@ -119,6 +177,7 @@
   "MCP: add, test, edit, import (VM-2186)",
   "Nodes: Add node, join tokens, list, node page cards, macOS card, cordon, drain, remove (VM-2196, VM-2170)",
   "Integrations: edit, rename, enable switch and delete on a card, roles, issue intake, secrets integration refs, + Provider dialog",
-  "Error answers 500 and slow of the save calls; 400 seen only for the ntfy topic, 409 only for the Gitea name"
+  "Error answers 500 and slow of the save calls; 400 seen only for the ntfy topic, 409 only for the Gitea name",
+  "Fourth run: MCP Check, Install, Import, Delete, rename and the project matrix in the browser"
  ]
 }

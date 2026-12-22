@@ -424,7 +424,8 @@
   "Search page: typing, hits of a trashed project; Jobs: ?job= links (the list of 200 jobs was simulated)",
   "Usage: the totals of all presets, custom, reversed and unknown parameters and two project filters looked at; the run count and the per-project cost agree with GET /runs/stats; keyboard entry of a custom date; 'Where the money goes' by lane, milestone, project, mode; /runs/stats failing",
   "Live refresh of lanes, pipelines, secrets and skills while the socket is live",
-  "Suspicions of the first run: (a), (b), (c) and (d) confirmed in ER6, ER6, ER5 and ER13"
+  "Suspicions of the first run: (a), (b), (c) and (d) confirmed in ER6, ER6, ER5 and ER13",
+  "Fourth run (1280 light, expert): note, Mark done, pause point and a card move answered with 500 all say so and keep the text; a session ended elsewhere shows the sign-in layer, and the form under it is kept, also after Escape and a wrong password (VM-2089 holds); a note sent offline says that nothing was sent and keeps the text (VM-2090 holds)"
  ],
  "not_covered": [
   "Part 3 for the most part: failed and slow writes on the pages changed since 2026-12-15 (only Sign out was tried), 403, timeouts, a session that ends, offline and back, a refused WebSocket; whether the fixes of E1 to E10 hold on newer pages was not checked",
@@ -432,6 +433,7 @@
   "Jobs: filters, retry, cancel, drawer; Activity time filter; search filters; Usage chart, breakdown tables, efficiency, nodes and accounts sections against the API; CSV files",
   "Command palette in the browser: only read in the code",
   "Pipelines: editor, YAML, triggers, approval, rerun, cancel, delete dialog, run page",
-  "Simple mode, and 390 px and dark beyond ER1, ER2 and ER8"
+  "Simple mode, and 390 px and dark beyond ER1, ER2 and ER8",
+  "Fourth run: 403, slow saves and a refused WebSocket; E1, E2, E3, E4, E7, E8, E9 and E10 of VM-1994 were not tried again"
  ]
 }

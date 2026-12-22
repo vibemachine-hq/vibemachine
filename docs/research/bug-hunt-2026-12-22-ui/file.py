@@ -20,7 +20,7 @@ FINDINGS = os.path.join(HERE, 'findings')
 ARTS = os.path.join(HERE, 'artifacts.json')
 FILED = os.path.join(HERE, 'filed.json')
 ORDER = ['simple', 'connect', 'repos', 'nodes', 'links', 'errors', 'settings', 'work', 'flows', 'lead']
-BUILD = '2315d9d12'
+BUILD = 'f2cc2ae56'
 MILESTONE = 'M33'
 
 args = [a for a in sys.argv[1:] if not a.startswith('--')]

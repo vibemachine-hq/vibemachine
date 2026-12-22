@@ -265,6 +265,32 @@
    ],
    "dup": "VM-2529 is the same loss in New task, which has its own dialog (board/TaskForm.tsx); this is the shared Dialog.",
    "not_duplicate": true
+  },
+  {
+   "id": "FL11",
+   "severity": "P2",
+   "title": "New workshop: when a later step fails (for example no node is ready), 'Open workshop' opens an empty chat and the typed request with its attachments is lost",
+   "screen": "Projects > New > Workshop (/projects)",
+   "steps": "1. With no ready node, New > Workshop, type what you want done, click 'Create & start chat'. 2. The dialog says 'X was created, but starting the first chat failed: No node can take the run'. 3. Click the only way on, 'Open workshop'. The same happens when attaching a repo fails, for example with two repos of the same name.",
+   "expected": "The request waits as a draft in the workshop's chat, or the dialog can try the failed step again.",
+   "actual": "The workshop opens with an empty message box. The typed text is nowhere on the page and has to be written again; repos after the failed one are not attached and are not named.",
+   "cause": "packages/web/src/pages/workshop/NewWorkshop.tsx: with `created` set the button only calls onClose() and navigate(); text, attachments and the remaining repos stay in the dialog's state and go with it.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/ws-nonode.png",
+    ".playwright-mcp/hunt/shots/ws-nonode-opened.png",
+    ".playwright-mcp/hunt/shots/ws-failed.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/workshop/NewWorkshop.tsx"
+   ],
+   "dup": "vibem task similar --all: checked before filing. Seen twice, once with a repo and once with the chat start failing.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
   }
  ],
  "suspicions": [
@@ -281,10 +307,6 @@
    "why_unconfirmed": "Only read (useTableSort over the loaded pages); not tried with more than one page."
   },
   {
-   "title": "Settings > Permissions: unsaved permission changes are lost when another section is opened, unlike other settings",
-   "why_unconfirmed": "Only read: PermissionsSettings.tsx keeps `pending` in its own state. Not tried."
-  },
-  {
    "title": "Runbooks: an edit is refused after the runbook was started while the dialog was open (as FL3)",
    "why_unconfirmed": "Only read: runbooks/service.ts:194 and 211 update the row when a run starts and ends; named in the task of FL3."
   },
@@ -299,6 +321,14 @@
   {
    "title": "Usage: a failed background refresh replaces most of the page by about ten error lines",
    "why_unconfirmed": "Seen once in the pass over 14 pages of ER14; which cards keep their data was not looked at."
+  },
+  {
+   "title": "Pipeline run page: a failed background refresh of an active run shows 'Run not found' (as VM-2575)",
+   "why_unconfirmed": "Only read: PipelineRuns.tsx PipelineRunView returns on q.error before it looks at q.data."
+  },
+  {
+   "title": "Workbench > Files: choosing another repository keeps the ref or run of the previous one, so the tree may answer with an error",
+   "why_unconfirmed": "Only read: FilesPane.tsx SourceBar sends repo, path, compare and base only. Not tried: no node had a copy of a repo."
   }
  ],
  "covered": [
@@ -309,12 +339,14 @@
   "Sidebar projects (1280 light): context menu, pin, unpin, Alt+arrow order, All projects",
   "Inbox: Discuss on a slow connection and closed with Escape (1280), reject with a reason that is too short and then accepted (390 light); the Mute menu was opened without a check of its result",
   "Settings: Recent changes and Revert of one setting while another was changed through the API (1280 light): correct; skill editor with unsaved text",
-  "A failed background refresh (503 for 10 s) on 14 pages at 1280 light; Inbox kept its content"
+  "A failed background refresh (503 for 10 s) on 14 pages at 1280 light; Inbox kept its content",
+  "Fourth run (1280 light, expert): New workshop with a failing repo and with no ready node; pipeline Run dialog with lines it cannot read (noted on VM-2580); the run page while the first step runs"
  ],
  "not_covered": [
   "Workshops, runbook runs, rules that really fire; workbench terminal, browser and containers with a live node",
   "Pipelines: Test, Run with variables, run page, rerun, approval, delete, triggers and target fields",
   "Sidebar: collapsed rail, drag; Inbox: mute result, swipe; task delete and undo, attachments, milestone create, reorder and close",
-  "Simple mode in this area; 390 px beyond the cases named above"
+  "Simple mode in this area; 390 px beyond the cases named above",
+  "Fourth run: the run page after a failure, rollback, cancel and rerun, approval, the Test dialog, delete; workbench Files with a copy of a repo on the node, terminal, browser, containers"
  ]
 }
