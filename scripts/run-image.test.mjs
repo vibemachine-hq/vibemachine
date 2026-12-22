@@ -13,7 +13,8 @@ const FAKE_DOCKER = `#!/usr/bin/env bash
 echo "docker $*" >> "$FAKE_LOG"
 case "$1" in
   images) [ -n "\${FAKE_IMAGES:-}" ] && printf '%s\\n' $FAKE_IMAGES ;;
-  inspect) printf 'PATH=/usr/bin\\nVIBEM_RUN_IMAGE=vibemachine-run:dev-aaa\\nX=1\\n' ;;
+  inspect) [ "$2" = "no-such-container" ] && exit 1
+    printf 'PATH=/usr/bin\\nVIBEM_RUN_IMAGE=vibemachine-run:dev-aaa\\nX=1\\n' ;;
   rmi) [ "$2" = "vibemachine-run:dev-busy" ] && exit 1 ;;
 esac
 exit 0
@@ -118,5 +119,13 @@ describe('run image per instance (VM-116)', () => {
     });
     const rmi = calls().filter((c) => c.startsWith('docker rmi'));
     expect(rmi).toEqual(['docker rmi vibemachine-run:dev-old', 'docker rmi vibemachine-run:dev-busy']);
+  });
+
+  it('nothing to prune and no container are no errors for a deploy under set -euo pipefail (VM-2221)', () => {
+    const prune = 'run_image_prune prod vibemachine-run:prod-new ""; echo done';
+    expect(sh(prune)).toBe('done'); // no image at all
+    expect(sh(prune, { FAKE_IMAGES: 'vibemachine-run:dev-old vibemachine-run:latest' })).toBe('done');
+    expect(calls().some((c) => c.startsWith('docker rmi'))).toBe(false);
+    expect(sh('run=$(run_image_of no-such-container); echo "[$run]"')).toBe('[]');
   });
 });
