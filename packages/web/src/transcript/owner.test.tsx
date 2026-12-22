@@ -3,7 +3,7 @@ import { chatRequestDismissedMessage, chatRequestMessage, type ChatRequest } fro
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Block } from './model.js';
-import { linkAnswers, ownerBlocks } from './owner.js';
+import { linkAnswers, ownerBlocks, turnAfter } from './owner.js';
 import { TranscriptView } from './Transcript.js';
 
 const ID = '01M9841QFTFPR8PNW6DTQHQ0VP';
@@ -77,5 +77,21 @@ describe('chat request answers in the transcript (VM-1150)', () => {
     expect(html).toContain('system · follow-up fired · ');
     expect(html).toContain('time reached');
     expect(html).toContain('data-owner-message');
+  });
+});
+
+describe('turnAfter (VM-2234)', () => {
+  it('transcript entries say when a turn of this run starts and ends; everything else says nothing', () => {
+    const ev = (kinds: string[], run_id = 'R1', type = 'run.event') => ({
+      type,
+      data: { run_id, entries: kinds.map((kind, seq) => ({ seq, events: [{ kind }] })) },
+    });
+    expect(turnAfter(ev(['usage_live', 'text']), 'R1')).toBe(true);
+    expect(turnAfter(ev(['tool', 'result', 'usage']), 'R1')).toBe(false);
+    expect(turnAfter(ev(['result', 'text']), 'R1')).toBe(true);
+    expect(turnAfter(ev(['usage']), 'R1')).toBeNull();
+    expect(turnAfter(ev(['text'], 'R2'), 'R1')).toBeNull();
+    expect(turnAfter(ev(['text'], 'R1', 'run.log'), 'R1')).toBeNull();
+    expect(turnAfter({ type: 'run.event' }, 'R1')).toBeNull();
   });
 });

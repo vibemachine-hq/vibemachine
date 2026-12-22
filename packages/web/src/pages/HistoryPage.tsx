@@ -171,7 +171,7 @@ export function HistoryPage() {
   // Every task of the project (VM-698: the first 200 left the rest unpickable); the board's query, so one cache.
   const tasks = useQuery({
     queryKey: boardKey(project?.id ?? ''),
-    queryFn: () => loadBoard(project!.id),
+    queryFn: ({ signal }) => loadBoard(project!.id, undefined, signal),
     enabled: kind === 'task' && !!project,
   });
   const [search, setSearch] = useState('');

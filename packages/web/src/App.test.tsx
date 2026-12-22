@@ -364,7 +364,13 @@ describe('live events (task 60, 179)', () => {
       'activity',
     ]);
     expect(domainsOf('run.released')).toEqual(['runs', 'tasks', 'scheduler', 'next-mode', 'cycle', 'activity']);
-    expect(domainsOf('run.event')).toEqual(['runs', 'tasks', 'activity']);
+    // Transcript entries and log lines refetch nothing, also inside an activity envelope (VM-2234).
+    for (const type of ['run.event', 'run.log']) {
+      expect(domainsOf(type)).toEqual([]);
+      expect(domainsOf(domainTypeOf({ type, data: { run_id: 'R1', entries: [] } }))).toEqual([]);
+      expect(domainsOf(domainTypeOf({ type: 'activity', data: { type } }))).toEqual([]);
+    }
+    expect(domainsOf('node.heartbeat')).toEqual(['nodes']);
     expect(domainsOf('config.changed')).toEqual(['config', 'scheduler', 'activity']);
     expect(domainsOf('node.updated')).toEqual(['nodes', 'activity']);
     // Milestone queries are keyed `['milestones', …]`; task changes move milestone progress (task 64).

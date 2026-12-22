@@ -175,7 +175,7 @@ export function useBoardViews(current?: BoardTabView): readonly BoardTabView[] {
 }
 
 export function useBoardTasks(projectId: string) {
-  return useQuery({ queryKey: boardKey(projectId), queryFn: () => loadBoard(projectId) });
+  return useQuery({ queryKey: boardKey(projectId), queryFn: ({ signal }) => loadBoard(projectId, undefined, signal) });
 }
 
 export function useMilestones(projectId: string) {

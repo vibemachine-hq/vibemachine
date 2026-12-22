@@ -770,7 +770,9 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   packs in memory), at most `VIBEM_GIT_PROXY_SPOOL_MB` (96 MiB) and 60 s, and
   sent again up to 3 times when the upstream cuts it short; a bigger or slower pack streams as before from that point.
   A cut of a streamed answer ends the client's answer at once (git fails instead of waiting); `VIBEM_GIT_PROXY_SPOOL_MB=0`
-  streams every pack. The tries and the spooling together end 60 s after the first try. A fetch's upstream that sends
+  streams every pack. Every stage (spool file, reading it back, the client's connection, streaming) moves up to 2 MiB per
+  event-loop turn (VM-2234; Node's default is 64 KiB), so a busy master slows a clone little.
+  The tries and the spooling together end 60 s after the first try. A fetch's upstream that sends
   nothing for `VIBEM_GIT_PROXY_IDLE_S` (30 s; before or during the answer) while the client takes every byte is
   stalled: tried again while spooling, else the client's answer ends with `upstream stalled: no bytes for … after …`,
   well before the node's clone watchdog (120 s without progress). A client that takes no bytes is not an upstream
@@ -5090,6 +5092,11 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    with `4401` by the next ping (VM-2011); a browser session signed out by the owner (one revoked, the others signed
    out, a password change, a logout) closes at once (VM-2089). Durable consumers keep their
    cursor in `outbox_cursors` and are delivered at least once (handlers must be idempotent).
+   The web app refetches the shown queries an event touches, coalesced per query (VM-2234): at once after a quiet spell,
+   then at most every 2 s, or nine times the last load's duration up to 30 s; every 30 s in a hidden tab, which catches up
+   when shown; never two event-caused loads of a query at a time; the last event of a burst always gets a load that
+   starts after it. `run.event` and `run.log` refetch no list: transcripts and logs take them from the socket, the Stop
+   button follows the turn they start or end, and tokens and cost of live runs are polled (run page 10 s, lists 30 s).
 4. **Extension interfaces.** `ProviderAdapter`, `Runtime`, `GitProvider`, `NotificationChannel`, `TriggerSource`,
    `ArtifactStore`, `ContextProvider`, `IntegrationStrategy` are TypeScript interfaces in `packages/shared` with a
    registry (built-ins registered at startup; capability flags per implementation). Core code depends only on the

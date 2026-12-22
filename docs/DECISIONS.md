@@ -6198,6 +6198,16 @@ resuming, and a start of the same run takes over from its salvage. This replaces
 (a run that died during a resumed turn is salvaged) for interactive sessions. The node reads "is idle" from the
 master's refusal text, so it works with masters of either version; a test on the master pins that text.
 
+### 2026-12-22 — Transcript entries refetch no lists; proxy transfers move 2 MiB per loop turn (VM-2234)
+
+Runs sat in `starting` for 10-15 minutes. The web app mapped every `run.*` event, also each transcript entry and log
+line, to the run lists, the whole board and the activity feed, 150 ms after it came: a few open tabs sent about 18
+requests per second. The git proxy moved a pack 64 KiB at a time, about 9 event-loop turns per MiB, so on that busy loop a
+114 MiB clone took over 10 minutes. Now `run.event` and `run.log` refetch nothing, other events refetch a query once per
+burst with a rest that grows with its load time, and the proxy's buffers are 2 MiB. Chosen over patching the cached board
+from event payloads: they do not carry the task, and one reload per burst is cheap enough. The cost: during a burst a
+view may be a few seconds behind (at most 30 s plus a load for a very slow list).
+
 ### 2026-12-22 — `node exec` limits the memory a command uses, not its address space (VM-2235)
 
 `--memory` was `ulimit -v`. V8 and Go reserve far more address space than they use, so `node` and `docker` crashed at

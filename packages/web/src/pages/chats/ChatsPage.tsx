@@ -11,7 +11,7 @@ import { Bot, ChevronLeft, GitBranch, Plus } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
-import { useEventListener } from '../../lib/events.js';
+import { isRunStream, useEventListener } from '../../lib/events.js';
 import { DRAFT_DOT_CLASS, useHasDraft } from '../../ui/drafts.js';
 import { usePhoneFrame } from '../../ui/media.js';
 import { useKitMode } from '../../ui/simple.js';
@@ -91,7 +91,7 @@ function useChats(project: Project) {
         .items as ActivityEvent[],
   });
   useEventListener((e) => {
-    if (e.project_id !== project.id || !e.type.startsWith('run.') || e.type === 'run.event') return;
+    if (e.project_id !== project.id || !e.type.startsWith('run.') || isRunStream(e.type)) return;
     void qc.invalidateQueries({ queryKey: chatsKey(project.id) });
   });
   return {

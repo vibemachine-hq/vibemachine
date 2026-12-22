@@ -327,10 +327,24 @@ describe('git read proxy: a spool file that cannot be written (VM-1971)', () => 
   const BIG = Buffer.from(Array.from({ length: 4 << 20 }, (_, i) => (i * 13 + (i >> 12)) & 255));
   const enospc = (_chunk: unknown, _encoding: unknown, cb: (err?: Error | null) => void) =>
     cb(Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }));
+  // Chunks buffered while the file opens or writes go out in one `_writev` (VM-2234: up to 2 MiB wait).
+  const enospcv = (_chunks: unknown, cb: (err?: Error | null) => void) => enospc(undefined, undefined, cb);
 
   it('a full disk while spooling is a cut try: fetched again, the client gets the whole pack once', async () => {
     const spoolDir = join(mkdtempSync(join(tmpdir(), 'vibem-proxy-spool-')), 'git-proxy');
-    vi.spyOn(WriteStream.prototype, '_write').mockImplementationOnce(enospc);
+    // The first write of the first try fails, however its chunks are batched.
+    let failed = false;
+    const { _write, _writev } = WriteStream.prototype;
+    vi.spyOn(WriteStream.prototype, '_write').mockImplementation(function (this: WriteStream, chunk, enc, cb) {
+      if (failed) return _write.call(this, chunk, enc, cb);
+      failed = true;
+      enospc(chunk, enc, cb);
+    });
+    vi.spyOn(WriteStream.prototype, '_writev').mockImplementation(function (this: WriteStream, chunks, cb) {
+      if (failed) return _writev!.call(this, chunks, cb);
+      failed = true;
+      enospcv(chunks, cb);
+    });
     const up = await startUpstream(() => false, BIG);
     const log: string[] = [];
     const port = await startProxy(up.url, { maxBytes: 64 << 20, maxMs: 60_000, spoolDir, memoryBytes: 1 << 20 }, log);
@@ -348,6 +362,7 @@ describe('git read proxy: a spool file that cannot be written (VM-1971)', () => 
   it('a disk that stays full ends in an error answer, never a short 200, and leaves no file', async () => {
     const spoolDir = join(mkdtempSync(join(tmpdir(), 'vibem-proxy-spool-')), 'git-proxy');
     vi.spyOn(WriteStream.prototype, '_write').mockImplementation(enospc);
+    vi.spyOn(WriteStream.prototype, '_writev').mockImplementation(enospcv);
     const up = await startUpstream(() => false, BIG);
     const log: string[] = [];
     const port = await startProxy(up.url, { maxBytes: 64 << 20, maxMs: 60_000, spoolDir, memoryBytes: 1 << 20 }, log);
