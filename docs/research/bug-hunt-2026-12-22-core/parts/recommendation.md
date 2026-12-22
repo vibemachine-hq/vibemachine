@@ -15,6 +15,7 @@ Run everything from the repo root; `T` stands for `docs/research/bug-hunt-2026-1
 5. Then go on hunting (`reviewer-brief.md`): the files under "Not reached" of migrations, node service, CLI and updates;
    then placement and webhooks, whose hunters left no list of what they read; then the other "Not reached" lists above.
 6. Three or four agents at a time. At effort max, ten agents used up an account's 5-hour limit in 40 minutes; in the third
-   run about 190 agent minutes were enough. So let every agent write each result the moment it has it.
+   run the limit came after about 190 agent minutes, in a window that earlier sessions may have used too. So let every
+   agent write each result the moment it has it.
 7. Before every commit: `node T/render.mjs`, then `node T/stage.mjs`, and read the lines it prints. Never use `git add` on
    this folder. Save work in progress with `T/snapshot.sh`.
