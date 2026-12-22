@@ -1236,6 +1236,7 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       );
       const joined = Date.now();
       expect(node.arch).toBe(FOREIGN);
+      await ignoreHostLoad(node.id);
       const row = vibem('node', 'ls')
         .split('\n')
         .find((l) => l.includes(nodeName));
