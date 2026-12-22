@@ -54,3 +54,9 @@ gchat-limit-turn-loses-input, -live-answer-wrong-chat, -live-answer-while-starti
 
 `chat-files.ts`, `chat-logins.ts`, `chat-data.ts` (tables and charts), `health.ts`, `health-events.ts`, `master-down.ts`,
 ntfy, matrix and discord channels, the web pages of chats and inbox, the CLI side of chats, controllers of paused projects.
+
+## Fifth run (the lead's own reading)
+
+- Read: `inbox/health.ts` in full. Leads, from reading only: a health item that comes back within six hours stays quiet
+  even when it now has a higher urgency (an open item with a higher urgency notifies again); a reopened item takes over
+  title, text and urgency, but keeps the node, run, account and options of the first time.

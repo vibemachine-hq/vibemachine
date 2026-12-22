@@ -2,9 +2,9 @@
 
 Status: **not finished** after five runs. The first two ended on the platform's context limit, the third on the owner's
 decision of 2026-12-22 (the hunt had used up two account limits; effort xhigh instead of max from then on), the fourth
-early, on the platform's context warning. **162 findings are filed** (11 P1, 79 P2, 72 P3) as bug tasks in M30 with the label `bug-hunt`,
+early, on the platform's context warning. **172 findings are filed** (12 P1, 83 P2, 77 P3) as bug tasks in M30 with the label `bug-hunt`,
 **all in the backlog**: the owner reviews the list before any of them becomes ready (decision of 2026-12-22).
-9 more candidates have a reproduction test and wait for their second read. No product code was changed.
+14 more candidates have a reproduction test and wait for their second read. No product code was changed.
 
 This repo is public, so open security holes appear here by task key only. Their details are in the tasks.
 
@@ -39,6 +39,7 @@ This repo is public, so open security holes appear here by task key only. Their 
 | VM-2337 | P1 | nodes / containers left behind, global controller chats | Global controller chats are cut off after about ten minutes: the master takes the container they share for a leftover and stops it, with every chat in it | `repro/nsvc-shared-container-stopped-as-orphan.test.ts` | `01MAF2ZA9VEV2MV8GDYXJT974B` |
 | VM-2338 | P1 | security | Security finding, details only in the task until it is fixed | attached to the task | in the task |
 | VM-2345 | P1 | security | Security finding, details only in the task until it is fixed | attached to the task | in the task |
+| VM-2413 | P1 | security | Security finding, details only in the task until it is fixed | attached to the task | in the task |
 | VM-2226 | P2 | Chat follow-ups / controller delivery after a master restart | A due chat follow-up or progress card is lost when the sleeping controller session cannot wake (its node is not connected yet), e.g. at every master start | `repro/run-sleeping-session-followup-lost.test.ts` | `01MAEQ5Z2SCNC1PFJ8Z7NVWY13` |
 | VM-2237 | P2 | cli | vibem run push exits 0 although a repo's push was refused; eleven more commands (git sync, node gc, registry cleanup and others) also hide a failure from the exit code | `repro/cli-failed-repo-exits-zero.test.ts`<br>`repro/cli-json-hides-failed-items.test.ts` | `01MAET2M7B629PSCN45QD1XFJX` |
 | VM-2238 | P2 | Installer (Docker Compose) | Running install.sh again without --port moves a master from its own port back to 3100, so joined nodes, webhooks and bookmarks no longer reach it | `repro/inst-rerun-resets-port.test.ts` | `01MAET2M68AE6S228FNJTBYCX8` |
@@ -118,6 +119,10 @@ This repo is public, so open security holes appear here by task key only. Their 
 | VM-2398 | P2 | notifications | Notifications through an ntfy integration with a user and password all fail (HTTP 401) although its Test passes: the built-in channel sends the password as a token. Discord with webhook_id never posts | `repro/chan-builtin-channel-ignores-row-config.test.ts` | `01MAF684Z0DFNHQH750SWKTK5H` |
 | VM-2402 | P2 | schedules | Schedules due at the same time fire twice when one of them takes over 30 seconds: the next tick runs those behind it, then the first tick runs them again, even ones switched off meanwhile | `repro/repo-schedule-tick-overlap.test.ts` | `01MAF69AX1EFJY35EKNAFA6QYJ` |
 | VM-2403 | P2 | registry | vibem registry cleanup --project shop --keep 0 also deletes the images of project shop-api: with one project named, the cleanup forgets that a longer project slug owns them | `repro/chan-project-cleanup-takes-other-projects-images.test.ts` | `01MAF69CH2X6QYC8WM7X5XNWAY` |
+| VM-2407 | P2 | security | Security finding, details only in the task until it is fixed | attached to the task | in the task |
+| VM-2409 | P2 | node workspace, post-run git | A symlinked git hook (`ln -s ../../scripts/pre-commit .git/hooks/`, as many projects install theirs) makes the node refuse a run's whole work at its end | `repro/nodb-hook-symlink-refuses-work.test.ts` | `01MAF6GZW5AN8C9SA6K2PAC19B` |
+| VM-2410 | P2 | node workspace, post-run git | Files a run commits through Git LFS are lost: the node pushes only their pointers, reports a clean push and deletes the contents with the session | `repro/nodb-lfs-content-lost.test.ts` | `01MAF6H0E4W3ZVK1QMMDQ6Z8K7` |
+| VM-2411 | P2 | master / pause points | A pause point "after tasks reach review" is missed when one of them is already verified and waits for the owner | `repro/repo-pause-point-review-verified.test.ts`<br>Create task A with owner_review: true and task B in an active project.<br>Set a pause point after A and B with on: review.<br>A: start, review, verify (status verified, waits for the owner's approval). B: start, review.<br>Look at the project's status. | `01MAF6K9VED3W412W2JQKZG7GE` |
 | VM-2227 | P3 | Git webhooks and provider polling | A push the poller already reported is reported again when its webhook delivery arrives late: a merge pipeline deploys the same commit twice | `repro/lead-late-webhook-push-reported-twice.test.ts` | `01MAEQ68FKNCZETAHKWGEKBX5N` |
 | VM-2264 | P3 | pipelines (docker, kubernetes and portainer steps, master restart) | A master restart between a deploy and its failed health check loses the version to go back to: the rollback fails, or deploys the new version again and reports success | `repro/pipe-restart-loses-rollback-point.test.ts` | `01MAEWMTQ48103KTC4CA59DEY2` |
 | VM-2265 | P3 | run-end merges (master restart) | A master restart drops the run-end merge of a repo that is merged on its node (a remote with its own credential): it fails before the node is back and is not tried again | `repro/rst-node-merge-at-master-restart.test.ts` | `01MAEWMV155RVZ609RWJCGAS5G` |
@@ -190,10 +195,15 @@ This repo is public, so open security holes appear here by task key only. Their 
 | VM-2401 | P3 | Automations and schedules / system health items | The failure card of an automation or schedule that failed a second time stays open for ever, although the rule works again | `repro/gchat-automation-failure-stays-open.test.ts` | `01MAF68735DYV9A0SM6GETVV2W` |
 | VM-2404 | P3 | security | Security finding, details only in the task until it is fixed | attached to the task | in the task |
 | VM-2405 | P3 | git / CI failure tasks | A failed build or lint job of a CI run disappears from open work when the run's tests already fail in an older task: the run's task is cancelled as a duplicate with the build failure on it | `repro/chan-ci-fold-drops-build-failure.test.ts` | `01MAF6A5CS1DB3N00RMDNJKXV0` |
+| VM-2406 | P3 | git / CI logs | vibem ci logs of a failed matrix run can show five cancelled jobs and not the one that failed, without saying that jobs are missing | `repro/chan-ci-logs-show-cancelled-not-failed.test.ts` | `01MAF6CV2WPGW1F00AXV9TZ35S` |
+| VM-2408 | P3 | milestones / history | Reverting a milestone to other acceptance criteria keeps the passed check: the milestone stays done although nobody checked the criteria it now has | `repro/repo-milestone-revert-keeps-check.test.ts` | `01MAF6E1HZC2QY85W5T0QY4H5X` |
+| VM-2412 | P3 | HTTP API: idempotency | A file copy into a test machine sent with an Idempotency-Key answers 500: the master tries to fingerprint the open upload stream and runs into endless recursion | `repro/apib-idempotency-key-streamed-upload.test.ts` | `01MAF6J323NTK2G245Z4ZY0KQD` |
+| VM-2414 | P3 | master / project and settings import, schedules | Imported schedules fire within 30 seconds of a project or settings import when their stored next time has passed | `repro/repo-imported-schedule-fires-at-once.test.ts`<br>Create a project with a schedule that creates a task (for example yearly) and export the project.<br>Import the archive into another master after the schedule's stored next_run_at has passed.<br>Wait for the next schedule tick (30 s). | `01MAF6MC6RK386MG55Z5S5GE2V` |
+| VM-2415 | P3 | master: shutdown | A controller that waits for an approval holds up the master's restart: the shutdown waits for that answer, runs into its 30 s limit and ends hard, without stopping jobs or closing the database | `repro/apib-approval-wait-blocks-shutdown.test.ts` | `01MAF6KWVXJRQVVMHWBCB95NE6` |
 
 ## Candidates not filed yet
 
-9 candidates wait for their second read (newest snapshot artifact of VM-2222).
+14 candidates wait for their second read (newest snapshot artifact of VM-2222).
 
 ## Details
 
@@ -966,6 +976,39 @@ This repo is public, so open security holes appear here by task key only. Their 
 - **Verification:** Read inventory(): with one project named, the list of projects holds only that one, and the rule 'longest slug first' has nothing to compare with, so an image of shop-api counts as shop's. The code's own comment names this very pair as the case to avoid. The test deletes through the real job runner and finds the images of the other project gone; the control passes. Objection tried: the preview shows the names. It does, but only without --yes, and it presents them as the project's own.
 - **Duplicate check:** grep of bugs-dec.txt, known-1993.txt and findings.json for registry, cleanup, slug; `vibem task similar … --all`. Closest VM-2262 (backlog: the daily cleanup deletes the newest multi-arch image, a missing creation date) and VM-317 (done, built the cleanup). Neither covers the project filter. The existing test in registry/cleanup.test.ts filters only by the longer slug.
 
+### VM-2409 · P2 · A symlinked git hook (`ln -s ../../scripts/pre-commit .git/hooks/`, as many projects install theirs) makes the node refuse a run's whole work at its end
+
+- **Impact:** Every run of such a project loses all of its commits unless the agent pushed them itself through the git proxy; the owner sees a git error that names a path inside the node. It happens again with every run, because the setup script is part of the project.
+- **How it happens:** 1. The agent runs the project's setup (`make setup`, an npm `prepare` or `postinstall` script, `scripts/install-hooks.sh`) and that links the hooks from the repo into `.git/hooks`. 2. The agent commits and ends. 3. RunExecutor.postRun() calls commits(), importBranch() checks the session's `.git` and throws. 4. The branch is neither listed nor pushed; the run ends with only a git error, and the session folder is removed (VM-2283). `vibem run push` and the push of `vibem task review` go through the same check. The sibling refusal of an `[include]` in `.git/config` hits projects that tell developers to run `git config --local include.path ../.gitconfig`; that one was decided in task 338, but it costs the run its work in the same way.
+- **Where:** packages/node/src/workspace.ts:1712-1756 (assertPlainGitDir() / assertNoLinks(): any link below `.git` rejects the repo), called by importBranch() :1462 for commits(), push() and changedPaths()
+- **Failing assertion:** a linked hook does not keep the work of the run from being pushed: Expected "pushed 1: the work of the run", Received "session repo /nodes/demo/sessions/RUN1/ws/.git rejected: hooks/pre-commit is not a regular file or directory"
+- **Expected:** The check exists so that the host's git follows no link out of the session (task 220, SPEC "Run isolation": objects, refs, packed-refs, HEAD). Hooks are never read: every git call of the node has core.hooksPath=/dev/null (task 206).
+- **Fix hint:** Skip `.git/hooks` in assertNoLinks(). More robust: build a clean repo directory next to the session with only `objects`, `refs`, `packed-refs` and `HEAD` (checked as today) and an own config, and fetch from that; then neither links elsewhere in `.git` nor includes in its config matter.
+- **Verification:** Read assertPlainGitDir and assertNoLinks: the walk covers all of .git and refuses the first entry that is no plain file or directory, so a linked hook (or a socket in .git) stops the import that commits(), push() and changedPaths() need. The test does what the end of a run does, with real git; the control with a copied hook is pushed. Objection tried: the rule protects the host. It does for objects, refs and HEAD, but the node never reads hooks, because it runs git with an empty hooks path.
+- **Duplicate check:** grep symlink/rejected in bugs-dec.txt; vibem task similar --all; findings.json. Closest: VM-2283 (the folder is deleted although the push failed): another defect, it makes this one lose the work for good. SPEC states the check for "anywhere below .git", so the fix should change that sentence too.
+
+### VM-2410 · P2 · Files a run commits through Git LFS are lost: the node pushes only their pointers, reports a clean push and deletes the contents with the session
+
+- **Impact:** The merged branch holds pointers to files nobody has: checkouts fail with "object does not exist on the server" and the work cannot be brought back. The run and its merge look fine. Projects with Git LFS only.
+- **How it happens:** 1. A project keeps large files in Git LFS and its runs have git-lfs (VibeMachine's own tool catalog offers it, or the project's image) with its filter set up. 2. The agent adds or changes such a file: the commit holds a pointer, the contents lie in the session's `.git/lfs/objects`. 3. The run ends; the node imports the branch into its staging repo and pushes it with core.hooksPath=/dev/null, so the pre-push hook of git-lfs, which uploads the contents, never runs. 4. A server that does not check (the built-in one, Gitea) takes the branch, it is merged, and the session folder with the only copy of the contents is deleted. GitHub and GitLab refuse such a push, which ends in VM-2283.
+- **Where:** packages/node/src/workspace.ts:1220-1280 (push(): hooks off, no `git lfs push`, no check for pointers), :1290-1350 (checkPushedFiles() sees a pointer as a small file); release() then removes `<session>/ws/.git/lfs/objects`
+- **Failing assertion:** the node's push after the run does not lose the contents: expected [ 'the contents are on the remote', 'refused with a reason' ] to include 'only the pointer is on the remote, the contents are gone'
+- **Expected:** Post-run git brings the run's work to the remote or refuses with a reason, as checkPushedFiles() does (VM-675, "The last guard before a run branch leaves the node"). No document says that LFS is unsupported.
+- **Fix hint:** At least: refuse in checkPushedFiles() when a new commit adds an LFS pointer (`version https://git-lfs.github.com/spec/v1`) whose object the remote does not have, name the files and keep the session. Better: copy the session's `lfs/objects` of the pushed commits (plain files only) to the staging repo and run `git lfs push` with the node's credentials.
+- **Verification:** Read push(), checkPushedFiles() and the git arguments the node uses: hooks are switched off for every git call of the node, nothing in the node or the master mentions LFS, and the file check sees a pointer as a small file. The test uses the real git-lfs and a real bare remote: with the hooks the contents arrive (control), with the node's push only the pointer does, and the session with the only copy is then released. Objection tried: LFS is not supported. No document says so, and the tool catalog offers git-lfs. A run that pushes its branch itself was not tested here.
+- **Duplicate check:** grep lfs in bugs-dec.txt, SPEC.md, DECISIONS.md: nothing; vibem task similar --all "git lfs objects not pushed": only unrelated proxy tasks. Closest: VM-675 (size limit, which is what leads projects to LFS).
+
+### VM-2411 · P2 · A pause point "after tasks reach review" is missed when one of them is already verified and waits for the owner
+
+- **Impact:** The stop the owner asked for does not happen: the scheduler goes on starting runs past the point, using limits and building on work the owner wanted to check first. Nothing tells the owner.
+- **How it happens:** Normal use: any task with the owner's review that a test run verified before the last task of the point reaches review. The more tasks the point names, the likelier. The point fires only once every task is in review or done at the same time, for a verified task after the owner's approval.
+- **Where:** packages/master/src/projects/pause-points.ts:201-206 (satisfied(): the statuses that count for `on: review` are only review and done)
+- **Failing assertion:** The project stays active: verified is not in the list, so the point is not satisfied when B reaches review. The control without the verify step pauses.
+- **Expected:** A verified task is past review and counts: the project pauses when B reaches review. docs/SPEC.md 6.2, Pause points: "after given tasks reach review or done". The same file counts review, verified and done as merged work in its cycle report (line 296).
+- **Fix hint:** Accept review, verified and done for on: review.
+- **Verification:** Read satisfied() in pause-points.ts: for 'reach review' only the statuses review and done count, so a task that a test run verified and that waits for the owner makes the condition false again. SPEC 6.2 says 'after given tasks reach review or done', and a verified task has passed review; the cycle report in the same file counts it. The test's control (the same tasks without the verified step) pauses the project. Objection tried: the point fires later. Only when every task is in review or done at one moment, which for a verified task needs the owner's approval.
+- **Duplicate check:** vibem task similar "pause point verified task review" --all: VM-95 (the feature), VM-2386, VM-2311, VM-2244 are other defects. findings.json has none for this.
+
 ### VM-2227 · P3 · A push the poller already reported is reported again when its webhook delivery arrives late: a merge pipeline deploys the same commit twice
 
 - **Impact:** Every pipeline with a merge trigger on that branch, and every automation on repo.pushed, runs twice for one push. Rare: it needs a delivery that is later than a poll pass.
@@ -1612,6 +1655,63 @@ This repo is public, so open security holes appear here by task key only. Their 
 - **Verification:** Read CiLogAttach.place: when the run's own task is folded, foldNote writes only the section of the job that triggered the fold to the older task; sections of earlier jobs without failing tests stay on the task that is cancelled. The control in the other order keeps the build failure on the open task, so the result depends on which job ends first, which VM-1963 rules out in its acceptance. Objection tried: the provider sync repairs it. It adds the job's name but not the error, as the third test shows.
 - **Duplicate check:** grep of bugs-dec.txt, known-1993.txt and findings.json for fold, CI task, CI failure; `vibem task similar … --all`. Closest VM-1963 (done: siblings with failing tests), VM-1967 (done: line matching), VM-1897 (done, the feature). None covers a job without failing tests that arrives first.
 
+### VM-2406 · P3 · vibem ci logs of a failed matrix run can show five cancelled jobs and not the one that failed, without saying that jobs are missing
+
+- **Impact:** The answer to 'why is CI red' holds the logs of cancelled jobs only; the failed job is not named and nothing says the list was cut. An agent may take the cancellation for the cause. `--job <name>` finds the job for a caller who knows its name from `vibem ci jobs`.
+- **How it happens:** 1. A GitHub Actions matrix with six or more jobs and fail-fast (GitHub's default). 2. One job fails, the host cancels the others that still run. 3. An agent or the owner runs `vibem ci logs <run>` (op ci.logs) without --job. When five cancelled jobs come before the failed one in the host's list, only those five are returned.
+- **Where:** packages/master/src/git/ci-logs.ts:98 (FAILED contains cancelled) and the pick in readCiLogs (`failed.length ? failed : jobs).slice(0, JOBS_MAX)`, JOBS_MAX 5, in the host's order)
+- **Failing assertion:** One test fails (eight jobs), the control (five jobs) passes. AssertionError: expected [] to deeply equal [ 'test (8)' ]
+- **Expected:** SPEC §17.44.6: 'ci.logs (VM-1382: a run's failed or named jobs with their highlights and last lines)'; the command's help: 'its failed jobs'.
+- **Fix hint:** Take jobs that failed (failure, timed_out, startup_failure) before cancelled ones, then cut to five; return the number of failed jobs left out and print it.
+- **Verification:** Read readCiLogs: cancelled counts as failed, and the list is cut to five jobs in the order of the host. The test has a matrix with cancelled jobs before the failed one and gets no failed job; the control with fewer jobs passes. Objection tried: the answer may say that jobs are missing. It does not.
+- **Duplicate check:** grep of bugs-dec.txt, known-1993.txt and findings.json for ci logs / ci.logs; `vibem task similar … --all`. Closest VM-1538 (done: trust of CI logs) and VM-2268 (terminal codes in the output). None about which jobs are picked.
+
+### VM-2408 · P3 · Reverting a milestone to other acceptance criteria keeps the passed check: the milestone stays done although nobody checked the criteria it now has
+
+- **Impact:** The milestone shows as done and checked for criteria that were never checked. No run is asked to check it again, and what waits for the milestone (pause points, the forecast) goes on as if it were finished. Rare: it needs a revert of a milestone after its check.
+- **How it happens:** 1. A milestone gets easier acceptance criteria, its tasks finish and a test run (or the owner) records the check as passed: it is done. 2. The owner or the controller puts the old, stricter criteria back with History > Revert, `vibem history revert milestone <id> <version>`, or undoes the edit by actor and time (undo uses the same apply()). 3. The criteria change, the check and the status do not.
+- **Where:** packages/master/src/history/service.ts:320-334 (HistoryService.apply, case 'milestone': writes title, acceptance and order directly into the repository). The rule is in packages/master/src/milestones/service.ts:88-100 (update: a change of `acceptance` clears `checked`, then refresh() derives the status).
+- **Failing assertion:** AssertionError: expected { acceptance: ['works offline'], status: 'done', checked: { at, by: 'owner' } } to deeply equal { acceptance: ['works offline'], status: 'open', checked: null } The control (the same change by an ordinary edit) passes.
+- **Expected:** milestones/service.ts, update(): "New acceptance criteria need a new check." SPEC 4.4: a milestone is done when its tasks are done and its acceptance was checked.
+- **Fix hint:** Restore a milestone through MilestoneService.update (it clears the check and derives the status), or do both steps in apply().
+- **Verification:** Read HistoryService.apply: the milestone case writes title, acceptance and order straight into the repository, while MilestoneService.update clears the check when the criteria change and derives the status again. The control (the same edit through the service) clears it. Same pattern as VM-2230 (pipeline revert), but another entity and another fix place. Objection tried: a later task change refreshes the status. It does, but the check itself stays and keeps the milestone done.
+- **Duplicate check:** grep of bugs-dec.txt and findings.json for revert, undo, milestone; vibem task similar --all "revert milestone stays done acceptance not checked". Closest: VM-2247 and VM-2292 (backlog, reverts of tasks and skills; VM-2247 names a milestone that stays done after a task revert, not the check). Can be fixed together with them.
+
+### VM-2412 · P3 · A file copy into a test machine sent with an Idempotency-Key answers 500: the master tries to fingerprint the open upload stream and runs into endless recursion
+
+- **Open path or regression of:** VM-2004
+- **Impact:** The copy never works for such a client, and the answer 'internal server error' names no cause. Repeats fail the same way. No data is lost.
+- **How it happens:** 1. Since VM-2004 the header is honoured on PUT too. 2. A client that sends it on every write, as API.md recommends for retries (the typed client with idempotencyKeys 'auto', or a script of an agent with curl), calls PUT /runs/:id/test-machines/:tm/files with a tar body. 3. The content type parser passes the request stream on as body; idempotencyContext() walks it as JSON, the request object refers to itself, the recursion ends in a RangeError and a 500. `vibem test-machine cp` sends no key on this call and works.
+- **Where:** packages/master/src/api/register.ts:71 (NOT_IDEMPOTENT names uploadArtifact and uploadAttachment, not copyIntoTestMachine) and :454 (idempotencyContext: stableJson(raw.body))
+- **Failing assertion:** x a copy into a test machine answers the same with and without an Idempotency-Key AssertionError: expected 500 to be 404 master log: RangeError: Maximum call stack size exceeded at stableJson (register.ts:83) control passes: POST /uploads and POST /runs/:id/artifacts with the header answer 201
+- **Expected:** docs/API.md, Idempotency: every authenticated write accepts Idempotency-Key; the comment on NOT_IDEMPOTENT: routes whose body is a stream are not fingerprinted.
+- **Fix hint:** Add copyIntoTestMachine to NOT_IDEMPOTENT, or better skip every body that is a stream (typeof body.pipe === 'function'), so the next streamed route is safe without the list.
+- **Verification:** Read idempotencyContext and its list of routes without fingerprint: the two uploads are named, the file copy into a test machine is not, and its body is the open request stream. The test gets a 500 with the header and the expected answer without it. Objection tried: does the CLI send the header here? It does not, so the command itself works and only other clients are affected.
+- **Duplicate check:** bugs-dec.txt (idempot, test-machine). VM-2004 brought the header to PUT; the lead is from the rapi and rights notes of this hunt, now proven.
+
+### VM-2414 · P3 · Imported schedules fire within 30 seconds of a project or settings import when their stored next time has passed
+
+- **Impact:** An extra task or question outside the schedule; a second one when the source fired it already (a copy next to its source, or an archive kept as a backup). A start_run action fails in the paused project and leaves a failure item in the inbox.
+- **How it happens:** Every import of an archive older than the next time of one of its enabled schedules: a nightly schedule and an archive from the day before are enough. The project arrives paused, but schedules only skip archived and deleted projects.
+- **Where:** packages/master/src/projects/import.ts (rows.schedules, about line 797) and packages/master/src/config/settings-archive.ts:223: the row is inserted with the archive's next_run_at; packages/master/src/schedules/service.ts:253 tick() then takes it as due
+- **Failing assertion:** The new project gets the task at once, although the expression's next time is months away. The same with a global schedule that asks a question, after a settings import.
+- **Expected:** An imported schedule waits for its next time after the import. docs/SPEC.md 17.38: a catch-up fire is for fires "missed while it was down", which this master never was for this schedule; 17.16: "Live state does not travel". If the source was switched off for a move, one catch-up could be argued for, but nothing in SPEC or the import notes says so.
+- **Fix hint:** Set next_run_at (and last_run_at, last_status, last_error) to null on import and let ScheduleService.recompute() compute the next time in this master's time zone.
+- **Verification:** Read both imports: the schedule row is taken over with the archive's next_run_at, while the runbook rows beside it get their last run cleaned. recompute() keeps a next time that has passed on purpose, for the catch-up after a downtime, so the next tick fires it. The test shows it for the project and for the settings import; the control (a next time in the future) waits. Objection tried: a paused project does not fire schedules. It does; only archived and deleted ones are skipped.
+- **Duplicate check:** vibem task similar "imported schedules fire right after a project import" --all: VM-2248, VM-2294, VM-2246, VM-1544 are other import defects. findings.json has none for this.
+
+### VM-2415 · P3 · A controller that waits for an approval holds up the master's restart: the shutdown waits for that answer, runs into its 30 s limit and ends hard, without stopping jobs or closing the database
+
+- **Open path or regression of:** VM-331
+- **Impact:** For up to 30 s the master takes no connections although it could be back in seconds. When the limit is hit, no onClose hook has run: running jobs are cut off as in a crash (the attempt counts, see DECISIONS on crash recovery), the outbox and the timers are not stopped in order, db.close() and the lock release are skipped, and the container ends with exit code 1. While it waits, the job runner still starts new jobs.
+- **How it happens:** 1. A controller session makes a call that needs the owner's confirmation (remove a node, exec, a delete). 2. Its CLI waits for the answer with GET /confirmations/:id?wait=60, again and again for 120 s (--approval-wait). 3. The owner restarts or updates the master: SIGTERM, app.close(). Fastify runs the preClose hooks (node connections are closed), then waits for all requests in flight; the waiting call has up to 60 s left. 4. After VIBEM_SHUTDOWN_TIMEOUT_MS (30 s) installShutdown() calls exit(1).
+- **Where:** packages/master/src/confirmations/service.ts:671 (view: waits up to 60 s, knows nothing of a closing master) and packages/master/src/app.ts:777 (preClose reaps idle connections only)
+- **Failing assertion:** x closes at once while a controller waits for an approval AssertionError: expected { closedInTime: false, onCloseHooksRan: false } to deeply equal { closedInTime: true, onCloseHooksRan: true } control passes: without a waiting call the same app closes at once
+- **Expected:** Comment on the preClose hook (VM-331): closing must not hang on open connections. DECISIONS (jobs): a graceful shutdown does not count the attempt, which needs the onClose hooks to run.
+- **Fix hint:** Wake all waiters of the confirmation service in a preClose hook, so they answer with the current state. As a net for every other long answer (git packs, MCP calls of 60 s, the exec long-poll), close the remaining connections some seconds before the shutdown limit, and stop the job runner in preClose.
+- **Verification:** Read the waiting read of a confirmation (up to 60 s in one request, not woken by a closing master) and the close hooks of app.ts, which close idle connections only, so a request in flight holds the shutdown until its answer. The test closes a real listening app during such a wait and it does not end in time; the control without a waiting request does. Objection tried: the hard end after 30 s is harmless. Jobs that ran then count as crashed attempts and the database is not closed in order, though SQLite recovers from that.
+- **Duplicate check:** bugs-dec.txt (shutdown, graceful, long poll). VM-331 closed the case of idle keep-alive connections; VM-1376 and VM-329 are test flakes of the same function; VM-2381 is the CLI side of a restart.
+
 ## Unconfirmed leads (not filed)
 
 The reviewers' leads, from reading only, are kept per area with what they found sound and what they did not reach:
@@ -1679,8 +1779,9 @@ which is right since VM-1673 keeps the output of host runs in files instead of m
 | Controller chats, follow-ups, inbox (third run) | VM-2352, VM-2353, VM-2354, VM-2355, VM-2372, VM-2361, VM-2362, VM-2363, VM-2373, VM-2374, VM-2376, VM-2377, VM-2395, VM-2396, VM-2397, VM-2401 | 0 | `parts/notes/gchat-notes.md` |
 | CLI, second part (third run) | VM-2381, VM-2382, VM-2385 | 0 | `parts/notes/clib-notes.md` |
 | Releases, updates, native install (third run) | VM-2371, VM-2389, VM-2390, VM-2378, VM-2379, VM-2380, VM-2391 | 0 | `parts/notes/rel-notes.md` |
-| Notifications, registry adapters, CI, poller (fifth run) | VM-2393, VM-2394, VM-2398, VM-2403, VM-2399, VM-2400, VM-2405 | 1 | `parts/notes/chan-notes.md` |
-| Node runtime, second part (fifth run) | none | 6 | `parts/notes/nodb-notes.md` |
+| Notifications, registry adapters, CI, poller (fifth run) | VM-2393, VM-2394, VM-2398, VM-2403, VM-2399, VM-2400, VM-2405, VM-2406 | 0 | `parts/notes/chan-notes.md` |
+| Node runtime, second part (fifth run) | VM-2409, VM-2410 | 11 | `parts/notes/nodb-notes.md` |
+| Repositories, schedules, memory, history (fifth run) | VM-2402, VM-2411, VM-2408, VM-2414 | 1 | `parts/notes/repo-notes.md` |
 
 ### Accounts, models, limits
 
@@ -2203,6 +2304,39 @@ Files of the area its commands never opened:
 **Not reached**
 
 
+
+### Repositories, schedules, memory, history (fifth run)
+
+**Read, no defect found**
+
+By reading, no tests of mine. The findings and leads are the exceptions.
+
+- `db/repositories/`: runbooks, schedules (with the MCP catalog and checks), idempotency, confirmations, followups,
+  pause-points, milestones, task-notes, integration-run-tokens, git-grants, inbox, usage, jobs, skills, tasks, runs,
+  automations, usage-insights, history, cycle-stats, context, db-samples, prompts, flaky-tests; most of search, memory.
+- Services: runbooks, schedules, automations, transcripts (service, store, retention), memory (service, export,
+  retention), jobs/service, dbmaint/service, history, milestones, tasks/followups, tasks/flaky-tests, prompts/service,
+  prompts/diff, prompts/preview; most of dbmaint/stats, skills, usage (service, insights, budget), pause-points.
+- `scripts/migrations-check.mjs`, `packages/shared/src/config/cron.ts`, `api/list.ts`, the idempotency part of
+  `api/register.ts`, `nodes/devices.ts` sync().
+- In part: `projects/import.ts` 640-985, `config/settings-archive.ts` 200-330.
+
+**Refuted**
+
+- sched-notes lead 7: `countSince` counts running, succeeded and failed executions, not skipped ones.
+- A device runbook firing again after a master restart: `DeviceService.sync` publishes `device.connected` only when the
+  stored flag changes or the device is new.
+- `taskTransitions` losing the previous status through retention: `history.purge` keeps each entity's newest record.
+- A scheduled `start_run` or runbook failing with 409 in a paused project: intended (VM-2019, VM-939).
+
+**Not reached**
+
+- `prompts/harness.ts`, `prompts/builder.ts`, `jobs/gc.ts`, `dbmaint/health.ts`, `dbmaint/sql-guard.ts`,
+  `memory/review.ts`, `memory/stale.ts`, `skills/builtin.ts`, `confirmations/service.ts`, `inbox/service.ts`,
+  `tasks/duplicates.ts` (start only), the callers of integration-run-tokens and git-grants.
+- Repositories account-samples, accounts, auth, chat-requests, controller-chats, controller-pending, cycles, diagnoses,
+  git-links, git-providers, integrations, lanes, master-samples, master-updates, nodes, pipeline-runs, pipelines,
+  projects, repos, run-log, system.
 
 ## Next run
 
