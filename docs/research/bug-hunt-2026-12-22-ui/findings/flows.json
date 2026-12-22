@@ -736,6 +736,33 @@
    ],
    "dup": "VM-2584 is the same box, but about text typed while a note is being sent. Seen at 1280 light (drawer) and 390 dark (task page, note really added).",
    "not_duplicate": "VM-2584 loses text typed during a send; here the text goes to another task"
+  },
+  {
+   "id": "FL28",
+   "severity": "P3",
+   "title": "Pipeline with a webhook trigger: the page never shows the address to call, the pipeline id it needs or how to sign the request",
+   "screen": "Pipelines > a pipeline > Definition > Triggers (/pipelines/<name>)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Pipelines > + Pipeline, trigger 'Webhook', pick a signing secret, Create. 2. Look for what to enter on the other side (a git host, a CI job).",
+   "expected": "The address with a Copy button and one line on the signature, as Repos & Git shows the webhook address of a repo.",
+   "actual": "The trigger row has only the type and the secret's name. The address is POST /api/v1/pipelines/<id>/hooks with the header X-VibeMachine-Signature: sha256=<hex>, but neither stands anywhere in the web UI. The id is not shown either: the page's own address uses the name. Without docs/API.md and an API call for the id the trigger cannot be used.",
+   "cause": "packages/web/src/pages/pipelines/PipelineEditor.tsx:628 renders only the secret field for the webhook trigger; no file under pages/pipelines names the hooks address. packages/master/src/pipelines/triggers.ts:255 has the route.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/trigger-webhook-no-address.png",
+    ".playwright-mcp/hunt/shots/trigger-webhook-390-dark.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/pipelines/PipelineEditor.tsx"
+   ],
+   "dup": "Nothing on it with vibem task similar --all. Seen on two pipelines, one made in the form and one through the API."
   }
  ],
  "suspicions": [

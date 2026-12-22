@@ -441,6 +441,40 @@
     "packages/web/src/pages/SharePage.tsx"
    ],
    "dup": "VM-2087 fixed this class on other lists; the share page was not among them. Seen at 1280 light and 390 dark, the 503 was injected."
+  },
+  {
+   "id": "ER17",
+   "severity": "P3",
+   "title": "One failed read of a page is shown as a fact, without an error: 'lanes off (owner-set)', 'No notify integration is available', rules 'not triggered', 'Start provisioning' (5 places)",
+   "screen": "Board > Lanes, Project settings > Integrations, Settings > Automations, Nodes > Machines being added, Project > Controller",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "The page and all its other reads answer; only the named read fails (500 after the retries, about 8 s).\n1. /projects/shop/board?view=lanes with one open lane, GET /projects/:id/config?effective=true fails.\n2. /projects/shop/settings?section=integrations, GET /integrations fails.\n3. /settings?section=automations with rules that ran, GET /automations/:id/executions fails.\n4. /nodes with a machine whose provisioning waits for approval, GET /provisions fails.\n5. /projects/shop/controller with a session on an unreachable node, GET /nodes/:id fails.",
+   "expected": "The error with Retry, or at least 'unknown', as the other parts of these pages do since VM-2086 to VM-2088.",
+   "actual": "1. '1 open · lanes off (owner-set)', 'Allow lanes...' instead of + Lane, although the owner allows 8. 2. 'No tracker integration is available to this project.', 'No notify integration is available to this project.', and the pickers hold only 'Use the default'. 3. Every rule says 'not triggered' and the log 'No executions yet.'. 4. The session, its 'awaiting approval' and its Open link are gone; the row offers 'Start provisioning' again. 5. 'Sleeping - it wakes on your next message' (or 'Running - your message goes straight into the session') instead of 'Node pi5-master is not connected'. None of the five says that a read failed.",
+   "cause": "The error of the second query is never looked at, its empty default is used: packages/web/src/pages/board/Lanes.tsx:98 useMaxLanes() (?? 1); pages/integrations/ProjectRoles.tsx:80 (integrations.data ?? []); pages/automations/AutomationsPanel.tsx:98 and :223 (executions[i]?.data ?? []); pages/provisions/ProvisionPages.tsx:198 latest() (sessions.data ?? []); pages/controller/ControllerChat.tsx:229 nodeDown (node.data?.status).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/one-lanes-config500.png",
+    ".playwright-mcp/hunt/shots/one-pset-integrations500-390-dark.png",
+    ".playwright-mcp/hunt/shots/one-rules-executions500.png",
+    ".playwright-mcp/hunt/shots/one-nodes-provisions500.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/Lanes.tsx",
+    "packages/web/src/pages/integrations/ProjectRoles.tsx",
+    "packages/web/src/pages/automations/AutomationsPanel.tsx",
+    "packages/web/src/pages/provisions/ProvisionPages.tsx",
+    "packages/web/src/pages/controller/ControllerChat.tsx"
+   ],
+   "not_duplicate": true,
+   "dup": "The class of E1 to E4 (VM-2086, VM-2087, VM-2088, all done) in places those fixes did not touch. Each was seen twice: with a 403 on one read at a time (failone.mjs) and, for 1 to 4, again with a 500. 5 was seen on two controller chats with a 403."
   }
  ],
  "suspicions": [
