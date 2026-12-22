@@ -1,9 +1,10 @@
 # Core bug hunt, 22 December 2026 (VM-2222)
 
-Status: **not finished**, third run in progress; the first two ended on the platform's context limit. **98 findings are filed**
-(8 P1, 54 P2, 36 P3) as bug tasks in M30 with the label `bug-hunt`, **all in the backlog**: the owner reviews
-the list before any of them becomes ready (decision of 2026-12-22). 30 more candidates have a failing test and
-wait for their second read or for filing. No product code was changed.
+Status: **not finished** after three runs. The first two ended on the platform's context limit. The third was wrapped up
+on the owner's decision of 2026-12-22: the hunt had used up two account limits, so the next run goes on at effort xhigh
+instead of max. **98 findings are filed** (8 P1, 54 P2, 36 P3) as bug tasks in M30 with the label `bug-hunt`,
+**all in the backlog**: the owner reviews the list before any of them becomes ready (decision of 2026-12-22).
+63 more candidates have a reproduction test and wait for their second read. No product code was changed.
 
 This repo is public, so open security holes appear here by task key only. Their details are in the tasks.
 
@@ -13,7 +14,9 @@ This repo is public, so open security holes appear here by task key only. Their 
   limits, the node runtime, install and release scripts, the scheduler, the run lifecycle, git, pipelines and
   integrations, rights, config and data, the CLI. Second run: restarts and reconnects, the node's containers and
   workspace, pipeline targets with registry and MCP, placement, webhooks with provider sync and the git proxy, models
-  and usage. No area is covered completely.
+  and usage. Third run: rights and answers of the API, controller chats with follow-ups and the inbox, migrations with
+  backups, retention and memory, the master's node service, the second part of the CLI, updates with the native install
+  and the release scripts. No area is covered completely.
 - A finding is filed only after a second reader, who did not write it, tried to refute it (`verifier-brief.md`), and only
   with a test that asserts the correct behaviour and fails on its own assertion. Exceptions: the first six (VM-2226 to
   VM-2231) and VM-2239 were checked by the lead of their run.
@@ -125,7 +128,7 @@ This repo is public, so open security holes appear here by task key only. Their 
 
 ## Candidates not filed yet
 
-30 candidates wait for their second read or for filing (artifacts of VM-2222).
+63 candidates wait for their second read (newest snapshot artifact of VM-2222).
 
 ## Details
 
@@ -1026,14 +1029,16 @@ API.md and the VM-1736 decision say UTC.
 ## Coverage
 
 Every area below was started and none was finished: the lists are the reviewers' own, from reading only unless they name a
-test. The second run went to what the first had not reached. All suspicions of VM-1993 have a verdict (table above).
+test. The second and third run went to what the runs before had not reached. The account's usage limit stopped the six
+hunters of the third run after 10 to 31 minutes; four of them had not written their notes, so their lists come from the
+commands they ran. All suspicions of VM-1993 have a verdict (table above).
 
 **The probes of VM-1958** (`docs/research/bug-hunt-2026-12-14-core/repro.patch`, a passing probe reproduces the defect)
 ran on this tree in the second run: 14 of 16 no longer reproduce. The other two pass by design: `L1` tests the pure tag
 calculation while VM-1964 fixed the race in the claim step, and `N1` expects the command to end behind a stalled reader,
 which is right since VM-1673 keeps the output of host runs in files instead of memory.
 
-| Area | Filed | Proven, not filed | Leads and notes |
+| Area | Filed | Waiting for a second read | Leads and notes |
 |---|---|---|---|
 | Accounts, models, limits | VM-2249, VM-2252, VM-2289 | 0 | `parts/notes/acct-notes.md` |
 | Node runtime | VM-2239, VM-2251 | 0 | `parts/notes/node-notes.md` |
@@ -1048,12 +1053,15 @@ which is right since VM-1673 keeps the output of host runs in files instead of m
 | Restarts and reconnects (second run) | VM-2258, VM-2260, VM-2261, VM-2283, VM-2284, VM-2285, VM-2286, VM-2287, VM-2320, VM-2265, VM-2266 | 1 | `parts/notes/rst-notes.md` |
 | Node containers, workspace, files (second run) | VM-2326 | 1 | `parts/notes/nrt-notes.md` |
 | Pipeline targets, registry, MCP (second run) | VM-2259, VM-2262, VM-2263, VM-2318, VM-2319, VM-2264, VM-2322, VM-2323, VM-2324, VM-2325, VM-2327 | 0 | `parts/notes/pipe-notes.md` |
+| The master's node service (third run) | none | 5 | `parts/notes/nsvc-notes.md` |
 | Webhooks, provider sync, git proxy (second run) | VM-2290, VM-2291, VM-2312, VM-2313, VM-2314, VM-2315, VM-2317 | 0 | `parts/notes/hook-notes.md` |
-| Placement, resources, parallel runs (second run) | VM-2301, VM-2302, VM-2303, VM-2304, VM-2305, VM-2306, VM-2307, VM-2308, VM-2309, VM-2310 | 1 | `parts/notes/plc-notes.md` |
+| Placement, resources, parallel runs (second run) | VM-2301, VM-2302, VM-2303, VM-2304, VM-2305, VM-2306, VM-2307, VM-2308, VM-2309, VM-2310 | 2 | `parts/notes/plc-notes.md` |
 | Models, usage, account rotation (second run) | VM-2328, VM-2329, VM-2330, VM-2331, VM-2332, VM-2334, VM-2333 | 0 | `parts/notes/mdl-notes.md` |
-| API rights and answers (second run) | none | 13 | `parts/notes/rapi-notes.md` |
-| Migrations, retention, memory, prompts (second run) | none | 0 | `parts/notes/mig-notes.md` |
-| Controller chats, follow-ups, inbox (second run) | none | 14 | `parts/notes/gchat-notes.md` |
+| API rights and answers (third run) | none | 16 | `parts/notes/rapi-notes.md` |
+| Migrations, backups, retention, memory (third run) | none | 4 | `parts/notes/mig-notes.md` |
+| Controller chats, follow-ups, inbox (third run) | none | 19 | `parts/notes/gchat-notes.md` |
+| CLI, second part (third run) | none | 5 | `parts/notes/clib-notes.md` |
+| Releases, updates, native install (third run) | none | 10 | `parts/notes/rel-notes.md` |
 
 ### Accounts, models, limits
 
@@ -1291,6 +1299,28 @@ clone salvage of uncommitted work / submodules / LFS / default-branch change / d
 
 - `McpRunTokens.serving` compares the raw `mode`: only retired modes differ.
 
+### The master's node service (third run)
+
+**Read, as far as its commands show**
+
+"Opened" does not mean "finished": treat these files as started.
+
+- `packages/master/src/nodes`: auto-update, auto-updater, devices, disk, node-update, orphans, packages-update, probes, problems, provision-guard, provision-sessions, provision-shell, provision, prune, service, tunnel, update-plan, updates
+- `packages/master/src/doctor`: diagnostics
+- `packages/node/src`: join, agent, data-dir, capabilities, tools, catalog, platforms, arch, nix, macos
+- `packages/node/src/host`: darwin
+
+**Not reached**
+
+Files of the area its commands never opened:
+
+- `packages/master/src/nodes`: agent-memory, bootstrap-url, docker-actions, event-loop, exec, index, local, master-history, mounts, node-image, node-log, provision-agent, provision-evidence, provision-inspect, resource-history, thermal, vram
+- `packages/master/src/tls`: node-tls, polyglot, x509
+- `packages/master/src/doctor`: checks, index, live, local, service, watch
+- `packages/master/src/observability`: context, index, master-log, master-metrics, metrics
+- `packages/node/src/host`: detect, runtime, setup
+- `packages/node/src/probe`: client, inventory, main, sea-entry, ws
+
 ### Webhooks, provider sync, git proxy (second run)
 
 **Read**
@@ -1331,19 +1361,95 @@ Unknown for the same reason: treat the area as started, not as covered.
 
 (see the end of the run)
 
-### API rights and answers (second run)
+### API rights and answers (third run)
+
+**Read, no defect found**
+
+By test:
+
+- Paging: 44 list routes with `limit` 1, 2 and 4 against the whole list, rows with equal timestamps included: no row
+  lost or repeated. (`/activity` with a run token hits the documented limit of 300 requests a minute.)
+- Every route with an id in the path, called with ids of another project by a run token and by a project controller
+  token: 403 or 404 everywhere.
+- Starting and previewing a run with a task of another project: 404.
+- 20 writes of a run on a task another run holds: 409 `taken_by_run`, except the request route
+  (`rapi-request-parks-other-runs-task`).
+
+By reading:
+
+- `api/register.ts` (guard, trash check, `If-Match`, idempotency), `api/list.ts`, `api/actor.ts`, `api/owner-only.ts`.
+- Route files in `api/`: accounts, activity, automations, chat-requests, config, dbmaint, files, flaky-tests, git,
+  git-account, git-links, history, inbox, integrations, jobs, lanes, mcp, memory, milestones, native-bundles, nodes
+  (to about line 420), packages, pause-points, permissions, pipelines, preferences, project-archive, projects, prompts,
+  provision, push, repos, runbooks, runs, schedules, search, secrets, tasks, templates, test-machines, token-inbox,
+  tokens, vibem-mcp, wait.
+- `push/answer-links.ts`: signature, expiry, one use; options of an item do not change after its creation.
+- `nodes/provision-sessions.ts`: a run reaches its own session only.
+- The answer listeners in `app.ts` for placement waits, pause points, guards, config sync, provisioning and merge holds
+  match on fields a caller cannot set (internal gate, `dedup_key`, `created_by`, stored item id).
+
+**Refuted**
+
+- An agent's approval card that links a verified task could complete it, since `inbox/service.ts:1085` takes an approval
+  without a gate as the owner's review: `POST /inbox` refuses an approval without a gate, and `owner_task` cards are not
+  open to runs.
+- `/tasks/bulk` as a way around the review and verify rules: runs may only create there.
+- A task filed as a request for another project being offered to runs before it is accepted:
+  `db/repositories/tasks.ts:286` leaves it out.
+- An artifact name that breaks `content-disposition` (500): the name is encoded.
+- A flaky-test report with a run id of another project is accepted (200), but nothing reads or shows that run.
+- "Allow this once" on a blocked merge with more than 50 findings accepts the first 50 only: the next round accepts the
+  next 50, and the card says how many are left.
 
 **Not reached**
 
-The whole area: its hunter was cut off by the account limit right after it had started.
+- `app.ts`: only the answer listeners, not the hooks, the static file and proxy routes or the shutdown order.
+- `permissions-catalog.ts` row by row against the routes (the scope matrix test covers the defaults).
+- `api/nodes.ts` after about line 420, `nodes/prune.ts` (`only` ids), `integrations/mcp-proxy.ts`.
+- `docs/API.md` against the code route by route: status and error codes were compared only for the routes above that had
+  a test.
+- Unknown query parameters and filters that are ignored without a message.
+- What SSE and WebSocket events hold per caller (the `rights` notes read `ws.ts`).
+- Starting a run with a lane of another project: the lane setup of the test failed.
 
-### Migrations, retention, memory, prompts (second run)
+### Migrations, backups, retention, memory (third run)
+
+**Read, as far as its commands show**
+
+"Opened" does not mean "finished": treat these files as started.
+
+- `packages/master/src/db`: data-migrations, database, migration-guards, schema, scrub
+- `packages/master/src/db/repositories`: artifacts, history, jobs, lanes, memory, projects, search, system
+- `packages/master/src/backups`: service, snapshot
+- `packages/master/src/dbmaint`: health, service, sql-guard
+- `packages/master/src/jobs`: gc, service
+- `packages/master/src/memory`: retention, review, service, stale
+- `packages/master/src/skills`: service
+- `packages/master/src/prompts`: builder, rules-migration, service
+- `packages/master/src/history`: service
+- `packages/master/src/transcripts`: retention, service, store
+- `packages/master/src/config`: migrate, danger-migration
+- `packages/master/src/auth`: presets
+- `packages/master/src`: admin, storage-use, lock
+- `packages/master/src/runs`: uploads
+- `packages/shared/src/config`: merge
 
 **Not reached**
 
-The whole area: its hunter was cut off by the account limit right after it had started.
+Files of the area its commands never opened:
 
-### Controller chats, follow-ups, inbox (second run)
+- `packages/master/src/db`: ids, index, keys, timing
+- `packages/master/src/db/repositories`: account-samples, accounts, auth, automations, chat-requests, confirmations, context, controller-chats, controller-pending, cycle-stats, cycles, db-samples, diagnoses, flaky-tests, followups, git-grants, git-links, git-providers, idempotency, inbox, integration-run-tokens, integrations, master-samples, master-updates, milestones, nodes, pause-points, pipeline-runs, pipelines, prompts, repos, run-log, runbooks, runs, schedules, skills, task-notes, tasks, usage-insights, usage
+- `packages/master/src/dbmaint`: stats
+- `packages/master/src/jobs`: index
+- `packages/master/src/memory`: export, index
+- `packages/master/src/skills`: builtin
+- `packages/master/src/prompts`: diff, harness, index, preview
+- `packages/master/src/history`: index
+- `packages/master/src/transcripts`: index
+- `scripts`: migrations-check.mjs
+
+### Controller chats, follow-ups, inbox (third run)
 
 **Read, no defect found**
 
@@ -1377,19 +1483,69 @@ The whole area: its hunter was cut off by the account limit right after it had s
 `chat-files.ts`, `chat-logins.ts`, `chat-data.ts` (tables and charts), `health.ts`, `health-events.ts`, `master-down.ts`,
 ntfy, matrix and discord channels, the web pages of chats and inbox, the CLI side of chats, controllers of paused projects.
 
+### CLI, second part (third run)
+
+**Read, as far as its commands show**
+
+"Opened" does not mean "finished": treat these files as started.
+
+- `packages/cli/src/commands`: accounts, admin, artifacts, automations, browsers, by-name, cycle, dbmaint, diagnoses, flaky, inbox, integrations, lanes, mcp, nodes, ops, packages, permissions, project-archive, project-config-sync, project-pins, project-template, provisions, registry, run-profile, runbooks, runs, schedules, self-update, skills, slugs, tasks, terminals, tools, usage, waits
+- `packages/cli/src`: attachments, command, context, http, import-folder, index, io, mcp-entry, mcp, output, raw, repo-git, resolve, review-sync, self-update, settings, suggest, tar-stream
+- `packages/shared/src`: wait
+- `packages/shared/src/client`: client, core
+
+**Not reached**
+
+Files of the area its commands never opened:
+
+- `packages/cli/src/commands`: chat-requests, containers, core, doctor, forge, index, knowledge, pipelines, system, test-machines
+- `packages/cli/src`: bin, bundle-entry, command-lint
+- `packages/shared/src/client`: uuid
+
+### Releases, updates, native install (third run)
+
+**Read, as far as its commands show**
+
+"Opened" does not mean "finished": treat these files as started.
+
+- `packages/master/src/updates`: digest, release-check, smoke, status, whats-new
+- `packages/master/src/tools`: latest, list, migrate, preinstall, updates
+- `packages/master/src/packages`: service
+- `packages/cli/src`: self-update
+- `packages/shared/src`: native-bundles
+- `.`: install.sh
+- `images/native`: install.sh
+- `images/vibemachine`: healthcheck.sh, Dockerfile
+- `scripts`: gate.sh, github-release.sh, install-it.sh, native-install-it.sh, native-macos-check.sh, native-user-it.sh, e2e-select.mjs, known-slow.mjs, migrations-check.mjs, release.mjs, test-rerun.mjs, test-workers.mjs, vitest-sequencer.mjs
+
+**Not reached**
+
+Files of the area its commands never opened:
+
+- `packages/master/src/packages`: nixpkgs
+- `images/vibemachine-run`: entrypoint.sh, Dockerfile, vibem-clone.mjs
+- `images/vibemachine`: entrypoint.sh, prune-deploy.sh
+- `images/vibemachine-test-machine`: Dockerfile
+- `scripts`: backup-it.sh, changelog-develop.sh, clean-docker-it.sh, cluster-it.sh, compose-smoke.sh, docker-target-it.sh, gitea-it.sh, host-it.sh, image-build.sh, image-smoke.sh, install-macos-check.sh, it-docker.sh, k8s-target-it.sh, native-bundle-darwin.sh, native-bundle.sh, native-macos-it.sh, native-systemctl-shim.sh, ntfy-it.sh, portainer-it.sh, probe-it.sh, proxy-it.sh, prune-nightlies.sh, qemu-check.sh, release-bundles.sh, release-compose-it.sh, run-image-smoke.sh, run-image-uid-check.sh, ssh-it.sh, account-palette.mjs, build-info.mjs, design-tools-check.mjs, docs-glossary.mjs, docs-links.mjs, docs-screenshots.mjs, docs-ui-paths.mjs, flaky-registry.mjs, git-proxy-load.mjs, image-release.mjs, image-retag.mjs, it-services.mjs, latin1-dist.mjs, license-check.mjs, nightly.mjs, perf-budget.mjs, proxy-check.mjs, public-tree-check.mjs, secret-scan.mjs, seed-ui.mjs, tree-files-check.mjs, tsc-build.mjs
+- `.github/workflows`: ci.yml, images.yml, nightly.yml, release.yml
+
 ## Next run
 
 Run everything from the repo root; `T` stands for `docs/research/bug-hunt-2026-12-22-core/tools`.
 
 1. `pnpm install --frozen-lockfile`, then `sh T/setup.sh` (writes the lists the briefs name to `/tmp/hunt/`).
 2. Unpack the newest `hunt-snapshot-*.tgz` (artifact of VM-2222) over this folder. It has what git ignores: `candidates/`,
-   `private/` and the repros of everything that is not filed yet.
-3. File what has the verdict `confirmed`: `node T/file.mjs check <slug>`, then `node T/file.mjs file <slug>`; small ones of
-   one component first become one candidate (`merge`). Security holes first, then by priority.
-4. Give the candidates without a verdict to second readers (`verifier-brief.md`), about ten each, three or four readers at
-   a time. Ten agents at once used up an account's 5-hour limit in 40 minutes.
-5. Then hunt where nobody was: rights and answers of the HTTP API; migrations, backups, retention and memory;
-   controller chats, follow-ups and the inbox; the master's node service; the second part of the CLI; updates and the
-   native install. The "Not reached" lists above name the files.
-6. Before every commit: `node T/render.mjs`, then `node T/stage.mjs`, and read the lines it prints. Never use `git add` on
+   `private/` and the repros of everything that is not filed yet. Everything with the verdict `confirmed` is filed.
+3. Give the waiting candidates to second readers (`verifier-brief.md`), about ten each, `private/` first. A `state` field
+   says where a hunter was cut off before the write-up. Candidates of one topic go to one reader, who merges what one task
+   should fix: the `gchat` ones (their notes name a pattern behind six of them), self-update, native uninstall, the
+   update check.
+4. File what they confirm: `node T/file.mjs check <slug>` (`NO_RUN=1` when the reader has just run the tests), then
+   `node T/file.mjs file <slug>`. Security holes first, then by priority. The guard allows 50 tasks per run; ask the
+   controller early for more, the raise only works once a call was refused.
+5. Then go on hunting (`reviewer-brief.md`): the files under "Not reached" of migrations, node service, CLI and updates;
+   then placement and webhooks, whose hunters left no list of what they read; then the other "Not reached" lists above.
+6. Three or four agents at a time. At effort max, ten agents used up an account's 5-hour limit in 40 minutes; in the third
+   run about 190 agent minutes were enough. So let every agent write each result the moment it has it.
+7. Before every commit: `node T/render.mjs`, then `node T/stage.mjs`, and read the lines it prints. Never use `git add` on
    this folder. Save work in progress with `T/snapshot.sh`.
