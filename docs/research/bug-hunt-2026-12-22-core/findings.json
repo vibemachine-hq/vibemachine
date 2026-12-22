@@ -2513,5 +2513,45 @@
   "verdict": "confirmed",
   "size": "S",
   "verification": "I followed the line from the adapter to the account state and ran the test. What Claude Code prints is backed by a recorded 429 with the error kind `rate_limit` and by its public error reference, which calls \"not your usage limit\" a \"short-lived throttle that is unrelated to your plan quota\", shown only after automatic retries. I changed the test: the recorded 429 came from a stand-in server that asked for an hour's wait, so it now uses the two documented texts in the recorded line form and accepts a short pause as a fix, which also fits the proposal VM-823 (a 429 as a limit for gateways). I added Codex, which uses the same text check; its text comes from Codex's own tests, and that `codex exec` prints it once its retries are used up is likely, but not recorded. Nothing refreshes a limited account by itself."
+ },
+ {
+  "slug": "nsvc-shared-container-stopped-as-orphan",
+  "task": "VM-2337",
+  "artifact": "01MAF2ZA9VEV2MV8GDYXJT974B",
+  "title": "Global controller chats are cut off after about ten minutes: the master takes the container they share for a leftover and stops it, with every chat in it",
+  "area": "nodes / containers left behind, global controller chats",
+  "priority": "1",
+  "where": "packages/master/src/nodes/orphans.ts:92 (OrphanTracker.reason(): a run label without a run row means `run_unknown`; only terminals and scripts are excepted) and packages/node/src/docker/runtime.ts:902 (createHolder(): the shared container gets the run label `shared-controller-<project id>`)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/nsvc-shared-container-stopped-as-orphan.test.ts"
+  ],
+  "fail": "AssertionError: expected { …(2) } to deeply equal { stopped: [], reasons: [ null ] }: the sweep stopped the shared container with reason `run_unknown`.\nControl: two sessions with a container each are left alone.",
+  "reach": "1. The global controller runs on a Docker node, the default; Docker-in-run is off, also the default (with it each chat has its own container). 2. The first message starts the shared container. Its run label names the share, not a run. 3. The node reports its containers; the master finds no run with that id, notes the container as left behind and stops it ten minutes after it first saw it. 4. `docker stop` ends all sessions in it, idle or in the middle of a turn. A session stays open for 30 minutes after the last message by default, so every conversation of more than about ten minutes reaches this.",
+  "impact": "The owner talks to the global controller, or it works on something longer: after about ten minutes the session dies, together with every other open chat of the global controller. The turn that was running is lost; the next message starts a new container, and ten minutes later the same happens again. Up to five chats go down at once.",
+  "expected": "SPEC §10 (VM-2121): the shared container is removed when its last session ends. The orphan rule is for containers whose run has ended or is unknown; this one belongs to live runs.",
+  "fix_hint": "Let the sweep know the share label (`vibem.share`): such a container is left behind only when its project has no running controller session on that node. VM-1568 and VM-1798 were the same mistake for clone containers and pipeline scripts, so a rule that needs a positive reason (a run that is known and has ended) would end the series. Check the other readers of the run label in the inventory as well (containers page, leftovers of a run).",
+  "dup_check": "bugs-dec.txt: orphan; vibem task similar with this title (open and done): no match. Closest: VM-1568 and VM-1798 (done, the same rule for clone containers and pipeline scripts).",
+  "regression_of": "VM-1568, VM-1798",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/nodes/orphans.ts",
+   "packages/master/src/nodes/orphans.test.ts",
+   "packages/shared/src/schemas/inventory.ts"
+  ],
+  "size": "S",
+  "verification": "Read by the lead of the fourth run, who did not write the test. The rule excepts terminals and scripts only; the node's stop action has no check for a container with live sessions; the node's own start-up cleanup does spare a live shared container, the master's sweep does not. The container in the test is made by the real node runtime and reported by the node's own inventory code. The defaults were checked: sharing applies to every non-host session of the global controller without Docker-in-run, sessions sleep after 30 minutes. The live activity log could not decide it: this run's token does not see events of the global project.",
+  "verdict": "confirmed"
+ },
+ {
+  "slug": "security-24",
+  "task": "VM-2338",
+  "artifact": "01MAF362RF1ZXZ27MS9RZAR8JH",
+  "title": "Security finding, details only in the task until it is fixed",
+  "area": "security",
+  "priority": "1",
+  "repro": [
+   "attached to the task"
+  ],
+  "private": true
  }
 ]

@@ -1,8 +1,8 @@
 # Core bug hunt, 22 December 2026 (VM-2222)
 
-Status: **not finished** after three runs. The first two ended on the platform's context limit. The third was wrapped up
-on the owner's decision of 2026-12-22: the hunt had used up two account limits, so the next run goes on at effort xhigh
-instead of max. **98 findings are filed** (8 P1, 54 P2, 36 P3) as bug tasks in M30 with the label `bug-hunt`,
+Status: **not finished** after four runs. The first two ended on the platform's context limit, the third on the owner's
+decision of 2026-12-22 (the hunt had used up two account limits; effort xhigh instead of max from then on), the fourth
+early, on the platform's context warning. **100 findings are filed** (10 P1, 54 P2, 36 P3) as bug tasks in M30 with the label `bug-hunt`,
 **all in the backlog**: the owner reviews the list before any of them becomes ready (decision of 2026-12-22).
 63 more candidates have a reproduction test and wait for their second read. No product code was changed.
 
@@ -16,7 +16,8 @@ This repo is public, so open security holes appear here by task key only. Their 
   workspace, pipeline targets with registry and MCP, placement, webhooks with provider sync and the git proxy, models
   and usage. Third run: rights and answers of the API, controller chats with follow-ups and the inbox, migrations with
   backups, retention and memory, the master's node service, the second part of the CLI, updates with the native install
-  and the release scripts. No area is covered completely.
+  and the release scripts. Fourth run (develop `2d6cfa8ee`): mostly second reads, and the lead's own reading of release
+  workflows, node service and self-test. No area is covered completely.
 - A finding is filed only after a second reader, who did not write it, tried to refute it (`verifier-brief.md`), and only
   with a test that asserts the correct behaviour and fails on its own assertion. Exceptions: the first six (VM-2226 to
   VM-2231) and VM-2239 were checked by the lead of their run.
@@ -35,6 +36,8 @@ This repo is public, so open security holes appear here by task key only. Their 
 | VM-2255 | P1 | security | Security finding, details only in the task until it is fixed | attached to the task | in the task |
 | VM-2270 | P1 | security | Security finding, details only in the task until it is fixed | attached to the task | in the task |
 | VM-2271 | P1 | security | Security finding, details only in the task until it is fixed | attached to the task | in the task |
+| VM-2337 | P1 | nodes / containers left behind, global controller chats | Global controller chats are cut off after about ten minutes: the master takes the container they share for a leftover and stops it, with every chat in it | `repro/nsvc-shared-container-stopped-as-orphan.test.ts` | `01MAF2ZA9VEV2MV8GDYXJT974B` |
+| VM-2338 | P1 | security | Security finding, details only in the task until it is fixed | attached to the task | in the task |
 | VM-2226 | P2 | Chat follow-ups / controller delivery after a master restart | A due chat follow-up or progress card is lost when the sleeping controller session cannot wake (its node is not connected yet), e.g. at every master start | `repro/run-sleeping-session-followup-lost.test.ts` | `01MAEQ5Z2SCNC1PFJ8Z7NVWY13` |
 | VM-2237 | P2 | cli | vibem run push exits 0 although a repo's push was refused; eleven more commands (git sync, node gc, registry cleanup and others) also hide a failure from the exit code | `repro/cli-failed-repo-exits-zero.test.ts`<br>`repro/cli-json-hides-failed-items.test.ts` | `01MAET2M7B629PSCN45QD1XFJX` |
 | VM-2238 | P2 | Installer (Docker Compose) | Running install.sh again without --port moves a master from its own port back to 3100, so joined nodes, webhooks and bookmarks no longer reach it | `repro/inst-rerun-resets-port.test.ts` | `01MAET2M68AE6S228FNJTBYCX8` |
@@ -142,6 +145,18 @@ This repo is public, so open security holes appear here by task key only. Their 
 - **Fix hint:** Give the call `</dev/null` (or `--interactive=false`), best in compose() and for every $DOCKER call; and wrap the script in `main() { …; }; main "$@"` so that sh has read all of it before anything runs (also covers a download cut half-way). Let install-macos-check.sh and install-macos.test.mjs run the script through a pipe with a stub docker that reads its stdin on `compose run`.
 - **Verification:** Confirmed in code, P1 kept: the documented macOS install does nothing and reports success. install.sh:969 runs compose run -T without </dev/null while sh still reads the script from the same pipe. The repro uses a stand-in docker that reads stdin as compose run does by default (--interactive is on); not observed on a real Mac. Workaround: download install.sh and run it as a file.
 - **Duplicate check:** grep -i 'install.sh|macos|stdin|pipe' in bugs-dec.txt; vibem task similar "install.sh macOS curl pipe stdin" --all: closest VM-2165 (the macOS installer itself, done; the owner's note there says it works, but the real-Docker check in its handoff ran the script from a file)
+
+### VM-2337 · P1 · Global controller chats are cut off after about ten minutes: the master takes the container they share for a leftover and stops it, with every chat in it
+
+- **Open path or regression of:** VM-1568, VM-1798
+- **Impact:** The owner talks to the global controller, or it works on something longer: after about ten minutes the session dies, together with every other open chat of the global controller. The turn that was running is lost; the next message starts a new container, and ten minutes later the same happens again. Up to five chats go down at once.
+- **How it happens:** 1. The global controller runs on a Docker node, the default; Docker-in-run is off, also the default (with it each chat has its own container). 2. The first message starts the shared container. Its run label names the share, not a run. 3. The node reports its containers; the master finds no run with that id, notes the container as left behind and stops it ten minutes after it first saw it. 4. `docker stop` ends all sessions in it, idle or in the middle of a turn. A session stays open for 30 minutes after the last message by default, so every conversation of more than about ten minutes reaches this.
+- **Where:** packages/master/src/nodes/orphans.ts:92 (OrphanTracker.reason(): a run label without a run row means `run_unknown`; only terminals and scripts are excepted) and packages/node/src/docker/runtime.ts:902 (createHolder(): the shared container gets the run label `shared-controller-<project id>`)
+- **Failing assertion:** AssertionError: expected { …(2) } to deeply equal { stopped: [], reasons: [ null ] }: the sweep stopped the shared container with reason `run_unknown`. Control: two sessions with a container each are left alone.
+- **Expected:** SPEC §10 (VM-2121): the shared container is removed when its last session ends. The orphan rule is for containers whose run has ended or is unknown; this one belongs to live runs.
+- **Fix hint:** Let the sweep know the share label (`vibem.share`): such a container is left behind only when its project has no running controller session on that node. VM-1568 and VM-1798 were the same mistake for clone containers and pipeline scripts, so a rule that needs a positive reason (a run that is known and has ended) would end the series. Check the other readers of the run label in the inventory as well (containers page, leftovers of a run).
+- **Verification:** Read by the lead of the fourth run, who did not write the test. The rule excepts terminals and scripts only; the node's stop action has no check for a container with live sessions; the node's own start-up cleanup does spare a live shared container, the master's sweep does not. The container in the test is made by the real node runtime and reported by the node's own inventory code. The defaults were checked: sharing applies to every non-host session of the global controller without Docker-in-run, sessions sleep after 30 minutes. The live activity log could not decide it: this run's token does not see events of the global project.
+- **Duplicate check:** bugs-dec.txt: orphan; vibem task similar with this title (open and done): no match. Closest: VM-1568 and VM-1798 (done, the same rule for clone containers and pipeline scripts).
 
 ### VM-2226 · P2 · A due chat follow-up or progress card is lost when the sleeping controller session cannot wake (its node is not connected yet), e.g. at every master start
 
@@ -1053,7 +1068,7 @@ which is right since VM-1673 keeps the output of host runs in files instead of m
 | Restarts and reconnects (second run) | VM-2258, VM-2260, VM-2261, VM-2283, VM-2284, VM-2285, VM-2286, VM-2287, VM-2320, VM-2265, VM-2266 | 1 | `parts/notes/rst-notes.md` |
 | Node containers, workspace, files (second run) | VM-2326 | 1 | `parts/notes/nrt-notes.md` |
 | Pipeline targets, registry, MCP (second run) | VM-2259, VM-2262, VM-2263, VM-2318, VM-2319, VM-2264, VM-2322, VM-2323, VM-2324, VM-2325, VM-2327 | 0 | `parts/notes/pipe-notes.md` |
-| The master's node service (third run) | none | 5 | `parts/notes/nsvc-notes.md` |
+| The master's node service (third run) | VM-2337 | 4 | `parts/notes/nsvc-notes.md` |
 | Webhooks, provider sync, git proxy (second run) | VM-2290, VM-2291, VM-2312, VM-2313, VM-2314, VM-2315, VM-2317 | 0 | `parts/notes/hook-notes.md` |
 | Placement, resources, parallel runs (second run) | VM-2301, VM-2302, VM-2303, VM-2304, VM-2305, VM-2306, VM-2307, VM-2308, VM-2309, VM-2310 | 2 | `parts/notes/plc-notes.md` |
 | Models, usage, account rotation (second run) | VM-2328, VM-2329, VM-2330, VM-2331, VM-2332, VM-2334, VM-2333 | 0 | `parts/notes/mdl-notes.md` |
@@ -1061,7 +1076,7 @@ which is right since VM-1673 keeps the output of host runs in files instead of m
 | Migrations, backups, retention, memory (third run) | none | 4 | `parts/notes/mig-notes.md` |
 | Controller chats, follow-ups, inbox (third run) | none | 19 | `parts/notes/gchat-notes.md` |
 | CLI, second part (third run) | none | 5 | `parts/notes/clib-notes.md` |
-| Releases, updates, native install (third run) | none | 10 | `parts/notes/rel-notes.md` |
+| Releases, updates, native install (third run) | none | 11 | `parts/notes/rel-notes.md` |
 
 ### Accounts, models, limits
 
@@ -1310,13 +1325,19 @@ clone salvage of uncommitted work / submodules / LFS / default-branch change / d
 - `packages/node/src`: join, agent, data-dir, capabilities, tools, catalog, platforms, arch, nix, macos
 - `packages/node/src/host`: darwin
 
+**Read, no defect found (fourth run, the lead)**
+
+- `packages/master/src/nodes`: exec, docker-actions, mounts, node-log, master-history, resource-history, agent-memory, vram,
+  orphans (besides VM-2337), thermal (besides its candidate); `doctor/service.ts`, `doctor/watch.ts`; `inbox/health.ts`.
+- `packages/shared/src/config/cron.ts` with daylight saving; `db/repositories/idempotency.ts` and its use in `api/register.ts`.
+
 **Not reached**
 
 Files of the area its commands never opened:
 
-- `packages/master/src/nodes`: agent-memory, bootstrap-url, docker-actions, event-loop, exec, index, local, master-history, mounts, node-image, node-log, provision-agent, provision-evidence, provision-inspect, resource-history, thermal, vram
+- `packages/master/src/nodes`: bootstrap-url, event-loop, index, local, node-image, provision-agent, provision-evidence, provision-inspect
 - `packages/master/src/tls`: node-tls, polyglot, x509
-- `packages/master/src/doctor`: checks, index, live, local, service, watch
+- `packages/master/src/doctor`: checks, index, live, local
 - `packages/master/src/observability`: context, index, master-log, master-metrics, metrics
 - `packages/node/src/host`: detect, runtime, setup
 - `packages/node/src/probe`: client, inventory, main, sea-entry, ws
@@ -1498,7 +1519,7 @@ ntfy, matrix and discord channels, the web pages of chats and inbox, the CLI sid
 
 Files of the area its commands never opened:
 
-- `packages/cli/src/commands`: chat-requests, containers, core, doctor, forge, index, knowledge, pipelines, system, test-machines
+- `packages/cli/src/commands`: chat-requests, containers, core, doctor, forge, index, knowledge, system, test-machines
 - `packages/cli/src`: bin, bundle-entry, command-lint
 - `packages/shared/src/client`: uuid
 
@@ -1518,6 +1539,13 @@ Files of the area its commands never opened:
 - `images/vibemachine`: healthcheck.sh, Dockerfile
 - `scripts`: gate.sh, github-release.sh, install-it.sh, native-install-it.sh, native-macos-check.sh, native-user-it.sh, e2e-select.mjs, known-slow.mjs, migrations-check.mjs, release.mjs, test-rerun.mjs, test-workers.mjs, vitest-sequencer.mjs
 
+**Read, no defect found (fourth run, the lead)**
+
+- `.github/workflows/release.yml`, `nightly.yml`, `images.yml` (metadata, retag, bundles, pre-release); `scripts/image-release.mjs`,
+  `image-retag.mjs`, `github-release.sh` (besides its candidate), `release-bundles.sh`, `changelog-develop.sh`,
+  `prune-nightlies.sh`, the tag order in `release.mjs`.
+- Dropped: finishing an older failed release moves `latest` back. `docs/RELEASING.md` says so and tells the owner not to.
+
 **Not reached**
 
 Files of the area its commands never opened:
@@ -1527,7 +1555,7 @@ Files of the area its commands never opened:
 - `images/vibemachine`: entrypoint.sh, prune-deploy.sh
 - `images/vibemachine-test-machine`: Dockerfile
 - `scripts`: backup-it.sh, changelog-develop.sh, clean-docker-it.sh, cluster-it.sh, compose-smoke.sh, docker-target-it.sh, gitea-it.sh, host-it.sh, image-build.sh, image-smoke.sh, install-macos-check.sh, it-docker.sh, k8s-target-it.sh, native-bundle-darwin.sh, native-bundle.sh, native-macos-it.sh, native-systemctl-shim.sh, ntfy-it.sh, portainer-it.sh, probe-it.sh, proxy-it.sh, prune-nightlies.sh, qemu-check.sh, release-bundles.sh, release-compose-it.sh, run-image-smoke.sh, run-image-uid-check.sh, ssh-it.sh, account-palette.mjs, build-info.mjs, design-tools-check.mjs, docs-glossary.mjs, docs-links.mjs, docs-screenshots.mjs, docs-ui-paths.mjs, flaky-registry.mjs, git-proxy-load.mjs, image-release.mjs, image-retag.mjs, it-services.mjs, latin1-dist.mjs, license-check.mjs, nightly.mjs, perf-budget.mjs, proxy-check.mjs, public-tree-check.mjs, secret-scan.mjs, seed-ui.mjs, tree-files-check.mjs, tsc-build.mjs
-- `.github/workflows`: ci.yml, images.yml, nightly.yml, release.yml
+- `.github/workflows`: ci.yml
 
 ## Next run
 
@@ -1535,7 +1563,8 @@ Run everything from the repo root; `T` stands for `docs/research/bug-hunt-2026-1
 
 1. `pnpm install --frozen-lockfile`, then `sh T/setup.sh` (writes the lists the briefs name to `/tmp/hunt/`).
 2. Unpack the newest `hunt-snapshot-*.tgz` (artifact of VM-2222) over this folder. It has what git ignores: `candidates/`,
-   `private/` and the repros of everything that is not filed yet. Everything with the verdict `confirmed` is filed.
+   `private/` and the repros of everything that is not filed yet. A candidate with a `verdict` has had its
+   second read; one with a `reader_note` was started. Keep the report's own files from git, they are newer.
 3. Give the waiting candidates to second readers (`verifier-brief.md`), about ten each, `private/` first. A `state` field
    says where a hunter was cut off before the write-up. Candidates of one topic go to one reader, who merges what one task
    should fix: the `gchat` ones (their notes name a pattern behind six of them), self-update, native uninstall, the
@@ -1543,10 +1572,16 @@ Run everything from the repo root; `T` stands for `docs/research/bug-hunt-2026-1
 4. File what they confirm: `node T/file.mjs check <slug>` (`NO_RUN=1` when the reader has just run the tests), then
    `node T/file.mjs file <slug>`. Security holes first, then by priority. The guard allows 50 tasks per run; ask the
    controller early for more, the raise only works once a call was refused.
-5. Then go on hunting (`reviewer-brief.md`): the files under "Not reached" of migrations, node service, CLI and updates;
+5. Then go on hunting (`reviewer-brief.md`): first the files no run has named in any note: notification channels
+   (`integrations/notify-*.ts`), registry adapters (`registry/*-adapter.ts`), CI failures and logs (`git/ci-*.ts`),
+   `git/poll.ts` and `git/http.ts` on the master; `disk.ts`, `run-monitor.ts`, `gpu-usage.ts`, `join.ts` and `host-inspect.ts`
+   on the node; `wait.ts`, `account-plan.ts` and `client/core.ts` in shared. Then the files under "Not reached" of migrations, node service, CLI and updates;
    then placement and webhooks, whose hunters left no list of what they read; then the other "Not reached" lists above.
 6. Three or four agents at a time. At effort max, ten agents used up an account's 5-hour limit in 40 minutes; in the third
    run the limit came after about 190 agent minutes, in a window that earlier sessions may have used too. So let every
    agent write each result the moment it has it.
-7. Before every commit: `node T/render.mjs`, then `node T/stage.mjs`, and read the lines it prints. Never use `git add` on
+7. Watch the lead's context: the platform asks a run to end at 300k tokens, and long command output fills it (the fourth
+   run was there after 15 minutes, by printing whole source files). Leave the reading to agents, and file early.
+8. `tools/vt.sh` runs all files of a call in one vitest process: 60 repros take about 66 s (133 s before).
+9. Before every commit: `node T/render.mjs`, then `node T/stage.mjs`, and read the lines it prints. Never use `git add` on
    this folder. Save work in progress with `T/snapshot.sh`.

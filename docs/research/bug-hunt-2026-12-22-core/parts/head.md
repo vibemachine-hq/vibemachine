@@ -1,8 +1,8 @@
 # Core bug hunt, 22 December 2026 (VM-2222)
 
-Status: **not finished** after three runs. The first two ended on the platform's context limit. The third was wrapped up
-on the owner's decision of 2026-12-22: the hunt had used up two account limits, so the next run goes on at effort xhigh
-instead of max. **{{COUNT}} findings are filed** ({{P1}} P1, {{P2}} P2, {{P3}} P3) as bug tasks in M30 with the label `bug-hunt`,
+Status: **not finished** after four runs. The first two ended on the platform's context limit, the third on the owner's
+decision of 2026-12-22 (the hunt had used up two account limits; effort xhigh instead of max from then on), the fourth
+early, on the platform's context warning. **{{COUNT}} findings are filed** ({{P1}} P1, {{P2}} P2, {{P3}} P3) as bug tasks in M30 with the label `bug-hunt`,
 **all in the backlog**: the owner reviews the list before any of them becomes ready (decision of 2026-12-22).
 {{CANDIDATES}} more candidates have a reproduction test and wait for their second read. No product code was changed.
 
@@ -16,7 +16,8 @@ This repo is public, so open security holes appear here by task key only. Their 
   workspace, pipeline targets with registry and MCP, placement, webhooks with provider sync and the git proxy, models
   and usage. Third run: rights and answers of the API, controller chats with follow-ups and the inbox, migrations with
   backups, retention and memory, the master's node service, the second part of the CLI, updates with the native install
-  and the release scripts. No area is covered completely.
+  and the release scripts. Fourth run (develop `2d6cfa8ee`): mostly second reads, and the lead's own reading of release
+  workflows, node service and self-test. No area is covered completely.
 - A finding is filed only after a second reader, who did not write it, tried to refute it (`verifier-brief.md`), and only
   with a test that asserts the correct behaviour and fails on its own assertion. Exceptions: the first six (VM-2226 to
   VM-2231) and VM-2239 were checked by the lead of their run.
