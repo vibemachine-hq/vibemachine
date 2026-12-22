@@ -64,6 +64,7 @@ import { attachIntent, StickToBottom } from '../../ui/stick-bottom.js';
 import { useComposerAttachments } from '../../ui/Attachments.js';
 import { useDraft } from '../../ui/drafts.js';
 import { builtinOf, helpLines, slashRegistry, type SlashCommand } from '../../ui/slash.js';
+import { useModelCatalog } from '../../ui/modelCatalog.js';
 import { builtinCommands, settingCommand, statusLines, SystemLines, type SystemLine } from './commands.js';
 import { ActivityButton, useRunActivity } from '../../ui/activity.js';
 import { chatRequestBlocks, useChatRequests } from '../../transcript/ChatRequestCard.js';
@@ -190,6 +191,7 @@ export function ControllerChat({
   placeholder,
 }: ControllerChatProps) {
   const qc = useQueryClient();
+  const modelCatalog = useModelCatalog();
   const session = useQuery({
     queryKey,
     queryFn: async () => {
@@ -549,7 +551,7 @@ export function ControllerChat({
         return;
       case 'model':
       case 'effort': {
-        const r = settingCommand(c.name, args, { run, chat });
+        const r = settingCommand(c.name, args, { run, chat }, modelCatalog);
         if (r.kind === 'show' || r.kind === 'error') {
           say_(name, r.body, r.kind === 'error' ? 'error' : 'info');
           return;

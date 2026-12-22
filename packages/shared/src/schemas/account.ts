@@ -378,6 +378,30 @@ export const AccountLoginCheckResult = named(
 );
 export type AccountLoginCheckResult = z.infer<typeof AccountLoginCheckResult>;
 
+/** A Claude model as Anthropic's Models API lists it (VM-2218; the fields VibeMachine uses). */
+export const ProviderModel = named(
+  'ProviderModel',
+  z.object({
+    id: z.string(),
+    display_name: z.string(),
+    created_at: z.string().nullable(),
+    max_input_tokens: z.number().nullable(),
+    max_tokens: z.number().nullable(),
+  }),
+);
+export type ProviderModel = z.infer<typeof ProviderModel>;
+
+export const ProviderModelList = named(
+  'ProviderModelList',
+  z.object({
+    /** Last successful read; null = never, or no API-key account. */
+    checked_at: Timestamp.nullable(),
+    models: z.array(ProviderModel),
+  }),
+  "The provider's own model list, which the pickers merge into the maintained catalog (VM-2218)",
+);
+export type ProviderModelList = z.infer<typeof ProviderModelList>;
+
 /** `POST /accounts/setup-token` body (task 545): optionally the node that runs `claude setup-token`. */
 export const SetupTokenStart = named('SetupTokenStart', z.object({ node: NonEmptyString.optional() }));
 export type SetupTokenStart = z.infer<typeof SetupTokenStart>;

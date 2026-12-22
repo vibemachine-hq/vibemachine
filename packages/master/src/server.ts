@@ -141,9 +141,17 @@ export async function startMaster(
       // Login checks of Claude/Codex accounts (VM-2208): free provider calls every 6 h. Off for test masters
       // (VIBEM_TESTING=1) unless VIBEM_ACCOUNT_LOGIN_CHECK=1; VIBEM_ACCOUNT_LOGIN_CHECK=0 turns it off.
       accountLoginCheck: accountLoginCheckOn(process.env),
+      // Anthropic's model list for the pickers (VM-2218): one free call a day with an API-key account. Off for test
+      // masters (VIBEM_TESTING=1) unless VIBEM_MODEL_LIST_CHECK=1; VIBEM_MODEL_LIST_CHECK=0 turns it off.
+      modelListCheck: modelListCheckOn(process.env),
       // UI e2e masters (VIBEM_TESTING=1 + VIBEM_TEST_FAKE_INTEGRATIONS=1): API key checks answer from a fake (VM-2216).
       ...(fakeIntegrationsEnabled(process.env) ? { providerFetch: fakeProviderFetch } : {}),
-      ...(env.dbPath === ':memory:' ? {} : { releaseStateFile: join(env.dataDir, 'update-check.json') }),
+      ...(env.dbPath === ':memory:'
+        ? {}
+        : {
+            releaseStateFile: join(env.dataDir, 'update-check.json'),
+            modelListFile: join(env.dataDir, 'provider-models.json'),
+          }),
     });
     built = app;
     url = await app.listen({ port: env.port, host: env.host });
@@ -264,6 +272,13 @@ export function installShutdown(master: RunningMaster, timeoutMs: number, exit =
 /** The login check of accounts is on unless `VIBEM_ACCOUNT_LOGIN_CHECK=0`; test masters (`VIBEM_TESTING=1`) need `=1`. */
 export function accountLoginCheckOn(env: Record<string, string | undefined>): boolean {
   const v = env.VIBEM_ACCOUNT_LOGIN_CHECK?.trim();
+  if (v) return !/^(?:0|false|no|off)$/i.test(v);
+  return env.VIBEM_TESTING !== '1';
+}
+
+/** The daily model list read is on unless `VIBEM_MODEL_LIST_CHECK=0`; test masters (`VIBEM_TESTING=1`) need `=1`. */
+export function modelListCheckOn(env: Record<string, string | undefined>): boolean {
+  const v = env.VIBEM_MODEL_LIST_CHECK?.trim();
   if (v) return !/^(?:0|false|no|off)$/i.test(v);
   return env.VIBEM_TESTING !== '1';
 }

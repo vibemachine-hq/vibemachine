@@ -5,11 +5,12 @@
  */
 import {
   findModel,
-  MODEL_SUGGESTIONS,
+  MODEL_CATALOG,
   PROVIDER_EFFORTS,
   retiredModel,
   retiredModelNotice,
   type Account,
+  type CatalogModel,
   type Node,
   type Run,
 } from '@vibem/shared';
@@ -96,15 +97,16 @@ export function settingCommand(
   key: 'model' | 'effort',
   args: string,
   ctx: { run: Pick<Run, 'provider' | 'model' | 'effort'> | null; chat: boolean },
+  catalog: readonly CatalogModel[] = MODEL_CATALOG,
 ): SettingResult {
   const provider = ctx.run?.provider ?? null;
   const current = ctx.run ? (key === 'model' ? ctx.run.model : ctx.run.effort || 'default') : null;
   const choices = provider
     ? key === 'model'
-      ? MODEL_SUGGESTIONS[provider]
+      ? catalog.filter((m) => m.provider === provider).map((m) => m.id)
       : PROVIDER_EFFORTS[provider]
     : key === 'model'
-      ? [...MODEL_SUGGESTIONS.claude, ...MODEL_SUGGESTIONS.codex]
+      ? catalog.map((m) => m.id)
       : [...new Set([...PROVIDER_EFFORTS.claude, ...PROVIDER_EFFORTS.codex])];
   const fixed = `A chat keeps the ${key} it started with — start a new chat to use another.`;
   const value = args.split(/\s+/)[0] ?? '';
@@ -138,7 +140,7 @@ export function settingCommand(
     // A retired model (VM-1725) would fail the next session.
     return { kind: 'error', body: [`${retiredModelNotice(retiredModel(value)!)}. Choices: ${choices.join(', ')}.`] };
   } else if (provider) {
-    const other = findModel(value);
+    const other = findModel(value, null, catalog);
     if (other && other.provider !== provider) {
       return {
         kind: 'error',

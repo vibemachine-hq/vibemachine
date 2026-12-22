@@ -1,6 +1,10 @@
 // Model picker (task 560): options per query and provider, the custom entry, the note under the field.
+import { mergeModelCatalog, type ProviderModel } from '@vibem/shared';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { ModelCatalogContext } from './modelCatalog.js';
+import { ModelCatalogProvider, PROVIDER_MODELS_KEY } from './ModelCatalogProvider.js';
 import { ModelPicker, modelNote, modelOptions } from './ModelPicker.js';
 
 const ids = (q: string, p?: 'claude' | 'codex') =>
@@ -35,6 +39,40 @@ describe('model picker', () => {
       warn: true,
     });
     expect(modelNote('claude-sonnet-4-5', 'claude')?.text).toMatch(/is retired .* use claude-sonnet-5-5\.$/);
+  });
+
+  it('offers a new model the provider lists, marked, without a code change (VM-2218)', () => {
+    const models: ProviderModel[] = [
+      {
+        id: 'claude-nova-9',
+        display_name: 'Claude Nova 9',
+        created_at: null,
+        max_input_tokens: null,
+        max_tokens: null,
+      },
+    ];
+    const catalog = mergeModelCatalog(models);
+    expect(modelOptions('', 'claude', catalog).at(-1)).toMatchObject({
+      kind: 'model',
+      model: { id: 'claude-nova-9', hint: 'from the provider' },
+    });
+    expect(modelOptions('claude-nova-9', 'claude', catalog)).toHaveLength(1);
+    // Without the provider's list it is a typed id like any other.
+    expect(ids('claude-nova-9', 'claude')).toEqual(['custom:claude-nova-9']);
+    const picker = <ModelPicker value="claude-nova-9" onChange={() => undefined} provider="claude" label="Model" />;
+    expect(renderToString(picker)).toContain('Not in the model catalog');
+    expect(
+      renderToString(<ModelCatalogContext.Provider value={catalog}>{picker}</ModelCatalogContext.Provider>),
+    ).toContain('Claude Nova 9 · from the provider');
+    const client = new QueryClient();
+    client.setQueryData(PROVIDER_MODELS_KEY, { checked_at: '2026-12-22T00:00:00.000Z', models });
+    expect(
+      renderToString(
+        <QueryClientProvider client={client}>
+          <ModelCatalogProvider>{picker}</ModelCatalogProvider>
+        </QueryClientProvider>,
+      ),
+    ).toContain('Claude Nova 9 · from the provider');
   });
 
   it('renders a closed combobox with the note', () => {

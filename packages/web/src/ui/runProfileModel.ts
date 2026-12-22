@@ -4,6 +4,7 @@
  */
 import {
   EFFORTS,
+  MODEL_CATALOG,
   PROVIDER_EFFORTS,
   PROVIDER_NAMES,
   PROVIDERS,
@@ -11,6 +12,7 @@ import {
   normalizeRunProfile,
   runProfileProvider,
   type Account,
+  type CatalogModel,
   type Effort,
   type Provider,
   type RunProfile,
@@ -72,9 +74,14 @@ export function profileEfforts(provider: Provider | null): readonly Effort[] {
  * A new account choice: a model of another provider (by the catalog) and an effort the new provider refuses are
  * dropped, so the profile stays one the master accepts.
  */
-export function withAccount(f: RunProfileForm, account: string, accounts: readonly ProfileAccount[]): RunProfileForm {
+export function withAccount(
+  f: RunProfileForm,
+  account: string,
+  accounts: readonly ProfileAccount[],
+  catalog: readonly CatalogModel[] = MODEL_CATALOG,
+): RunProfileForm {
   const provider = profileProvider(account, accounts);
-  const model = findModel(f.model);
+  const model = findModel(f.model, null, catalog);
   return {
     ...f,
     account,

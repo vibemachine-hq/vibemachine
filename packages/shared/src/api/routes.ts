@@ -34,6 +34,7 @@ import {
   AccountRefreshRequest,
   AccountRefreshResult,
   AccountLoginCheckResult,
+  ProviderModelList,
   AccountUsageQuery,
   AccountUsageReport,
   SetupTokenFinish,
@@ -5526,6 +5527,15 @@ const nodeRoutes = defineRoutes({
     scopes: [O, CG],
     query: listQuery({ provider: 'enum', name: 'string', kind: 'enum', state: 'enum', priority: 'number' }),
     response: listOf(Account),
+  },
+  getProviderModels: {
+    method: 'GET',
+    path: '/provider-models',
+    summary:
+      "Claude models read daily from Anthropic's Models API with an API-key account; empty without one (VM-2218)",
+    tags: ['accounts'],
+    scopes: [O, CG],
+    response: ProviderModelList,
   },
   createAccount: {
     method: 'POST',

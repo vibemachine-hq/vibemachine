@@ -6159,3 +6159,12 @@ resolves it. Installing webhooks sends a harmless test delivery (Gitea's before 
 wait for it, so the owner learns at install time whether the server reaches the master. GitLab gets no test delivery:
 its hook test re-sends a real push, which could start push pipelines. Install times, deliveries and refused signatures
 live in memory like the rest of the poll state.
+
+### 2026-12-22 — New Claude models come from the Models API, the maintained catalog stays the base (VM-2218)
+
+Every Claude release needed a code change before the pickers offered it. With an Anthropic API-key account the master now
+reads `GET /v1/models` once a day and the pickers add what is new, marked "from the provider". The maintained catalog is
+not replaced: subscription logins have no API key, and the API gives no hints, aliases or prices. The API also lists older
+models it still serves, which the catalog leaves out on purpose, so only models released after the newest maintained one of
+their family are added. Defaults and aliases never move to a provider model by themselves, and it has no cost estimate
+until `pricing.ts` knows its price.

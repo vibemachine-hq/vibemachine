@@ -243,6 +243,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   setDangerSwitch: 'safety.danger_switches',
   // Accounts, integrations, automations
   listAccounts: 'accounts.read',
+  getProviderModels: 'accounts.read',
   getAccount: 'accounts.read',
   createAccount: 'accounts.edit',
   deleteAccount: 'accounts.edit',
