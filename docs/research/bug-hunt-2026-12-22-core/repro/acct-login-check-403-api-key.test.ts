@@ -1,7 +1,11 @@
 // VM-2222: the periodic login check turns an API-key account invalid (urgent re-login item, no run uses it) when the
-// provider's model list answers HTTP 403, e.g. an OpenAI key restricted to model calls, or a proxy or region block.
+// provider's model list answers HTTP 403: the key was accepted, it only may not list models. An OpenAI key restricted
+// to model calls runs sessions fine and is taken out of use.
 // Expected: only an unambiguous 401 marks a login invalid; "every other answer (scope 403, 429, 5xx, a changed shape,
-// no network) is `unchecked` and changes nothing" (DECISIONS VM-2208, SPEC login check, header of login-check.ts).
+// no network) is `unchecked` and changes nothing" (DECISIONS VM-2208, header of login-check.ts).
+// The 403 bodies are scripted. OpenAI: github.com/langfuse/langfuse pull 22257 and github.com/n8n-io/nod pull 121 (keys
+// that run models but may not list them, "Missing scopes: api.model.read"). Anthropic: `permission_error`, which
+// login-check.ts itself reads as "the token authenticated" for a setup token.
 import { randomBytes } from 'node:crypto';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { AccountLoginChecks } from '../../../../packages/master/src/accounts/login-check.js';
@@ -24,10 +28,10 @@ beforeEach(() => {
 });
 afterEach(() => mdb.close());
 
-/** An OpenAI key that runs model calls fine; the periodic pass asks the model list, which answers `status`. */
-async function passWith(status: number, body: unknown) {
-  vault.put({ name: 'KEY', value: 'sk-proj-fake' }); // secret-scan: allow (fake)
-  const acc = svc.create({ provider: 'codex', name: 'codex-api', kind: 'api_key', secret: 'KEY' }, 'owner');
+/** An API key account; the periodic pass asks the provider's model list, which answers `status`. */
+async function passWith(status: number, body: unknown, provider: 'claude' | 'codex' = 'claude') {
+  vault.put({ name: 'KEY', value: 'sk-fake' }); // secret-scan: allow (fake)
+  const acc = svc.create({ provider, name: `${provider}-api`, kind: 'api_key', secret: 'KEY' }, 'owner');
   const fetch: FetchLike = async () => ({ status, ok: false, json: async () => body });
   const nodes = {
     canCheckAccountAuth: () => false,
@@ -40,9 +44,9 @@ async function passWith(status: number, body: unknown) {
 }
 
 it('control: a 401 marks the key invalid with a re-login item', async () => {
-  expect(await passWith(401, { error: { type: 'invalid_request_error', code: 'invalid_api_key' } })).toEqual({
+  expect(await passWith(401, { error: { type: 'authentication_error', message: 'invalid x-api-key' } })).toEqual({
     state: 'invalid',
-    items: ['Re-login account codex-api'],
+    items: ['Re-login account claude-api'],
   });
 });
 
@@ -50,7 +54,18 @@ it('control: a 503 changes nothing', async () => {
   expect(await passWith(503, {})).toEqual({ state: 'ok', items: [] });
 });
 
-it('a 403 (a restricted key without the model list scope) changes nothing', async () => {
-  const body = { error: { message: 'You have insufficient permissions for this operation. Missing scopes: api.model.read.' } };
+it('Claude: a 403 permission_error (the key authenticated) changes nothing', async () => {
+  const body = {
+    type: 'error',
+    error: {
+      type: 'permission_error',
+      message: 'Your API key does not have permission to use the specified resource.',
+    },
+  };
   expect(await passWith(403, body)).toEqual({ state: 'ok', items: [] });
+});
+
+it('Codex: a 403 for a restricted key that may run models but not list them changes nothing', async () => {
+  const message = 'You have insufficient permissions for this operation. Missing scopes: api.model.read.';
+  expect(await passWith(403, { error: { message } }, 'codex')).toEqual({ state: 'ok', items: [] });
 });

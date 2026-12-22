@@ -54,7 +54,8 @@ beforeEach(() => {
 afterEach(() => mdb.close());
 
 /** A in review (its test needs the owner), B in review on top of it (task 532: started while A was in review). */
-function chain(p: Project, how: 'owner check' | 'owner approval'): { a: Task; b: Task } {
+type How = 'owner check' | 'owner approval' | 'ready task (control, VM-2037)';
+function chain(p: Project, how: How): { a: Task; b: Task } {
   const a = mdb.repos.tasks.create({
     project_id: p.id,
     title: 'A: driver',
@@ -69,10 +70,16 @@ function chain(p: Project, how: 'owner check' | 'owner approval'): { a: Task; b:
   } as never) as Task;
   // What a test run does with A: verify → `verified` + approval item, or wait-owner → `waiting` + owner check.
   if (how === 'owner approval') tasks.act(a, 'verify', owner, 'tested');
+  else if (how === 'ready task (control, VM-2037)') tasks.act(a, 'reject', owner, 'broken');
   else
     tasks.waitOwner(
       a,
-      { steps: 'plug the board in', verified_in: 'none', reason: 'needs the board', left_for_owner: 'the board' } as never,
+      {
+        steps: 'plug the board in',
+        verified_in: 'none',
+        reason: 'needs the board',
+        left_for_owner: 'the board',
+      } as never,
       owner,
     );
   return { a: mdb.repos.tasks.get(a.id)!, b };
@@ -90,11 +97,18 @@ const scheduler = () =>
     now: () => now,
   });
 
-describe.each(['owner check', 'owner approval'] as const)('a review task behind an %s', (how) => {
+const EACH: How[] = ['owner check', 'owner approval', 'ready task (control, VM-2037)'];
+const STATUS: Record<How, Task['status']> = {
+  'owner check': 'waiting',
+  'owner approval': 'verified',
+  'ready task (control, VM-2037)': 'ready',
+};
+
+describe.each(EACH)('a review task behind an %s', (how) => {
   it('holds no closed dev phase: direct mode past cycle.max_hours still starts the ready dev work', async () => {
     const p = project({ workflow: { mode: 'direct' }, cycle: { max_hours: 1 } });
     const { a, b } = chain(p, how);
-    expect(a.status).toBe(how === 'owner check' ? 'waiting' : 'verified');
+    expect(a.status).toBe(STATUS[how]);
     // Other ready dev work, unrelated to A and B.
     const c = mdb.repos.tasks.create({ project_id: p.id, title: 'C: unrelated work', status: 'ready' } as never);
     // The dev phase began 2 h ago; its run ended without handing a task in (failed, blocked, released …).
@@ -106,13 +120,17 @@ describe.each(['owner check', 'owner approval'] as const)('a review task behind 
     expect(tasks.next(p.id, 'test', { explain: true }).skipped).toEqual([
       { key: b.key, reason: expect.stringContaining(`${b.key} waits for ${a.key} (${a.status})`) },
     ]);
-    expect(tasks.next(p.id, 'dev').task?.id).toBe(c.id);
+    expect([a.id, c.id]).toContain(tasks.next(p.id, 'dev').task?.id);
 
-    const pass = await scheduler().tick();
-    expect(
-      { started: pass.started.map((r) => r.mode), refused: pass.refused.map((r) => r.reason) },
-      'neither dev nor test starts until the owner answers',
-    ).toEqual({ started: ['dev'], refused: [] });
+    const s = scheduler();
+    const first = await s.tick();
+    now += 24 * HOUR;
+    const later = await s.tick();
+    const started = [...first.started, ...later.started].map((r) => r.mode);
+    expect({ started, refused: first.refused.map((r) => r.reason) }, 'no run starts, also not a day later').toEqual({
+      started: ['dev'],
+      refused: [],
+    });
   });
 
   it('does not count against workflow.max_review_tasks: the pause never waits for work only the owner moves', () => {
@@ -123,38 +141,34 @@ describe.each(['owner check', 'owner approval'] as const)('a review task behind 
   });
 });
 
-it('control: the same review task behind a ready dependency holds nothing (VM-2037)', () => {
-  const p = project({ workflow: { mode: 'parallel', max_review_tasks: 1 } });
-  const { a } = chain(p, 'owner check');
-  mdb.repos.tasks.update(a.id, { status: 'ready', waiting_on: null });
-  expect(reviewQueueFull(mdb.repos, p)).toBeNull();
-});
-
 describe('pause after cycle', () => {
   let app: FastifyInstance;
   afterEach(() => app.close());
 
-  it('ends while a cycle task waits behind an owner check: it is left over, not a test the drain waits for', async () => {
-    const tokens = new TokenService({ repos: mdb.repos });
-    const secret = tokens.create({ scope: 'owner' }).secret;
-    app = await buildApp({
-      env: loadEnv({ VIBEM_ROLE: 'master' }),
-      logger: pino({ level: 'silent' }),
-      db: mdb,
-      tokens,
-      git: new FakeGitProvider(),
-    });
-    const p = project({});
-    const { b } = chain(p, 'owner check');
-    const res = await app.inject({
-      method: 'POST',
-      url: `/api/v1/projects/${p.slug}/pause-points`,
-      headers: { authorization: `Bearer ${secret}` },
-      payload: { after_cycle: true },
-    });
-    const point = res.json() as PausePoint;
-    expect(res.statusCode, res.body).toBe(201);
-    expect(point.waiting ?? []).not.toContain(`${b.key} in review, waits for a test run`);
-    expect(mdb.repos.projects.get(p.id)?.status).toBe('paused');
-  });
+  it.each(EACH)(
+    'ends while a cycle task waits behind an %s: it is left over, no test the drain waits for',
+    async (how) => {
+      const tokens = new TokenService({ repos: mdb.repos });
+      const secret = tokens.create({ scope: 'owner' }).secret;
+      app = await buildApp({
+        env: loadEnv({ VIBEM_ROLE: 'master' }),
+        logger: pino({ level: 'silent' }),
+        db: mdb,
+        tokens,
+        git: new FakeGitProvider(),
+      });
+      const p = project({});
+      const { b } = chain(p, how);
+      const res = await app.inject({
+        method: 'POST',
+        url: `/api/v1/projects/${p.slug}/pause-points`,
+        headers: { authorization: `Bearer ${secret}` },
+        payload: { after_cycle: true },
+      });
+      const point = res.json() as PausePoint;
+      expect(res.statusCode, res.body).toBe(201);
+      expect(point.waiting ?? []).not.toContain(`${b.key} in review, waits for a test run`);
+      expect(mdb.repos.projects.get(p.id)?.status).toBe('paused');
+    },
+  );
 });

@@ -2,16 +2,15 @@
 
 Run everything from the repo root; `T` stands for `docs/research/bug-hunt-2026-12-22-core/tools`.
 
-1. `pnpm install --frozen-lockfile`, then `sh T/setup.sh` (writes the lists the reviewer brief names to `/tmp/hunt/`).
-2. File the proven candidates. For each: `node T/file.mjs check <slug>` runs its test again and lists similar tasks; read
-   the code behind it once more and try to refute it; set `title` (at most 195 characters) and `verification` in
-   `candidates/<slug>.json`; then `node T/file.mjs file <slug>`. That attaches the test log, files the task as **backlog**
-   and moves the candidate into `findings.json`.
-3. Check these before filing: `run-pending-stop-drops-queued-exit` fails only when the test drives the dispatcher
-   directly (with a real master and node agent the branch merged in 3 of 3 runs); `git-provider-refusal-taken-as-conflict`
-   uses scripted provider answers; `node-relay-continuation-no-input` uses a stand-in CLI, not a container.
-4. Settle the three VM-1993 suspicions that are still open, then continue the hunt from `parts/notes/`, first where nothing was reached: the master's node service, `workspace.ts` and
-   the Docker socket proxy on the node, registry and MCP, kubernetes and portainer targets, webhooks and provider sync,
-   placement and resources, the model catalog diffs (VM-2217, VM-2218).
-5. `node T/render.mjs` rebuilds `findings.md`. Start three or four reviewers at a time, not ten: this run
-   reached its context warning (300k tokens) nine minutes after it had started ten.
+1. `pnpm install --frozen-lockfile`, then `sh T/setup.sh` (writes the lists the briefs name to `/tmp/hunt/`).
+2. Unpack the newest `hunt-snapshot-*.tgz` (artifact of VM-2222) over this folder. It has what git ignores: `candidates/`,
+   `private/` and the repros of everything that is not filed yet.
+3. File what has the verdict `confirmed`: `node T/file.mjs check <slug>`, then `node T/file.mjs file <slug>`; small ones of
+   one component first become one candidate (`merge`). Security holes first, then by priority.
+4. Give the candidates without a verdict to second readers (`verifier-brief.md`), about ten each, three or four readers at
+   a time. Ten agents at once used up an account's 5-hour limit in 40 minutes.
+5. Then hunt where nobody was: rights and answers of the HTTP API; migrations, backups, retention and memory;
+   controller chats, follow-ups and the inbox; the master's node service; the second part of the CLI; updates and the
+   native install. The "Not reached" lists above name the files.
+6. Before every commit: `node T/render.mjs`, then `node T/stage.mjs`, and read the lines it prints. Never use `git add` on
+   this folder. Save work in progress with `T/snapshot.sh`.

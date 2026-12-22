@@ -86,6 +86,36 @@ describe('install.sh run again on an installed master (VM-2222)', () => {
     expect(again.env).toEqual({ port: '3107', host: '192.0.2.10', run: 'http://192.0.2.10:3107' });
   });
 
+  it('the dry run of a re-run names the port the master has', () => {
+    install('--version', VERSION, '--host', '192.0.2.10', '--port', '3107');
+    const dry = install('--dry-run');
+    expect(dry.status, dry.stderr).toBe(0);
+    expect(dry.stdout).toContain('master URL: http://192.0.2.10:3107');
+  });
+
+  it('moving a running master to a port another service holds is refused, and .env stays as it was', () => {
+    // 3100 is taken (the `ss` stand-in). The port check is skipped because the master runs, on its own port 3107.
+    install('--version', VERSION, '--host', '192.0.2.10', '--port', '3107');
+    const moved = install('--port', '3100');
+    expect(moved.env.port, moved.stdout).toBe('3107');
+    expect(moved.status).toBe(1);
+    expect(moved.stderr).toContain('port 3100 is in use');
+  });
+
+  it('a plain re-run keeps the registry and the extra compose file, as --update does', () => {
+    const custom = { VIBEM_REGISTRY: 'registry.example.com/vibem', VIBEM_INSTALL_EXTRA_COMPOSE: 'extra.yml' };
+    writeFileSync(join(dir, 'extra.yml'), 'services: {}\n');
+    const file = () => readFileSync(join(dir, 'vm/.env'), 'utf8');
+    Object.assign(env, custom);
+    install('--version', VERSION, '--host', '192.0.2.10', '--port', '3107');
+    expect(file()).toContain('VIBEM_REGISTRY=registry.example.com/vibem');
+    expect(file()).toContain(':extra.yml');
+    for (const k of Object.keys(custom)) delete env[k];
+    install('--port', '3107');
+    expect(file()).toContain('VIBEM_REGISTRY=registry.example.com/vibem');
+    expect(file()).toContain(':extra.yml');
+  });
+
   it('a re-run with a new address keeps the port', () => {
     install('--version', VERSION, '--host', '192.0.2.10', '--port', '3107');
     const again = install('--host', '192.0.2.77');

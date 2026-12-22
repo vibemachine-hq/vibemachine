@@ -2,7 +2,7 @@
 // a fresh one: the refusal says nothing about the new credential, yet no run uses the account and a new urgent
 // re-login item asks for the credential the owner just pasted. The same for a login check that was under way.
 // Expected: an outcome of the old credential does not touch the new one, as a limit is only proved gone by a run that
-// started after it (VM-1796 `ranAfterLimit`), and a fresh credential brings the account back (SPEC §4.9, VM-527).
+// started after it (VM-1796 `ranAfterLimit`), and storing a fresh credential sets the account back to ok.
 import { randomBytes } from 'node:crypto';
 import type { Run } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -44,8 +44,7 @@ function startRun(accountId: string): Run {
   return mdb.repos.runs.update(run.id, { started_at: new Date(now).toISOString() } as never) as Run;
 }
 const refused = { kind: 'error', reason: 'auth', message: 'OAuth token has expired. Please obtain a new token.' };
-const paste = (id: string) =>
-  svc.update(svc.load(id), { credential: 'sk-ant-oat01-fake-new' } as never, 'owner'); // secret-scan: allow (fake)
+const paste = (id: string) => svc.update(svc.load(id), { credential: 'sk-ant-oat01-fake-new' } as never, 'owner'); // secret-scan: allow (fake)
 const view = (id: string) => ({
   state: svc.load(id).state,
   open: mdb.repos.inbox.list({ status: 'open' }).filter((i) => i.account_id === id).length,
