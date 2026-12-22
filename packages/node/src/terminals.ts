@@ -115,6 +115,8 @@ export interface EndedTerminal {
   project_id?: string | null;
   pushed: WorkspaceShellEnd['pushed'];
   errors: string[];
+  /** Not ended: its salvage failed, the checkout is kept for the next node start (VM-2274). */
+  kept?: boolean;
 }
 
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -150,6 +152,8 @@ export class TerminalManager {
   private readonly sessions = new Map<string, Session>();
   /** Workspace terminals that ended on their own since the last {@link drainEnded}. */
   private readonly endedOnOwn: EndedTerminal[] = [];
+  /** Failed salvages since the last {@link drainKept}; not on disk: the next node process tries and reports again. */
+  private readonly keptBack: EndedTerminal[] = [];
   private readonly timer: NodeJS.Timeout | undefined;
 
   constructor(private readonly opts: TerminalManagerOptions) {
@@ -195,8 +199,20 @@ export class TerminalManager {
     return out;
   }
 
+  /**
+   * Terminals whose salvage failed since the last call (VM-2274). Apart from the ended ones: a master that does not
+   * know the field must not close them.
+   */
+  drainKept(): EndedTerminal[] {
+    return this.keptBack.splice(0);
+  }
+
   /** A workspace terminal ended without the master's close (shell exit, idle, node stop, salvage after a restart). */
   reportEnded(end: EndedTerminal): void {
+    if (end.kept) {
+      this.keptBack.push(end);
+      return;
+    }
     this.endedOnOwn.push(end);
     if (this.endedOnOwn.length > 100) this.endedOnOwn.shift();
     this.saveEnded();

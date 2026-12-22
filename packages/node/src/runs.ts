@@ -1542,7 +1542,9 @@ export class RunExecutor {
    * work becomes the usual WIP commit — in a fresh network-less container on the kept checkout, never on the node —
    * then, once the master answers with fresh git credentials for it, its branch is pushed like on a close, the checkout
    * removed and the end reported (`terminal.closed`, merge per `terminal.merge`). While the master is unreachable the
-   * push is retried; a node stopped meanwhile tries again on its next start.
+   * push is retried; a node stopped meanwhile tries again on its next start. When the commit or a push fails (VM-2274)
+   * the checkout stays too, for {@link SALVAGE_KEEP_MS} after the first failure: the terminal is reported as `kept`,
+   * not as ended, so the master still answers the next try.
    */
   private async salvageTerminal(state: TerminalState): Promise<void> {
     const { spec, ws } = state;
@@ -1569,8 +1571,9 @@ export class RunExecutor {
           user: ws.user,
           network: 'none',
         });
-        await this.commitLeftovers(spec, ws, handle);
+        await this.commitLeftovers(spec, ws, handle, true);
       } catch (err) {
+        if (this.closing.signal.aborted) return; // the next node process salvages it
         errors.push(`auto-commit after a node restart: ${(err as Error).message}`.slice(0, 2000));
       } finally {
         if (handle) await handle.stop(0).catch(() => undefined);
@@ -1602,6 +1605,7 @@ export class RunExecutor {
         const ssh = await this.sshProxy(secrets);
         const end = await this.pushTerminal(spec, ws, credentials, remoteCreds, ssh);
         errors.push(...end.errors);
+        if (errors.length && (await this.keepTerminal(state, end.pushed, errors))) return;
         await this.finishSalvage(spec, end.pushed, errors);
         finished = true;
         return;
@@ -1613,6 +1617,27 @@ export class RunExecutor {
     } finally {
       if (!finished) this.salvaging.delete(spec.id);
     }
+  }
+
+  /**
+   * Keeps a terminal's checkout and bookkeeping after a failed salvage (VM-2274) and reports why. False once the first
+   * failure is {@link SALVAGE_KEEP_MS} ago: then it ends like any other.
+   */
+  private async keepTerminal(
+    state: TerminalState,
+    pushed: WorkspaceShellEnd['pushed'],
+    errors: string[],
+  ): Promise<boolean> {
+    const { spec } = state;
+    const since = state.salvage_failed_at ?? new Date(this.now()).toISOString();
+    if (this.now() - Date.parse(since) > SALVAGE_KEEP_MS) return false;
+    if (!state.salvage_failed_at)
+      await this.saveTerminalState({ ...state, salvage_failed_at: since }).catch((err: Error) =>
+        this.opts.log?.(`terminal ${spec.id}: ${err.message}`),
+      );
+    for (const e of errors) this.opts.log?.(`terminal ${spec.id}: ${e}; its checkout is kept for the next start`);
+    this.terminalEnded?.({ id: spec.id, project_id: spec.project_id, pushed, errors, kept: true });
+    return true;
   }
 
   private async finishSalvage(spec: WorkspaceShellSpec, pushed: WorkspaceShellEnd['pushed'], errors: string[]) {
@@ -2313,10 +2338,15 @@ export class RunExecutor {
    * of the checkout, run in the terminal's container with hooks off (the workshop auto-commit script, task 439); the
    * workspace repo excludes the nested repos. Errors are collected, the push still runs.
    */
-  private async commitLeftovers(spec: WorkspaceShellSpec, ws: PreparedWorkspace, handle: RuntimeHandle): Promise<void> {
-    await this.commitWorktree(ws, handle, `WIP from terminal ${spec.id.slice(-8).toLowerCase()}`, (msg) =>
-      this.opts.log?.(`terminal ${spec.id}: ${msg}`),
-    );
+  private async commitLeftovers(
+    spec: WorkspaceShellSpec,
+    ws: PreparedWorkspace,
+    handle: RuntimeHandle,
+    staleLocks = false,
+  ): Promise<void> {
+    const log = (msg: string) => this.opts.log?.(`terminal ${spec.id}: ${msg}`);
+    const subject = `WIP from terminal ${spec.id.slice(-8).toLowerCase()}`;
+    await this.commitWorktree(ws, handle, subject, log, undefined, staleLocks);
   }
 
   /**
@@ -4864,6 +4894,8 @@ const AUTOCOMMIT_TIMEOUT_MS = 60_000;
 interface TerminalState {
   spec: WorkspaceShellSpec;
   ws: PreparedWorkspace;
+  /** When its salvage first failed (VM-2274): the checkout is kept for {@link SALVAGE_KEEP_MS} from then. */
+  salvage_failed_at?: string;
 }
 
 /** A live run's bookkeeping on the node (task VM-155): no secrets, only what a WIP commit + push of its branch needs. */
@@ -4952,8 +4984,12 @@ export const LOST_RUN_WIP_SUBJECT = 'WIP from lost run';
 export interface SalvagedTerminal extends WorkspaceShellEnd {
   id: string;
   project_id: string;
+  /** Not ended: the salvage failed and the checkout stays for the next node start (VM-2274). */
+  kept?: boolean;
 }
 
+/** How long a terminal whose salvage fails is kept (VM-2274), as long as the master lets a lost run be salvaged. */
+const SALVAGE_KEEP_MS = 7 * 24 * 60 * 60_000;
 const TERMINAL_ID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 /** Push attempts of a salvaged terminal while the master is unreachable. */
 const SALVAGE_RETRY_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 300_000];

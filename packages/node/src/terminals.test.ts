@@ -371,6 +371,11 @@ describe('workspace terminals (task 481)', () => {
       // A salvaged one (RunExecutor after a restart) is reported the same way.
       next.reportEnded({ ...end, pushed: [] });
       expect(next.drainEnded()).toEqual([{ ...end, pushed: [] }]);
+      // One whose salvage failed is not ended (VM-2274): a list of its own.
+      next.reportEnded({ ...end, kept: true });
+      expect(next.drainEnded()).toEqual([]);
+      expect(next.drainKept()).toEqual([{ ...end, kept: true }]);
+      expect(next.drainKept()).toEqual([]);
       // A stop that hangs gives up after its time budget.
       const hanging = { closeAll: () => new Promise<void>(() => undefined) };
       const logs: string[] = [];

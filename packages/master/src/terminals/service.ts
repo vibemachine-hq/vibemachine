@@ -13,6 +13,7 @@ import {
   resolveConfig,
   TERMINAL_IDLE_MINUTES,
   type ConfigOverrides,
+  type JsonObject,
   type Node,
   type NodeTerminal,
   type NodeTerminalOpenMessage,
@@ -45,7 +46,7 @@ export interface TerminalGit {
 
 export interface TerminalServiceDeps {
   repos: Pick<Repositories, 'nodes' | 'runs' | 'projects' | 'repos'> &
-    Partial<Pick<Repositories, 'config' | 'accounts' | 'events'>>;
+    Partial<Pick<Repositories, 'config' | 'accounts' | 'events' | 'inbox'>>;
   /**
    * Values of the node env vars backed by vault secrets (task VM-222): only secrets scoped to the project; one that
    * cannot be revealed is left out.
@@ -486,7 +487,12 @@ export class TerminalService {
         const res = (await this.deps.nodes.terminal(node.id, { type: 'terminal.list' })) as {
           terminals?: NodeTerminal[];
           ended?: { id: string; project_id?: string | null; pushed?: TerminalPush['pushed']; errors?: string[] }[];
+          kept?: { id: string; pushed?: TerminalPush['pushed']; errors?: string[] }[];
         };
+        for (const k of res.kept ?? []) {
+          const s = this.recover(k.id, node.id);
+          if (s) this.kept(s, node.name, k.pushed ?? [], k.errors ?? []);
+        }
         // Workspace terminals that ended on their own since the last list: merge what they pushed (task 495).
         // A restarted master rebuilds the session from the audit trail (task 498).
         for (const e of res.ended ?? []) {
@@ -594,6 +600,41 @@ export class TerminalService {
         });
       }
     }
+  }
+
+  /**
+   * A restarted node could not save all work of a workspace terminal and keeps its checkout (VM-2274). The terminal
+   * stays open in the audit trail, so the node's next try gets credentials again ({@link adopt}); its tokens go until
+   * then. What was pushed merges when the terminal ends. The owner hears of it once.
+   */
+  private kept(s: WorkspaceSession, node: string, pushed: TerminalPush['pushed'], errors: string[]): void {
+    this.endWorkspace(s.id);
+    const inbox = this.deps.repos.inbox;
+    const key = `terminal-kept:${s.id}`;
+    if (!inbox || inbox.list({ project_id: s.project_id }).some((i) => i.dedup_key === key)) return;
+    const title = `Work of terminal ${s.id} not saved yet`;
+    const item = inbox.create({
+      project_id: s.project_id,
+      type: 'node',
+      title,
+      context: [
+        `Node ${node} restarted while this workspace terminal was open and could not save all of its work:`,
+        ...errors.map((e) => `- ${e}`),
+        ...(pushed.length ? [`Pushed so far: ${pushed.map((p) => `${p.branch} of ${p.repo}`).join(', ')}.`] : []),
+        'The checkout stays on the node, which tries again on its next start. 7 days after the first failure it is removed.',
+      ]
+        .join('\n')
+        .slice(0, 20_000),
+      created_by: 'system',
+      dedup_key: key,
+    });
+    this.deps.events?.publish({
+      type: 'inbox.created',
+      actor: 'system',
+      project_id: s.project_id,
+      summary: title,
+      data: item as unknown as JsonObject,
+    });
   }
 
   private mergeMode(projectId: string): 'auto' | 'manual' {

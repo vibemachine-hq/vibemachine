@@ -20,6 +20,7 @@ function setup(
     nodeFails?: boolean;
     listed?: NodeTerminal[];
     ended?: { id: string; pushed: { repo: string; branch: string; commits: number }[] }[];
+    kept?: { id: string; pushed: { repo: string; branch: string; commits: number }[]; errors: string[] }[];
     merged?: unknown[];
     nodeSecretEnv?: (vars: { name: string; secret: string }[], projectId: string) => Record<string, string>;
     readProxy?: GitReadProxy;
@@ -81,7 +82,7 @@ function setup(
           errors: [],
         };
       }
-      return { terminals: opts.listed ?? [], ended: (opts.ended ?? []).splice(0) };
+      return { terminals: opts.listed ?? [], ended: (opts.ended ?? []).splice(0), kept: (opts.kept ?? []).splice(0) };
     },
   };
   const git = {
@@ -466,6 +467,29 @@ describe('workspace terminals across restarts (task 498)', () => {
     // Never opened: nothing either.
     await t.service.adopt('01M8B000000000000000000003', t.node.id);
     expect(t.calls).toHaveLength(1);
+  });
+
+  it('a terminal whose salvage failed stays open for the next try; the owner hears of it once (VM-2274)', async () => {
+    const merged: unknown[] = [];
+    const report = { id: ID, pushed: [{ repo: 'workspace', branch, commits: 1 }], errors: ['index.lock exists'] };
+    const kept = [report];
+    const t = setup({ merged, kept });
+    opened(t, ID);
+    await t.service.adopt(ID, t.node.id);
+    await t.service.list();
+    // Not closed and not merged; its tokens are gone until the node asks again.
+    expect(t.events.map((e) => e.type)).toEqual(['inbox.created']);
+    expect(merged).toEqual([]);
+    expect(t.calls).toContain(`revoke shop vibem-term-${ID.toLowerCase()}`);
+    const items = () => db.repos.inbox.list({ project_id: t.project.id });
+    expect(items()).toHaveLength(1);
+    expect(items()[0]).toMatchObject({ type: 'node', title: `Work of terminal ${ID} not saved yet` });
+    expect(items()[0]!.context).toContain('index.lock exists');
+    await t.service.adopt(ID, t.node.id);
+    expect(t.service.sessionTarget(ID)).not.toBeNull();
+    kept.push(report);
+    await t.service.list();
+    expect(items()).toHaveLength(1);
   });
 
   it('the sweeper lists the nodes so ended terminals are reported without anyone asking', async () => {

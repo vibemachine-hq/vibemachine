@@ -6228,3 +6228,11 @@ salvage also removes stale git locks before it commits, or each retry would fail
 container of the run is left. Commits the run made are pushed at once rather than held back until the rest is saved. The
 7-day window of VM-155 still ends the retries. `run.salvaged.kept` is an additive field: an older master ignores it, and
 a report without pushed commits.
+
+### 2026-12-22 — A terminal whose salvage fails stays open and is kept for 7 days (VM-2274)
+
+The salvage of a workspace terminal had the same loss as that of a lost run (VM-2256), and also removed the checkout
+after a failed push. It now keeps the checkout and tries again on the next node start. The failure is reported in a
+new list, `terminal.list` `kept`, not in `ended`: an ended terminal is closed on the master, which would then refuse the
+credentials of the next try, and an older master ignores the new field. A terminal has no end date the master could
+measure from, so the node stops 7 days after the first failure, the same time a lost run gets.

@@ -3909,6 +3909,51 @@ describe('workspace terminals left by a dead node process (task 498)', () => {
     expect(existsSync(stateFile())).toBe(false);
   });
 
+  it.each(['commit', 'push'])(
+    'a failed %s keeps the checkout and reports it as kept; the next start saves it, or 7 days later gives up (VM-2274)',
+    async (fails) => {
+      const order: string[] = [];
+      const before = new FakeRuntime();
+      before.script({ hang: true });
+      const dead = executorWith(before, order);
+      dead.attach(channel);
+      await dead.workspaceShell(spec());
+      let clock = Date.parse('2026-12-22T12:00:00.000Z');
+      const salvageOnce = async (ok: boolean) => {
+        order.length = 0;
+        const rt = new FakeRuntime();
+        const bad = !ok && fails === 'commit';
+        rt.script({ hang: true, exec: () => `VIBEM_AUTOCOMMIT ${bad ? 'error index.lock exists' : 'abc123'}\n` });
+        const next = executorWith(rt, order, { now: () => clock });
+        if (!ok && fails === 'push')
+          (next as unknown as { opts: RunExecutorOptions }).opts.workspace.push = () =>
+            Promise.reject(new Error('connection refused'));
+        next.attach({ ...channel, requestSecrets: () => Promise.resolve({ VIBEM_GIT_PUSH_TOKEN: 'p' }) });
+        const ended: { kept?: boolean; errors: string[] }[] = [];
+        next.onTerminalSalvaged((e) => ended.push(e));
+        await next.reapOrphans();
+        await until(() => ended.length > 0);
+        return ended[0]!;
+      };
+      const first = await salvageOnce(false);
+      expect(first).toMatchObject({ kept: true, errors: [expect.stringMatching(/index\.lock|connection refused/)] });
+      expect(order).not.toContain(`release ${TERM}`);
+      const kept = readFileSync(stateFile(), 'utf8');
+      const saved = await salvageOnce(true);
+      expect(saved).toMatchObject({ errors: [] });
+      expect(saved.kept).toBeUndefined();
+      expect(order).toContain(`release ${TERM}`);
+      expect(existsSync(stateFile())).toBe(false);
+      // Still failing more than 7 days after the first failure: it ends with its errors.
+      writeFileSync(stateFile(), kept);
+      clock += 7 * 86_400_000 + 1000;
+      const last = await salvageOnce(false);
+      expect(last.kept).toBeUndefined();
+      expect(last.errors).toHaveLength(1);
+      expect(order).toContain(`release ${TERM}`);
+    },
+  );
+
   it('a closed terminal leaves no bookkeeping behind', async () => {
     const order: string[] = [];
     const rt = new FakeRuntime();

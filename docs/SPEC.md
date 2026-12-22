@@ -4769,6 +4769,9 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   process commits the leftovers in a fresh network-less run-image container on the kept checkout, asks the master for
   the terminal's git credentials (`secrets.request`; a master that restarted re-issues the terminal's tokens when the
   audit log shows it opened on that node and not closed) and pushes, retrying while the master is unreachable.
+  Stale git locks are removed before the commit. When the commit or a push fails (**VM-2274**) the checkout stays and the
+  next node start tries again, for 7 days from the first failure; the terminal is not reported as ended but in `kept` of
+  `terminal.list`, and the master raises one `node` inbox item with the errors.
   An optional provider account (task 496) makes
   `claude`/`codex` usable by hand: a node login is locked for the terminal like for a run (one session per account,
   §17.30; shared with the node's other sessions since task 486, 409 `account_busy` while a device login holds it) and mounted read-write, a vault-backed account's

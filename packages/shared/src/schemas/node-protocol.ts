@@ -1259,7 +1259,8 @@ export const NodeTerminalCloseMessage = z.object({
   id: Ulid,
 });
 export type NodeTerminalCloseMessage = z.infer<typeof NodeTerminalCloseMessage>;
-/** Master → node (protocol 21): the node's terminals (result `{terminals: NodeTerminal[]}`). */
+/** Master → node (protocol 21): the node's terminals (result `{terminals: NodeTerminal[], ended, kept}`; `kept`, VM-2274, additive:
+ * terminals whose salvage failed, still open, `{id, project_id, pushed, errors}`). */
 export const NodeTerminalListMessage = z.object({
   type: z.literal('terminal.list'),
   request_id: z.string().min(1).max(64),
