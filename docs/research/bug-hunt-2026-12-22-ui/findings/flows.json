@@ -1119,6 +1119,188 @@
    "mode": "expert",
    "repro": 2,
    "not_duplicate": "VM-2052 is done; this is the part of it that does not work. The others only share the word focus"
+  },
+  {
+   "id": "FL41",
+   "severity": "P2",
+   "title": "Chat request cards (form, questions, plan, text): everything typed or picked is lost when the chat is scrolled up, the page is left or reloaded",
+   "screen": "Controller chat and other chats with a pending request card",
+   "steps": "1. In a chat with about 100 or more rows the session sends a form (vibem chat request form ...). 2. Fill in 'Host name' and 'Notes'. 3. Scroll up to re-read what the session wrote, then scroll back down. Or: open Board and go back. Or: reload.",
+   "expected": "The typed values are still there, as the composer's text is (VM-83).",
+   "actual": "The form is empty again and picked answers are back at the recommended ones. Nothing says so. Seen with the form and the questions card; plan and text cards keep their state the same way (read in the code). Seen at 1280 light and 390 dark by scrolling, and at 1280 light by leaving the page and by reloading.",
+   "cause": "The drafts live only in component state (FormRequestCard.tsx PendingForm values/files, QuestionsRequestCard.tsx state, PlanRequestCard.tsx state, ChatRequestCard.tsx text), and VirtualList.tsx unmounts rows outside the viewport. The composer keeps its text with ui/drafts.ts; the cards do not.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p12-form-typed.png",
+    ".playwright-mcp/hunt/shots/p12-form-scrolled.png",
+    ".playwright-mcp/hunt/shots/p12-form-back.png",
+    ".playwright-mcp/hunt/shots/p12-form390-typed.png",
+    ".playwright-mcp/hunt/shots/p12-form390-back.png"
+   ],
+   "paths": [
+    "packages/web/src/transcript/FormRequestCard.tsx",
+    "packages/web/src/transcript/QuestionsRequestCard.tsx",
+    "packages/web/src/transcript/PlanRequestCard.tsx",
+    "packages/web/src/transcript/ChatRequestCard.tsx"
+   ],
+   "dup": "Same class as VM-2585 and VM-2588 (typed text lost), but another place and another trigger (scrolling).",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "Other tasks only share words; no open task covers the request cards of a chat"
+  },
+  {
+   "id": "FL42",
+   "severity": "P2",
+   "title": "Chat questions card: moving through it with Tab clears the chosen answer, and Submit then sends the question as unanswered",
+   "screen": "Controller chat, Needs me: a pending 'questions' request with a single-choice question",
+   "steps": "1. The session asks one question with options (vibem chat request questions ...). 2. Pick 'Postgres'. 3. Press Tab twice to reach Submit answer, press Enter.",
+   "expected": "Focus passes the 'Other' field, 'Postgres' stays chosen and is sent.",
+   "actual": "On the first Tab the choice jumps to 'Other' with an empty text and the counter falls from '1 of 1 answered' to '0 of 1 answered'. Submit stays enabled and sends {\"answers\":{}}: the session is told the question was not answered. A click into the 'Other' field by mistake does the same, and a preselected recommended answer is lost the same way.",
+   "cause": "QuestionsRequestCard.tsx:255: the Other input calls setOther(true) on focus, and setOther() (line 174) empties 'selected' for a single choice. Typing (onChange, line 256) already switches to Other, so the focus handler is not needed.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p12-q-before.png",
+    ".playwright-mcp/hunt/shots/p12-q-after-tab.png",
+    ".playwright-mcp/hunt/shots/p12-q1-before.png",
+    ".playwright-mcp/hunt/shots/p12-q1-tab.png"
+   ],
+   "paths": [
+    "packages/web/src/transcript/QuestionsRequestCard.tsx"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "Other tasks only share words"
+  },
+  {
+   "id": "FL43",
+   "severity": "P3",
+   "title": "Chat: text typed in the composer while the answer of a request card is being sent is erased",
+   "screen": "Controller chat with a pending form, questions, plan, text or diff card",
+   "steps": "1. Type 'Note for this answer' in the composer. 2. Submit the card (the answer took 1.5 s in the test). 3. Keep typing in the composer meanwhile.",
+   "expected": "The note goes with the answer and what was typed after it stays.",
+   "actual": "The answer carries only the first text as its note, then the whole composer is emptied, the new text too. The composer is not disabled while the answer is sent.",
+   "cause": "chatRequestParts.tsx:80 useRequestActions(): onSuccess calls composer.clear(), and ControllerChat.tsx:597 clear() is setText(''), without comparing the text with the note that was sent.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p12-comp-during.png",
+    ".playwright-mcp/hunt/shots/p12-comp-after.png"
+   ],
+   "paths": [
+    "packages/web/src/transcript/chatRequestParts.tsx",
+    "packages/web/src/pages/controller/ControllerChat.tsx"
+   ],
+   "dup": "VM-2584 is the same pattern in the inbox discussion and the task notes; this is the third place, with its own code.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "VM-2584 names two other places and other files; this one is the note of a request card (VM-1417)"
+  },
+  {
+   "id": "FL44",
+   "severity": "P2",
+   "title": "Inbox bulk 'Accept recommended': the confirmation names one answer for all questions, although each gets its own (options with the same key)",
+   "screen": "Inbox (/inbox) > Select > Accept recommended",
+   "steps": "1. Have three questions whose recommended option has the key 'a' (as vibem ask --opt a=... makes them): 'Postgres', 'Yes, delete it for good', 'No, wait for the audit'. 2. Select, tick the three, Accept recommended.",
+   "expected": "The confirmation shows what each question will be answered with, or at least all three texts.",
+   "actual": "It says 'Questions 3 answered with No, wait for the audit'. Confirming answers the other two with 'Postgres' and 'Yes, delete it for good': the owner approves something the dialog did not say.",
+   "cause": "BulkBar.tsx:374 optionLabel(): it takes the label from the first item of the type that has an option with that key, and bulkSummary() (packages/shared/src/inbox-bulk.ts) groups by key only. Labels belong to an item, not to a type.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p12-bulk-bar.png",
+    ".playwright-mcp/hunt/shots/p12-bulk-confirm.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/inbox/BulkBar.tsx",
+    "packages/shared/src/inbox-bulk.ts"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "Other tasks only share words"
+  },
+  {
+   "id": "FL45",
+   "severity": "P3",
+   "title": "Inbox bulk 'Resolve': Retry after a failure sends the items again without the reason that was typed",
+   "screen": "Inbox (/inbox) > Select > Resolve...",
+   "steps": "1. Select three questions, Resolve..., type a reason, confirm. 2. The master answers that the items failed (injected in the test). 3. Press Retry in the result line.",
+   "expected": "The same reason goes with the second try.",
+   "actual": "The second POST /inbox/bulk has no reason: the items are resolved without the owner's note, and gated approvals and owner checks, which need one, are skipped.",
+   "cause": "BulkBar.tsx: the Retry button calls run(result.action, ids) without the third argument, and the kept result (InboxBulkResult) does not hold the reason.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p12-bulk-held.png",
+    ".playwright-mcp/hunt/shots/p12-bulk-failed.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/inbox/BulkBar.tsx"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "Other tasks only share words"
+  },
+  {
+   "id": "FL46",
+   "severity": "P2",
+   "title": "Phone inbox: pressing and holding in a card's note field (to paste or to move the cursor) starts selection mode and throws the note away",
+   "screen": "Inbox (/inbox) on a phone > Add note",
+   "steps": "1. On a phone open an inbox card, tap Add note and type something. 2. Press and hold inside the field, as for Paste.",
+   "expected": "The field keeps the long press for the phone's own text menu.",
+   "actual": "The inbox switches to 'Select' with this card ticked, the note field is gone, and after Done and Add note it is empty.",
+   "cause": "inbox/SwipeRow.tsx down(): the long-press timer starts for every touch inside the card, also on a textarea or input; only dialogs are left out (inOverlay()). Selection mode then unmounts the note field, whose text is component state.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p12-note-before.png",
+    ".playwright-mcp/hunt/shots/p12-note-longpress.png",
+    ".playwright-mcp/hunt/shots/p12-note-light-before.png",
+    ".playwright-mcp/hunt/shots/p12-note-light-after.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/inbox/SwipeRow.tsx",
+    "packages/web/src/pages/InboxPage.tsx"
+   ],
+   "dup": "None found. The touch was sent through Chromium's own input, not on a real phone.",
+   "viewports": [
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "Other tasks only share words"
   }
  ],
  "suspicions": [
