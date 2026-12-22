@@ -104,6 +104,8 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
   const q = useQuery({
     queryKey: runKey(runId),
     queryFn: async () => (await api.ops.getRun({ params: { id: runId } })) as Run,
+    // Tokens, cost and context grow with transcript entries, which refetch nothing (VM-2234).
+    refetchInterval: (r) => (r.state.data && LIVE_STATUSES.has(r.state.data.status) ? 10_000 : false),
   });
   // A failed or lost run opens on its system log (VM-55, VM-400): the step it failed at, the error and the hint —
   // unless it has no log steps, then on its transcript, not on an empty log (VM-390).

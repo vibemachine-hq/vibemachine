@@ -39,7 +39,7 @@ import { parseCredential } from './remote-creds.js';
 import { GitProxyBusyError, type GitProxyLimiter, type GitProxySlot } from './proxy-limiter.js';
 import type { GitProxyOpTrace, GitProxyTracer } from './proxy-trace.js';
 import { portsOf, size as sizeText, TransferView, type Ports } from './proxy-view.js';
-import { PackSpool } from './pack-spool.js';
+import { PackSpool, pipeWindowed } from './pack-spool.js';
 import type { SshBridge, SshUpstream } from './ssh-bridge.js';
 import { sshRemote } from './ssh.js';
 
@@ -704,7 +704,7 @@ function forward(
     if (watch) ures.on('data', (chunk: Buffer) => (watch.view.read(chunk.length), watch.view.wrote(chunk.length)));
     const captured = capture ? answerCapture() : undefined;
     if (captured) ures.on('data', captured.add);
-    ures.pipe(res);
+    pipeWindowed(ures, res);
     ures.on('end', () => {
       watch?.stop();
       if (capture) capture(captured!.answer(out['content-encoding']));
@@ -1048,7 +1048,7 @@ export async function forwardUploadPack(
             }
             if (settled) return;
             ures.on('data', (chunk: Buffer) => sent(chunk.length));
-            ures.pipe(res);
+            pipeWindowed(ures, res);
           });
         };
         ures.on('data', (chunk: Buffer) => watch.view.read(chunk.length));

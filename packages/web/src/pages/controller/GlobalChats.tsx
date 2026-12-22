@@ -12,7 +12,7 @@ import { Inbox, Pencil, Plus, Star, X } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
-import { useEventListener } from '../../lib/events.js';
+import { isRunStream, useEventListener } from '../../lib/events.js';
 import { ago } from '../../ui/format.js';
 import { ErrorLine, Note, Pill, type Tone } from '../../ui/kit.js';
 import { ExpertOnly, usePlain } from '../../ui/simple.js';
@@ -104,7 +104,7 @@ export function useGlobalChats(openId: string) {
     refetchInterval: 30_000,
   });
   useEventListener((e) => {
-    if (e.type.startsWith('run.') && e.type !== 'run.event') void qc.invalidateQueries({ queryKey: globalChatsKey });
+    if (e.type.startsWith('run.') && !isRunStream(e.type)) void qc.invalidateQueries({ queryKey: globalChatsKey });
   });
   const [seen, setSeen] = useState<Seen>(readSeen);
   const open = list.data?.items.find((c) => c.id === openId);

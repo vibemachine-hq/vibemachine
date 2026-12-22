@@ -250,7 +250,11 @@ function NodeFacts({ nodes, mode, chosen }: { nodes: readonly Node[]; mode: Star
 
 /** The project's tasks for the task picker (the board's query: one fetch for both). */
 function useProjectTasks(projectId: string, enabled: boolean) {
-  return useQuery({ queryKey: boardKey(projectId), queryFn: () => loadBoard(projectId), enabled });
+  return useQuery({
+    queryKey: boardKey(projectId),
+    queryFn: ({ signal }) => loadBoard(projectId, undefined, signal),
+    enabled,
+  });
 }
 
 /**

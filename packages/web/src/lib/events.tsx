@@ -1,6 +1,7 @@
 /**
  * Live updates (DESIGN §3, SPEC §17.27, task 179): one WebSocket to `/api/v1/events` with the session cookie. Events
- * invalidate the queries of their domain (`inbox.answered` → queries keyed `['inbox', …]`); a dropped socket shows a
+ * invalidate the queries of their domain (`inbox.answered` → queries keyed `['inbox', …]`), coalesced per query by
+ * {@link LiveRefresh} (VM-2234); a dropped socket shows a
  * "reconnecting" state and reconnects with back-off, replaying from the last seen `seq` (a master restart or upgrade
  * loses nothing); when the master asks for a resync, every query is refetched. When the socket keeps failing while the
  * master answers over REST (a proxy without WebSocket upgrades, VM-2094), the state is `degraded`: the shell names the
@@ -9,8 +10,9 @@
  * again on {@link useResync}: after a reconnect (live-only `run.event` entries are not replayed) and on every poll while
  * degraded, so a chat never misses a reply until it is left and opened again.
  */
-import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { LiveRefresh } from './live-refresh.js';
 
 export type LiveState = 'connecting' | 'live' | 'reconnecting' | 'degraded';
 
@@ -57,8 +59,20 @@ const ROOT: Record<string, string> = {
 /** Run events that change which runs are live (not the high-volume `run.event` / `run.log`). */
 const RUN_LIFECYCLE: ReadonlySet<string> = new Set(['run.queued', 'run.started', 'run.ended', 'run.released']);
 
+/**
+ * A run's transcript entries and system log lines: several per second and run, sent to every tab. The views showing them
+ * take them from the socket ({@link useEventListener}); they change no list, so they refetch nothing (VM-2234: each one
+ * reloaded the whole board, the run lists and the activity feed, and a few open tabs blocked the master).
+ */
+export function isRunStream(type: string): boolean {
+  return type === 'run.event' || type === 'run.log';
+}
+
 /** Query-key roots an event touches (its domain, related domains, plus the activity feed which shows every event). */
 export function domainsOf(type: string): string[] {
+  if (isRunStream(type)) return [];
+  // Live only, never in the activity log.
+  if (type === 'node.heartbeat') return ['nodes'];
   const domain = type.split('.')[0] ?? type;
   const extra: Record<string, string[]> = {
     // Inbox answers move tasks; task and run changes show on the dashboard.
@@ -98,10 +112,6 @@ export function domainTypeOf(event: { type: string; data?: unknown }): string {
 export function eventsUrl(loc: Pick<Location, 'protocol' | 'host'>, sinceSeq: number | null): string {
   const scheme = loc.protocol === 'https:' ? 'wss' : 'ws';
   return `${scheme}://${loc.host}/api/v1/events${sinceSeq !== null ? `?since_seq=${sinceSeq}` : ''}`;
-}
-
-function invalidate(client: QueryClient, roots: Iterable<string>): void {
-  for (const root of roots) void client.invalidateQueries({ queryKey: [root] });
 }
 
 const LiveContext = createContext<LiveState>('connecting');
@@ -182,14 +192,17 @@ export function EventsProvider({ children, enabled }: { children: ReactNode; ena
     let attempt = 0;
     let lastSeq: number | null = null;
     let stopped = false;
-    let pending = new Set<string>();
-    let flush: ReturnType<typeof setTimeout> | undefined;
+    const refresh = new LiveRefresh(client);
+    const onVisible = () => {
+      if (globalThis.document?.visibilityState === 'visible') refresh.shown();
+    };
+    globalThis.document?.addEventListener?.('visibilitychange', onVisible);
     // Socket refused, master up (VM-2094): poll the shown queries instead of waiting for events.
     let poll: ReturnType<typeof setInterval> | undefined;
     const degrade = (on: boolean) => {
       if (on && poll === undefined) {
         poll = setInterval(() => {
-          void client.refetchQueries({ type: 'active' });
+          void client.refetchQueries({ type: 'active' }, { cancelRefetch: false });
           setResync((n) => n + 1);
         }, POLL_MS);
       }
@@ -218,13 +231,7 @@ export function EventsProvider({ children, enabled }: { children: ReactNode; ena
           if (typeof event.seq === 'number') lastSeq = event.seq;
           if (typeof event.type !== 'string') return;
           for (const fn of listeners) fn(event as LiveEvent);
-          for (const d of domainsOf(domainTypeOf(event as LiveEvent))) pending.add(d);
-          flush ??= setTimeout(() => {
-            flush = undefined;
-            const roots = pending;
-            pending = new Set();
-            invalidate(client, roots);
-          }, 150);
+          refresh.touch(domainsOf(domainTypeOf(event as LiveEvent)));
         } catch {
           // not an event envelope
         }
@@ -273,7 +280,8 @@ export function EventsProvider({ children, enabled }: { children: ReactNode; ena
       globalThis.removeEventListener?.('online', online);
       stopped = true;
       clearTimeout(timer);
-      clearTimeout(flush);
+      globalThis.document?.removeEventListener?.('visibilitychange', onVisible);
+      refresh.stop();
       degrade(false);
       socket?.close();
     };
