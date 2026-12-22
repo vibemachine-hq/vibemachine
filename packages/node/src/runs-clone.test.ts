@@ -562,7 +562,8 @@ describe('workspace terminals and scripts clone their repos themselves (VM-971)'
     const wm = new WorkspaceManager(root, undefined, { protocols: ['file'] });
     const runtime = new ViewingRuntime('fake');
     const calls: CloneStepRequest[] = [];
-    const ex = executor(runtime, wm, { cloneStep: hostCloneStep(calls) });
+    // Pass the manager directly so a wrapper cannot hide an unbound afterClone (VM-2335).
+    const ex = executor(runtime, wm, { workspace: wm, cloneStep: hostCloneStep(calls) });
     const TERM = '01M8T00000000000000000CLT1';
     const forTerminal = pushToRemote({ 't.md': 't\n' }, 'for the terminal');
     runtime.script({ hang: true });

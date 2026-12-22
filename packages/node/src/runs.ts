@@ -2276,11 +2276,11 @@ export class RunExecutor {
     secrets: Readonly<Record<string, string>>,
   ): Promise<{ ws: PreparedWorkspace; container: { files?: Record<string, string>; extraHosts?: string[] } }> {
     const runner = this.cloneStepFor(false);
-    const afterClone = this.opts.workspace.afterClone;
+    const workspace = this.opts.workspace;
     const full: PrepareInput = { ...input };
     let extraHost: string | undefined;
     let ca: string | undefined;
-    if (runner && afterClone && readProxyPath(secrets)) {
+    if (runner && workspace.afterClone && readProxyPath(secrets)) {
       const base = await readProxyBase({
         masterUrl: this.opts.masterUrl,
         ca: this.sessionCa(),
@@ -2302,8 +2302,8 @@ export class RunExecutor {
         extraHost = base.tls?.extraHost;
       }
     }
-    let ws = await this.opts.workspace.prepare(full);
-    if (ws.clone && runner && afterClone) {
+    let ws = await workspace.prepare(full);
+    if (ws.clone && runner && workspace.afterClone) {
       const tracker = new CloneStepTracker(() => undefined);
       const output: string[] = [];
       const code = await runner(
@@ -2324,9 +2324,9 @@ export class RunExecutor {
       }
       if (!tracker.started) {
         this.opts.log?.(`${label}: the image ${this.opts.image} has no clone step; the node prepares the repos`);
-        ws = await this.opts.workspace.prepare({ ...full, clone: false });
+        ws = await workspace.prepare({ ...full, clone: false });
       } else {
-        ws = await afterClone(full, ws, { repos: tracker.repos, warnings: tracker.warnings });
+        ws = await workspace.afterClone(full, ws, { repos: tracker.repos, warnings: tracker.warnings });
       }
     }
     return {
