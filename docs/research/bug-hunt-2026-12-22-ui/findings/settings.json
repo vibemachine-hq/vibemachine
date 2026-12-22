@@ -558,6 +558,39 @@
     "packages/web/src/pages/projects/ProjectArchive.tsx"
    ],
    "dup": "None found."
+  },
+  {
+   "severity": "P2",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "SE21",
+   "title": "Skill editor, pipeline editor and Prompt builder: unsaved changes are lost without a question when another skill, section or page is opened",
+   "screen": "Settings > Skills; Project > Automation > a pipeline; Settings > Prompt builder",
+   "steps": "1. Settings > Skills: open an own skill, type into its text, click another skill in the list and then the first one again. 2. Open a pipeline, type a description, follow any link of the project (Board, Automation) and go Back. 3. Settings > Prompt builder: change a switch, open Rules in the section list, then Prompt builder again.",
+   "expected": "The changes are kept, or leaving asks first, as the settings with the shared save bar do since VM-2073.",
+   "actual": "The skill shows its old text, the description is empty, the switch is back. No question and no message, also with a long text. Only the pipeline's own Runs tab keeps the changes.",
+   "cause": "All three keep the draft in component state and unmount: packages/web/src/pages/skills/SkillsPanel.tsx:170 (key id@version, a click on another row replaces the editor), packages/web/src/pages/pipelines/PipelinesPage.tsx with PipelineEditor.tsx, packages/web/src/pages/prompts/PromptBuilder.tsx. Only ui/ConfigEditor.tsx keeps drafts and asks (beforeunload, sessionStorage).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p15-skill-before-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-skill-after-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-pipe-before-phone.png",
+    ".playwright-mcp/hunt/shots/p15-pipe-after-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/skills/SkillsPanel.tsx",
+    "packages/web/src/pages/pipelines/PipelinesPage.tsx",
+    "packages/web/src/pages/prompts/PromptBuilder.tsx"
+   ],
+   "dup": "VM-2588 is the same for Permissions and Rules, VM-2589 is about a change made elsewhere, VM-2682 about the reload after an update. A shared draft store would solve all of them.",
+   "not_duplicate": "other pages and another way to lose the text than VM-2588, VM-2589 and VM-2682"
   }
  ],
  "suspicions": [
@@ -596,7 +629,8 @@
   "Tenth run: a held tool update can be skipped; Install is off while its node is unreachable; the skill editor half of VM-2589 seen in the browser",
   "Eleventh run: leaving the settings while a save runs; the built-in registry's address form; project settings in simple mode at 390 dark (General, Repos & Git, Secrets, Danger zone: read; one setting saved, Reset offered)",
   "Thirteenth run: tool drawer (a tool pin and a Nix pin saved together are both kept), Advanced (Nix), Updates & backups at both widths. Read: ToolDrawer, ToolsSection, AdvancedNix, NodeToolsTab, HeldUpdates, RegistryUsageCard, DatabaseCard, MasterUpdateCard, SecretsTransfer, RunAccessLadder, DeleteProject, Templates, NodeMountsPanel, McpSettings, McpImport, McpForAgents.",
-  "Fourteenth run: Config as code (on, Sync now, off) and Diagnostics while a self-test runs, both at 1280 light and 390 dark. Read: GlobalSettings, AboutSettings, DiagnosticsSettings, SecuritySettings, WhatsNewCard, MemoryStatsCard, ConfigSyncPanel, ConfigChanges, ProjectArchive, PromptOverrides, NodeToolsTab."
+  "Fourteenth run: Config as code (on, Sync now, off) and Diagnostics while a self-test runs, both at 1280 light and 390 dark. Read: GlobalSettings, AboutSettings, DiagnosticsSettings, SecuritySettings, WhatsNewCard, MemoryStatsCard, ConfigSyncPanel, ConfigChanges, ProjectArchive, PromptOverrides, NodeToolsTab.",
+  "Fifteenth run: import dialog, backups delete dialog, leaving the skill editor and the Prompt builder with unsaved changes"
  ],
  "not_covered": [
   "A look at the screenshots of every section except General; layout at 390 px and dark theme of all sections; simple mode everywhere, including the switch of the mode with unsaved changes (the script failed there)",

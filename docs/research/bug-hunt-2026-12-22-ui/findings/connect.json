@@ -219,6 +219,37 @@
     "packages/web/src/pages/integrations/IntegrationsPage.tsx"
    ],
    "dup": "VM-2194 (done) built the routing step."
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "CO9",
+   "title": "Integrations: with more than 50 projects a card says 'Used by -' and Remove says 'No project uses it' for an integration that a later project uses",
+   "screen": "Integrations > any tab (tried on Registry), card and Remove dialog",
+   "steps": "1. Have 54 projects. 2. Add an integration (late-reg) and set it as the registry of the last project. 3. Open Integrations > Registry and look at its card. 4. Press Remove, then Remove again in the dialog.",
+   "expected": "The card and the dialog name the project, as they do for one of the first 50.",
+   "actual": "The card says 'Used by -', the dialog says 'No project uses it. Nothing on the ... side is touched.' The second press is refused: 'Integration late-reg is used by project many-49 (registry): change those roles first.' Both sentences are then in the same dialog. Nothing is lost, because the master refuses.",
+   "cause": "packages/web/src/pages/integrations/IntegrationsPage.tsx:119 and :152 read the roles of projects.slice(0, 50) only, and usedBy() treats the others as not using it.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p15-usedby-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-usedby-phone.png",
+    ".playwright-mcp/hunt/shots/p15-usedby-remove-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-usedby-remove-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/integrations/IntegrationsPage.tsx"
+   ],
+   "dup": "VM-2560 (Remove of an integration in use is always refused) and VM-2562 (a pipeline's deploy target shows 'Used by -') have other causes.",
+   "not_duplicate": "other cause: only the first 50 projects are asked"
   }
  ],
  "suspicions": [
@@ -235,7 +266,8 @@
   "Fourth run: Integrations > MCP, edit drawer with multi-line arguments, a binary install and a pasted secret (1280 light, expert); code of the catalog, drawer, import and project matrix read",
   "Fifth run (1280): MCP import with broken JSON, secrets and skipped servers, Check, Delete with its secret, project matrix",
   "Sixth run: adding a notification channel (test-only provider) with its routing step, provider switch in the add dialog, Add dialogs of Deploy, Trackers and Registry (opened and read), MCP Check all without a node",
-  "Eighth run: Add dialogs of Trackers, Deploy, Registry and Secrets opened; switching the sign-in method and the provider with a typed token (kept for the method, dropped for another provider)"
+  "Eighth run: Add dialogs of Trackers, Deploy, Registry and Secrets opened; switching the sign-in method and the provider with a typed token (kept for the method, dropped for another provider)",
+  "Fifteenth run: notification channel with Add, Add anyway and the routing step; integrations with 54 projects"
  ],
  "not_covered": [
   "Simple mode: nothing checked",

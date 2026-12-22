@@ -1629,6 +1629,65 @@
     "packages/web/src/ui/AnnotateDialog.tsx"
    ],
    "dup": "VM-2585 lists other dialogs that lose what was typed; it does not name this one, and Escape does close those."
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "FL58",
+   "title": "Pipeline editor: one key press in a multi-line tag or commit message joins all its lines, and one in a JSON body turns the body into plain text without 'content-type: application/json'",
+   "screen": "Project > Automation > a pipeline > a git step (tag, merge, set version) and an HTTP step",
+   "steps": "1. Create a pipeline through the API or in the YAML view with a tag step whose message is 'Release 1', an empty line, '- first', '- second', and an HTTP step (POST) with the body {text: deployed}. 2. Open it in the form. 3. Type one character at the end of the message and a space at the end of the body, then Save.",
+   "expected": "The message keeps its lines. The body stays JSON, or the form says that it is sent as text.",
+   "actual": "The message is stored as 'Release 1- first- second!'. The body is stored as a string. Then the master no longer sets 'content-type: application/json' for it, so a service that asks for it (Discord, many webhooks) refuses the call. Every JSON body typed into the form is stored like this.",
+   "cause": "packages/web/src/pages/pipelines/PipelineEditor.tsx:1413: the message is a one-line <input>, which drops line breaks. :1385: the body object is shown with JSON.stringify and comes back as the raw text (parse={(x) => setT({ body: x })}). packages/master/src/pipelines/targets/http.ts:140 sets the header only for an object.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p15-pipe-msg-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-pipe-msg-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/pipelines/PipelineEditor.tsx"
+   ],
+   "dup": "VM-2617 (numbers, commits and variables with several lines), VM-2580 and VM-2582 are other fields of the same editor.",
+   "not_duplicate": "other fields and another cause than VM-2617, VM-2580 and VM-2582"
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "FL59",
+   "title": "Edit task: changing one acceptance criterion splits another one that has several lines into separate criteria",
+   "screen": "Task page or drawer > Edit",
+   "steps": "1. Let a run or the CLI create a task with the acceptance criteria 'One' + line break + 'sub line' and 'Two'. 2. Press Edit and type one character at the end of the acceptance field. 3. Save.",
+   "expected": "Two criteria, the second one changed.",
+   "actual": "Three criteria: 'One', 'sub line' and 'Two!'. Agents write such criteria with sub points. A change of another field (the title) keeps them.",
+   "cause": "packages/web/src/pages/board/model.ts:723 joins the criteria with line breaks for the text field and :773 takes every line of it as a criterion, so a line break inside a criterion cannot be told from the end of one.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p15-acc-split-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-acc-split-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/model.ts",
+    "packages/web/src/pages/board/TaskForm.tsx"
+   ],
+   "dup": "VM-2586 has the same mistake for the arguments of an MCP server.",
+   "not_duplicate": "another form than VM-2586"
   }
  ],
  "suspicions": [
@@ -1677,10 +1736,6 @@
    "why_unconfirmed": "Only read: ui/csv.tsx writes plain UTF-8. Excel was not available."
   },
   {
-   "title": "Integrations: 'Used by' and the Remove dialog look at the roles of the first 50 projects only, so with more projects an integration in use may read as unused",
-   "why_unconfirmed": "Only read in the code: integrations/IntegrationsPage.tsx:119 and :152 (projects.slice(0, 50)). Not tried with 51 projects, nor whether the master refuses the removal."
-  },
-  {
    "title": "Chat, card of a followed job or run: Stop ends the run with one click, while the run page asks first",
    "why_unconfirmed": "Only read: transcript/ProgressRequestCard.tsx. It may be intended; SPEC section 10 was not compared."
   },
@@ -1719,12 +1774,14 @@
   "Eleventh run: typing with real key presses into about 590 fields of the screens and their New/Add/Edit dialogs (1280 light, expert); opening, tabbing through and closing about 80 dialogs and menus with the keyboard; attachments of a task (add, remove, non-Latin names); push devices",
   "Twelfth run: chat request cards of every kind (form, questions, plan tried; the others read), bulk actions of the inbox, long press on a phone, queued messages, dialogs of pipeline rows (1280 light and 390 dark, expert)",
   "Thirteenth run: Needs me with the project filter at both widths. Read: NeedsMePage, QuestionGroup, ReasonDialog, Confirmations, SessionMenu, Composer, AccountAddLogin, FirstProjectFields, ModelPicker, scheduler.",
-  "Fourteenth run: Runs tab, Flaky tests card with 13 seeded tests, and the old links into the Automation tab, both at 1280 light and 390 dark. Read: ProjectFrame, AuthGate, CycleMetrics, FlakyTests, ModelScorecard, Reviews, RepoAccess, UiShots, DesignScreens, activity, RunProfile, limitPace, commands, markdown, Transcript."
+  "Fourteenth run: Runs tab, Flaky tests card with 13 seeded tests, and the old links into the Automation tab, both at 1280 light and 390 dark. Read: ProjectFrame, AuthGate, CycleMetrics, FlakyTests, ModelScorecard, Reviews, RepoAccess, UiShots, DesignScreens, activity, RunProfile, limitPace, commands, markdown, Transcript.",
+  "Fifteenth run, both masters (1280 light, 390 dark): reload after an update in five editors, a runbook from its form to its chat, a pipeline run on a node with Cancel and its page, type filter chips of the inbox, Stop dialog, attachments and Annotate; edit round trips (all fields set through the API, one changed in the form, then compared) of pipelines, runbooks, tasks and lanes"
  ],
  "not_covered": [
   "Runbook runs; workbench terminal, browser and containers with a live node (need Docker); workbench Files with a copy of a repo",
   "Pipelines: tag, CI, milestone and schedule triggers that really fire",
   "A message to a sleeping chat whose node is unreachable (the second way into FL29)",
-  "Undo of an attachment through History; simple mode of these pages"
+  "Undo of an attachment through History; simple mode of these pages",
+  "Fifteenth run: acceptance with several lines in the milestone form (only tried for tasks); the end of a pipeline step (the test node has no Docker, the step was cancelled)"
  ]
 }
