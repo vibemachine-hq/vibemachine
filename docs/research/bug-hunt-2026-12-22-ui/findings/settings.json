@@ -609,10 +609,6 @@
   {
    "title": "Node page > Tools: the error of an earlier action stays after a later one worked, and 'Updating <tool>...' is never taken back",
    "why_unconfirmed": "Only read: tools/NodeToolsTab.tsx:185 and :84."
-  },
-  {
-   "title": "Settings > Security: a new password of 16 equal letters is called 'strong'",
-   "why_unconfirmed": "Only read: SecuritySettings.tsx:25 counts only length and kinds of characters. Cosmetic."
   }
  ],
  "covered": [

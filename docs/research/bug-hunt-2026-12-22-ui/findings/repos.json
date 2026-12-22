@@ -512,6 +512,65 @@
    ],
    "dup": "VM-2240 only shares words with it (rights on the Jobs page), VM-2291 is about when mirrors are pushed. Seen at 1280 light and 390 dark.",
    "not_duplicate": true
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "RE19",
+   "title": "Mirrors > Push now: for a one-way mirror the dialog promises a push 'without force', although a mirror branch that differs is overwritten",
+   "screen": "Project settings > Repos & Git > repo details > Mirrors > Push now",
+   "steps": "1. Give a repo a mirror and switch 'One-way mirror' on. 2. Press Push now at the mirror and read the dialog.",
+   "expected": "For a one-way mirror the dialog says that commits which exist only on the mirror are overwritten, as the mirror's own form does.",
+   "actual": "The dialog reads 'A job scans the new commits for secrets, then pushes main to <url> without force.', the same text as for an ordinary mirror. The job resets the mirror's branch when it differs.",
+   "cause": "packages/web/src/pages/repos/Mirrors.tsx:490 has one text for both kinds. packages/master/src/git/mirrors.ts:409 skips the refusal when mirror.force is true and :487 pushes with --force-with-lease.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p16-mirror-push-desktop.png",
+    ".playwright-mcp/hunt/shots/p16-mirror-push-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/repos/Mirrors.tsx"
+   ],
+   "dup": "vibem task similar found nothing about this text."
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "RE20",
+   "title": "Repos & Git says 'never pushed' about a mirror that was pushed, and 'No open pull request' although one is open, once 100 newer entries exist",
+   "screen": "Project settings > Repos & Git: Mirrors, Pull requests and issues",
+   "steps": "1. A repo with two mirrors: 'backup' is pushed by hand once, 'second' after every merge. 2. After 100 more pushes of 'second' open the repo's details. 3. A project with one open pull request and 100 newer merged ones (or synced issues): look at the card 'Pull requests and issues'. The test wrote the jobs and links into the database of the throwaway master.",
+   "expected": "The mirror shows its last push and its scan; the card lists the open pull request.",
+   "actual": "'backup' reads 'not scanned yet - never pushed' although it was pushed two days ago. The card reads 'Open pull requests - 0 - No open pull request.' although number 1 is open and waits for a merge. Nothing says that only the newest 100 were looked at.",
+   "cause": "packages/web/src/pages/repos/Mirrors.tsx:40 reads the newest 100 mirror_push jobs of the whole project and mirrorStatus() (repos/model.ts:239) takes a mirror without a job among them as never pushed. pages/repos/Reviews.tsx:36 reads the newest 100 git links, issues included, and filters the open ones out of these.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p16-mirror-never-desktop.png",
+    ".playwright-mcp/hunt/shots/p16-no-open-pr-desktop.png",
+    ".playwright-mcp/hunt/shots/p16-no-open-pr-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/repos/Mirrors.tsx",
+    "packages/web/src/pages/repos/Reviews.tsx"
+   ],
+   "dup": "The class of VM-2537 (lists that stop at a fixed number of rows); here the page states something wrong.",
+   "not_duplicate": "VM-2537 is about lists without a way to older rows; these two say 'never' and 'none'"
   }
  ],
  "suspicions": [
@@ -522,10 +581,6 @@
   {
    "title": "'Use existing secret' offers the master's own keys (VIBEM_VAPID_KEYS) as a repo credential",
    "why_unconfirmed": "Seen in the list; it was not tried whether the master accepts it."
-  },
-  {
-   "title": "Mirror > Push now says 'without force' for a one-way mirror too",
-   "why_unconfirmed": "Only read: repos/Mirrors.tsx PushDialog; master/src/git/mirrors.ts resets a diverged one-way mirror with a lease. The tenth run tried an ordinary mirror only."
   }
  ],
  "covered": [

@@ -1688,6 +1688,69 @@
    ],
    "dup": "VM-2586 has the same mistake for the arguments of an MCP server.",
    "not_duplicate": "another form than VM-2586"
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "both",
+   "repro": 2,
+   "id": "FL60",
+   "title": "Dates and durations are written differently in a few places: 'Dec 15' beside '15 Dec' on Usage, '22/12/2026, 22:56:14' in tooltips, '1 min 60 s' in transcripts",
+   "screen": "Usage > Efficiency, Inbox (tooltips), Import a project, run transcript",
+   "steps": "1. Open Usage and compare the chart 'Per day' in Efficiency with the charts above it. 2. In the inbox hold the mouse over the age of an item. 3. Transcript: a group of tool calls that took 119.7 seconds (only read in the code).",
+   "expected": "One way to write dates and durations, as in the rest of the UI ('15 Dec', '22 Dec 2026, 20:55', '2 min').",
+   "actual": "Usage shows '15 Dec' and 'Dec 15' on one page. The tooltips of inbox items, answers, health, danger switches and the date in the import dialog follow the language of the browser with seconds, so an American browser shows 12/22/2026. The group header of the transcript rounds the seconds after the minutes are cut and can say '1 min 60 s' or '60 s'.",
+   "cause": "packages/web/src/pages/usage/EfficiencySection.tsx:58 uses en-US. toLocaleString() without a locale: InboxPage.tsx:1936 and 2757, inbox/InboxGroups.tsx:144, NodesPage.tsx:1332, ui/DangerSwitches.tsx:177, 194 and 204, ui/HealthStrip.tsx:53, projects/ProjectArchive.tsx:380. transcript/Transcript.tsx:689 rounds the seconds after Math.floor of the minutes.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p16-dates-desktop.png",
+    ".playwright-mcp/hunt/shots/p16-dates-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/usage/EfficiencySection.tsx",
+    "packages/web/src/transcript/Transcript.tsx",
+    "packages/web/src/pages/InboxPage.tsx",
+    "packages/web/src/ui/**"
+   ],
+   "dup": "vibem task similar found only finished cosmetics tasks."
+  },
+  {
+   "severity": "P2",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "both",
+   "repro": 2,
+   "id": "FL61",
+   "title": "Long chats lose the owner's messages: only the newest 200 of a session are shown, older ones vanish and only the agent's answers stay; chats lose their titles after 500 messages in the project",
+   "screen": "Controller chat, project chats, run page transcript (/controller, /projects/<slug>/controller)",
+   "steps": "1. Take a controller session with more than 200 messages from the owner or the system (the test wrote 230 run.input events into the database of the throwaway master). 2. Open the chat and scroll to its start. 3. For the titles: the project gets 500 newer messages, all chats and the controller together. Look at the Chats list.",
+   "expected": "Every message of the conversation is shown, or older ones load on demand as the transcript does. A chat keeps the title made from its first message.",
+   "actual": "The conversation starts with 'hunt message 31': the first 30 messages are gone without a word, and the counter says Messages 203. Answers of the agent from that time stay, so they answer nothing. The master's own messages to a controller (events, answers from the inbox) are run.input events too and use up the 200. In the Chats list 'Why does the checkout page reload twice ...' becomes 'Chat TK5FH4' once the project has 500 newer messages, even when all of them belong to the controller. The titles were seen at 1280 only.",
+   "cause": "The transcript lacks the owner's messages; the page merges them in from the activity log: packages/web/src/pages/controller/ControllerChat.tsx:1260 and packages/web/src/transcript/owner.ts:278 read limit 200 without following next_cursor, and pages/chats/ChatsPage.tsx:90 reads the newest 500 run.input events of the project for all titles. By the code they also disappear when activity.retention_days (180) removes the events.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p16-owner200-phone.png",
+    ".playwright-mcp/hunt/shots/p16-owner200-desktop.png",
+    ".playwright-mcp/hunt/shots/p16-chat-titles-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/transcript/owner.ts",
+    "packages/web/src/pages/controller/ControllerChat.tsx",
+    "packages/web/src/pages/chats/ChatsPage.tsx"
+   ],
+   "dup": "The class of VM-2537 (lists that stop at a fixed number of rows), but here a conversation loses its content.",
+   "not_duplicate": "VM-2537 names lists; this is the text of a conversation and needs another fix"
   }
  ],
  "suspicions": [
@@ -1742,18 +1805,6 @@
   {
    "title": "Chat, button of the waiting requests: its name reads '1 follow-ups armed, 1 requests open'",
    "why_unconfirmed": "Only read: transcript/RequestsButton.tsx label. Cosmetic, also the tooltip."
-  },
-  {
-   "title": "Usage > Efficiency writes days as 'Dec 22', all other pages as '22 Dec'",
-   "why_unconfirmed": "Only read: usage/EfficiencySection.tsx:58 uses en-US. Cosmetic."
-  },
-  {
-   "title": "Transcript, group of tool calls: a duration just under two minutes reads '1 min 60 s'",
-   "why_unconfirmed": "Only read: Transcript.tsx:692 rounds the seconds after the minutes were cut. Cosmetic."
-  },
-  {
-   "title": "Pull requests and issues card: 'Open pull requests - N' counts only among the first 100 links of the project",
-   "why_unconfirmed": "Only read: repos/Reviews.tsx:36 (limit 100). The class of VM-2537; not tried with more than 100, nor was the order of the answer looked up."
   }
  ],
  "covered": [

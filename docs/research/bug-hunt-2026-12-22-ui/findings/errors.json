@@ -537,18 +537,6 @@
   {
    "title": "History > Undo deletes a task of a project that is in the trash, although such a project should be frozen",
    "why_unconfirmed": "Seen once: HG-1 of the trashed project was in the plan as 'delete' and answered 404 afterwards. A master matter, not looked up."
-  },
-  {
-   "title": "Board: ?milestone=<deleted id> shows the filter chip 'Milestone: ?' and an empty board",
-   "why_unconfirmed": "Opened once at 1280; it can be cleared, so it may be good enough."
-  },
-  {
-   "title": "Command palette: a transcript hit of the Controller opens /projects/<id>/runs/<id> instead of /controller, which Search does",
-   "why_unconfirmed": "Code reading only: paletteOptions() calls hitHref() without the `internal` argument (shell/CommandPalette.tsx)."
-  },
-  {
-   "title": "Dates in some tooltips and in the import dialog follow the browser's language ('22/12/2026, 20:49:44') while all other dates read '22 Dec, 20:41'",
-   "why_unconfirmed": "One place seen (import dialog); the others only read: toLocaleString() without a locale in NodesPage.tsx:1332, InboxPage.tsx:1936 and 2757, InboxGroups.tsx:144, DangerSwitches.tsx:177 to 204, HealthStrip.tsx:53. Cosmetic."
   }
  ],
  "covered": [

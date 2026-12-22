@@ -169,16 +169,70 @@
     "packages/web/src/pages/InboxPage.tsx"
    ],
    "dup": "Nothing on it. Sent as key events in Chromium, not typed on a real keyboard. Seen on two masters, light and dark."
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "both",
+   "repro": 2,
+   "id": "LE8",
+   "title": "Screen readers: Glossary and Share have two h1 headings, Glossary a second main region, the Projects table header has no cells, and a hidden 'cycle' button takes the focus in Settings",
+   "screen": "/glossary, /share, /projects, /settings?section=general",
+   "steps": "1. List the headings and main landmarks of /glossary and /share. 2. /projects at 1280: look at the header row of the table. 3. /settings?section=general: Tab to the word 'cycle' of the setting Work cycle.",
+   "expected": "One h1 and one main region per page; table rows with cells or no table roles; every focus stop has a name for a screen reader.",
+   "actual": "/glossary has h1 'Glossary' and h1 'VibeMachine glossary' and a main inside the main; /share has h1 'Share' and 'Share to VibeMachine'. The header of the Projects table is a role=row outside any table and without cells. In 'Work cycle' the glossary button 'cycle' sits in an element with aria-hidden=true, so the keyboard stops on something a screen reader does not announce.",
+   "cause": "packages/web/src/ui/Glossary.tsx:226 and pages/SharePage.tsx:62 repeat the page title of shell/Shell.tsx:671. pages/ProjectsPage.tsx:266 sets role=row on a plain grid. ui/SettingField.tsx:1803 hides the last word of a label, and GlossaryText turns that word into a button.",
+   "shots": [],
+   "paths": [
+    "packages/web/src/ui/Glossary.tsx",
+    "packages/web/src/pages/SharePage.tsx",
+    "packages/web/src/pages/ProjectsPage.tsx",
+    "packages/web/src/ui/SettingField.tsx"
+   ],
+   "dup": "VM-2056 (done) fixed the double h1 of the project pages and Settings; these two pages were not part of it."
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "both",
+   "repro": 2,
+   "id": "LE9",
+   "title": "Windows high contrast (forced colours): every on/off switch is invisible and the bars of the usage charts are missing",
+   "screen": "every page with switches, for example Settings > Automations; Usage",
+   "steps": "1. Turn on a Windows contrast theme, or emulate forced-colors: active in the browser's developer tools. 2. Open /settings?section=automations. 3. Open /usage.",
+   "expected": "Switches show an outline and their state, charts show their bars.",
+   "actual": "The place of each switch is empty, so nobody can see that there is one or whether it is on. The chart 'Cost per day' is an empty box. Text, buttons, fields and checkboxes are fine.",
+   "cause": "packages/web/src/pages/controls.tsx:116 and 155 draw track and knob only with background colours, which forced colours replace by the page colour; the bars in pages/UsagePage.tsx are spans with a background too. There is no forced-colors rule in the CSS (border, or forced-color-adjust: none).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p16-forced-switch-desktop.png",
+    ".playwright-mcp/hunt/shots/p16-forced-usage-desktop.png",
+    ".playwright-mcp/hunt/shots/p16-forced-switch-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/controls.tsx",
+    "packages/web/src/pages/UsagePage.tsx"
+   ],
+   "dup": "vibem task similar found nothing."
   }
  ],
  "suspicions": [
   {
    "title": "Phones, expert mode: node, account and project links inside cards are 16 to 19 px high (Runs cards, Jobs cards, Board list, History task link); beside them the whole card opens something else, so a near miss opens the run or job",
    "why_unconfirmed": "Measured once by the sweep with the e2e touch-target function at 390 light; not reproduced a second time and not checked by tapping. DESIGN section 6 asks for 44 px; ENTITY_HIT (ui/EntityLink.tsx) exists for this and is not used there."
-  },
-  {
-   "title": "Glossary and Share pages have two h1 headings (the class of VM-2056)",
-   "why_unconfirmed": "Sweep result only, effect not judged."
   },
   {
    "title": "Simple mode: a controller chat that is awake but does nothing reads 'working', the same word as a chat that works on a turn",

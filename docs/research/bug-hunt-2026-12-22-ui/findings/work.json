@@ -646,13 +646,65 @@
    ],
    "dup": "None found. VM-2479 and VM-2482 are about the work of a terminal that ends, in the master.",
    "not_duplicate": "nothing on reconnecting while a terminal is open"
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "simple",
+   "repro": 2,
+   "id": "WO24",
+   "title": "Setup wizard: the red error of a refused project stays on the Ready check after Skip, below 'Start the first run'",
+   "screen": "Setup wizard, steps First project and Ready check",
+   "steps": "1. In the setup wizard let Create project fail (the test answered the first request with 503 'The master is restarting.'). 2. Press Skip.",
+   "expected": "The next step starts without the error of the step that was skipped.",
+   "actual": "The Ready check shows 'The master is restarting.' in red below 'Start the first run - 4 missing', as if the start had failed. It stays there.",
+   "cause": "packages/web/src/auth/SetupWizard.tsx:405 shows setup.error ?? createProject.error ?? createTask.error on every step; Skip and Back do not reset the mutations.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p16-wizard-error-desktop.png",
+    ".playwright-mcp/hunt/shots/p16-wizard-error-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/auth/SetupWizard.tsx"
+   ],
+   "dup": "VM-2524 and VM-2525 are about other parts of the wizard."
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "simple",
+   "repro": 2,
+   "id": "WO25",
+   "title": "Dashboard, 'Get to the first run': when the only task is in the backlog, the last step has no button and does not say what is missing",
+   "screen": "Dashboard (/), first run card",
+   "steps": "1. Fresh install, finish the wizard with 'Finish later'. 2. Add an AI account and a project with one task whose status is backlog (New task > More fields). 3. Open the dashboard.",
+   "expected": "The step says that no task is ready and leads to it, or First task does not count as done.",
+   "actual": "'4 of 5 done' and the last step 'Ready check and first run - An agent works on the task and hands it over for review.' without a button, a ready check or a reason. By the code the same happens when the only task is blocked or failed, for example after a first run that failed.",
+   "cause": "packages/web/src/pages/FirstRunChecklist.tsx:200 takes only a task with status ready; without one the ready check at :283 is not rendered, and the step 'run' has a button only for an active run (:272). The step First task counts every task.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p16-checklist-desktop.png",
+    ".playwright-mcp/hunt/shots/p16-checklist-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/FirstRunChecklist.tsx"
+   ],
+   "dup": "vibem task similar found only the finished VM-1750."
   }
  ],
  "suspicions": [
-  {
-   "title": "Setup wizard: the red error of a refused project stays on the Ready check after Skip (SetupWizard.tsx:405 shows createProject.error on every step)",
-   "why_unconfirmed": "Seen once, with a refusal injected by the test script; the master itself gives a used name a -2 slug."
-  },
   {
    "title": "Pipeline runs (50) and earlier controller sessions (50) stop silently like History and Jobs (WO9)",
    "why_unconfirmed": "Read in the code only; named in the task of WO9 as places to check."
@@ -684,10 +736,6 @@
   {
    "title": "Workbench > Terminal on a phone: the Paste key sends several lines as typed input, so a shell runs each line at once",
    "why_unconfirmed": "Only read: TerminalPane.tsx:563 sends the clipboard text itself and not through the paste function of xterm, which marks it as pasted."
-  },
-  {
-   "title": "First run checklist: when the only tasks are in the backlog, blocked or failed, the last step 'Ready check and first run' is the next one but has no button",
-   "why_unconfirmed": "Only read: FirstRunChecklist.tsx:272 and :283 need an active run or a ready task."
   }
  ],
  "covered": [

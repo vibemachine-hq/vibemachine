@@ -252,12 +252,7 @@
    "not_duplicate": "other cause: only the first 50 projects are asked"
   }
  ],
- "suspicions": [
-  {
-   "title": "Project settings > MCP: a name under 'Enabled but not in the catalog' can only be removed by Reset, which also drops the project's other choices of that mode",
-   "why_unconfirmed": "Only read: ProjectMcp.tsx lists the missing names as text, and toggled() keeps them."
-  }
- ],
+ "suspicions": [],
  "covered": [
   "Integrations: all eight tabs loaded at 1280 light and 390 dark, expert mode: overflow and raw-text heuristics and console clean; screenshots looked at only for Git (1280), Registry (1280) and AI (1280, 390)",
   "Integrations > Git > Add integration with a Gitea stand-in (1280 light, partly 390 dark): test 401, missing scopes, edited after and during a test, double click on Test and Add, 409 on save, failed test after save, Remove from the Git providers list",
