@@ -44,9 +44,11 @@ changes to delicate code and nobody has hunted in them yet. Then go through the 
    `buildApp()` plus `app.inject`, the fake node transport and runtimes, real `git` in a temp dir);
    `docs/research/bug-hunt-2026-12-15-core/repro/*.test.ts` has worked examples. Fake clocks, never fixed sleeps.
    For shell scripts a test may run the script with stub commands on PATH in a temp dir.
-3. Run tests only with `docs/research/bug-hunt-2026-12-22-core/tools/vt.sh [-t <name>] <file>...`. It runs every file you name as its own process, at the
-   same time, at most 4 across all reviewers, 120 s each. So pass several files in one call instead of one call each.
-   It prints a short result and keeps the full log in `/tmp/hunt/logs/`. It works for product tests too.
+3. Run tests only with `docs/research/bug-hunt-2026-12-22-core/tools/vt.sh [-t <name>] <file>...`. It runs all files of a call in one
+   vitest process with a fresh worker per file, on up to 4 of the 6 worker slots all reviewers share. So pass several files
+   in **one** call: twice as fast as one call each. It prints a short result per file and keeps the full log of each in
+   `/tmp/hunt/logs/<file>.log`. It works for product tests too. A repro should take seconds: simulate time with a fake
+   clock and as few ticks as the defect needs.
 4. **Try to refute it** before you report. Can production reach the state your test sets up, through the real
    callers? Is there a guard elsewhere (route, service, startup sweep, a later tick)? Is it documented as intended?
    What you cannot reproduce or show line by line is "unconfirmed", not a finding.

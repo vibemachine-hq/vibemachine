@@ -15,6 +15,6 @@ The hunter was cut off by the account's usage limit before it wrote its notes. T
 
 Files of the area its commands never opened:
 
-- `packages/cli/src/commands`: chat-requests, containers, core, doctor, forge, index, knowledge, pipelines, system, test-machines
+- `packages/cli/src/commands`: chat-requests, containers, core, doctor, forge, index, knowledge, system, test-machines
 - `packages/cli/src`: bin, bundle-entry, command-lint
 - `packages/shared/src/client`: uuid

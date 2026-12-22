@@ -1,0 +1,160 @@
+/**
+ * VM-2222: a message that reaches a controller session through `RunService.controllerInput` (the owner's answer to a chat
+ * request, a live inbox answer, a fired follow-up, `POST /runs/:id/input`) is lost when the turn it starts fails on the
+ * account's usage limit: only messages sent through `controllerSend` are remembered for the queue.
+ * Expected: SPEC §16 "Controllers at their usage limit" (VM-645): "a message to a project or the global controller is
+ * never lost to a usage limit … when the controller's turn fails on the limit, what the turn got and what waited in the
+ * session's queue go back into it (marked "again")".
+ */
+import { randomBytes } from 'node:crypto';
+import type { Node, Project, Run } from '@vibem/shared';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { AccountService } from '../../../../packages/master/src/accounts/index.js';
+import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
+import { EventBus } from '../../../../packages/master/src/events/bus.js';
+import { ChatForms } from '../../../../packages/master/src/runs/chat-forms.js';
+import { ChatRequests, sessionOpen } from '../../../../packages/master/src/runs/chat-requests.js';
+import { RunService, type RunDispatcher } from '../../../../packages/master/src/runs/service.js';
+import { SecretVault } from '../../../../packages/master/src/secrets/vault.js';
+import { memoryDb } from '../../../../packages/master/test/db.js';
+
+const RESET = '2026-12-22T17:00:00.000Z';
+let nowMs: number;
+let mdb: MasterDatabase;
+let accounts: AccountService;
+let svc: RunService;
+let shop: Project;
+let sent: { kind: string; run: string; text: string }[];
+
+beforeEach(() => {
+  nowMs = Date.parse('2026-12-22T16:25:00.000Z');
+  mdb = memoryDb();
+  const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+  const vault = new SecretVault({ repos: mdb.repos, key: randomBytes(32) });
+  vault.put({ name: 'CLAUDE_A', value: 'sk-ant-oat01-abcdef' }); // secret-scan: allow (fake)
+  accounts = new AccountService({ db: mdb, repos: mdb.repos, vault, events, now: () => nowMs });
+  accounts.create({ provider: 'claude', name: 'claude-a', kind: 'subscription', secret: 'CLAUDE_A' }, 'owner');
+  const n: Node = mdb.repos.nodes.create({ name: 'pi', url: 'http://pi', arch: 'arm64' } as never);
+  mdb.repos.nodes.recordHeartbeat(n.id, { runtimes: ['docker'] });
+  mdb.repos.nodes.update(n.id, { status: 'ready' } as never);
+  shop = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
+  sent = [];
+  svc = new RunService({ db: mdb, repos: mdb.repos, accounts, events, now: () => nowMs });
+  svc.setDispatcher({
+    start: async (r: Run, opts?: { message?: string }) =>
+      void sent.push({ kind: 'start', run: r.id, text: opts?.message ?? '' }),
+    stop: async () => true,
+    input: async (r: Run, text: string) => void sent.push({ kind: 'input', run: r.id, text }),
+    takeover: async () => true,
+    resume: async (r: Run, text: string) => void sent.push({ kind: 'resume', run: r.id, text }),
+  } as unknown as RunDispatcher);
+});
+afterEach(() => {
+  svc.stopPendingDelivery();
+  mdb.close();
+});
+
+const settle = () => new Promise((r) => setTimeout(r, 20));
+const stored = (id: string) => mdb.repos.runs.get(id) as Run;
+
+/** A controller session whose first turn ended well: it runs and waits for the next message. */
+async function session(): Promise<Run> {
+  const out = await svc.controllerSend(shop, 'plan the release', 'owner');
+  mdb.repos.runs.update(out.run!.id, { status: 'running', session_ref: 'S1' } as never);
+  svc.onRunEvents(out.run!.id, [{ kind: 'text' }, { kind: 'result', ok: true }] as never);
+  return stored(out.run!.id);
+}
+
+/** The turn is refused on the 5-hour limit: account state first, then the run's events (as transcript ingest does). */
+async function limitTurn(run: Run): Promise<void> {
+  const evs = [
+    { kind: 'limit', scope: 'five_hour', resetAt: RESET, message: "You've hit your session limit" },
+    { kind: 'result', ok: false },
+  ];
+  accounts.observe(stored(run.id), evs[0] as never);
+  svc.onRunEvents(run.id, evs as never);
+  await settle();
+}
+
+describe('a turn that fails on the usage limit', () => {
+  it('control: a message sent through the controller route is held for the reset', async () => {
+    const run = await session();
+    await svc.controllerSend(shop, 'use port 3118', 'owner');
+    expect(sent.at(-1)).toMatchObject({ kind: 'input', text: 'use port 3118' });
+    await limitTurn(run);
+    expect(mdb.repos.controllerPending.list(shop.id).map((m) => m.text)).toEqual(['use port 3118']);
+  });
+
+  it('a message sent to the session itself (POST /runs/:id/input, a live answer) is held for the reset too', async () => {
+    const run = await session();
+    await svc.controllerInput(stored(run.id), 'The owner answered inbox item X: use port 3118', 'system');
+    expect(sent.at(-1)).toMatchObject({ kind: 'input', run: run.id });
+    await limitTurn(run);
+    expect(mdb.repos.accounts.list()[0]).toMatchObject({ state: 'limited' });
+    expect(mdb.repos.controllerPending.list(shop.id).map((m) => m.text)).toEqual([
+      'The owner answered inbox item X: use port 3118',
+    ]);
+  });
+
+  it('with another account free, the message goes to the fresh session there instead of vanishing with the old one', async () => {
+    const run = await session();
+    new SecretVault({ repos: mdb.repos, key: randomBytes(32) }).put({ name: 'CLAUDE_B', value: 'sk-ant-oat01-b' }); // secret-scan: allow (fake)
+    accounts.create({ provider: 'claude', name: 'claude-b', kind: 'subscription', secret: 'CLAUDE_B' }, 'owner');
+    await svc.controllerInput(stored(run.id), 'deploy it now', 'owner');
+    sent.length = 0;
+    await limitTurn(run);
+    // The old session was ended for the move …
+    expect(stored(run.id).reason).toMatch(/^refreshed \(moved to claude-b/);
+    // … so the message must have started the fresh one.
+    expect(sent.filter((s) => s.kind === 'start').map((s) => s.text.includes('deploy it now'))).toEqual([true]);
+  });
+
+  it('an edited message (Stop and edit, VM-1415): the new text is held, not the one the owner took back', async () => {
+    const run = await session();
+    await svc.controllerSend(shop, 'deploy the shop to production', 'owner');
+    const old = svc.inputs(stored(run.id)).items.at(-1)!;
+    // The reply in progress is stopped: the node lets the session go, then the edited text resumes it.
+    const edited = svc.rerunInput(stored(run.id), old.id, 'deploy the shop to staging', 'owner', true);
+    await settle();
+    svc.idle(stored(run.id), 'reply stopped by owner', 'system');
+    await edited;
+    await settle();
+    expect(sent.at(-1)).toMatchObject({ kind: 'resume', text: expect.stringContaining('to staging') });
+    mdb.repos.runs.update(run.id, { status: 'running' } as never);
+    await limitTurn(run);
+    const held = mdb.repos.controllerPending.list(shop.id).map((m) => m.text);
+    expect({
+      staging: held.some((t) => t.includes('to staging')),
+      production: held.some((t) => t.includes('to production')),
+    }).toEqual({ staging: true, production: false });
+  });
+
+  it("the owner's answer to a question window is not lost: it is answered for good, so it cannot be given again", async () => {
+    const run = await session();
+    const requests = new ChatRequests({
+      repos: mdb.repos,
+      forms: new ChatForms({ repos: mdb.repos }),
+      now: () => nowMs,
+      // As app.ts wires it: an open session gets the answer through controllerInput.
+      deliver: async (r, project, text, actor, attachments = []) =>
+        sessionOpen(r)
+          ? svc.controllerInput(r, text, actor, attachments)
+          : svc.controllerSay(project, text, actor, attachments),
+    });
+    const req = requests.create(
+      run.id,
+      {
+        kind: 'questions',
+        spec: { title: 'Deploy setup', questions: [{ id: 'port', question: 'Which port?', options: ['3118', '3117'] }] },
+      } as never,
+      { kind: 'owner' } as never,
+      `controller:${shop.id}`,
+    );
+    const done = await requests.answer(req.id, { answers: { port: { selected: ['3118'] } } }, 'owner');
+    expect(done.state).toBe('answered');
+    const answer = sent.at(-1)!.text;
+    expect(answer).toContain('3118');
+    await limitTurn(run);
+    expect(mdb.repos.controllerPending.list(shop.id).map((m) => m.text)).toEqual([answer]);
+  });
+});

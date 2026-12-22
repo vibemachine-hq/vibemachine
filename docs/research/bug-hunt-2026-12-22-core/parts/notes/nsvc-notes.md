@@ -11,13 +11,24 @@ The hunter was cut off by the account's usage limit before it wrote its notes. T
 - `packages/node/src`: join, agent, data-dir, capabilities, tools, catalog, platforms, arch, nix, macos
 - `packages/node/src/host`: darwin
 
+## Read, no defect found (fourth run, the lead)
+
+- `packages/master/src/nodes`: exec, docker-actions, mounts, node-log, master-history, resource-history, agent-memory, vram,
+  orphans (besides VM-2337), thermal (besides its candidate); `doctor/service.ts`, `doctor/watch.ts`; `inbox/health.ts`.
+- `packages/shared/src/config/cron.ts` with daylight saving; `db/repositories/idempotency.ts` and its use in `api/register.ts`.
+
 ## Not reached
 
 Files of the area its commands never opened:
 
-- `packages/master/src/nodes`: agent-memory, bootstrap-url, docker-actions, event-loop, exec, index, local, master-history, mounts, node-image, node-log, provision-agent, provision-evidence, provision-inspect, resource-history, thermal, vram
+- `packages/master/src/nodes`: bootstrap-url, event-loop, index, local, node-image, provision-agent, provision-evidence, provision-inspect
 - `packages/master/src/tls`: node-tls, polyglot, x509
-- `packages/master/src/doctor`: checks, index, live, local, service, watch
+- `packages/master/src/doctor`: checks, index, live, local
 - `packages/master/src/observability`: context, index, master-log, master-metrics, metrics
 - `packages/node/src/host`: detect, runtime, setup
 - `packages/node/src/probe`: client, inventory, main, sea-entry, ws
+
+## Leads
+
+- `nodes/node-log.ts` `redactStream()` decodes each chunk of a followed node log by itself: a letter cut by a chunk border
+  shows as a broken character, as in VM-2326 for command output. Not tested.
