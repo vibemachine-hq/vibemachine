@@ -1,7 +1,7 @@
 # inst: install, macOS, tools, updates, release scripts (VM-2222), stopped early 2026-12-22 11:2x UTC
 
 ## Proven (JSON written, repro fails for the right reason, control passes)
-- `inst-macos-curl-pipe-install-stops` (P1): install.sh:969, `compose run` eats the piped script on macOS; exit 0, nothing started. Real-client check: `/var/tmp/inst-hunt/fakedocker/server.mjs <socket> <log>` is a fake Docker API; point `DOCKER_HOST` at the socket and pipe text into `docker-compose run --rm --no-deps -T …` (0 of 400 lines left; `run -d` leaves all 400).
+- `inst-macos-curl-pipe-install-stops` (P1): install.sh:969, `compose run` eats the piped script on macOS; exit 0, nothing started. Real-client check: `tools/fake-docker-api.mjs <socket> <log>` is a fake Docker API; point `DOCKER_HOST` at the socket and pipe text into `docker-compose run --rm --no-deps -T …` (0 of 400 lines left; `run -d` leaves all 400).
 - `inst-rerun-resets-port` (P2): install.sh:83, 717, 906-908, a re-run without `--port` moves the master to 3100.
 
 ## Leads: suspected from reading only, no repro written, no JSON

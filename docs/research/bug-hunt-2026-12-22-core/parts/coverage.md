@@ -1,4 +1,4 @@
 ## Coverage
 
-Every area was started and none was finished. What was read, found sound and not reached is in `parts/notes/`.
-The VM-1993 suspicions are settled (table above).
+Every area was started and none was finished. The lists below are the reviewers' own, from reading only unless they name a
+test. Of the VM-1993 suspicions, three are still open (last rows of the table above).

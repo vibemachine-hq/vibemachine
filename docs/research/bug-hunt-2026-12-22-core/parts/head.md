@@ -9,8 +9,8 @@ but not yet read a second time or filed** (table "Proven candidates"). No produc
 
 - Tree: develop `7355a4834`. Ten reviewer agents, one area each, worked from `reviewer-brief.md`: accounts and limits,
   the node runtime, install and release scripts, the scheduler, the run lifecycle, git, pipelines and integrations,
-  rights, config and data, the CLI with the node service. They were stopped after about 15 minutes of a planned two
-  hours, so no area is covered completely.
+  rights, config and data, the CLI with the node service. They were stopped after at most 14 minutes of a planned
+  two hours, so no area is covered completely.
 - A candidate counts as proven only with a test in `repro/` that asserts the correct behaviour and fails on its own
   assertion; `tools/file.mjs check <slug>` runs it again and lists similar tasks.
 - The reproduction tests of the last round (VM-1993) were run again on this tree: no fixed finding has come back in

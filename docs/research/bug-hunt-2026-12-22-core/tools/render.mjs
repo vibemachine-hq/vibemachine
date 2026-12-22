@@ -43,6 +43,32 @@ for (const f of all) {
   ])
     if (f[k]) out += `- **${l}:** ${String(f[k]).replace(/\n+/g, ' ')}\n`;
 }
-out += '\n' + ['unconfirmed', 'suspicions-1993', 'coverage', 'recommendation'].map(part).filter(Boolean).join('\n');
+// Coverage per area: the counts, then the reviewers' own "Read …" and "Not reached" sections (their leads stay in the notes).
+const AREAS = {
+  acct: 'Accounts, models, limits',
+  node: 'Node runtime',
+  inst: 'Install, macOS, release scripts',
+  sched: 'Scheduler, tasks, lanes',
+  run: 'Run lifecycle',
+  git: 'Git, merges, webhooks',
+  integ: 'Pipelines, integrations, secrets',
+  rights: 'Rights, inbox, events',
+  data: 'Config, data, import and export',
+  cli: 'CLI and node service',
+};
+const area = (slug) => (slug.startsWith('lead-') ? 'git' : slug.split('-')[0]);
+let cov = '\n| Area | Filed | Proven, not filed | Leads and notes |\n|---|---|---|---|\n';
+let lists = '';
+for (const [id, name] of Object.entries(AREAS)) {
+  const filed = all.filter((f) => area(f.slug) === id).map((f) => f.task);
+  cov += `| ${name} | ${filed.join(', ') || 'none'} | ${waiting.filter((f) => area(f.slug) === id).length} | \`parts/notes/${id}-notes.md\` |\n`;
+  lists += `\n### ${name}\n`;
+  for (const s of readFileSync(`${DIR}/parts/notes/${id}-notes.md`, 'utf8').split(/^## /m).slice(1)) {
+    const [title, ...body] = s.split('\n');
+    if (/^(Read|Reviewed|Refuted|Not reached)/.test(title)) lists += `\n**${title.trim()}**\n\n${body.join('\n').trim()}\n`;
+  }
+}
+out +=
+  '\n' + ['unconfirmed', 'suspicions-1993', 'coverage'].map(part).join('\n') + cov + lists + '\n' + part('recommendation');
 writeFileSync(`${DIR}/findings.md`, out);
 console.log(`${all.length} findings rendered`);

@@ -1,0 +1,20 @@
+{
+  "title": "Reverting or undoing a task edit reports success but leaves size, paths, extra verification and allow_tasks as they were edited",
+  "area": "config, migrations, stored data, import and export",
+  "priority": "3",
+  "where": "packages/master/src/history/service.ts:58 (`RESTORED.task` lacks size, paths, verification, for_task_id, allow_tasks)",
+  "repro": [
+    "docs/research/bug-hunt-2026-12-22-core/repro/data-revert-task-fields.test.ts"
+  ],
+  "fail": "AssertionError: expected { priority: 2, size: 'L', …(3) } to deeply equal { priority: 2, size: 'S', …(3) } (also allow_tasks true, paths packages/node/**, verification null)\nundo of a size change alone: expected 'L' to be 'S', although the item is reported action revert, applied true",
+  "reach": "PATCH /tasks/:id {size, paths, verification, allow_tasks} -> POST /history/revert or POST /history/undo. `for_task_id` is missing from the list too, but is not in the test. `vibem task revert` uses the same `apply` (read, not tested).",
+  "impact": "The user is told the task is back at the old version while the model choice (size) and the path rules still follow the edit. Any revert of an edit to these fields.",
+  "expected": "API.md POST /history/revert: 'old content applied as a new version', only the status is excepted; SPEC 17.18.",
+  "fix_hint": "Add the fields to RESTORED.task, and a test that compares the list with the keys of TaskPatch so that new fields are not forgotten.",
+  "dup_check": "grep of /tmp/hunt/bugs-dec.txt for import, export, archive, revert, undo, template, null; `vibem task similar \"task revert does not restore size paths verification\" --all`. Closest: VM-2025, VM-886 (done, other parts of revert).",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+    "packages/master/src/history/service.ts"
+  ]
+}

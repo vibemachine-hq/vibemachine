@@ -2,15 +2,15 @@
 
 Status: **not finished**. The first run stopped early on the platform's context limit; the next run continues from here.
 **6 findings are filed** (4 P1, 1 P2, 1 P3) as bug tasks in M30 with the label `bug-hunt`, **all in the backlog**: the
-owner reviews the list before any of them becomes ready (decision of 2026-12-22). **33 more are proven by a failing test
+owner reviews the list before any of them becomes ready (decision of 2026-12-22). **36 more are proven by a failing test
 but not yet read a second time or filed** (table "Proven candidates"). No product code was changed.
 
 ## Method
 
 - Tree: develop `7355a4834`. Ten reviewer agents, one area each, worked from `reviewer-brief.md`: accounts and limits,
   the node runtime, install and release scripts, the scheduler, the run lifecycle, git, pipelines and integrations,
-  rights, config and data, the CLI with the node service. They were stopped after about 15 minutes of a planned two
-  hours, so no area is covered completely.
+  rights, config and data, the CLI with the node service. They were stopped after at most 14 minutes of a planned
+  two hours, so no area is covered completely.
 - A candidate counts as proven only with a test in `repro/` that asserts the correct behaviour and fails on its own
   assertion; `tools/file.mjs check <slug>` runs it again and lists similar tasks.
 - The reproduction tests of the last round (VM-1993) were run again on this tree: no fixed finding has come back in
@@ -40,6 +40,7 @@ Each has `candidates/<slug>.json` with every field of the task. The priority is 
 | `cli-provision-exec-quoting` | P2 | vibem provision exec joins its words without quoting, so an argument with a space runs as a different root command |
 | `cli-terminal-escapes` | P2 | vibem issue show and run log print outside text with raw terminal escape codes |
 | `data-explicit-null-lost` | P2 | Settings switched off with an explicit null (scheduled backups, a lifted budget) are lost by a settings import and by a project template: the key is removed, so the default or the global value applies again |
+| `data-import-history-versions` | P2 | After a project import, reverting or undoing the first edit of the project wipes the whole imported config and definition of done |
 | `data-import-into-config-no-history` | P2 | Importing an archive into an existing project overwrites its config and definition of done without a new version or history entry: the old settings cannot be brought back and a stale edit is accepted |
 | `data-import-repo-pull-request-mode` | P2 | A project import drops each repo's pull request mode and issue sync: a kept repo arrives as `direct` with issue sync off, and no note says so |
 | `git-provider-refusal-taken-as-conflict` | P2 | A merge that GitHub, GitLab or Gitea refuses through its merge API (rulesets, required checks or reviews, branch protection) is not treated as refused: on GitHub it becomes a merge conflict and merge runs repeat, on GitLab and Gitea the unmerged task goes to test runs |
@@ -60,7 +61,9 @@ Each has `candidates/<slug>.json` with every field of the task. The priority is 
 | `cli-json-hides-failed-items` | P3 | With --json, node update-packages --wait and container prune --apply exit 0 although the work failed; without --json they exit 1 |
 | `cli-milestone-check-note-dropped` | P3 | vibem milestone check --note is accepted as "same as -m" but the note is silently dropped |
 | `cli-repeated-filter-last-wins` | P3 | Two --filter options on one field silently keep only the last: --filter status=ready --filter status=backlog lists backlog only |
+| `data-import-into-overwrites-rules` | P3 | Importing an archive from before VM-1735 into an existing project replaces the project's own `rules` prompt |
 | `data-revert-task-cycle` | P3 | Reverting a task to an older version can make two tasks depend on each other, or be each other's parent |
+| `data-revert-task-fields` | P3 | Reverting or undoing a task edit reports success but leaves size, paths, extra verification and allow_tasks as they were edited |
 | `integ-health-old-failed-send-blocks-recovery` | P3 | A notification channel whose failed send was cleared by a passing Test stays degraded (then failing) after any later single failed check, although every following check passes |
 | `rights-confirm-running-after-restart` | P3 | An approved call whose execution a master restart interrupts blocks that call for ever: every repeat answers "the owner already approved this call: the master executes it", nothing runs and the owner is never asked again |
 | `run-pending-stop-drops-queued-exit` | P3 | A stop pending from a disconnect can end a run before its queued exit is read: the branch the node pushed is never merged |
@@ -144,6 +147,9 @@ Each has `candidates/<slug>.json` with every field of the task. The priority is 
 The reviewers' leads, from reading only, are kept per area with what they found sound and what they did not reach:
 `parts/notes/<area>-notes.md`. The next run starts there.
 
+A leftover in the docs, not filed: SPEC §17.38 still says a null `schedule.timezone` means the master host's zone. §17.24,
+API.md and the VM-1736 decision say UTC.
+
 ## The unconfirmed suspicions of VM-1993, one by one
 
 | Suspicion | Verdict |
@@ -155,7 +161,7 @@ The reviewers' leads, from reading only, are kept per area with what they found 
 | `verify` checks only the as-of-start half of the `next` filter | Dropped: VM-1962 left the merge half out on purpose |
 | A run that ran out of credits is kept for a reset that never comes | Dropped: the kept session moves to another usable account, resumes after a top-up, or ends after 36 h (VM-2030); VM-2032 now tells the owner |
 | `untrustedSources` reads a window of 5000 events | Dropped: the query filters by run id in ascending order, and a run makes tens of events |
-| The merge secret scan reads its rule file from the branch it scans | Dropped: SPEC §6.5 accepts the branch tip's `.gitleaksignore` and inline markers, so a branch can already allow a finding, and the owner sees the scan result |
+| The merge secret scan reads its rule file from the branch it scans | Dropped: SPEC §6.5 accepts the branch tip's `.gitleaksignore` and inline markers, so a branch can already allow a finding |
 | An untrusted run's commits reach `merge_to` through a trusted run that merged its branch | Dropped: no platform path does this; it needs an agent that merges another run's branch by hand |
 | The run's commit count includes the review-sync merges | Not checked further: cosmetic |
 | Guard holds do not expire while the master is idle | Dropped: `expireHolds` runs on the wake-up timer (30 s), whether or not anything else happens |
@@ -165,25 +171,225 @@ The reviewers' leads, from reading only, are kept per area with what they found 
 | The owner_action route matcher picks the wrong operation for three paths | Still latent: checked against all 491 routes, the same three (`lookupTasks`, `updateAllNodePackages`, `getNodeCa`), none of them a refused operation |
 | History revert of an expired preset marker | Dropped: SPEC says a revert never turns a danger switch on, not even the owner's (403) |
 | Revert of `limits.account_order` | Dropped: a retired key; `restoreLayer` runs the same retired-key mapping as a patch and names it in the answer |
-| Schedules ignore the project time zone | Dropped: `schedule.timezone` is the owner's time zone; SPEC §17.24 and §8 name no project zone for schedules |
+| Schedules ignore the project time zone | Dropped: `schedule.timezone` is the owner's time zone; SPEC §17.24 and §17.38 name no project zone for schedules |
 | Pipeline agent steps start in a paused project (VM-1721) | Dropped: SPEC §4.1 lists the starts a pause stops (scheduler, OOM retries, schedules, automations, scheduled runbooks) and says everything else works |
+| `vibem run push` exits 0 when a repo reports an error | **Confirmed** by a failing test, not filed yet: candidate `cli-failed-repo-exits-zero` |
+| The CLI retries a 503 without waiting | Seen in the code (`packages/cli/src/context.ts:299`: 0, 502, 503 and 504 are tried twice more at once). No test, not filed |
+| Pipeline scripts on nodes are orphaned after a master crash | **Still open**: not looked at |
+| Reports a node queues while it is disconnected | **Still open**: not looked at as a whole; two leads touch it (`login_done` in `acct-notes.md`, a stop during a disconnect in `run-notes.md`) |
+| Runs in `starting` during a master restart | **Still open**: not looked at |
 
 ## Coverage
 
-Every area was started and none was finished. What was read, found sound and not reached is in `parts/notes/`.
-The VM-1993 suspicions are settled (table above).
+Every area was started and none was finished. The lists below are the reviewers' own, from reading only unless they name a
+test. Of the VM-1993 suspicions, three are still open (last rows of the table above).
+
+| Area | Filed | Proven, not filed | Leads and notes |
+|---|---|---|---|
+| Accounts, models, limits | none | 4 | `parts/notes/acct-notes.md` |
+| Node runtime | none | 1 | `parts/notes/node-notes.md` |
+| Install, macOS, release scripts | VM-2231 | 1 | `parts/notes/inst-notes.md` |
+| Scheduler, tasks, lanes | none | 6 | `parts/notes/sched-notes.md` |
+| Run lifecycle | VM-2226 | 1 | `parts/notes/run-notes.md` |
+| Git, merges, webhooks | VM-2227 | 1 | `parts/notes/git-notes.md` |
+| Pipelines, integrations, secrets | VM-2230 | 5 | `parts/notes/integ-notes.md` |
+| Rights, inbox, events | VM-2228, VM-2229 | 2 | `parts/notes/rights-notes.md` |
+| Config, data, import and export | none | 7 | `parts/notes/data-notes.md` |
+| CLI and node service | none | 8 | `parts/notes/cli-notes.md` |
+
+### Accounts, models, limits
+
+**Reviewed, looked sound**
+
+- Locks between login check, probe, device login and sessions; stale locks by incarnation (packages/node/src/data-dir.ts).
+- LimitedSessions: overlapping ticks, holds, expiry (runs/limit-resume.ts). CodexRolloutTail: turnStarted, settle, fromEnd (codex-limits.ts).
+- mergeModelCatalog new-model logic and ProviderModels refresh. resetFromText just after the reset. Credential delivery for probes.
+- A 401 on an unexpired node login counts as refused by design (VM-2208).
+- Read in full without a further finding: accounts/{probe,pacing,strategy}.ts, runs/model-policy.ts, usage/{period,task-costs}.ts, api/accounts.ts, shared config/{model-catalog,controls}.ts.
+
+**Not reached**
+
+- accounts/{setup-token,history}.ts, usage/{budget,insights,nodes}.ts and the usage repositories.
+- The account re-check in the dispatch start transaction, account order with 5 parallel dev runs, copyProviderSession, run-profile helpers.
+- Diffs of VM-2217, VM-2218, VM-2189 (git show 1e0758d97 d8701ea4c a024814c9 32a4ca929 ac4096554 050f46e59); retired model rules.
+- Secrets in logs, events and API answers: only seen in passing. packages/node/src/{mcp,conformance}.ts.
+
+### Node runtime
+
+**Refuted**
+
+- spool.ts scanFile does not break at U+2028/U+2029 (Node 22 readline tried).
+- SIGINT reaches the CLI behind the stdin relay in Docker (tini `-g` in the run image; by reading).
+- A lease lost to a login during re-adoption is intended (`adopt.leaseKey`, DECISIONS.md ~5873).
+
+**Read, nothing found beyond the leads (reading only, no tests)**
+
+runs.ts, stdin-relay.ts, spool.ts, lines.ts, docker/runtime.ts, host/runtime.ts in full; agent.ts 500-700 and 1420-1877; main.ts 440-660. Master side only where the node calls it: secrets/session.ts, runs/salvage.ts, parts of runs/dispatch.ts, runs/service.ts and nodes/service.ts. The shared container's join/leave race (VM-2121) looked sound.
+
+**Not reached**
+
+docker/engine.ts, socket-proxy.ts, proxy-policy.ts, deploy-proxy.ts; workspace.ts, clone-plan.ts, clone-snapshot.ts; attachments.ts (VM-2106), files.ts (path escapes); terminals.ts, node-exec.ts, tunnel.ts, test-machines.ts; images.ts, disk.ts, purge.ts, egress/; host/setup.ts, host/detect.ts; codex-limits.ts (VM-1984); data-dir.ts locks (VM-2034); node-protocol.ts; agent.ts 700-1420. Clock jumps and binary/partial UTF-8 output were not tested.
+
+### Install, macOS, release scripts
+
+**Reviewed, found sound (by reading, not by test)**
+
+- scripts/image-retag.mjs (digest, arch and commit checks, bounded verify); version ordering (`ver_gt`, compareVersions: `.N` nightlies, multi-digit patches); claimRelease/sameDayTag for the same day; mandatory checksums in get_bundle and self-update; the parked `previous` release (VM-669); run image prune with nothing to prune (VM-2221); install.sh's `--update` rollback block through a pipe.
+- Read in full: install.sh, images/native/install.sh, self-update.ts and its command, release.mjs, image-release.mjs, nightly.mjs, github-release.sh, release-bundles.sh, prune-nightlies.sh, changelog-develop.sh, release/images/nightly workflows, the macOS check scripts, docker-compose*.yml, internal/deploy lib/images/deploy scripts. packages/node/src/tools.ts up to about line 700 (`ToolSets.update` onwards not read).
+
+**Not reached**
+
+- packages/node/src: rest of tools.ts, host/darwin.ts, macos.ts, nix.ts, join.ts (VM-2196), data-dir.ts, capabilities.ts, catalog.ts, platforms.ts, arch.ts; nodeLabels without os (VM-2171).
+- packages/master/src: updates/ (skip version, VM-2125), nodes/node-update.ts and auto-updater.ts (nodes with active runs), tools/, packages/; packages/shared/src/native-bundles.ts.
+- scripts: native-bundle.sh, native-bundle-darwin.sh, migrations-check.mjs, gate.sh, test-rerun.mjs, e2e-select.mjs, vitest-sequencer.mjs, known-slow.mjs (VM-2154); the run image's Dockerfile and entrypoints; ci.yml.
+
+### Scheduler, tasks, lanes
+
+**Reviewed and found sound (reading only, unless a control is named)**
+
+- `runs/service.ts` start(): no await between the `taken_by_run` check and creating the run; dispatch starts a dev run's
+  first task synchronously; `next` for test runs claims in a transaction.
+- Flaky cap: rolling 24 h window on ISO timestamps, so midnight and time zones do not matter.
+- Schedules claim before they fire and missed fires collapse into one; automations run at most once per event seq.
+- `packages/shared/src/config/cron.ts` across DST (VM-2039); lane pause and resume with several conflicts (VM-2042, except
+  lead 6); kept and pipeline runs in the phase logic (VM-2035, VM-2036); rollback of a bulk create.
+- Controls that passed: the `cancel` action of a merge task (VM-661), cancelling or detaching the last subtask
+  (VM-108, VM-1312), a snooze without a recompute, a recurring point without a restart, a review task behind a `ready`
+  dependency (VM-2037).
+
+**Read**
+
+- In full: `scheduler/service.ts`, `runs/mode.ts`, `tasks/` service, claims, cycles, review-gate, test-scope, release,
+  design-review, flaky-tests; `lanes/service.ts`, `schedules/service.ts`, `automations/service.ts`,
+  `runbooks/service.ts`, `projects/pause-points.ts`, `packages/shared/src/config/cron.ts`,
+  `packages/shared/src/schemas/flaky.ts`.
+- In part: `runs/dispatch.ts` (1-1400, 1470-1990), `runs/service.ts` (start(), 636-1240), `app.ts` (3340-3560).
+
+**Not reached**
+
+- `runs/`: placement, resources, node-ceilings, oom-retry, limit-resume, limited-runs, setup-retry, stall, and merge.ts
+  around waitForMerge. So project, lane, node and cluster limits together are not checked.
+- `guards/service.ts`, `milestones/service.ts`; `tasks/`: duplicates, followups, review-watchdog, deadline,
+  retrospective, footprints, similar search; `scheduler/`: placement-wait, side-stuck, device-task; `api/tasks.ts`.
+- `packages/shared/src/footprint.ts` and `lanes.ts`: whether parallel dev runs can take tasks with overlapping paths.
+- Keeping attempts, handoffs and lane order when tasks move between projects, lanes or milestones.
+- The diffs of the listed commits: only `--stat` of 6e5437557, 566375300, 120ac36d7, ef985bfb3, 4fe8e828a, 6118fb83a and
+  bb27e5256; none of 3bdc1def3, 4d0a00ba9, 5fd71a747, 18dd0b28b, 68975b9cb, 5b1ca89a7, d24a2d3f7, 2a11ce84e.
+
+### Run lifecycle
+
+**Read, no defect found (reading only, no tests of mine)**
+
+- D all; S all but place() (~4150-4346) and the tail; global-controller, controller-queue, chat-requests, chat-follow-ups,
+  limit-resume, limited-runs, wakeups, resume-block (all in runs/); repositories runs, controller-pending,
+  controller-chats, followups. The leads above are the exceptions.
+- app.ts 2155-2260, 2480-2640, 2960-3860, 4040-4330, 6230-6420; nodes/service.ts 1440-1660, 2640-2760, 2880-3200.
+- secrets/session.ts: secrets only for starting/running runs on their own node. Messages, stop, refresh and held messages
+  per global chat are covered by the existing global-controller-chats.test.ts.
+- Documented as intended: a master restart forgets in-memory held messages; a failed wake-up resume is only logged; a node
+  past the unreachable grace loses its runs; queued messages are joined by `---`.
+
+**Not reached**
+
+- runs/: salvage, summary, context, diagnoses, attachments, uploads (quota, expiry, ownership), test-machines, side-modes,
+  chat-progress, chat-files, stall, setup-hold, setup-retry, push-denied, owner-only-cards; api/runs.ts; transcripts/;
+  tasks/followups.ts; auth/tokens.ts.
+- `git show` of VM-2008, 2012, 2013, 2015, 2045, 2047, 2051, 2106, 2121, 2182, 1970; the "unconfirmed" lists of the
+  earlier hunts; summaries and costs of resumed runs.
+
+### Git, merges, webhooks
+
+**Read and found sound (reading only)**
+
+- Proxy path parsing and scoping: 404 for repos of other projects, a push limited to the run's own project and branch, no deletes, force pushes or tags, thin deltas refused.
+- SSH command options and quoting, masking of credentials in access test answers.
+- Built-in merges: compare-and-swap on the ref, one at a time.
+- Per-task merges pinned to the reviewed commit on GitHub, GitLab, Bitbucket, SSH and node merges; path guard for research and design on review.
+
+**Not reached**
+
+- `webhooks/git.ts` (signatures, dedupe, repo matching, VM-2195), `api/git-links.ts`, `integrations/git-poll.ts`, `git/poll.ts`.
+- `git/provider-sync.ts`, `mirrors.ts`, `mirror-scan.ts`, `ci-*.ts` (VM-2016, VM-1963, VM-1967, VM-1968), `ref-events.ts`, `github-app.ts`, `protect.ts`, `providers.ts`.
+- `git/pack-spool.ts`, `proxy-limiter.ts`, `proxy-view.ts`, `proxy-trace.ts`, the built-in git HTTP handler and hooks.
+- `packages/shared/src/schemas/repo.ts` (URL validation), `projects/repos.ts`, the SSH key generation route, the parts of `gitea.ts`, `gitlab.ts` and `bitbucket.ts` outside merging.
+
+### Pipelines, integrations, secrets
+
+**Read, nothing wrong found beyond the findings and leads**
+
+Read in full, not tested unless a finding says so: `pipelines/executor.ts`, `service.ts`, `triggers.ts`, `rules.ts`, `secret-uses.ts`, `targets/{ssh,docker,http,login-http,host-keys,shell}.ts`; `integrations/service.ts`, `legacy-bridge.ts`; `inbox/health.ts`; `push/service.ts`, `ntfy.ts`, `telegram.ts`, `slack.ts`, `discord.ts`, `matrix.ts`, `deliver-channel.ts`, `integration-channel.ts`, `channel-rows.ts`, `answer-links.ts`; `secrets/{vault,renamed,inline,external}.ts`; `jobs/service.ts`; `history/service.ts`; `api/{pipelines,secrets,jobs,push,history}.ts`.
+- ssh/docker: strict pinned host key, credentials in 0700 temp dirs removed afterwards, plain tcp refused; the dry-run runs only `true` / `docker version` / `GET /version`.
+- http: redirects not followed, no credentials in URLs, answer redacted before the cut. login-http: certificates verified unless the kubeconfig itself says insecure.
+- Telegram, Slack: presses from another chat or channel are refused, approvals are checked again on the press.
+
+**Not reached**
+
+`pipelines/targets/{kubernetes,portainer,via-node,node,agent,git}.ts` (portainer: header comment only), `pipelines/node-scripts.ts`; `integrations/` ops, mcp-proxy, mcp-run-tokens, issue-intake, live-smoke, tracker-*, notify-*, smtp-client, legacy.ts, registry-migration; `secrets/session.ts`, `transfer.ts`; all of `registry/`, `mcp/`, `gates/`, `preview/`; `api/{integrations,mcp,preview}.ts`; `packages/node/src/mcp-check.ts`, `mcp-sidecar.ts`. So VM-2191 (registry test), VM-2193 (MCP re-check) and the kubernetes/portainer half of VM-2192 were not hunted.
+
+### Rights, inbox, events
+
+**Read and found sound (by reading, not by tests)**
+
+- auth: login, setup and password flow, rate limiter, origin/host/trusted-network checks, bearer before cookie, session expiry, token resolution and revocation at run end, permission resolution and presets.
+- api/register.ts: idempotency is keyed per credential. Confirmations: fingerprint, actor binding, one winner for pending → running, replay nonce of one use.
+- events/ws.ts: credential recheck before replay, on delivery, on ping and on sign-out.
+- inbox: a second answer gets 409, approvals are owner-only, the `confirm` gate cannot be created by callers; bulk and clear-stale stay in the caller's project.
+- Own check of a body project: createInboxItem, editToolList, requestTools, requestPackages, createSkill, clearStaleInboxItems, inbox bulk.
+
+**Not reached**
+
+- Rest of `api/`: accounts, activity, automations, chat-requests, config, dbmaint, files, flaky-tests, git, git-links, history, integrations, lanes, list (cursors), memory, milestones, native-bundles, permissions, preferences, project-archive, projects, prompts, push, repos, runbooks, runs, search, secrets, templates, token-inbox, vibem-mcp.
+- events/outbox.ts, security/, preferences/, artifacts/, memory/, jobs/, most of server.ts.
+- Inbox: answer links, live answers, owner actions, follow-ups to chats; morning digest and weekly report across time zones and DST.
+- Run tokens on another run's chat requests, follow-ups and chat files; provision and node container routes for runs.
+- Documented answers (status, codes, paging, `next_cursor`) against the code: not compared systematically.
+
+### Config, data, import and export
+
+**Reviewed by reading, no defect seen (no tests run on these)**
+
+- Concurrent config PATCHes: read, merge and write are synchronous in one transaction (config/service.ts).
+- `applyMergePatch` guards prototype keys (shared config/path.ts); config/refs.ts and config/cleanup.ts.
+- artifacts/service.ts upload quota with parallel uploads.
+- projects/export.ts, projects/trash.ts, projects/service.ts, tasks/cycles.ts, prompts/rules-migration.ts, storage-meter.ts, db/repositories/projects.ts and search.ts: read once, nothing concrete. storage-use.ts only in part.
+- By design: undo leaves the backlog status (API.md); a settings import reports a refused config as a note (SPEC 17.16.1).
+
+**Not reached**
+
+- db/data-migrations.ts, db/database.ts, the SQL migrations since 2026-12-14, scripts/migrations-check.mjs, config/migrate.ts, auth/presets.ts, config/danger-migration.ts.
+- shared config/merge.ts lines 420-1560 (VM-2027 `migrateSideModes`), the model catalog in config (VM-2217, VM-2218).
+- dbmaint/* (SQL guard, VACUUM), jobs/gc.ts and the retention jobs, lock.ts, runs/uploads.ts (staged uploads, VM-2106).
+- memory/* (FTS quoting, retention, review), skills/service.ts, prompts/* besides the rules migration.
+- projects/repos.ts beyond the integration checks, pause-points, workshop, provider-access, secret-needs; VM-2100 (pipeline runs that outlive a pipeline), VM-2190 (secret renames).
+- Orphans after deletes: memories.lane_id and until_task_id, lanes.task_ids, preferences.pinned_projects. An import that fails half-way with real git.
+
+### CLI and node service
+
+**Read, no defect found**
+
+- CLI: command.ts, http.ts, io.ts, attachments.ts, index.ts, raw.ts, bin.ts, settings.ts, shared client core; commands waits, test-machines, doctor, core, system, chat-requests, registry, containers, knowledge. Intended, not bugs: EPIPE exits 0; `account check/refresh --json` exits 0 on a refusal (VM-2209); `pipeline wait` exits 1 only on a timeout; `node logs -f` on a node that cannot be followed exits 0 (DECISIONS:2115).
+- `nodes/service.ts`: requests time out and are rejected when the socket closes; silent sockets are closed; a join token is deleted in the join transaction (expiry is in `tokens.resolve`, not read); a test machine's token cannot take over another node; cordon, drain and uncordon agree with the repository's rule for clearing the reason; attachment streams have a window and an ack timeout; liveness uses receipt time, so a node's clock does not matter.
+
+**Not reached**
+
+- CLI: packages, tools, dbmaint (output was cut), integrations, lanes, schedules, runbooks, automations, skills, mcp, permissions, project-archive, project-template, project-config-sync, project-pins, usage, flaky, cycle, browsers, terminals, diagnoses, slugs, run-profile; src/{mcp,repo-git,import-folder,tar-stream,resolve,suggest}.ts; shared wait.ts.
+- Node service: node-update.ts from line 330, auto-updater, update-plan, updates, provision-*, probes, devices, problems, orphans, disk, exec, tunnel, prune, packages-update, vram, thermal, local; tls/, doctor/, observability/, browsers/, lock.ts; node agent.ts and hello.ts.
+- The four earlier hunts' "unconfirmed" lists were not read.
 
 ## Next run
 
-1. `pnpm install --frozen-lockfile`, then `tools/setup.sh`.
-2. File the proven candidates. For each: read the code behind it once more and try to refute it, set `title` (short) and
-   `verification` in `candidates/<slug>.json`, then `node tools/file.mjs file <slug>` from the repo root. It attaches the
-   test log, files the task as **backlog** and moves the candidate into `findings.json`.
+Run everything from the repo root; `T` stands for `docs/research/bug-hunt-2026-12-22-core/tools`.
+
+1. `pnpm install --frozen-lockfile`, then `sh T/setup.sh` (writes the lists the reviewer brief names to `/tmp/hunt/`).
+2. File the proven candidates. For each: `node T/file.mjs check <slug>` runs its test again and lists similar tasks; read
+   the code behind it once more and try to refute it; set `title` (at most 195 characters) and `verification` in
+   `candidates/<slug>.json`; then `node T/file.mjs file <slug>`. That attaches the test log, files the task as **backlog**
+   and moves the candidate into `findings.json`.
 3. Check these before filing: `run-pending-stop-drops-queued-exit` fails only when the test drives the dispatcher
    directly (with a real master and node agent the branch merged in 3 of 3 runs); `git-provider-refusal-taken-as-conflict`
    uses scripted provider answers; `node-relay-continuation-no-input` uses a stand-in CLI, not a container.
-4. Continue the hunt from `parts/notes/`, first where nothing was reached: the master's node service, `workspace.ts` and
+4. Settle the three VM-1993 suspicions that are still open, then continue the hunt from `parts/notes/`, first where nothing was reached: the master's node service, `workspace.ts` and
    the Docker socket proxy on the node, registry and MCP, kubernetes and portainer targets, webhooks and provider sync,
    placement and resources, the model catalog diffs (VM-2217, VM-2218).
-5. `node tools/render.mjs` rebuilds `findings.md`. Prefer three or four reviewers at a time to ten: ten used up one
-   run's context in 15 minutes.
+5. `node T/render.mjs` rebuilds `findings.md`. Start three or four reviewers at a time, not ten: this run
+   reached its context warning (300k tokens) nine minutes after it had started ten.

@@ -1,0 +1,21 @@
+{
+  "title": "After a project import, reverting or undoing the first edit of the project wipes the whole imported config and definition of done",
+  "area": "config, migrations, stored data, import and export",
+  "priority": "2",
+  "where": "packages/master/src/projects/import.ts:959 (`fill`: imported settings written without a version) and packages/master/src/projects/import.ts:823 (archived project versions 1..N stored under the new project id); read back by packages/master/src/db/repositories/history.ts:66 (`get` takes the newest seq of a version number)",
+  "repro": [
+    "docs/research/bug-hunt-2026-12-22-core/repro/data-import-history-versions.test.ts"
+  ],
+  "fail": "Revert to the version before the edit: config_overrides expected {gates: [deploy, publish], workflow: {max_dev_runs: 5}}, received {}; definition_of_done expected 'Tests are green.', received ''\nUndo of the one edit by actor: same loss\nHistory list: expected [ 3, 2, 1, 1 ] to deeply equal [ 3, 2, 1 ]",
+  "reach": "POST /projects/import (UI, `vibem project import`) creates the project (row version 1, empty config recorded), then fill() sets the imported config with a raw UPDATE and inserts the source's project history under the new id. The owner edits anything on the project (version 2) and reverts to version 1, or undoes the edit with POST /history/undo. Version 1 is the source project's state at its creation.",
+  "impact": "Silent loss of all imported project settings on an ordinary revert or undo; the call answers 200. Hits every imported project until its settings have been saved once more. Also two entries with the same version number in History.",
+  "expected": "SPEC 17.18: every version of project settings is kept; revert applies that version; undo goes back to the version before the actor's change. Control in the test: the same revert on the source project keeps the settings.",
+  "fix_hint": "Record the imported state as a version of the new project after fill(), numbered after the archived ones (set the row's version above the highest archived version).",
+  "dup_check": "grep of /tmp/hunt/bugs-dec.txt for import, export, archive, revert, undo, template, null; `vibem task similar \"import project history version\" --all`. Closest: VM-23, VM-1487 (done, the features), VM-1289 (done, history retention).",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+    "packages/master/src/projects/import.ts",
+    "packages/master/src/db/repositories/history.ts"
+  ]
+}

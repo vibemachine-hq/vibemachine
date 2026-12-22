@@ -1,6 +1,6 @@
 // VM-2222: importing an older archive (before VM-1735) into an existing project overwrites the project's own `rules`
 // prompt with the rules made from the archive's old run instructions, though prompts of a name it has are kept. The
-// dry run neither shows it as skipped nor as changed.
+// import's note names the prompt it writes, but not that one of the project was replaced.
 // Expected (SPEC §17.16, VM-1487): "prompts … of a name it has … are kept as they are"; VM-2028 only turns the old
 // instructions into rules prompts of the archive.
 import type { Project, ProjectArchive, ProjectImportResult, Prompt } from '@vibem/shared';
