@@ -484,17 +484,37 @@
     "packages/web/src/pages/repos/ReposPage.tsx"
    ],
    "dup": "Nothing on it. Seen at 1280 and 390 in two runs."
+  },
+  {
+   "id": "RE18",
+   "severity": "P3",
+   "title": "Mirrors > Push now: the green 'Push of main to backup queued.' stays for good, also next to 'last push: failed'",
+   "screen": "Project settings > Repos & Git > Details of a repo > Mirrors (/projects/<slug>/settings?section=repos)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Add a mirror whose address cannot be reached. 2. Push now. 3. Wait for the job to end.",
+   "expected": "The line goes away or changes when the job has ended.",
+   "actual": "The mirror says 'last push: failed · just now' with the git error, and below it still stands in green 'Push of main to backup queued.', until the page is left.",
+   "cause": "packages/web/src/pages/repos/Mirrors.tsx: queued (line 78) is set after the push (152) and never cleared; line 129 shows it without looking at the job.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/mirror-after.png",
+    ".playwright-mcp/hunt/shots/mirror-after-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/repos/Mirrors.tsx"
+   ],
+   "dup": "VM-2240 only shares words with it (rights on the Jobs page), VM-2291 is about when mirrors are pushed. Seen at 1280 light and 390 dark.",
+   "not_duplicate": true
   }
  ],
  "suspicions": [
-  {
-   "title": "Setup wizard, first project from an existing repository: Back or Skip while the access test runs may still create the project (as RE1)",
-   "why_unconfirmed": "Only read in the code: auth/SetupWizard.tsx:369 has the same gate().then(create). The wizard was not opened."
-  },
-  {
-   "title": "Mirror > Push now says 'without force' for a one-way mirror too, and the line 'Push of <branch> … queued' never goes away",
-   "why_unconfirmed": "Only read in the code: repos/Mirrors.tsx PushDialog and MirrorsSection (queued); master/src/git/mirrors.ts resets a diverged one-way mirror with a lease. Not tried."
-  },
   {
    "title": "Install webhooks again with an empty address (after a reload the field is empty) may point the hooks back to the default URL",
    "why_unconfirmed": "The empty field after a reload was not checked against a hook with an own address; the server's PATCH was not compared."
@@ -502,6 +522,10 @@
   {
    "title": "'Use existing secret' offers the master's own keys (VIBEM_VAPID_KEYS) as a repo credential",
    "why_unconfirmed": "Seen in the list; it was not tried whether the master accepts it."
+  },
+  {
+   "title": "Mirror > Push now says 'without force' for a one-way mirror too",
+   "why_unconfirmed": "Only read: repos/Mirrors.tsx PushDialog; master/src/git/mirrors.ts resets a diverged one-way mirror with a lease. The tenth run tried an ordinary mirror only."
   }
  ],
  "covered": [
@@ -510,7 +534,8 @@
   "Install webhooks with a Gitea stand-in: created and updated, no test delivery within 20 s, all refused (1280 light, 390 dark), address check",
   "Secrets global and per project: add, replace by name, delete (used, scoped, webhook secret), the 'Runs are held' banner with its Add",
   "Integrations > Trackers and Deploy: cards made through the API; Test, Edit, Remove, rename and switch off (Portainer), draft test (Jira stand-in)",
-  "Eighth run: Add repo with a token and then an ssh address, deploy key card after a load and from the Board"
+  "Eighth run: Add repo with a token and then an ssh address, deploy key card after a load and from the Board",
+  "Tenth run: setup wizard, first project from an existing repository: Skip and Back are disabled while the access test runs, so the case of RE1 does not exist there"
  ],
  "not_covered": [
   "Simple mode: nothing checked in this area",

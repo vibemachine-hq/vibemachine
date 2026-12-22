@@ -451,10 +451,6 @@
  ],
  "suspicions": [
   {
-   "title": "Task dialog: using the scrollbar of the page behind the long form may close it and lose the text",
-   "why_unconfirmed": "Not tested, only read: the backdrop is the scroll container (983 px of content in 860 px) and closes on mousedown on itself (TaskForm.tsx:234); headless Chromium shows no scrollbars."
-  },
-  {
    "title": "Setup wizard: the red error of a refused project stays on the Ready check after Skip (SetupWizard.tsx:405 shows createProject.error on every step)",
    "why_unconfirmed": "Seen once, with a refusal injected by the test script; the master itself gives a used name a -2 slug."
   },

@@ -910,6 +910,64 @@
     "packages/web/src/pages/controller/ControllerChat.tsx"
    ],
    "dup": "The opposite of VM-2635 (a file that is lost). VM-2618, VM-2622 and VM-2527 are about unsent text. Seen at 1280 light and 390 dark with a replay node, the slow answer was made by the test. Take over and provisioning were only read."
+  },
+  {
+   "id": "FL34",
+   "severity": "P2",
+   "title": "New task and Edit task: scrolling the long form with its scrollbar closes it and throws away everything typed",
+   "screen": "Board > + Task, task > Edit (/projects/<slug>/board?new=1)",
+   "viewports": [
+    "1280",
+    "1366"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "Desktop browser with ordinary scrollbars (Windows, Linux, macOS with a mouse). 1. + Task, type a title, open More fields; the form is taller than the window. 2. Press the mouse on the scrollbar at the right edge to scroll down.",
+   "expected": "The form scrolls.",
+   "actual": "The form closes at the press, before the scrollbar moves. The title and all other fields are lost, no question, no draft. The same in Edit task.",
+   "cause": "packages/web/src/pages/board/TaskForm.tsx:232: the dark backdrop is itself the scroll container (overflow-y-auto) and closes on onMouseDown when target === currentTarget; a press on its own scrollbar has exactly that target. The other dialogs scroll inside their panel and do not have this.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/scrollbar-new.png",
+    ".playwright-mcp/hunt/shots/scrollbar-new-after.png",
+    ".playwright-mcp/hunt/shots/scrollbar-edit.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/TaskForm.tsx"
+   ],
+   "dup": "VM-2529 asks for a safe outside click and Escape. This is another way to lose the form: the press is on the form's own scrollbar, and a question 'Discard?' there would still get in the way of scrolling. Headless browsers hide scrollbars, so the earlier rounds could not see it; here Chromium ran with them on. Seen 4 times at 1280x700, 1280x800, 1280x900 light and 1366x768 dark; MCP server, Add repo and Memory dialogs do not close.",
+   "not_duplicate": true
+  },
+  {
+   "id": "FL35",
+   "severity": "P3",
+   "title": "Share page: after 'SHO-3 was created, but its files were not attached' a corrected title or text is ignored: the next 'Create task draft' only attaches the file to the old task",
+   "screen": "Share to VibeMachine (/share)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "any",
+   "steps": "1. Share a text with a file, Create task draft. 2. The task is created but attaching the file fails (server error, connection lost). The page says 'SHO-3 was created, but its files were not attached (...) - try again.' 3. Correct the title and the text; all fields are still open. 4. Create task draft.",
+   "expected": "The corrections are saved, or the button says what it does now ('Attach the files to SHO-3') and the fields of the finished part are locked.",
+   "actual": "Only the file is sent. The task keeps the old title and text and opens as if all went well. With another project chosen in step 3 a second task is made there, and the first one stays in the first project's backlog without its file; nothing says so.",
+   "cause": "packages/web/src/pages/SharePage.tsx:134: created.current keeps the task of the first try, and with the same project the second try goes straight to the attachments, whatever the form holds by then. The form does not show that a task exists already.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/share-0.png",
+    ".playwright-mcp/hunt/shots/share-1.png",
+    ".playwright-mcp/hunt/shots/share-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/SharePage.tsx"
+   ],
+   "dup": "VM-2627 is another problem of this page (the project list that cannot be loaded). The failure of the attachment request was injected. Seen at 1280 light and 390 dark, each with its requests and the stored task read back.",
+   "not_duplicate": true
   }
  ],
  "suspicions": [
@@ -920,10 +978,6 @@
   {
    "title": "Run page: text typed into Steer while the previous note is being sent may be erased (as FL9)",
    "why_unconfirmed": "Tried once with a replaced answer and the text stayed; the try is not conclusive because the first send was not verified. The code clears the draft in onSuccess."
-  },
-  {
-   "title": "Workbench > Files: choosing another repository keeps the ref or run of the previous one, so the tree may answer with an error",
-   "why_unconfirmed": "Only read: FilesPane.tsx SourceBar sends repo, path, compare and base only. Not tried: no node had a copy of a repo."
   },
   {
    "title": "Workbench > Files: a refusal that starts with a path gets a capital letter ('Src is not a file.' for src), and a binary file reads '2.9 KB' in the head and '3 KB' in the body",
@@ -950,16 +1004,20 @@
    "why_unconfirmed": "Only read: inbox/pending.ts sends held answers on beforeunload and pagehide, not when the page becomes hidden, as ui/drafts.ts does. It needs a real phone."
   },
   {
-   "title": "Share page: after a draft was created but its files failed to attach, a changed title or text is ignored by the retry",
-   "why_unconfirmed": "Only read: SharePage.tsx reuses created.current.task and only attaches the files again. Not tried."
-  },
-  {
    "title": "Pipeline > Merge or Tag trigger: a repo that does not exist is saved without a word, and the pipeline then never starts",
    "why_unconfirmed": "Seen at 1280 with a pipeline for all projects: the form took 'no-such-repo'. A pipeline of one project, where the repos are known, was not tried, nor whether the page warns later."
   },
   {
    "title": "Automation, 'Execution log: N today' counts the UTC day, so around local midnight it shows the day before or after",
    "why_unconfirmed": "Only read: AutomationsPanel.tsx:72. The same line is in VM-2621 (it never counts more than 20)."
+  },
+  {
+   "title": "CSV exports have no byte order mark, so Excel on Windows may show Cyrillic and Chinese names garbled",
+   "why_unconfirmed": "Only read: ui/csv.tsx writes plain UTF-8. Excel was not available."
+  },
+  {
+   "title": "Picture editor (annotate): Escape or a click beside it drops all marks without a question (the class of VM-2585)",
+   "why_unconfirmed": "Only read: ui/AnnotateDialog.tsx."
   }
  ],
  "covered": [
@@ -975,7 +1033,8 @@
   "Fifth run (1280 light and dark, 390 dark, expert): pipeline run page with a failed step and rollback, rerun, cancel, Test dialog; runbook run with a missing input; milestone create, key check, reorder by mouse, keys and touch; ordered lane and pinned projects by touch; task delete; inbox swipe right with Undo and long press; workbench with a scripted run: tree, search, diff, big, binary, empty and non-Latin files, node shell, reload and exit of a terminal; project delete and restore; Usage, Dashboard, Automation and Activity in Los Angeles time",
   "Sixth run (1280 light, expert): workshop promotion, project export and import as a new project, pipeline triggers (task verified and done), approval from the inbox, saving a pipeline with seven trigger types and rules (nothing lost)",
   "Eighth run (1280 and 390, light and dark, expert): rule edit with commas and digits, typing in the pipeline editor, workshop start box, live limits, execution count, notes across tasks, a task with markup and Arabic or Japanese text, a runbook with an empty default, unknown addresses below each page",
-  "Ninth run (1280 and 390, light and dark, expert, with a replay node): rules on a real run, workshop chat and project controller with a second message, Stop, drafts across tabs, note into a dev run, inbox mute and unmute, import into an existing project (merge and replace), webhook and merge triggers, pressing Enter twice in the lane and milestone dialogs"
+  "Ninth run (1280 and 390, light and dark, expert, with a replay node): rules on a real run, workshop chat and project controller with a second message, Stop, drafts across tabs, note into a dev run, inbox mute and unmute, import into an existing project (merge and replace), webhook and merge triggers, pressing Enter twice in the lane and milestone dialogs",
+  "Tenth run: Workbench > Files with a real node and a live run (1280 light): tree, big, long, binary, empty, non-Latin and missing files, diff with 30,000 lines, name filter, search in contents with a jump to line 29,999, downloads, switching the repository; a message to a chat whose node is gone is refused and the text stays"
  ],
  "not_covered": [
   "Runbook runs; workbench terminal, browser and containers with a live node (need Docker); workbench Files with a copy of a repo",

@@ -1,12 +1,12 @@
 # Web UI bug hunt, 22 December 2026 · VM-2223
 
 <!-- BEGIN summary -->
-**135 bug tasks filed** in the backlog of M33 (labels `ui`, `bug-hunt`) for 140 confirmed findings: 0 P1, 40 P2, 95 P3. 42 unconfirmed suspicions are listed apart and not filed.
+**141 bug tasks filed** in the backlog of M33 (labels `ui`, `bug-hunt`) for 146 confirmed findings: 0 P1, 41 P2, 100 P3. 40 unconfirmed suspicions are listed apart and not filed.
 <!-- END summary -->
 
 **This hunt is not finished.** Ten runs worked on it so far (`01MAFDTB`, `01MAFEXD`, `01MAFG6G`, `01MAFGVP`, `01MAFHFX`,
 `01MAFJYF`, `01MAFM6S`, `01MAFNWN`, `01MAFQ81`, `01MAFRS5`, builds `28f1b59ed` to `a48f563bc`, the same product code);
-the first nine stopped early on their context limit. The section "Not covered yet" says what a next run has to
+all stopped early on their context limit. The section "Not covered yet" says what a next run has to
 do. Every task is in the backlog: the owner reviews the list before any of them becomes ready (decision of 2026-12-22).
 This report contains no product changes.
 
@@ -50,8 +50,9 @@ Two more findings are described only in their tasks: VM-2567 (P2, second run) an
 - **Ninth run.** No helpers: a scan that lets one read of a page fail or hang while all others answer (`failone.mjs`; ER17), rules and
   chats on real runs of a replay node (FL29, FL30), pipeline triggers (FL28), and one old suspicion (CO7). It also added
   measured cases to VM-2550: rules, schedules and runbooks do not refresh either.
-- **Tenth run.** No helpers: the picture editor, uploads and drafts of the composers, the node page and provisioning, texts that name
-  the wrong place, the failed-read scan on 26 more screens (WO16, NO15, NO16, FL31 to FL33), and more of the suspicions.
+- **Tenth run.** No helpers: leaving a page while something is sent or uploaded (FL31 to FL33), the file browser with a real node,
+  containers with injected data (NO17, NO18), the task form with visible scrollbars (FL34), Share, mirrors, texts that name the wrong
+  place (WO16), the failed-read scan on 26 more screens, and more of the suspicions (NO15, NO16, ER18, RE18). Each finding was seen at least twice.
 - **Each finding** has its steps, its cause in the code (file and line) and screenshots in its task. Findings of the
   earlier rounds (VM-1222, VM-1722, VM-1959, VM-1994) and of the core hunt VM-2222 were excluded with
   `vibem task similar --all`.
@@ -82,6 +83,8 @@ Two more findings are described only in their tasks: VM-2567 (P2, second run) an
 - `failone.mjs <port> <fail|slow> <simple|expert> <regex> [tabs]`: one read at a time (403, not retried). About 20 screens and
   130 reads take 2 to 4 minutes with 4 tabs: run it in the background, it prints as it goes. Many lines are only a missing
   detail; look for lines after `+` that state something. Confirm with a 500.
+- Visible scrollbars: headless Chromium hides them. Launch with `ignoreDefaultArgs: ['--hide-scrollbars']` and
+  `--disable-features=OverlayScrollbar` to test what a desktop user drags (FL34).
 - `sheet.mjs`: contact sheets of screenshots.
 - `lib.mjs launch()` shares four browser slots between all scripts. The run container has 7.4 GB: without the slots,
   masters were killed by the memory limit three times. Start masters with `NODE_OPTIONS=--max-old-space-size=700`.
@@ -116,26 +119,27 @@ Two more findings are described only in their tasks: VM-2567 (P2, second run) an
   and import, inbox mute and unmute, import into an existing project, chat drafts across tabs. Dropped: mute after 'Got it'
   shows no Unmute (it does).
 
+- Tenth run: time limit buttons of a live run, 18 pages at 200 % zoom, the image viewer (read), the file browser with a live run (big, long, binary,
+  empty, non-Latin and missing files, diff of 30,000 lines, search with a jump far down, downloads), a message to a chat whose node is gone
+  (refused, the text stays), a similar task in Share and New task ('Create anyway'), skipping a held tool update, how artifacts are served.
+
 ## Not covered yet
 
 In this order. The areas' own lists at the end of this report have the details.
 
-1. **Work flows** (`work`, `flows`): workbench Browser, Containers and Files with a live node, workspace and run terminals (they
-   need Docker), runbook runs, undo of an attachment through History, pipeline triggers tag, CI, milestone and schedule,
-   a message to a sleeping chat whose node is unreachable.
-2. **Settings** (`settings`): held tool updates, project settings beyond General, Integrations, Repos, Tools and MCP.
-3. **Errors** (`errors`): E4 and E7 to E10 of VM-1994. Slow saves were tried in the pipeline editor, Permissions and task
-   attachments only (FL13, FL9); try the other editors. The scan for one failed read covered about 50 of 150 screens; open:
-   the workbench terminal, the other run states, provisioning pages, pipeline pages, project settings in simple mode.
-4. **Nodes and connections**: MCP install, macOS card, provisioning, saving in the add dialogs of Trackers, Deploy and
-   Registry. The edit forms of schedules, rules, runbooks, repos, accounts and integrations keep the version they were
-   opened with (read in the code), so a change made elsewhere is refused there and not overwritten.
+1. **Work flows** (`work`, `flows`): workbench Browser, workspace and run terminals (they need Docker on the node), runbook runs, undo of
+   an attachment through History, pipeline triggers tag, CI, milestone and schedule.
+2. **Settings** (`settings`): project settings beyond General, Integrations, Repos, Tools and MCP.
+3. **Errors** (`errors`): E4 and E7 to E10 of VM-1994. Slow saves: leaving a page while a save runs was tried in the chats only (FL33); try the
+   settings and the editors. The scan for one failed read covered about 75 of 150 screens; open: the workbench terminal, tasks and drawers of
+   the other states, `inbox-item-*`, provisioning pages, pipeline pages, project settings in simple mode.
+4. **Nodes and connections**: MCP install, macOS card, saving in the add dialogs of Trackers, Deploy and Registry. The edit forms of
+   schedules, rules, runbooks, repos, accounts and integrations keep the version they were opened with (read), so a change made elsewhere is
+   refused there and not overwritten.
 5. **Live updates**: page listeners that compare `e.type` with a type the master wraps as `activity` (FL30, VM-2550). Still only
    read: GlobalChats.tsx:106 and TerminalPane.tsx:123.
 6. **Simple mode** (`simple`): actions in the project settings, the areas above.
-7. **Time zones**: Usage (VM-2540, VM-2549); Dashboard, Nodes, Activity, Jobs, Automation, milestones and AI accounts in
-   Los Angeles time showed nothing wrong at a first look. The date field of Settings converts both ways (read). All other
-   pages are open.
+7. **Time zones**: Usage (VM-2540, VM-2549); the other pages with dates showed nothing wrong at a first look, AI accounts label UTC days as UTC.
 8. The suspicions below, then those of the VM-1994 report. The console errors of `GET /runs/:id/monitor` (409, 502) were
    seen again, only with the replay node.
 
@@ -182,6 +186,7 @@ In this order. The areas' own lists at the end of this report have the details.
 | RE15 | VM-2605 | P3 | Integrations > Git > card of a GitHub integration with an own address… | 1280 | light | expert | Integrations: editing the address of a GitHub integration: as soon as the URL field is empty it disappears, so a new address cannot be typed | `01MAFM2W68N7R4S6B6NS6JCJB5` |
 | RE16 | VM-2624 | P3 | Project settings > Repos & Git > Add repo | 1280, 390 | light, dark | expert | Add repo: a token pasted for an https address stays hidden in the form when the address becomes ssh, and Add is then refused with 'Not an SSH private key' although no key is shown | `01MAFPTJ6GHD35JR5EF3JBEGV9`, `01MAFPTJAC3438T1NZ2PVSJ82X` |
 | RE17 | VM-2625 | P3 | Project settings > Repos & Git, SSH deploy key | 1280, 390 | light, dark | expert | Repos & Git: after a page load the SSH deploy key of a project with an ssh repo is folded behind 'Show key', although it is meant to be open there | `01MAFPTKAEG2D5T97ZS96ZCR0H` |
+| RE18 | VM-2644 | P3 | Project settings > Repos & Git > Details of a repo > Mirrors (/projec… | 1280, 390 | light, dark | expert | Mirrors > Push now: the green 'Push of main to backup queued.' stays for good, also next to 'last push: failed' | `01MAFT1WFET1TH1C3N567V57SR`, `01MAFT1WK9TDJFKW8FWEP80HGB` |
 | NO1 | VM-2568 | P2 | Node page > Settings (/nodes/<id>/settings), Nodes > Add node (/nodes… | 1280 | light | both | Nodes, node page and AI accounts: when one background refresh fails, the whole page is replaced by an error and unsaved settings, a new join command or a half-filled account form are lost | `01MAFG0D14FXF4KTSC9D58QRTK`, `01MAFG0D5540ZHK4W2R5KSNZES`, `01MAFG0D8ZDA4JCGRXWKMPGX5N` |
 | NO2 | VM-2569 (with NO8, NO11) | P3 | Nodes > Add node > Manual (/nodes) | 1280 | light | both | Add node and join tokens: 'Joined' appears though no machine joined, the one-time command vanishes when the method changes, and a failed Revoke shows its error for the next token | `01MAFG0DX5T117Y79CV7THCHYB`, `01MAFG0E0YRHKB6DV05WKTRDMC`, `01MAFG0E4QPZZFHJT9W8QWM0Y3` |
 | NO3 | VM-2570 | P2 | Node page > System > Node update > Update anyway (/nodes/<id>/system) | 1280, 390 | light, dark | both | Node > Update anyway: the dialog says 'the update waits for it to end' about the active run while Force is already ticked, so the update does not wait and the run is lost | `01MAFG0EQ0Q0GCA010M5PYBCM2`, `01MAFG0ETSHY9WWWZT82H42NBS` |
@@ -197,6 +202,8 @@ In this order. The areas' own lists at the end of this report have the details.
 | NO14 | VM-2626 | P3 | Integrations > AI > Logins per node > Log in (/integrations/ai) | 1280, 390 | light, dark | expert | AI accounts: when the browser's clock is ahead of the master's, 'Log in on <node>' keeps saying 'Waiting for you to confirm' after the login succeeded, and later 'The code expired' | `01MAFPWYSD0ZY9YVB00ZSE8AMH`, `01MAFPWYX9ZNHWMRCF739YVYYV`, `01MAFPWZ148BSBH88AQP1FE43V` |
 | NO15 | VM-2633 | P2 | Node page > Devices & GPUs > Edit (/nodes/<name>/devices) | 1280, 390 | light, dark | expert | Node > Devices > Edit: saving a new label gives back access that was withdrawn meanwhile: Expose, the projects and Protect are written as they were when the dialog was opened | `01MAFS96PMZ4AABZ4M4JT3ME11`, `01MAFS96TQXZNA5BDQ3H94QWK4` |
 | NO16 | VM-2634 | P3 | Node page > Logs (/nodes/<name>/logs) | 1280, 390 | light, dark | expert | Node > Logs: the red note 'The live follow ended: the node disconnected.' stays after Live is switched off | `01MAFS98F1VRN16SC2A6FS0C8P`, `01MAFS98JSDCN2P7E3PW21240W` |
+| NO17 | VM-2640 | P3 | Project > Workbench > Containers > Logs (/projects/<slug>/workbench/c… | 1280, 390 | light, dark | expert | Containers > Logs > Follow: reading older lines is not possible, every new line throws the view to the end; when the container stops, Follow stays on without a word | `01MAFSMP12QK5CM775WNGYGE2G`, `01MAFSMP4V1D9V0R289MZY9026` |
+| NO18 | VM-2641 | P3 | Project > Workbench > Containers > Clean up… (/projects/<slug>/workbe… | 1280, 390 | light, dark | expert | Containers > Clean up: after 'Nothing to clean up.' the options stay locked, so trying volumes or another age needs Cancel and a new dialog | `01MAFSMPPM4QNG7WYBHAS5Y8XA`, `01MAFSMPTCS8W6EYQZKTE617AD` |
 | LI1 | VM-2517 | P2 | Board > Lanes (/projects/sync-music/board?view=lanes) | 1280, 390 | light | expert | Board > Lanes: the link to a lane's run ('dev - running 33 min') opens 'Page not found', because /runs/<id> is not a route | `01MAFERF8AHXE642TV5ZQHAAEB`, `01MAFERFC3670W6W14XGWDJBY3`, `01MAFERFFSCSCPJ8XX69KKY9R8` |
 | LI2 | VM-2518 | P3 | Settings > About (/settings/about), target /settings?setting=history.… | 1280, 390 | light | expert | Settings > About: the link 'history.retention_days' in the database table opens Settings with 'There is no setting history.retention_days - it may have been renamed or removed' | `01MAFERGH4H662NBXCEB8SJFDA`, `01MAFERGMZF18NW18MC9SHMZHT` |
 | LI3 | VM-2519 | P3 | Project settings > General (/projects/shop/settings?section=general) | 1280 | light | expert | Project settings > General: the 'Overridden here' link 'integrations.roles.repo_host = Built-in' seems to do nothing, its explanation appears below the visible page | `01MAFERJ6ZSVS1TYPGXDSY08HD` |
@@ -217,6 +224,7 @@ In this order. The areas' own lists at the end of this report have the details.
 | ER15 | VM-2612 | P3 | Runs, Activity, Usage, Search (every page that opens another page) | 1280, 390 | light | expert | Browser Back to a long list always lands at its top: the scroll position is lost on every page | `01MAFNCR7WZT8DYDXHJQTFP0SF`, `01MAFNCRBSXD9MNMRDNTEQ3TQM` |
 | ER16 | VM-2627 | P3 | Share to VibeMachine (/share) | 1280, 390 | light, dark | any | Share page: when the project list cannot be loaded it says 'Loading projects...' for good, the button stays disabled and nothing names the error | `01MAFQ0DM579NGHQK4WCHYNH97`, `01MAFQ0DQX15W73S0GHMFSNJNE` |
 | ER17 | VM-2628 | P3 | Board > Lanes, Project settings > Integrations, Settings > Automation… | 1280, 390 | light, dark | expert | One failed read of a page is shown as a fact, without an error: 'lanes off (owner-set)', 'No notify integration is available', rules 'not triggered', 'Start provisioning' (5 places) | `01MAFR5A2AHAKVWF6JR0WR18YE`, `01MAFR5A6GBYD94QZ0XXB4GKJ7`, `01MAFR5ABBQ3DN6DH7HCJRF0WT` |
+| ER18 | VM-2645 | P3 | Activity > History, card Undo by actor / time range (/activity/histor… | 1280, 390 | light, dark | expert | History > Undo by actor: the actor list holds only who is in the newest 200 events, so on a busy master a run of an hour ago cannot be chosen, whatever the range says | `01MAFT1X5ARRTVQ8H956EDDFEA`, `01MAFT1X91YV5Z4ZGNJJ9RHE9M` |
 | SE1 | VM-2530 | P2 | Settings > General > Advanced (/settings?advanced=1) and project Sett… | 1280, 390 | light | expert | Settings: changing a '(default)' row also overwrites the exceptions listed under it, although the page shows them unchanged until Save (a project loses 'test runs: no network') | `01MAFERK8GYXHGX9R2ZHBYS168`, `01MAFERKC9JB3J9QAP4H0TNPYP`, `01MAFERKG6JT5SA4DM4A756E6V` |
 | SE2 | VM-2520 | P3 | Settings > General > Advanced > Schedule > Inbox (/settings?advanced=… | 1280, 390 | light | expert | Settings: 'Auto-resolve default (urgent)' shows 0 min although the value is 'never', and no default row of the auto-resolve times can be set to 'never' | `01MAFERKQV8EC5GSTX5Y9Z58DW`, `01MAFERKVMSFMAPW20BK3VVGJ1` |
 | SE3 | VM-2521 | P3 | Settings > General > Advanced > Schedule > Work windows (/settings?se… | 1280 | light, dark | expert | Settings > Work windows: typing a time loses the focus after the first number, so '05:30 PM' becomes 05:00 PM and the rest of the typing goes nowhere | `01MAFERMSKQD2P4RCFGWSVVWB6` |
@@ -278,6 +286,8 @@ In this order. The areas' own lists at the end of this report have the details.
 | FL31 | VM-2635 | P2 | Project > Controller (/projects/<slug>/controller); the same composer… | 1280, 390 | light, dark | expert | Chat: leaving the page while a larger file is still uploading drops the file without a word; the text stays and is then sent without it | `01MAFS99QC0565PHC504PMYVXC`, `01MAFS99V747YZK5Q9FGE368RZ` |
 | FL32 | VM-2636 | P3 | Project > Controller and every composer with attachments | 1280, 390 | light, dark | expert | Chat: a file removed while it uploads keeps Send blocked with 'Preparing…' until the upload ends, and an error about the removed file may follow | `01MAFS9AVSH0C24SX69Q55S61R`, `01MAFS9AZK136R68RCJYZYYK58` |
 | FL33 | VM-2637 | P2 | Run page > Steer and Take over (/projects/<slug>/runs/<id>), Project … | 1280, 390 | light, dark | expert | Leaving a chat or run page while a message is being sent brings the sent message back as unsent: the Steer text, and in the controller chat the attached file, which then goes out again | `01MAFSCWX17YSVWDTA7Q2XMWR6`, `01MAFSCX0YYMAT47BJH28TQFNH`, `01MAFSCX4ZG85H67X6HMG8YDQK` |
+| FL34 | VM-2642 | P2 | Board > + Task, task > Edit (/projects/<slug>/board?new=1) | 1280, 1366 | light, dark | expert | New task and Edit task: scrolling the long form with its scrollbar closes it and throws away everything typed | `01MAFSVE3CBT214KGPNMRVYHPK`, `01MAFSVE7AB733583K4C9KZEAH`, `01MAFSVEBGDGAC108F29PEWB8Q` |
+| FL35 | VM-2643 | P3 | Share to VibeMachine (/share) | 1280, 390 | light, dark | any | Share page: after 'SHO-3 was created, but its files were not attached' a corrected title or text is ignored: the next 'Create task draft' only attaches the file to the old task | `01MAFSY7ZPKPRN0DB735WJ5K7W`, `01MAFSY83NZTJ88EARMAQZ4PB6`, `01MAFSY87D5TZP5Z9C0298YS1Q` |
 | LE1 | VM-2527 | P2 | Controller with several chats (/controller, /controller?chat=<id>) | 1280, 390 | light | both | Controller chats: after 'Make main chat' the unsent text of the two chats changes places, so a message typed for one conversation is sent to the other | `01MAFERWDC06TAFS8R0VDJ8CB5`, `01MAFERWH64WHPRZH7K5A9Y5HP`, `01MAFERWMYWPRBSYSQF04EKTW6` |
 | LE2 | VM-2531 | P3 | Integrations > AI, 'When an account hits its limit' (/integrations/ai) | 1280 | light | both | Keyboard: picking an option with the arrow keys in a choice that saves at once (for example 'When an account hits its limit') throws the focus back to the top of the page | `01MAFERXMP8G4TV0AQ0VWQ4T81` |
 | LE3 | VM-2528 | P3 | Project controller and Controller side chat without a session (/proje… | 1280 | light, dark | simple | Simple mode: a controller chat without a session shows the internal name 'controller:<project>' or 'controller:global' in its header | `01MAFERXWMNA6ETBPKD6ZYRYM9`, `01MAFERY0M1FB4FTX1YJ7C4HRR` |
@@ -287,19 +297,18 @@ In this order. The areas' own lists at the end of this report have the details.
 
 ### Unconfirmed suspicions (not filed)
 
-- **simple** · Phone Dashboard line says 'slots' in simple mode when a machine is ready — From code only (DashboardPage.tsx phone KPI line); the seed has no ready machine and no live node was joined.
 - **simple** · New task opened in expert mode: Paths typed there are still sent after another device switches to simple mode, where the field is hidden — Seen once (the POST carried paths); needs a switch on a second device while the form is open, and keeping the input may be intended.
 - **simple** · Simple mode navigation has no way to reports, digests and update notices — Inbox is an expert entry by SPEC 17.39 and the research left this as an owner question; the answer was not found.
+- **simple** · New: phone Dashboard says '0/2 slots' in simple mode with two machines ready, where the other states of the line say 'working' — Seen once at 390 light in the tenth run (this confirms the older entry from code); whether simple mode should avoid the word was not looked up.
 - **connect** · Notification channel added with 'Add anyway': the promised step 'After Add you pick the events it gets' never comes — Only read in the code: IntegrationsPage.tsx save.onSuccess offers RouteAfterAdd only when the test passed. May be intended (the card has a routing hint).
 - **connect** · Project settings > MCP: a name under 'Enabled but not in the catalog' can only be removed by Reset, which also drops the project's other choices of that mode — Only read: ProjectMcp.tsx lists the missing names as text, and toggled() keeps them.
-- **repos** · Setup wizard, first project from an existing repository: Back or Skip while the access test runs may still create the project (as RE1) — Only read in the code: auth/SetupWizard.tsx:369 has the same gate().then(create). The wizard was not opened.
-- **repos** · Mirror > Push now says 'without force' for a one-way mirror too, and the line 'Push of <branch> … queued' never goes away — Only read in the code: repos/Mirrors.tsx PushDialog and MirrorsSection (queued); master/src/git/mirrors.ts resets a diverged one-way mirror with a lease. Not tried.
 - **repos** · Install webhooks again with an empty address (after a reload the field is empty) may point the hooks back to the default URL — The empty field after a reload was not checked against a hook with an own address; the server's PATCH was not compared.
 - **repos** · 'Use existing secret' offers the master's own keys (VIBEM_VAPID_KEYS) as a repo credential — Seen in the list; it was not tried whether the master accepts it.
+- **repos** · Mirror > Push now says 'without force' for a one-way mirror too — Only read: repos/Mirrors.tsx PushDialog; master/src/git/mirrors.ts resets a diverged one-way mirror with a lease. The tenth run tried an ordinary mirror only.
 - **nodes** · Join tokens card keeps a used token after its node joined and later calls it 'not joined yet' — Only read in the code: node events refresh ['nodes'], not ['tokens'] (packages/web/src/lib/events.tsx). A window focus refetches the list, so it may rarely be seen. Not tried with a joining node.
 - **nodes** · Nodes: '... and N more (System tab)' under pending updates may name the wrong tab — Read in NodesPage.tsx PendingUpdatesCard only; the test node has no pending OS updates. The other half of this old suspicion is in WO16.
+- **nodes** · Lanes: only the newest 50 closed lanes can be listed (board/LanesTab.tsx:151), as the lists of VM-2537 — Only read.
 - **links** · LI3 at 390 px — The page stayed at the top right after the click, but the position of the note was not measured at that width.
-- **errors** · History > Undo by actor: the actor list holds only the actors of the newest 200 activity events, so with the range 'Last 7 days' an actor of some days ago cannot be chosen on a busy master — Code reading only (HistoryPage.tsx UndoCard, listActivity limit 200).
 - **errors** · History > Undo deletes a task of a project that is in the trash, although such a project should be frozen — Seen once: HG-1 of the trashed project was in the plan as 'delete' and answered 404 afterwards. A master matter, not looked up.
 - **errors** · Board: ?milestone=<deleted id> shows the filter chip 'Milestone: ?' and an empty board — Opened once at 1280; it can be cleared, so it may be good enough.
 - **errors** · Command palette: a transcript hit of the Controller opens /projects/<id>/runs/<id> instead of /controller, which Search does — Code reading only: paletteOptions() calls hitHref() without the `internal` argument (shell/CommandPalette.tsx).
@@ -307,23 +316,22 @@ In this order. The areas' own lists at the end of this report have the details.
 - **settings** · A setting that is being edited and is changed elsewhere meanwhile is overwritten without a warning: 30 staged, 99 saved through the API, the live update refreshed the version, Save stored 30 — Seen once. The row does say 'Changed just now by owner', and it may be intended; no decision was looked up.
 - **settings** · Version conflict while saving: with a change through the API just before the PATCH, one try answered 409, a second try ended without a conflict message — The two tries disagree and the test intercepted the request, so the script may be the reason. The 409 message of the save bar was never seen.
 - **settings** · While a save is running the model table and the run access ladder stay enabled, although the ordinary rows are disabled — Seen once; a ladder click during the save stayed as an unsaved change afterwards, so no loss was found.
-- **work** · Task dialog: using the scrollbar of the page behind the long form may close it and lose the text — Not tested, only read: the backdrop is the scroll container (983 px of content in 860 px) and closes on mousedown on itself (TaskForm.tsx:234); headless Chromium shows no scrollbars.
 - **work** · Setup wizard: the red error of a refused project stays on the Ready check after Skip (SetupWizard.tsx:405 shows createProject.error on every step) — Seen once, with a refusal injected by the test script; the master itself gives a used name a -2 slug.
 - **work** · New task / Edit task: an emptied Max attempts field shows 0, and a typed 7 becomes '07' — Seen once; 7 is saved, so it is cosmetic. TaskForm.tsx onChange uses Number(e.target.value); the class of VM-2522.
 - **work** · Task attachments: an empty file and a 5-byte file both say '1 KB' before they are attached — Seen once, cosmetic.
 - **work** · Pipeline runs (50) and earlier controller sessions (50) stop silently like History and Jobs (WO9) — Read in the code only; named in the task of WO9 as places to check.
 - **flows** · Runbooks: an edit is refused after the runbook was started while the dialog was open (as FL3) — Only read: runbooks/service.ts:194 and 211 update the row when a run starts and ends; named in the task of FL3.
 - **flows** · Run page: text typed into Steer while the previous note is being sent may be erased (as FL9) — Tried once with a replaced answer and the text stayed; the try is not conclusive because the first send was not verified. The code clears the draft in onSuccess.
-- **flows** · Workbench > Files: choosing another repository keeps the ref or run of the previous one, so the tree may answer with an error — Only read: FilesPane.tsx SourceBar sends repo, path, compare and base only. Not tried: no node had a copy of a repo.
 - **flows** · Workbench > Files: a refusal that starts with a path gets a capital letter ('Src is not a file.' for src), and a binary file reads '2.9 KB' in the head and '3 KB' in the body — Seen once each at 1280, cosmetic.
 - **flows** · Workbench > Terminal: the provider account list offers accounts whose login is invalid, without a word — Seen once; it was not tried whether opening such a terminal says so.
 - **flows** · Phone board: while a card is held over the status chips, the lifted card covers the chips, so the target cannot be read — Seen on one screenshot (390 dark); the drop itself was not finished on an allowed column.
 - **flows** · Pipeline run page: a run that waits for approval shows only 'waiting approval' and Cancel, no link to the inbox item and no Approve — Seen once at 1280; whether a link belongs there was not looked up.
 - **flows** · Notification channel > 'Send these here' after Add may be refused with 'Stale version' when a setting changed meanwhile — Only read: integrations/RouteAfterAdd.tsx sends the version of a cached config (the class of VM-2578). Not tried.
 - **flows** · Inbox: an answer that is still held for Undo may be lost when a phone suspends or ends the app in those seconds — Only read: inbox/pending.ts sends held answers on beforeunload and pagehide, not when the page becomes hidden, as ui/drafts.ts does. It needs a real phone.
-- **flows** · Share page: after a draft was created but its files failed to attach, a changed title or text is ignored by the retry — Only read: SharePage.tsx reuses created.current.task and only attaches the files again. Not tried.
 - **flows** · Pipeline > Merge or Tag trigger: a repo that does not exist is saved without a word, and the pipeline then never starts — Seen at 1280 with a pipeline for all projects: the form took 'no-such-repo'. A pipeline of one project, where the repos are known, was not tried, nor whether the page warns later.
 - **flows** · Automation, 'Execution log: N today' counts the UTC day, so around local midnight it shows the day before or after — Only read: AutomationsPanel.tsx:72. The same line is in VM-2621 (it never counts more than 20).
+- **flows** · CSV exports have no byte order mark, so Excel on Windows may show Cyrillic and Chinese names garbled — Only read: ui/csv.tsx writes plain UTF-8. Excel was not available.
+- **flows** · Picture editor (annotate): Escape or a click beside it drops all marks without a question (the class of VM-2585) — Only read: ui/AnnotateDialog.tsx.
 - **lead** · Phones, expert mode: node, account and project links inside cards are 16 to 19 px high (Runs cards, Jobs cards, Board list, History task link); beside them the whole card opens something else, so a near miss opens the run or job — Measured once by the sweep with the e2e touch-target function at 390 light; not reproduced a second time and not checked by tapping. DESIGN section 6 asks for 44 px; ENTITY_HIT (ui/EntityLink.tsx) exists for this and is not used there.
 - **lead** · Inbox, expert mode: the 'Owner checks' filter chip holds a glossary button inside the chip button (nested click targets) — Seen by the sweep on every Inbox screen at 1280; the effect of a click or Enter on the inner button was not tested.
 - **lead** · Glossary and Share pages have two h1 headings (the class of VM-2056) — Sweep result only, effect not judged.
@@ -386,6 +394,7 @@ In this order. The areas' own lists at the end of this report have the details.
 - Secrets global and per project: add, replace by name, delete (used, scoped, webhook secret), the 'Runs are held' banner with its Add
 - Integrations > Trackers and Deploy: cards made through the API; Test, Edit, Remove, rename and switch off (Portainer), draft test (Jira stand-in)
 - Eighth run: Add repo with a token and then an ssh address, deploy key card after a load and from the Board
+- Tenth run: setup wizard, first project from an existing repository: Skip and Back are disabled while the access test runs, so the case of RE1 does not exist there
 - not covered: Simple mode: nothing checked in this area
 - not covered: SSH host key trust (Trust, changed key), a pasted or uploaded valid SSH key, and Test access against a real sshd
 - not covered: New project: 'Create anyway' after a failed test, credentials, git provider choice; the setup wizard
@@ -405,6 +414,7 @@ In this order. The areas' own lists at the end of this report have the details.
 - Sixth run: pool order with six accounts, Check login (test masters answer from a fake), drain with a live run to cordoned, node removal (offline with runs: VM-2330; online with a run: refused)
 - Eighth run: device login with the browser clock 90 s and 2 min ahead (prompt and result injected), staged node settings (no direct way from one node page to another, so they cannot move), node log
 - Tenth run: the Drain dialog named 2 active runs correctly on a node with 2 live sessions; '0 active runs' was not seen again and is dropped
+- Tenth run: time limit buttons of a live run clicked quickly (all three count), containers page with injected data (list, logs, clean up), layout of 18 pages at 200 % zoom (640 px): no overflow
 - not covered: MCP (pages/mcp/**): nothing, neither code nor browser
 - not covered: In the browser: cordon, drain, uncordon, remove node, rename, macOS group, mounts and env, devices and GPUs, resources table, history, deploy targets, settings save bar saved and version conflict
 - not covered: In the browser: Autonomous add node and provisioning pages, copy buttons, an expired token, a machine joining with a token from the dialog
@@ -441,6 +451,7 @@ In this order. The areas' own lists at the end of this report have the details.
 - Sixth run: every write refused with 403 on about 30 pages at 1280 (silent.mjs; some runs hit their time limit, so not every control was clicked): only the pin of a project (VM-2513) and the account switch (NO7) say nothing; refused WebSocket: the page says polling and catches up within 40 s
 - Eighth run: failed background refresh of Dashboard, Usage, Activity, Settings and a pipeline run page, share page without a project list, links with a deleted account, secret, lane or milestone
 - Ninth run (1280 light, expert; the failed reads also in simple mode on 17 screens): all reads of 62 screens failing at once and, on 61, hanging at once; then one read at a time, failed and hanging, on about 50 screens
+- Tenth run: failed-read scan on the project settings, New task, New project, New pipeline and run pages of 5 states (three more places noted in VM-2628)
 - not covered: Part 3 for the most part: failed and slow writes on the pages changed since 2026-12-15 (only Sign out was tried), 403, timeouts, a session that ends, offline and back, a refused WebSocket; whether the fixes of E1 to E10 hold on newer pages was not checked
 - not covered: A purged (not only trashed) project and an archived project's links, apart from the history of an archived one
 - not covered: Jobs: filters, retry, cancel, drawer; Activity time filter; search filters; Usage chart, breakdown tables, efficiency, nodes and accounts sections against the API; CSV files
@@ -461,6 +472,7 @@ In this order. The areas' own lists at the end of this report have the details.
 - Fifth run (1280 and 390): Settings search with the link of all 371 keys, password form, danger switches with a wrong password, banner and Turn off now, preset dialog, permissions during a slow save, save as template, taking a backup, Revert of a version with a danger switch (refused as the spec says)
 - Sixth run: permission presets (No git push, Full with an expiry), a dangerous grant with an expiry and taking it back, notification table with staged ticks, Diagnostics page, secrets import with a broken file
 - Ninth run: secrets export and import (wrong file, wrong passphrase, skip, replace), 1280 light
+- Tenth run: a held tool update can be skipped; Install is off while its node is unreachable; the skill editor half of VM-2589 seen in the browser
 - not covered: A look at the screenshots of every section except General; layout at 390 px and dark theme of all sections; simple mode everywhere, including the switch of the mode with unsaved changes (the script failed there)
 - not covered: Recent changes and its Revert, History & undo, the settings search, ?group= links, unknown and old section names
 - not covered: Model table, run access ladder, verification level, guard level and notification table beyond one click; JSON editor (only opened and cancelled)
@@ -508,6 +520,7 @@ In this order. The areas' own lists at the end of this report have the details.
 - Sixth run (1280 light, expert): workshop promotion, project export and import as a new project, pipeline triggers (task verified and done), approval from the inbox, saving a pipeline with seven trigger types and rules (nothing lost)
 - Eighth run (1280 and 390, light and dark, expert): rule edit with commas and digits, typing in the pipeline editor, workshop start box, live limits, execution count, notes across tasks, a task with markup and Arabic or Japanese text, a runbook with an empty default, unknown addresses below each page
 - Ninth run (1280 and 390, light and dark, expert, with a replay node): rules on a real run, workshop chat and project controller with a second message, Stop, drafts across tabs, note into a dev run, inbox mute and unmute, import into an existing project (merge and replace), webhook and merge triggers, pressing Enter twice in the lane and milestone dialogs
+- Tenth run: Workbench > Files with a real node and a live run (1280 light): tree, big, long, binary, empty, non-Latin and missing files, diff with 30,000 lines, name filter, search in contents with a jump to line 29,999, downloads, switching the repository; a message to a chat whose node is gone is refused and the text stays
 - not covered: Runbook runs; workbench terminal, browser and containers with a live node (need Docker); workbench Files with a copy of a repo
 - not covered: Pipelines: tag, CI, milestone and schedule triggers that really fire
 - not covered: A message to a sleeping chat whose node is unreachable (the second way into FL29)

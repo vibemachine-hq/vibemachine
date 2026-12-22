@@ -426,6 +426,61 @@
     "packages/web/src/pages/NodeLogsCard.tsx"
    ],
    "dup": "VM-2574 is about scrolling in the same card. The end of the stream was injected (an empty answer), the rest is the real page. Seen at 1280 light (still there after 12 s) and 390 dark."
+  },
+  {
+   "id": "NO17",
+   "severity": "P3",
+   "title": "Containers > Logs > Follow: reading older lines is not possible, every new line throws the view to the end; when the container stops, Follow stays on without a word",
+   "screen": "Project > Workbench > Containers > Logs (/projects/<slug>/workbench/containers), node page > Docker",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Open Logs of a running container that writes a line now and then, switch Follow on. 2. Scroll up to read older lines. 3. Wait for the next line. 4. Stop the container.",
+   "expected": "The view stays where it was scrolled to and follows only at the end, as the chats do. When the stream ends, the dialog says so, as the node log does.",
+   "actual": "2 and 3: scrolled to 100 px, 1.5 s later the box is at its end again (2020 of 2020 px). 4: the last line stays, Follow is still on, nothing says that the log ended.",
+   "cause": "packages/web/src/pages/containers/ContainersPanel.tsx: the effect on [text] (about line 898) always sets scrollTop = scrollHeight; the read loop leaves on done without setting anything (line 875). The scroll half is the same mistake as in NodeLogsCard.tsx (VM-2574).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/cont-logs.png",
+    ".playwright-mcp/hunt/shots/cont-logs-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/containers/ContainersPanel.tsx"
+   ],
+   "dup": "VM-2574 is the same scroll mistake in the node log, another component; fix them together. No node of the test has Docker: the container list and the log stream were injected into the real page.",
+   "not_duplicate": true
+  },
+  {
+   "id": "NO18",
+   "severity": "P3",
+   "title": "Containers > Clean up: after 'Nothing to clean up.' the options stay locked, so trying volumes or another age needs Cancel and a new dialog",
+   "screen": "Project > Workbench > Containers > Clean up… (/projects/<slug>/workbench/containers), node page > Docker",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Clean up… with the default options, Preview. 2. The answer is 'Nothing to clean up.' 3. Tick 'Throwaway volumes' or choose another age.",
+   "expected": "The options can be changed and Preview is offered again; the same after a preview that lists too much.",
+   "actual": "All options are disabled and the only button is Cancel.",
+   "cause": "packages/web/src/pages/containers/ContainersPanel.tsx PruneDialog: the fieldset is disabled as soon as preview !== null and the Preview button is shown only while preview === null; nothing sets preview back to null.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/cont-prune.png",
+    ".playwright-mcp/hunt/shots/cont-prune-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/containers/ContainersPanel.tsx"
+   ],
+   "dup": "Nothing on it (VM-1019 built the dialog). The answer of the clean-up job was injected."
   }
  ],
  "suspicions": [
@@ -436,6 +491,10 @@
   {
    "title": "Nodes: '... and N more (System tab)' under pending updates may name the wrong tab",
    "why_unconfirmed": "Read in NodesPage.tsx PendingUpdatesCard only; the test node has no pending OS updates. The other half of this old suspicion is in WO16."
+  },
+  {
+   "title": "Lanes: only the newest 50 closed lanes can be listed (board/LanesTab.tsx:151), as the lists of VM-2537",
+   "why_unconfirmed": "Only read."
   }
  ],
  "covered": [
@@ -447,7 +506,8 @@
   "Fourth run, with a replay node (1280 light, expert): Resources and Settings edits over a tab switch, Remove node dialog, Drain with a run on the node, uncordon through the API",
   "Sixth run: pool order with six accounts, Check login (test masters answer from a fake), drain with a live run to cordoned, node removal (offline with runs: VM-2330; online with a run: refused)",
   "Eighth run: device login with the browser clock 90 s and 2 min ahead (prompt and result injected), staged node settings (no direct way from one node page to another, so they cannot move), node log",
-  "Tenth run: the Drain dialog named 2 active runs correctly on a node with 2 live sessions; '0 active runs' was not seen again and is dropped"
+  "Tenth run: the Drain dialog named 2 active runs correctly on a node with 2 live sessions; '0 active runs' was not seen again and is dropped",
+  "Tenth run: time limit buttons of a live run clicked quickly (all three count), containers page with injected data (list, logs, clean up), layout of 18 pages at 200 % zoom (640 px): no overflow"
  ],
  "not_covered": [
   "MCP (pages/mcp/**): nothing, neither code nor browser",

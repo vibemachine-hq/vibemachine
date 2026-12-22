@@ -475,13 +475,36 @@
    ],
    "not_duplicate": true,
    "dup": "The class of E1 to E4 (VM-2086, VM-2087, VM-2088, all done) in places those fixes did not touch. Each was seen twice: with a 403 on one read at a time (failone.mjs) and, for 1 to 4, again with a 500. 5 was seen on two controller chats with a 403."
+  },
+  {
+   "id": "ER18",
+   "severity": "P3",
+   "title": "History > Undo by actor: the actor list holds only who is in the newest 200 events, so on a busy master a run of an hour ago cannot be chosen, whatever the range says",
+   "screen": "Activity > History, card Undo by actor / time range (/activity/history)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Open History on a master with some runs and controllers: the actor list offers owner, system, two runs, a controller. 2. Let 200 more events happen (the test added 210 task notes; one working run does the same). 3. Open History again and set the range to 'Last 7 days'.",
+   "expected": "The list offers everyone who changed something in the chosen range.",
+   "actual": "Only 'owner' is left, also with 'Last 7 days'. The changes of the runs are still there, but this card cannot undo them.",
+   "cause": "packages/web/src/pages/HistoryPage.tsx UndoCard (about line 519): the actors come from listActivity({limit: 200}) without the range, in a query that does not depend on it.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/undo-actors.png",
+    ".playwright-mcp/hunt/shots/undo-actors-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/HistoryPage.tsx"
+   ],
+   "dup": "VM-2543 (changes made after the preview) and VM-2537 (lists that stop at a fixed number) are near, but this one is a choice that lacks its entries. Seen at 1280 light and 390 dark."
   }
  ],
  "suspicions": [
-  {
-   "title": "History > Undo by actor: the actor list holds only the actors of the newest 200 activity events, so with the range 'Last 7 days' an actor of some days ago cannot be chosen on a busy master",
-   "why_unconfirmed": "Code reading only (HistoryPage.tsx UndoCard, listActivity limit 200)."
-  },
   {
    "title": "History > Undo deletes a task of a project that is in the trash, although such a project should be frozen",
    "why_unconfirmed": "Seen once: HG-1 of the trashed project was in the plan as 'delete' and answered 404 afterwards. A master matter, not looked up."
@@ -511,7 +534,8 @@
   "Fourth run (1280 light, expert): note, Mark done, pause point and a card move answered with 500 all say so and keep the text; a session ended elsewhere shows the sign-in layer, and the form under it is kept, also after Escape and a wrong password (VM-2089 holds); a note sent offline says that nothing was sent and keeps the text (VM-2090 holds)",
   "Sixth run: every write refused with 403 on about 30 pages at 1280 (silent.mjs; some runs hit their time limit, so not every control was clicked): only the pin of a project (VM-2513) and the account switch (NO7) say nothing; refused WebSocket: the page says polling and catches up within 40 s",
   "Eighth run: failed background refresh of Dashboard, Usage, Activity, Settings and a pipeline run page, share page without a project list, links with a deleted account, secret, lane or milestone",
-  "Ninth run (1280 light, expert; the failed reads also in simple mode on 17 screens): all reads of 62 screens failing at once and, on 61, hanging at once; then one read at a time, failed and hanging, on about 50 screens"
+  "Ninth run (1280 light, expert; the failed reads also in simple mode on 17 screens): all reads of 62 screens failing at once and, on 61, hanging at once; then one read at a time, failed and hanging, on about 50 screens",
+  "Tenth run: failed-read scan on the project settings, New task, New project, New pipeline and run pages of 5 states (three more places noted in VM-2628)"
  ],
  "not_covered": [
   "Part 3 for the most part: failed and slow writes on the pages changed since 2026-12-15 (only Sign out was tried), 403, timeouts, a session that ends, offline and back, a refused WebSocket; whether the fixes of E1 to E10 hold on newer pages was not checked",
