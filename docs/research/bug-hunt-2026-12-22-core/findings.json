@@ -6322,5 +6322,490 @@
   "size": "M",
   "verdict": "confirmed",
   "verification": "Read GuardService.check, runGuard and limitsOf, and sessionEnv in the dispatcher, which gives every controller session a `controller:` token. check() calls runGuard for `run:` tokens only, so the code for mode `controller` below it is dead. Objection tried: the title of a product test, 'the owner and controllers are not run-guarded', hints at intent. Its body tests the owner only, and the same commit wrote the opposite into API.md; the settings text and VM-1763 repeat it. The repro uses the real app and the token as minted: five tasks at a limit of 3, while a chat gets 429. Lowered to P3: it is a safety net that is missing, not lost work, like VM-2367."
+ },
+ {
+  "slug": "salv-terminal-rescue",
+  "task": "VM-2482",
+  "artifact": "01MAF9Q90ECJ1M9DRFXJ9XWWBY",
+  "title": "Workspace terminal: unsaved work is lost when the master missed the terminal's opening, and the hourly retry for it stops for good when the node is offline at that moment",
+  "area": "terminals (master and node)",
+  "priority": "3",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. Everything done in that terminal is lost; only the node's log and an error inside the Activity entry's data tell of it. It is rare: a drop or restart must fall into the seconds or minutes of an opening, and the owner must go on with a terminal whose opening was reported as failed. After a master restart that is easy to miss, because the tab is simply there.\n2. The checkout stays on the node, with a `not saved yet` inbox item that promises a try every hour. Nothing happens until the node restarts, which may take weeks. If that one try fails too, the checkout is removed, because the 7 days are over by then.",
+  "reach": "\n1. 1. The owner opens a workspace terminal. The node clones the repos and starts a container, which takes from ten seconds to minutes. 2. In that time the node's connection drops or the master restarts (an update, for example), or the opening takes over 10 minutes. The master reports a failed opening, withdraws the git tokens and forgets the terminal. It never writes that the terminal opened. 3. The node does not know this and finishes the opening. The Workbench shows the terminal as a normal tab and it can be used. 4. The owner works in it and closes it. The commit works, the push fails with the withdrawn tokens, and the node keeps the checkout. The master has no record of the terminal and raises no inbox item. 5. A minute later the node asks for new tokens. The master does not know the terminal and refuses; the node takes that as final and deletes the only copy.\n2. 1. A workspace terminal ends and its commit or push fails (git server down): kept, retry after 1 min, then hourly. 2. The master is unreachable during one of these tries for longer than the 18 waits of SALVAGE_RETRY_MS (5 s to 5 min, 69 min in all): a master moved or switched off overnight, a laptop node without its network. 3. salvageTerminal() returns 'trying again on the next start'; its timer has fired and nobody sets a new one. The first rescue after a node start gives up the same way.",
+  "where": "\n1. packages/master/src/terminals/service.ts openWorkspace() catch -> endWorkspace(), recover() (needs a terminal.opened event), list() (shows unknown workspace terminals without taking them on); packages/node/src/runs.ts:1594 salvageTerminal() (a refusal ends the terminal and removes the checkout)\n2. packages/node/src/runs.ts RunExecutor.salvageTerminal(): the return after `attempt > delays.length * 3` (and the outer catch) plans no next try; only keepTerminal() does",
+  "fail": "\n1. the work of a terminal whose open answer got lost is pushed before its checkout is removed\nAssertionError: expected { pushes: [], merged: [] } to deeply equal { pushes: [ 'vibem/term-01m8b0…' ], merged: [ '01M8B0…' ] }\n2. a master that is back after a longer outage gets the work with the next hourly try\nAssertionError: expected false to be true",
+  "expected": "\n1. SPEC 14.1: 'When the terminal ends the node commits what was left uncommitted, pushes the branch, and … the master merges it'; 'Nothing is lost on a restart (task 498)'; VM-2300: when a push fails the checkout stays and the owner gets an inbox item.\n2. SPEC 14.1 (VM-2300): 'the node tries again (a minute later, then hourly, and on its next start) for 7 days from the first failure'; DECISIONS 2026-12-22: 'A node can run for weeks, so waiting for its next start is too long'.",
+  "fix_hint": "\n1. Write down the terminal (id, node, project) before the request goes to the node, so that a later push and rescue find it. Or close it: when an opening failed on the master's side, send the node a terminal.close, also after its reconnect. On the node, a refusal should not delete work that was never pushed: keep the checkout for the 7 days VM-2274 gives every failed try.\n2. On giving up, and in the outer catch, plan the next try with keptTerminalRetryMs (or call keepTerminal() with the reason), or start one when the channel to the master is back.",
+  "verification": "\n1. Read: the opening on both sides, recover() (it needs the terminal.opened event, which is written only after the answer), adopt(), the secrets route and the node's salvage. A refusal ends the retry loop and goes straight to finishSalvage(), which releases the checkout; it does not pass through keepTerminal(). The repro uses the real executor, terminal manager and service and fails as claimed; its control passes. I found no sweep that closes such a terminal or takes it on. Lowered from P2 to P3: the loss is total, but it needs a drop inside a short window and an owner who works on in that terminal. The cause is the missing record of the opening, not the lost end, so it stays a task of its own; it touches the same files as the other terminal tasks and is best done after them.\n2. I read salvageTerminal(), keepTerminal() and finishSalvage(): keepTerminal() is the only place that sets the next timer. A try that finds the master away waits 18 times (69 minutes in all), then only logs 'trying again on the next start' and returns; the outer catch does the same. The channel coming back does not start a salvage. The repro uses the real executor with short delays and fails as claimed, the control passes. SPEC 14.1 and the decision of VM-2300 promise a try every hour. P3 is right: it needs a failed save and then a long outage of the master. It does not share the fix of salv-terminal-close-after-restart (that is the master's close); it changes the same function as the node part of salv-terminal-open-unheard (every failed try of a rescue must keep the checkout and plan the next one), so those two fit one task.",
+  "dup_check": "\n1. bugs-dec.txt and findings.json for terminal, open, checkout; vibem task similar. VM-2274/VM-2300 keep a checkout after a failed push but rely on terminal.opened; VM-498's recovery too.\n2. vibem task similar 'Terminal work not saved: retry stops when master unreachable'; bugs-dec.txt and findings.json for terminal, retry, salvage. Closest: VM-2300, whose retry this completes.",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/salv-terminal-open-unheard.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/salv-terminal-retry-ends-offline.test.ts"
+  ],
+  "paths": [
+   "packages/master/src/terminals/service.ts",
+   "packages/master/test/terminals.test.ts",
+   "packages/node/src/runs.ts",
+   "packages/node/src/runs.test.ts",
+   "packages/node/src/terminals.ts"
+  ],
+  "regression_of": "VM-2300",
+  "evidence": "none",
+  "acceptance": [
+   "SPEC 14.1: 'When the terminal ends the node commits what was left uncommitted, pushes the branch, and … the master merges it'; 'Nothing is lost on a restart (task 498)'; VM-2300: when a push fails the checkout stays and the owner gets an inbox item.",
+   "SPEC 14.1 (VM-2300): 'the node tries again (a minute later, then hourly, and on its next start) for 7 days from the first failure'; DECISIONS 2026-12-22: 'A node can run for weeks, so waiting for its next start is too long'."
+  ]
+ },
+ {
+  "slug": "nrem-published-images-never-freed",
+  "task": "VM-2483",
+  "artifact": "01MAF9Q90N4GF0AZEF0VZ32FZJ",
+  "title": "The disk use of a node leaves out VibeMachine's own published images and the cleanup never removes old ones: each update leaves its run and node image, several GB, on every machine",
+  "area": "node / disk accounting and cleanup",
+  "priority": "2",
+  "where": "packages/node/src/disk.ts isVibemImage() (a vibem.* label, or a tag that starts with `vibem-` or `vibemachine`); candidates() (step 2 looks at images of projects only, so an earlier release's image is no candidate even under a local name)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/nrem-published-images-never-freed.test.ts"
+  ],
+  "fail": "AssertionError: expected +0 to be 3000 (images_mb with one published run image of 3000 MB; the same image as `vibemachine-run:dev` counts, control); expected [] to deeply equal [ 'sha256:1.2.0', 'sha256:1.3.0' ] (cleanup with three releases on the disk); expected [] to deeply equal [ 'sha256:old' ] (an image that lost its tag).",
+  "reach": "1. A release install, the normal one: the images are called `ghcr.io/vibemachine-hq/vibemachine…:<version>`, so no tag starts with `vibem`, and their Dockerfiles set only org.opencontainers.* labels. 2. Every update of the master pulls a new run image on each node and, with the node update, a new node image. Nothing removes the ones before. 3. An image pulled by its digest, or one whose tag moved on (nightly, a local rebuild), has no name at all and is not recognised either.",
+  "impact": "The run image has about 3.8 GB (DECISIONS.md). After some updates many GB lie on every machine, a small board with its card included. The node page shows them nowhere (images 0 MB) and the budget (`allocatable.disk_gb`) looks kept, so no cleanup starts. When the free disk falls under 10 % the node takes no more runs; the cleanup, also when started by hand, frees caches and workspaces instead of what fills the disk. docs/OPERATIONS.md names `docker image prune` for old images: that removes only those without a tag, not the ones of earlier releases.",
+  "expected": "SPEC 4.7.1, Disk: 'Node-level disk_gb covers images, caches and workspaces; over 90 % the node GCs in order: dangling `vibem-` images → old run images → …'; the node reports 'the sizes of `vibem` images'.",
+  "fix_hint": "Recognise the images by the title label they all have (`org.opencontainers.image.title` vibemachine / vibemachine-run) besides the tag, with or without a registry in front, and add a step for images of earlier releases that no container uses. Keep the current run image, the master's and the node's image and the one before each for going back; an image pulled by its digest has no local tag, so 'no tag' alone must not mean 'old'. Correct the line in OPERATIONS.md.",
+  "dup_check": "bugs-dec.txt: image, disk, ghcr; findings.json: disk.ts; `vibem task similar \"Old published run images from GHCR are never counted or removed by the node's disk cleanup\"`: closest VM-2421 (package cache of a running session) and VM-2444/VM-2262 (built-in registry), other code.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/node/src/disk.ts",
+   "packages/node/src/disk.test.ts",
+   "packages/node/src/run-image-state.ts",
+   "packages/node/src/self-update.ts",
+   "docs/OPERATIONS.md"
+  ],
+  "size": "M",
+  "verdict": "confirmed",
+  "verification": "I read the node's disk measuring and cleanup, the master's disk monitor, the free-disk floor, the pull of the run image, the node update and the labels in both Dockerfiles, and searched node, master, CLI, install.sh and scripts for anything that removes these images: nothing does. INSTALL.md says that the previous image stays until you prune it, for going back; that explains one old image, not all of them, and not the 0 MB in the disk use. The repro uses the real functions with Docker's answers and the labels of the Dockerfile; three cases fail as claimed, a locally built image counts (control). P2 holds: it happens at every update of every release install, and once a small disk is under 10 % free the node takes no run until the owner cleans up by hand. The size on the disk is smaller than the sum when releases share layers; I did not measure how much."
+ },
+ {
+  "slug": "salv-file-browser",
+  "task": "VM-2484",
+  "artifact": "01MAF9Q90WCNWRR1AA1YE9SDHR",
+  "title": "File browser: an interrupted git gives a short list or an empty file as if complete, and search hits in files with umlauts cannot be opened",
+  "area": "File browser (node)",
+  "priority": "3",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. The owner sees 'no matches', an empty folder or an empty diff and takes it for the truth, for example that a branch changes nothing. Nothing is lost, and a second try usually works.\n2. The result shows `\"\\303\\234bersicht.md\"`; opening it answers that the file does not exist. The same file is found by its name, so there is a way around it.",
+  "reach": "\n1. 1. Open the files of a big repo on a small or busy node, search in it or compare two branches. 2. The kernel kills git because memory is short, or git cannot be started (no free processes, no git on the node). 3. The node answers ok with what git had printed until then, often nothing.\n2. Search the content of a repo that has a file like `Übersicht.md`, or one below a folder with such a name, and click the match.",
+  "where": "\n1. packages/node/src/files.ts hostGitBytes(): `const code = err && typeof err.code === 'number' ? err.code : 0` turns every error without an exit code (killed by a signal, ENOENT, EAGAIN) into exit 0, which `okCodes` accepts\n2. packages/node/src/files.ts FileBrowser.search(): `git grep` without `-z` or `core.quotePath=false`; the quoted path is taken as it is",
+  "fail": "\n1. AssertionError: promise resolved \"{ names: [], matches: [], ...(1) }\" instead of rejecting\nAssertionError: promise resolved \"{ ...(5) }\" instead of rejecting (diff: files [], patch '', truncated false)\nAssertionError: promise resolved \"Buffer[]\" instead of rejecting\n2. a match in a file with an umlaut has the path of the file\nAssertionError: expected [ '\"\\303\\234bersicht.md\"' ] to deeply equal [ 'Übersicht.md' ]",
+  "expected": "\n1. The comment on GitBytes: 'okCodes are exit codes that are not errors'; other git failures already answer `git_failed` with the reason.\n2. SPEC 14.1: search with `git grep` over the repo's files; a match names a file that `files/read` can open. The other listings of files.ts read git's raw names (`-z`).",
+  "fix_hint": "\n1. Reject when `err` is set and has no numeric exit code, with a text for a killed git and for one that cannot start. Keep output over the size limit as it is today: cut and marked as truncated.\n2. Use `-z` and split at the NUL after the path; that is also right for paths with a colon, a quote or a backslash, which `core.quotePath=false` alone still quotes.",
+  "verification": "\n1. I read hostGitBytes(), all its callers and the master's side of a file request. The defect is real: an error without a number as exit code counts as exit 0. Two of the three claimed triggers do not hold: the master gives up after 60 s and answers 504 before git's own 60 s limit is reached, and output over 64 MB is already shown as cut (`truncated`), because the lists and the patch are capped far below that. What remains is a git that the kernel kills when memory is short, or one that cannot start; both are rare, nothing is lost. I corrected title, reach and repro (the kill is now SIGKILL); three cases fail as claimed, the control passes. The fix must keep the 64 MB case working. One small task with salv-files-search-quoted-path (same file, the node's file browser).\n2. I read search() and the other listings of the file: all of them ask git for raw names (`-z`), only `git grep` does not, and nothing decodes the quoted name afterwards. The search that gathers context for runs (context.ts) sets `core.quotePath=false` and is right. The repro uses the real class on a real git repo and fails as claimed, the control passes. The same happens for names with a quote, a backslash or a tab. P3 is right: the match is found and its text shown, only opening it fails, and the search by file name works. One small task with salv-files-interrupted-git (same file).",
+  "dup_check": "\n1. vibem task similar 'File browser shows an empty tree or diff when git is killed or times out', bugs-dec.txt, findings.json. Closest: VM-2433 (a folder size that times out counts as empty): other code.\n2. vibem task similar 'File search returns quoted path for non-ASCII file names', bugs-dec.txt (quotepath|non-ascii), findings.json: no task about the file browser.",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/salv-files-interrupted-git.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/salv-files-search-quoted-path.test.ts"
+  ],
+  "paths": [
+   "packages/node/src/files.ts",
+   "packages/node/src/files.test.ts"
+  ],
+  "regression_of": "",
+  "evidence": "none",
+  "acceptance": [
+   "The comment on GitBytes: 'okCodes are exit codes that are not errors'; other git failures already answer `git_failed` with the reason.",
+   "SPEC 14.1: search with `git grep` over the repo's files; a match names a file that `files/read` can open. The other listings of files.ts read git's raw names (`-z`)."
+  ]
+ },
+ {
+  "slug": "plcx-scheduler-kept-run-and-reasons",
+  "task": "VM-2485",
+  "artifact": "01MAF9Q911FFZRZ0WZZHVNBR5S",
+  "title": "Scheduler: a run continuing after its usage limit lifts the hold for failing run setups, and the status and the waiting card name wrong reasons why no run starts",
+  "area": "Setup hold",
+  "priority": "3",
+  "size": "M",
+  "verdict": "confirmed",
+  "impact": "\n1. The loop starts runs again that fail the same way, until two more failures raise a new hold and a second item, while the first item stays open. Once per kept run.\n2. The one place that explains why nothing runs gives a wrong answer whenever an account is at its limit, for hours. The owner waits for a start that cannot come, instead of switching the account or ending the kept run.\n3. The item's list 'Per node' shows `reserved mode (other): OOM kill of run … + 3072 MB > 4096 MB)` as if it were a node, and the node's own line ends before the numbers that explain the wait. The buttons still name the right node.",
+  "reach": "\n1. 1. A project with lanes or `workflow.mode: parallel` (or a run started by hand beside it): one dev run is kept on its account's usage limit (`idle`, VM-1677). 2. Meanwhile the clone or the project's image build breaks; two other runs fail in setup with the same error and the project is held with a `blocked` item. 3. The limit resets. LimitedSessions resumes the kept session without asking the hold. It has its checkout already and the older Dockerfile, so it starts, and onStatus writes a new `started_at`. heldBy() reads 'a work run started after the hold' and returns null.\n2. 1. A dev, test or merge run hits a usage limit; the node keeps its session, the run goes `idle` with its tasks (VM-1677). 2. Scheduler.workPass counts it as the project's active run (isKeptWorkRun, VM-2035): one stream, direct phases and max_dev_runs are taken, nothing starts. 3. status() (`GET /scheduler`, shown in the web UI) builds its list of active runs from queued, starting and running only. The project looks free, so the line is 'ready: … starts on the next pass', or in parallel mode 'another auto run starts on the next pass'.\n3. 1. A node counts memory by use (`used`, VM-1311) and fell back to reserved after an OOM kill (`placement.memory_oom_fallback_min`). 2. Dev work waits because the node has no room; past the threshold the master raises the item 'Dev runs wait for a node'. 3. The refusal is `pi: not enough allocatable resources (memory: … used 427 MB; reserved mode: OOM kill of run … ) + 3072 MB > 4096 MB)`; nodeRefusals splits the whole message at every `; `.",
+  "where": "\n1. packages/master/src/runs/setup-hold.ts:119 heldBy (compares `started_at`); packages/master/src/runs/dispatch.ts onStatus (new `started_at` for a resumed session, `first_started_at` kept)\n2. packages/master/src/scheduler/service.ts status() (`active` = queued, starting, running; kept runs are missing), addWaits() and addStreams(), which get the same list; workPass() counts the kept runs with isKeptWorkRun\n3. packages/master/src/scheduler/placement-wait.ts:46-58 nodeRefusals (`split('; ')`); packages/master/src/runs/resources.ts:295 (the reason contains `; reserved mode: …`). The same split is in packages/master/src/scheduler/service.ts:1583 ownerFixable and packages/web/src/ui/runRefusal.ts:26 parts",
+  "fail": "\n1. AssertionError: expected { held: false, blocked: 2 } to deeply equal { held: true, blocked: 1 }\n(control: a new dev run that gets past setup ends the hold, passes)\n2. AssertionError: expected { started: 0, says: 'ready: dev run starts on the next pass (…)' } to deeply equal { started: 0, says: StringNotMatching /^ready|starts on the next pass/ }\n(control without the kept run passes)\n3. AssertionError: expected [ [ 'pi', …(1) ], …(2) ] to deeply equal [ [ 'pi', …(1) ], …(1) ]\n+ [\"reserved mode\", \"OOM kill of run r0 on pi at 14:05 UTC) + 3072 MB > 4096 MB)\"]\n(control without the fallback passes)",
+  "expected": "\n1. setup-hold.ts header: the hold ends when 'a run of the project gets past setup (a manual run after the fix)'. A resumed session was set up before the failure; VM-1300 fixed the same for controllers and chats that wake up.\n2. status(): 'the same checks as a pass, no start' (comment above it, task 530); SPEC §17.35 and VM-2035: a kept run is the project's active run for its own rules. The line should say which run waits for which limit.\n3. One line per node with its whole reason (comment of nodeRefusals: 'Per node: its name and refusal').",
+  "fix_hint": "\n1. Compare `stamps.first_started_at ?? started_at` with `hold.at`.\n2. Add the kept runs (`idle` and isKeptWorkRun) to the project's running list in status() and addStreams/addWaits, not to `full`, and give them a reason of their own ('dev run … waits for the usage limit until …').\n3. Write the fallback in resources.ts with a comma or brackets instead of `; `: that repairs all three places at once. Or use the list the 409 of RunService.place already carries (`details.nodes`).",
+  "verification": "\n1. Read heldBy and check, onStatus (a resumed run gets a new `started_at` and keeps `first_started_at`), LimitedSessions and the scheduler's use of the hold. Objection tried: a resumed run also passes a setup, so the hold may rightly end. It skips the clone and keeps its old workspace, so it says nothing about a broken remote or a Dockerfile broken since; for controllers and chats the code says the same (VM-1300). Objection tried: the hold might stop the resume. LimitedSessions does not ask it. The repro fails with a second item, the control (a new run that gets past setup) passes. P3: two more failed runs and one more item each time.\n2. I read workPass and status() side by side: the pass adds idle runs kept on a limit to the project's active runs (VM-2035), status() lists only queued, starting and running ones, and every line it builds (running, waits, streams, full) rests on that list. A pass that skips the project for this reason records no refusal, so nothing corrects the line later. The repro uses the real scheduler, run service and mode choice with the default work cycle and fails as claimed, its control passes. P3 is right: only the explanation is wrong, no work is affected. VM-2035 changed the pass and not the status.\n3. Read nodeRefusals, placementWaitItem, resourceShortfall, the join in RunService.place and recentOomKill, which sets the text after an out-of-memory kill in used mode. The refusal is built by the product function in the repro and then split as the item does it: three nodes instead of two. Objection tried: other reasons could contain the separator as well; I read all refusals of placement and found only this one. The buttons and the class of the real node (resources) stay right, so it is a display error: P3.",
+  "dup_check": "\n1. bugs-dec and `vibem task similar --all`: VM-1300 (controller and chat, done), VM-1806, VM-2029, VM-2030, VM-2446: other effects of kept runs, none on the setup hold.\n2. findings.json: 'When other projects take the last run slot, a waiting project is misreported' (another cause, the last refusal kept), 'A run kept on a usage limit waits many hours for a slot' (the resume). bugs-dec: kept, usage limit, GET /scheduler: nothing on the status.\n3. bugs-dec: placement, wait for a node; `vibem task similar --all`: VM-2041 (design items, done), VM-2301 (another stream blocked). None on the item's text.",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/plcx-setup-hold-kept-run.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/plcx-status-kept-run.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/plcx-placement-card-fake-node.test.ts"
+  ],
+  "paths": [
+   "packages/master/src/runs/setup-hold.ts",
+   "packages/master/src/runs/setup-hold-controller-wake.test.ts",
+   "packages/master/src/scheduler/service.ts",
+   "packages/master/src/scheduler/service.test.ts",
+   "packages/master/src/scheduler/placement-wait.ts",
+   "packages/master/src/scheduler/placement-wait.test.ts",
+   "packages/master/src/runs/resources.ts",
+   "packages/master/src/runs/resources.test.ts"
+  ],
+  "regression_of": "VM-1300, VM-2035",
+  "evidence": "none",
+  "acceptance": [
+   "setup-hold.ts header: the hold ends when 'a run of the project gets past setup (a manual run after the fix)'. A resumed session was set up before the failure; VM-1300 fixed the same for controllers and chats that wake up.",
+   "status(): 'the same checks as a pass, no start' (comment above it, task 530); SPEC §17.35 and VM-2035: a kept run is the project's active run for its own rules. The line should say which run waits for which limit.",
+   "One line per node with its whole reason (comment of nodeRefusals: 'Per node: its name and refusal')."
+  ]
+ },
+ {
+  "slug": "nrem-join-cut-answer",
+  "task": "VM-2486",
+  "artifact": "01MAF9QAYJ0G9J49M20A3V7RQV",
+  "title": "vibem-node join hides the reason when the connection is cut in the middle of the master's answer: a warning of Node over https, a wrong hint and a used-up token over http",
+  "area": "node / join",
+  "priority": "3",
+  "where": "packages/node/src/join.ts masterHttps(): the response has handlers for `data` and `end` only, so a cut answer never settles the promise; joinMaster(): `res.json().catch(() => ({}))` also for a 2xx answer; masterDownload() has the first gap in its branch for error answers",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/nrem-join-cut-answer.test.ts"
+  ],
+  "fail": "AssertionError: expected 'nothing after 3 s' to be 'an error' (an https server that sends 10 bytes of its answer and closes the connection; the call's own timeout is 500 ms)\nAssertionError: expected 'joined as {}' to be 'an error' (the same over http)\n(control: a whole answer arrives)",
+  "reach": "1. `vibem-node join --master …`, by hand, by install.sh or by the node container's first start. 2. The master restarts, or the Wi-Fi or VPN between the two drops, while an answer (CA, health, join) is on its way. The answers are short, so this is rare.",
+  "impact": "Over https the owner sees \"Warning: Detected unsettled top-level await at file:///…/bin.js\" and no hint of the cause. Over http he reads an inner error of the program and that the token still works. When it was the last answer, the token is used up and the node exists on the master already, so the next try fails with another error that does not explain it either.",
+  "expected": "join.ts joinFailureText() (VM-2196): every failed join says in one line what happened and what to check, with a cause of its own, `reset`, for a lost connection.",
+  "fix_hint": "In masterHttps() reject when the response errs or closes before it is complete (masterDownload() does it with pipeline() for a good answer). In joinMaster() take a 2xx answer that cannot be read, or that has no node and token, as a lost connection, and say that the token may be used up.",
+  "dup_check": "bugs-dec.txt: join, connection, reset; `vibem task similar \"vibem-node join ends silently when the connection is cut in the middle of the master's answer\"`: closest VM-2434 (the probe's connection), other code. Was lead 5 of nodb-notes.md.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/node/src/join.ts",
+   "packages/node/src/join.test.ts"
+  ],
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "I read masterHttps(), joinMaster(), the join command and the texts of VM-2196, and ran the real command against a server that cuts its answer. Over https the process ends with exit code 13 and only Node's 'unsettled top-level await' warning. I found the sibling path over plain http: joinMaster() turns a body it cannot read into an empty answer, so the join fails with 'Cannot read properties of undefined (reading 'name')' and the owner reads 'the join token is not used up', which is wrong, because the master has already made the node. I added that case to the repro; two cases fail, the control passes. P3 is right: the answers are short, so a cut in the middle is rare, and a new join line helps."
+ },
+ {
+  "slug": "apix-own-questions-go-stale",
+  "task": "VM-2487",
+  "artifact": "01MAF9RZQB8PFM1KN5RHKKC4YD",
+  "title": "The inbox closes the master's own questions as stale: 'Run runbook now?' of a schedule and 'Paused: check and resume' vanish after an hour without an answer",
+  "area": "Inbox",
+  "priority": "2",
+  "where": "packages/master/src/inbox/stale.ts:46-67 (`staleReason`: closed tasks, `answeredTwin`), applied by packages/master/src/inbox/service.ts:244 `sweepStale` to every open question and decision, also those the master files itself: packages/master/src/schedules/service.ts (`runbook()`, same title each fire), packages/master/src/runbooks/service.ts (`fire()`), packages/master/src/projects/pause-points.ts:250 (`fire()`, linked to the tasks the point waited for)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/apix-runbook-question-goes-stale.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/apix-pause-question-goes-stale.test.ts"
+  ],
+  "fail": "Runbook: the second question is `resolved` 61 minutes after it was asked, thread \"Resolved as stale: the same question was answered in ...\" (after `skip` and after `snooze`). Pause point: the first question is `resolved` with \"SHO-1 is done\" and the second one after a cycle as a repeated question, while the project is still `paused`. Controls (first runbook question, first cycle pause without tasks) stay open.",
+  "reach": "Default settings (`inbox.stale: auto`, 60 minutes). 1. A runbook schedule that asks first (the default). The owner answers the first question; from the second week on each question is closed an hour after it is filed. 2. `Pause after this` on a task: its question is linked to that task, done by then, so it is stale from the first minute. 3. `Pause after cycle` used a second time.",
+  "impact": "An owner who does not look within the hour never learns that a runbook was due: a weekly backup check or restart is not done, and no item is left. A project stays paused overnight with an empty inbox; `next-mode` also stops naming the point that paused it, as it reads that from the open question.",
+  "expected": "SPEC, Stale items (VM-934): \"an open item nobody needs any more\". SPEC 17.34: scheduled runbooks \"ask first\", and the question says \"Skip waits for the next scheduled time\". SPEC 6.2: the question \"asks the owner\", \"resuming any other way resolves it\". DECISIONS VM-1807 made the same exception for approvals whose answer still does something.",
+  "fix_hint": "The two rules are for questions of runs. Skip items whose answer the master acts on (filed by `system`, `schedule:` or `runbook:` with an own dedup key), or mark such items when they are created. By reading, the twin rule also reaches the decisions on a changed SSH host key (app.ts:1859) and on config sync (app.ts:5655), and run requests of controllers with the same title.",
+  "dup_check": "grep stale / twin / answeredTwin / pause / runbook in bugs-dec.txt, findings.json, notes: no such cause. vibem task similar: VM-934 (the feature, done), VM-1807 (the exception for gate hooks, done), VM-2298 (lost snooze, other cause).",
+  "paths": [
+   "packages/master/src/inbox/stale.ts",
+   "packages/master/src/inbox/service.ts",
+   "packages/master/src/schedules/service.ts",
+   "packages/master/src/runbooks/service.ts",
+   "packages/master/src/projects/pause-points.ts",
+   "packages/master/test/inbox*.test.ts"
+  ],
+  "evidence": "none",
+  "regression_of": "",
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "Read staleReason, sweepStale, the callers that file questions as the system (schedules, runbooks, pause points, host keys, config sync), SPEC on stale items and the decisions of VM-934 and VM-1807. The rules look at titles and linked tasks only, not at who asked. A schedule's question has the same title each time, and any answer to the first one, also Run now, makes the next one a 'repeat'. Objection tried: SPEC names both rules, so this could be intended. It defines stale as an item 'nobody needs any more', while a due runbook and a paused project still wait for the answer; VM-1807 already took out approvals for this reason. Four cases fail through the real app, two controls pass. P2 is right: with default settings the owner is never told."
+ },
+ {
+  "slug": "apix-automation-webhook-redirect",
+  "task": "VM-2488",
+  "artifact": "01MAF9RZT6YDZKJT0DE5CG67DW",
+  "title": "An automation's or an approved gate's webhook whose address redirects (http to https, a login page) counts as delivered although the message never arrives",
+  "area": "Automations, gates",
+  "priority": "3",
+  "where": "packages/master/src/automations/service.ts:507 (`webhook()`) and packages/master/src/gates/service.ts:144 (`gateActionRunner()`): fetch without `redirect`, so the default `follow`; only `res.ok` of the last answer is looked at",
+  "fail": "AssertionError: expected { status: 'succeeded' } to match object { status: 'failed' } (automation) and expected { outcome: 'succeeded' } to match object { outcome: 'failed' } (gate), each for a receiver that answers 301 and for one that answers 302 to a login page. The receiver saw `POST /moved`, `GET /hook`: the message was never sent. Controls pass.",
+  "reach": "The owner enters `http://...` for a receiver that moved to https, or the receiver sits behind a login that sends unknown callers to its page. The POST is answered with 301 or 302; fetch repeats it as a GET without the body and takes the page's 200 for the answer.",
+  "impact": "Automation: every event of the rule is lost, the execution log says `succeeded`, and no \"Automation failed\" item is filed. Gate: the owner approves a publish or a deploy, the item's thread says \"Gate action publish done: HTTP 200\", and nothing was published. The signature header goes along to wherever the redirect points.",
+  "expected": "docs/API.md, Automations: \"non-2xx fails\". gates/service.ts: \"POST the approval to the gate's webhook; non-2xx or no answer fails the job\". SPEC on the notification webhook: \"redirects are not followed\"; the http step of the pipelines does the same.",
+  "fix_hint": "`redirect: 'manual'` in both places and an error that names the new address, as pipelines/targets/http.ts:174-187 does. The same gap in the ntfy channel is VM-2399: one change for all three.",
+  "dup_check": "grep webhook / redirect in bugs-dec.txt, findings.json, notes: only chan-ntfy-redirect-counts-as-delivered (VM-2399), another client; fix them together.",
+  "paths": [
+   "packages/master/src/automations/service.ts",
+   "packages/master/src/gates/service.ts",
+   "packages/master/test/automations*.test.ts",
+   "packages/master/test/gates.test.ts"
+  ],
+  "evidence": "none",
+  "regression_of": "",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/apix-automation-webhook-redirect.test.ts",
+   "docs/research/bug-hunt-2026-12-22-core/repro/apix-gate-webhook-redirect.test.ts"
+  ],
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "Read webhook() and the master's other clients for addresses the owner enters. The notification webhook, Slack, Discord, Matrix, the trackers, the vaults, the registries and the pipelines' http step refuse redirects; the gate's webhook has the same gap as the automation, so I added it here with a repro of its own. That a 301 or 302 turns a POST into a GET without a body is the fetch standard, and both tests show it against a real local server. Objection tried: the owner sees it in a test. There is no test button for either; only the receiver knows. Four cases fail, the controls pass. P3: it needs a wrong or moved address."
+ },
+ {
+  "slug": "cfgx-integration-rm-account-crash",
+  "task": "VM-2489",
+  "artifact": "01MAF9RZV01H8Y8W8KM8EZ3QCM",
+  "title": "`vibem integration rm` of a Claude or Codex account removes the account, but ends with \"Cannot read properties of undefined (reading 'map')\" and exit code 1",
+  "area": "integrations / CLI",
+  "priority": "3",
+  "where": "packages/master/src/integrations/legacy-bridge.ts:152 legacyBridge().delete(): the result for an account is `{ ok: true, unused_secrets: [] } as never`, without deleted_secrets (the cast hides the type error); packages/cli/src/commands/integrations.ts:745 maps r.deleted_secrets",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/cfgx-integration-rm-account-crash.test.ts"
+  ],
+  "fail": "2 failed, 1 passed (control: a Gitea integration is removed with exit code 0 and the message). `vibem integration rm claude-b`: the account is gone, exit code 1, stderr `vibem: Cannot read properties of undefined (reading 'map')`, nothing on stdout. DELETE /integrations/claude-b?delete_secret=true answers `{\"ok\":true,\"unused_secrets\":[]}`, which the route's response schema refuses.",
+  "reach": "1. A master whose integrations data migration is applied (every master after its first start): Claude and Codex accounts are served as integrations by the bridge. 2. The owner or the global controller runs `vibem integration rm <account>`. It happens every time.",
+  "impact": "A successful removal looks like a crash: a script stops, and a second try answers 404. The account's own secret is deleted with it and the answer does not say so. The web dialog ignores the answer and is not affected; `--json` prints the incomplete answer.",
+  "expected": "docs/API.md DELETE /integrations/:ref → `{ok, unused_secrets[], deleted_secrets[]}` for every integration; packages/shared/src/api/routes.ts:1360 response OkResponse.extend(UnusedSecrets.shape).",
+  "fix_hint": "Start with `{ ok: true, unused_secrets: [], deleted_secrets: [] }` without the cast, and name the account's own secret (AccountService.delete removes it) in deleted_secrets. A test helper that checks every answer against route.response would have found it: 349 of the 492 operations were checked that way in this hunt, only this one was refused by its schema.",
+  "dup_check": "grep \"integration rm\" / deleted_secrets in bugs-dec.txt and known-1993.txt: nothing; vibem task similar \"vibem integration rm crash deleted_secrets\", \"integration rm AI account TypeError map\", \"delete integration answer without deleted_secrets\" --all: nothing of this kind (VM-1956 is another command); no candidate or finding names deleted_secrets",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/integrations/legacy-bridge.ts",
+   "packages/cli/src/commands/integrations.ts",
+   "packages/master/test/integrations-migration.test.ts"
+  ],
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "Read the bridge's delete(), the route's response schema, the CLI command and AccountService.delete. For an account the bridge returns its start value, which lacks `deleted_secrets`; a cast hides that from the type check. The CLI reads the field without a guard, after the account is gone. Objection tried: account rows might not reach the bridge. They do on every master whose integrations are migrated, which happens at the first start. The repro runs the real CLI command against the real app: exit code 1 with the account removed; the control with a git provider ends with 0. P3: nothing is lost, but it happens every time."
+ },
+ {
+  "slug": "plcx-handoff-of-other-run",
+  "task": "VM-2490",
+  "artifact": "01MAF9RZSG9S7MHRG32DQF8CQ2",
+  "title": "With parallel runs a killed run leaves no handoff on its task when another run that had edited the task ended before it: the handoff then describes the wrong run",
+  "area": "Runs / handoffs",
+  "priority": "3",
+  "where": "packages/master/src/runs/summary.ts:665 enforceHandoffs (`touched` = every task the run edited, also one that another run works on; `wroteHandoff` = any handoff since the run was created, also the automatic one of another run)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/plcx-handoff-of-other-run.test.ts"
+  ],
+  "fail": "AssertionError: expected { namesOtherRun: true, namesKilledRun: false, commit: false } to deeply equal { namesOtherRun: false, namesKilledRun: true, commit: true }\n(control: the other run ends later, passes)",
+  "reach": "1. `workflow.max_dev_runs` > 1. Dev run A files a task and edits it (labels, paths, a dependency): `task.updated` with actor A. 2. Dev run B, already running, takes it (`vibem next`). 3. A ends normally. enforceHandoffs(A) finds the task among those it touched, status `in_progress`, and writes 'Run A ended … without a handoff for this task' with A's branch and commits. 4. B is killed (memory, time limit, lost node). enforceHandoffs(B) sees a handoff newer than B's creation and writes nothing.",
+  "impact": "The task goes back to the queue with a handoff about a run that never worked on it: its branch, commits and last messages are A's. That B did half of the work, on which branch and why it ended, is on the task nowhere; the next run starts over or looks at the wrong branch. While B still works, the task already carries the wrong handoff. Seldom: A must have edited a task that B works on, A must end first, and B must be killed.",
+  "expected": "SPEC and summary.ts (tasks 54, VM-170): each unfinished task gets a handoff of the run that left it: reason, branch, commits that name the task, last messages.",
+  "fix_hint": "In enforceHandoffs skip a task that another active run holds (claim), and let only handoffs count that the run itself, the owner or this function for the same run wrote (event actor, and the run id in the text or event data for automatic ones).",
+  "dup_check": "bugs-dec: handoff (VM-245, VM-754, VM-1968: other subjects); findings.json: none on handoffs; `vibem task similar --all`: VM-84, VM-170, VM-886 (done, the feature itself), VM-1940 (claims).",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/runs/summary.ts",
+   "packages/master/src/runs/summary.test.ts"
+  ],
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "Read afterRun, enforceHandoffs and automaticHandoff. A run counts as having touched every task it edited, whoever holds it, and 'has a handoff' means any handoff since the run was created, also the automatic text about another run. Objection tried: the comment says that any handoff since the start counts. It names the run's own, the owner's and one written before for this run, not one about another run. Objection tried: a run seldom edits a task it does not work on. Filing a task and then setting its labels, paths or dependencies is enough. The repro fails with the other run's id in the handoff, the control passes. Lowered to P3: three things have to come together, and the branch itself is kept."
+ },
+ {
+  "slug": "plcx-kept-resume-node-limits",
+  "task": "VM-2491",
+  "artifact": "01MAF9S1VJ9JPW94WQGNHSARCT",
+  "title": "A run kept on a usage limit resumes on its node even when the node has no memory left for it or is at its limit of runs of that kind",
+  "area": "Placement / kept runs",
+  "priority": "3",
+  "where": "packages/master/src/runs/service.ts:3583 resumeRoom (counts work runs against `cluster.max_parallel_runs` and `capacity.max_runs` only); placement of a new run: runs/placement.ts:193 (`max_runs_per_mode`), runs/resources.ts:267 resourceShortfall",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/plcx-kept-resume-node-limits.test.ts"
+  ],
+  "fail": "AssertionError: expected 'resumed' not to be 'resumed' (memory: a new run is refused with 'not enough allocatable resources (memory…')\nAssertionError: expected 'resumed' not to be 'resumed' (max_runs_per_mode.dev 1: a new run is refused with 'at its dev run limit')\n(control: with nothing else on the node it resumes, passes)",
+  "reach": "1. A dev run hits its account's limit and is kept (`idle`). Placement counts queued, starting and running runs only, so its 3 GB and its place among the node's dev runs are free. 2. In the hours until the reset the scheduler (or another project) starts other runs there up to the node's allocatable memory. 3. The limit resets, LimitedSessions.tick asks resumeHold(): budget, cluster cap, `capacity.max_runs`. Neither the node's memory, CPUs and pids nor `max_runs_per_mode.dev` are looked at; the session starts again with its full limits.",
+  "impact": "On a node whose bound is memory, not the number of runs (`max_runs` set above what fits), the sum of the requests exceeds what the node may give after a reset, and runs can be killed for memory, among them runs of other projects. Several runs kept on the same account all resume in the same tick. A limit per kind of run the owner set for the node is broken, too. With the default of one run per node it cannot happen.",
+  "expected": "SPEC 4.7.1: a run is placed only if sum(requests of runs on the node) + the new request ≤ allocatable; the setting `max_runs_per_mode.<mode>` caps the active runs of a mode. SPEC 6.4 on kept sessions names only the two caps VM-2035 added, without a reason to leave the others out; that sentence has to change with the fix.",
+  "fix_hint": "In resumeRoom also check resourceShortfall(node, run.resources, active runs of the node, live memory) and `max_runs_per_mode.<mode>`, with the same texts as placement; the session waits like for a slot. Moving it to another node is not possible (its worktree is on this one).",
+  "dup_check": "bugs-dec, findings.json, `vibem task similar --all`: VM-2035 (cluster cap and capacity.max_runs only, done), VM-2357 (a kept run waits long for a slot), VM-2331 (paused project). None on memory or the per-mode limit.",
+  "regression_of": "VM-2035",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/runs/service.ts",
+   "packages/master/src/runs/limit-kept-resume-room.test.ts",
+   "docs/SPEC.md"
+  ],
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "Read resumeLimited, resumeHold, resumeRoom, LimitedSessions.tick, placement and resourceShortfall. A new run on the same node is refused for memory or `max_runs_per_mode`, the kept one is started; the repro shows both side by side, and the control resumes on a free node. Objection tried: SPEC says 'only when cluster.max_parallel_runs and its node's capacity.max_runs leave room'. That sentence describes the fix of VM-2035, whose task speaks of 'cluster and node room'; it gives no reason to exceed the node's memory. Lowered to P3: `capacity.max_runs` is 1 by default, so the owner must have raised it above what the memory holds, and requests are reservations, not use."
+ },
+ {
+  "slug": "plcx-refresh-summary-after-wake",
+  "task": "VM-2492",
+  "artifact": "01MAF9S22E29AEZ0EMMNG4AY9P",
+  "title": "After a controller session slept and woke, its refresh summary leaves out everything it changed before the last wake-up",
+  "area": "Controller refresh",
+  "priority": "3",
+  "where": "packages/master/src/runs/summary.ts:550 sessionChanges (`since = run.started_at`); packages/master/src/runs/dispatch.ts:627 onStatus (new `started_at` at each wake, `first_started_at` kept); packages/master/src/runs/resume-block.ts:159 openFollowups (same start time)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/plcx-refresh-summary-after-wake.test.ts"
+  ],
+  "fail": "AssertionError: expected { section: '(no such section)', namesTask: false } to match object { namesTask: true }\n(control: a session that never slept, passes)\nAssertionError: expected '[VibeMachine] Resumed after a lost se…' to contain 'merged:P-1' (the block for a fresh session after a lost one; its control passes too)",
+  "reach": "1. A controller session creates tasks, milestones or projects. 2. After `sessions.auto_sleep_minutes.controller` (30 by default) without a message it sleeps; the next message wakes it and the node's report writes a new `started_at`. 3. The session is refreshed (by the owner, a config change or its context size) or ends. refresh() builds 'Changed in this session' from the activity since `started_at`. The block of VM-1771 (the provider lost the conversation, or the session cannot wake on its node) lists a controller's follow-ups only from `started_at` on, and only sessions that slept get there.",
+  "impact": "The next session gets a summary without the projects, milestones and tasks the previous one set up, although the section exists for exactly that (task 524). With a 30-minute sleep nearly every refresh of a controller that has been in use for a day is cut like this. The controller may file the same work again or not know what it planned.",
+  "expected": "Comment of sessionChanges: 'What the controller session changed (task 524): projects, milestones and tasks it created or updated since it started … so a refresh keeps them'.",
+  "fix_hint": "`run.stamps?.first_started_at ?? run.created_at` as the start. The query then covers days: it reads the oldest 2000 events per actor (`order: 'asc'`), so read the newest ones instead, or the latest changes fall out.",
+  "dup_check": "bugs-dec: refresh, summary; `vibem task similar --all`: VM-2363 (message during a refresh), VM-2252 (refresh too early), VM-645 (limit texts, done). None on the changes.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/runs/summary.ts",
+   "packages/master/src/runs/summary.test.ts"
+  ],
+  "size": "S",
+  "verdict": "confirmed",
+  "verification": "Read sessionChanges, refresh, and onStatus in the dispatcher, which writes a new `started_at` at each wake-up and keeps `first_started_at`. VM-1300 and VM-2040 repaired the same mistake in other places. Objection tried: the summary holds the session's last answers as well. It does, but the comment of this section says that it exists for changes those answers do not name. The repro makes the wake-up by hand with the same fields onStatus writes; the task filed before the sleep is missing, and the control without a sleep lists it. P3: the work itself is stored, only the hint for the next session is missing."
+ },
+ {
+  "slug": "security-46",
+  "task": "VM-2493",
+  "artifact": "01MAF9SSCNHSJWY3QQJ7VYWW32",
+  "title": "Security finding, details only in the task until it is fixed",
+  "area": "security",
+  "priority": "3",
+  "repro": [
+   "attached to the task"
+  ],
+  "private": true
+ },
+ {
+  "slug": "salv-shared-image-build-aborted",
+  "task": "VM-2495",
+  "artifact": "01MAF9TR1MP4ZGJMC8NGSB785Z",
+  "title": "Stopping a run while the project's run image is being built also aborts the build for other runs that wait for it: they start without the project's tools",
+  "area": "Node agent / project run image",
+  "priority": "3",
+  "where": "packages/node/src/images.ts:155-156 ProjectImages.ensure() (a second run gets the first run's promise; its own `signal` and `onLine` are not used) and :169, :205 (the shared pull and build run on the first run's `signal`); packages/node/src/runs.ts:1723 projectImage() (any error means the base image, with the note 'did not build … Fix the Dockerfile')",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/salv-shared-image-build-aborted.test.ts"
+  ],
+  "fail": "stopping the run that started the build does not take the image from the other run\nAssertionError: expected 'building vibem-project-shop failed: b…' to be 'vibem-project-shop'\na run that waits for the shared build stops when it is told to\nAssertionError: expected 'still waiting' to be 'stopped'",
+  "reach": "1. A project has a `.vibemachine/Dockerfile`; it changed, or a node update brought a new base image, so the next runs build. 2. Two runs of the project start on one node during the build (lanes, a chat beside a dev run). 3. The first one is stopped: by the owner, by Pause with stop, or because its task was cancelled. The build ends for both. The other way round: a stopped run that only waits stays until the build is over, 30 minutes at most.",
+  "impact": "The other run goes on without the tools the project needs. Its tests can fail for that reason, and its agent is told to repair a Dockerfile that has no fault. A stopped run that only waits keeps its slot and its tasks until the build is over, and its log does not show that it waits for an image. Seldom: it takes a new image, two runs at once and a stop within these minutes; the next run builds again.",
+  "expected": "SPEC 6.1 (task 34): 'Concurrent runs of a project share one build', also the comment in images.ts. The stop of a run ends that run only.",
+  "fix_hint": "Give the shared job a signal of its own that fires when every run waiting for it has stopped, and let each caller race the job against its own signal. The build reads the first run's checkout, so that folder must stay (or be copied) until the build ends. Tell a waiting run's log that it waits for the build of another run.",
+  "dup_check": "vibem task similar 'Project image build shared by two runs is aborted when the first run stops; the other run gets the base image'; bugs-dec.txt (project image|run image|image build), findings.json: nothing close. VM-302 introduced the shared build at run start.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/node/src/images.ts",
+   "packages/node/src/images.test.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "Read ensure(), DockerCli.build() and pull(), projectImage() and its caller in execute(). The abort does kill the docker process, and the caller turns every error into the base image plus the note, without a second try. Objections tried: the second run builds for itself after the failure (no), its own stop is seen elsewhere during the wait (no: execute() awaits the image and looks at the stop only afterwards). The fake Docker of the repro ends like the real one: it rejects as soon as the signal fires. 2 of 3 cases fail, the control (two runs, one build, both get the image) passes. No open or done task with this cause. P3 is right, for the reason given under impact."
+ },
+ {
+  "slug": "salv-node-starts-before-docker",
+  "task": "VM-2494",
+  "artifact": "01MAF9TR15KVFJWYPV9EFPHE26",
+  "title": "A native node that starts before its Docker is ready, or has none, skips its whole clean-up and never repeats it: lost work is not saved, sleeping chats are forgotten",
+  "area": "Node agent / start",
+  "priority": "2",
+  "where": "packages/node/src/runs.ts:859 RunExecutor.reapOrphans(): the first Docker call rejects, and everything after it is skipped: host units (:860), kept sessions (:883), old session folders (:888), lost terminals and runs (:914-915); :870 would do the same a second time (one failing list() of two makes `running` null, so no lost run is looked at); packages/node/src/main.ts:527 (called once at start, an error is only logged); images/native/install.sh:651 (the unit waits for the network, not for Docker) and :704 (LaunchAgent, RunAtLoad)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/salv-node-starts-before-docker.test.ts"
+  ],
+  "fail": "6 failed, 3 passed (controls: Docker was there first)\nDocker came up a moment after the node, and the same on a machine without Docker:\nwork of the lost run: AssertionError: expected [] to include 'pushed ws vibem/run-…'\nsleeping chat: expected { known: false, folder: 'left behind' } to deeply equal { known: true, folder: 'removed' }\nhost sessions the previous node left running: expected [] to include 'host units reaped'",
+  "reach": "Only native nodes. The default install runs the node in a container, which cannot start before Docker. 1. Without Docker: docs/INSTALL-NATIVE.md offers this, runs then use the host runtime (a Mac for Xcode builds, a small server). The first Docker call fails at every start, so at every update too. 2. With Docker on a Mac: the node starts at login together with Docker Desktop, OrbStack or Colima, which take much longer, so after every reboot. Linux with Docker is safe where systemd's docker.socket is on, as Docker's packages set it up: the call waits until Docker runs. 3. The node logs `orphan reaping failed`, connects and takes new runs, but does not repeat the clean-up.",
+  "impact": "Work that runs and terminals had not pushed when the machine went down stays on that machine, and their tasks start over. With a late Docker the next start of the node saves it, if that comes within 7 days; after that the start deletes it. Without Docker nothing ever saves it. Sleeping chats still wake, but the node does not know them: a session shell on them is refused, and when the owner ends one, its folder stays on the disk. A host session that the old node process left behind, and that cannot be taken over, works on without anyone watching it.",
+  "expected": "SPEC 3.3 (VM-155): the work of a run whose node died is committed and pushed. SPEC 10: 'Kept sessions survive a node restart' (VM-288); a stop of an idle run 'drops the kept worktree and its session shells right away' (task 493).",
+  "fix_hint": "Make each part independent: read the kept sessions first and without Docker, run the host runtime's part and its list even when Docker's fail, and look for lost runs with the lists that did answer. Repeat the Docker part (and adoptRuns() before it) every few seconds until Docker has answered once, but not for ever on a machine without Docker.",
+  "dup_check": "vibem task similar 'Node starts before Docker is ready: lost work is not saved ...', 'After a restart the node does not save lost work because Docker was not ready yet' and 'Node without Docker never saves the work of lost host runs'; bugs-dec.txt (boot|reboot|without docker), findings.json. Closest: VM-2285 (a reboot where Docker is there first: the node takes the ended session over and finishes it; other cause and fix).",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/node/src/runs.ts",
+   "packages/node/src/runs.test.ts",
+   "packages/node/src/main.ts"
+  ],
+  "verdict": "confirmed",
+  "size": "S",
+  "verification": "Read reapOrphans(), its only caller at start, adoptRuns(), the salvage and both runtimes. Objections tried: a later tick, the reconnect or the master's orphan sweep does it (no: nothing else reads the kept or lost sessions); the salvage needs a container, so nothing could be saved without Docker (no: what the run committed is pushed even when that container fails); systemd starts Docker first (true for Docker's own Linux packages, so Linux with Docker is out). The hunter had the machine without Docker as a side remark; it is the more frequent case, so I added it to the repro, for a lost host run, a sleeping chat and host units left behind. P2 holds only because of it and of Macs: the default container install never gets there. Not the cause of VM-2285: there Docker answers and the cut-off session is taken over."
+ },
+ {
+  "slug": "apix-review-text-approves",
+  "task": "VM-2496",
+  "artifact": "01MAF9W7Z737BDST7N1KD9AE4F",
+  "title": "A written answer to a task's owner review, without Reject, approves it: \"the totals are wrong\" marks the task done",
+  "area": "Inbox",
+  "priority": "2",
+  "where": "packages/master/src/inbox/service.ts:1088 (`apply()`: `answer.option === null && item.default_option === 'approve'` counts as approve); both creators of the card set that default (tasks/service.ts:2043 and :2766)",
+  "fail": "AssertionError: expected { status: 'done', attempts: 0, told: false } to deeply equal { status: 'ready', attempts: 1, told: true }, for a text-only answer of the owner and for the applied suggestion of a controller that has only a note. Control (option `reject` with the same text) passes.",
+  "reach": "A task with owner review is verified and its card \"Approve SHO-1: ...\" waits. 1. The owner answers in words: `vibem inbox answer <id> -m \"The totals are wrong\"` (the CLI and the API take a text alone). 2. The project controller suggests a note without an option (`vibem inbox suggest <id> -m ...`, allowed) and the owner clicks Apply in the discuss panel: the web sends the text only.",
+  "impact": "Work the owner refused in words is marked done: tasks that depend on it start and the text is not on the task, so nobody fixes it. Undoing it needs the owner to notice and reopen the task.",
+  "expected": "docs/API.md, Inbox: \"option `approve` -> task `done`, otherwise `reject` (back to `ready`, attempts + 1, the text as rejection note)\"; the comment in apply() says \"anything else -> back to ready\". Design reviews and owner checks read a text without an option as a refusal. The Telegram channel refuses such a reply for this reason (push/telegram.ts: \"for an owner review it would count as the default (approve)\"), the other ways do not.",
+  "fix_hint": "Only `option === 'approve'` approves. A text alone is a reject with that note, or a 400 that asks for an option; auto-resolve never reaches approvals, so nothing needs the default here. Let a suggestion on an approval name an option.",
+  "dup_check": "grep owner review / approval / text in bugs-dec.txt, findings.json and notes; vibem task similar: nothing. Telegram's guard is the only trace.",
+  "paths": [
+   "packages/master/src/inbox/service.ts",
+   "packages/master/src/tasks/service.ts",
+   "packages/master/test/inbox.test.ts"
+  ],
+  "evidence": "none",
+  "regression_of": "",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/apix-review-text-approves.test.ts"
+  ],
+  "verdict": "confirmed",
+  "verification": "I ran the test: both ways to answer with a text alone mark the task done, with no attempt counted and the text nowhere on the task; the control with Reject and the same text passes. I read the code that applies the answer: a text without an option counts as the card's default, and both places that create the card set Approve as that default. The comment above that line and docs/API.md both say that anything but Approve sends the task back. Objections tried: the web page itself sends a note only together with a button, so an owner who types there is safe; the command line and the API accept a text alone, and the Apply button of a suggestion sends only the text when the suggestion names no option. The Telegram channel already refuses such a reply with a comment naming this very effect, so it is not wanted. Design reviews and owner checks in the same function read a text alone as a refusal. No task describes it."
+ },
+ {
+  "slug": "plcx-run-wait-never-cleared",
+  "task": "VM-2497",
+  "artifact": "01MAF9W80486W4HKP4EK2QMVBP",
+  "title": "A task goes on saying \"Run waits: account … limited\" while a run works on it, and after it is done, when another run took it over",
+  "area": "Tasks / run profiles",
+  "priority": "3",
+  "where": "packages/master/src/runs/service.ts:1118 (start() clears `run_wait` only of the task it was started for); packages/master/src/runs/service.ts:4133 noteRunWait; packages/master/src/tasks/service.ts:1888 (the only other place that clears it: a changed profile)",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/plcx-run-wait-never-cleared.test.ts"
+  ],
+  "fail": "AssertionError: expected { status: 'in_progress', run_wait: 'task ALP-1 waits: account big … limited until …' } to deeply equal { status: 'in_progress', run_wait: null }\n(control: a run started for the task clears it, passes)",
+  "reach": "1. A task has a run profile with a pinned account and no `allow_fallback`. 2. The scheduler's start for it is refused while the account is limited (409 `run_profile_wait`) and the reason is stored on the task. 3. The limit resets; another ready task of the same profile is first in line and gets the run. 4. That run goes on with the first task through `vibem next` / `vibem task start`. Nothing on that path touches `run_wait`.",
+  "impact": "The task page shows 'Run waits … since …' in yellow for a task in progress, in review or done (TaskDrawer.tsx:872 checks no status), and the weekly report lists the task under what is stuck and why while it is `in_progress` or back in `ready` (inbox/weekly-report.ts:401). Work is not held up; the owner is told a wrong reason.",
+  "expected": "docs/API.md and schemas/task.ts: `run_wait` is 'why the task's run profile keeps it from starting', null = nothing holds it. A started task is held by nothing.",
+  "fix_hint": "Clear `run_wait` in the task state change when a task leaves `ready` (start, claim, done, cancelled), in the same write, and say so in docs/API.md.",
+  "dup_check": "bugs-dec: run_wait, run wait: nothing. `vibem task similar --all`: VM-2309 (the scheduler's refusal line of a project), VM-2446 (reason of a kept run), VM-1911 (the feature). None on the task field.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+   "packages/master/src/tasks/service.ts",
+   "packages/master/src/runs/service.ts"
+  ],
+  "verdict": "confirmed",
+  "verification": "I ran the test: a task whose start was refused for its limited account keeps the waiting text after a run of the same profile has started it; the control, a run started for that very task, clears it. I searched every place that writes the field: it is cleared only when a run is created for the task and when its run profile is changed. The task page shows the line whatever the status is, and the weekly report lists such a task as stuck while it is ready or in progress. Objection tried: docs/API.md says it is cleared 'when a run starts for the task', which could be read as only that way; but it also defines the field as why the profile keeps the task from starting, which is false once it is in progress or done. No task on the live master has the field set now, so it is rare. No duplicate found."
+ },
+ {
+  "slug": "apix-memory-search-pages-skip",
+  "task": "VM-2498",
+  "artifact": "01MAF9X4F4NRH2FNG0EJJ9YPMT",
+  "title": "Memory lists read page by page leave entries out: a search when anybody saves an entry meanwhile, the review list when a page is confirmed",
+  "area": "Memory",
+  "priority": "3",
+  "where": "packages/master/src/api/memory.ts:47 (the page's sort key of a search is `[rank, id]`, so the cursor holds the bm25 rank of the last entry); packages/master/src/db/repositories/memory.ts `search()` (one FTS table for all projects: bm25 counts every entry of the master); packages/master/src/memory/service.ts:158 (review list: the rank is the position in the current list)",
+  "fail": "AssertionError on 12 matches read 4 a page with three entries saved in another project after the first page: entries without the searched word -> Entries 05 and 06 are missing from the result; entries with it -> Entries 01-04 come twice. The control without a save passes.",
+  "reach": "1. `vibem memory search <word> --all`, the Memory page or any caller that follows `next_cursor` (25 a page for agents, 100 for the owner), while a run of any project saves an entry. 2. `vibem memory review`: a controller confirms the facts of the first page and asks for the next page.",
+  "impact": "The reader believes to have seen every match: a decision or finding is missed without a sign, or appears twice. Facts passed over in the review go stale within 7 days although somebody worked through the list, and then no longer reach the agents' prompts.",
+  "expected": "docs/API.md, Lists: \"items inserted or deleted while paging never shift a page\".",
+  "fix_hint": "Review list: page on `[due_at, id]`, which other entries do not change. Search: the rank is no stable key; put the ids already sent (or the newest entry's id at the first page plus an offset) into the cursor, or page on `[created_at, id]` and order by rank within the page. Solve it once for this and GET /search (VM-2473).",
+  "dup_check": "grep memory / rank / cursor in bugs-dec.txt, findings.json, notes: apix-search-gaps is GET /search with an offset cursor (another route and key); nothing on the memory list.",
+  "paths": [
+   "packages/master/src/api/memory.ts",
+   "packages/master/src/memory/service.ts",
+   "packages/master/src/db/repositories/memory.ts",
+   "packages/master/test/memory*.test.ts"
+  ],
+  "evidence": "none",
+  "regression_of": "",
+  "repro": [
+   "docs/research/bug-hunt-2026-12-22-core/repro/apix-memory-search-pages-skip.test.ts"
+  ],
+  "verdict": "confirmed",
+  "verification": "I ran the test: with three entries saved in another project after the first page, a search leaves out two matches or shows four twice; the control without a save passes. The cursor holds the search rank of the last entry, and that rank is counted over the entries of all projects. I looked for the same mistake in the other lists that share the paging code: the list of facts due for review uses the position in the list as its key, so I added a case. Whoever confirms a page of four and asks for the next passes over the next ones: four of twelve facts were never shown. That is the normal way to work through this list. Objection tried: the web and the command line both follow the cursor the master gives, so no caller corrects it; a search that fits on one page (25 entries for agents, 100 for the owner) is not affected. The search over everything has the same class of defect with another cursor (VM-2473); nothing covers these two.",
+  "size": "M"
  }
 ]

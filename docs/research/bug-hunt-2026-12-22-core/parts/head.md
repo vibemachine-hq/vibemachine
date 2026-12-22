@@ -4,7 +4,7 @@ Status: six runs. The first two ended on the platform's context limit, the third
 decision of 2026-12-22 (the hunt had used up two account limits; effort xhigh instead of max from then on), the fourth
 and the fifth early, on the platform's context warning. **{{COUNT}} findings are filed** ({{P1}} P1, {{P2}} P2, {{P3}} P3) as bug tasks in M30 with the label `bug-hunt`,
 **all in the backlog**: the owner reviews the list before any of them becomes ready (decision of 2026-12-22).
-{{CANDIDATES}} more candidates have a reproduction test and wait for their second read. No product code was changed.
+No confirmed finding is left unfiled. No product code was changed.
 
 This repo is public, so open security holes appear here by task key only. Their details are in the tasks.
 

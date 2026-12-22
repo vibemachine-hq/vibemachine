@@ -8,7 +8,8 @@ Run everything from the repo root; `T` stands for `docs/research/bug-hunt-2026-1
 1. `pnpm install --frozen-lockfile`, then `sh T/setup.sh` (writes the lists the briefs name to `/tmp/hunt/`).
 2. Unpack the newest `hunt-snapshot-*.tgz` (artifact of VM-2222) into an empty folder and copy only the files that are
    missing here: git ignores `candidates/`, `private/` and the repros of what is not filed, and has the newer report.
-3. Where to look: {{LEFT}}
+3. Where to look: the third row of the table under "Coverage", then the "Leads" and "Not reached" sections in
+   `parts/notes/` of `salv`, `plcx`, `apix` and `auth`.
 4. Second reads go to agents (`verifier-brief.md`), about ten candidates each. Small defects of one component become one
    task: `node T/file.mjs merge <new slug> "<title>" <slug>...`.
 5. File: `NO_RUN=1 node T/file.mjs check <slug>...`, then `node T/file.mjs file <slug>...`. The guard allows 50 tasks per
