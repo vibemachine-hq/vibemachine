@@ -1,0 +1,22 @@
+{
+  "title": "The global controller can still stop the owner's global pipeline run: `POST /jobs/:id/cancel` on the run's job skips the owner-only rule VM-1800 added to `/pipeline-runs/:id/cancel`",
+  "area": "pipelines / permissions",
+  "priority": "2",
+  "where": "packages/master/src/api/jobs.ts:52 (cancelJob -> JobService.cancel, no pipeline rule); route permission `runs.stop` in packages/master/src/auth/permission-routes.ts:98, while the pipeline route goes through executor.ts:674 cancel() -> mayRun()",
+  "repro": [
+    "docs/research/bug-hunt-2026-12-22-core/repro/integ-job-cancel-pipeline-run.test.ts (describe 'rights')"
+  ],
+  "fail": "AssertionError: expected { status: 200, run: 'cancelled' } to deeply equal { status: 403, run: 'running' }\n(the same caller gets 403 from POST /pipeline-runs/:id/cancel one line earlier)",
+  "reach": "1. The owner starts a global pipeline (e.g. the pipeline that deploys the installation itself). 2. The global controller lists jobs (`vibem job ls` shows kind pipeline_run and its params) and calls `vibem job cancel <id>` (or the MCP tool). 3. The route needs only `runs.stop`, which the global controller has by default; JobService.cancel aborts the running job, and the executor ends the run `cancelled`. The same holds for a project controller whose permissions deny `pipelines.run` but allow `runs.stop`.",
+  "impact": "A deploy of a global pipeline is stopped in the middle of a step (no rollback runs after a cancel) by an agent the spec excludes from global pipelines. Its own project's rule `pipelines.run: deny` is bypassed too.",
+  "expected": "SPEC \u00a717.45.6: \"Global pipelines are owner-only\"; the comment in PipelineRunService.cancel (VM-1800): \"The rules of starting one: global pipelines are the owner's \u2026\".",
+  "fix_hint": "For a job of kind `pipeline_run` route cancel (and retry) through PipelineRunService with the caller, so mayRun(\u2026, 'cancel') decides on both paths.",
+  "dup_check": "vibem task similar \"controller cancels a global pipeline run through its job\" --all: VM-1800 (done) closed the /pipeline-runs path only",
+  "regression_of": "VM-1800",
+  "evidence": "none",
+  "paths": [
+    "packages/master/src/api/jobs.ts",
+    "packages/master/src/pipelines/executor.ts",
+    "packages/master/src/app.ts"
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "title": "Cancelling a waiting pipeline_run job on the Jobs page leaves its pipeline run `queued`; a `concurrency: skip` pipeline then skips every later trigger until the master restarts",
+  "area": "pipelines / jobs",
+  "priority": "2",
+  "where": "packages/master/src/pipelines/executor.ts:464 (start: the skip branch counts the dead queued run and returns before dispatch()); :599 dispatch() is the only place that ends such a run; packages/master/src/api/jobs.ts:52 (cancelJob)",
+  "repro": [
+    "docs/research/bug-hunt-2026-12-22-core/repro/integ-job-cancel-pipeline-run.test.ts (describe 'cancelling a pipeline_run job through /jobs')"
+  ],
+  "fail": "AssertionError: expected { cancelled: 'queued', \u2026(2) } to deeply equal { cancelled: 'cancelled', \u2026(2) }\n+   \"cancelled\": \"queued\",\n+   \"error\": \"skipped: run 01M86G1YYG0DJSC9T7DF2MPJW3 of deploy is queued (concurrency skip)\",\n+   \"next\": \"skipped\"",
+  "reach": "1. Two other pipelines hold the two slots (`pipelines.max_parallel` 2), so a third pipeline's run is `queued` with a queued job (also in the up-to-one-tick gap before any job starts). 2. The owner or a controller cancels that job: Jobs page, `vibem job cancel`, the chat's job card. JobService.cancel ends a queued job at once; its runner never ran, so nobody ends the pipeline run. 3. With `skip` every later trigger sees an active run and is recorded as skipped; start() returns before dispatch(), and tickWindows/recover do not run dispatch for it (recover does at the next start).",
+  "impact": "The pipeline is dead without a sign: every merge/schedule trigger is `skipped: run X is queued (concurrency skip)` while nothing runs, until the master restarts or somebody cancels run X on the Pipelines page. With `queue`/`replace` the cancelled run shows as queued until the next trigger.",
+  "expected": "The comment in dispatch(): \"A queued run whose job ended without it (cancelled through /jobs) would block the pipeline: end it.\"; SPEC \u00a717.45.4 `skip` = \"a trigger while one runs is skipped\"; \u00a717.45.5 each run is a job.",
+  "fix_hint": "End the run when its queued job is cancelled (a cancel hook of the pipelines' JobService, or route the cancel of a `pipeline_run` job through PipelineRunService.cancel), and run the dead-run sweep of dispatch() before start() evaluates `active`.",
+  "dup_check": "grep bugs-dec.txt for skip/queued/job cancel; vibem task similar \"cancelling a queued job leaves the pipeline run queued\" --all: closest VM-2017 (approval card resolved, other path)",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+    "packages/master/src/pipelines/executor.ts",
+    "packages/master/src/api/jobs.ts",
+    "packages/master/src/jobs/service.ts"
+  ]
+}

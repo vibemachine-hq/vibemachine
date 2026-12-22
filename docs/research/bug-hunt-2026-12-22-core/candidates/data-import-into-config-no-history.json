@@ -1,0 +1,20 @@
+{
+  "title": "Importing an archive into an existing project overwrites its config and definition of done without a new version or history entry: the old settings cannot be brought back and a stale edit is accepted",
+  "area": "config, migrations, stored data, import and export",
+  "priority": "2",
+  "where": "packages/master/src/projects/import.ts:945 (`fill`, branch for an existing project: raw drizzle UPDATE of `config_overrides` and `definition_of_done`)",
+  "repro": [
+    "docs/research/bug-hunt-2026-12-22-core/repro/data-import-into-config-no-history.test.ts"
+  ],
+  "fail": "AssertionError: newest recorded version: expected {...} to match object: config_overrides.workflow.max_dev_runs expected 2, received 7; definition_of_done expected 'From the template.', received 'My own rules.' (both `replace` and `merge`)\nAssertionError: PATCH with the If-Match of before the import: expected 200 to be 409",
+  "reach": "Owner has a project with its own settings -> POST /projects/import {archive, into: <project>, settings: merge|replace} (Import dialog 'Import into', `vibem project import --into`) with an archive that has `settings` -> fill() writes the columns directly instead of through ConfigService / repos.projects.update, so `version` stays and no entity_history row is written.",
+  "impact": "Every import into an existing project that carries settings. With `replace` the previous config is lost unless an earlier edit recorded it; History shows the old config as the newest version, and an open settings page saves over the import without a conflict. From reading only (not asserted): no `config.changed` event is published and the merged config is not validated on this path.",
+  "expected": "SPEC 17.18: every version of config layers and project settings is kept, 'written in the same transaction as the change'; SPEC 17.1: a stale If-Match answers 409.",
+  "fix_hint": "Write the merged config and definition of done through the repository update (version bump + history) or ConfigService inside the import transaction, and publish config.changed.",
+  "dup_check": "grep of /tmp/hunt/bugs-dec.txt for import, export, archive, revert, undo, template, null; `vibem task similar \"import into existing project config history\" --all`. Closest: VM-1487 (done, the feature itself), VM-2028 (done, older archives). Same function as data-import-history-versions, but the other branch and another effect.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+    "packages/master/src/projects/import.ts"
+  ]
+}

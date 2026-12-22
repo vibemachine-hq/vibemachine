@@ -1,0 +1,20 @@
+{
+  "title": "Two --filter options on one field silently keep only the last: --filter status=ready --filter status=backlog lists backlog only",
+  "area": "cli",
+  "priority": "3",
+  "where": "packages/cli/src/context.ts:558 (listQuery)",
+  "repro": [
+    "docs/research/bug-hunt-2026-12-22-core/repro/cli-repeated-filter-last-wins.test.ts"
+  ],
+  "fail": "AssertionError: exit 0, printed:\nSHO-2  backlog  P2  feature  Backlog one: expected false to be true\n(control: --filter status=ready,backlog prints both, passes; runs against a real in-process master)",
+  "reach": "Any list command with --filter given twice for the same field and operator: (filter[field] ??= {})[op] = value overwrites.",
+  "impact": "A list or duplicate check misses rows without a word.",
+  "expected": "docs/API.md:39 \"a usage error, never the last one wins\" (for single-value options) and VM-854 \"Never silently use the last value. Apply this to every list command\".",
+  "fix_hint": "In listQuery refuse (exit 2) or join a second value of the same field and operator.",
+  "dup_check": "grep of /tmp/hunt/bugs-dec.txt and `vibem task similar --all`: \"filter\", \"repeated --filter last value wins\"; closest VM-854 (repeated flags) and VM-912 (a flag plus --filter), both done.",
+  "regression_of": "VM-854",
+  "evidence": "none",
+  "paths": [
+    "packages/cli/src/context.ts"
+  ]
+}

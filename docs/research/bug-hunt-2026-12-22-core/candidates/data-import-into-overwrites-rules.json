@@ -1,0 +1,20 @@
+{
+  "title": "Importing an archive from before VM-1735 into an existing project replaces the project's own `rules` prompt",
+  "area": "config, migrations, stored data, import and export",
+  "priority": "3",
+  "where": "packages/master/src/projects/import.ts:164 (`import`: skips only names in the archive, not names the project has), written by `putRules` two lines below",
+  "repro": [
+    "docs/research/bug-hunt-2026-12-22-core/repro/data-import-into-overwrites-rules.test.ts"
+  ],
+  "fail": "AssertionError: expected 'Archived instructions.' to be 'My project rules: never touch the billing code.' (control passes: a rules prompt that is itself in the archive does not replace the project's)",
+  "reach": "Archive without a rules prompt whose config has `prompt_builder.extra` (exported before VM-1735) -> POST /projects/import {archive, into: <project with its own rules>}.",
+  "impact": "Runs of the project follow the archive's instructions instead of the owner's rules. The import adds a note naming the prompt it writes, but not that an existing one was replaced. By reading, the old text stays in the prompt's versions. Only old archives.",
+  "expected": "SPEC 17.16 (VM-1487): prompts of a name the project has 'are kept as they are'.",
+  "fix_hint": "Also skip rules whose name the target project already has, and count them in changes.skipped.",
+  "dup_check": "grep of /tmp/hunt/bugs-dec.txt for import, export, archive, revert, undo, template, null; `vibem task similar \"import older archive overwrites project rules prompt\" --all`. Closest: VM-2028 (done), whose conversion of old instructions left this path open.",
+  "regression_of": "VM-2028",
+  "evidence": "none",
+  "paths": [
+    "packages/master/src/projects/import.ts"
+  ]
+}

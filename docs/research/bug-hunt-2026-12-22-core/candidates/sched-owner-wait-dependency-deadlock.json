@@ -1,0 +1,21 @@
+{
+  "title": "A review task whose dependency waits for the owner (owner check, open approval) still counts as test work: direct mode deadlocks past cycle.max_hours, the review-queue limit pauses dev and pause-after-cycle never ends",
+  "area": "Work cycle / dev gate / drain",
+  "priority": "2",
+  "where": "packages/master/src/tasks/review-gate.ts:62 (DEV_WAIT = ready|blocked|backlog, used by waitsForDevWork:71 -> cycleState:87 -> closedDevPhase, reviewQueueFull); packages/master/src/projects/pause-points.ts:495 (drainWaits)",
+  "repro": [
+    "docs/research/bug-hunt-2026-12-22-core/repro/sched-owner-wait-dependency-deadlock.test.ts"
+  ],
+  "fail": "AssertionError: neither dev nor test starts until the owner answers: expected { started: [], …(1) } to deeply equal { started: [ 'dev' ], refused: [] }\n+ refused: [\"work cycle full: the dev phase is over (2 h, cycle.max_hours 1), waits for the merge and test pass\"]\nAssertionError: expected { review: 1, limit: 1 } to be null (reviewQueueFull)\nAssertionError: pause after cycle: waiting [ 'SHO-2 in review, waits for a test run' ]\nControl (same task behind a `ready` dependency) passes.",
+  "reach": "Default settings (workflow.mode direct, cycle.max_hours 4). 1. A goes to review; B depends on A and is developed at once, because dev selection accepts a dependency in review. B goes to review. 2. The test run sends A to an owner check (`vibem task wait-owner` -> `waiting`), or verifies A with `owner_review` (-> `verified` with an approval item). 3. TaskService.select skips B from now on (`B waits for A (waiting)`; TEST_DEPENDENCY_MET = done, review, cancelled). 4. The next dev phase reaches cycle.max_hours. closedDevPhase still counts B, so devGate answers cycle_full; selectMode says test_held, so no test run starts either. The scheduler test in the repro shows started = [] while another ready dev task exists. `waiting` also covers a wait for a cross-project request. Limits of the repro: it seeds A and B in `review` directly and makes the verify / wait-owner call as the owner, not through a test run; selection, gate, scheduler tick and pause point are the product code.",
+  "impact": "Direct mode: the whole project stands still (no dev, no test run) until the owner answers one check, although unrelated dev work is ready; active dev runs get 409 cycle_full. Both modes: such tasks fill workflow.max_review_tasks. A pause after cycle stays `draining` and gives out no dev work until the owner answers, waiting for a test run that cannot start.",
+  "expected": "SPEC §6.2 (VM-2126): the queue leaves out tasks waiting for dev work 'so the pause never waits for work only dev or the owner moves'. DECISIONS 2026-12-15 (VM-2037): only briefly untestable tasks (an active run, a merge in flight, an offline device) still count. The comment on waitsForDevWork says 'What a review task waits for that only dev work (or the owner) moves'. SPEC §6.2 (VM-1540): no test is due for tasks no test run can take.",
+  "fix_hint": "Count a review task as test work only when its blockers can clear without dev or the owner: treat dependencies and open subtasks in `waiting` and `verified` like DEV_WAIT (rename the set), and also a cancelled merge dependency that no other merge covers. Best derived from the same rule as TaskService.select (dependencySatisfied, open subtasks), so the two lists cannot drift again. Add `waiting` and `verified` rows to review-gate-untestable.test.ts and drain-untestable-review.test.ts.",
+  "dup_check": "bugs-dec.txt (owner check, untestable, review queue, cycle_full) and `vibem task similar`: closest are VM-2037 (done, covers only ready/blocked/backlog blockers), VM-1540 and VM-2175 (cancelled dependencies in the test selection). None covers waiting or verified.",
+  "regression_of": "VM-2037",
+  "evidence": "none",
+  "paths": [
+    "packages/master/src/tasks/review-gate.ts",
+    "packages/master/src/projects/pause-points.ts"
+  ]
+}

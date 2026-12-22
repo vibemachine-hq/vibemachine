@@ -1,0 +1,21 @@
+{
+  "title": "With --json, node update-packages --wait and container prune --apply exit 0 although the work failed; without --json they exit 1",
+  "area": "cli",
+  "priority": "3",
+  "where": "packages/cli/src/commands/nodes.ts:219-231 (followPackageJobs); packages/cli/src/commands/ops.ts:432 (container prune)",
+  "repro": [
+    "docs/research/bug-hunt-2026-12-22-core/repro/cli-json-hides-failed-items.test.ts"
+  ],
+  "fail": "node update-packages --wait --json: AssertionError: expected +0 to be 1\ncontainer prune --apply --json: AssertionError: expected +0 to be 1\n(both controls without --json exit 1 and pass)",
+  "reach": "followPackageJobs sets failed = true only inside the line callback of ctx.print, which --json never calls. container prune returns the job status (succeeded) before it looks at result.failed.",
+  "impact": "Scripts and agents that use --json and the exit code take a failed update or an incomplete prune for a success. The failure is in the printed JSON.",
+  "expected": "docs/API.md:41 \"Exit codes: 0 ok, 1 error from the master or network\"; the output format must not change the exit code (the same calls without --json exit 1).",
+  "fix_hint": "Work out failed from the jobs before printing; in container prune read result.failed before the ctx.json return.",
+  "dup_check": "grep of /tmp/hunt/bugs-dec.txt and `vibem task similar --all`: \"json\", \"prune\", \"CLI --json exit code failed job\"; none.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+    "packages/cli/src/commands/nodes.ts",
+    "packages/cli/src/commands/ops.ts"
+  ]
+}

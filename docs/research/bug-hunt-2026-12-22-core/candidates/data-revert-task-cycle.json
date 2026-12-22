@@ -1,0 +1,21 @@
+{
+  "title": "Reverting a task to an older version can make two tasks depend on each other, or be each other's parent",
+  "area": "config, migrations, stored data, import and export",
+  "priority": "3",
+  "where": "packages/master/src/history/service.ts:276 (`apply`, case 'task': writes depends_on and parent_id directly; the PATCH checks are in packages/master/src/tasks/service.ts:3330 and :3368)",
+  "repro": [
+    "docs/research/bug-hunt-2026-12-22-core/repro/data-revert-task-cycle.test.ts"
+  ],
+  "fail": "AssertionError: SH-1 → 1 dep, SH-2 → 1 dep: expected true to be false (depends_on cycle)\nAssertionError: expected true to be false (parent_id cycle)",
+  "reach": "B depends on A -> the link is removed -> A is made to depend on B -> POST /history/revert {entity: task, id: B, version: 1}. The same edit by PATCH answers 400 'would form a cycle' (control in the test). Undo uses the same `apply`, but was not tested.",
+  "impact": "Two tasks that each wait for the other until somebody edits a link. Needs the order of two tasks turned round and then a revert, so rare. The scheduler's behaviour on the cycle was not tested.",
+  "expected": "tasks/service.ts: 'dependencies would form a cycle' / 'parent would form a cycle' (400) on every other write of these fields; SPEC 17.18: a revert is never destructive.",
+  "fix_hint": "Run the resolveDeps/resolveParent checks in `apply` and refuse with a clear message, or drop the link as is done for deleted tasks.",
+  "dup_check": "grep of /tmp/hunt/bugs-dec.txt for import, export, archive, revert, undo, template, null; `vibem task similar \"revert dependency cycle\" --all`. Closest: VM-2025 (done, permission checks of history restores).",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+    "packages/master/src/history/service.ts",
+    "packages/master/src/tasks/service.ts"
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "title": "vibem issue show and run log print outside text with raw terminal escape codes",
+  "area": "cli",
+  "priority": "2",
+  "where": "packages/cli/src/commands/forge.ts:386 (issue show, body); packages/cli/src/commands/runs.ts:282 (eventLine, text)",
+  "repro": [
+    "docs/research/bug-hunt-2026-12-22-core/repro/cli-terminal-escapes.test.ts"
+  ],
+  "fail": "issue show: the output contains ESC: expected true to be false\nrun log (eventLine): AssertionError: expected true to be false\n(the title line of the same output is cleaned: \"Steps?]52;c;...\")",
+  "reach": "A stranger files an issue whose body holds an escape sequence (e.g. OSC 52); the owner runs vibem issue show <n>. The test feeds the CLI such a master answer. No stripping was found in the master for issue bodies (grep; only ci-logs.ts strips colour codes), but the path from a real forge was not run.",
+  "impact": "Text from outside can rewrite the terminal or, where the terminal allows OSC 52, set the clipboard.",
+  "expected": "packages/cli/src/output.ts:3 clean(): \"Removes control characters so server text can never drive the terminal\"; shared/src/schemas/common.ts:52 refuses the same characters in stored text for this reason.",
+  "fix_hint": "Pass multi-line bodies through clean(). By reading, run show summaries, ci logs and pipeline logs print raw text too; not tested.",
+  "dup_check": "grep of /tmp/hunt/bugs-dec.txt and `vibem task similar --all`: \"escape\", \"ANSI\", \"terminal escape codes in CLI output\"; none.",
+  "regression_of": "",
+  "evidence": "none",
+  "paths": [
+    "packages/cli/src/commands/forge.ts",
+    "packages/cli/src/commands/runs.ts",
+    "packages/cli/src/commands/pipelines.ts"
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "title": "Steer messages queued after a Docker session's input closed are dropped when the node resumes the session: the stdin relay's end marker is still there, so the new process gets EOF",
+  "area": "node agent run runtime (stdin relay, steer continuation)",
+  "priority": "2",
+  "where": "packages/node/src/runs.ts:4193 (execute, steer continuation: `launched.runtime.start({...launched.spec, ...})`); same reuse of the spec at runs.ts:4142 (interrupted resume, VM-1774). The io dir is prepared only once, at runs.ts:3806; packages/node/src/stdin-relay.ts:113 (FifoInput constructor) then treats the old `stdin.eof` as `ended`",
+  "repro": [
+    "docs/research/bug-hunt-2026-12-22-core/repro/node-relay-continuation-no-input.test.ts"
+  ],
+  "fail": "with the relay (default for Docker on Linux) the resumed session reads the queued steer\nAssertionError: expected '' to contain 'do VM-515 then end'\n(the control, the same run without the relay, passes)",
+  "reach": "1. A Claude work run in Docker on Linux: capabilities.ts:364 turns the stdin relay on, execute() creates <session>/io with the named pipe. 2. The agent's result closes its input: endInput -> FifoInput.finish writes io/stdin.eof. 3. The CLI keeps working (e.g. a background job's notification starts a turn) and the owner steers: the node answers {delivered:false, queued:true}. 4. The CLI exits 0; the node logs 'resuming the session for 1 steer message(s)' and calls runtime.start with launched.spec, which still names the same io dir. DockerRuntime.startCreated -> withRelayInput -> new FifoInput(dir) sees stdin.eof, is ended, and write(spec.stdin) returns false (ignored). 5. The relay loop in the container also sees stdin.eof and ends at once: the CLI reads EOF. Host runs are not affected: HostRuntime.start prepares its io dir on each start (host/runtime.ts:543).",
+  "impact": "The owner's or controller's steer never reaches the agent, although the transcript and the run log say it is delivered as the next input. By reading: entry.queuedSteers was already emptied, so no steer_not_delivered event is written either, and live input of the resumed process is closed too. The repro uses a local process as the container and a shell script as the CLI; it was not tried with a real container or the real Claude CLI.",
+  "expected": "SPEC §17.29 (VM-527): 'the node resumes the session instead of going to post-run: a new process in the same workspace and container spec with the provider's resume and the queued messages as its stdin, live input open again'.",
+  "fix_hint": "Prepare the io dir again (prepareStdinDir) before each start that reuses launched.spec with a stdinRelay, in both the steer continuation and the interrupted resume. A failed spec.stdin write in withRelayInput should be an error instead of being ignored.",
+  "dup_check": "grep steer/stdin/relay/adopt/restart in /tmp/hunt/bugs-dec.txt; vibem task similar --all 'steer message lost when the session is resumed, stdin relay end marker'. Closest: VM-527 (the feature this breaks), VM-1673 (introduced the relay), VM-1297 (master side messages held during a resume). None describes this.",
+  "regression_of": "VM-527",
+  "evidence": "none",
+  "paths": [
+    "packages/node/src/runs.ts",
+    "packages/node/src/stdin-relay.ts",
+    "packages/node/src/docker/runtime.ts",
+    "packages/node/src/runs.test.ts"
+  ]
+}
