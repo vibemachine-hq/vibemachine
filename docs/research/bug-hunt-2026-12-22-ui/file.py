@@ -19,8 +19,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FINDINGS = os.path.join(HERE, 'findings')
 ARTS = os.path.join(HERE, 'artifacts.json')
 FILED = os.path.join(HERE, 'filed.json')
-ORDER = ['simple', 'connect', 'links', 'settings', 'work', 'lead']
-BUILD = '28f1b59ed'
+ORDER = ['simple', 'connect', 'repos', 'nodes', 'links', 'errors', 'settings', 'work', 'lead']
+BUILD = 'e80382556'
 MILESTONE = 'M33'
 
 args = [a for a in sys.argv[1:] if not a.startswith('--')]

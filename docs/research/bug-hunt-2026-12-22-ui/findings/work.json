@@ -76,6 +76,266 @@
     "packages/web/src/pages/ProjectsPage.tsx"
    ],
    "dup": "checked: related to VM-2087 (zero counts while loading) and VM-2204 (simple Projects page), neither covers this"
+  },
+  {
+   "id": "WO4",
+   "title": "New task and Edit task: the Paths field shows a comma list as its example, but 'src/**, docs/*.md' is stored as one path that matches nothing",
+   "severity": "P3",
+   "screen": "Board > + Task, Edit task (expert mode), field Paths",
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "steps": "1. Expert mode, Board > + Task. 2. The empty Paths field shows the example 'src/**, docs/*.md'. 3. Type exactly that, give a title, Create task. 4. Open the task: Paths.",
+   "expected": "Two paths, src/** and docs/*.md, as the example suggests (the CLI's list options and the Labels, Depends on fields split on commas), or an example with one path per line.",
+   "actual": "One path 'src/**, docs/*.md' is saved (GET /tasks/<key>: paths = ['src/**, docs/*.md', ...]). It matches no file, so the check that keeps parallel dev runs with overlapping tasks apart ignores the task's paths without a word.",
+   "cause": "packages/web/src/pages/board/TaskForm.tsx:425 placeholder 'src/**, docs/*.md' next to the hint 'one per line'; packages/web/src/pages/board/model.ts createBody()/patchBody() use lines(f.paths), which splits on line breaks only.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/w/drawer161.png",
+    ".playwright-mcp/hunt/shots/w/newtask-exp.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/TaskForm.tsx",
+    "packages/web/src/pages/board/model.ts"
+   ],
+   "dup": "vibem task similar --all: VM-2465, VM-2471, VM-2293 share only common words",
+   "regression_of": null
+  },
+  {
+   "id": "WO5",
+   "title": "Task with a dependency in another project: the drawer shows it without a link, and Edit task shows its internal 26-character id instead of the key",
+   "severity": "P3",
+   "screen": "Task drawer, task page and Edit task",
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "mode": "both",
+   "repro": 2,
+   "steps": "1. In project Bulk create a task with Depends on 'SHO-1, BUL-3' (the field says 'any project'). 2. Open it: Dependencies. 3. Click SHO-1. 4. Open Edit task and read Depends on.",
+   "expected": "SHO-1 opens the task in its project like BUL-3 does (entity links everywhere, VM-2157 to VM-2163), and the edit form shows 'SHO-1, BUL-3'.",
+   "actual": "The SHO-1 row is plain text, only BUL-3 can be opened. The edit form shows '01MAFF1VT28YSYYE5A0HJ8ACS5, BUL-3': the owner cannot tell which task it is, and must not touch it.",
+   "cause": "packages/web/src/pages/board/TaskDrawer.tsx DependencyRow() returns a plain span when the task is not in the board list (only `local` gets TaskLink); packages/web/src/pages/board/TaskForm.tsx:150 keyOf() looks only in the tasks of this project and formOf() falls back to the id.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/work/xdep-drawer.png",
+    ".playwright-mcp/hunt/shots/work/xdep-edit.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/TaskDrawer.tsx",
+    "packages/web/src/pages/board/TaskForm.tsx",
+    "packages/web/src/pages/board/model.ts"
+   ],
+   "dup": "vibem task similar --all: VM-2092 (fixed) is about a task shown in the wrong project frame; nothing on dependencies of another project",
+   "regression_of": null
+  },
+  {
+   "id": "WO6",
+   "title": "Inbox on the phone: an open card squeezes a long project name into a narrow column of six lines between the badges and the time",
+   "severity": "P3",
+   "screen": "Inbox, open card (/inbox?item=<id>)",
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "viewports": [
+    "390"
+   ],
+   "mode": "both",
+   "repro": 3,
+   "steps": "1. A project with a long name (seed: 'Квартирна бухгалтерія — облік комунальних платежів і лічильників') asks an urgent question. 2. Open the card in the Inbox at 390 px.",
+   "expected": "The project name is cut with an ellipsis or gets a line of its own, as in the group header right above.",
+   "actual": "The name is broken into six lines in a column of 87 px, 104 px high, with 'question', 'urgent' and '4 min ago' floating at its middle. The card's title moves far down.",
+   "cause": "packages/web/src/pages/InboxPage.tsx Pills(): the wrapping flex row holds the project link without truncate or a full-width basis, so the link shrinks to the space left beside the pills.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/work/inbox-long-project-390.png",
+    ".playwright-mcp/hunt/shots/sweep/inbox-item-question-simple-390-dark.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/InboxPage.tsx"
+   ],
+   "dup": "vibem task similar --all: the cosmetics rounds VM-431, VM-623, VM-430 are other pages",
+   "regression_of": null
+  },
+  {
+   "id": "WO7",
+   "title": "Milestone drawer: Escape in one of its dialogs (Edit, Pause after, Check acceptance, Delete) closes the drawer as well, not just the dialog",
+   "severity": "P3",
+   "screen": "Board > Milestones, milestone drawer (/projects/<slug>/board?view=milestones&m=M0)",
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "mode": "expert",
+   "repro": 4,
+   "steps": "1. Board > Milestones, open a milestone with Details. 2. Press Edit (or Pause after this, Check acceptance..., Delete milestone). 3. Press Escape.",
+   "expected": "Escape closes only the top dialog, the drawer stays open, as the task drawer does it.",
+   "actual": "The dialog and the drawer both close and ?m= leaves the address. Text typed in Edit is gone with it. Seen with each of the four dialogs.",
+   "cause": "packages/web/src/pages/milestones/MilestonesPage.tsx:357: the drawer's key handler calls onClose() on every Escape. TaskDrawer.tsx:250 and LanesTab.tsx:208 check for an open dialog first; isTopModal() (ui/useModal.ts) exists for this.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/work/ms-edit-before.png",
+    ".playwright-mcp/hunt/shots/work/ms-edit-escape.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/milestones/MilestonesPage.tsx"
+   ],
+   "dup": "VM-2508 (SI6) is the same behaviour in the task drawer menu of simple mode, another component and cause",
+   "regression_of": null
+  },
+  {
+   "id": "WO8",
+   "title": "Jobs: the log of a long job shows only its first 500 lines, so the error at the end never appears, a running log freezes there, and Download log saves the same cut text",
+   "severity": "P2",
+   "screen": "Activity > Jobs, job drawer (/activity/jobs?job=<id>); the log of Node page > Node update",
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "mode": "both",
+   "repro": 3,
+   "steps": "1. A job with 800 log lines whose last line is 'ERROR: no space left on device' (an image build easily writes that many; for the test the lines were added to a seeded job in the throwaway database). 2. Open the job in Activity > Jobs and scroll the log to its end. 3. Press Download log.",
+   "expected": "The log ends with the newest line, says when lines are left out, and the download holds the whole log.",
+   "actual": "The log ends at line 500 with the blinking-cursor mark of 'the latest line'. The real reason of the failure is not shown, nothing says that lines are missing, and the downloaded file has the same 500 lines. While such a job runs, the log stops moving after line 500.",
+   "cause": "packages/web/src/pages/JobsPage.tsx:485 reads GET /jobs/:id/logs with limit 500 and ignores next_cursor; the route returns the oldest lines first (packages/shared/src/api/routes.ts:4235, packages/master/src/api/jobs.ts:46). download() writes the same array. packages/web/src/pages/NodeUpdateCard.tsx:167 has the same call (read in the code).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/work/job-log-500.png",
+    ".playwright-mcp/hunt/shots/work/job-log-500-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/JobsPage.tsx",
+    "packages/web/src/pages/NodeUpdateCard.tsx",
+    "packages/master/src/api/jobs.ts"
+   ],
+   "dup": "vibem task similar --all: nothing about job logs; VM-1240 is about names of pipeline jobs",
+   "regression_of": null
+  },
+  {
+   "id": "WO9",
+   "title": "History, Jobs and other lists stop at a fixed number of rows without a word: 'every version is kept', but versions older than the newest 100 cannot be seen or reverted",
+   "severity": "P3",
+   "screen": "Activity > History (/activity/history), Activity > Jobs (/activity/jobs)",
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "steps": "1. Change a global setting until the config has more than 100 versions (118 in the test). 2. Activity > History, Global config: scroll to the end of the list. 3. On a master with 236 jobs open Activity > Jobs.",
+   "expected": "Older rows can be loaded, or the page says that it shows only the newest ones; counts are of all jobs.",
+   "actual": "History ends at v19 although it says 'every version is kept'; v1 to v18 cannot be opened or reverted to. The last row v19 lists every key as its change ('cluster.scheduler, integrations...'), because its predecessor is not loaded. Jobs shows 'All 200 - Running 0' for 236 jobs with one running: the running one is older than the newest 200.",
+   "cause": "Fixed limits without paging or notice: packages/web/src/pages/HistoryPage.tsx:341 (limit 100) and packages/web/src/pages/JobsPage.tsx:173 (limit 200, all chip counts and the header line are computed from it). The same pattern, read in the code only: packages/web/src/pages/pipelines/PipelineRuns.tsx:46 (50 runs) and packages/web/src/pages/controller/EarlierSessions.tsx:90 (50 sessions). UsagePage.tsx:1140 ('of the newest 200') shows how to say it.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/work/history-100.png",
+    ".playwright-mcp/hunt/shots/work/jobs-200.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/HistoryPage.tsx",
+    "packages/web/src/pages/JobsPage.tsx",
+    "packages/web/src/pages/pipelines/PipelineRuns.tsx",
+    "packages/web/src/pages/controller/EarlierSessions.tsx"
+   ],
+   "dup": "VM-2072 (B8, fixed) was the 200-item limit of the inbox counts; these pages are others",
+   "regression_of": null,
+   "merged": [
+    "ER9"
+   ]
+  },
+  {
+   "id": "WO10",
+   "title": "Milestones: the 'Done by' forecast shows dates without a year, so 'Jun 29 - Jan 16' ends before it starts, and a range over a full year can read as a few days",
+   "severity": "P3",
+   "screen": "Board > Milestones, column Done by",
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "mode": "both",
+   "repro": 2,
+   "steps": "1. A project with 27 open tasks in a milestone and a slow pace (0.07 tasks a day). 2. Board > Milestones on 22 December 2026, column Done by.",
+   "expected": "A year on dates that are not in the current year ('Jun 2027 - Jan 2028'), as the day dividers do.",
+   "actual": "'Jun 29 - Jan 16' for June 2027 to January 2028; every milestone of the list reads like this. By the code a range from Jan 5, 2027 to Jan 20, 2028 is even shortened to 'Jan 5-20', and the same day of two years to one date.",
+   "cause": "packages/web/src/pages/milestones/forecast.ts: shortDay() formats month and day only; etaText() and forecastText() compare those short texts instead of the dates.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/w/ms.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/milestones/forecast.ts"
+   ],
+   "dup": "vibem task similar --all: VM-1023 and VM-1443 built the forecast; no bug on its dates",
+   "regression_of": null
+  },
+  {
+   "id": "WO11",
+   "title": "Lane settings: a misspelled or removed node in 'Preferred node' is saved without an error, and the lane then never starts a run ('node not found'), although the board shows it as ready",
+   "severity": "P3",
+   "screen": "Board > Lanes > Settings (/projects/<slug>/board?view=lanes&lane_settings=B)",
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "steps": "1. Open a lane with ready tasks, press Settings. 2. Preferred node: type 'pi5-mastr' (the node is called pi5-master). Preferred model: 'claude-opus-99'. Save. 3. Start a dev run of the lane (Run now, or vibem run start --mode dev --lane B).",
+   "expected": "The unknown node is refused at the field, or the page says that no such node exists. A 'preferred' node that cannot be used leaves the choice to the scheduler.",
+   "actual": "Both are saved, no message. Every start of the lane is refused with 404 'node not found', also when the other nodes are free. The lane's card says nothing about it. The same happens to a lane whose node was renamed or removed later (from the code: the lane stores the name). Together with VM-2301 (one refused start stops the project's other planned starts) such a lane can hold up every other lane too.",
+   "cause": "packages/web/src/pages/board/LanesTab.tsx:380-393: a free text input with a datalist, patchOf() sends any text; the master stores it unchecked. packages/master/src/runs/service.ts:805 uses lane.node as the required node of the run.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/work/lane-node-typo.png",
+    ".playwright-mcp/hunt/shots/work/lane-node-typo-board.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/LanesTab.tsx",
+    "packages/master/src/lanes/**",
+    "packages/master/src/runs/service.ts"
+   ],
+   "dup": "VM-2079 (fixed) was a refused save of an idle lane; nothing in VM-2222 about the node of a lane",
+   "regression_of": null
+  },
+  {
+   "id": "WO12",
+   "title": "Usage: west of UTC (all of the Americas) the daily chart labels every day one day early, so today's cost stands under yesterday's date",
+   "severity": "P2",
+   "screen": "Usage (/usage?range=7d, 30d)",
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "mode": "both",
+   "repro": 2,
+   "steps": "1. A browser in the time zone America/New_York or America/Los_Angeles (Playwright timezoneId) on Tuesday, 22 December 2026, 13:22 local time. 2. Open Usage, 7 days (or 30 days, Tokens). 3. Read the axis under the last bar, which holds today's runs.",
+   "expected": "The last bar is '22 Dec', as with a browser in UTC or Tokyo.",
+   "actual": "The axis reads '15 Dec - 18 Dec - 21 Dec' and today's $9.00 stands under 21 Dec. No bar carries today's date. Every day of the chart is shifted by one.",
+   "cause": "packages/web/src/pages/UsagePage.tsx:194-198 bucketLabel(): daily buckets start at UTC midnight (rangeStart() floors to whole UTC days), but the label is formatted in the browser's time zone, where that moment is still the day before. usage/EfficiencySection.tsx:58 formats the same kind of day with timeZone 'UTC'.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/work/usage-tz-America-New_York.png",
+    ".playwright-mcp/hunt/shots/work/usage-tz-la-30d.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/UsagePage.tsx"
+   ],
+   "dup": "vibem task similar --all: VM-1242 and VM-1012 (done) are about the hourly axis and the period switcher; earlier hunts ran in UTC only",
+   "regression_of": null
   }
  ],
  "suspicions": [
@@ -84,8 +344,8 @@
    "why_unconfirmed": "Not tested, only read: the backdrop is the scroll container (983 px of content in 860 px) and closes on mousedown on itself (TaskForm.tsx:234); headless Chromium shows no scrollbars."
   },
   {
-   "title": "New project: the name hint is wrong when a project in the trash holds the slug, and says nothing about a used name for 'Existing repository'",
-   "why_unconfirmed": "Seen once each at 1280, simple. With hunt-demo-test in the trash the hint promised 'Folder and repos: hunt-demo-test', the project became hunt-demo-test-2. With Existing repository and the name Shop the hint only says 'The repository will be attached to this project.' (packages/web/src/pages/ProjectsPage.tsx, NewProjectNameHint returns early for source existing); that project was not created. That the project list lacks trashed ones is an assumption. Would be a gap of VM-2070. Shot: proj-exist-dup.png"
+   "title": "New project: the name hint is wrong when a project in the trash holds the slug",
+   "why_unconfirmed": "Seen once at 1280, simple. With hunt-demo-test in the trash the hint promised 'Folder and repos: hunt-demo-test', the project became hunt-demo-test-2. The other half (existing repository) is confirmed as RE2."
   },
   {
    "title": "A project in the trash opens as a normal project page with '+ Task' and 'Add one with + Task', without Restore or a link to the trash; the refusal comes only after the form is filled",
@@ -98,13 +358,38 @@
   {
    "title": "Setup wizard: the red error of a refused project stays on the Ready check after Skip (SetupWizard.tsx:405 shows createProject.error on every step)",
    "why_unconfirmed": "Seen once, with a refusal injected by the test script; the master itself gives a used name a -2 slug."
+  },
+  {
+   "title": "Inbox card, Add note: Escape closes the field and throws the typed note away without asking",
+   "why_unconfirmed": "Seen once at 1280 (bulk data); whether Escape means discard here was not looked up. Cause would be inbox/CardAnswers.tsx escape()."
+  },
+  {
+   "title": "New task / Edit task: an emptied Max attempts field shows 0, and a typed 7 becomes '07'",
+   "why_unconfirmed": "Seen once; 7 is saved, so it is cosmetic. TaskForm.tsx onChange uses Number(e.target.value); the class of VM-2522."
+  },
+  {
+   "title": "Automation: 'Execution log: N today' counts by the UTC day, the Dashboard's 'Tasks done today' by the local day",
+   "why_unconfirmed": "Read in the code only (automations/AutomationsPanel.tsx:72, DashboardPage.tsx:92); not tried in another time zone."
+  },
+  {
+   "title": "Task attachments: an empty file and a 5-byte file both say '1 KB' before they are attached",
+   "why_unconfirmed": "Seen once, cosmetic."
+  },
+  {
+   "title": "Pipeline runs (50) and earlier controller sessions (50) stop silently like History and Jobs (WO9)",
+   "why_unconfirmed": "Read in the code only; named in the task of WO9 as places to check."
   }
  ],
  "covered": [
   "Setup wizard: wrong code, short and differing passwords, reload on step 1, code without dashes, every Skip and Back, refused project, description project, reload on step 4, ready check; 1280 light and 390 dark, simple mode",
   "Dashboard checklist with no node and no account (1280, 390), add an API key account, first run on a replay node until the checklist disappears (1280); simple mode. The run was started through the API: Start the first run stayed disabled because the replay node has no Docker",
   "Projects, simple mode, 1280 light only: list, New menu, New project hints (used, emoji, CJK, long Cyrillic names), create, rename (empty, Arabic and emoji), pause now, resume from the row menu, archive, unarchive, delete, trash, restore",
-  "New workshop dialog: opened, not submitted"
+  "New workshop dialog: opened, not submitted",
+  "Second run, expert mode, bulk data (160 tasks, 120 inbox items), mostly 1280 light: New task with every field, Edit with a dependency of another project, edit conflict, notes, attachments picked (not uploaded), pause point and Run now dialogs opened",
+  "Board: keyboard moves over all columns, card menu, Block with a note, mouse drag, Filters panel opened, list view with search kept over a reload, empty result",
+  "Milestones: list, drawer and its four dialogs; lanes: open, rename, order, add, remove, close, a run start with a bad node",
+  "Inbox with 130 items: answer, undo, leave or reload within 5 seconds, bulk accept with confirmation, bulk resolve with a reason, answered and archive lists, open card at 390",
+  "Usage in three other time zones (1280 light)"
  ],
  "not_covered": [
   "Expert mode: nothing in this area",
@@ -115,6 +400,8 @@
   "Needs me and Inbox: every card kind, answers, undo, snooze, mute, bulk, swipe, deep links, filters, archive",
   "Sidebar projects (VM-2155): More, pin, reorder, context menu, collapsed rail; Projects sort and pinning",
   "Projects on the phone (except the trashed project page) and in dark; templates other than Generic; creating a project from an existing repository; creating a workshop; pause when the work is done; Delete now",
-  "Setup wizard: rate limit after many wrong codes, malformed time zone or address, unfinished login, existing repository, Start the first run from the wizard; dark at 1280 and light at 390"
+  "Setup wizard: rate limit after many wrong codes, malformed time zone or address, unfinished login, existing repository, Start the first run from the wizard; dark at 1280 and light at 390",
+  "Second run: memory, workbench, runbooks, schedules and rules, workshops, pipelines as an editor, sidebar projects (VM-2155), task delete and undo, attachments upload, milestone create / reorder / close, inbox reject with reason, mute, discuss, swipe",
+  "Time zones on every other page than Usage; the whole hunt before ran in UTC"
  ]
 }

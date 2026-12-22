@@ -1,0 +1,337 @@
+{
+ "area": "nodes",
+ "findings": [
+  {
+   "id": "NO1",
+   "title": "Nodes, node page and AI accounts: when one background refresh fails, the whole page is replaced by an error and unsaved settings, a new join command or a half-filled account form are lost",
+   "severity": "P2",
+   "screen": "Node page > Settings (/nodes/<id>/settings), Nodes > Add node (/nodes), Integrations > AI > Account (/integrations/ai)",
+   "mode": "both",
+   "steps": "1. Open a node's Settings tab and change two values (save bar: 2 changes). 2. The master is away for a moment (its restart after an update, a phone losing its network): in the test all API calls refused. 3. Wait 8 s. 4. Let the master come back. Same with Nodes > Add node > Manual > Create join token (dialog with the command open), and with Integrations > AI > Account > OpenAI API key with name and key typed in.",
+   "expected": "The page keeps what it has and says that it could not refresh; edits and open dialogs stay (the queries still hold the last data).",
+   "actual": "Settings: after 8 s the page is only 'Node not loaded. The master is not reachable.'; when the master is back the page returns with the old values, both edits are gone. Add node: after 17 s the dialog with the join command is gone and does not come back; the token is shown only once, so it cannot be copied any more and stays in the list unused. Add account: gone after 67 s (its 60 s refresh), name and key lost. The outage was simulated by refusing the API calls of the page; a master restart longer than the retries (about 7 s) should do the same.",
+   "cause": "packages/web/src/pages/NodesPage.tsx NodeDetail and NodeList return the error view on `q.error` although `q.data` is still there (React Query keeps the data and sets the error after a failed refetch: 3 retries, about 7 s); AccountsPage.tsx `if (accounts.error) return <Note>` does the same. Everything below, with its state (drafts, dialogs), is unmounted. ProvisionDetail in provisions/ProvisionPages.tsx has the same pattern (its message draft is stored, so nothing typed is lost there).",
+   "repro": 3,
+   "shots": [
+    ".playwright-mcp/hunt/shots/nodes/no-draft-before.png",
+    ".playwright-mcp/hunt/shots/nodes/no-draft-lost-error.png",
+    ".playwright-mcp/hunt/shots/nodes/no-draft-after.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/NodesPage.tsx",
+    "packages/web/src/pages/AccountsPage.tsx",
+    "packages/web/src/pages/provisions/ProvisionPages.tsx"
+   ],
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "dup": "checked: VM-2086/VM-2088 (missing data shown as facts), VM-1987 (Rules edits lost while saving) are other causes; nothing similar. Seen once on each of the three screens vibem task similar --all: only common words in common.",
+   "regression_of": null,
+   "not_duplicate": true
+  },
+  {
+   "id": "NO2",
+   "title": "Add node and join tokens: 'Joined' appears though no machine joined, the one-time command vanishes when the method changes, and a failed Revoke shows its error for the next token",
+   "severity": "P3",
+   "screen": "Nodes > Add node > Manual (/nodes)",
+   "mode": "both",
+   "steps": "A. Nodes > Add node > Manual > Create join token, with a token list that takes a moment to load (4 s in the test). B. Create a token, then revoke it elsewhere (second tab, or vibem node token rm) while the dialog is open; wait 10 s.\n\nAlso (NO8): A. No usable AI account (in the test the accounts answer was patched to enabled: false): Add node opens on Manual. Create join token, the command is shown. Then an account becomes usable (the dialog itself offers Add account for that). B. With Manual chosen by hand: create the token, click Autonomous, then Manual.\n\nAlso (NO11): 1. Two unused join tokens A and B in the list. 2. Revoke... on A; meanwhile A goes away (revoked in another tab or with the CLI). 3. Revoke: 'Token not found.', Cancel. 4. Revoke... on B.",
+   "expected": "'Joined' only when a node really used the token; else the waiting text, and for a revoked token that it cannot be used any more.\n\nAlso (NO8): The dialog stays on the method in use, and the created command is still there after looking at the other method.\n\nAlso (NO11): B's dialog opens without an error, and A leaves the list once the master said it does not exist.",
+   "actual": "A: the green 'Joined: the token is used up and the node is in the list.' shows at once under the fresh command, until the list has loaded; then it changes back to 'The node shows up in the list within seconds of its first start'. As a status region it is also read out. B: the same green line for a revoked token, for good; no node was added.\n\nAlso (NO8): A: the dialog switches to Autonomous by itself and the command is gone. B: Manual is back at 'Create join token'. The token is shown only once, so the owner needs a new one; the old one stays in the list as unused.\n\nAlso (NO11): B's dialog shows 'Token not found.' before anything was pressed. A is still listed 6 s later.",
+   "cause": "packages/web/src/pages/provisions/AddNodeDialog.tsx JoinProgress: joined = the token is not in the cached list. The Nodes page has already loaded that list without the new token, and the invalidation in Manual's onSuccess only starts a refetch. A token that is gone for another reason (DELETE /tokens/<id>) counts as joined too.\n\nAlso (NO8): packages/web/src/pages/provisions/AddNodeDialog.tsx AddNodeDialog: method = picked ?? defaultMethod(usable) is computed again on every accounts refresh, and Manual / Autonomous are unmounted on a switch while the created token lives in their mutation state.\n\nAlso (NO11): packages/web/src/pages/JoinTokensCard.tsx: the revoke mutation is shared by all rows and not reset on open or cancel; it reloads the list only on success.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/nodes/no-joined-flash.png",
+    ".playwright-mcp/hunt/shots/nodes/no-method-flip.png",
+    ".playwright-mcp/hunt/shots/nodes/no-revoke-stale-error.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/JoinTokensCard.tsx",
+    "packages/web/src/pages/provisions/AddNodeDialog.tsx"
+   ],
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "dup": "VM-2196 added this line; checked: nothing similar filed. A seen twice, B once Three defects of the same dialogs, one task. vibem task similar --all: only common words in common.",
+   "regression_of": null,
+   "merged": [
+    "NO8",
+    "NO11"
+   ],
+   "not_duplicate": true
+  },
+  {
+   "id": "NO3",
+   "title": "Node > Update anyway: the dialog says 'the update waits for it to end' about the active run while Force is already ticked, so the update does not wait and the run is lost",
+   "severity": "P2",
+   "screen": "Node page > System > Node update > Update anyway (/nodes/<id>/system)",
+   "mode": "both",
+   "steps": "1. A node without a newer image (button 'Update anyway') has an active run. 2. System > Node update > Update anyway. 3. Read the dialog.",
+   "expected": "The warning says what will happen: with Force ticked the active runs are stopped and lost; without it the update waits for them. The text changes with the checkbox, and Force is not preselected while runs are active.",
+   "actual": "In yellow: '1 run is active on this node: the update waits for it to end.' Directly below, the preselected checkbox 'Force: update even when nothing differs and do not wait for active runs (they are lost with the old container)'. An owner who trusts the warning and presses Update node loses the run.",
+   "cause": "packages/web/src/pages/NodeUpdateCard.tsx UpdateDialog: `useState(!u.available)` presets force, and the `runs > 0` text does not look at `force`.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/nodes/no-update-force-contradiction.png",
+    ".playwright-mcp/hunt/shots/nodes/no-update-force-390-dark.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/NodeUpdateCard.tsx"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "dup": "checked: nothing similar (VM-2260, VM-2359 are about the master after an update) vibem task similar --all: only common words in common.",
+   "regression_of": null,
+   "not_duplicate": true
+  },
+  {
+   "id": "NO4",
+   "title": "AI accounts: while a run uses an account, Edit fails with 'Stale version' on every Save, and its on/off switch does nothing without a message, so the account keeps getting runs",
+   "severity": "P2",
+   "screen": "Integrations > AI > Edit <account> (/integrations/ai)",
+   "mode": "both",
+   "steps": "1. A run works on account claude-max. 2. AI accounts > pencil 'Edit claude-max', type a new name (or pick a colour, plan, priority). 3. Save a few seconds later. 4. Save again.\n\nAlso (NO7): 1. Open AI accounts. 2. A run on claude-max works (28 s in the test). 3. Click the switch of claude-max once.",
+   "expected": "Saved: the usage counters of a run do not conflict with a name or colour. At least the second Save works on the reloaded account, as in the node settings ('The node changed meanwhile, reloaded, try again').\n\nAlso (NO7): The account is switched off; or, if that fails, a message says why.",
+   "actual": "'Stale version: expected 15, current is 19.', and again 'expected 15, current is 20.' for every further Save. One replayed run of 50 s raised the version from 7 to 13. The dialog stays on the version it opened with, so on an account that is in use it can hardly be saved; nothing says to close it.\n\nAlso (NO7): PATCH answers 409 (stale version), the switch stays on, the API still says enabled: true, and no message appears (no alert on the page). By the code a second click works, once the list was reloaded (not tried). Replace token refuses with the same conflict in that situation (seen once).",
+   "cause": "packages/web/src/pages/AccountsPage.tsx keeps a snapshot of the account in state (`renaming`, `setRenaming(a)`), so EditAccountDialog sends its old `account.version` for ever and has no reload on version_conflict. The usage of every turn bumps the version (packages/master/src/accounts/service.ts bumpWindows -> repositories/accounts.ts update).\n\nAlso (NO7): packages/web/src/pages/AccountsPage.tsx EnabledSwitch: onError only invalidates the list, set.error is never rendered. The version is old because every usage report of a run bumps it (packages/master/src/accounts/service.ts bumpWindows) and the page reloads the list only every 60 s.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/nodes/no-edit-conflict.png",
+    ".playwright-mcp/hunt/shots/nodes/no-switch-silent.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/AccountsPage.tsx"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "dup": "checked: nothing similar. Seen once after another edit of the account and once during a replayed run; the version count was measured apart NO7 has the same cause and is in this task. vibem task similar --all: only common words in common.",
+   "regression_of": null,
+   "merged": [
+    "NO7"
+   ],
+   "not_duplicate": true
+  },
+  {
+   "id": "NO5",
+   "title": "Add a provider account: after a refused API key, Back and another method keep that key and the refusal, so the button already says 'Add anyway' and stores it unchecked for the wrong provider",
+   "severity": "P3",
+   "screen": "Integrations > AI > Account (/integrations/ai)",
+   "mode": "both",
+   "steps": "1. AI accounts > Account > Anthropic API key, paste a key the provider refuses (or an OpenAI key by mistake), Add account: 'The provider refused this key'. 2. Back. 3. Choose OpenAI API key, or 'Paste a setup token'. (In the test the 422 key_refused answer was patched in; no provider was asked.)",
+   "expected": "Another method starts with an empty field, no error and 'Add account', which checks the key.",
+   "actual": "The hidden field still holds the key of the other method, 'The provider refused this key: 401 invalid x-api-key.' is shown although OpenAI was never asked, and the button is 'Add anyway'. Pressing it sends the Anthropic key without check: for 'Paste a setup token' the request was {provider: claude, kind: subscription, credential: sk-ant-api03-...}. The field shows only dots, so the owner cannot see it. A chosen existing vault secret is kept the same way.",
+   "cause": "packages/web/src/pages/AccountAdd.tsx chooseMethod sets only method and name: credential, existingSecret and the create mutation's error are not reset, and keyProblem is read from that old error for every method.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/nodes/no-key-kept-openai.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/AccountAdd.tsx"
+   ],
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "dup": "suspicion of the first run (findings/connect.json), now confirmed; VM-2189 added the check. Seen in both directions (Anthropic to OpenAI and back) vibem task similar --all: only common words in common.",
+   "regression_of": null,
+   "not_duplicate": true
+  },
+  {
+   "id": "NO6",
+   "title": "AI accounts > Replace token: after saving, the dialog is titled '<name> added' as if a second account had been created",
+   "severity": "P3",
+   "screen": "Integrations > AI > Replace token / Re-login (/integrations/ai)",
+   "mode": "both",
+   "steps": "1. AI accounts > Replace token of claude-max > Paste a setup token. 2. Paste a token, Save.",
+   "expected": "A title about what was done, for example 'Token of claude-max replaced'.",
+   "actual": "The last step is titled 'claude-max added'. (The first step is titled 'Re-login claude-max', also when the account works and the button said Replace token.)",
+   "cause": "packages/web/src/pages/AccountAdd.tsx: CredentialDialog ends in TestStep, whose title is always `${account.name} added`.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/nodes/no-replace-title.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/AccountAdd.tsx"
+   ],
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "dup": "suspicion of the first run (findings/connect.json), now confirmed vibem task similar --all: only common words in common.",
+   "regression_of": null,
+   "not_duplicate": true
+  },
+  {
+   "id": "NO7",
+   "title": "AI accounts: switching an account off while a run uses it does nothing and says nothing: the switch stays on and the account keeps getting runs",
+   "severity": "P2",
+   "screen": "Integrations > AI, on/off switch (/integrations/ai)",
+   "mode": "both",
+   "steps": "1. Open AI accounts. 2. A run on claude-max works (28 s in the test). 3. Click the switch of claude-max once.",
+   "expected": "The account is switched off; or, if that fails, a message says why.",
+   "actual": "PATCH answers 409 (stale version), the switch stays on, the API still says enabled: true, and no message appears (no alert on the page). By the code a second click works, once the list was reloaded (not tried). Replace token refuses with the same conflict in that situation (seen once).",
+   "cause": "packages/web/src/pages/AccountsPage.tsx EnabledSwitch: onError only invalidates the list, set.error is never rendered. The version is old because every usage report of a run bumps it (packages/master/src/accounts/service.ts bumpWindows) and the page reloads the list only every 60 s.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/nodes/no-switch-silent.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/AccountsPage.tsx"
+   ],
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "dup": "checked: nothing similar; same version bump as NO4, other control and a missing message",
+   "regression_of": null,
+   "merged_into": "NO4"
+  },
+  {
+   "id": "NO8",
+   "title": "Add node: a created join command disappears when the method changes, also by itself: as soon as an AI account becomes usable the dialog jumps from Manual to Autonomous",
+   "severity": "P3",
+   "screen": "Nodes > Add node (/nodes)",
+   "mode": "both",
+   "steps": "A. No usable AI account (in the test the accounts answer was patched to enabled: false): Add node opens on Manual. Create join token, the command is shown. Then an account becomes usable (the dialog itself offers Add account for that). B. With Manual chosen by hand: create the token, click Autonomous, then Manual.",
+   "expected": "The dialog stays on the method in use, and the created command is still there after looking at the other method.",
+   "actual": "A: the dialog switches to Autonomous by itself and the command is gone. B: Manual is back at 'Create join token'. The token is shown only once, so the owner needs a new one; the old one stays in the list as unused.",
+   "cause": "packages/web/src/pages/provisions/AddNodeDialog.tsx AddNodeDialog: method = picked ?? defaultMethod(usable) is computed again on every accounts refresh, and Manual / Autonomous are unmounted on a switch while the created token lives in their mutation state.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/nodes/no-method-flip.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/provisions/AddNodeDialog.tsx"
+   ],
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "dup": "VM-1863 added the default method; checked: nothing similar. A seen twice, B once",
+   "regression_of": null,
+   "merged_into": "NO2"
+  },
+  {
+   "id": "NO10",
+   "title": "Node > Logs: reading older lines is not possible while the node logs: every new line throws the view back to the end",
+   "severity": "P3",
+   "screen": "Node page > Logs (/nodes/<id>/logs)",
+   "mode": "both",
+   "steps": "1. Open the log of a node that writes a line now and then (in the test the logs answer was patched to 300 lines plus one per poll). 2. Scroll up. 3. Wait for the next refresh (10 s).",
+   "expected": "The view follows the end only while it is at the end; when scrolled up it stays where the owner reads.",
+   "actual": "scrollTop 100 becomes 6176 (the end) at the next refresh, each time.",
+   "cause": "packages/web/src/pages/NodeLogsCard.tsx: the effect on [lines.length] always sets scrollTop = scrollHeight, without checking whether the box was at the end.",
+   "repro": 3,
+   "shots": [
+    ".playwright-mcp/hunt/shots/nodes/no-log-before.png",
+    ".playwright-mcp/hunt/shots/nodes/no-log-after.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/NodeLogsCard.tsx"
+   ],
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "dup": "checked: VM-114 is the same kind of problem in the chat; nothing for the node log vibem task similar --all: only common words in common.",
+   "regression_of": null,
+   "not_duplicate": true
+  },
+  {
+   "id": "NO11",
+   "title": "Nodes > Join tokens: after a failed Revoke the dialog of the next token already shows 'Token not found.', and the token that is gone stays in the list",
+   "severity": "P3",
+   "screen": "Nodes > Join tokens (/nodes)",
+   "mode": "both",
+   "steps": "1. Two unused join tokens A and B in the list. 2. Revoke... on A; meanwhile A goes away (revoked in another tab or with the CLI). 3. Revoke: 'Token not found.', Cancel. 4. Revoke... on B.",
+   "expected": "B's dialog opens without an error, and A leaves the list once the master said it does not exist.",
+   "actual": "B's dialog shows 'Token not found.' before anything was pressed. A is still listed 6 s later.",
+   "cause": "packages/web/src/pages/JoinTokensCard.tsx: the revoke mutation is shared by all rows and not reset on open or cancel; it reloads the list only on success.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/nodes/no-revoke-stale-error.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/JoinTokensCard.tsx"
+   ],
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "dup": "no similar title in the findings lists read; not searched with vibem task similar. The list part was checked once",
+   "regression_of": null,
+   "merged_into": "NO2"
+  }
+ ],
+ "suspicions": [
+  {
+   "title": "Join tokens card keeps a used token after its node joined and later calls it 'not joined yet'",
+   "why_unconfirmed": "Only read in the code: node events refresh ['nodes'], not ['tokens'] (packages/web/src/lib/events.tsx). A window focus refetches the list, so it may rarely be seen. Not tried with a joining node."
+  },
+  {
+   "title": "Device login dialog never notices a successful login when the browser's clock is ahead of the master's",
+   "why_unconfirmed": "Only read: AccountLogins.tsx compares last_login_at (master clock) with startedAt (browser clock). Not tried."
+  },
+  {
+   "title": "Node log: the red 'The live follow ended' note stays after Live is switched off",
+   "why_unconfirmed": "Only read: NodeLogsCard.tsx clears streamError only when Live is switched on. Not tried."
+  },
+  {
+   "title": "Node settings: the error of a failed save shows in the next, unrelated setting dialog",
+   "why_unconfirmed": "Only read: NodeSettingsCard.tsx shares one mutation between rows, dialogs and Reset section. Not tried."
+  },
+  {
+   "title": "Table headers stand centred over left-aligned columns (Account pool, Nodes)",
+   "why_unconfirmed": "Seen in screenshots; not checked against DESIGN.md, and cosmetic."
+  },
+  {
+   "title": "Nodes: two texts name a tab that does not show the thing: package results 'on each node's Overview' (they are on Tools) and '... and 6 more (System tab)' for pending updates",
+   "why_unconfirmed": "Each text seen once in the browser, both fixed in the code (NodePackagesCard.tsx UpdateAllPackagesButton, NodesPage.tsx PendingUpdatesCard); wording only, not filed because of the task guard."
+  }
+ ],
+ "covered": [
+  "Nodes list; Add node > Manual (create token, progress, revoked token, method switch); Join tokens (revoke, failed revoke)",
+  "Node settings: number fields, invalid value, save bar, labels, taints, work windows, Reset section; behaviour when refreshes fail",
+  "Node update dialog with an active run (1280 light, 390 dark); Update packages; pending updates and logs with patched answers",
+  "AI accounts: Add with a refused key (422 patched), Replace token, Edit, on/off switch during replayed runs",
+  "Code read: NodesPage, NodeSettingsCard, NodeMountsPanel, NodeHistoryCard, NodeLogsCard, NodePackagesCard, NodeSystemCard, NodeUpdateCard, JoinTokensCard, AddNodeDialog, AccountAdd, AccountAddLogin, AccountLogins, AccountsPage; ProvisionPages about half"
+ ],
+ "not_covered": [
+  "MCP (pages/mcp/**): nothing, neither code nor browser",
+  "In the browser: cordon, drain, uncordon, remove node, rename, macOS group, mounts and env, devices and GPUs, resources table, history, deploy targets, settings save bar saved and version conflict",
+  "In the browser: Autonomous add node and provisioning pages, copy buttons, an expired token, a machine joining with a token from the dialog",
+  "In the browser: pool order, Check login, Refresh limits, Logins per node, device login, Log in here, model pickers (VM-2218, code not read either). No control to remove an account was found (no deleteAccount call in packages/web)",
+  "Simple mode was not opened; phone and dark only for two dialogs",
+  "A real master restart: the outage of NO1 was made by refusing the page's API calls"
+ ]
+}

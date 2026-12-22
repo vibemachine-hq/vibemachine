@@ -92,22 +92,6 @@
  ],
  "suspicions": [
   {
-   "title": "Activity: the row link ('node ->', 'task ->') of an older event still points to a node or task that was removed later, although the id in the text turns into plain text",
-   "why_unconfirmed": "Code reading only: activityLink() in packages/web/src/pages/ActivityPage.tsx has no exists check for the row link and no exclusion of task.deleted. Nothing was deleted to try it."
-  },
-  {
-   "title": "Activity: events of a deleted project may be labelled 'global'",
-   "why_unconfirmed": "Code reading only: ActivityRow prints 'global' whenever the project is not in useProjectMap(). Not checked whether that map keeps deleted projects."
-  },
-  {
-   "title": "Activity: type, project, actor and time filters are lost on reload and on Back",
-   "why_unconfirmed": "Code reading only: ActivityPage keeps them in useState, not in the URL. Not tried in the browser."
-  },
-  {
-   "title": "A broken percent sequence in a task URL (/projects/shop/tasks/%E0%A4%A) may crash the project page",
-   "why_unconfirmed": "Code reading only: taskPageRef() in packages/web/src/pages/ProjectPage.tsx calls decodeURIComponent without a guard. Not tried."
-  },
-  {
    "title": "LI3 at 390 px",
    "why_unconfirmed": "The page stayed at the top right after the click, but the position of the note was not measured at that width."
   }

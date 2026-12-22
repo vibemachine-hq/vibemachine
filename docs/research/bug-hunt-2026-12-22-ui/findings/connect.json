@@ -99,22 +99,6 @@
    "why_unconfirmed": "Text seen once (1280 dark); source packages/shared/src/schemas/integration.ts:260. Cosmetic."
   },
   {
-   "title": "Add a provider account: after a refused API key, Back and another API-key method keep the typed key and the 'refused' error, so the button already says 'Add anyway' and would store the key of one provider for the other unchecked",
-   "why_unconfirmed": "Only read in the code: packages/web/src/pages/AccountAdd.tsx chooseMethod() resets neither credential nor the create mutation. Not opened in the browser."
-  },
-  {
-   "title": "Replace token / Re-login of an account ends with the title '<name> added'",
-   "why_unconfirmed": "Only read in the code: AccountAdd.tsx CredentialDialog renders TestStep, whose title is always '<name> added'. Not opened in the browser."
-  },
-  {
-   "title": "New project with an existing repository: closing the dialog or editing the URL while the access test runs may still create the project, with the old values",
-   "why_unconfirmed": "Only read in the code: packages/web/src/pages/repos/RemoteCheck.tsx gate() returns the result of the URL it started with. The caller was not read and nothing was tried."
-  },
-  {
-   "title": "SecretField, 'Use existing secret': when the vault list cannot be loaded it says 'The vault is empty: paste the value instead.'",
-   "why_unconfirmed": "Only read in the code: packages/web/src/ui/SecretField.tsx handles isLoading but not the error of the query. Not provoked in the browser."
-  },
-  {
    "title": "Notification channel added with 'Add anyway': the promised step 'After Add you pick the events it gets' never comes",
    "why_unconfirmed": "Only read in the code: IntegrationsPage.tsx save.onSuccess offers RouteAfterAdd only when the test passed. May be intended (the card has a routing hint)."
   }

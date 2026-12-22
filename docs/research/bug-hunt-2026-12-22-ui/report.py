@@ -12,7 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FINDINGS = os.path.join(HERE, 'findings')
 arts = json.load(open(os.path.join(HERE, 'artifacts.json'))) if os.path.exists(os.path.join(HERE, 'artifacts.json')) else {}
 filed = json.load(open(os.path.join(HERE, 'filed.json'))) if os.path.exists(os.path.join(HERE, 'filed.json')) else {}
-ORDER = ['simple', 'connect', 'links', 'settings', 'work', 'lead']
+ORDER = ['simple', 'connect', 'repos', 'nodes', 'links', 'errors', 'settings', 'work', 'lead']
 
 
 def cell(text, limit=0):
