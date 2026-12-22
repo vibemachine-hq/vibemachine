@@ -222,7 +222,7 @@ export interface NodeCapabilitiesInput {
   runControl?: RunControl;
   /** The host runtime (task 467); default: from `VIBEM_HOST_RUNTIME` and the host (root + systemd), null = none. */
   hostRuntime?: Runtime | null;
-  /** Startup notes (why the host runtime is off). */
+  /** The node log: startup notes (why the host runtime is off) and what the components report. Never a secret. */
   log?: (msg: string) => void;
   /** The master's CA the node pinned: with it the node trusts the master's built-in registry (task VM-292). */
   masterCa?: string;
@@ -427,6 +427,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     ...input.probe,
   };
   const tools: ToolManager = new ToolManager({
+    ...log,
     dataDir: input.dataDir,
     registry: toolRegistry,
     installer:
@@ -441,11 +442,13 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       }),
     inUse: () => runs.toolVersionsInUse(),
     conformance: (name, version) =>
-      checkToolConformance(name, version, { runner: conformanceRunner, accounts: nodeLogins(input.dataDir) }),
+      checkToolConformance(name, version, { ...log, runner: conformanceRunner, accounts: nodeLogins(input.dataDir) }),
   });
   // The node channel's tool commands (list/update/rollback, mcp.install) cover the darwin set too (VM-2172).
   const toolSets: ToolManager | ToolSets = hostTools ? new ToolSets([tools, hostTools], input.log) : tools;
+  // Login lines name the account or login id and the CLI version, never the code or the token (VM-2233).
   const login = new AccountLogin({
+    ...log,
     runtime: input.runtime ?? new DockerRuntime({ engine: engine(LOGIN_TIMEOUT_MS + 60_000) }),
     dataDir: input.dataDir,
     locks: new AccountLocks(input.dataDir.path('locks'), accountLockOpts),
@@ -457,6 +460,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     ...(input.nodeId ? { nodeId: input.nodeId } : {}),
   });
   const setupToken = new SetupTokenLogins({
+    ...log,
     runtime: input.runtime ?? new DockerRuntime({ engine: engine(SETUP_TOKEN_TTL_MS + 60_000) }),
     dataDir: input.dataDir,
     get image() {
@@ -467,6 +471,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     ...(input.nodeId ? { nodeId: input.nodeId } : {}),
   });
   const nix = new NixManager({
+    ...log,
     storeDir: input.dataDir.path('nix'),
     runner:
       input.nixRunner ??
@@ -485,6 +490,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
   const browsers =
     input.browsers ??
     new BrowserManager({
+      ...log,
       runtime: input.runtime ?? new DockerRuntime({ engine: engine(60_000) }),
       get image() {
         return runImageState.current();
@@ -501,6 +507,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     input.terminals ??
     (() => {
       const t = new TerminalManager({
+        ...log,
         endedFile: join(input.dataDir.path('terminals'), 'ended.json'),
         engine: engine(30_000),
         shells: (spec) => runs.workspaceShell(spec),
