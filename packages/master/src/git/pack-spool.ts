@@ -18,7 +18,7 @@ export const PACK_SPOOL_MEMORY_BYTES = 4 << 20;
 
 /**
  * Bytes a transfer moves per event-loop turn at most (VM-2234): the spool file's write buffer, its read size and what may
- * wait on the client's connection. With Node's defaults (16-64 KiB) every 64 KiB of a pack cost a turn of its own or
+ * wait on the client's connection. With Node's default (64 KiB) every 64 KiB of a pack cost a turn of its own or
  * more (~9 turns per MiB): on a master whose loop was blocked 250 ms per turn a 114 MiB clone took 10 minutes.
  */
 export const TRANSFER_WINDOW_BYTES = 2 << 20;
