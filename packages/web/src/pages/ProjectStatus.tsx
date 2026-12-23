@@ -29,7 +29,9 @@ export function useProjectStatusStrip(
   const points = usePausePoints(project.id);
   const missing = needs.data?.missing ?? [];
   // VM-1834: an account of the project limited or near its limit (the page leaves its pace line out in the strip).
-  const limits = workshop ? null : limitsStatusItem(useProjectSubscriptions(project.id));
+  // Called for a workshop too: promoting it turns this same page into the product's (VM-2601).
+  const subscriptions = useProjectSubscriptions(project.id);
+  const limits = workshop ? null : limitsStatusItem(subscriptions);
   const nextMode = useNextMode(project.id).data;
   // Simple mode (VM-2198): no phase item; the running item says what happens.
   const phase = useKitMode() === 'simple' ? null : phaseText(nextMode);
