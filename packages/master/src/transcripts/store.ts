@@ -23,6 +23,11 @@ export interface TranscriptStore {
    * compressed something (false: already compressed or none).
    */
   finalize(runId: string): boolean;
+  /**
+   * Replaces every stored entry by `map(entry)` (same seqs); `map` returns the entry itself when it stays. True when
+   * something changed; an unchanged transcript is not written.
+   */
+  rewrite(runId: string, map: (entry: TranscriptEntry) => TranscriptEntry): boolean;
   /** Removes a run's transcript (project purge, task 452). */
   remove(runId: string): void;
   /** Reference stored on the run (`transcript_ref`). */
@@ -48,6 +53,13 @@ export class MemoryTranscriptStore implements TranscriptStore {
   finalize(runId: string): boolean {
     if (this.finalized.has(runId) || !this.runs.has(runId)) return false;
     this.finalized.add(runId);
+    return true;
+  }
+  rewrite(runId: string, map: (entry: TranscriptEntry) => TranscriptEntry): boolean {
+    const before = this.runs.get(runId) ?? [];
+    const after = before.map(map);
+    if (after.every((e, i) => e === before[i])) return false;
+    this.runs.set(runId, after);
     return true;
   }
   remove(runId: string): void {
@@ -114,6 +126,19 @@ export class FileTranscriptStore implements TranscriptStore {
     writeFileSync(tmp, gzipSync(readFileSync(plain)), { mode: 0o600 });
     renameSync(tmp, this.gz(runId));
     rmSync(plain);
+    return true;
+  }
+
+  rewrite(runId: string, map: (entry: TranscriptEntry) => TranscriptEntry): boolean {
+    const before = this.readAll(runId);
+    const after = before.map(map);
+    if (after.every((e, i) => e === before[i])) return false;
+    // The file readAll() used; replaced in one step, so a crash leaves the old or the new transcript.
+    const plain = existsSync(this.plain(runId));
+    const file = plain ? this.plain(runId) : this.gz(runId);
+    const text = after.map((e) => `${JSON.stringify(e)}\n`).join('');
+    writeFileSync(`${file}.tmp`, plain ? text : gzipSync(text), { mode: 0o600 });
+    renameSync(`${file}.tmp`, file);
     return true;
   }
 

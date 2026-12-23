@@ -301,6 +301,26 @@ export class TranscriptService {
     return n;
   }
 
+  /**
+   * Applies today's redaction to a stored transcript and to its search index; true when something changed. Synchronous,
+   * so entries of a live run cannot arrive in between.
+   */
+  redactStored(runId: string): boolean {
+    let events = false;
+    const changed = this.opts.store.rewrite(runId, (e) => {
+      const c = this.clean(e);
+      const sameEvents = JSON.stringify(c.events) === JSON.stringify(e.events);
+      if (!sameEvents) events = true;
+      return sameEvents && c.line === e.line ? e : c;
+    });
+    if (events) {
+      this.activities.delete(runId); // rebuilt from the store
+      this.opts.repos.transcriptIndex?.remove(runId);
+      this.indexRun(runId);
+    }
+    return changed;
+  }
+
   /** The highest stored seq of a run (0 = none). */
   lastSeq(runId: string): number {
     return this.opts.store.lastSeq(runId);
