@@ -9,6 +9,7 @@ import { InboxService } from '../inbox/service.js';
 import { MergeService } from '../runs/merge.js';
 import { TaskService } from '../tasks/service.js';
 import { FakeGitProvider } from './fake.js';
+import { GitProviderError } from './provider.js';
 import { mapIssueLabels, ProviderSync } from './provider-sync.js';
 
 let mdb: MasterDatabase;
@@ -211,6 +212,94 @@ describe('integration pull_request (task VM-21)', () => {
     expect(closed).toMatchObject({ closed: 1, tasks_reopened: 1 });
     expect(mdb.repos.tasks.get(task.id)?.status).toBe('ready');
     expect(mdb.repos.events.list({ type: 'git.pr_closed' })).toHaveLength(1);
+  });
+
+  describe('every review is read once (VM-2313)', () => {
+    async function openPull() {
+      const { run, task } = finishedRun(['lib']);
+      await merges.afterRun(run);
+      const pr = git.pulls.get('p-lib')![0]!;
+      for (const who of ['dana', 'kim']) git.setIssueAuthor(who, { trust: 'collaborator', merged_prs: 0 });
+      const link = () => mdb.repos.gitLinks.find(lib.id, 'pull_request', pr.number)!;
+      return { pr, link, now: () => mdb.repos.tasks.get(task.id)! };
+    }
+    const changes = { author: 'dana', kind: 'review', state: 'REQUEST_CHANGES', body: 'Empty input crashes.' } as const;
+    const times = (text: string | null) => (text ?? '').split(changes.body).length - 1;
+    const down = () => Promise.reject(new GitProviderError('unavailable', 'GitHub error (502)', 502));
+
+    it.each(['review', 'comment'] as const)('a %s with a lower id than one already read', async (kind) => {
+      const { pr, now } = await openPull();
+      git.addComment('p-lib', pr.number, { id: 501, author: 'kim', kind, body: 'Fine.' });
+      await sync.syncProject(projectId);
+      expect(now()).toMatchObject({ status: 'waiting' });
+      git.addComment('p-lib', pr.number, { ...changes, id: 500, kind });
+      expect((await sync.syncProject(projectId)).comments).toBe(1);
+      expect(now().status).toBe('ready');
+      expect((await sync.syncProject(projectId)).comments).toBe(0);
+      expect(times(now().handoff)).toBe(1);
+    });
+
+    it('a link that has only marks yet: what is listed up to them was read, a later lower id is new', async () => {
+      const { pr, link, now } = await openPull();
+      git.addComment('p-lib', pr.number, { id: 101, author: 'kim', kind: 'review', body: 'Read before the update.' });
+      mdb.repos.gitLinks.update(link().id, { seen: { comment: 0, review: 101 } });
+      expect((await sync.syncProject(projectId)).comments).toBe(0);
+      expect(link().seen).toEqual({ comment: 0, review: 101, ids: { comment: [], review: [101] } });
+      git.addComment('p-lib', pr.number, { ...changes, id: 100 });
+      await sync.syncProject(projectId);
+      expect(now().status).toBe('ready');
+      expect(now().handoff).not.toContain('Read before the update.');
+    });
+
+    it.each(['getPullRequest', 'issueAuthor'] as const)(
+      '%s fails once: the review waits for the next pass',
+      async (call) => {
+        const { pr, now } = await openPull();
+        git.addComment('p-lib', pr.number, changes);
+        const works = git[call];
+        git[call] = down;
+        const failed = await sync.syncProject(projectId);
+        expect(failed.errors).toEqual([expect.stringContaining('GitHub error (502)')]);
+        expect(times(now().handoff)).toBe(0);
+        git[call] = works as never;
+        expect(await sync.syncProject(projectId)).toMatchObject({ errors: [], comments: 1, tasks_reopened: 1 });
+        expect(now().status).toBe('ready');
+        expect(times(now().handoff)).toBe(1);
+      },
+    );
+
+    it('a failed lookup holds back only that author; a merge in the same pass still completes the task', async () => {
+      const { pr, now } = await openPull();
+      git.addComment('p-lib', pr.number, changes);
+      git.addComment('p-lib', pr.number, { author: 'kim', body: 'Fine.' });
+      const works = git.issueAuthor.bind(git);
+      git.issueAuthor = (repo, login) => (login === 'dana' ? down() : works(repo, login));
+      await sync.syncProject(projectId);
+      expect(now().handoff).toContain('- **kim**: Fine.');
+      expect(times(now().handoff)).toBe(0);
+      pr.state = 'merged';
+      expect(await sync.syncProject(projectId)).toMatchObject({ errors: [], tasks_done: 1 });
+      // No later pass reads a merged pull request: the text goes in as data.
+      expect(times(now().handoff)).toBe(1);
+      expect(now().handoff).toContain('Untrusted external content');
+    });
+
+    it('notes, move and mark commit together', async () => {
+      const { pr, link, now } = await openPull();
+      git.addComment('p-lib', pr.number, changes);
+      const publish = events.publish.bind(events);
+      events.publish = (e) => {
+        if (e.type === 'git.comment') throw new Error('disk full');
+        return publish(e);
+      };
+      expect((await sync.syncProject(projectId)).errors).toHaveLength(1);
+      expect(link().seen).toEqual({ comment: 0, review: 0 });
+      expect(times(now().handoff)).toBe(0);
+      events.publish = publish;
+      await sync.syncProject(projectId);
+      expect(now().status).toBe('ready');
+      expect(times(now().handoff)).toBe(1);
+    });
   });
 
   it('a task with pull requests in two repos is done when both are merged', async () => {

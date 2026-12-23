@@ -285,8 +285,15 @@ export const GitLink = named(
     task_ids: z.array(Ulid),
     head: z.string().nullable(),
     base: z.string().nullable(),
-    /** Highest comment / review id already turned into task notes. */
-    seen: z.object({ comment: z.int(), review: z.int() }),
+    /**
+     * Highest comment / review id already turned into task notes. Pull requests go by `ids`, every id read so far: a
+     * review has its id since its draft, so one submitted later may have a lower id than one already read.
+     */
+    seen: z.object({
+      comment: z.int(),
+      review: z.int(),
+      ids: z.object({ comment: z.array(z.int()), review: z.array(z.int()) }).optional(),
+    }),
     /** Issues: the author's login on the provider, a tracker's display name (the intake's daily limit counts by login). */
     author: z.string().nullable(),
     /** Issues of a tracker: the author's account id (the daily limit counts by it); null for git issues. */

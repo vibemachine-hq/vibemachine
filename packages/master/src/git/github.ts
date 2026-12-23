@@ -698,7 +698,7 @@ export class GitHubProvider implements GitProvider {
   /**
    * An issue author's trust and merged pull requests (task VM-1226): the owner by name; a collaborator (org members
    * with access are collaborators too) by `GET /repos/{repo}/collaborators/{login}` (204/404; needs push access, a
-   * 403 counts as unknown); merged pull requests by one search (`total_count`, search API: 30 calls a minute).
+   * 403 counts as unknown, except the rate limit's: that one throws, asking again later answers); merged pull requests by one search (`total_count`, search API: 30 calls a minute).
    */
   async issueAuthor(name: string, login: string): Promise<IssueAuthorInfo> {
     const owner = await this.owner();
@@ -711,6 +711,9 @@ export class GitHubProvider implements GitProvider {
     if (login.toLowerCase() === owner.login.toLowerCase()) return { trust: 'owner', merged_prs: merged };
     const collab = await this.request('GET', `${repo}/collaborators/${enc(login)}`, { allow: [403, 404] });
     if (collab.status === 204) return { trust: 'collaborator', merged_prs: merged };
+    if (collab.status === 403 && rateLimited(collab)) {
+      throw new GitProviderError('unavailable', `GitHub rate limit reached (collaborators of ${name})`, 403);
+    }
     return { trust: merged ? 'contributor' : null, merged_prs: merged };
   }
 
@@ -1302,6 +1305,15 @@ export class GitHubProvider implements GitProvider {
       where: path,
     });
   }
+}
+
+/** GitHub's rate limits answer 403 like a missing right: told apart by their headers or message. */
+function rateLimited(res: JsonResponse<unknown>): boolean {
+  return (
+    res.headers.get('x-ratelimit-remaining') === '0' ||
+    res.headers.has('retry-after') ||
+    /rate limit/i.test(serverMessage(res.body))
+  );
 }
 
 /** A GitHub Actions workflow run as `GET /repos/:o/:r/actions/runs` lists it (the fields VM-1421 reads). */

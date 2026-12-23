@@ -490,7 +490,11 @@ export class GiteaProvider implements GitProvider {
       // A token outside the org may be redirected to the public member list: that counts as no.
       const member = await this.request('GET', `/orgs/${enc(owner.login)}/members/${enc(login)}`, {
         allow: [403, 404],
-      }).catch(() => null);
+      }).catch((err: unknown) => {
+        // A server error says nothing about the login: asking again later answers.
+        if (err instanceof GitProviderError && err.code === 'unavailable' && err.status) throw err;
+        return null;
+      });
       if (member?.status === 204) return { trust: 'collaborator', merged_prs: merged };
     }
     return { trust: merged ? 'contributor' : null, merged_prs: merged };

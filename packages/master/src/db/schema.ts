@@ -105,6 +105,7 @@ import type {
   ProvisionSmoke,
   PromptScope,
   Provider,
+  GitLink,
   GitLinkKind,
   GitLinkIntake,
   GitLinkState,
@@ -248,7 +249,7 @@ export const gitLinks = sqliteTable(
     head: text('head'),
     base: text('base'),
     /** Highest comment / review id already turned into task notes. */
-    seen: json<{ comment: number; review: number }>('seen').notNull().default({ comment: 0, review: 0 }),
+    seen: json<GitLink['seen']>('seen').notNull().default({ comment: 0, review: 0 }),
     /** Issues: the author's login (task VM-1227: the intake's daily limit). */
     author: text('author'),
     /** Issues of a tracker: the author's account id (the daily limit counts by it; `author` is a display name). */

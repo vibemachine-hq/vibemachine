@@ -15,7 +15,7 @@ export interface GitLinkInput {
   task_ids?: string[];
   head?: string | null;
   base?: string | null;
-  seen?: { comment: number; review: number };
+  seen?: GitLink['seen'];
   author?: string | null;
   author_id?: string | null;
   intake?: GitLinkIntake | null;

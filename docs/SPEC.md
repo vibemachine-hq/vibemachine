@@ -5350,7 +5350,10 @@ terminals keep merging directly. **Sync** (`ProviderSync`, every `git.poll_minut
 webhooks, VM-14, will call the same pass): new conversation comments, reviews and inline review comments of open
 pull requests are appended to the tasks' handoffs as a `## Review comments on pull request #n` section (what the
 next run reads) and published as `git.comment` per task (the task's activity); comments VibeMachine wrote itself
-start with `<!-- vibemachine -->` and are skipped. A `REQUEST_CHANGES` review sends tasks waiting on the pull
+start with `<!-- vibemachine -->` and are skipped. Each is read once, by its id (`seen.ids`), not by the highest id
+read: a review submitted after another one may have the lower id. When the pull request or the rights of an author
+cannot be looked up, those comments wait for the next pass; notes, task moves and marks commit together (VM-2313).
+A `REQUEST_CHANGES` review sends tasks waiting on the pull
 request back to `ready` (a dev run reworks them; its pull request supersedes the old one); merged → the tasks are
 `done` (`git.pr_merged`, merge sha); closed unmerged → back to `ready` (`git.pr_closed`). No inbox item: the owner
 wrote the comments; the review view in the UI is VM-775. **Issue sync**: a new open issue goes through the intake
