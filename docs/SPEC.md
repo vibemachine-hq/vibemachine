@@ -8694,7 +8694,8 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   → wait for the Images run of main's new head; it ends with the pre-release tag in that step's `tags` or fails at
   the step whose CI run is not green, with its URL; manual, no approval, no deploy step). The fields take placeholders
   (`{{vars.X}}`, `{{steps.s.outputs.k}}`), checked at save and filled at run time (a filled value that is no valid
-  ref fails the step). Project pipelines only; no `run`. Dry-run: resolves the integration and repo and says what
+  ref fails the step): `from`, `into`, `name`, `ref`, `message`, `expect`, `version`, `run_id`, `sha`, `check` and
+  every value of `inputs` (free text, may fill empty; the dry-run lists the inputs as written) (VM-2318). Project pipelines only; no `run`. Dry-run: resolves the integration and repo and says what
   would be merged or tagged (branch heads, an existing tag is an error), the CI state now, the value `read_file`
   reads now and whether the tag `check_tag` names is free. GitHub reads files through the contents API since
   VM-1361 (also config as code there); the built-in host reads branches only. Providers:
