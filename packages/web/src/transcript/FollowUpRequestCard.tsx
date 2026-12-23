@@ -23,22 +23,24 @@ const RESULT: Record<PlanResultStatus, { label: string; tone: Tone }> = {
   skipped: { label: 'skipped', tone: 'gray' },
 };
 
+const LEAD = 'Follow-up set by';
+
 export function FollowUpRequestCard({ request }: { request: ChatRequest }) {
   const spec = request.spec as ChatRequestFollowUpSpec;
   const title = spec.title ?? `Follow-up: ${followUpWhenLabel(spec.when)}`;
   if (request.state === 'cancelled' || request.state === 'expired') {
     return <ChatRequestDone request={request} title={title} />;
   }
-  const icon = <AlarmClock size={13} className="shrink-0 text-ac" aria-hidden="true" />;
+  const icon = <AlarmClock size={13} className="shrink-0" aria-hidden="true" />;
   if (request.state === 'answered') {
     return (
-      <RequestShell request={request} title={title} state="answered" icon={icon}>
+      <RequestShell request={request} title={title} state="answered" lead={LEAD} icon={icon}>
         <Fired request={request} spec={spec} />
       </RequestShell>
     );
   }
   return (
-    <RequestShell request={request} title={title} state="pending" icon={icon}>
+    <RequestShell request={request} title={title} state="pending" lead={LEAD} icon={icon}>
       <Waiting request={request} spec={spec} />
     </RequestShell>
   );

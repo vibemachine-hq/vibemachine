@@ -1,7 +1,20 @@
 // Manual chats (task 80): the list titles chats by the message that opened them, newest first.
-import type { Run } from '@vibem/shared';
+import type { Project, Run, Runbook } from '@vibem/shared';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { renderToString } from 'react-dom/server';
+import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { chatListQuery, chatProbeQuery, chatRows, liveRunsQuery } from './ChatsPage.js';
+import { runbooksKey } from '../workshop/RunbooksPage.js';
+import {
+  chatListQuery,
+  chatOptionsBody,
+  chatOptionsLabel,
+  chatProbeQuery,
+  chatRows,
+  chatsKey,
+  ChatsPage,
+  liveRunsQuery,
+} from './ChatsPage.js';
 
 const run = (id: string, created_at: string) => ({ id, created_at }) as Run;
 
@@ -21,5 +34,54 @@ describe('chat queries (task 433)', () => {
     expect(liveRunsQuery('P1')).toEqual({ project: 'P1', status: 'running', limit: 5 });
     // An unknown chat id is asked as a list (VM-616): an empty page, not a 404 console error.
     expect(chatProbeQuery('P1', '01C')).toEqual({ project: 'P1', mode: 'chat', limit: 1, filter: { id: '01C' } });
+  });
+});
+
+describe('workshop start page (VM-2763)', () => {
+  const project = { id: 'P1', slug: 'tv', name: 'TV', kind: 'workshop', dormant_since: null } as unknown as Project;
+  const runbook = {
+    id: 'RB1',
+    project_id: 'P1',
+    name: 'Firmware check',
+    prompt: 'Read it',
+    inputs: [],
+    requires: { tools: [], devices: [] },
+    policy: 'ask',
+    version: 1,
+  } as unknown as Runbook;
+
+  it('Send is the only main button; the options are a chip in the shared box; no empty last run line', () => {
+    const c = new QueryClient();
+    c.setQueryData(chatsKey('P1'), [
+      { ...run('01AAAAAAAAAAAAAAAAAAAAAAAA', '2026-11-27T10:00:00Z'), title: 'Slow TV', status: 'idle' },
+    ]);
+    c.setQueryData(runbooksKey('P1'), [runbook]);
+    const html = renderToString(
+      <QueryClientProvider client={c}>
+        <StaticRouter location="/projects/tv">
+          <ChatsPage project={project} chatId={undefined} />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+    const main = [...html.matchAll(/<button[^>]*>/g)].map((m) => m[0]).filter((b) => /[ "]bg-ac[ "]/.test(b));
+    expect(main).toHaveLength(1);
+    expect(main[0]).toContain('aria-label="Send"');
+    expect(html).toContain('data-testid="composer-box"');
+    expect(html).toContain('aria-label="Model and node: Default model"');
+    expect(html).toContain('aria-label="Run Firmware check now"');
+    expect(html).not.toContain('last run');
+    expect(html).not.toContain('Options…');
+    // The chat list stands under the box, before the runbooks at the side.
+    expect(html.indexOf('Slow TV')).toBeLessThan(html.indexOf('aria-label="Workshop"'));
+  });
+
+  it('the options: defaults are left out, the chip names what differs', () => {
+    const none = { provider: '', model: '', effort: 'default', node: '' } as const;
+    expect(chatOptionsBody(none)).toEqual({});
+    expect(chatOptionsLabel(none)).toBe('Default model');
+    const all = { provider: 'codex', model: ' gpt-x ', effort: 'high', node: 'pi' } as const;
+    expect(chatOptionsBody(all)).toEqual({ provider: 'codex', model: 'gpt-x', effort: 'high', node: 'pi' });
+    expect(chatOptionsLabel(all)).toBe('gpt-x · high · pi');
+    expect(chatOptionsLabel({ ...none, provider: 'claude', node: 'pi' })).toMatch(/^Claude.* · pi$/);
   });
 });

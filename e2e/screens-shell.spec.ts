@@ -1060,7 +1060,7 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
     }
     await page.keyboard.press('Escape');
     await page.goto(`${base()}/projects/shop/board?new=1`);
-    // The Mode switcher sits in the folded fields (VM-2745).
+    // The Mode switcher sits under More fields (VM-2745).
     await page
       .getByRole('dialog')
       .getByRole('button', { name: /^More fields/ })
@@ -1240,7 +1240,7 @@ test('shell: projects list and create dialogs', async ({ page }, info) => {
     await page.goto(`${base()}/projects`);
     await settle(page);
     await page.getByRole('button', { name: /^new/i }).first().click();
-    await page.getByRole('menuitem', { name: /^Project/ }).click();
+    await page.getByRole('menuitem', { name: /^project/i }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await check(page, w, info, 'new-project-dialog');
   });
@@ -2357,14 +2357,14 @@ test('shell: pins and sidebar order', { tag: '@smoke' }, async ({ page, browser 
         const saved = page.waitForResponse(
           (r) => r.url().endsWith('/api/v1/preferences') && r.request().method() === 'PATCH',
         );
-        // The switch sits in the sidebar's bottom menu (VM-2740).
+        // VM-2740: the switch is in the menu at the bottom of the sidebar.
         const menuButton = main().getByTestId('sidebar-menu-button');
-        const modeItem = main().getByRole('menuitemcheckbox', { name: 'Expert mode' });
+        const expertItem = main().getByRole('menuitemcheckbox', { name: 'Expert mode' });
         await menuButton.click();
-        await modeItem.click();
+        await expertItem.click();
         expect((await saved).ok()).toBe(true);
-        if ((await modeItem.count()) === 0) await menuButton.click();
-        await expect(modeItem).toHaveAttribute('aria-checked', 'false');
+        if (!(await expertItem.isVisible())) await menuButton.click();
+        await expect(expertItem).toHaveAttribute('aria-checked', 'false');
         await page.keyboard.press('Escape');
         for (const hidden of ['Pipelines', 'Nodes', 'Integrations', 'Inbox', 'Activity · Jobs · History']) {
           await expect(main().getByRole('link', { name: hidden, exact: true })).toHaveCount(0);

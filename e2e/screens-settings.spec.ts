@@ -2701,7 +2701,7 @@ test('settings: prompt builder', async ({ page }, info) => {
       const design = tasks.items.find((t) => t.title === 'Design the playlist export page')!;
       await page.goto(`${base()}/projects/sync-music/board?task=${design.key}&type=design`);
       await settle(page);
-      // Attachments are a folded row of the drawer (VM-2755).
+      // Attachments are folded in the drawer (VM-2755).
       await page.locator('details[data-fold="Attachments"] > summary').click();
       await expect(page.getByRole('button', { name: 'View playlist-export-1280.png' })).toBeVisible();
       await expect(page.getByRole('button', { name: 'View playlist-export-390.png' })).toBeVisible();

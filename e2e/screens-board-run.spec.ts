@@ -64,8 +64,7 @@ test(
         // Commands in the hint are mono code, never raw backticks (VM-369).
         await expect(ws.locator('code', { hasText: 'vibem repo ls' })).toBeVisible();
         expect(await ws.innerText()).not.toContain('`');
-        // The heading names the task too (VM-2743): look for the log's own line.
-        await expect(page.getByText(/dev run started by scheduler.*Імпорт показників лічильників/)).toBeVisible();
+        await expect(page.locator('a', { hasText: /Імпорт показників лічильників/ })).toBeVisible();
         await check(page, w, info, 'run-log-failed');
         // Download as text.
         const [download] = await Promise.all([
@@ -796,10 +795,8 @@ test(
         await page.goto(`${base()}/projects/shop/runs/${live.id}`);
         await settle(page);
         await page.waitForTimeout(500);
-        // exact (VM-2109): the top bar's h1 'Shop · run <id>' contains the run's h2 name too.
-        await expect(
-          page.getByRole('heading', { level: 2, name: new RegExp(`run ${live.id.slice(-8).toLowerCase()}`) }),
-        ).toBeInViewport();
+        // VM-2743: the header leads with the run's task.
+        await expect(page.getByTestId('run-task-heading')).toBeInViewport();
         await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeInViewport();
         // The transcript follows its end inside its own box, not by scrolling the page.
         const box = page.getByTestId('transcript-box');

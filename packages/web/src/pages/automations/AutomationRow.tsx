@@ -76,8 +76,37 @@ export function AutomationRows({ label, children }: { label: string; children: R
 }
 
 /**
- * One automation on one line at 1280 (icon · name + summary · trigger · last · actions ⋮); phones stack name, trigger
- * and last, the actions stay on the first line.
+ * The row grid (VM-2761). Every row is its own grid, so the last and the action column have fixed widths: 132 px holds
+ * the widest actions (switch, Run, ⋮) and the columns of all sections stand below each other. Phone: name, trigger,
+ * last stacked beside the actions. From 768 px: name and actions, below them trigger and last. Wide: one line — from
+ * 1024 px, or from 1280 px beside the settings menu (`narrow`).
+ */
+const GRID = {
+  row: 'grid min-w-0 grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 text-[13px] md:grid-cols-[16px_minmax(0,1.1fr)_minmax(0,1fr)_132px] md:gap-y-1',
+  icon: 'col-[1/2] row-[1/4] flex self-start pt-1 text-tx3 md:row-[1/2] md:self-center md:pt-0',
+  name: 'col-[2/3] row-[1/2] flex min-w-0 flex-col md:col-[2/4]',
+  trigger: 'col-[2/3] row-[2/3] min-w-0 text-[12px] break-words text-tx2',
+  last: 'col-[2/3] row-[3/4] min-w-0 text-[12px] text-tx3 md:col-[3/5] md:row-[2/3]',
+  actions: 'col-[3/4] row-[1/2] flex shrink-0 items-center justify-end gap-1.5 md:col-[4/5]',
+};
+const ONE_LINE = {
+  row: 'lg:grid-cols-[16px_minmax(0,1.5fr)_minmax(0,1.1fr)_176px_132px]',
+  name: 'lg:col-[2/3]',
+  trigger: 'lg:col-[3/4] lg:row-[1/2]',
+  last: 'lg:col-[4/5] lg:row-[1/2]',
+  actions: 'lg:col-[5/6]',
+};
+const ONE_LINE_NARROW = {
+  row: 'xl:grid-cols-[16px_minmax(0,1.5fr)_minmax(0,1.1fr)_176px_132px]',
+  name: 'xl:col-[2/3]',
+  trigger: 'xl:col-[3/4] xl:row-[1/2]',
+  last: 'xl:col-[4/5] xl:row-[1/2]',
+  actions: 'xl:col-[5/6]',
+};
+
+/**
+ * One automation on one line at 1280 (icon · name + summary · trigger · last · actions ⋮), on two below 1024 px; phones
+ * stack name, trigger and last, the actions stay on the first line.
  */
 export function AutomationRow({
   icon,
@@ -93,6 +122,7 @@ export function AutomationRow({
   extra,
   children,
   opens = false,
+  narrow = false,
 }: {
   icon: ReactNode;
   name: ReactNode;
@@ -113,24 +143,25 @@ export function AutomationRow({
   children?: ReactNode;
   /** A click on the row's empty space follows its `RowLink` (the name; task 534 pattern, VM-1253). */
   opens?: boolean;
+  /** Beside the settings menu: one line only from 1280 px. */
+  narrow?: boolean;
 }) {
+  const wide = narrow ? ONE_LINE_NARROW : ONE_LINE;
   return (
     <li
       aria-label={label}
       {...(opens ? rowProps() : {})}
       className={`flex min-w-0 flex-col gap-1 px-4 py-2 max-md:px-3 ${off ? 'opacity-70' : ''} ${opens ? ROW : ''}`}
     >
-      <div className="grid min-w-0 grid-cols-[16px_minmax(0,1.5fr)_minmax(0,1.1fr)_minmax(0,0.7fr)_auto] items-center gap-x-3 text-[13px] max-md:grid-cols-[16px_minmax(0,1fr)_auto] max-md:gap-y-0.5">
-        <span className="flex text-tx3 max-md:row-span-3 max-md:self-start max-md:pt-1">{icon}</span>
-        <span className="flex min-w-0 flex-col">
+      <div className={`${GRID.row} ${wide.row}`}>
+        <span className={GRID.icon}>{icon}</span>
+        <span className={`${GRID.name} ${wide.name}`}>
           <span className="min-w-0 font-semibold break-words md:truncate">{name}</span>
           {summary ? <span className="min-w-0 truncate text-[12px] text-tx2">{summary}</span> : null}
         </span>
-        <span className="min-w-0 text-[12px] break-words text-tx2 max-md:col-start-2 max-md:row-start-2">
-          {trigger}
-        </span>
-        <span className="min-w-0 text-[12px] text-tx3 max-md:col-start-2 max-md:row-start-3">{last}</span>
-        <span className="flex shrink-0 items-center justify-end gap-1.5 max-md:col-start-3 max-md:row-start-1">
+        <span className={`${GRID.trigger} ${wide.trigger}`}>{trigger}</span>
+        <span className={`${GRID.last} ${wide.last}`}>{last}</span>
+        <span className={`${GRID.actions} ${wide.actions}`}>
           {actions}
           <RowMenu items={menu} label={menuLabel} />
         </span>
@@ -196,6 +227,6 @@ export function RowMenu({ items, label }: { items: readonly RowMenuItem[]; label
   );
 }
 
-/** A small secondary button of a row (Run, Run…). */
+/** A small secondary button of a row (Run, Run…); on a phone its icon alone, 44 by 44 px like the ⋮ beside it. */
 export const ROW_BUTTON =
-  'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-bd bg-s2 px-2 text-[12px] text-tx hover:bg-s3 disabled:opacity-50 max-md:h-11';
+  'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-bd bg-s2 px-2 text-[12px] text-tx hover:bg-s3 disabled:opacity-50 max-md:size-11 max-md:justify-center max-md:px-0';

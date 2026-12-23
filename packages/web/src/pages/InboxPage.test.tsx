@@ -157,8 +157,38 @@ describe('inbox screen (task 67)', () => {
     expect(html).toContain('max-md:min-h-11');
     // Grouped by project (VM-929): Shop first, global items under Platform last.
     expect(html.indexOf('aria-label="Project Shop"')).toBeLessThan(html.indexOf('aria-label="Project Platform"'));
-    expect(html).toContain('Not tied to a task');
-    expect(html).toContain('Not tied to a project');
+    expect(html).toContain('aria-label="Not tied to a task"');
+    expect(html).toContain('aria-label="Not tied to a project"');
+  });
+
+  it('a task with one item is one card that names the task; the row comes with the second item (VM-2760)', () => {
+    const task = { id: '01JTASK0000000000000000001', key: 'SHO-1', title: 'Checkout', status: 'ready' as const };
+    const one = { ...question, tasks: [task] };
+    const lone = render('/inbox', [one]);
+    expect(lone).toContain('data-testid="card-task"');
+    expect(lone).not.toContain('aria-controls="inbox-task-');
+    const two = render('/inbox', [one, { ...one, id: '01JITEM000000000000000000X' }]);
+    expect(two).not.toContain('data-testid="card-task"');
+    expect(two.match(/aria-controls="inbox-task-/g)).toHaveLength(1);
+    expect(two).not.toContain('· oldest');
+  });
+
+  it('a closed digest is its title and Open: no chips, no options (VM-2760)', () => {
+    const ref = { id: 'x', title: 'Which region?', type: 'question', status: 'open', answer: null };
+    const digest = item({
+      id: '01JITEM000000000000000000Y',
+      type: 'digest',
+      title: 'Morning digest',
+      options: [{ key: 'read', label: 'Read' }],
+      default_option: 'read',
+      refs: [{ ...ref, answered_by: null, answered_at: null }] as unknown as NonNullable<InboxItem['refs']>,
+    });
+    const html = render('/inbox', [digest]);
+    expect(html).toMatch(/>Open<\/button>/);
+    expect(html).not.toContain('data-testid="inbox-refs"');
+    expect(html).not.toContain('data-testid="option-line"');
+    const open = render(`/inbox?item=${digest.id}`, [digest], (c) => c.setQueryData(inboxItemKey(digest.id), digest));
+    expect(open).toContain('data-testid="inbox-refs"');
   });
 
   it('a card naming other inbox items shows each one’s live status as a chip (VM-1074)', () => {
@@ -200,7 +230,7 @@ describe('inbox screen (task 67)', () => {
     expect(html).toContain('border-color:var(--yellow)');
   });
 
-  it('header counters, the toolbar, type chips of both sets and the project filter are present (VM-929)', () => {
+  it('header counters, the toolbar, type chips and the project filter are present (VM-929)', () => {
     const html = render('/inbox', [question, approval]);
     for (const s of [
       'Open',
@@ -208,14 +238,16 @@ describe('inbox screen (task 67)', () => {
       'Archive',
       'To answer',
       'FYI',
-      'Owner checks',
-      'Limits',
-      'Health',
+      'Questions',
+      'Approvals',
       'All projects',
       'Most urgent first',
     ]) {
       expect(html).toContain(s);
     }
+    // Only types with items have a chip (VM-2760).
+    for (const s of ['Owner checks', 'Limits', 'Health'])
+      expect(html).not.toMatch(new RegExp(`<button[^>]*aria-pressed[^>]*>(?:(?!<\\/button>).)*${s}`));
     expect(html).toContain('<option value="global">Platform</option>');
     expect(html).toContain('<option value="shop">Shop</option>');
     expect(html).toMatch(/aria-checked="true"[^>]*><span[^>]*>All/);
@@ -255,6 +287,8 @@ describe('inbox screen (task 67)', () => {
       </QueryClientProvider>,
     );
     expect(archive).toMatch(/<option value="archive" selected="">Archive<\/option>/);
+    // The select says it; no "Showing Archive" line (VM-2760).
+    expect(archive).not.toContain('aria-label="Active filters"');
   });
 
   it('empty open inbox says agents need nothing; loading state while nothing is cached', () => {
@@ -307,8 +341,10 @@ describe('inbox screen (task 67)', () => {
 
   it('an auto-resolve time on another day shows its date, today only the clock (VM-612)', () => {
     const t0 = Date.parse('2026-12-03T12:15:00Z');
-    expect(autoResolveLead('question', '2026-12-04T11:57:00Z', t0)).toBe('default applies ');
-    expect(autoResolveLead('question', '2026-12-03T15:00:00Z', t0)).toBe('default applies at ');
+    expect(autoResolveLead('question', '2026-12-04T11:57:00Z', t0)).toBe('auto-answers ');
+    expect(autoResolveLead('question', '2026-12-03T15:00:00Z', t0)).toBe('auto-answers at ');
+    // Nothing answers an item without options (a one-shot health report).
+    expect(autoResolveLead('health', '2026-12-03T15:00:00Z', t0, 'expert', false)).toBe('resolves itself at ');
     expect(autoResolveLead('assumption', '2026-12-05T10:57:00Z', t0)).toBe('confirms itself ');
     const tomorrow = new Date(Date.now() + 86_400_000);
     const digest = { ...question, auto_resolve_after: 1440, auto_resolve_at: tomorrow.toISOString() };
@@ -316,8 +352,8 @@ describe('inbox screen (task 67)', () => {
       c.setQueryData(inboxItemKey(question.id), digest),
     );
     const day = tomorrow.toLocaleString('en-GB', { day: 'numeric', month: 'short' });
-    expect(html).toContain(`default applies <span class="font-mono text-tx2">${day}, `);
-    expect(html).not.toContain('default applies at');
+    expect(html).toContain(`auto-answers <span class="font-mono text-tx2">${day}, `);
+    expect(html).not.toContain('auto-answers at');
   });
 });
 
@@ -419,7 +455,8 @@ describe('inbox helpers (task 67)', () => {
 
 describe('type chips', () => {
   it('no chip holds another button: a press anywhere on Owner checks filters (VM-2678)', () => {
-    const html = render('/inbox', [question]);
+    // A chosen type keeps its chip without items (VM-2760).
+    const html = render('/inbox?type=owner_task', [question]);
     const chips = html.match(/<button[^>]*aria-pressed="[^"]*"[^>]*>[\s\S]*?<\/button>/g) ?? [];
     const owner = chips.find((c) => c.includes('Owner checks'));
     expect(owner).toContain('title="An owner check asks you to confirm');
@@ -641,10 +678,17 @@ describe('system health items (VM-145)', () => {
   it('the detail offers Mute with periods; a muted item shows until when and Unmute', () => {
     const open = { ...recovered, status: 'open' as const, context: '93 % used' };
     const html = render(`/inbox?item=${open.id}`, [open], (c) => c.setQueryData(inboxItemKey(open.id), open));
-    expect(html).toContain('Mute this check');
-    expect(html).toContain('doctor:disk@N1');
-    expect(html).toContain('7 days');
-    expect(html).toContain('Resolves this item');
+    const row = html.slice(html.indexOf('data-testid="health-actions"'));
+    // One row (VM-2759): Got it is the main action, Mute for [1 day], Discuss; no answer box, Dismiss or thread.
+    expect(row).toMatch(/<button[^>]*bg-ac[^>]*>(?:<svg[\s\S]*?<\/svg>)? ?(?:<!-- -->)?Got it</);
+    expect(row).toContain('Mute for');
+    expect(row).toContain('7 days');
+    expect(row).toContain('Discuss');
+    for (const gone of ['Type your answer', '> Dismiss<', 'Thread (', 'Mute this check'])
+      expect(row).not.toContain(gone);
+    // The check goes by its title; the raw key is a tooltip.
+    expect(row).toMatch(/title="doctor:disk@N1"/);
+    expect(row).not.toContain('>doctor:disk@N1<');
     const muted = { ...recovered, muted_until: new Date(Date.now() + 3_600_000).toISOString() };
     const html2 = render(`/inbox?item=${muted.id}`, [muted], (c) => c.setQueryData(inboxItemKey(muted.id), muted));
     expect(html2).toContain('Unmute');
@@ -653,7 +697,32 @@ describe('system health items (VM-145)', () => {
     const html3 = render(`/inbox?item=${question.id}`, [question], (c) =>
       c.setQueryData(inboxItemKey(question.id), question),
     );
-    expect(html3).not.toContain('Mute this check');
+    expect(html3).not.toContain('Mute for');
+  });
+
+  it('a check that offers fixes keeps them above the row (VM-948)', () => {
+    const fix = { ...recovered, status: 'open' as const, options: [{ key: 'raise', label: 'Raise the limit' }] };
+    const html = render(`/inbox?item=${fix.id}`, [fix], (c) => c.setQueryData(inboxItemKey(fix.id), fix));
+    const row = html.slice(html.indexOf('data-testid="health-actions"'));
+    expect(row).toContain('Raise the limit');
+    expect(row).not.toContain('Type your answer');
+  });
+
+  it('an opened question: Recommended on the suggested option, no empty thread, a lone option without letter or heading (VM-2759)', () => {
+    const open = (it: InboxItem) =>
+      render(`/inbox?item=${it.id}`, [it], (c) => c.setQueryData(inboxItemKey(it.id), it)).split(
+        'data-testid="inbox-expanded"',
+      )[1]!;
+    const two = open({ ...question, default_option: 'pg', recommended_option: null, thread: [] });
+    expect(two).toContain(' Recommended</span>');
+    expect(two).not.toContain('>default<');
+    expect(two).not.toContain('Thread (');
+    expect(two).toMatch(/<details[^>]*>.*How answering works/);
+    const differs = open({ ...question, default_option: 'pg', recommended_option: 'sqlite' });
+    expect(differs).toContain('>default<');
+    const lone = open({ ...question, options: [{ key: 'ok', label: 'OK' }], default_option: null });
+    expect(lone).not.toContain('>Options<');
+    expect(lone).not.toMatch(/>A<\/span>/);
   });
 });
 

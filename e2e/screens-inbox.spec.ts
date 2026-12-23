@@ -164,7 +164,7 @@ test('inbox: one-click answers', { tag: ['@smoke', '@both'] }, async ({ page }, 
       await expect(rec).toContainText('One shared secret');
       await expect(rec).toContainText(/recommended/i);
       await expect(qCard.getByText('default', { exact: true })).toBeVisible();
-      await expect(qCard.getByTestId('auto-answer')).toContainText(/default A · auto-answers in 3\d min/);
+      await expect(qCard.getByTestId('auto-answer')).toContainText(/A · auto-answers in 3\d min/);
       await expect(card('Merge the checkout branch').getByTestId('auto-answer')).toHaveText(
         'Approvals never auto-answer',
       );
@@ -178,20 +178,18 @@ test('inbox: one-click answers', { tag: ['@smoke', '@both'] }, async ({ page }, 
       await answer.getByRole('button', { name: /Ask me at deploy time/ }).click();
       const row = page.getByTestId('answered-row').filter({ hasText: 'C · Ask me at deploy time' });
       await expect(row).toBeVisible();
+      // The card is in view: its own Undo, no toast over the next question (VM-2760).
       const toast = page.getByTestId('undo-toast');
-      await expect(toast).toContainText('Answered C · Ask me at deploy time');
-      await expect(toast).toContainText(`${task.key} · Undo within 5 s`);
+      await expect(toast).toHaveCount(0);
       // Undo at once: two screenshots here could outlast the 5 s window under load, the answer would go out and the Undo
       // button vanish (VM-1073). The answered state is photographed in the Approve step below, where sending is expected.
-      await toast.getByRole('button', { name: 'Undo' }).click();
+      await row.getByRole('button', { name: 'Undo' }).click();
       await expect(row).toHaveCount(0);
-      await expect(toast).toHaveCount(0);
       await expect(answer.locator('[data-answer-key]')).toHaveCount(3);
 
       // Approve with one click: sent after the window (this also proves the undone answer never went out).
       await card('Merge the checkout branch').getByRole('button', { name: 'Approve' }).click();
       await expect(page.getByTestId('answered-row').filter({ hasText: 'Approve' })).toBeVisible();
-      await expect(toast).toContainText('Approve');
       await shot(page, info, 'vm930-inbox-answered', false);
       await expect
         .poll(async () => (await get(page, approval.id)).answer?.option, { timeout: loadMs(20_000) })
@@ -511,8 +509,8 @@ test('inbox: negative answers with reason', { tag: ['@smoke', '@both'] }, async 
       await expect(rec).toContainText('One shared secret');
       await expect(rec).toContainText(/Recommended/i);
       await expect(first.locator('[data-answer-key="a"]')).toContainText(/default/i);
-      await expect(first.getByTestId('auto-answer')).toContainText(/default A · auto-answers in 3\d min/);
-      await expect(card(retries.id).getByTestId('auto-answer')).toContainText(/default A · auto-answers in \d+ d/);
+      await expect(first.getByTestId('auto-answer')).toContainText(/A · auto-answers in 3\d min/);
+      await expect(card(retries.id).getByTestId('auto-answer')).toContainText(/A · auto-answers in \d+ d/);
       // Approve / Reject… and Done / Failed… are on the cards.
       await expect(card(deploy.id).getByRole('button', { name: 'Approve' })).toBeVisible();
       await expect(card(deploy.id).getByRole('button', { name: 'Reject…' })).toBeVisible();
@@ -521,16 +519,13 @@ test('inbox: negative answers with reason', { tag: ['@smoke', '@both'] }, async 
       await expect(card(check.id).getByRole('button', { name: 'Failed…' })).toBeVisible();
       await shot(page, info, 'vm930-note-cards');
 
-      // One click answers; Undo (in the row or the toast) within the window restores the card; nothing was sent.
+      // One click answers; Undo in the row within the window restores the card; nothing was sent.
       await first.locator('[data-answer-key="a"]').click();
       const row = card(secret.id).getByTestId('answered-row');
       await expect(row).toContainText('Answered A · Vault secret per environment');
-      const toast = page.getByTestId('undo-toast');
-      await expect(toast).toContainText('Answered A · Vault secret per environment');
-      await expect(toast).toContainText(`${task.key} · Undo within 5 s`);
       await shot(page, info, 'vm930-note-answered-undo', false);
-      await toast.getByRole('button', { name: 'Undo' }).click();
-      await expect(toast).toHaveCount(0);
+      await row.getByRole('button', { name: 'Undo' }).click();
+      await expect(row).toHaveCount(0);
       await expect(first.locator('[data-answer-key="a"]')).toBeVisible();
       await page.waitForTimeout(6_000); // past the undo window: the undone answer must not have been sent
       expect((await get(page, secret.id)).status).toBe('open');
@@ -714,7 +709,7 @@ test('inbox: negative answers with reason', { tag: ['@smoke', '@both'] }, async 
       await expect(dialog).toBeVisible();
       await expect(dialog).toContainText(`Owner check · ${mobile.key} Mobile checkout layout`);
       await expect(dialog).toContainText('What you saw (required)');
-      await expect(dialog.getByTestId('reason-count')).toHaveText('0 / 20 min');
+      await expect(dialog.getByTestId('reason-count')).toHaveText('0 of at least 20 characters');
       const send = dialog.getByRole('button', { name: 'Send — Failed' });
       await expect(send).toBeDisabled();
       await expect(dialog.getByTestId('reason-where')).toContainText(`a note on ${mobile.key}`);
@@ -724,7 +719,7 @@ test('inbox: negative answers with reason', { tag: ['@smoke', '@both'] }, async 
       await expect(dialog.getByRole('alert')).toHaveText(
         'Say a bit more — at least 20 characters, so the run can act on it.',
       );
-      await expect(dialog.getByTestId('reason-count')).toHaveText('10 / 20 min');
+      await expect(dialog.getByTestId('reason-count')).toHaveText('10 of at least 20 characters');
       await shot(page, info, 'vm931-reason-short');
       // Esc asks before it drops the typed reason (VM-2585); discarded: still open, nothing sent.
       await page.keyboard.press('Escape');
@@ -957,7 +952,10 @@ test('inbox: grouping, filters, deep links', { tag: ['@smoke', '@both'] }, async
       await expect(tasks.nth(0)).toContainText(webhooks.key);
       await expect(tasks.nth(0).getByTestId('task-counts')).toContainText('2 items');
       await expect(tasks.nth(1)).toContainText(release.key);
-      await expect(tasks.nth(2)).toContainText('Not tied to a task');
+      // One item: its card alone, naming the task; the row starts with the second item (VM-2760).
+      await expect(tasks.nth(1).getByTestId('card-task')).toContainText(release.key);
+      await expect(tasks.nth(1).getByTestId('task-counts')).toHaveCount(0);
+      await expect(tasks.nth(2)).toHaveAttribute('aria-label', 'Not tied to a task');
       await expect(tasks.nth(2)).toContainText(`Cancel the duplicate checkout task? (${tag})`);
       // The most urgent card first.
       await expect(tasks.nth(0).locator('article').first()).toContainText('Which webhook signing secret');
@@ -974,12 +972,14 @@ test('inbox: grouping, filters, deep links', { tag: ['@smoke', '@both'] }, async
       await expect(replay.locator('article')).toHaveCount(0);
 
       // A task group collapses and stays closed after a reload.
-      await tasks.nth(1).getByRole('button', { expanded: true }).click();
-      await expect(tasks.nth(1).locator('article')).toHaveCount(0);
+      // (An urgent group opens again on a visit: the agent decisions' group is the one to close.)
+      await replay.getByRole('button', { expanded: true }).first().click();
+      await expect(replay.getByTestId('fyi-bundle')).toHaveCount(0);
       await page.reload();
-      await expect(tasks.nth(1).locator('article')).toHaveCount(0);
-      await tasks.nth(1).getByRole('button', { expanded: false }).click();
-      await expect(tasks.nth(1).locator('article')).toHaveCount(1);
+      await expect(tasks).toHaveCount(3);
+      await expect(replay.getByTestId('fyi-bundle')).toHaveCount(0);
+      await replay.getByRole('button', { expanded: false }).first().click();
+      await expect(replay.getByTestId('fyi-bundle')).toBeVisible();
 
       // Filters: FYI, a type chip and the project are kept in the URL.
       await page.getByRole('radio', { name: /^FYI/ }).click();
@@ -1048,38 +1048,43 @@ test('inbox: grouping, filters, deep links', { tag: ['@smoke', '@both'] }, async
       expect(problems).toEqual([]);
     },
   );
-  await part(page, 'phones: one toolbar row, a Filter and sort sheet, one-line group heads (VM-1631)', async () => {
-    if (info.project.name !== 'phone') return;
-    const w = watch(page);
-    await page.setViewportSize({ width: 448, height: 998 });
-    await page.goto(`${base()}/inbox`);
-    await settle(page);
-    // One row: To answer · FYI · All with counts and the Filter and sort button; no selects or chip row on the page.
-    const bar = page.getByRole('group', { name: 'Inbox filters' });
-    for (const name of [/^To answer/, /^FYI/, /^All/]) await expect(bar.getByRole('radio', { name })).toBeVisible();
-    await expect(page.getByRole('combobox', { name: 'Project' })).toHaveCount(0);
-    expect((await page.locator('[id^="inbox-item-"]').first().boundingBox())!.y).toBeLessThanOrEqual(200);
-    // Group heads are one line: "project · KEY title".
-    const head = page.getByTestId('inbox-task').first().getByRole('button').first();
-    expect((await head.boundingBox())!.height).toBeLessThanOrEqual(44);
-    // Every filter of the page is in the sheet, Select too.
-    const sheet = await filtersOf(page, info);
-    for (const name of ['Project', 'Status', 'Sort']) await expect(sheet.getByRole('combobox', { name })).toBeVisible();
-    await expect(sheet.getByRole('group', { name: 'Types' })).toBeVisible();
-    await expect(sheet.getByRole('button', { name: 'Select items…' })).toBeVisible();
-    await check(page, w, info, 'vm1631-inbox-filters', { keepLayout: true });
-    await closeFilters(page);
-    // A project's Needs you: the project filter is a removable chip and the top bar keeps the project.
-    await page.goto(`${base()}/projects/shop/board`);
-    await settle(page);
-    await page.getByRole('link', { name: /^Needs you/ }).click();
-    await expect(page).toHaveURL(/\/inbox\?project=shop$/);
-    await expect(
-      page.getByRole('group', { name: 'Active filters' }).getByRole('button', { name: 'Clear the project filter' }),
-    ).toBeVisible();
-    await page.getByRole('link', { name: 'Back to Shop' }).click();
-    await expect(page).toHaveURL(/\/projects\/shop\/board$/);
-  });
+  await part(
+    page,
+    'phones: one toolbar row, a Filter and sort sheet, one-line group heads (VM-1631, VM-2760)',
+    async () => {
+      if (info.project.name !== 'phone') return;
+      const w = watch(page);
+      await page.setViewportSize({ width: 448, height: 998 });
+      await page.goto(`${base()}/inbox`);
+      await settle(page);
+      // One row: To answer · FYI · All with counts and the Filter and sort button; no selects or chip row on the page.
+      const bar = page.getByRole('group', { name: 'Inbox filters' });
+      for (const name of [/^To answer/, /^FYI/, /^All/]) await expect(bar.getByRole('radio', { name })).toBeVisible();
+      await expect(page.getByRole('combobox', { name: 'Project' })).toHaveCount(0);
+      expect((await page.locator('[id^="inbox-item-"]').first().boundingBox())!.y).toBeLessThanOrEqual(200);
+      // The project once, as a one-line heading; single items have no row of their own (VM-2760).
+      const head = page.getByTestId('project-heading').first();
+      expect((await head.boundingBox())!.height).toBeLessThanOrEqual(44);
+      // Every filter of the page is in the sheet, Select too.
+      const sheet = await filtersOf(page, info);
+      for (const name of ['Project', 'Status', 'Sort'])
+        await expect(sheet.getByRole('combobox', { name })).toBeVisible();
+      await expect(sheet.getByRole('group', { name: 'Types' })).toBeVisible();
+      await expect(sheet.getByRole('button', { name: 'Select items…' })).toBeVisible();
+      await check(page, w, info, 'vm1631-inbox-filters', { keepLayout: true });
+      await closeFilters(page);
+      // A project's Needs you: the project filter is a removable chip and the top bar keeps the project.
+      await page.goto(`${base()}/projects/shop/board`);
+      await settle(page);
+      await page.getByRole('link', { name: /^Needs you/ }).click();
+      await expect(page).toHaveURL(/\/inbox\?project=shop$/);
+      await expect(
+        page.getByRole('group', { name: 'Active filters' }).getByRole('button', { name: 'Clear the project filter' }),
+      ).toBeVisible();
+      await page.getByRole('link', { name: 'Back to Shop' }).click();
+      await expect(page).toHaveURL(/\/projects\/shop\/board$/);
+    },
+  );
   await part(page, 'inbox: a question group shows together, each question answered on its own (VM-927)', async () => {
     // Task VM-927: one question per card, related questions in a group. Three questions of one group show under one
     // collapsible head ("3 questions · <group>", "0 of 3 answered"); each card is answered on its own (the head counts
@@ -1365,10 +1370,10 @@ test('inbox: agent decisions, bulk acknowledge and discuss', { tag: ['@smoke', '
       let decisions = 0;
       for (const g of await groups.all()) {
         const cards = await g.locator('article, [data-testid="fyi-bundle"]').allInnerTexts();
-        const first = cards.findIndex((c) => /^agent decision/.test(c));
+        const first = cards.findIndex((c) => /(^|\n)agent decision/.test(c));
         if (first < 0) continue;
         decisions++;
-        expect(cards.slice(first).every((c) => /^agent decision/.test(c))).toBe(true);
+        expect(cards.slice(first).every((c) => /(^|\n)agent decision/.test(c))).toBe(true);
       }
       expect(decisions).toBeGreaterThan(0);
       // The Agent decisions type chip (VM-929: one chip row at every width).
@@ -1398,6 +1403,7 @@ test('inbox: agent decisions, bulk acknowledge and discuss', { tag: ['@smoke', '
       // In the opened item: list cards and bundle rows say "confirms itself in …" too (VM-1200, other tests' items).
       const opened = page.getByTestId('inbox-expanded');
       await expect(opened.getByText(/^confirms itself/)).toBeVisible();
+      await opened.getByText('How answering works').click();
       await expect(opened.getByText(/An agent decided this on its own/)).toBeVisible();
       await check(page, w, info, 'inbox-agent-decision-detail');
       // Change needs a text first (phones too: picking Change never answers on its own).
@@ -2070,11 +2076,13 @@ test('inbox: health items, digests, stale and orphaned items', { tag: '@both' },
       );
       await page.goto(`${base()}/inbox?type=health&item=${target.id}`);
       await settle(page);
-      const section = page.locator('section:has(> h3:text-is("Mute this check"))');
-      await expect(section).toContainText('master-down');
+      const row = page.getByTestId('health-actions');
+      await expect(row.getByTestId('check-name')).toHaveAttribute('title', /master-down/);
+      await expect(row.getByRole('textbox')).toHaveCount(0);
       await check(page, w, info, 'inbox-health-detail');
-      await section.getByRole('combobox').selectOption({ label: '4 hours' });
-      await section.getByRole('button', { name: 'Mute' }).click();
+      await row.getByRole('combobox').selectOption({ label: '4 hours' });
+      await row.getByRole('button', { name: 'Mute for' }).click();
+      const section = page.locator('section:has(> h3:text-is("Mute this check"))');
       await expect(section.getByRole('button', { name: 'Unmute' })).toBeVisible();
       await check(page, w, info, 'inbox-health-muted');
     },
@@ -2157,7 +2165,7 @@ test('inbox: health items, digests, stale and orphaned items', { tag: '@both' },
       // The item page has it too, with what it does.
       await page.goto(`${base()}/inbox?type=health&item=${[...items.keys()][0]}`);
       await settle(page);
-      const section = page.locator('section:has(> h3:text-is("Got it"))');
+      const section = page.getByTestId('health-actions');
       await expect(section).toContainText('The check stays quiet until it recovers');
       await check(page, w, info, 'inbox-health-got-it-detail');
       await section.getByRole('button', { name: 'Got it for all 2 like this' }).click();
@@ -2243,7 +2251,7 @@ test('inbox: health items, digests, stale and orphaned items', { tag: '@both' },
       // The environment warning has no sibling: only Got it.
       await page.goto(`${base()}/inbox?type=health&item=${env.id}`);
       await settle(page);
-      const section = page.locator('section:has(> h3:text-is("Got it"))');
+      const section = page.getByTestId('health-actions');
       await expect(section.getByRole('button', { name: 'Got it', exact: true })).toBeVisible();
       await expect(section.getByRole('button', { name: /like this/ })).toHaveCount(0);
       await check(page, w, info, 'inbox-self-test-family-env');
@@ -2581,6 +2589,8 @@ test('inbox: health items, digests, stale and orphaned items', { tag: '@both' },
       .toBe(`${task.key} is cancelled`);
 
     await page.goto(`${base()}/inbox?project=${project.id}`);
+    // Phones have it in the Filter and sort sheet (VM-2760).
+    if (info.project.name === 'phone') await page.getByRole('button', { name: /^Filter and sort/ }).click();
     await expect(page.getByTestId('stale-pill')).toContainText('1 stale');
     const card = page.locator('article').filter({ hasText: `Card or invoice first? (${tag})` });
     await expect(card.getByTestId('stale-reason')).toHaveText(`Stale: ${task.key} is cancelled`);
@@ -2754,7 +2764,7 @@ test('inbox: health items, digests, stale and orphaned items', { tag: '@both' },
           await expect(card('Publish the checkout build').getByText('publish', { exact: true })).toHaveCount(gone);
           await expect(card('Publish the checkout build').getByText('Approvals never auto-answer')).toHaveCount(gone);
           await expect(card('Publish the checkout build').getByRole('button', { name: 'Approve' })).toBeVisible();
-          await expect(page.getByTestId('task-counts')).toHaveCount(simple ? 0 : 2);
+          await expect(page.getByTestId('task-counts')).toHaveCount(gone);
           await expect(notTied).toHaveCount(gone);
           if (phone) {
             await page.getByRole('button', { name: /^Filter and sort/ }).click();
@@ -2787,20 +2797,16 @@ test('inbox: health items, digests, stale and orphaned items', { tag: '@both' },
           await settle(page);
           const options = page.getByRole('group', { name: 'Options' });
           await expect(options).toBeVisible();
-          await expect(options.getByText(simple ? 'suggested' : 'default', { exact: true })).toBeVisible();
+          await expect(options.getByText('Recommended', { exact: true })).toBeVisible();
           await expect(page.getByTestId('created-by')).toHaveCount(gone);
           await expect(page.getByText(/^An option sends it with your note/)).toHaveCount(gone);
-          await expect(page.getByText(/^Thread \(0\)/)).toHaveCount(gone);
-          await expect(page.getByText(simple ? /Suggested answer is used/ : /default applies/).first()).toBeVisible();
+          await expect(page.getByText(/^Thread \(0\)/)).toHaveCount(0);
+          await expect(page.getByText(/auto-answers/).first()).toBeVisible();
           await expect(page.getByTestId('linked-tasks')).toContainText(task.key);
           const hint = page.getByTestId('answer-hint');
-          if (simple) {
-            await expect(hint).toBeHidden();
-            await page.getByText('How answering works').click();
-            await expect(hint).toBeVisible();
-          } else {
-            await expect(hint).toBeVisible();
-          }
+          await expect(hint).toBeHidden();
+          await page.getByText('How answering works').click();
+          await expect(hint).toBeVisible();
           await expect(page.getByRole('button', { name: 'Discuss' }).first()).toBeVisible();
           await check(page, w, info, `inbox-${mode}-item`);
 

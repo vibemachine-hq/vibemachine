@@ -19,7 +19,7 @@ import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { ErrorLine, LoadError, Note, StatusPill } from '../../ui/kit.js';
-import { cronWeekdayNumbers } from '../../ui/SettingField.js';
+import { cronWeekdayNumbers, describeCron } from '../../ui/SettingField.js';
 import { AREA, Button, Dialog, INPUT, Toggle } from '../controls.js';
 import { AutomationRow, AutomationRows, AutomationSection, ROW_BUTTON } from './AutomationRow.js';
 
@@ -222,34 +222,32 @@ function ScheduleRow({
   });
   const run = useMutation({ mutationFn: () => api.ops.runSchedule({ params: { id: s.id } }), onSuccess: done });
   const remove = useMutation({ mutationFn: () => api.ops.deleteSchedule({ params: { id: s.id } }), onSuccess: done });
-  const words = cronInWords(s.cron);
+  const words = cronInWords(s.cron) ?? describeCron(s.cron);
   const error = toggle.error ?? run.error;
   const failed = s.last_status === 'failed' || s.last_status === 'skipped' ? s.last_error : null;
   return (
     <AutomationRow
       label={`Schedule ${s.name}`}
       off={!s.enabled}
+      narrow={s.project_id === null}
       icon={<CalendarClock size={14} aria-hidden="true" />}
       name={<span title={s.name}>{s.name}</span>}
       summary={scheduleActionText(s.action, runbookName)}
       trigger={
-        <span className="flex flex-wrap gap-x-2">
-          <span className="font-mono text-tx" title={words ?? undefined}>
-            {s.cron}
-          </span>
-          {words ? <span className="text-tx3">{words}</span> : null}
-        </span>
+        // In words; the expression is in the tooltip and the editor (VM-2761), or here when it has no words.
+        words ? <span title={s.cron}>{words}</span> : <span className="font-mono">{s.cron}</span>
       }
       last={
-        <span className="flex flex-col">
+        // Side by side where they fit, else below each other; neither breaks inside.
+        <span className="flex flex-wrap gap-x-3 whitespace-nowrap">
           <span>{s.enabled ? (s.next_run_at ? `next ${when(s.next_run_at, tz)}` : 'never fires') : 'disabled'}</span>
           {s.last_run_at ? (
-            <span className="inline-flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1.5">
               last <StatusPill status={s.last_status ?? 'succeeded'} />
               <span title={fullTime(s.last_run_at)}>{ago(s.last_run_at)}</span>
             </span>
           ) : (
-            <span>never ran</span>
+            <span>never run</span>
           )}
         </span>
       }

@@ -71,7 +71,7 @@ export function FilesRequestCard({ request }: { request: ChatRequest }) {
       title={title}
       state={request.state}
       lead="Files from"
-      icon={<Files size={13} className="shrink-0 text-ac" aria-hidden="true" />}
+      icon={<Files size={13} className="shrink-0" aria-hidden="true" />}
     >
       {spec.text ? <Markdown text={spec.text} className="mt-1 text-[13px]" /> : null}
       <ul className="mt-2 flex flex-col gap-2" data-testid="chat-files">

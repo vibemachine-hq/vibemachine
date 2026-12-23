@@ -102,14 +102,18 @@ describe('one-click answers (VM-930)', () => {
   it('auto-answer hint: default letter and time, yellow under an hour', () => {
     const at = new Date(NOW + 38 * 60_000).toISOString();
     expect(autoAnswerHint({ ...base, auto_resolve_at: at }, NOW)).toEqual({
-      text: 'default A · auto-answers in 38 min',
+      text: 'A · auto-answers in 38 min',
       soon: true,
     });
     const later = new Date(NOW + 6 * 3_600_000).toISOString();
     expect(autoAnswerHint({ ...base, default_option: 'b', auto_resolve_at: later }, NOW)).toEqual({
-      text: 'default B · auto-answers in 6 h',
+      text: 'B · auto-answers in 6 h',
       soon: false,
     });
+    // A lone option has no letter (VM-2759).
+    const lone = { ...base, options: base.options.slice(0, 1), auto_resolve_at: later };
+    expect(autoAnswerHint(lone, NOW)?.text).toBe('auto-answers in 6 h');
+    expect(answerLabel(cardControls(lone), lone.options[0]!.key)).toBe(lone.options[0]!.label);
     expect(autoAnswerHint({ ...base, type: 'assumption', auto_resolve_at: later }, NOW)?.text).toBe(
       'confirms itself in 6 h',
     );

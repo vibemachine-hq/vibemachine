@@ -110,10 +110,12 @@ export function reasonAction(item: ReasonItem, key: string): ReasonAction {
   };
 }
 
-/** "0 / 20 min" until the minimum, then "142 chars". */
+/** "0 of at least 20 characters" until the minimum, then "142 chars". */
 export function reasonCount(text: string): { ok: boolean; text: string } {
   const n = text.trim().length;
-  return n >= REASON_MIN ? { ok: true, text: `${n} chars` } : { ok: false, text: `${n} / ${REASON_MIN} min` };
+  return n >= REASON_MIN
+    ? { ok: true, text: `${n} chars` }
+    : { ok: false, text: `${n} of at least ${REASON_MIN} characters` };
 }
 
 /** The error under a reason that is too short (shown after a send attempt). */

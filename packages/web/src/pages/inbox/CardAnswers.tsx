@@ -69,6 +69,31 @@ export function AutoAnswerHint({ item }: { item: InboxItem }) {
   );
 }
 
+/** The asker's recommendation, else the default: the same star and word on every card, open or closed (VM-2759). */
+export function RecommendedMark() {
+  return (
+    <span
+      className="inline-flex shrink-0 items-center gap-0.5 text-[10px] font-bold tracking-[.04em] whitespace-nowrap text-ac uppercase"
+      title="Recommended by the asker (else the default)"
+    >
+      <Star size={10} aria-hidden fill="currentColor" /> Recommended
+    </span>
+  );
+}
+
+/** The option that applies when nobody answers, where another one is recommended. */
+export function DefaultMark() {
+  const plain = usePlain();
+  return (
+    <span
+      className="shrink-0 rounded border border-bd px-1 text-[10px] font-semibold tracking-[.04em] text-tx3 uppercase"
+      title="Applies when nobody answers in time"
+    >
+      {plain('default')}
+    </span>
+  );
+}
+
 function KeyBox({ control, focused }: { control: AnswerControl; focused: boolean; index: number }) {
   const base = 'grid size-5 shrink-0 place-items-center rounded font-mono text-[11px] font-semibold';
   if (control.tone === 'positive') {
@@ -88,6 +113,7 @@ function KeyBox({ control, focused }: { control: AnswerControl; focused: boolean
       </span>
     );
   }
+  if (!control.letter) return null;
   return (
     <span className={`${base} ${control.recommended ? 'bg-ac text-ac-tx' : 'bg-s3 text-tx2'}`} data-testid="option-key">
       <span className={focused ? 'max-md:inline md:hidden' : undefined}>{control.letter}</span>
@@ -112,7 +138,6 @@ export function OptionButton({
   onClick: () => void;
 }) {
   const rec = control.recommended;
-  const plain = usePlain();
   return (
     <button
       type="button"
@@ -140,25 +165,25 @@ export function OptionButton({
           <span className="text-[11px] break-words text-tx3">{control.hint}</span>
         ) : null}
       </span>
-      {rec ? (
-        <span
-          className="inline-flex shrink-0 items-center gap-0.5 text-[10px] font-bold tracking-[.04em] whitespace-nowrap text-ac uppercase"
-          title="Recommended by the asker (else the default)"
-        >
-          <Star size={10} aria-hidden fill="currentColor" /> Recommended
-        </span>
-      ) : null}
-      {control.isDefault ? (
-        <span className="shrink-0 rounded border border-bd px-1 text-[10px] font-semibold tracking-[.04em] text-tx3 uppercase">
-          {plain('default')}
-        </span>
-      ) : null}
+      {rec ? <RecommendedMark /> : null}
+      {control.isDefault ? <DefaultMark /> : null}
     </button>
   );
 }
 
 /** The card after a click: what was answered, by whom, and Undo while the answer is held. */
-export function AnsweredRow({ held, onUndo, onRetry }: { held: HeldAnswer; onUndo: () => void; onRetry: () => void }) {
+export function AnsweredRow({
+  held,
+  task = null,
+  onUndo,
+  onRetry,
+}: {
+  held: HeldAnswer;
+  /** The task's key where no row above names it (VM-2760). */
+  task?: string | null;
+  onUndo: () => void;
+  onRetry: () => void;
+}) {
   const failed = held.state === 'failed';
   return (
     <div
@@ -179,6 +204,12 @@ export function AnsweredRow({ held, onUndo, onRetry }: { held: HeldAnswer; onUnd
           <span className="text-red"> · {held.error}</span>
         ) : (
           <span className="text-tx3">
+            {task ? (
+              <>
+                {' · '}
+                <span className="font-mono text-[12px]">{task}</span>
+              </>
+            ) : null}
             {' · you · '}
             {held.state === 'waiting' ? 'just now' : 'sending…'}
           </span>
@@ -204,6 +235,31 @@ export function AnsweredRow({ held, onUndo, onRetry }: { held: HeldAnswer; onUnd
       ) : null}
     </div>
   );
+}
+
+/**
+ * Whether a held answer's card is out of view (VM-2760): the card has its own Undo, so the toast shows only then. Under
+ * half of the card on the screen, or no card in the list, counts as out of view.
+ */
+export function useCardOutOfView(id: string | null): boolean {
+  const [out, setOut] = useState(false);
+  useEffect(() => {
+    setOut(false);
+    if (!id) return;
+    const card = document.getElementById(`inbox-item-${id}`);
+    if (!card) {
+      setOut(true);
+      return;
+    }
+    // The bottom margin is the phones' tab bar and the desktop status bar.
+    const seen = new IntersectionObserver((e) => setOut(e.at(-1)!.intersectionRatio < 0.5), {
+      rootMargin: '0px 0px -56px 0px',
+      threshold: 0.5,
+    });
+    seen.observe(card);
+    return () => seen.disconnect();
+  }, [id]);
+  return out;
 }
 
 /** Bottom-left toast of the newest held answer, with Undo and the window's progress bar (red with Retry on failure). */
@@ -420,7 +476,7 @@ export function CardAnswers({
           }}
         />
       ) : null}
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-tx3">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-tx3 empty:hidden">
         {footStart}
         <AutoAnswerHint item={item} />
         {item.gate ? (

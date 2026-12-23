@@ -1,7 +1,7 @@
 // Automations UI (task 357): conditions as text, action summaries, execution results, the action form.
 import { describe, expect, it } from 'vitest';
 import { actionOf, ruleSecrets, withSecretInput } from './AutomationsPanel.js';
-import { actionSummary, executionResult, formatConditions, parseConditions, TEMPLATES } from './model.js';
+import { actionSummary, executionResult, formatConditions, parseConditions, TEMPLATES, whenInWords } from './model.js';
 
 const blank = {
   title: '',
@@ -96,5 +96,35 @@ describe('webhook signing secret (VM-82)', () => {
         s('OTHER', 'automation:R2', []),
       ]),
     ).toEqual(['AUTOMATION_A_HMAC']);
+  });
+});
+
+describe('when a rule fires, in words (VM-2761)', () => {
+  it('reads the common rules as a sentence', () => {
+    const run = (cond?: Record<string, string | string[]>, event = 'run.ended') =>
+      whenInWords({ events: [event], ...(cond ? { if: cond } : {}) });
+    expect(run({ 'data.run.mode': 'dev', 'data.run.status': 'succeeded' })).toBe('after a dev run succeeded');
+    expect(run({ 'data.run.mode': ['dev', 'test'], 'data.run.status': ['failed', 'lost'] })).toBe(
+      'after a dev or test run failed or was lost',
+    );
+    expect(run()).toBe('after a run ended');
+    expect(run({ 'data.run.mode': 'merge' }, 'run.started')).toBe('after a merge run started');
+    expect(run({ 'data.task.status': 'in_review' }, 'task.updated')).toBe('when a task becomes in review');
+    expect(run(undefined, 'repo.pushed')).toBe('on repo pushed');
+  });
+
+  it('keeps every condition the sentence does not cover', () => {
+    expect(
+      whenInWords({
+        events: ['task.updated'],
+        if: { 'data.task.status': 'done', 'data.task.type': 'bug', actor: null },
+      }),
+    ).toBe('when a task becomes done · if task type is bug and actor is none');
+    expect(whenInWords({ events: ['run.ended'], if: { 'data.run.status': null } })).toBe(
+      'after a run ended · if run status is none',
+    );
+    expect(whenInWords({ events: ['run.ended', 'task.updated'], if: { 'data.run.mode': 'dev' } })).toBe(
+      'after a run ended or when a task changes · if run mode is dev',
+    );
   });
 });

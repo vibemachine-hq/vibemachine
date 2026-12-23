@@ -37,6 +37,16 @@ describe('OnDemand', () => {
     expect(renderBothModes(node).expert).toBe('<span>$1.20</span>');
   });
 
+  it('always: the same fold in both modes (VM-2759)', () => {
+    const { simple, expert } = renderBothModes(
+      <OnDemand always label="How">
+        <p>x</p>
+      </OnDemand>,
+    );
+    expect(expert).toBe(simple);
+    expect(expert).toMatch(/^<details/);
+  });
+
   it('simple mode: a native fold, closed by default, with its label as the summary (keyboard: Tab + Enter/Space)', () => {
     const { simple } = renderBothModes(node);
     expect(simple).toMatch(/^<details data-on-demand="true" class="[^"]*">/);
@@ -74,7 +84,7 @@ describe('plain-words glossary', () => {
   it('usePlain follows the mode of the provider, and is expert without one', () => {
     const terms = ['dev', 'sleeping', 'default', 'lane'];
     const { simple, expert } = renderBothModes(<Words terms={terms} />);
-    expect(simple).toBe('<p>Build | idle | suggested | lane</p>');
+    expect(simple).toBe('<p>Build | idle | if no answer | lane</p>');
     expect(expert).toBe('<p>dev | sleeping | default | lane</p>');
     expect(renderToString(<Words terms={terms} />)).toBe(expert);
   });

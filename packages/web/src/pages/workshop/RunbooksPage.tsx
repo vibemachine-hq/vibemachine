@@ -170,7 +170,13 @@ function RunbookRow({
       icon={<BookOpen size={14} aria-hidden="true" />}
       name={<span title={rb.name}>{rb.name}</span>}
       summary={<span title={rb.prompt}>{rb.prompt.split('\n')[0]}</span>}
-      trigger={trigger.length ? trigger.join(' · ') : 'on demand only'}
+      trigger={
+        trigger.length ? (
+          <span title={schedules.map((s) => s.cron).join(' · ') || undefined}>{trigger.join(' · ')}</span>
+        ) : (
+          'on demand only'
+        )
+      }
       last={<RunbookLastRun project={project} runbook={rb} />}
       actions={<RunbookRunNow project={project} runbook={rb} row onError={setRunError} />}
       menuLabel={`${rb.name}: edit, schedule, delete`}
@@ -230,11 +236,11 @@ function RunbookRow({
   );
 }
 
-/** "ended 3 days ago" (a link to its chat), "running now" or "never". */
+/** "ended 3 days ago" (a link to its chat), "running now" or "never run". */
 export function RunbookLastRun({ project, runbook: rb }: { project: Project; runbook: Runbook }) {
-  if (!rb.last_run_id) return <>never</>;
+  if (!rb.last_run_id) return <>never run</>;
   return (
-    <Link to={chatHref(project, rb.last_run_id)} className="text-blue hover:underline">
+    <Link to={chatHref(project, rb.last_run_id)} className="whitespace-nowrap text-blue hover:underline">
       {rb.last_run_at ? <span title={fullTime(rb.last_run_at)}>{`ended ${ago(rb.last_run_at)}`}</span> : 'running now'}
     </Link>
   );
@@ -244,15 +250,12 @@ export function RunbookLastRun({ project, runbook: rb }: { project: Project; run
 export function RunbookRunNow({
   project,
   runbook: rb,
-  small = false,
   row = false,
   onError,
 }: {
   project: Project;
   runbook: Runbook;
-  /** The side column's compact button (VM-712). */
-  small?: boolean;
-  /** An Automation row's secondary Run button (VM-1445). */
+  /** An Automation row's Run button (VM-1445): the icon alone on a phone. Else Run now in words. */
   row?: boolean;
   /** Keeps a row action's error below the row instead of inside its grid cell. */
   onError?: (message: string | null) => void;
@@ -291,19 +294,10 @@ export function RunbookRunNow({
           <Play size={12} aria-hidden="true" />
           <span className="max-md:sr-only">Run</span>
         </button>
-      ) : small ? (
-        <button
-          type="button"
-          disabled={run.isPending}
-          onClick={start}
-          aria-label={`Run ${rb.name} now`}
-          className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md bg-ac px-2 text-[11px] font-semibold text-ac-tx hover:bg-ac2 disabled:opacity-50 max-md:h-9 max-md:px-3 max-md:text-[12px]"
-        >
-          <Play size={11} aria-hidden="true" /> Run now
-        </button>
       ) : (
-        <Button kind="primary" disabled={run.isPending} onClick={start}>
-          <Play size={13} aria-hidden="true" /> Run now
+        // A normal button everywhere: a view's main action is not a runbook (VM-2763).
+        <Button disabled={run.isPending} onClick={start} label={`Run ${rb.name} now`}>
+          <Play size={12} aria-hidden="true" /> Run now
         </Button>
       )}
       {run.error && !running && !row ? (

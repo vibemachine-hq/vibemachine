@@ -152,7 +152,7 @@ function PendingForm({ request, spec }: { request: ChatRequest; spec: ChatReques
     <RequestShell
       request={request}
       title={spec.title}
-      icon={<SlidersHorizontal size={13} className="shrink-0 text-ac" aria-hidden="true" />}
+      icon={<SlidersHorizontal size={13} className="shrink-0" aria-hidden="true" />}
     >
       {spec.text ? <Markdown text={spec.text} className="mt-1 text-[13px]" /> : null}
       <form

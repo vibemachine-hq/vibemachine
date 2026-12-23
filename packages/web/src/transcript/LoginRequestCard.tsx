@@ -34,7 +34,7 @@ const STATUS: Record<LoginCardStatus, { label: string; tone: Tone }> = {
 export function LoginRequestCard({ request }: { request: ChatRequest }) {
   const spec = request.spec as ChatRequestLoginSpec;
   const title = loginTitle(spec);
-  const icon = <KeyRound size={13} className="shrink-0 text-ac" aria-hidden="true" />;
+  const icon = <KeyRound size={13} className="shrink-0" aria-hidden="true" />;
   if (request.state !== 'pending') return <ChatRequestDone request={request} title={title} />;
   return (
     <RequestShell request={request} title={title} icon={icon}>

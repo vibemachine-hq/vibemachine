@@ -51,7 +51,8 @@ export const PLAIN_TERMS = {
   active: 'working',
   stopped: 'ended',
   review: 'waiting for review',
-  default: 'suggested',
+  // The option that applies when nobody answers; the asker's pick is 'Recommended' in both modes (VM-2759).
+  default: 'if no answer',
   // Session actions.
   'Fresh context': 'Start over from a summary',
   Sleep: 'Let it rest',
@@ -81,13 +82,15 @@ export function ExpertOnly({ children }: { children: ReactNode }) {
 
 /**
  * Details a non-expert asks for now and then (cost, node · account, history, rare actions): in simple mode a fold that
- * starts closed, in expert mode the children as they are (no wrapper, so layouts and tests stay the same).
+ * starts closed, in expert mode the children as they are (no wrapper, so layouts and tests stay the same). `always`
+ * folds in expert mode too (VM-2759: help that is the same under every item).
  */
 export function OnDemand({
   label,
   children,
   className = '',
   open = false,
+  always = false,
 }: {
   /** The fold's summary ("Details", "Cost"). */
   label: ReactNode;
@@ -95,8 +98,9 @@ export function OnDemand({
   className?: string;
   /** Start open (VM-2206: the fold holds something in use, e.g. a value set at this layer). */
   open?: boolean;
+  always?: boolean;
 }) {
-  if (useKitMode() !== 'simple') return <>{children}</>;
+  if (useKitMode() !== 'simple' && !always) return <>{children}</>;
   return (
     <details data-on-demand open={open} className={`group min-w-0 ${className}`}>
       <summary className="inline-flex min-h-11 cursor-pointer select-none items-center gap-1 rounded text-sm text-tx2 hover:text-tx focus-visible:outline-2 focus-visible:outline-ac md:min-h-0 md:py-1">
