@@ -13,6 +13,7 @@ const repo = {
   default_branch: 'main',
   merge_to: 'main',
   credential: null,
+  provider_access: true,
 } as unknown as Repo;
 const tree: FilesTree = { commit: 'a'.repeat(40), entries: [], truncated: false };
 
@@ -32,7 +33,7 @@ describe('file browser remote head (task 325)', () => {
     const lsRemote = vi.fn(async () => ({ main: 'b'.repeat(40), dev: 'c'.repeat(40) }));
     const gitCredential = vi.fn(async () => ({ username: 'vibem', password: 'tok' }));
     let now = 1_000_000;
-    const heads = new RemoteHeadCache({ lsRemote, gitCredential, now: () => now });
+    const heads = new RemoteHeadCache({ lsRemote, gitFor: { forProject: () => ({ gitCredential }) }, now: () => now });
     const f = fakes();
     const out = (await browseFiles(f.repos, f.nodes, 'shop', 'tree', {}, heads)) as FilesTree;
     expect(out.remote_head).toMatchObject({ branch: 'main', sha: 'b'.repeat(40) });

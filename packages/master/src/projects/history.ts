@@ -16,7 +16,7 @@ import {
 import { HttpError } from '../errors.js';
 import { credentialArgs, hostGitExec, type Creds, type GitExec } from '../git/mirrors.js';
 import type { ProjectGit } from '../git/providers.js';
-import { parseCredential } from '../git/remote-creds.js';
+import { repoCredential } from '../git/remote-creds.js';
 
 const REFSPECS = ['+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*'];
 const PUSH_REFSPECS = ['refs/heads/*:refs/heads/*', 'refs/tags/*:refs/tags/*'];
@@ -92,9 +92,10 @@ export class RepoHistory {
     if (!(this.opts.allowRemote ?? httpOnly)(repo.remote)) {
       throw HttpError.conflict(`repo ${repo.name} has no http(s) remote: its history cannot be exported`);
     }
-    const creds: Creds = repo.credential
-      ? this.reveal(repo.credential)
-      : ((await this.opts.gitFor.forProject(repo.project_id).gitCredential?.()) ?? null);
+    const creds: Creds = await repoCredential(repo, {
+      reveal: (name) => this.reveal(name),
+      provider: () => this.opts.gitFor.forProject(repo.project_id).gitCredential?.(),
+    });
     return this.inTemp(async (dir) => {
       const bare = join(dir, 'repo.git');
       await this.exec(['init', '--quiet', '--bare', bare]);
@@ -167,9 +168,9 @@ export class RepoHistory {
     });
   }
 
-  private reveal(name: string): Creds {
+  private reveal(name: string): string {
     if (!this.opts.vault) throw HttpError.conflict('the secrets vault is not available');
-    return parseCredential(this.opts.vault.reveal(name));
+    return this.opts.vault.reveal(name);
   }
 
   private async write(dir: string, bundle: ProjectArchiveBundle): Promise<string> {
