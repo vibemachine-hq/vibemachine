@@ -7226,6 +7226,13 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   the stored report with newer readings in place (task VM-605): the health watch's last tick and each node's live
   connection and container runtime (heartbeat `docker_ok`), marked `checked_at`; the node page's Health tile also
   turns red on an error problem of the node, so it never says ok while the node page lists "Docker unavailable".
+  *Fixes as actions (task VM-2820):* a check whose fix is a `vibem` command carries `action {kind, params, text,
+  command}`; Settings → Diagnostics and the node page's Self-test card show it as a button that does it (Uncordon, Back
+  up now, Check login), opens its dialog (log in on that node, replace the credential, free disk space, add a node) or
+  links to its page, then run the self-test again. The command is a copyable second line in expert mode only. Rights
+  and confirmations are those of the routes. Fixes done on the machine itself or with `vibem-master` have no action.
+  Accounts › an account's menu and Logins per node: **Mark as working again** sets a login marked invalid back to ok, on
+  one node or everywhere, and warns that a broken login fails again.
   *CLI (task VM-122):* `vibem doctor [--last] [--node <name>] [--problems] [--json]` runs it (or shows the last report)
   and exits 1 when a check fails. `vibem-master doctor [--json]` (local admin, inside the master container) runs the
   checks that need no running master — disk, backups, permissions, the database opened read-only (integrity,

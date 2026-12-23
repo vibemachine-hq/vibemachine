@@ -41,7 +41,8 @@ import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, type Tone } from '
 import { useProjectMap } from '../ui/projects.js';
 import { AccountLegend, accountKey, accountSeries } from '../ui/usageAccounts.js';
 import { AddAccountDialog, CredentialDialog } from './AccountAdd.js';
-import { LoginsMatrix } from './AccountLogins.js';
+import { loginCheckOutcome, LoginsMatrix } from './AccountLogins.js';
+import { markedInvalid, MarkWorkingDialog } from './MarkWorkingDialog.js';
 import { AccountHealth, AccountTestResult, useAccountTest } from './integrations/AccountIntegration.js';
 import { useIntegrations } from './integrations/query.js';
 import { RowMenu, type RowMenuItem } from './automations/AutomationRow.js';
@@ -869,44 +870,6 @@ function useRefreshLimits(a: Account, now: number) {
 }
 
 /**
- * Text of a login check under the account (VM-2209): one line, the worst outcome first. `failed` = a login was refused
- * (it turned invalid; the account's state shows how to log in again).
- */
-export function loginCheckOutcome(r: { checks: AccountLoginCheckResult['checks']; account?: Pick<Account, 'state'> }): {
-  text: string;
-  failed: boolean;
-} {
-  const where = (c: AccountLoginCheckResult['checks'][number]) => (c.node_name ? `on ${c.node_name}` : 'in the vault');
-  if (r.checks.length === 0) {
-    // Invalid logins are not checked again: only a new login brings them back.
-    return {
-      text:
-        r.account?.state === 'invalid'
-          ? 'Nothing to check: its login is invalid — log in again first'
-          : 'Nothing to check: no working vault credential and no connected node that holds its login',
-      failed: false,
-    };
-  }
-  const refused = r.checks.filter((c) => c.status === 'refused');
-  const unchecked = r.checks.filter((c) => c.status === 'unchecked');
-  const ok = r.checks.filter((c) => c.status === 'ok');
-  const parts: string[] = [];
-  if (refused.length) {
-    parts.push(
-      `Login refused ${refused.map(where).join(', ')}${refused[0]!.reason ? `: ${refused[0]!.reason}` : ''} — log in again`,
-    );
-  }
-  if (ok.length) parts.push(`${refused.length ? 'accepted' : 'Login accepted'} ${ok.map(where).join(', ')}`);
-  if (unchecked.length) {
-    parts.push(
-      `${parts.length ? 'not checked' : 'Could not check'} ${unchecked.map(where).join(', ')}` +
-        `${unchecked[0]!.reason ? `: ${unchecked[0]!.reason}` : ''}`,
-    );
-  }
-  return { text: parts.join('; '), failed: refused.length > 0 };
-}
-
-/**
  * The owner's login check of an account (VM-2209): calls that spend no limits, so no confirm. The answer carries the
  * stored account (a refused login turned invalid); `outcome` renders where the caller puts it.
  */
@@ -945,13 +908,14 @@ interface MenuAction {
 
 /** An account's menu (VM-2781), the same in both modes; what the account cannot do is left out. */
 export function accountMenu(
-  a: Pick<Account, 'name' | 'state' | 'secret'>,
+  a: Pick<Account, 'name' | 'state' | 'secret' | 'node_states'>,
   does: {
     edit: () => void;
     refresh: MenuAction;
     check: MenuAction | null;
     test: MenuAction | null;
     replace: () => void;
+    markWorking: () => void;
   },
 ): RowMenuItem[] {
   const item = (label: string, busy: string, aria: string, action: MenuAction): RowMenuItem => ({
@@ -966,6 +930,9 @@ export function accountMenu(
     ...(does.check ? [item('Check login', 'Checking…', `Check login of ${a.name}`, does.check)] : []),
     ...(does.test ? [item('Test', 'Testing…', `Test ${a.name}`, does.test)] : []),
     ...(a.secret ? [{ ...replaceLabels(a), onSelect: does.replace }] : []),
+    ...(markedInvalid(a)
+      ? [{ label: 'Mark as working again', aria: `Mark ${a.name} as working again`, onSelect: does.markWorking }]
+      : []),
   ];
 }
 
@@ -984,6 +951,7 @@ function useAccountActions(a: Account, ctx: RowCtx) {
   const { test, result } = useAccountTest(a.id);
   const integrated = useIntegrations().data?.some((i) => i.id === a.id) ?? false;
   const [replacing, setReplacing] = useState(false);
+  const [marking, setMarking] = useState(false);
   const replace = () => setReplacing(true);
   const items = accountMenu(a, {
     edit: () => ctx.rename(a),
@@ -991,6 +959,7 @@ function useAccountActions(a: Account, ctx: RowCtx) {
     check: login.can ? { pending: login.pending, run: login.run } : null,
     test: integrated ? { pending: test.isPending, run: () => test.mutate() } : null,
     replace,
+    markWorking: () => setMarking(true),
   });
   const busy = [
     refresh.pending ? 'Asking the provider…' : null,
@@ -1003,6 +972,7 @@ function useAccountActions(a: Account, ctx: RowCtx) {
       <>
         <RowMenu items={items} label={`Actions of ${a.name}`} />
         {refresh.dialog}
+        {marking ? <MarkWorkingDialog account={a} nodeNames={ctx.nodeNames} onClose={() => setMarking(false)} /> : null}
         {replacing ? <CredentialDialog account={a} onClose={() => setReplacing(false)} /> : null}
       </>
     ),
