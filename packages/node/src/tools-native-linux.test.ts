@@ -94,7 +94,9 @@ describe('nativeToolInstaller on Linux', () => {
     await mkdir(dir);
     const native = nativeToolInstaller({ node: join(bin, 'node'), uv: '/nowhere/uv', tmpDir: tmp, platform: 'linux' });
     await expect(native.install('x', '1.0.0', dir, { kind: 'uv' })).rejects.toThrow(/put the uv binary into/);
-    const missing = 'echo "chrome: error while loading shared libraries: libnspr4.so: cannot open" >&2; exit 127';
+    // After a download's progress bars, longer than the part of the output an error shows.
+    const missing =
+      'printf "%0600d\\n" 0; echo "chrome: error while loading shared libraries: libnspr4.so: cannot open" >&2; exit 127';
     await expect(native.install('playwright', '1.64.1', dir, { postInstall: missing })).rejects.toThrow(
       `(libnspr4.so); install them as root with: env PATH="${bin}:$PATH" npm exec --yes -- playwright@1.64.1 install-deps`,
     );

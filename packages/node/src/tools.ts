@@ -1091,7 +1091,8 @@ export function nativeToolInstaller(
   const run = async (argv: readonly string[], env: Record<string, string>, cwd: string, ms = timeoutMs) => {
     const { code, output } = await exec(argv, { env, cwd, timeoutMs: ms });
     if (code !== 0) {
-      const tail = output.trim().split('\n').slice(-5).join(' | ').slice(0, 500);
+      // The end: the reason comes after the progress bars of a download, which can be longer than all of it.
+      const tail = output.trim().split('\n').slice(-5).join(' | ').slice(-500);
       throw new Error(`exit ${code ?? 'killed'}: ${tail}`);
     }
     return output;

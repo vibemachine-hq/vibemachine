@@ -329,7 +329,8 @@ one project.
   (no socket, connection refused; asked on every install) fills the same `tools/` with `nativeToolInstaller` instead of
   a run-image container: npm of the native bundle (`node/lib/node_modules/npm`), release binaries in the node, `uv` from
   the machine's PATH with its paths rewritten to `/vibem/tools`. A daemon that is there but slow or failing keeps the
-  container installer. Host runs get the node's own Node.js at the end of PATH; Playwright without its system libraries
+  container installer. A root node's data dir is closed to the run user, so its host units get an empty read-only tmpfs
+  there with only their own mounts in it. Host runs get the node's own Node.js at the end of PATH; Playwright without its system libraries
   fails with the `install-deps` command; the conformance check (§17.31) is `skipped`.
   Run user and files (task 468): a root node runs host sessions as `VIBEM_HOST_RUN_USER` (default the dedicated
   system user `vibem`, created by the install — never the host's login user, whose home a run could read; `root`

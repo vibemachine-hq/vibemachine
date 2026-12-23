@@ -98,7 +98,8 @@ curl -fsSL …/install.sh | sudo sh -s -- --native --no-docker --user root --all
 ```
 
 A Linux machine without Docker runs sessions on the `host` runtime only, so set it for the project: `runtime.dev`,
-`runtime.test` and `runtime.merge` = `host` (VM-2711).
+`runtime.test` and `runtime.merge` = `host` (VM-2711), or once in the global settings, which the global controller
+follows too (controllers and chats use `runtime.dev`).
 
 - **Run user:** the sessions run as the system user `vibem`, never as root. `install.sh` creates it with
   `--allow-root-runs` and `--uninstall --purge` removes it; `VIBEM_HOST_RUN_USER` in the settings file names another one.

@@ -273,6 +273,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
             stateDir: join(input.dataDir.path('runtime'), 'host'),
             commands: hostCommands({ sudo: hostMode.sudo }),
             chownRw: !hostMode.sudo,
+            ...(hostMode.sudo ? {} : { closedDir: input.dataDir.root }),
           })
         : undefined);
   const hostRunUser = hostMode?.enabled ? hostMode.user : undefined;
