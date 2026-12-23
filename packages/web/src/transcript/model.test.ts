@@ -54,7 +54,7 @@ describe('transcript blocks from recorded fixtures (task 65)', () => {
     const done = buildBlocks(items, facts);
     expect(done.filter((b) => b.type === 'usage' && b.live)).toEqual([]);
     expect(statsOf(done)).toMatchObject({ input: 4, output: 73, cache: 30345 + 6777 });
-    // A call reported twice counts once; a new session keeps what a turn without a result spent.
+    // A call reported twice counts once; a new process keeps what a turn without a result spent.
     const call = (seq: number, id: string, output: number) => ({
       seq,
       at: AT,
@@ -62,9 +62,18 @@ describe('transcript blocks from recorded fixtures (task 65)', () => {
         { kind: 'usage_live', model: 'm', id, stream: '', usage: { input: 1, output, cache_read: 0, cache_write: 0 } },
       ],
     });
-    const session = (seq: number) => ({ seq, at: AT, events: [{ kind: 'session', sessionId: 's' }] });
+    const session = (seq: number, mark: object = { newProcess: true }) => ({
+      seq,
+      at: AT,
+      events: [{ kind: 'session', sessionId: 's', ...mark }],
+    });
     const blocks = buildBlocks([call(1, 'a', 2), call(2, 'a', 5), call(3, 'b', 1), session(4), call(5, 'c', 3)]);
     expect(statsOf(blocks)).toMatchObject({ input: 3, output: 9 });
+    // The session line of a further turn keeps it provisional: that turn's result covers it (VM-2329).
+    const usage = { input: 2, output: 8, cache_read: 0, cache_write: 0, requests: 2 };
+    const exact = { seq: 4, at: AT, events: [{ kind: 'usage', model: 'm', usage }] };
+    const next = buildBlocks([call(1, 'a', 5), session(2, {}), call(3, 'b', 3), exact]);
+    expect(statsOf(next)).toMatchObject({ input: 2, output: 8 });
   });
 
   it('Claude without raw lines: tool calls render without results', () => {

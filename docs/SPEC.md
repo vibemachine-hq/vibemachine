@@ -5234,8 +5234,10 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    earlier one). The master adds it at once to `run.usage` (with a price-table cost), the buckets and the account
    windows, and keeps the provisional part in `run.usage.live {input, output, cache_read, cache_write, cost_usd,
    requests}`. The turn's `usage` at its result takes the provisional part back and records the exact figures, so the
-   end totals are the provider's; a new provider session (`session` event) settles a turn that never got a result (its
-   provisional usage stays). Clients mark a cost with `≈` while `live` is set; the transcript bar sums the same
+   end totals are the provider's; a new provider process settles a turn that never got a result (its provisional
+   usage stays): the node marks the first `session` event of each CLI process with `newProcess` (VM-2329). Claude reports
+   its session at every turn; an unmarked one settles nothing, because the next result covers what background subagents
+   spent since the last one. Clients mark a cost with `≈` while `live` is set; the transcript bar sums the same
    `usage_live` events. Codex's per-call figures come from its rollout (VM-1984, §6.4).
    **Running totals** (VM-2252): Codex's `turn.completed` reports the total of the whole thread, over every process that
    resumed it (adapter capability `usageTotals`). The master keeps what it counted of the thread in `run.usage.thread

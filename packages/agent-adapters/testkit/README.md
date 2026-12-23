@@ -86,7 +86,8 @@ sorted and comma-separated, `name!missing:VAR` when a variable the server needs 
 | `malformed: true \| line` / `raw: line`                                          | prints the line verbatim (default: a truncated JSON line) |                                                                                    |                                                                                    |
 
 Usage: per turn, estimated from text lengths unless the turn has `usage`. Claude reports per-turn
-`model_usage_since_last_result` and cumulative `modelUsage`/`total_cost_usd` (as the real CLI on resume).
+`model_usage_since_last_result` and cumulative `modelUsage`/`total_cost_usd` (as the real CLI on resume). It prints the
+`system init` line at the start of every turn.
 
 Codex `turn.completed` reports the running total of the thread, over every resumed process (as the real CLI), and always
 carries `cache_write_input_tokens` (`usage.cache_write`, counted inside `input_tokens`

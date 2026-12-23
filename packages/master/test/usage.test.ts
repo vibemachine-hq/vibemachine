@@ -50,7 +50,12 @@ function setup() {
 }
 
 /** Feeds a fixture through the adapter into the master like the node would, with one entry per line at `at`. */
-function feed(nodeId: string, run: Run, adapter: ProviderAdapter, raw: string[], at: string, from = 1) {
+/** Marks the session line as the node does for the first one of a CLI process (VM-2329). */
+const newProcess = (adapter: ProviderAdapter): Pick<ProviderAdapter, 'parse'> => ({
+  parse: (line) => adapter.parse(line).map((e) => (e.kind === 'session' ? { ...e, newProcess: true } : e)),
+});
+
+function feed(nodeId: string, run: Run, adapter: Pick<ProviderAdapter, 'parse'>, raw: string[], at: string, from = 1) {
   app.transcripts!.ingest(
     nodeId,
     run.id,
@@ -348,7 +353,7 @@ describe('live usage of a running turn (task VM-938)', () => {
     });
   });
 
-  it('a new session keeps the usage of a turn that never got its result', () => {
+  it('a new process keeps the usage of a turn that never got its result', () => {
     const { node, mk } = setup();
     const run = mk('claude', 'haiku');
     const raw = lines('claude', 'tool-call');
@@ -356,10 +361,10 @@ describe('live usage of a running turn (task VM-938)', () => {
     const init = raw.find((l) => l.includes('"subtype":"init"'))!;
     const adapter = new ClaudeCodeAdapter();
     // The process dies after the calls; the resumed session starts with init and runs the whole turn again.
-    feed(node.id, run, adapter, [init, ...calls], at);
+    feed(node.id, run, newProcess(adapter), [init, ...calls], at);
     const killed = db.repos.runs.get(run.id)!.usage;
     expect(killed).toMatchObject({ input: 4, cache_read: 30345 });
-    feed(node.id, run, adapter, raw, at, 2 + calls.length);
+    feed(node.id, run, newProcess(adapter), raw, at, 2 + calls.length);
     const u = db.repos.runs.get(run.id)!.usage;
     expect(u.live).toBeUndefined();
     expect(u).toMatchObject({ input: 4 + 4, cache_read: 30345 * 2, output: 22 + 73 });
