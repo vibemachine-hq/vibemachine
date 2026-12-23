@@ -104,6 +104,8 @@ export type ProvisionSmoke = z.infer<typeof ProvisionSmoke>;
 export const ProvisionPlan = named(
   'ProvisionPlan',
   z.object({
+    /** Counts the session's proposals; an approval names the one it was given for. Absent from older masters. */
+    revision: z.int().min(1).optional(),
     summary: z.string(),
     steps: z.array(ProvisionStep),
     proposed_at: Timestamp,
@@ -188,11 +190,16 @@ export type ProvisionPlanPropose = z.input<typeof ProvisionPlanPropose>;
 
 /**
  * The owner's approval: the plan as a whole, plus the dangerous steps they approve by id. A dangerous step that is not
- * listed stays `pending` and cannot run; it can be approved later with another call.
+ * listed stays `pending` and cannot run; it can be approved later with another call. `plan_revision` is the `revision`
+ * of the plan the approval is for: required (400 `revision_required`), except from a run for its own test machine; 409
+ * `plan_changed` when the plan was revised since.
  */
 export const ProvisionApprove = named(
   'ProvisionApprove',
-  z.object({ steps: z.array(z.string().max(20)).max(50).default([]) }),
+  z.object({
+    steps: z.array(z.string().max(20)).max(50).default([]),
+    plan_revision: z.int().min(1).optional(),
+  }),
 );
 export type ProvisionApprove = z.input<typeof ProvisionApprove>;
 

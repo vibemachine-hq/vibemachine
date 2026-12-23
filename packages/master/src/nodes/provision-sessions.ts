@@ -139,6 +139,9 @@ export function recipeScript(script: string): string {
 
 const ended = (s: { status: string }) => PROVISION_ENDED.includes(s.status as ProvisionStatus);
 
+/** The revision of a stored plan; one from before revisions counts as the first. */
+const revisionOf = (plan: ProvisionPlan): number => plan.revision ?? 1;
+
 export class ProvisionSessionService {
   private readonly now: () => number;
   /** The after-join work (smoke test, recipe, probe removal) of sessions that ended `done` (task 511). */
@@ -175,7 +178,7 @@ export class ProvisionSessionService {
       status: r.status as ProvisionStatus,
       run_id: r.run_id,
       agent: r.run_id ? (this.opts.agentState?.(r.run_id) ?? null) : null,
-      plan: r.plan,
+      plan: r.plan && { ...r.plan, revision: revisionOf(r.plan) },
       rejection: r.rejection,
       node_id: r.node_id ?? this.joinedNode(r),
       node_name: r.node_name,
@@ -368,8 +371,11 @@ export class ProvisionSessionService {
     const r = this.opts.repos.provisionSessions.list().find((s) => s.inbox_id === item.id && !ended(s));
     if (!r || r.status !== 'awaiting_approval') return;
     try {
-      if (item.answer.option === 'approve') this.approve(r.id, { steps: [] }, item.answer.by ?? 'owner');
-      else if (item.answer.option === 'reject') {
+      // The item belongs to the plan it shows: a new proposal closes it and raises its own.
+      if (item.answer.option === 'approve') {
+        const plan_revision = r.plan ? revisionOf(r.plan) : undefined;
+        this.approve(r.id, { steps: [], plan_revision }, item.answer.by ?? 'owner');
+      } else if (item.answer.option === 'reject') {
         this.reject(r.id, item.answer.text?.trim() || 'rejected in the inbox', item.answer.by ?? 'owner');
       }
     } catch (err) {
@@ -482,6 +488,7 @@ export class ProvisionSessionService {
       [body.summary, ...fresh.map((s) => `${s.title}\n${s.why}\n${s.changes}`)].join('\n'),
     );
     const plan: ProvisionPlan = {
+      revision: r.plan ? revisionOf(r.plan) + 1 : 1,
       summary: `${body.summary.trim()}${claimed.length ? unverifiedNote(claimed) : ''}`,
       steps,
       proposed_at: this.iso(),
@@ -513,7 +520,7 @@ export class ProvisionSessionService {
             ),
             '',
             dangerous
-              ? `Approve here approves the plan without its ${dangerous} dangerous step(s); approve those on the session page or with \`vibem provision approve ${r.id} --step <id>\`. Reject with a note to have it revised.`
+              ? `Approve here approves the plan without its ${dangerous} dangerous step(s); approve those on the session page or with \`vibem provision approve ${r.id} --revision ${plan.revision} --step <id>\`. Reject with a note to have it revised.`
               : 'Approve to let the agent execute it; reject with a note to have it revised.',
             // Questions the agent asks are answered in its session (task VM-202).
             `Questions from the agent: answer them in the message box on its session page (Nodes › Machines being added › ${probeName})${r.run_id ? ` or with \`vibem run say ${r.run_id} "<answer>"\`` : ''}.`,
@@ -533,7 +540,7 @@ export class ProvisionSessionService {
 
   /**
    * The owner approves the plan (first call; the session starts executing) and, by id, dangerous steps — also later,
-   * while it executes. Steps without danger are covered by the plan approval.
+   * while it executes. Steps without danger are covered by the plan approval. It holds for the plan revision it names.
    */
   approve(id: string, body: ProvisionApprove, actor: string, grant?: Grant | null): ProvisionSession {
     const r = this.active(id, grant);
@@ -543,11 +550,31 @@ export class ProvisionSessionService {
     }
     // A run approving its own test machine's plan approves every step, the dangerous ones too: a throwaway box.
     if (self)
-      body = { steps: (r.plan?.steps ?? []).filter((x) => x.danger.length && x.status === 'pending').map((x) => x.id) };
+      body = {
+        ...body,
+        steps: (r.plan?.steps ?? []).filter((x) => x.danger.length && x.status === 'pending').map((x) => x.id),
+      };
     if (self) actor = `${actor} (test machine)`;
     const plan = r.plan;
     if (!plan || (r.status !== 'awaiting_approval' && r.status !== 'executing' && r.status !== 'joining')) {
       throw new HttpError(409, 'conflict', 'there is no plan waiting for approval', { reason: r.status });
+    }
+    const revision = revisionOf(plan);
+    if (!self && body.plan_revision === undefined) {
+      throw new HttpError(
+        400,
+        'bad_request',
+        'name the plan revision you approve (`plan_revision`): read the plan first, `vibem provision show` prints its revision',
+        { reason: 'revision_required' },
+      );
+    }
+    if (body.plan_revision !== undefined && body.plan_revision !== revision) {
+      throw new HttpError(
+        409,
+        'conflict',
+        `the plan changed: this approval is for revision ${body.plan_revision}, the plan is now revision ${revision}. Read it again`,
+        { reason: 'plan_changed', revision },
+      );
     }
     const at = this.iso();
     const listed = new Set(body.steps ?? []);
