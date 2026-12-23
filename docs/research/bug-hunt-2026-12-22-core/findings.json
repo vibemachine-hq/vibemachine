@@ -242,7 +242,7 @@
   "size": "S",
   "where": "packages/master/src/tasks/service.ts:2016 (setStatus); the cancel action does the missing steps at :2656 (releaseCancelledMerge) and :2614 (cycleMoved)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/sched-merge-status-cancelled-holds-review.test.ts"
+   "packages/master/src/tasks/status-edit-followup.test.ts"
   ],
   "fail": "AssertionError: expected { next: null, …(1) } to deeply equal { next: 'SHO-1', reason: undefined }, reason \"no actionable test task: SHO-1 waits for SHO-2 (cancelled)\", and after a reject \"no actionable dev task: SHO-1 waits for SHO-2 (cancelled)\". Also: the stuck task still counts as test work, and a dev task cancelled by a status edit keeps cycle_seq 1. The same tests with the cancel action pass.",
   "reach": "1. The branch of a dev run needs a merge task: after a conflict, after a salvage, or filed by hand. The run's tasks in review then wait for that merge task. 2. The owner or a controller cancels the merge task by editing its status, for example because the branch was merged by hand: `vibem task set <KEY> --status cancelled`, the API, or the controller's task tool. The web UI uses the cancel action and is not affected. 3. The edit skips the step that takes the cancelled task out of the others' dependencies. A cancelled merge task never counts as met, so they wait for good.",

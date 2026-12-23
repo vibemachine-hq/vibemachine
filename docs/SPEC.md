@@ -855,7 +855,8 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
 - **Free edits by the owner and controllers** (task VM-344, owner 2026-12-02): besides the actions they may set any
   status directly (`PATCH /tasks/:id {status, reason}`, any transition, a reason of ≥ 10 characters) and every field,
   incl. `source` (`owner` for relayed owner requests), `attempts` and `max_attempts`. The status bookkeeping follows the
-  target (timestamps, `waiting_on`, `blocked`/`approval` inbox items, request waiters, parent settling); the change is
+  target (timestamps, `waiting_on`, `blocked`/`approval` inbox items, request waiters, parent settling, tasks held by a
+  cancelled merge task, the work cycle; VM-2241); the change is
   recorded in the task history and Activity as "controller set status X → Y: <reason>". A run holding the task is
   never orphaned: a running one is steered off it (or told to check it, when set to `in_progress`), one that has not
   started yet loses it from its `task_ids`. Their actions that move a task off `in_progress` or `ready` (cancel, block,
