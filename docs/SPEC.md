@@ -777,7 +777,7 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   memory; pushes alone are held, as above). *Amended by VM-1716:* a fetch's pack answer (`POST …/git-upload-pack`) is
   first read from the upstream at full speed into a spool (the first 4 MiB in memory, the rest in a 0600 temp file
   under `<data>/tmp/git-proxy`, cleared at start and removed after each answer: VM-1917, concurrent clones held whole
-  packs in memory), at most `VIBEM_GIT_PROXY_SPOOL_MB` (96 MiB) and 60 s, and
+  packs in memory), at most `VIBEM_GIT_PROXY_SPOOL_MB` (512 MiB, and an eighth of the free disk: VM-2236) and 60 s, and
   sent again up to 3 times when the upstream cuts it short; a bigger or slower pack streams as before from that point.
   A cut of a streamed answer ends the client's answer at once (git fails instead of waiting); `VIBEM_GIT_PROXY_SPOOL_MB=0`
   streams every pack. Every stage (spool file, reading it back, the client's connection, streaming) moves up to 2 MiB per
@@ -5003,7 +5003,10 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   `get_master_history` print them. The master's own log: the logger writes every line to stdout and to an in-memory
   ring of the last 1000 lines (lost on restart), redacted again when read; `GET /system/logs` (owner and global
   controller; `?tail&level&follow=true` like node logs; MCP `get_system_logs` never follows) and `vibem system logs
-  [-n] [--level] [-f]`. Open follows end when the master shuts down.
+  [-n] [--level] [-f]`. Open follows end when the master shuts down. Settings › Diagnostics shows it as the
+  "Master log" card (task VM-2821; the panel of a node's Logs tab): the last 200 lines, polled every 5 s, level filter,
+  Live, download of the shown lines; when the master stops answering the lines stay with a note of when the log
+  stopped, and it goes on by itself. A failing check of the master links to it.
 - **About** (tasks 371, VM-26): Settings › About shows `GET /version`, the data dir with its size and free space from
   the owner-only `GET /system/storage` (a capped walk — 500 000 entries or 20 s, then `truncated` and a lower bound —
   cached 10 minutes; symlinks not followed; the path is never on the public `/version`), and per node its version,

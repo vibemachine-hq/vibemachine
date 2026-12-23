@@ -6290,3 +6290,12 @@ Node's default ends the process, which in the master stops every page, transfer 
 request. The master logs it as an error instead. An uncaught exception still ends the process, because the code it
 interrupted may have left its state half changed. The separate node process keeps its crash recorder: it restarts
 without ending its runs.
+
+### 2026-12-23 — The git proxy spools packs up to 512 MiB (VM-2236)
+
+- A full clone of this repo is 120 MiB, over the 96 MiB of VM-1716, so a cut near its end was no longer retried. That
+  limit dated from packs held in memory; since VM-1917 only 4 MiB per pack are, the rest is a temp file. New default:
+  512 MiB per pack, at most 2 GiB of disk with `git.proxy_max_active` 4 (four clones of this repo: 480 MiB), and never
+  more than an eighth of the free disk per pack: on a nearly full disk a big pack streams, as over the limit.
+- The 60 s stay: the client sees nothing while a pack is spooled, and the node gives up a clone after 120 s without
+  progress. 120 MiB need 2 MiB/s; a clone through the production proxy took 18.5 s in all.

@@ -1,7 +1,7 @@
 // A fetch's pack through the git read proxy when the upstream cuts its answer short (VM-1716): the proxy retries while
 // nothing went to the client, and a cut after the answer started streaming ends the client's answer instead of leaving
 // it waiting for bytes that never come.
-import { existsSync, mkdtempSync, readdirSync, WriteStream } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, statSync, WriteStream } from 'node:fs';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -311,6 +311,44 @@ describe('git read proxy: fetch packs are not held whole in memory (VM-1917)', (
     await gone(spoolDir);
   });
 
+  it('a 114 MiB pack cut after 96 MiB is fetched again within the default limit, in 4 MiB of memory (VM-2236)', async () => {
+    const { UPLOAD_PACK_SPOOL_MAX_BYTES, UPLOAD_PACK_SPOOL_MAX_MS } = await import('./read-proxy.js');
+    const spoolDir = join(mkdtempSync(join(tmpdir(), 'vibem-proxy-spool-')), 'git-proxy');
+    const MIB = Buffer.alloc(1 << 20, 7);
+    let hits = 0;
+    let onDisk = 0;
+    upstream = createServer((req, res) => {
+      req.resume();
+      const first = ++hits === 1;
+      void (async () => {
+        res.writeHead(200, { 'content-type': 'application/x-git-upload-pack-result' });
+        for (let i = 0; i < (first ? 100 : 114); i++) {
+          if (!res.write(MIB)) await new Promise((r) => res.once('drain', r));
+        }
+        if (!first) return void res.end();
+        // Cut once the proxy has spooled what was sent.
+        const held = () => readdirSync(spoolDir).reduce((n, f) => n + statSync(join(spoolDir, f)).size, 0);
+        await vi.waitFor(() => expect((onDisk = held())).toBeGreaterThanOrEqual(96 << 20), { timeout: 10_000 });
+        res.socket?.destroy();
+      })();
+    });
+    const upPort = await listenServerOnTestPort(upstream);
+    const log: string[] = [];
+    const port = await startProxy(
+      new URL(`http://127.0.0.1:${upPort}/repo.git/git-upload-pack`),
+      { maxBytes: UPLOAD_PACK_SPOOL_MAX_BYTES, maxMs: UPLOAD_PACK_SPOOL_MAX_MS, spoolDir },
+      log,
+    );
+    // No byte reaches the client before the retry is complete: a guard of its own (the vitest timeout).
+    const got = await fetchBody(port);
+    expect(got.status).toBe(200);
+    expect(got.body.length).toBe(114 << 20);
+    expect(hits).toBe(2);
+    expect(onDisk).toBeGreaterThanOrEqual(96 << 20);
+    expect(log.at(-1)).toBe('status 200');
+    await gone(spoolDir);
+  });
+
   it('over the spool limit: the spooled part (memory and file) goes first, then the rest streams in order', async () => {
     const spoolDir = join(mkdtempSync(join(tmpdir(), 'vibem-proxy-spool-')), 'git-proxy');
     const up = await startUpstream(() => false, BIG);
@@ -377,13 +415,25 @@ describe('git read proxy: a spool file that cannot be written (VM-1971)', () => 
 });
 
 describe('VIBEM_GIT_PROXY_SPOOL_MB (VM-1716)', () => {
-  it('defaults to 96 MiB, 0 or junk turns spooling off, values are capped at 1 GiB', async () => {
+  it('defaults to 512 MiB, 0 or junk turns spooling off, values are capped at 1 GiB', async () => {
     const { uploadPackSpoolMb } = await import('./read-proxy.js');
-    expect(uploadPackSpoolMb({})).toBe(96);
+    expect(uploadPackSpoolMb({})).toBe(512);
     expect(uploadPackSpoolMb({ VIBEM_GIT_PROXY_SPOOL_MB: '0' })).toBe(0);
     expect(uploadPackSpoolMb({ VIBEM_GIT_PROXY_SPOOL_MB: 'x' })).toBe(0);
     expect(uploadPackSpoolMb({ VIBEM_GIT_PROXY_SPOOL_MB: '200' })).toBe(200);
     expect(uploadPackSpoolMb({ VIBEM_GIT_PROXY_SPOOL_MB: '5000' })).toBe(1024);
+  });
+
+  it('takes at most an eighth of the free disk; unknown free space keeps the limit (VM-2236)', async () => {
+    const { spoolLimitBytes } = await import('./read-proxy.js');
+    expect(spoolLimitBytes(512, '/x', () => 100 * 2 ** 30)).toBe(512 << 20);
+    expect(spoolLimitBytes(512, '/x', () => 2 ** 30)).toBe(128 << 20);
+    const unknown = () => {
+      throw new Error('ENOSYS');
+    };
+    expect(spoolLimitBytes(1024, '/x', unknown)).toBe(2 ** 30);
+    // The real call, for a directory that does not exist yet.
+    expect(spoolLimitBytes(1, join(tmpdir(), 'not', 'there'))).toBeGreaterThan(0);
   });
 });
 

@@ -1,6 +1,6 @@
 // History revert of config (task VM-603): a revert goes through the rules of PATCH /config — owner-only keys stay the
 // owner's, and danger switches are never turned back on by a revert (that needs the password, POST /config/danger).
-import type { DangerState, Project } from '@vibem/shared';
+import type { DangerState, HistoryUndoResult, Project } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -173,9 +173,51 @@ describe('restoring config through the config service (VM-2025)', () => {
     const change = mdb.repos.history.list('config', 'global', 1)[0]!;
     expect((await revert(v, globalCtl)).status).toBe(403);
     const undo = { actor: change.actor, since: change.at, dry_run: false };
-    expect((await call('POST', '/history/undo', undo, globalCtl)).status).toBe(403);
+    const undone = await call('POST', '/history/undo', undo, globalCtl);
+    expect(undone.status).toBe(200);
+    expect(undone.body.items).toMatchObject([{ entity: 'config', action: 'skip', applied: false }]);
     expect(mdb.repos.config.get()?.data).toMatchObject(policy('none'));
     expect(configVersion()).toBe(change.version);
+  });
+
+  it.each(['global', 'project'])('undo skips owner-only keys of the %s layer and undoes the rest', async (layer) => {
+    const global = layer === 'global';
+    const url = global ? '/config' : `/projects/${project.slug}/config`;
+    const task = mdb.repos.tasks.create({ project_id: project.id, title: 'First' });
+    expect((await call('PATCH', url, { workflow: { max_dev_runs: 3 } })).status).toBe(200);
+    // Everything from here on is undone.
+    mdb.sqlite.prepare("UPDATE entity_history SET at = '2000-01-01T00:00:00.000Z'").run();
+    expect((await call('PATCH', url, { workflow: { max_dev_runs: 5 } })).status).toBe(200);
+    expect((await call('PATCH', `/tasks/${task.id}`, { title: 'Second' })).status).toBe(200);
+    const id = global ? 'global' : project.id;
+    const stored = () => (global ? mdb.repos.config.get()?.data : mdb.repos.projects.get(project.id)?.config_overrides);
+    const undo = async (dry_run: boolean, bearer: string) => {
+      const body = { actor: 'owner', since: '2001-01-01T00:00:00.000Z', dry_run };
+      const res = await call<HistoryUndoResult>('POST', '/history/undo', body, bearer);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      return Object.fromEntries(res.body.items.map((i) => [i.entity_id, i]));
+    };
+    const version = () => (global ? configVersion() : mdb.repos.projects.get(project.id)!.version);
+    const before = version();
+    const changed = events('config.changed').length;
+    for (const dry of [true, false]) {
+      const plan = await undo(dry, globalCtl);
+      expect(plan[id]).toMatchObject({
+        action: 'skip',
+        reason: expect.stringContaining('only the owner can change workflow') as string,
+        applied: false,
+      });
+      expect(plan[task.id]).toMatchObject({ action: 'revert', applied: !dry });
+    }
+    expect(stored()).toMatchObject({ workflow: { max_dev_runs: 5 } });
+    expect(version()).toBe(before);
+    expect(events('config.changed')).toHaveLength(changed);
+    expect(mdb.repos.tasks.get(task.id)?.title).toBe('First');
+    // The owner's preview writes nothing, the owner's undo restores it.
+    expect((await undo(true, owner))[id]).toMatchObject({ action: 'revert', applied: false });
+    expect(version()).toBe(before);
+    expect((await undo(false, owner))[id]).toMatchObject({ action: 'revert', applied: true });
+    expect(stored()).toMatchObject({ workflow: { max_dev_runs: 3 } });
   });
 
   it('requires owner confirmation and audits restored dangerous grants', async () => {
@@ -192,6 +234,14 @@ describe('restoring config through the config service (VM-2025)', () => {
       items: expect.arrayContaining([expect.objectContaining({ entity: 'config', applied: false, to_version: v })]),
     });
     expect(configVersion()).toBe(latest.version);
+    // Without the confirmation the preview names it and applying is refused; a controller's undo skips it.
+    const bare = { actor: latest.actor, since: latest.at };
+    expect((await call('POST', '/history/undo', bare)).body.items).toMatchObject([
+      { action: 'revert', reason: expect.stringContaining('confirm_danger') as string },
+    ]);
+    expect((await call('POST', '/history/undo', { ...bare, dry_run: false })).status).toBe(409);
+    const skipped = await call('POST', '/history/undo', { ...undo, dry_run: false }, globalCtl);
+    expect(skipped.body.items).toMatchObject([{ action: 'skip', applied: false }]);
     const refusal = await revert(v);
     expect(refusal.status).toBe(409);
     expect(refusal.body.error).toMatchObject({ details: { reason: 'dangerous_grant' } });

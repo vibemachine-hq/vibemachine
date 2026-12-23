@@ -855,6 +855,32 @@ test('settings: about, updates and backups', async ({ page }, info) => {
     },
   );
 
+  await step(page, 'diagnostics: the master log shows its lines, the errors filter works (VM-2821)', async () => {
+    const w = watch(page);
+    const at = new Date().toISOString();
+    const lines = [
+      { seq: 1, at, level: 'info', text: 'master listening on 0.0.0.0:3100' },
+      { seq: 2, at, level: 'warn', text: `node «бухгалтерія» sent no heartbeat ${'/very/long/path'.repeat(12)}` },
+      { seq: 3, at, level: 'error', text: 'job backup failed {"code":"ENOSPC"}' },
+    ];
+    await page.route('**/api/v1/system/logs?*', (r) => {
+      const level = new URL(r.request().url()).searchParams.get('level');
+      return r.fulfill({ json: { keep: 1000, lines: level ? lines.filter((l) => l.level === level) : lines } });
+    });
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+      await page.goto(`${base()}/settings/diagnostics`);
+      const log = page.getByRole('log', { name: 'Master log' });
+      await expect(log.getByRole('listitem')).toHaveCount(3);
+      await expect(log.getByRole('listitem').last()).toContainText('job backup failed');
+      await check(page, w, info, `settings-diagnostics-log-${width}`);
+      await page.getByRole('radio', { name: 'Errors' }).click();
+      await expect(log.getByRole('listitem')).toHaveCount(1);
+      await expect(log).toContainText('job backup failed');
+    }
+    await page.setViewportSize({ width: 1280, height: 860 });
+  });
+
   await step(
     page,
     'diagnostics: a failing check opens its dialog from its button at 1280 and 390 px (VM-2820)',
