@@ -6318,3 +6318,11 @@ owner answered. `waitsForDevWork` now asks the rules of the test selection (`dep
 `subtaskSettled` with `review.complete_parent_on`) instead of a list of its own. A design waiting for its review item
 and a cancelled merge task nobody replaced count as waiting for the owner too. A blocker that is in progress or waits
 for a test run still counts, as decided with VM-2037.
+
+### 2026-12-23 — A recurring pause point does not fire again after a master restart or an import (VM-2244)
+
+Whether a recurring point's condition already held was known in memory only, so the first task event after a restart
+paused the project again. The master now works it out for all recurring points when it starts, before it handles an
+event, and for the points of an imported project, instead of storing it: the task and milestone states already say it
+and no migration is needed. A condition that turned true while no master checked it (a crash right between the change
+and its event) counts as already held.

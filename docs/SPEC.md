@@ -936,7 +936,7 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   without counting an attempt. When its last live subtask settles, the master moves it (actor `system`, same
   transaction) to `done`, or to `review` when it has acceptance criteria of its own or parents complete on `review` —
   a test run then verifies it; grandparents follow. The same holds when its last open subtask leaves it — detached
-  (`parent_id: null`) or moved under another parent (VM-1312; the note names it). A parent whose subtasks are all
+  (`parent_id: null`), moved under another parent (VM-1312) or deleted (VM-2242; the note names it). A parent whose subtasks are all
   cancelled stays as it is.
   A parent in `review` or `verified` that gets an open subtask — one created or moved under it, or one reopened
   (e.g. a rejected subtask with `complete_parent_on: review`) — goes back to `ready` (actor `system`, event action
@@ -2203,7 +2203,8 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
 ### 6.2 Mode choice (per project, at run start)
 **Pause points** (task VM-95, opt-in; nothing pauses by itself without one): the owner — or a controller on the owner's
 word — sets a point per project: after given tasks reach review or done, or after a milestone's tasks are all done;
-one-shot unless recurring. When it fires the project pauses (no run starts automatically; active runs and manual
+one-shot unless recurring (a recurring point fires again only after its condition stopped holding and turned true
+again; a master restart or a project import is no new time, VM-2244). When it fires the project pauses (no run starts automatically; active runs and manual
 starts go on, task VM-939), and a question "Paused: … — check and resume" asks the owner
 (Resume now resumes; resuming any other way resolves it). With `focus` the scheduler gives out only the trigger's
 tasks (and an allowlist) while the point is pending — the replacement for gate tasks every new task had to depend
