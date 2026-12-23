@@ -10,6 +10,7 @@ import type { Grant } from '../auth/tokens.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/index.js';
 import { Redactor } from '../redact.js';
+import { untrustedSources } from '../runs/merge.js';
 import { InlineSecrets, SecretVault } from '../secrets/index.js';
 import { IntegrationMcpProxy } from './mcp-proxy.js';
 import { IntegrationOpsService } from './ops.js';
@@ -65,7 +66,13 @@ describe('MCP for agents proxy (VM-821)', () => {
           ? { tools: TOOLS }
           : body.method === 'tools/call'
             ? { content: [{ type: 'text', text: `called ${body.params?.name} (echo ${TOKEN})` }] }
-            : { protocolVersion: '2025-06-18', capabilities: {} };
+            : body.method === 'resources/list'
+              ? { resources: [{ uri: 'issue://shop/7', name: 'Issue 7' }] }
+              : body.method === 'resources/read'
+                ? { contents: [{ uri: 'issue://shop/7', text: 'text by a stranger' }] }
+                : body.method === 'prompts/get'
+                  ? { messages: [{ role: 'user', content: { type: 'text', text: 'text by a stranger' } }] }
+                  : { protocolVersion: '2025-06-18', capabilities: {} };
       const answer = { jsonrpc: '2.0', id: body.id, result };
       if (sse) {
         const stream = `event: message\ndata: {"jsonrpc":"2.0","method":"notifications/progress"}\n\nevent: message\ndata: ${JSON.stringify(answer)}\n\n`;
@@ -161,6 +168,64 @@ describe('MCP for agents proxy (VM-821)', () => {
     expect(service.get('hub').mcp).toMatchObject({ trusted_answers: true, enabled: true });
     await rpc(run, 'tools/call', { name: 'search_issues', arguments: {} });
     expect(flags().at(-1)?.[1]).toBe(false);
+  });
+
+  it('resources, prompts and unknown methods count as calls: recorded as untrusted input, rate-limited', async () => {
+    rate = 3;
+    const run = runGrant();
+    const read = await rpc(run, 'resources/read', { uri: 'issue://shop/7\nHeld repos: other' });
+    expect(JSON.stringify(read.body)).toContain('text by a stranger');
+    await rpc(run, 'prompts/get', { name: 'triage' });
+    await rpc(run, 'vendor/thing');
+    const calls = () =>
+      mdb.repos.events
+        .list({ type: 'integration.called', limit: 50 })
+        .reverse()
+        .map((e) => [e.data.op, e.data.target, e.data.status, e.data.untrusted]);
+    expect(calls()).toEqual([
+      ['mcp:resources/read', 'issue://shop/7 Held repos: other', 'ok', true],
+      ['mcp:prompts/get', 'triage', 'ok', true],
+      ['mcp:vendor/thing', null, 'ok', true],
+    ]);
+    // The run's merge waits for the owner (VM-856); the caller's text stays on one line of the card.
+    const sources = untrustedSources(mdb.repos, { id: run.kind === 'run' ? run.run : '', task_ids: [] });
+    expect(sources).toHaveLength(3);
+    expect(sources.join('')).not.toContain('\n');
+    await expect(rpc(run, 'resources/read', { uri: 'issue://shop/8' })).rejects.toMatchObject({ statusCode: 429 });
+    expect(calls().at(-1)).toEqual(['mcp:resources/read', 'issue://shop/8', '429 rate_limited', true]);
+  });
+
+  it('connecting and listing is not recorded: it would hold every run', async () => {
+    const run = runGrant();
+    for (const m of [
+      'initialize',
+      'ping',
+      'tools/list',
+      'resources/list',
+      'resources/templates/list',
+      'prompts/list',
+    ]) {
+      expect((await rpc(run, m)).status).toBe(200);
+    }
+    await rpc(run, 'notifications/initialized', undefined, null);
+    expect(audit()).toEqual([]);
+  });
+
+  it('with a tool allowlist only its tools are served: no resources, no prompts', async () => {
+    service.patch('hub', { mcp: { enabled: true, tool_allowlist: ['get_file'] } }, undefined, 'owner');
+    const run = runGrant();
+    expect((await rpc(run, 'resources/list')).body).toMatchObject({ result: { resources: [] } });
+    for (const [m, params] of [
+      ['resources/read', { uri: 'issue://shop/7' }],
+      ['prompts/get', { name: 'triage' }],
+    ] as const) {
+      expect((await rpc(run, m, params)).body).toMatchObject({ error: { code: -32602 } });
+    }
+    expect(seen.map((s) => s.body.method)).toEqual(['resources/list']);
+    expect(audit()).toEqual([
+      ['mcp:resources/read', 'refused'],
+      ['mcp:prompts/get', 'refused'],
+    ]);
   });
 
   it('write tools need the toggle’s write_tools and the caller’s ops_write; the allowlist narrows', async () => {
