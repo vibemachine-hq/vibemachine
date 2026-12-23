@@ -1,7 +1,8 @@
 // Node page Logs tab (task VM-470): the note for a disconnected/cordoned or older node, the download format.
 import type { NodeLogs } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { nodeLogText, nodeLogsNote } from './NodeLogsCard.js';
+import { logText } from './LogCard.js';
+import { nodeLogsNote } from './NodeLogsCard.js';
 
 const logs = (over: Partial<NodeLogs>): NodeLogs => ({
   node_id: '01JQ0000000000000000000001',
@@ -32,7 +33,7 @@ describe('NodeLogsCard helpers (task VM-470)', () => {
 
   it('downloads the shown lines in the CLI format', () => {
     expect(
-      nodeLogText([
+      logText([
         { seq: 1, at: '2026-12-02T10:00:00.000Z', level: 'info', text: 'state connected' },
         { seq: 2, at: '2026-12-02T10:00:01.000Z', level: 'error', text: 'pull failed' },
       ]),
