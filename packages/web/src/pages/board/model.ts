@@ -663,6 +663,8 @@ export interface TaskForm {
   paths: string;
   /** Extra checks on top of the standard verification (VM-1746). */
   verification: string;
+  /** Test run of document-only work (VM-2736); '' = by the task's type. */
+  test_run: '' | 'always' | 'if-needed';
   mode: 'dev' | 'test' | 'any';
   owner_review: boolean;
   /** Comma- or space-separated task keys. */
@@ -687,6 +689,7 @@ export const EMPTY_FORM: TaskForm = {
   labels: '',
   paths: '',
   verification: '',
+  test_run: '',
   mode: 'any',
   owner_review: false,
   depends_on: '',
@@ -721,6 +724,20 @@ const labelList = (s: string) => [
   ),
 ];
 
+/** The Test run choices of the task form and drawer (VM-2736). */
+export const TEST_RUN_LABEL: Record<TaskForm['test_run'], string> = {
+  '': 'By task type',
+  always: 'Always',
+  'if-needed': 'Not when only documents changed',
+};
+
+/** `test_verification` as the form's choice. */
+export function testRunOf(t: Pick<Task, 'test_verification'>): TaskForm['test_run'] {
+  return t.test_verification == null ? '' : t.test_verification ? 'always' : 'if-needed';
+}
+
+const testVerification = (v: TaskForm['test_run']): boolean | null => (v === '' ? null : v === 'always');
+
 /** Form state of an existing task; `keyOf` turns dependency / parent ids into keys (falls back to the id). */
 export function formOf(t: Task, keyOf: (id: string) => string | undefined = () => undefined): TaskForm {
   return {
@@ -734,6 +751,7 @@ export function formOf(t: Task, keyOf: (id: string) => string | undefined = () =
     labels: t.labels.join(', '),
     paths: (t.paths ?? []).join('\n'),
     verification: t.verification ?? '',
+    test_run: testRunOf(t),
     mode: t.mode,
     owner_review: t.owner_review,
     depends_on: t.depends_on.map((id) => keyOf(id) ?? id).join(', '),
@@ -784,6 +802,7 @@ export function createBody(f: TaskForm): TaskCreate {
   const paths = lines(f.paths);
   if (paths.length) body.paths = paths;
   if (f.verification.trim()) body.verification = f.verification.trim();
+  if (f.test_run) body.test_verification = testVerification(f.test_run);
   const deps = list(f.depends_on);
   if (deps.length) body.depends_on = deps;
   if (f.parent.trim()) body.parent_id = f.parent.trim();
@@ -809,6 +828,7 @@ export function patchBody(before: TaskForm, after: TaskForm): TaskPatch {
   const paths = lines(after.paths);
   if (paths.join('\n') !== lines(before.paths).join('\n')) p.paths = paths;
   if (after.verification.trim() !== before.verification.trim()) p.verification = after.verification.trim() || null;
+  if (after.test_run !== before.test_run) p.test_verification = testVerification(after.test_run);
   if (after.mode !== before.mode) p.mode = after.mode;
   if (after.owner_review !== before.owner_review) p.owner_review = after.owner_review;
   const deps = list(after.depends_on).map((d) => d.toUpperCase());
@@ -1131,6 +1151,7 @@ export const DRAWER_FIELDS = [
   'labels',
   'paths',
   'owner_review',
+  'test_run',
   'run_profile',
   'model_override',
   'attempts',
@@ -1158,6 +1179,7 @@ const EXPERT_FIELDS: ReadonlySet<DrawerFieldKey> = new Set([
   'source',
   'mode',
   'paths',
+  'test_run',
   'run_profile',
   'model_override',
   'attempts',
@@ -1255,6 +1277,7 @@ export const FORM_FIELDS = [
   'mode',
   'labels',
   'verification',
+  'test_run',
   'paths',
   'depends_on',
   'parent',
@@ -1268,6 +1291,7 @@ export type FormFieldKey = (typeof FORM_FIELDS)[number];
 const EXPERT_FORM_FIELDS: ReadonlySet<FormFieldKey> = new Set([
   'mode',
   'verification',
+  'test_run',
   'paths',
   'max_attempts',
   'run_profile',

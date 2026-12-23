@@ -123,6 +123,7 @@ describe('simple mode deciders (VM-2199)', () => {
       'source',
       'mode',
       'paths',
+      'test_run',
       'run_profile',
       'model_override',
       'attempts',
@@ -169,7 +170,7 @@ describe('simple mode deciders (VM-2199)', () => {
     expect(barActions(task(1, { status: 'cancelled' }), null, 'simple').actions).toEqual(['reopen']);
   });
 
-  it('formFields: simple More fields leave out Mode, Verification, Paths, Max attempts and Run profile; priority words', () => {
+  it('formFields: simple More fields leave out Mode, Verification, Test run, Paths, Max attempts and Run profile; priority words', () => {
     expect([...formFields('expert')]).toEqual([...FORM_FIELDS]);
     expect([...formFields('simple')]).toEqual([
       'type',

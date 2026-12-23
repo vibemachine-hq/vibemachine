@@ -426,6 +426,18 @@ describe('task form (task 63)', () => {
     expect(patchBody(before, { ...before, verification: 'run x.sh ' })).toEqual({});
     expect(patchBody(before, { ...before, verification: '' })).toEqual({ verification: null });
   });
+
+  it('test run (VM-2736): by type sends nothing, a choice is created and patched, back to by type is null', () => {
+    expect(createBody({ ...EMPTY_FORM, title: 'x' })).not.toHaveProperty('test_verification');
+    expect(createBody({ ...EMPTY_FORM, title: 'x', test_run: 'if-needed' }).test_verification).toBe(false);
+    expect(createBody({ ...EMPTY_FORM, title: 'x', test_run: 'always' }).test_verification).toBe(true);
+    const before = formOf(task({ test_verification: false }));
+    expect(before.test_run).toBe('if-needed');
+    expect(patchBody(before, before)).toEqual({});
+    expect(patchBody(before, { ...before, test_run: 'always' })).toEqual({ test_verification: true });
+    expect(patchBody(before, { ...before, test_run: '' })).toEqual({ test_verification: null });
+    expect(formOf(task({})).test_run).toBe('');
+  });
 });
 
 describe('create / edit / move flows against a fake master (task 63)', () => {

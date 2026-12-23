@@ -94,6 +94,8 @@ import {
   sourceLabel,
   taskFlags,
   taskKey,
+  TEST_RUN_LABEL,
+  testRunOf,
   upsert,
 } from './model.js';
 
@@ -821,6 +823,9 @@ export function DrawerBody({
           ) : null}
           {show.has('owner_review') ? (
             <DrawerField label={sections.ownerReviewLabel}>{task.owner_review ? 'required' : 'no'}</DrawerField>
+          ) : null}
+          {show.has('test_run') && task.test_verification != null ? (
+            <DrawerField label="Test run">{TEST_RUN_LABEL[testRunOf(task)].toLowerCase()}</DrawerField>
           ) : null}
           {show.has('run_profile') ? (
             <DrawerField label="Run profile">

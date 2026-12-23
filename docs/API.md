@@ -485,6 +485,12 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   and backticks aside) or all its anchors named (backticked parts and words with a slash, an inner dot, a digit or a
   leading `-`/`--`) — else 409 `verification_unreported` `{task, missing[]}`. The owner, controllers and other run
   modes are not gated.
+- `test_verification` (VM-2736, `vibem task add|set --test-run always|if-needed|by-type`; boolean or `null`): whether
+  the task gets a test run when its runs changed only documents (`task_types.research.write_paths`). `false` = it closes
+  at review without one, `true` = it always gets one, `null` (default) = by its type: research follows
+  `task_types.research.test_verification`, every other type is tested. A change outside those paths, extra checks
+  (`verification`) or anything the master does not know about a run always mean a test run. The owner, controllers and
+  runs may set it; the closing `task.updated` note starts with `No test run: `.
 - `run_profile` (VM-1910, part of VM-1782; `RunProfile | null` on `Task` and `Lane`, optional on `TaskCreate`,
   `TaskPatch`, `LaneCreate`, `LanePatch`): `{account?, model?, effort?, allow_fallback}` — which account, model and
   effort run the task's (the lane's tasks') dev runs. `account` is an account name or `provider:claude` /
