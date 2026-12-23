@@ -6509,3 +6509,11 @@ from sleep, or whose clock was just set, from losing its lock. The node's accoun
 record the boot id and the process's start (Linux), which need no clock. This adds to VM-2034, which left them out
 because they do not help with the process's own pid. On macOS, and for locks of older versions, the time of the lock is
 compared with the start of the process or the boot.
+
+### 2026-12-23 — Backups of chosen parts have a retention of their own (VM-2384)
+
+`backups.keep` and the schedule counted every backup alike, so a daily copy of one part replaced the full ones. A backup
+now counts as a scheduled one only when it holds every part a scheduled one would take; the others are kept `keep` times
+again, apart. So up to twice `keep` directories may lie there. A guard keeps the newest backup of a part that no other
+kept one has: it covers a part that just appeared or a changed `backups.parts`, where older full backups count as
+partial. Parts switched off (transcripts, registry) are not guarded, or their large old copies would never go.

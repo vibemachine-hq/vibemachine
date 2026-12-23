@@ -2139,7 +2139,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'backups.keep': {
       subgroup: 'backups',
       label: 'Backups kept',
-      description: 'The newest backups that are kept; older ones are deleted after each successful backup.',
+      description:
+        'The newest backups that are kept; older ones are deleted after each successful backup. Backups of chosen ' +
+        'parts are counted apart, as many again, so they never push out the scheduled ones.',
       control: num(1, 365),
       effect: 'immediate',
       risk: 'careful',
