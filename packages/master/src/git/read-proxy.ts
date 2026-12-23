@@ -28,13 +28,14 @@ import {
   boundaryCommits,
   checkPush,
   NON_FAST_FORWARD,
-  parsePack,
   parseReceivePack,
   answerCapture,
   parseReportStatus,
+  readRequestPack,
   refusalResponse,
   reportRefusal,
   withNoThin,
+  type ParsedPack,
   type ReceivePackRequest,
 } from './receive-pack.js';
 import type { PushAncestry } from './push-ancestry.js';
@@ -1227,9 +1228,12 @@ async function servePush(
     if (refused.size === 0) return fail(reply, 413, 'too_large', reason);
   } else {
     try {
-      refused = checkPush(req, { branch, maxBlobBytes: limits.maxBlobBytes });
-      const fastForward = await upstreamFastForwards(req, refused, found, push.ancestry);
-      if (fastForward.size) refused = checkPush(req, { branch, maxBlobBytes: limits.maxBlobBytes, fastForward });
+      const rules = { branch, maxBlobBytes: limits.maxBlobBytes, maxBytes: limits.maxBytes };
+      let parsed: Promise<ParsedPack> | undefined;
+      const read = () => (parsed ??= readRequestPack(req, rules)); // unpacked once for all checks
+      refused = await checkPush(req, rules, read);
+      const fastForward = await upstreamFastForwards(req, refused, read, found, push.ancestry);
+      if (fastForward.size) refused = await checkPush(req, { ...rules, fastForward }, read);
     } catch (err) {
       const reason = `the pack could not be checked (${err instanceof Error ? err.message : String(err)})`;
       refused = new Map(req.commands.map((c) => [c.ref, reason]));
@@ -1253,12 +1257,13 @@ async function servePush(
 async function upstreamFastForwards(
   req: ReceivePackRequest,
   refused: ReadonlyMap<string, string>,
+  read: () => Promise<ParsedPack>,
   found: ResolvedUpstream,
   ancestry: PushAncestry | undefined,
 ): Promise<Set<string>> {
   const confirmed = new Set<string>();
   if (!ancestry || !refused.size || [...refused.values()].some((r) => r !== NON_FAST_FORWARD)) return confirmed;
-  const { objects } = req.pack ? parsePack(req.pack) : { objects: new Map() };
+  const { objects } = await read();
   for (const c of req.commands) {
     if (!refused.has(c.ref)) continue;
     if (!(await ancestry(found, c.old, boundaryCommits(objects, c.new)))) return new Set();

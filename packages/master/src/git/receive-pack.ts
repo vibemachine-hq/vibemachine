@@ -15,7 +15,8 @@
  * the reason per ref.
  */
 import { createHash } from 'node:crypto';
-import { gunzipSync, inflateSync } from 'node:zlib';
+import { Readable } from 'node:stream';
+import { createInflate, gunzipSync, inflateSync } from 'node:zlib';
 
 export const ZERO_SHA = '0000000000000000000000000000000000000000';
 
@@ -75,24 +76,42 @@ export function parseReceivePack(body: Buffer): ReceivePackRequest {
 const TYPES = ['', 'commit', 'tree', 'blob', 'tag'] as const;
 type ObjType = 'commit' | 'tree' | 'blob' | 'tag';
 
-export interface PackObject {
-  type: ObjType;
-  data: Buffer;
-}
-
-/** A delta whose base is not in the pack (a thin pack): only its result size and literal inserts are known. */
-export interface ThinDelta {
-  base: string;
-  size: number;
-  inserts: Buffer;
-  /** The literal inserts one by one (a tree delta's new entries, `<mode> <name>\0<sha>`, travel in them). */
-  chunks: Buffer[];
-}
+/** An object of a pack: commits, trees and tags with their data; a blob only as what the checks need of it. */
+export type PackObject =
+  | { type: 'commit' | 'tree' | 'tag'; data: Buffer }
+  | {
+      type: 'blob';
+      size: number;
+      /** The rule of {@link SECRET_RULES} its content matches (not looked for in a blob over the limit). */
+      secret?: string;
+    };
 
 export interface ParsedPack {
   objects: Map<string, PackObject>;
-  thin: ThinDelta[];
+  /** The bases (sha or pack offset) of deltas that do not resolve within the pack: a thin pack. */
+  thin: string[];
+  /** Blobs over the limit whose sha is not known: their size and the blob they are stored as a change to. */
+  oversized: { size: number; base: string }[];
 }
+
+export interface PackLimits {
+  /** A larger blob is never held in memory: it is only hashed, for its name. */
+  maxBlobBytes: number;
+  /** The most the pack and what is kept of it while it is read may take together (`git.push_max_mb`). */
+  maxBytes?: number;
+}
+
+const MiB = 1 << 20;
+/** `git.push_max_mb`'s default, for callers that name no limit. */
+const DEFAULT_MAX_BYTES = 200 * MiB;
+/** Commits, trees and delta bases may take this much even when the pack itself is close to its limit. */
+const MIN_KEPT_BYTES = 32 * MiB;
+/** The most one push may unpack to in total: bounds the time a check takes. */
+export const MAX_UNPACKED_BYTES = 8192 * MiB;
+/** The check lets other work of the master run after about this many unpacked bytes. */
+const YIELD_BYTES = 8 * MiB;
+/** Deltas above this are skipped over as a stream while the pack is indexed. */
+const DELTA_STREAM_BYTES = MiB;
 
 function varint(buf: Buffer, pos: number): [number, number] {
   let result = 0;
@@ -106,110 +125,278 @@ function varint(buf: Buffer, pos: number): [number, number] {
   return [result, pos];
 }
 
-/** Applies a git delta to its base (or, without one, returns the result size and the literal inserts). */
-function applyDelta(
-  delta: Buffer,
-  base: Buffer | undefined,
-): { size: number; data?: Buffer; inserts: Buffer; chunks: Buffer[] } {
+/** The size of a delta's result, from the delta's first bytes. */
+const deltaResultSize = (head: Buffer) => varint(head, varint(head, 0)[1])[0];
+
+/** The result of a git delta on its base, piece by piece (slices of the two); throws unless it has its stated size. */
+function* deltaPieces(delta: Buffer, base: Buffer): Generator<Buffer> {
   const [baseSize, afterBase] = varint(delta, 0);
   const [size, afterSize] = varint(delta, afterBase);
   let pos = afterSize;
-  if (base && base.length !== baseSize) throw new Error('delta base size mismatch');
-  const out = base ? Buffer.alloc(size) : undefined;
-  const inserts: Buffer[] = [];
-  let o = 0;
+  if (base.length !== baseSize) throw new Error('delta base size mismatch');
+  let left = size;
   while (pos < delta.length) {
     const op = delta[pos++]!;
+    let piece: Buffer;
+    let len = 0;
     if (op & 0x80) {
       let off = 0;
-      let len = 0;
       for (let i = 0; i < 4; i++) if (op & (1 << i)) off |= delta[pos++]! << (8 * i);
       for (let i = 0; i < 3; i++) if (op & (1 << (4 + i))) len |= delta[pos++]! << (8 * i);
       off >>>= 0;
       if (len === 0) len = 0x10000;
-      if (out && base) base.copy(out, o, off, off + len);
-      o += len;
+      piece = base.subarray(off, off + len);
     } else if (op > 0) {
-      const chunk = delta.subarray(pos, pos + op);
-      if (out) chunk.copy(out, o);
-      else inserts.push(chunk);
-      o += op;
-      pos += op;
+      len = op;
+      piece = delta.subarray(pos, pos + len);
+      pos += len;
     } else {
       throw new Error('invalid delta opcode');
     }
+    left -= len;
+    if (piece.length !== len || left < 0) throw new Error('delta out of range');
+    yield piece;
   }
-  return { size, ...(out ? { data: out } : {}), inserts: Buffer.concat(inserts), chunks: inserts };
+  if (left !== 0) throw new Error('delta result size mismatch');
 }
 
-const objectSha = (type: string, data: Buffer) =>
-  createHash('sha1').update(`${type} ${data.length}\0`).update(data).digest('hex');
+const objectHash = (type: string, size: number) => createHash('sha1').update(`${type} ${size}\0`);
+const objectSha = (type: string, data: Buffer) => objectHash(type, data.length).update(data).digest('hex');
 
-/** Reads every object of a pack (v2/v3), resolving deltas against objects in the same pack. */
-export function parsePack(pack: Buffer): ParsedPack {
+/** Inflates the object data at `pos` whole, holding no more than its stated `size`; `used` = its bytes in the pack. */
+function inflateAt(pack: Buffer, pos: number, size: number): { data: Buffer; used: number } {
+  const { buffer, engine } = inflateSync(pack.subarray(pos), {
+    info: true,
+    maxOutputLength: Math.max(1, size),
+    // One output buffer of the right size: no second copy, and small objects do not pin a default 16 KiB chunk.
+    chunkSize: Math.max(64, size + 1),
+  }) as unknown as { buffer: Buffer; engine: { bytesWritten: number } };
+  if (buffer.length !== size) throw new Error('object size mismatch');
+  return { data: buffer, used: engine.bytesWritten };
+}
+
+/** Inflates the object data at `pos` piece by piece into `sink`, keeping none of it; returns its bytes in the pack. */
+async function streamAt(pack: Buffer, pos: number, size: number, sink: (piece: Buffer) => void): Promise<number> {
+  const inflate = createInflate({ chunkSize: 64 << 10 });
+  const source = Readable.from(
+    (function* () {
+      for (let p = pos; p < pack.length; p += 64 << 10) yield pack.subarray(p, p + (64 << 10));
+    })(),
+  );
+  let left = size;
+  try {
+    for await (const piece of source.pipe(inflate) as AsyncIterable<Buffer>) {
+      left -= piece.length;
+      if (left < 0) break;
+      sink(piece);
+    }
+  } finally {
+    source.destroy();
+    inflate.destroy();
+  }
+  if (left !== 0) throw new Error('object size mismatch');
+  return inflate.bytesWritten;
+}
+
+/** Where an object's data stands in the pack and its inflated size (of the delta itself for a delta). */
+interface PackEntry {
+  offset: number;
+  dataPos: number;
+  size: number;
+}
+interface DeltaEntry extends PackEntry {
+  base: string;
+  resultSize: number;
+}
+
+let reading: Promise<unknown> = Promise.resolve();
+
+/**
+ * Reads every object of a pack (v2/v3), resolving deltas against objects in the same pack. Commits, trees and tags are
+ * kept; a blob is unpacked, hashed, scanned and dropped, one at a time, and one over `maxBlobBytes` is never held at
+ * all. Throws on a malformed pack and on one that needs more memory or work than allowed. One pack at a time is read,
+ * so pushes at the same moment do not add up.
+ */
+export function parsePack(pack: Buffer, limits: PackLimits): Promise<ParsedPack> {
+  const result = reading.then(() => readPack(pack, limits));
+  reading = result.catch(() => undefined);
+  return result;
+}
+
+async function readPack(pack: Buffer, limits: PackLimits): Promise<ParsedPack> {
   if (pack.subarray(0, 4).toString('latin1') !== 'PACK') throw new Error('not a pack');
   const version = pack.readUInt32BE(4);
   if (version !== 2 && version !== 3) throw new Error(`unsupported pack version ${version}`);
   const count = pack.readUInt32BE(8);
-  let pos = 12;
-  const byOffset = new Map<number, { type: ObjType; data: Buffer }>();
+  const { maxBlobBytes } = limits;
+  const maxKept = Math.max((limits.maxBytes ?? DEFAULT_MAX_BYTES) - pack.length, maxBlobBytes, MIN_KEPT_BYTES);
   const objects = new Map<string, PackObject>();
-  const pending: { offset: number; base: { offset?: number; sha?: string }; delta: Buffer }[] = [];
+  const oversized: ParsedPack['oversized'] = [];
+
+  let kept = 0;
+  const keep = (bytes: number) => {
+    kept += bytes;
+    if (kept > maxKept) throw new Error(`it needs more than ${sizeText(maxKept)} unpacked; push smaller steps`);
+  };
+  let unpacked = 0;
+  let sinceYield = 0;
+  const work = async (bytes: number, what: ObjType | 'delta') => {
+    unpacked += bytes;
+    if (unpacked > MAX_UNPACKED_BYTES) {
+      throw new Error(
+        what === 'blob' && bytes > maxBlobBytes
+          ? `it holds a file of ${sizeText(bytes)}, over the blob limit of ${sizeText(maxBlobBytes)} (git.push_max_blob_mb)`
+          : `it unpacks to more than ${sizeText(MAX_UNPACKED_BYTES)}; push smaller steps`,
+      );
+    }
+    sinceYield += bytes + 4096; // many tiny objects take time too
+    if (sinceYield < YIELD_BYTES) return;
+    sinceYield = 0;
+    await new Promise((r) => setImmediate(r));
+  };
+  /** Records an unpacked object (a blob without its data). */
+  const add = (type: ObjType, data: Buffer): string => {
+    const sha = objectSha(type, data);
+    if (type !== 'blob') objects.set(sha, { type, data });
+    else if (!objects.has(sha)) {
+      const secret = findSecret(data);
+      objects.set(sha, { type, size: data.length, ...(secret ? { secret } : {}) });
+    }
+    return sha;
+  };
+
+  // First pass: every whole object, and where the deltas stand.
+  const roots: (PackEntry & { type: ObjType; sha: string })[] = [];
+  const deltas = new Map<string, DeltaEntry[]>(); // by base: a sha, or `offset <n>`
+  let pos = 12;
   for (let i = 0; i < count; i++) {
-    const start = pos;
+    const offset = pos;
     let byte = pack[pos++]!;
-    const type = (byte >> 4) & 7;
-    while (byte & 0x80) byte = pack[pos++]!;
-    let base: { offset?: number; sha?: string } | undefined;
-    if (type === 6) {
+    const kind = (byte >> 4) & 7;
+    let size = byte & 15;
+    for (let unit = 16; byte & 0x80; unit *= 128) {
+      byte = pack[pos++]!;
+      size += (byte & 0x7f) * unit;
+    }
+    let base: string | undefined;
+    if (kind === 6) {
       byte = pack[pos++]!;
       let off = byte & 0x7f;
       while (byte & 0x80) {
         byte = pack[pos++]!;
         off = (off + 1) * 128 + (byte & 0x7f);
       }
-      base = { offset: start - off };
-    } else if (type === 7) {
-      base = { sha: pack.subarray(pos, pos + 20).toString('hex') };
+      base = `offset ${offset - off}`;
+    } else if (kind === 7) {
+      base = pack.subarray(pos, pos + 20).toString('hex');
       pos += 20;
-    } else if (type < 1 || type > 4) {
-      throw new Error(`unknown pack object type ${type}`);
+    } else if (kind < 1 || kind > 4) {
+      throw new Error(`unknown pack object type ${kind}`);
     }
-    const { buffer, engine } = inflateSync(pack.subarray(pos), { info: true }) as unknown as {
-      buffer: Buffer;
-      engine: { bytesWritten: number };
-    };
-    pos += engine.bytesWritten;
-    if (base) {
-      pending.push({ offset: start, base, delta: buffer });
-    } else {
-      const t = TYPES[type] as ObjType;
-      byOffset.set(start, { type: t, data: buffer });
-      objects.set(objectSha(t, buffer), { type: t, data: buffer });
+    const at = { offset, dataPos: pos, size };
+    if (base !== undefined) {
+      await work(size, 'delta');
+      let head: Buffer = Buffer.alloc(0);
+      if (size > DELTA_STREAM_BYTES) {
+        pos += await streamAt(pack, pos, size, (piece) => {
+          if (head.length < 20) head = Buffer.concat([head, piece.subarray(0, 20)]);
+        });
+      } else {
+        const { data, used } = inflateAt(pack, pos, size);
+        head = data;
+        pos += used;
+      }
+      const entry = { ...at, base, resultSize: deltaResultSize(head) };
+      const same = deltas.get(base);
+      if (same) same.push(entry);
+      else deltas.set(base, [entry]);
+      continue;
+    }
+    const type = TYPES[kind] as ObjType;
+    await work(size, type);
+    if (type === 'blob' && size > maxBlobBytes) {
+      const hash = objectHash(type, size);
+      pos += await streamAt(pack, pos, size, (piece) => void hash.update(piece));
+      objects.set(hash.digest('hex'), { type, size });
+      continue; // refused for its size: deltas on it stay unresolved
+    }
+    if (type !== 'blob') keep(size);
+    const { data, used } = inflateAt(pack, pos, size);
+    pos += used;
+    roots.push({ ...at, type, sha: add(type, data) });
+  }
+
+  // Second pass: the deltas, depth first from their bases, so that only bases with deltas left to resolve are held.
+  interface Base {
+    type: ObjType;
+    sha: string;
+    data: Buffer;
+    next: DeltaEntry[];
+  }
+  const take = (offset: number, sha: string): DeltaEntry[] => {
+    const next: DeltaEntry[] = [];
+    for (const key of [`offset ${offset}`, sha]) {
+      for (const d of deltas.get(key) ?? []) next.push(d);
+      deltas.delete(key);
+    }
+    return next;
+  };
+  /** Unpacks one delta; undefined for a blob over the limit, which nothing can be resolved against. */
+  const resolve = async (d: DeltaEntry, base: Base): Promise<{ sha: string; data: Buffer } | undefined> => {
+    const { type } = base;
+    const over = type === 'blob' && d.resultSize > maxBlobBytes;
+    if (d.size > (type === 'blob' ? maxBlobBytes : maxKept)) {
+      // git stores no delta larger than its result; one too large to hold is not applied, its base tells the file.
+      if (!over) throw new Error('delta larger than its object');
+      oversized.push({ size: d.resultSize, base: base.sha });
+      return undefined;
+    }
+    await work(d.resultSize, type);
+    if (type !== 'blob') keep(d.resultSize);
+    const delta = inflateAt(pack, d.dataPos, d.size).data;
+    if (over) {
+      const hash = objectHash(type, d.resultSize);
+      let hashed = 0;
+      for (const piece of deltaPieces(delta, base.data)) {
+        hash.update(piece);
+        hashed += piece.length;
+        if (hashed < YIELD_BYTES) continue;
+        hashed = 0;
+        await new Promise((r) => setImmediate(r));
+      }
+      objects.set(hash.digest('hex'), { type: 'blob', size: d.resultSize });
+      return undefined;
+    }
+    const data = Buffer.allocUnsafe(d.resultSize);
+    let o = 0;
+    for (const piece of deltaPieces(delta, base.data)) o += piece.copy(data, o);
+    return { sha: add(type, data), data };
+  };
+  for (const root of roots) {
+    const next = take(root.offset, root.sha);
+    if (!next.length) continue;
+    await work(root.size, root.type);
+    const held = (b: Base) => (b.type === 'blob' ? b.data.length : 0); // the others are kept in `objects` anyway
+    const known = objects.get(root.sha);
+    const data = known && known.type !== 'blob' ? known.data : inflateAt(pack, root.dataPos, root.size).data;
+    const stack: Base[] = [{ type: root.type, sha: root.sha, data, next }];
+    keep(held(stack[0]!));
+    while (stack.length) {
+      const base = stack[stack.length - 1]!;
+      const d = base.next.pop()!;
+      if (!base.next.length) {
+        stack.pop();
+        kept -= held(base);
+      }
+      const done = await resolve(d, base);
+      const more = done ? take(d.offset, done.sha) : [];
+      if (!done || !more.length) continue;
+      const child: Base = { type: base.type, ...done, next: more };
+      keep(held(child));
+      stack.push(child);
     }
   }
-  // Deltas may chain (a delta on a delta): resolve until nothing moves.
-  const thin: ThinDelta[] = [];
-  let progress = true;
-  while (pending.length && progress) {
-    progress = false;
-    for (let i = pending.length - 1; i >= 0; i--) {
-      const p = pending[i]!;
-      const baseObj =
-        p.base.offset !== undefined ? byOffset.get(p.base.offset) : p.base.sha ? objects.get(p.base.sha) : undefined;
-      if (!baseObj) continue;
-      const { data } = applyDelta(p.delta, baseObj.data);
-      byOffset.set(p.offset, { type: baseObj.type, data: data! });
-      objects.set(objectSha(baseObj.type, data!), { type: baseObj.type, data: data! });
-      pending.splice(i, 1);
-      progress = true;
-    }
-  }
-  for (const p of pending) {
-    const { size, inserts, chunks } = applyDelta(p.delta, undefined);
-    thin.push({ base: p.base.sha ?? `offset ${p.base.offset}`, size, inserts, chunks });
-  }
-  return { objects, thin };
+  return { objects, thin: [...deltas.values()].flat().map((d) => d.base), oversized };
 }
 
 /** Parents of a commit object. */
@@ -310,14 +497,14 @@ export const SECRET_RULES: readonly { rule: string; pattern: RegExp }[] = [
 function findSecret(data: Buffer): string | undefined {
   // Binary blobs (a NUL in the first 8 KiB) are not scanned, like git's own diff heuristic.
   if (data.subarray(0, 8192).includes(0)) return undefined;
-  const text = data.toString('utf8');
+  // The shapes are ASCII: latin1 finds the same as utf8 and takes one byte per byte whatever the content.
+  const text = data.toString('latin1');
   return SECRET_RULES.find((r) => r.pattern.test(text))?.rule;
 }
 
-export interface PushRules {
+export interface PushRules extends PackLimits {
   /** The only branch the push may update (`vibem/run-<id>`, chats `vibem/chat-<id>`). */
   branch: string;
-  maxBlobBytes: number;
   /**
    * Refs whose update the upstream confirmed as a fast-forward (VM-1999: the old commit is an ancestor of the pack's
    * boundary commits): the in-pack reach check is skipped for them, every other check still applies.
@@ -325,12 +512,24 @@ export interface PushRules {
   fastForward?: ReadonlySet<string>;
 }
 
+/** The parsed pack of a push (an empty one when it has none). */
+export async function readRequestPack(req: ReceivePackRequest, limits: PackLimits): Promise<ParsedPack> {
+  return req.pack ? parsePack(req.pack, limits) : { objects: new Map(), thin: [], oversized: [] };
+}
+
 /** The refusal of a push that does not show the old commit under the new one. */
 export const NON_FAST_FORWARD =
   'non-fast-forward: force pushes are not allowed; merge the remote branch instead of rewriting it';
 
-/** Why each command is refused (empty = the push may go upstream). */
-export function checkPush(req: ReceivePackRequest, rules: PushRules): Map<string, string> {
+/**
+ * Why each command is refused (empty = the push may go upstream). `read` gives the request's parsed pack, for a caller
+ * that needs it too; it is called only when the refs themselves are allowed. Rejects when the pack cannot be read.
+ */
+export async function checkPush(
+  req: ReceivePackRequest,
+  rules: PushRules,
+  read: () => Promise<ParsedPack> = () => readRequestPack(req, rules),
+): Promise<Map<string, string>> {
   const refused = new Map<string, string>();
   const own = `refs/heads/${rules.branch}`;
   for (const c of req.commands) {
@@ -344,10 +543,7 @@ export function checkPush(req: ReceivePackRequest, rules: PushRules): Map<string
   }
   if (refused.size) return refused;
   let parsed: ParsedPack | undefined;
-  const pack = () => {
-    if (!parsed) parsed = req.pack ? parsePack(req.pack) : { objects: new Map(), thin: [] };
-    return parsed;
-  };
+  const pack = async () => (parsed ??= await read());
   for (const c of req.commands) {
     if (c.new === ZERO_SHA) {
       refused.set(c.ref, 'deleting your run branch is not allowed (the platform deletes it after the merge)');
@@ -355,38 +551,36 @@ export function checkPush(req: ReceivePackRequest, rules: PushRules): Map<string
       c.old !== ZERO_SHA &&
       c.old !== c.new &&
       !rules.fastForward?.has(c.ref) &&
-      !reaches(pack().objects, c.new, c.old)
+      !reaches((await pack()).objects, c.new, c.old)
     ) {
       refused.set(c.ref, NON_FAST_FORWARD);
     }
   }
   if (refused.size || !req.pack) return refused;
-  const { objects, thin } = pack();
+  const { objects, thin, oversized } = await pack();
   const paths = blobPaths(objects);
-  const mb = sizeText;
   const problems: string[] = [];
   // A thin delta (its base is an object the upstream has) cannot be judged: its result is only known from the base,
   // so a secret whose distinctive part is copied from the base would pass (VM-1271). The proxy advertises `no-thin`
-  // ({@link withNoThin}), so git sends full objects; a pack that still holds thin deltas is refused before any scan.
-  if (thin.length) {
+  // ({@link withNoThin}), so git sends full objects; a pack that still holds thin deltas is refused for them. With a blob
+  // over the limit, deltas on that blob are unresolved too: the push is then refused for the blob, by name.
+  const over = (obj: PackObject) => obj.type === 'blob' && obj.size > rules.maxBlobBytes;
+  if (thin.length && !oversized.length && ![...objects.values()].some(over)) {
     const reason = `refused by the push checks: the pack has ${thin.length} thin ${thin.length === 1 ? 'delta' : 'deltas'} (objects sent as changes to objects of the remote), which cannot be checked for secrets; push without thin packs (git push --no-thin)`;
     for (const c of req.commands) refused.set(c.ref, reason);
     return refused;
   }
+  // The path from the pushed trees (a full pack has every new tree), else how to find it.
+  const nameOf = (sha: string) =>
+    paths.get(sha) ?? `blob ${sha.slice(0, 12)} (git log --all --find-object=${sha.slice(0, 12)} names its file)`;
+  const tooBig = (name: string, size: number) =>
+    `${name}: ${sizeText(size)} is over the blob limit of ${sizeText(rules.maxBlobBytes)} (git.push_max_blob_mb)`;
   for (const [sha, obj] of objects) {
     if (obj.type !== 'blob') continue;
-    // The path from the pushed trees (a full pack has every new tree), else how to find it.
-    const name =
-      paths.get(sha) ?? `blob ${sha.slice(0, 12)} (git log --all --find-object=${sha.slice(0, 12)} names its file)`;
-    if (obj.data.length > rules.maxBlobBytes) {
-      problems.push(
-        `${name}: ${mb(obj.data.length)} is over the blob limit of ${mb(rules.maxBlobBytes)} (git.push_max_blob_mb)`,
-      );
-      continue;
-    }
-    const secret = findSecret(obj.data);
-    if (secret) problems.push(`${name}: looks like a secret (rule ${secret})`);
+    if (over(obj)) problems.push(tooBig(nameOf(sha), obj.size));
+    else if (obj.secret) problems.push(`${nameOf(sha)}: looks like a secret (rule ${obj.secret})`);
   }
+  for (const { size, base } of oversized) problems.push(tooBig(`another version of ${nameOf(base)}`, size));
   if (problems.length) {
     const reason = `refused by the push checks: ${problems.slice(0, 5).join('; ')}${problems.length > 5 ? `; … ${problems.length - 5} more` : ''}`;
     for (const c of req.commands) refused.set(c.ref, reason);
