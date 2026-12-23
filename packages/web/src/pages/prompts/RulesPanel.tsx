@@ -223,6 +223,7 @@ function RuleCard({
               <ProvenanceBadge source={layer} /> {project ? 'This project' : 'Every project'}
             </span>
             <textarea
+              data-edit-tracked
               aria-label={`Rules: ${section.title}`}
               value={draft}
               rows={Math.max(3, Math.min(20, draft.split('\n').length + 1))}

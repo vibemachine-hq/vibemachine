@@ -35,6 +35,7 @@ import {
   type SkillRow,
 } from './model.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
+import { useHoldReload } from '../../lib/update.js';
 
 type KindFilter = 'all' | SkillKind;
 const FILTERS: { key: KindFilter; label: string }[] = [
@@ -349,6 +350,7 @@ function SkillEditor({
     onUnsaved(unsaved);
     return () => onUnsaved(false);
   }, [unsaved, onUnsaved]);
+  useHoldReload(unsaved);
   const problem = editable ? contentProblem(content) : null;
   const rename = editable ? renameOf(content, skill?.name) : null;
   useEffect(() => setDiff(false), [skill?.id]);
@@ -625,6 +627,7 @@ function SkillEditor({
             {editingFile ? (
               <textarea
                 aria-label={`File ${tab}`}
+                data-edit-tracked
                 value={files[tab]}
                 disabled={!editable}
                 rows={Math.min(28, Math.max(12, files[tab]!.split('\n').length + 1))}
@@ -640,6 +643,7 @@ function SkillEditor({
             ) : editable ? (
               <textarea
                 aria-label="SKILL.md"
+                data-edit-tracked
                 value={content}
                 rows={Math.min(28, Math.max(12, content.split('\n').length + 1))}
                 spellCheck={false}

@@ -11,6 +11,7 @@
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { AttachmentDraft } from './attachmentsModel.js';
+import { useHoldReload } from '../lib/update.js';
 
 export const DRAFT_PREFIX = 'vm-draft:';
 export const DRAFT_MAX_AGE_MS = 30 * 86_400_000;
@@ -230,10 +231,12 @@ export function writeTabDraft(scope: string | undefined, text: string | null): v
 
 /**
  * Keeps a page's unsaved edits (`text`, null = none) while it is open, so leaving it through a link, Back or a reload
- * loses nothing; read them back with `readTabDraft` on mount. While `unsaved`, closing the tab asks first.
+ * loses nothing; read them back with `readTabDraft` on mount. While `unsaved`, closing the tab asks first
+ * and the page does not reload itself after an update (VM-2682).
  */
 export function useTabDraft(scope: string | undefined, text: string | null, unsaved = text !== null): void {
   useEffect(() => writeTabDraft(scope, text), [scope, text]);
+  useHoldReload(unsaved);
   useEffect(() => {
     if (!unsaved) return;
     const onUnload = (e: BeforeUnloadEvent) => {

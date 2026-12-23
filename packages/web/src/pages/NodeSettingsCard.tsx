@@ -28,6 +28,7 @@ import { Card, CardHeader, ErrorLine } from '../ui/kit.js';
 import { Button, Dialog, Segmented, TagListEditor, Toggle } from './controls.js';
 import { NodeMountsPanel } from './NodeMountsPanel.js';
 import { STICKY_SAVE_BAR } from '../ui/phoneBars.js';
+import { useHoldReload } from '../lib/update.js';
 
 /** The sections of the Settings tab (VM-220), in order; Mounts & env (VM-135) has its own lists. */
 export const NODE_SETTING_SECTIONS = [
@@ -230,6 +231,7 @@ export function NodeSettingsCard({
         : s.rows.length > 0,
     );
   const changed = NODE_SETTINGS.filter((m) => drafts[m.key] !== undefined);
+  useHoldReload(changed.length > 0);
   const parsed = changed.map((m) => ({ meta: m, result: parseSettingInput(m, drafts[m.key]!) }));
   const invalid = parsed.some((p) => 'error' in p.result);
   const applies = [...new Set(changed.map((m) => m.applies))];
