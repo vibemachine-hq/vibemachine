@@ -457,11 +457,19 @@ export function SecretDialog({
   const [name, setName] = useState(replacing?.name ?? initialName ?? '');
   const [value, setValue] = useState('');
   const [scoped, setScoped] = useState<string[]>(replacing?.project_ids ?? []);
+  const [scopeTouched, setScopeTouched] = useState(false);
+  const changeScope = (ids: string[]) => {
+    setScoped(ids);
+    setScopeTouched(true);
+  };
   const current = existing.find((s) => s.name === name);
+  // The API keeps the projects when they are left out. That is right only for a typed name that happens to exist, with
+  // a scope nobody touched; otherwise what the dialog shows is sent, an empty list too (VM-2464).
+  const keepsScope = !project && !replacing && !scopeTouched;
   const put = useMutation({
     mutationFn: () => {
       const project_ids = project ? [...new Set([...(current?.project_ids ?? []), project.id])] : scoped;
-      return api.ops.putSecret({ body: { name, value, ...(project || project_ids.length ? { project_ids } : {}) } });
+      return api.ops.putSecret({ body: { name, value, ...(keepsScope ? {} : { project_ids }) } });
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['secrets'] });
@@ -527,7 +535,9 @@ export function SecretDialog({
             <p className="text-[12px] text-tx2">
               {scoped.length
                 ? 'Injected as an environment variable into the runs of:'
-                : 'By name only — stays on the master; repos, accounts and MCP servers refer to it. Add projects to inject it into their runs.'}
+                : keepsScope && current?.project_ids.length
+                  ? `Stays with the runs of ${current.project_ids.map((id) => projects.data?.find((p) => p.id === id)?.slug ?? id.slice(-6)).join(', ')}. Projects chosen here replace them.`
+                  : 'By name only — stays on the master; repos, accounts and MCP servers refer to it. Add projects to inject it into their runs.'}
             </p>
             <span className="flex flex-wrap items-center gap-1.5">
               {scoped.map((id) => (
@@ -540,7 +550,7 @@ export function SecretDialog({
                     type="button"
                     aria-label={`Remove ${projects.data?.find((p) => p.id === id)?.slug ?? id}`}
                     className="inline-flex size-5 items-center justify-center rounded hover:bg-s2"
-                    onClick={() => setScoped(scoped.filter((x) => x !== id))}
+                    onClick={() => changeScope(scoped.filter((x) => x !== id))}
                   >
                     <X size={12} aria-hidden="true" />
                   </button>
@@ -550,7 +560,7 @@ export function SecretDialog({
                 <select
                   aria-label="Add a project"
                   value=""
-                  onChange={(e) => e.target.value && setScoped([...scoped, e.target.value])}
+                  onChange={(e) => e.target.value && changeScope([...scoped, e.target.value])}
                   className="h-7 rounded border border-bd bg-s1 px-1.5 text-[12px] text-tx2 max-md:h-11"
                 >
                   <option value="">+ project</option>
