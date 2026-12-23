@@ -23,6 +23,7 @@ import {
   EmptyState,
   ModePill,
   Note,
+  QueryRefreshError,
   RunPlacePills,
   RunStatusPill,
   StatusPill,
@@ -134,9 +135,9 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
   if (inOtherProject(project, q.data)) {
     return <OwnProjectRedirect owner={q.data!.project_id} what="This run" hrefOf={(p) => runHref(p, runId)} />;
   }
-  if (q.error) {
-    // A malformed id in the URL (400 on the params) is as missing as an unknown one.
-    const missing = isNotFound(q.error) || (q.error instanceof ApiError && q.error.status === 400);
+  // A malformed id in the URL (400 on the params) is as missing as an unknown one.
+  const missing = isNotFound(q.error) || (q.error instanceof ApiError && q.error.status === 400);
+  if (q.error && (!q.data || missing)) {
     return (
       <EmptyState title={missing ? 'Run not found' : 'Run not loaded'}>
         {/* The title already says "not found"; the body says what is there instead of repeating it (VM-413). */}
@@ -177,6 +178,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
   };
   return (
     <div className="flex min-w-0 flex-col gap-3 max-md:gap-2">
+      <QueryRefreshError what="this run" q={q} />
       <header className="flex flex-col gap-1.5 max-md:gap-1">
         <div className="flex flex-wrap items-center gap-2">
           <Link

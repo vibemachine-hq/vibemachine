@@ -11,7 +11,7 @@ import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
 import { SortTh, useTableSort } from '../../ui/sort.js';
-import { Card, CardHeader, EmptyState, Note, Pill, type Tone } from '../../ui/kit.js';
+import { Card, CardHeader, EmptyState, Note, Pill, QueryRefreshError, type Tone } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { fileSize } from '../workbench/model.js';
 import { ImageCompare } from '../workbench/FileViewer.js';
@@ -87,7 +87,7 @@ const kindLabel = (k: Artifact['kind']) => k.replace('_', ' ');
 
 export function RunArtifacts({ run, project }: { run: Run; project: Project }) {
   const q = useRunArtifacts(run.id);
-  if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  if (q.error && !q.data) return <Note tone="red">{errorMessage(q.error)}</Note>;
   if (!q.data) return <Note>Loading…</Note>;
   const items = q.data;
   if (items.length === 0) {
@@ -111,6 +111,7 @@ export function RunArtifacts({ run, project }: { run: Run; project: Project }) {
   const shots = screenshotsOf(items);
   return (
     <div className="flex min-w-0 flex-col gap-3">
+      <QueryRefreshError what="the artifacts" q={q} />
       {reports.map((a) => (
         <TestReportCard key={a.id} artifact={a} />
       ))}

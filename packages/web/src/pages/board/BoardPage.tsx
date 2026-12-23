@@ -62,7 +62,18 @@ import { ago, plural } from '../../ui/format.js';
 import { SortCell, statusRank, useTableSort } from '../../ui/sort.js';
 import { runProfileSet } from '@vibem/shared';
 import { RunProfileBadge } from '../../ui/RunProfile.js';
-import { Card, Chip, EmptyState, LoadError, Note, Pill, StatusPill, statusTone, toneVar } from '../../ui/kit.js';
+import {
+  Card,
+  Chip,
+  EmptyState,
+  LoadError,
+  Note,
+  Pill,
+  QueryRefreshError,
+  StatusPill,
+  statusTone,
+  toneVar,
+} from '../../ui/kit.js';
 import { useFillHeight } from '../../ui/fill.js';
 import { SHEET_LABEL, SHEET_ROW, SHEET_ROW_ON, Sheet } from '../../ui/Sheet.js';
 import { LANDSCAPE_QUERY, PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
@@ -463,6 +474,7 @@ export function BoardPage({
                       {moved}
                     </p>
                     {started ? <StartedNote project={project} run={started} /> : null}
+                    <QueryRefreshError what="the tasks" q={tasks} />
                     {tasks.error && !tasks.data ? (
                       <LoadError
                         what="the tasks"
@@ -470,8 +482,6 @@ export function BoardPage({
                         retrying={tasks.isFetching}
                         onRetry={() => void tasks.refetch()}
                       />
-                    ) : tasks.error ? (
-                      <Note tone="red">{errorMessage(tasks.error)}</Note>
                     ) : tasks.isPending ? (
                       <Note>Loading tasks…</Note>
                     ) : all.length === 0 ? (
