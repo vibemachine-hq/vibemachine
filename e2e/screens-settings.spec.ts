@@ -706,7 +706,7 @@ test('settings: about, updates and backups', async ({ page }, info) => {
       const box = (await write.boundingBox())!;
       await write.hover({ position: { x: box.width * (1 - 6.25 / 24), y: box.height / 2 } });
       await expect(card.getByTestId('db-history-at')).toHaveText(/^\d{1,2}:\d{2}|^yesterday/);
-      await expect(card.getByTestId('db-history-write')).toHaveText(/^\d{2} ms$/);
+      await expect(card.getByTestId('db-history-write')).toHaveText(/^\d+(\.\d+)? ms$/); // the newest point may be this master's own sample
       await card.getByRole('region', { name: 'Write transaction p95 history' }).screenshot({
         path: join(SHOTS, info.project.name, 'db-write-p95.png'),
       });

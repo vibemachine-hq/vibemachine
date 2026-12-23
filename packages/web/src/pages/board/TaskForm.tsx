@@ -4,21 +4,21 @@
  * backlog. Edits send only the changed fields with If-Match on the version the dialog opened at; a conflict says so
  * and offers to reload. Under the type: which run mode takes it (VM-1618) and, for a side mode, a hint when the text
  * asks for code changes (no block). The run profile (VM-1913): account, model, effort and fallback of its dev runs.
- * Closing it with changed fields asks first (VM-2529).
+ * Closing it with changed fields asks first (VM-2529). The fields scroll between the header and the bottom row; the
+ * ones most tasks leave alone sit under More fields, which counts what is set there (VM-2745).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   codeChangeHint,
   taskRoute,
-  taskRouteText,
   type MilestoneView,
   type Project,
   type TaskTypeRouting,
   type Task,
 } from '@vibem/shared';
-import { X } from 'lucide-react';
+import { ChevronRight, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { onOwnScrollbar } from '../../ui/scrollbar.js';
+import { flushSync } from 'react-dom';
 import { isTopModal, useModal } from '../../ui/useModal.js';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { RunProfileFields, useProfileAccounts } from '../../ui/RunProfile.js';
@@ -36,7 +36,9 @@ import {
   formFields,
   formOf,
   formProblem,
+  moreFieldsSet,
   priorityOption,
+  routeSentence,
   TASK_MODES,
   TASK_TYPES,
   TEST_RUN_LABEL,
@@ -52,8 +54,12 @@ const input =
 const textarea =
   'min-h-24 w-full min-w-0 rounded-md border border-bd bg-bg px-2.5 py-2 text-[13px] text-tx placeholder:text-tx3';
 
-/** The input class with a red border on an invalid field (VM-418, DESIGN §4: field errors at the field). */
-const bad = (on: boolean) => (on ? input.replace('border-bd', 'border-red') : input);
+/** The title: one line that grows to three, then scrolls; as high as an input while it is one line (VM-2745). */
+const titleArea =
+  'block min-h-9 max-h-[calc(3lh+16px)] w-full min-w-0 resize-none overflow-y-auto rounded-md border border-bd bg-bg px-2.5 py-[7px] text-[13px] text-tx [field-sizing:content] placeholder:text-tx3 max-md:min-h-11 max-md:max-h-[calc(3lh+24px)] max-md:py-[11px]';
+
+/** A field's class with a red border on an invalid field (VM-418, DESIGN §4: field errors at the field). */
+const bad = (on: boolean, field = input) => (on ? field.replace('border-bd', 'border-red') : field);
 
 function Row({
   label,
@@ -108,17 +114,24 @@ export function TaskRouteNote({
   type,
   text,
   modes,
+  id,
+  className = '',
 }: {
   type: string;
   text: string;
   modes: Record<string, Partial<TaskTypeRouting>> | undefined;
+  /** Of the sentence, for the Type field's description. */
+  id?: string;
+  className?: string;
 }) {
   if (!modes) return null;
   const route = taskRoute(type, modes);
   const hint = codeChangeHint(type, text, route);
   return (
-    <div className="-mt-1 flex min-w-0 flex-col gap-1" data-testid="task-route">
-      <p className="break-words text-[11px] text-tx3">{taskRouteText(type, route)}</p>
+    <div className={`-mt-2 flex min-w-0 flex-col gap-1 ${className}`} data-testid="task-route">
+      <p id={id} className="break-words text-[11px] text-tx3">
+        {routeSentence(type, route)}
+      </p>
       {hint ? (
         <p role="note" className="break-words text-[12px] text-yellow">
           {`The text asks for code changes, removals or migrations: ${route.kind ?? route.mode} work only files them as dev tasks. ` +
@@ -145,7 +158,7 @@ export function TaskFormDialog({
   milestones: MilestoneView[];
   onClose: () => void;
   onSaved: (t: Task) => void;
-  /** Simple mode: start with More fields open (an invalid field there opens it too). */
+  /** Start with More fields open (an invalid field there opens it too). */
   openMore?: boolean;
 }) {
   const client = useQueryClient();
@@ -159,16 +172,15 @@ export function TaskFormDialog({
   }));
   const [form, setForm] = useState<TaskForm>(base.form);
   const [invalid, setInvalid] = useState<{ field: FormField; message: string } | null>(null);
-  const title = useRef<HTMLInputElement>(null);
+  const title = useRef<HTMLTextAreaElement>(null);
   const labels = useRef<HTMLInputElement>(null);
   const maxAttempts = useRef<HTMLInputElement>(null);
-  // Simple mode (VM-1779, onboarding audit VM-1749): title, description, acceptance and priority; "More fields" opens
-  // the rest: type, size, milestone, labels, dependencies, parent, Check before done and Start in. Mode, verification,
-  // test run, paths, max attempts and the run profile are expert only (VM-2199).
+  // Always open: title, description, acceptance, type, priority, size and milestone; "More fields" opens the rest
+  // (VM-2745). Simple mode (VM-1779) keeps only priority of that row and has the others under More fields; mode,
+  // verification, test run, paths, max attempts and the run profile are expert only (VM-2199).
   const simple = useSimple();
   const mode = simple ? 'simple' : 'expert';
   const [more, setMore] = useState(openMore);
-  const full = !simple || more || (!!invalid && invalid.field !== 'title');
   const fields = formFields(mode);
   // A stored value simple mode does not show but refuses (max attempts of an old task): show its field to fix it.
   const shows = (k: Parameters<typeof fields.has>[0]) =>
@@ -216,12 +228,16 @@ export function TaskFormDialog({
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const problem = formProblem(form);
-    setInvalid(problem);
     if (!problem) {
+      setInvalid(null);
       save.mutate({ form });
       return;
     }
-    // Move to the field at fault: focus it and bring it into view (on phones the form is taller than the screen).
+    // Move to the field at fault: focus it and bring it into view. One under More fields must be rendered first.
+    flushSync(() => {
+      setInvalid(problem);
+      if (problem.field !== 'title') setMore(true);
+    });
     const el = { title, labels, max_attempts: maxAttempts }[problem.field].current;
     el?.focus({ preventScroll: true });
     el?.scrollIntoView({ block: 'center' });
@@ -237,14 +253,83 @@ export function TaskFormDialog({
   const invalidProps = (field: FormField) =>
     invalid?.field === field ? { 'aria-invalid': true, 'aria-describedby': `${f(fieldId[field])}-err` } : {};
 
+  const setCount = moreFieldsSet(form, mode, !base.task);
+  const typeField = (
+    <Row label="Type" htmlFor={f('type')}>
+      <select
+        id={f('type')}
+        value={form.type}
+        onChange={(e) => set('type', e.target.value as TaskForm['type'])}
+        className={input}
+        aria-describedby={simple || !modes ? undefined : f('route')}
+      >
+        {TASK_TYPES.map((t) => (
+          <option key={t} value={t}>
+            {t}
+          </option>
+        ))}
+      </select>
+    </Row>
+  );
+  const priorityField = (
+    <Row label="Priority" htmlFor={f('prio')}>
+      <select
+        id={f('prio')}
+        value={form.priority}
+        onChange={(e) => set('priority', Number(e.target.value))}
+        className={input}
+      >
+        {[0, 1, 2, 3].map((p) => (
+          <option key={p} value={p}>
+            {priorityOption(p, mode)}
+          </option>
+        ))}
+      </select>
+    </Row>
+  );
+  const sizeField = (
+    <Row label="Size" htmlFor={f('size')}>
+      <select
+        id={f('size')}
+        value={form.size}
+        onChange={(e) => set('size', e.target.value as TaskForm['size'])}
+        className={input}
+        title="S runs on the cheaper model, L with more effort (model policy)"
+      >
+        {(['S', 'M', 'L'] as const).map((z) => (
+          <option key={z} value={z}>
+            {z === 'S' ? 'S small' : z === 'M' ? 'M medium' : 'L large'}
+          </option>
+        ))}
+      </select>
+    </Row>
+  );
+  const milestoneField = (
+    <Row label="Milestone" htmlFor={f('ms')}>
+      <select
+        id={f('ms')}
+        value={form.milestone_id}
+        onChange={(e) => set('milestone_id', e.target.value)}
+        className={input}
+      >
+        <option value="">None</option>
+        {milestones.map((m) => (
+          <option key={m.id} value={m.id}>
+            {`${m.key} ${m.title}`}
+          </option>
+        ))}
+      </select>
+    </Row>
+  );
+
   return (
     <div
       ref={root}
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 pt-[6vh] max-md:p-0"
+      className="fixed inset-0 z-50 flex items-start justify-center p-4 pt-[6vh] max-md:p-0"
       style={{ background: 'var(--scrim)' }}
       onMouseDown={(e) => {
-        // The backdrop scrolls a long form: a press on its scrollbar scrolls (VM-2642).
-        if (e.target !== e.currentTarget || onOwnScrollbar(e.currentTarget, e.clientX)) return;
+        // Only the backdrop: the fields scroll inside the form, so their scrollbar is not on it (VM-2642).
+        if (e.target !== e.currentTarget) return;
         // The press must not take the focus away from the question it opens.
         e.preventDefault();
         requestClose();
@@ -256,9 +341,9 @@ export function TaskFormDialog({
         aria-labelledby={f('title-h')}
         onSubmit={submit}
         noValidate
-        className="flex w-full max-w-[600px] flex-col rounded-lg border border-bd bg-s1 shadow-xl max-md:min-h-full max-md:rounded-none max-md:border-0"
+        className="flex max-h-full w-full max-w-[600px] flex-col rounded-lg border border-bd bg-s1 shadow-xl max-md:h-full max-md:rounded-none max-md:border-0"
       >
-        <header className="flex items-center justify-between gap-2 border-b border-bd px-5 py-3 max-md:px-4">
+        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-bd px-5 py-3 max-md:px-4">
           <h2 id={f('title-h')} className="min-w-0 truncate text-[16px] font-[650]">
             {base.task ? `Edit ${base.task.key}` : 'New task'}
           </h2>
@@ -271,16 +356,23 @@ export function TaskFormDialog({
             <X size={16} aria-hidden="true" />
           </button>
         </header>
-        <div className="flex flex-col gap-3 px-5 py-4 max-md:px-4">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4 max-md:px-4">
           <Row label="Title" htmlFor={f('title')} error={errorOf('title')}>
-            <input
+            <textarea
               id={f('title')}
               ref={title}
               value={form.title}
+              rows={1}
               maxLength={200}
-              onChange={(e) => set('title', e.target.value)}
+              onChange={(e) => set('title', e.target.value.replace(/\s*[\r\n]+\s*/g, ' '))}
+              onKeyDown={(e) => {
+                // One line of text that wraps: Enter sends the form, as in an input.
+                if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                e.preventDefault();
+                if (!save.isPending) e.currentTarget.form?.requestSubmit();
+              }}
               placeholder="What should be done"
-              className={bad(!!errorOf('title'))}
+              className={bad(!!errorOf('title'), titleArea)}
               {...invalidProps('title')}
             />
           </Row>
@@ -302,94 +394,42 @@ export function TaskFormDialog({
               className={textarea}
             />
           </Row>
-          {full ? null : (
-            <div className="grid grid-cols-3 gap-3 max-md:grid-cols-2">
-              <Row label="Priority" htmlFor={f('prio')}>
-                <select
-                  id={f('prio')}
-                  value={form.priority}
-                  onChange={(e) => set('priority', Number(e.target.value))}
-                  className={input}
-                >
-                  {[0, 1, 2, 3].map((p) => (
-                    <option key={p} value={p}>
-                      {priorityOption(p, mode)}
-                    </option>
-                  ))}
-                </select>
-              </Row>
+          {simple ? (
+            <div className="grid grid-cols-3 gap-3 max-md:grid-cols-2">{priorityField}</div>
+          ) : (
+            <div className="grid grid-cols-4 gap-3 max-md:grid-cols-2">
+              {typeField}
+              {priorityField}
+              {/* Right under Type: below the row of four, on phones below its own row of two. */}
+              <TaskRouteNote
+                id={f('route')}
+                type={form.type}
+                text={[form.title, form.description, form.acceptance].join('\n')}
+                modes={modes}
+                className="order-last col-span-full max-md:order-none"
+              />
+              {sizeField}
+              {milestoneField}
             </div>
           )}
-          {full ? (
+          <button
+            type="button"
+            aria-expanded={more}
+            onClick={() => setMore(!more)}
+            className="inline-flex min-h-9 items-center gap-1 self-start text-[13px] text-blue hover:underline max-md:min-h-11"
+          >
+            <ChevronRight size={14} aria-hidden="true" className={more ? 'rotate-90' : ''} />
+            {setCount ? `More fields · ${setCount} set` : 'More fields'}
+          </button>
+          {more ? (
             <>
-              <div className="grid grid-cols-3 gap-3 max-md:grid-cols-2">
-                <Row label="Type" htmlFor={f('type')}>
-                  <select
-                    id={f('type')}
-                    value={form.type}
-                    onChange={(e) => set('type', e.target.value as TaskForm['type'])}
-                    className={input}
-                  >
-                    {TASK_TYPES.map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
-                </Row>
-                <Row label="Priority" htmlFor={f('prio')}>
-                  <select
-                    id={f('prio')}
-                    value={form.priority}
-                    onChange={(e) => set('priority', Number(e.target.value))}
-                    className={input}
-                  >
-                    {[0, 1, 2, 3].map((p) => (
-                      <option key={p} value={p}>
-                        {priorityOption(p, mode)}
-                      </option>
-                    ))}
-                  </select>
-                </Row>
-                <Row label="Size" htmlFor={f('size')}>
-                  <select
-                    id={f('size')}
-                    value={form.size}
-                    onChange={(e) => set('size', e.target.value as TaskForm['size'])}
-                    className={input}
-                    title="S runs on the cheaper model, L with more effort (model policy)"
-                  >
-                    {(['S', 'M', 'L'] as const).map((z) => (
-                      <option key={z} value={z}>
-                        {z === 'S' ? 'S small' : z === 'M' ? 'M medium' : 'L large'}
-                      </option>
-                    ))}
-                  </select>
-                </Row>
-                <Row label="Milestone" htmlFor={f('ms')}>
-                  <select
-                    id={f('ms')}
-                    value={form.milestone_id}
-                    onChange={(e) => set('milestone_id', e.target.value)}
-                    className={input}
-                  >
-                    <option value="">None</option>
-                    {milestones.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {`${m.key} ${m.title}`}
-                      </option>
-                    ))}
-                  </select>
-                </Row>
-              </div>
-              {simple ? null : (
-                // Which run mode takes the type: a run-mode concept, expert only (VM-2199).
-                <TaskRouteNote
-                  type={form.type}
-                  text={[form.title, form.description, form.acceptance].join('\n')}
-                  modes={modes}
-                />
-              )}
+              {simple ? (
+                <div className="grid grid-cols-3 gap-3 max-md:grid-cols-2">
+                  {typeField}
+                  {sizeField}
+                  {milestoneField}
+                </div>
+              ) : null}
               {shows('mode') ? (
                 <div className="flex flex-col gap-1">
                   <span className="text-[12px] text-tx2">Mode</span>
@@ -530,54 +570,49 @@ export function TaskFormDialog({
                 </div>
               ) : null}
             </>
-          ) : (
-            <div>
-              <button
-                type="button"
-                onClick={() => setMore(true)}
-                className="inline-flex min-h-9 items-center text-[13px] text-blue hover:underline max-md:min-h-11"
-              >
-                More fields
-              </button>
-            </div>
-          )}
-          {duplicates ? (
-            <div role="alert" className="flex flex-col gap-1.5 text-[13px]" data-testid="duplicate-warning">
-              <p className="text-yellow">This looks like an open task. Create it anyway?</p>
-              <ul className="flex flex-col gap-1">
-                {duplicates.map((c) => (
-                  <li key={c.key} className="flex min-w-0 gap-2">
-                    <a
-                      href={taskHref({ project_slug: project.slug, key: c.key })}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="shrink-0 font-mono text-blue hover:underline"
-                    >
-                      {c.key}
-                    </a>
-                    <span className="min-w-0 break-words">{c.title}</span>
-                    <span className="shrink-0 text-tx3">{c.status}</span>
-                  </li>
-                ))}
-              </ul>
-              <div>
-                <Button onClick={() => save.mutate({ form, allowDuplicate: true })} disabled={save.isPending}>
-                  Create anyway
-                </Button>
-              </div>
-            </div>
-          ) : save.error ? (
-            <p role="alert" className="text-[13px] text-red">
-              {conflict ? 'The task changed while you were editing. ' : errorMessage(save.error)}
-              {conflict ? (
-                <button type="button" onClick={reload} className="text-blue hover:underline">
-                  Reload it (your changes are dropped)
-                </button>
-              ) : null}
-            </p>
           ) : null}
         </div>
-        <footer className="mt-auto flex justify-end gap-2 border-t border-bd px-5 py-3 max-md:px-4">
+        {/* Outside the scrolling fields: the answer to Create or Save shows wherever they are scrolled to. */}
+        {duplicates || save.error ? (
+          <div className="max-h-[40dvh] shrink-0 overflow-y-auto border-t border-bd px-5 py-3 max-md:px-4">
+            {duplicates ? (
+              <div role="alert" className="flex flex-col gap-1.5 text-[13px]" data-testid="duplicate-warning">
+                <p className="text-yellow">This looks like an open task. Create it anyway?</p>
+                <ul className="flex flex-col gap-1">
+                  {duplicates.map((c) => (
+                    <li key={c.key} className="flex min-w-0 gap-2">
+                      <a
+                        href={taskHref({ project_slug: project.slug, key: c.key })}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="shrink-0 font-mono text-blue hover:underline"
+                      >
+                        {c.key}
+                      </a>
+                      <span className="min-w-0 break-words">{c.title}</span>
+                      <span className="shrink-0 text-tx3">{c.status}</span>
+                    </li>
+                  ))}
+                </ul>
+                <div>
+                  <Button onClick={() => save.mutate({ form, allowDuplicate: true })} disabled={save.isPending}>
+                    Create anyway
+                  </Button>
+                </div>
+              </div>
+            ) : save.error ? (
+              <p role="alert" className="text-[13px] text-red">
+                {conflict ? 'The task changed while you were editing. ' : errorMessage(save.error)}
+                {conflict ? (
+                  <button type="button" onClick={reload} className="text-blue hover:underline">
+                    Reload it (your changes are dropped)
+                  </button>
+                ) : null}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+        <footer className="flex shrink-0 justify-end gap-2 border-t border-bd px-5 py-3 max-md:px-4">
           {/* The shared Button styles (VM-424): the same Cancel / primary pair as every other dialog. */}
           <Button onClick={requestClose}>Cancel</Button>
           <Button kind="primary" type="submit" disabled={save.isPending}>
