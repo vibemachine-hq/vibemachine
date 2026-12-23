@@ -191,9 +191,10 @@ export function rangeStart(range: UsageRange, now: number): string {
   return new Date(Math.floor(now / step) * step - (count - 1) * step).toISOString();
 }
 
-function bucketLabel(at: number, by: UsageReport['by']): string {
+/** The axis label of a bucket: days are UTC days, so named in UTC (VM-2540); hours in the browser's time zone. */
+export function bucketLabel(at: number, by: UsageReport['by']): string {
   const d = new Date(at);
-  if (by === 'day') return d.toLocaleDateString('en-GB', { month: 'short', day: 'numeric' });
+  if (by === 'day') return d.toLocaleDateString('en-GB', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 }
 
