@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { armedSide, gestureAxis, swipeActions, swipeOffset, type SwipeItem } from './swipe.js';
-import { inOverlay } from './SwipeRow.js';
+import { inOverlay, inTextField } from './SwipeRow.js';
 
 const base: SwipeItem = {
   id: '01JITEM0000000000000000001',
@@ -165,5 +165,11 @@ describe('swipe row overlays (VM-1075)', () => {
     expect(inOverlay(el() as unknown as EventTarget)).toBe(false);
     expect(inOverlay(null)).toBe(false);
     expect(inOverlay({} as EventTarget)).toBe(false);
+  });
+  it('a press or drag in a text field is the field’s own: no selection mode, no swipe (VM-2658)', () => {
+    expect(inTextField(el('textarea') as unknown as EventTarget)).toBe(true);
+    expect(inTextField(el('[contenteditable="true"]') as unknown as EventTarget)).toBe(true);
+    expect(inTextField(el('button') as unknown as EventTarget)).toBe(false);
+    expect(inTextField(null)).toBe(false);
   });
 });
