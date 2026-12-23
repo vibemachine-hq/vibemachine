@@ -2,12 +2,14 @@
  * Notes of a task in the drawer (task VM-879): append-only, signed remarks and evidence that runs, controllers and the
  * owner add to any task of the project (`vibem task note`), newest first — who (the run's mode and short id, linked to
  * the run), when, the text. The owner adds one with the composer below the list. Notes are never edited or deleted.
+ * Render it with `key={task.id}`: an add in flight or its error belongs to one task.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Project, Task, TaskNote } from '@vibem/shared';
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
+import { useDraft } from '../../ui/drafts.js';
 import { entityHref } from '../../ui/EntityLink.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { ErrorLine, ModePill } from '../../ui/kit.js';
@@ -40,7 +42,8 @@ export function TaskNotes({
     queryKey: taskNotesKey(task.id),
     queryFn: async () => (await api.ops.getTaskNotes({ params: { id: task.id } })).items,
   });
-  const [text, setText] = useState('');
+  // Each task keeps its own unsent note (VM-2622): it can never end up on the next task opened in the drawer.
+  const [text, setText] = useDraft(`task-note:${task.id}`);
   const add = useMutation({
     mutationFn: () => api.ops.addTaskNote({ params: { id: task.id }, body: { text: text.trim() } }),
     onSuccess: () => {
