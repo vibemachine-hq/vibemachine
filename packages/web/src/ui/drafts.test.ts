@@ -7,7 +7,10 @@ import {
   DRAFT_PREFIX,
   draftMatches,
   draftTargets,
+  dropDraft,
   hasDraft,
+  keepDraft,
+  newChatDraft,
   pruneDrafts,
   readDraft,
   registerComposer,
@@ -43,6 +46,28 @@ describe('composer drafts (VM-83)', () => {
     writeDraft('controller:P1', '   ', 2, s);
     expect(s.map.has(`${DRAFT_PREFIX}controller:P1`)).toBe(false);
     expect(hasDraft('controller:P1', s)).toBe(false);
+  });
+
+  it('leaves a message with its files for another composer, and drops both once sent (VM-2593)', async () => {
+    const s = kv();
+    const files = new Map<string, unknown>();
+    const store = {
+      put: async (t: string, d: unknown) => void files.set(t, d),
+      delete: async (t: string) => void files.delete(t),
+    } as unknown as DraftAttachmentStore;
+    const target = newChatDraft('P1');
+    const photo = { id: 'a', name: 'tv.png' } as never;
+    await keepDraft(target, 'clean up the TV', [photo], s, store);
+    expect(readDraft(target, s)).toBe('clean up the TV');
+    expect(files.get(target)).toEqual([photo]);
+    // The dot of the project's chats shows it.
+    expect(draftMatches(draftTargets(s), ['chat:P1:'])).toBe(true);
+    await dropDraft(target, s, store);
+    expect(hasDraft(target, s)).toBe(false);
+    expect(files.size).toBe(0);
+    const broken = { put: () => Promise.reject(new Error('quota')) } as unknown as DraftAttachmentStore;
+    await keepDraft(target, 'text stays', [photo], s, broken);
+    expect(readDraft(target, s)).toBe('text stays');
   });
 
   it('a full storage never throws; unreadable entries read as empty', () => {

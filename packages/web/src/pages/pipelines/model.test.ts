@@ -178,6 +178,30 @@ describe('pipelines page model (VM-990)', () => {
     expect(conditionsText(c)).toBe('data.to = verified, done\ndata.n = 3\ndata.ok = true\ndata.x = null');
   });
 
+  it('a variable with several lines survives an edit of another one (VM-2617)', () => {
+    const env = { CERT: '-----BEGIN-----\nabc="x"\\y\n-----END-----\n', B: '2' };
+    const text = kvText(env);
+    expect(text.split('\n')).toHaveLength(2);
+    expect(parseKv(text)).toEqual(env);
+    expect(parseKv(`${text}1\nC=3`)).toEqual({ ...env, B: '21', C: '3' });
+    // Every value reads back as it was, also one that looks quoted; ordinary quotes stay part of the value.
+    for (const v of ['"a"', '"a\\nb"', ' "a\\nb"', '"\\"a\\\\nb\\""', '"', '', 'a\r\nb', '\n', '{"a":"\\n"}'])
+      expect(parseKv(kvText({ A: v }))).toEqual({ A: v });
+    expect(kvText({ A: '"a"' })).toBe('A="a"');
+  });
+
+  it('keeps a condition value as typed when a number would change it (VM-2617)', () => {
+    expect(parseConditions('data.v = 2.05\ndata.w = 2.10\ndata.n = 0042\ndata.sha = 0042ab, 7')).toEqual({
+      'data.v': 2.05,
+      'data.w': '2.10',
+      'data.n': '0042',
+      'data.sha': ['0042ab', 7],
+    });
+    let text = '';
+    for (const c of 'data.version = 2.05') text = linesText(parseConditions(text + c), conditionsText);
+    expect(text).toBe('data.version = 2.05');
+  });
+
   it('names the first line it cannot read and keeps the typed text (VM-2580)', () => {
     expect(linesProblem(parseConditions('data.branch: main'))).toMatch(/^Line 1: write path = value/);
     expect(linesProblem(parseConditions('data.to = done\n\ndata.n ='))).toMatch(/^Line 3: data.n needs a value/);

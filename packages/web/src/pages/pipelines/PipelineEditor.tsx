@@ -288,7 +288,12 @@ export function PipelineEditor({
             />
             <RulesSection rules={draft.rules} onChange={(r) => set('rules', r)} />
             <Section title="Variables and secrets">
-              <Row label="Variables" help="KEY=value per line; steps get them as environment variables.">
+              <Row
+                label="Variables"
+                help={
+                  'KEY=value per line; steps get them as environment variables. Several lines: KEY="first\\nsecond".'
+                }
+              >
                 <TextLines
                   label="Variables"
                   value={linesText(draft.vars, kvText)}
@@ -1106,7 +1111,7 @@ function StepForm({
           {cost}
         </p>
       ) : null}
-      <Row label="Env" help="KEY=value per line, for this step only.">
+      <Row label="Env" help={'KEY=value per line, for this step only. Several lines: KEY="first\\nsecond".'}>
         <TextLines
           label="Step env"
           value={linesText(step.env, kvText)}

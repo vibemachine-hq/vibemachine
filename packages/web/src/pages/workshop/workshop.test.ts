@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { currentTab, projectTabs } from '../ProjectPage.js';
 import { attachedRepos, shortRemote } from './WorkshopSide.js';
-import { repoNameOf, workshopName } from './NewWorkshop.js';
+import { afterFailure, repoNameOf, workshopName } from './NewWorkshop.js';
 import type { Repo, Schedule } from '@vibem/shared';
 import {
   inputsText,
@@ -21,6 +21,13 @@ describe('workshop UI (task 331)', () => {
     expect(workshopName('  ')).toBe('');
     expect(workshopName('Налаштувати роутер, щоб гостьова мережа')).toBe('Налаштувати роутер, щоб гостьова мережа');
     expect(workshopName('x'.repeat(80)).length).toBeLessThanOrEqual(60);
+  });
+
+  it('says what is left to do after a failed step, with the repos not attached (VM-2593)', () => {
+    expect(afterFailure([])).toBe(
+      'Try again goes on from the failed step. Open workshop keeps your message there as a draft.',
+    );
+    expect(afterFailure(['tool', 'docs'])).toMatch(/Not attached yet: tool, docs\.$/);
   });
 
   it('names attached repos after their URL', () => {

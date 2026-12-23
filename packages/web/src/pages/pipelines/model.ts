@@ -329,20 +329,46 @@ export function lineProblems(d: Draft): string[] {
   return out;
 }
 
-/** `KEY=value` lines → a record (the first `=` splits); a line without a key and `=` is its {@link linesProblem}. */
+/** The string `text` is the JSON form of (`"a\nb"`), else null. */
+function unquoted(text: string): string | null {
+  if (!/^".*"$/.test(text)) return null;
+  try {
+    const v: unknown = JSON.parse(text);
+    return typeof v === 'string' ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A value that does not fit its line as it is (VM-2617): it has line breaks, or it reads like the quoted form of such a
+ * value. Only these are written quoted, with `\n`; any other value, quotes included, is the text after the `=`.
+ */
+function needsQuotes(value: string): boolean {
+  if (/[\r\n]/.test(value)) return true;
+  const inner = unquoted(value);
+  return inner !== null && needsQuotes(inner);
+}
+
+/**
+ * `KEY=value` lines → a record (the first `=` splits; a value with line breaks: {@link needsQuotes}); a line without a
+ * key and `=` is its {@link linesProblem}.
+ */
 export function parseKv(text: string): Record<string, string> {
   return parseLines<Record<string, string>>(text, {}, (line, out) => {
     const i = line.indexOf('=');
     const k = line.slice(0, Math.max(0, i)).trim();
     if (!k) return 'write KEY=value';
-    out[k] = line.slice(i + 1);
+    const v = line.slice(i + 1);
+    const inner = unquoted(v);
+    out[k] = inner !== null && needsQuotes(inner) ? inner : v;
     return null;
   });
 }
 
 export function kvText(rec: Record<string, string> | undefined): string {
   return Object.entries(rec ?? {})
-    .map(([k, v]) => `${k}=${v}`)
+    .map(([k, v]) => `${k}=${needsQuotes(v) ? JSON.stringify(v) : v}`)
     .join('\n');
 }
 
@@ -373,10 +399,21 @@ export function headersText(h: Record<string, string | { secret: string }> | und
     .join('\n');
 }
 
-/** Conditions (`if`) as `path = value` lines; `a, b` is a list of values; numbers, true/false and null typed. */
+/**
+ * Conditions (`if`) as `path = value` lines; `a, b` is a list of values; numbers, true/false and null typed. A number
+ * that would not read back as typed (`2.10`, `0042`: versions, hashes) stays text (VM-2617).
+ */
 export function parseConditions(text: string): Record<string, unknown> {
   const scalar = (s: string): unknown =>
-    s === 'true' ? true : s === 'false' ? false : s === 'null' ? null : /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : s;
+    s === 'true'
+      ? true
+      : s === 'false'
+        ? false
+        : s === 'null'
+          ? null
+          : /^-?\d+(\.\d+)?$/.test(s) && String(Number(s)) === s
+            ? Number(s)
+            : s;
   return parseLines<Record<string, unknown>>(text, {}, (line, out) => {
     const m = /^\s*([^\s=]+)\s*=(.*)$/.exec(line);
     if (!m) return 'write path = value (e.g. data.branch = main)';
