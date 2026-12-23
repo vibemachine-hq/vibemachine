@@ -101,7 +101,7 @@ const MUTATING: RegExp[] = [
   // Inline interpreter code that writes, deletes or spawns (python3 -c "open('/etc/fstab','w')", node -e "fs.rmSync(…)").
   /\b(python[23]?(\.\d+)?|node|perl|ruby|php)\s+(-\S+\s+)*-[ce]\b[\s\S]*(open\s*\([^)]*['"][wax+]|\.write|writeFile|appendFile|unlink|remove|rmtree|rmSync|rmdir|rename|chmod|chown|mkdir|truncate|symlink|copy|move|system\s*\(|subprocess|popen|exec|spawn|shutil|\bkill\b)/i,
   /\b(tar\s+\S*x|unzip|patch)\b/,
-  /\bcurl\b[^|;&\n]*\s(-o|-O|--output|--remote-name)\b/,
+  /\bcurl\b[^|;&\n]*\s(-O\b|--remote-name\b|(-o|--output)\b(?![ =]*(\/dev\/null|-)(\s|$|[;&|)])))/,
   /\bwget\b(?![^|;&\n]*\s-(q?O-|O\s*-))/,
   /\bdd\s+[^|;&\n]*\bof=/,
   // Containers.
@@ -179,7 +179,7 @@ const DANGER_COMMANDS: Record<ProvisionDanger, RegExp[]> = {
     /\bnetplan\s+(apply|try|set|generate)\b|\b(ifdown|ifup|wg-quick|dhclient\s+-r)\b/,
     /\bip\s+(-\S+\s+)*(link|l|addr|address|a|route|r|rule|ru|neigh|n|tunnel|xfrm)\s+(set|add|del|delete|flush|change|replace|append)\b/,
     /\btailscale\s+(down|logout|up|set)\b|\bzerotier-cli\s+(leave|join)\b/,
-    /\bsystemctl\s+(--\S+\s+)*(stop|disable|mask|restart|reload|kill|isolate)\s+(.*\s)?\S*(ssh|network|NetworkManager|networkd|resolved|wpa_supplicant|wg-quick|wireguard|tailscale|zerotier|firewalld|ufw|nftables|iptables|netplan|connman|dhcpcd)/,
+    /\bsystemctl\s+([^|;&\n]*\s)?(stop|disable|mask|restart|reload|kill|isolate)\s+(.*\s)?\S*(ssh|network|NetworkManager|networkd|resolved|wpa_supplicant|wg-quick|wireguard|tailscale|zerotier|firewalld|ufw|nftables|iptables|netplan|connman|dhcpcd)/,
     /\b(service)\s+\S*(ssh|network|networking|NetworkManager|firewalld|ufw)\S*\s+(stop|restart|reload)\b/,
     /\b(sshd?\s+-[fT]?\s*.*-o|passwd\s+-[ld]|usermod\s+(.*\s)?-[Le])\b/,
     // Killing the daemons remote access depends on.
