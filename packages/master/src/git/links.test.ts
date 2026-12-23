@@ -264,6 +264,7 @@ it('sameRepository: another owner, server or a reused name is another repository
   expect(await sameRepository(git, 'http://git.fake/vibem/old-shop.git', to)).toBe(false);
   expect(await sameRepository(git, 'http://git.fake/other/new-shop.git', to)).toBe(false);
   expect(await sameRepository(git, 'http://elsewhere.example.com/vibem/new-shop.git', to)).toBe(false);
+  expect(await sameRepository(git, 'gitea:o/x', 'gitea:o/x')).toBe(true);
   expect(await sameRepository(git, 'ssh://git@git.fake:2222/vibem/new-shop.git', to)).toBe(true);
 });
 

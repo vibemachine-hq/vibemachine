@@ -29,6 +29,7 @@ const normalize = (remote: string) => normalizeRemote(remote) ?? normalizeSshRem
  * repo renamed there. A provider that is unavailable throws; any other refusal counts as "it does not say so".
  */
 export async function sameRepository(git: RepoLookup, from: string, to: string): Promise<boolean> {
+  if (from === to) return true;
   const a = normalize(from);
   const b = normalize(to);
   if (!a || !b) return false;
