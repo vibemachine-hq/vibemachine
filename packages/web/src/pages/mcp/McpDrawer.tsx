@@ -23,6 +23,7 @@ import { ConnectionResultView, TestConnection, type ConnectionTestState } from '
 import {
   createBody,
   formProblems,
+  hiddenInstall,
   INSTALL_KINDS,
   MCP_KEY,
   mcpChecksKey,
@@ -362,6 +363,17 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
                       </Labeled>
                     </div>
                   </div>
+                  {form.installStored?.kind === form.installKind &&
+                  Object.keys(hiddenInstall(form.installStored)).length ? (
+                    <p className="text-[11px] [overflow-wrap:anywhere] text-tx3">
+                      {`Kept as stored: ${Object.keys(hiddenInstall(form.installStored)).join(', ')}.`}
+                      {form.installStored.sha256 &&
+                      (form.installVersion.trim() !== (form.installStored.version ?? '') ||
+                        form.installPackage.trim() !== (form.installStored.package ?? ''))
+                        ? ' The sha256 is of the stored version: another version or package fails its check until the sha256 is changed too (PATCH /mcp in the API).'
+                        : null}
+                    </p>
+                  ) : null}
                   <Labeled label="Command">
                     <input
                       aria-label="Command"
@@ -372,7 +384,10 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
                       className={`${input} font-mono`}
                     />
                   </Labeled>
-                  <Labeled label="Arguments" hint="One per line.">
+                  <Labeled
+                    label="Arguments"
+                    hint={'One per line; with a line break or empty as a JSON string: "a\\nb", "".'}
+                  >
                     <textarea
                       aria-label="Arguments"
                       value={form.args}
