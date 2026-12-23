@@ -6319,6 +6319,12 @@ owner answered. `waitsForDevWork` now asks the rules of the test selection (`dep
 and a cancelled merge task nobody replaced count as waiting for the owner too. A blocker that is in progress or waits
 for a test run still counts, as decided with VM-2037.
 
+### 2026-12-23 — A task revert leaves out a link that would form a cycle (VM-2247)
+
+An edit with such a link is refused (400). A revert restores many fields at once, so it leaves out only that link, as it
+already does for links to deleted tasks, and says so in the event's summary. An undo of several tasks judges a link by
+what the other tasks get back, so turning two links round and undoing it restores both.
+
 ### 2026-12-23 — A recurring pause point does not fire again after a master restart or an import (VM-2244)
 
 Whether a recurring point's condition already held was known in memory only, so the first task event after a restart
@@ -6335,3 +6341,12 @@ provider, so nodes of an older version are counted right too. A total lower than
 one turn is a smaller error than counting a whole conversation again. A run from before this change has no remembered
 total: its usage so far stands for it, so its next turn may add too little; from then on the total is
 remembered. Recorded usage is not corrected afterwards.
+
+### 2026-12-23 — The outcome of a replaced account credential does not touch the new one (VM-2249)
+
+A session still running with the old vault credential marked the account invalid again after the owner had stored a fresh
+one. The master now compares the credential the session got (its SHA-256, in memory) with the stored one, which also
+covers `vibem secret set` and sessions that woke up with the new credential. After a master restart the run's start
+against the new column `accounts.credential_at` decides. Spent credits and successes of the old credential are ignored
+too. Usage limits still count whichever credential reports them: they belong to the provider account and reset by
+themselves.

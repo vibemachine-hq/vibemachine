@@ -532,6 +532,8 @@ export const accounts = sqliteTable(
     plan_source: text('plan_source').$type<'provider' | 'owner'>(),
     /** Last time the provider accepted the credential (VM-2189: a key check, a session, a Test); null = never. */
     checked_at: text('checked_at'),
+    /** When the owner last replaced the credential (VM-2249); null = never since the account was added. */
+    credential_at: text('credential_at'),
   },
   (t) => [uniqueIndex('accounts_name_uq').on(t.name)],
 );

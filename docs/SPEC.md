@@ -1236,7 +1236,11 @@ master (its heartbeat's `agent_memory.with_master`), `node` for every other node
 column beside the hardware line (arch · cores · RAM) under the name.
 *Cordon reasons (task VM-450):* `cordon_reason` says who cordoned a node and so who lifts it — `protocol_mismatch` (the
 master, on an incompatible hello; lifted by the next compatible hello), `owner` (`POST /nodes/:id/cordon`, `vibem node
-cordon`; survives reconnects and mismatches), `drain`, `auto_update`, `update_plan` and `image_update` (the manual node update, VM-448) (lifted by that update only);
+cordon`; survives reconnects and mismatches), `drain`, `auto_update`, `update_plan` and `image_update` (the `node.update` job, VM-448): lifted by
+that update when it ends, also when the node is offline then. An update cordon nothing owns any more is lifted by the
+master (VM-2260): at its start `update_plan`, and `image_update` without a queued or running job, the latter also with
+every auto-update tick. A `node.update` job that a master shutdown queued again keeps its cordon and waits up to 10 min
+for its node to reconnect;
 null when not cordoned (any other status clears it). `POST /nodes/:id/uncordon` (`vibem node uncordon`, the node page's
 Uncordon button; owner and global controller) lifts any cordon or drain; an incompatible node is cordoned again on its
 next hello. Cordons from before the reason existed count as `protocol_mismatch` (migration 0077).
@@ -1693,6 +1697,12 @@ that cannot be read) is shown in the dialog and nothing is added until the owner
 list and a session that authenticated set it too; a new credential clears it. An `ok` account nothing has proven yet
 (no `checked_at`, no completed node login, no provider-reported limits) shows `not checked` instead of `ok`, and its
 integration health stays `unknown`; placement still uses it.
+**Replaced credential** (VM-2249): a session keeps the vault credential it started with. When the owner stores a fresh
+one (or another secret, or sets a refused account back to ok: `credential_at`), a refused login, spent credits or a
+success of a session still on the old one changes nothing on the account, as with limits (VM-1796); so does a login
+check or a Test under way during the change. The master remembers which credential each session got; after a master
+restart a run that started before `credential_at` counts as on the old one. A session that got the new credential and is
+refused turns the account `invalid` as usual.
 
 ### 4.10 Memory
 `id, project_id, kind (decision|fact|run_summary|state|note), title, body, tags[], task_ids[], source (agent|owner|
@@ -2986,7 +2996,8 @@ dev|test|merge] [--global]`.
   published as `task.merged`; then the task goes to `review`. A conflict (another task merged in between) changes
   nothing, files no merge task and answers 409 `merge_conflict {repo, files}`: the task stays `in_progress` and the run
   resolves it in its own branch and reviews again. Each repo merges on its own (repos merged already stay recorded);
-  a recorded or already contained sha answers `up_to_date`, so a repeated review is safe. The answer waits ≤ 2 min
+  a recorded or already contained sha answers `up_to_date`, so a repeated review is safe. A merge the server's rules
+  refuse answers `error` with the server's text, never a conflict (VM-2250); the run-end merge files the blocked task. The answer waits ≤ 2 min
   (else 503 `merge_pending`; the merge goes on and is recorded). Not merged per task, the review goes on and the work
   merges when the run ends, as before: untrusted runs (`held`, the hold below applies at the end), repos with
   `integration: pull_request` (one pull request per run), repos VibeMachine cannot merge itself, a blocking secret scan
@@ -3086,7 +3097,9 @@ dev|test|merge] [--global]`.
   in `review` get a dependency on that merge task (VM-529): their work is not on `merge_to` until it is merged, so test
   runs wait for it (a merge task in `review` or `done` satisfies it). A merge the remote refuses (VM-2183,
   `mergeRefusedByRemote`: branch protection, rulesets, a pre-receive hook, a credential without push to `merge_to`;
-  not a moved `merge_to` or a network error) files the same merge task in `backlog` with label `merge-blocked` (the
+  not a moved `merge_to` or a network error; the providers' own merge APIs say it with the result `refused` and the
+  server's text, VM-2250: GitHub's 409 other than "Merge conflict", GitLab's missing approval or required pipeline,
+  Gitea's branch protection, Bitbucket's 400) files the same merge task in `backlog` with label `merge-blocked` (the
   remote's message and the fixes; no run starts it before the owner makes it ready), the run's review tasks depend on
   it and get a `merge blocked: <repo> — …` note on top of their handoff, and one `health` inbox item per repo (key
   `merge-refused:<project>:<repo>`) names `merge_to`, the message and the fixes: let the VibeMachine user push to
@@ -5693,6 +5706,10 @@ those fields change; `tasks.delete` or `milestones.edit` to undo a creation; `mi
 (§17.45.6). A project's status is never restored: it moves only through the project's own actions. Nothing in a trashed
 project is reverted (409 `project_deleted`). An undo skips such items with the reason, in the preview too; an undo by a
 caller that is denied `tasks.history_revert` is refused (403).
+A restored task follows the rules of an edit (VM-2247): a link to a deleted task or milestone is left out, and so is one
+that would form a cycle (a task whose old parent does not fit keeps its present one; the event's summary names what was
+left out). The milestones and parents it leaves or joins are updated as after an edit. An undo of several tasks judges each link by what
+the others get back, and decides what to skip before it writes anything.
 Settings › Recent changes (VM-1751): the global and project Settings pages list the layer's per-key changes between
 consecutive versions (key, before → after, who, when, optional reason; newest first) with a Revert on each key's newest change, and
 a "Changed <when> by <who> · Revert" line under each changed field. That Revert sets one key back with an ordinary

@@ -85,6 +85,11 @@ export type MergeBranchResult =
   | { status: 'up_to_date' }
   /** `head` does not merge cleanly; `files` = the files it changes (the conflicts are among them). */
   | { status: 'conflict'; files: string[] }
+  /**
+   * The server does not let `head` into `base` (VM-2250): branch protection, a ruleset, a missing approval or check, no
+   * right to merge. Nothing changed and no merge run can solve it; `message` = the server's text.
+   */
+  | { status: 'refused'; message: string }
   /** The repo, `head` or `base` does not exist. */
   | { status: 'missing'; message: string };
 

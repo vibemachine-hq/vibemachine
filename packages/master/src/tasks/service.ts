@@ -371,6 +371,12 @@ const RUN_LOCKED_FIELDS = [
  * Tasks (SPEC §4.3): CRUD with dependency/parent/milestone validation, the status machine with role rules,
  * attempts → blocked, handoff, assumptions, bulk operations. Every change is a `task.*` event.
  */
+/** Fields of an older version to write back; the status moves through the actions instead. */
+export type TaskRestore = Omit<Parameters<Repositories['tasks']['update']>[1], 'status'>;
+
+/** Links tasks are about to get, by task id. */
+export type PlannedLinks = ReadonlyMap<string, Pick<Task, 'depends_on' | 'parent_id'>>;
+
 export class TaskService {
   constructor(private readonly opts: TaskServiceOptions) {}
 
@@ -1935,14 +1941,8 @@ export class TaskService {
         `${task.key} updated (${fields.join(', ')})${note ? `: ${note}` : ''}`,
         note ? { fields, note } : { fields },
       );
-      if (task.milestone_id && task.milestone_id !== updated.milestone_id) {
-        this.opts.milestoneTouched?.(task.milestone_id, who.actor);
-      }
     }
-    // Moved under a parent in review: the parent leaves review (task VM-247).
-    if (updated.parent_id && updated.parent_id !== task.parent_id) this.reopenParent(updated.parent_id, updated);
-    // Detached or moved away (VM-1312): the old parent completes when that was its last open subtask.
-    if (task.parent_id && updated.parent_id !== task.parent_id) this.settleParent(task.parent_id, updated, 'moved');
+    this.afterMove(task, updated, who);
     // A design filed for a task later (or a task turned into a design for one) makes the asking task wait, as on
     // create (VM-544).
     if (
@@ -1954,6 +1954,60 @@ export class TaskService {
     }
     if (statusSet) return this.setStatus(updated, patch.status!, patch.reason!.trim(), who);
     return updated.type !== task.type ? this.handBackOnTypeChange(updated, task.type, who) : updated;
+  }
+
+  /** What the milestone and the parents a task left or joined need after a write of its links (edit or restore). */
+  private afterMove(before: Task, task: Task, who: TaskActor): void {
+    if (before.milestone_id && before.milestone_id !== task.milestone_id) {
+      this.opts.milestoneTouched?.(before.milestone_id, who.actor);
+    }
+    if (before.parent_id === task.parent_id) return;
+    // Moved under a parent in review: the parent leaves review (task VM-247).
+    if (task.parent_id) this.reopenParent(task.parent_id, task);
+    // Detached or moved away (VM-1312): the old parent completes when that was its last open subtask.
+    if (before.parent_id) this.settleParent(before.parent_id, task, 'moved');
+  }
+
+  /**
+   * Writes the fields of an older version back (history revert and undo, SPEC §17.18) by the rules of an edit
+   * (VM-2247). A link that no longer fits is left out and named in the summary: one to a deleted task or milestone, and
+   * one the tasks' present links do not allow (the task then keeps its present parent). `planned`: links of the tasks
+   * the same undo restores after this one, which count instead of their present ones.
+   */
+  restore(task: Task, values: TaskRestore, who: TaskActor, why: string, planned?: PlannedLinks): Task {
+    return this.atomic(() => {
+      const { depends_on, parent_id, milestone_id, ...fields } = values;
+      const links: Partial<Pick<Task, 'depends_on' | 'parent_id' | 'milestone_id'>> = {};
+      const left: string[] = [];
+      if (depends_on !== undefined) {
+        links.depends_on = depends_on.filter((id) => {
+          const dep = this.repos.tasks.get(id);
+          if (dep && !this.reaches([id], task.id, planned)) return true;
+          if (dep) left.push(`dependency ${dep.key}`);
+          return false;
+        });
+      }
+      if (parent_id !== undefined) {
+        const parent = parent_id ? this.repos.tasks.get(parent_id) : undefined;
+        const fits = (id: string | null) => !id || !this.isBelow(id, task.id, planned);
+        links.parent_id = parent?.id ?? null;
+        if (parent && !fits(parent.id)) {
+          left.push(`parent ${parent.key}`);
+          links.parent_id = fits(task.parent_id) ? task.parent_id : null;
+        }
+      }
+      if (milestone_id !== undefined) {
+        links.milestone_id = milestone_id && this.repos.milestones.get(milestone_id) ? milestone_id : null;
+      }
+      const updated = this.repos.tasks.update(task.id, { ...fields, ...links }) ?? task;
+      const note = left.length ? ` (left out, it would form a cycle: ${left.join(', ')})` : '';
+      this.publish('task.updated', updated, who, `${task.key} ${why}${note}`, {
+        fields: Object.keys(values),
+        reverted: true,
+      });
+      this.afterMove(task, updated, who);
+      return this.repos.tasks.get(task.id) ?? updated;
+    });
   }
 
   /**
@@ -3343,8 +3397,8 @@ export class TaskService {
     return ids;
   }
 
-  /** Whether `target` is reachable from `start` along depends_on edges. */
-  private reaches(start: string[], target: string): boolean {
+  /** Whether `target` is reachable from `start` along depends_on edges (`planned` ones instead of a task's own). */
+  private reaches(start: string[], target: string, planned?: PlannedLinks): boolean {
     const seen = new Set<string>();
     let frontier = start;
     while (frontier.length > 0) {
@@ -3352,8 +3406,21 @@ export class TaskService {
       frontier.forEach((id) => seen.add(id));
       frontier = this.repos.tasks
         .getMany(frontier)
-        .flatMap((t) => t.depends_on)
+        .flatMap((t) => planned?.get(t.id)?.depends_on ?? t.depends_on)
         .filter((id) => !seen.has(id));
+    }
+    return false;
+  }
+
+  /** Whether `id` is `ancestor` or one of its descendants. Ends on stored parents that already form a loop, too. */
+  private isBelow(id: string, ancestor: string, planned?: PlannedLinks): boolean {
+    const seen = new Set<string>();
+    let cur: string | null | undefined = id;
+    while (cur && !seen.has(cur)) {
+      if (cur === ancestor) return true;
+      seen.add(cur);
+      const links: Pick<Task, 'parent_id'> | undefined = planned?.get(cur) ?? this.repos.tasks.get(cur);
+      cur = links?.parent_id;
     }
     return false;
   }
@@ -3370,14 +3437,8 @@ export class TaskService {
     if (!parent || parent.project_id !== projectId) {
       throw new HttpError(400, 'validation_failed', `parent ${ref.slice(0, 64)} is not a task of this project`);
     }
-    if (selfId) {
-      for (
-        let cur: Task | undefined = parent;
-        cur;
-        cur = cur.parent_id ? this.repos.tasks.get(cur.parent_id) : undefined
-      ) {
-        if (cur.id === selfId) throw new HttpError(400, 'validation_failed', 'parent would form a cycle');
-      }
+    if (selfId && this.isBelow(parent.id, selfId)) {
+      throw new HttpError(400, 'validation_failed', 'parent would form a cycle');
     }
     return parent.id;
   }
