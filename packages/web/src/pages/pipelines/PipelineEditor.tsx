@@ -607,8 +607,8 @@ function TriggerFields({
             onChange={(e) => onChange({ ...t, to: e.target.value as 'verified' | 'done' })}
             className={`${SELECT} md:w-32`}
           >
-            <option value="verified">verified</option>
             <option value="done">done</option>
+            <option value="verified">verified</option>
           </select>
           {field('milestone', 'milestone (any)')}
           {field('task_type', 'type (any)')}
@@ -618,6 +618,12 @@ function TriggerFields({
             onChange={(labels) => onChange({ ...t, labels })}
             placeholder="labels (any)"
           />
+          {t.to === 'verified' ? (
+            <span className="basis-full text-[12px] text-yellow">
+              Only tasks with Owner review stop at verified; every other task goes straight to done and does not start
+              this pipeline.
+            </span>
+          ) : null}
         </>
       );
     case 'milestone_done':

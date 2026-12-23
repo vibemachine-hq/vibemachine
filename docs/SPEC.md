@@ -9053,7 +9053,8 @@ log like automations (§17.11; the consumer starts at the newest event, never re
 - `manual` — the UI's Run, `vibem pipeline run <name> [--from-step N] [--var k=v]`, the controller; runs only when
   `runs_may_run` is on (`vibem pipeline run <name> --wait`).
 - `task {to: verified|done, labels?, type?, milestone?}` — a task reaches the status (`task.updated` with `data.to`,
-  `task.done`).
+  `task.done`). Only tasks with `owner_review` stop at `verified`, the others go straight to `done`: the editor offers
+  `done` first and says so at `verified` (VM-2603).
 - `milestone_done {milestone?}` — `milestone.done`.
 - `merge {repo?, branch?}` — once per pipeline at `run.integrated` for real moves during review or run end
   (VM-1998). In trigger order, the first matching moved repo satisfying the conditions supplies the new head
