@@ -3,6 +3,7 @@ import {
   applyMergePatch,
   ConfigValidationError,
   EXPLICIT_NULL,
+  storedAsPatch,
   pruneEmptyObjects,
   getConfigPath,
   mergeConfig,
@@ -428,6 +429,16 @@ describe('explicit null in a layer (task 463)', () => {
     const v = validateConfigOverrides(doc);
     expect(v.ok).toBe(false);
     if (!v.ok) expect(v.errors[0]?.path).toBe('git.poll_minutes');
+  });
+
+  it('storedAsPatch: a stored layer used as a patch arrives as it is, nulls included (VM-2246)', () => {
+    const layer = { budget: { daily_usd: null }, gates: ['deploy', null], schedule: { quiet_hours: null, x: 1 } };
+    expect(storedAsPatch(layer)).toEqual({
+      budget: { daily_usd: EXPLICIT_NULL },
+      gates: ['deploy', null],
+      schedule: { quiet_hours: EXPLICIT_NULL, x: 1 },
+    });
+    expect(applyMergePatch({ budget: { daily_usd: 5 } }, storedAsPatch(layer))).toEqual(layer);
   });
 
   it('a marker with other keys is an ordinary object', () => {
