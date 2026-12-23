@@ -31,6 +31,11 @@ import type {
 import { MarkerSplitter, outputMarker, takeEntrypointReports, wrapCommand } from './shell.js';
 
 const DEFAULT_MEMORY_MB = 1024;
+/**
+ * How long a stopped step's output is waited for (VM-2259): the node gives the container 10 s to stop. Shorter than the
+ * executor's `ABORT_GRACE_MS`.
+ */
+const STOP_WAIT_MS = 15_000;
 /** `script.run.timeout_s` at most (protocol). */
 export const MAX_TIMEOUT_S = 2 * 3600;
 export const DEFAULT_TIMEOUT_MIN = 15;
@@ -38,6 +43,8 @@ export const DEFAULT_TIMEOUT_MIN = 15;
 export const STEP_COMMAND_ENV = 'VIBEM_STEP_COMMAND';
 
 export interface NodeTargetOptions {
+  /** Tests: how long a stopped step's output is waited for (default {@link STOP_WAIT_MS}). */
+  stopWaitMs?: number;
   scripts: Pick<NodeScripts, 'dispatch'>;
   /** `script.release` of a run's shared workspaces at cleanup (VM-1152; `NodeService.releaseScriptWorkspace`). */
   release?: (nodeId: string, key: string) => Promise<unknown>;
@@ -181,7 +188,7 @@ export class NodeTarget implements PipelineTargetRunner {
         isolated: true,
       },
       `pipeline ${extra.what ?? 'node'} steps`,
-      { registry: t.docker_target !== undefined },
+      { registry: t.docker_target !== undefined, stopWaitMs: this.opts.stopWaitMs ?? STOP_WAIT_MS },
     );
     if (shared && key) {
       const nodes = this.workspaces.get(ctx.run.id) ?? new Map<string, Set<string>>();
@@ -209,6 +216,8 @@ export class NodeTarget implements PipelineTargetRunner {
     split.write(text.endsWith('\n') || !text ? text : `${text}\n`);
     const output = split.end();
     for (const line of notable) ctx.log(`${line}\n`);
+    // Stopped at the step's timeout or by a cancel (VM-2259): the output above is logged, the caller names the reason.
+    if (ctx.signal.aborted) throw new Error(`stopped on node ${node.name}`);
     if (res.timed_out) throw new Error(`timed out on node ${node.name} after ${timeoutS} s`);
     if (res.oom) throw new Error(`killed on node ${node.name}: out of memory (${t.memory_mb ?? DEFAULT_MEMORY_MB} MB)`);
     return { exit_code: res.exit_code ?? 1, ...(output ? { output } : {}) };

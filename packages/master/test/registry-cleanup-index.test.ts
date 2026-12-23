@@ -1,23 +1,18 @@
-/**
- * VM-2222: the registry cleanup (daily 03:30, keep 2 per image) sorts versions by the image config's `created`, but a
- * multi-arch image or any image pushed by buildx with its default provenance is an index, for which `created` is always
- * null. Such a version counts as the oldest: the newest, deployed image is deleted, and among several index images the
- * tag text decides (`v9` > `v10`).
- * Expected: SPEC §17.40 "sorted newest first by `created`. The policy keeps current + previous per image".
- */
+// The registry cleanup and multi-arch images (VM-2262, SPEC §17.40), with real pushes to the master's built-in registry:
+// an index has no date of its own, it takes the one of its images, so the newest versions stay.
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
-import { pino } from '../../../../packages/master/node_modules/pino/pino.js';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { NodeTls } from '../../../../packages/master/src/tls/node-tls.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { NodeTls } from '../src/tls/node-tls.js';
+import { memoryDb } from './db.js';
 
 let dir: string;
 let mdb: MasterDatabase;
@@ -99,13 +94,8 @@ async function cleanup(): Promise<void> {
   });
   expect(res.statusCode, res.body).toBe(202);
   const id = (res.json() as { job_id: string }).job_id;
-  for (const until = Date.now() + 15_000; Date.now() < until;) {
-    const job = mdb.repos.jobs.get(id)!;
-    if (job.status === 'succeeded') return;
-    if (job.status === 'failed') throw new Error(job.error ?? 'failed');
-    await new Promise((r) => setTimeout(r, 20));
-  }
-  throw new Error('the cleanup did not end');
+  await vi.waitFor(() => expect(mdb.repos.jobs.get(id)!.ended_at).toBeTruthy(), { timeout: 15_000, interval: 20 });
+  expect(mdb.repos.jobs.get(id)).toMatchObject({ status: 'succeeded', error: null });
 }
 
 const tags = async (name: string) =>

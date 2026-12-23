@@ -7594,7 +7594,10 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   with the write token, which stays on the master) — registry-agnostic, as the built-in registry (VM-292) becomes the
   default. A project owns the repositories `<ns>/<slug>-*` (the longest matching slug wins; `vibemachine`,
   `vibemachine-run` and `vibem-registry-test` are the platform's and never touched). Tags are grouped into versions by
-  digest and sorted newest first by `created`. The policy keeps current + previous per image: job `registry.cleanup`
+  digest and sorted newest first by `created` (an index — a multi-arch image, or any buildx push with provenance — has the
+  date of its first platform image, VM-2262). The policy keeps current + previous per image. An image an index points to
+  is part of that version: it takes no place of its own, stays with a kept index and goes after its last one. A version
+  whose date cannot be read is never deleted; the job log names it. Job `registry.cleanup`
   (daily at 03:30 owner time zone while a registry is configured; `POST /registry/cleanup`, `vibem registry cleanup`)
   deletes the rest by digest; a registry that cannot delete (GHCR) reports `unsupported`. A global cleanup also prunes
   the platform node image `<ns>/vibemachine` of the platform registry (VM-533): per architecture the build tags
@@ -8693,7 +8696,10 @@ that check out the same repos on the same node share **one checkout** (`script.r
 step leaves, e.g. a build's output, are there for the next; a later step's own checkout is ignored there). The run's
 end (`cleanup`) sends `script.release` to every node it used; a node removes a shared workspace nobody released after
 6 h without a script, and at its restart. A cancel (or master shutdown) sends `script.stop`: the node stops the
-step's container (grace, then kill) and its result says `stopped`. Older nodes: a fresh checkout per step, and the
+step's container (grace, then kill) and its result says `stopped`. The step's timeout runs on the master too, from
+before the checkout, so it usually ends the step first with the same `script.stop`; on a timeout or cancel the master
+waits up to 15 s for that result, logs its output and keeps the rollback point in it before the step ends and a
+rollback starts (VM-2259). Older nodes: a fresh checkout per step, and the
 container ends at the step's timeout. The node enforces the step's timeout (at most 2 h). A global pipeline has no
 node steps (no repos). Without `ref` a tag trigger checks out the tag, a merge with a known repo its commit there,
 else the trigger's branch, else the merge branch heads. **ssh**: OpenSSH from the master. The pin is the step's

@@ -20,8 +20,36 @@ export interface ManifestInfo {
   digest: string;
   /** Config + layers of a single-arch manifest; for an index the sum of its manifests' sizes as listed. */
   size_bytes: number | null;
-  /** The image config's `created` (ISO), null for an index or when unknown. */
+  /** The image config's `created` (ISO), for an index its first platform image's; null when unknown. */
   created: string | null;
+  /** The digests an index (multi-arch, or any buildx push with provenance) points to; absent for a single image. */
+  manifests?: string[];
+}
+
+/** One entry of an index. */
+export interface IndexEntry {
+  digest?: unknown;
+  size?: unknown;
+  platform?: { os?: unknown } | null;
+  annotations?: Record<string, unknown> | null;
+}
+
+/** Whether an index entry is an image to run, not an attestation buildx added (provenance, SBOM). */
+export function isPlatformImage(entry: IndexEntry): boolean {
+  return entry.platform?.os !== 'unknown' && !entry.annotations?.['vnd.docker.reference.type'];
+}
+
+/** The first date `read` finds among the platform images of an index. */
+export async function indexCreated(
+  entries: readonly IndexEntry[],
+  read: (digest: string) => Promise<string | null>,
+): Promise<string | null> {
+  for (const e of entries) {
+    if (typeof e.digest !== 'string' || !isPlatformImage(e)) continue;
+    const created = await read(e.digest);
+    if (created) return created;
+  }
+  return null;
 }
 
 export interface RegistryCatalog {
@@ -124,6 +152,28 @@ export function httpRegistryCatalog(opts: { fetch?: Fetch; timeoutMs?: number } 
     return res;
   };
 
+  /** `created` of an image config, null when it cannot be read. */
+  const configCreated = async (t: CatalogTarget, name: string, config: string): Promise<string | null> => {
+    const blob = await call(t, 'GET', `/v2/${name}/blobs/${config}`, `repository:${name}:pull`);
+    if (!blob.ok) {
+      await blob.body?.cancel();
+      return null;
+    }
+    const c = (await blob.json().catch(() => null)) as { created?: unknown } | null;
+    return typeof c?.created === 'string' && !Number.isNaN(Date.parse(c.created)) ? c.created : null;
+  };
+
+  /** `created` of an image in an index, by its digest. */
+  const imageCreated = async (t: CatalogTarget, name: string, digest: string): Promise<string | null> => {
+    const res = await call(t, 'GET', `/v2/${name}/manifests/${digest}`, `repository:${name}:pull`, { accept: ACCEPT });
+    if (!res.ok) {
+      await res.body?.cancel();
+      return null;
+    }
+    const m = (await res.json().catch(() => null)) as { config?: { digest?: string } } | null;
+    return m?.config?.digest ? configCreated(t, name, m.config.digest) : null;
+  };
+
   const json = async <T>(res: Response, what: string): Promise<T> => {
     if (!res.ok) {
       await res.body?.cancel();
@@ -173,7 +223,7 @@ export function httpRegistryCatalog(opts: { fetch?: Fetch; timeoutMs?: number } 
       const text = await res.text();
       const digest =
         res.headers.get('docker-content-digest') ?? `sha256:${createHash('sha256').update(text).digest('hex')}`;
-      type Manifest = { config?: { digest?: string }; manifests?: { size?: number }[] };
+      type Manifest = { config?: { digest?: string }; manifests?: IndexEntry[] };
       const body = ((): Manifest | null => {
         try {
           return JSON.parse(text) as Manifest;
@@ -182,19 +232,20 @@ export function httpRegistryCatalog(opts: { fetch?: Fetch; timeoutMs?: number } 
         }
       })();
       let size = manifestSize(body);
-      if (size === null && Array.isArray(body?.manifests)) {
-        size = body.manifests.reduce((s, m) => s + (typeof m.size === 'number' ? m.size : 0), 0);
+      const entries = Array.isArray(body?.manifests) ? body.manifests : null;
+      if (size === null && entries) {
+        size = entries.reduce((s, m) => s + (typeof m.size === 'number' ? m.size : 0), 0);
       }
-      let created: string | null = null;
+      if (entries) {
+        return {
+          digest,
+          size_bytes: size,
+          created: await indexCreated(entries, (d) => imageCreated(t, name, d)),
+          manifests: entries.flatMap((e) => (typeof e.digest === 'string' ? [e.digest] : [])),
+        };
+      }
       const config = body?.config?.digest;
-      if (config) {
-        const blob = await call(t, 'GET', `/v2/${name}/blobs/${config}`, `repository:${name}:pull`);
-        if (blob.ok) {
-          const c = (await blob.json().catch(() => null)) as { created?: unknown } | null;
-          if (typeof c?.created === 'string' && !Number.isNaN(Date.parse(c.created))) created = c.created;
-        } else await blob.body?.cancel();
-      }
-      return { digest, size_bytes: size, created };
+      return { digest, size_bytes: size, created: config ? await configCreated(t, name, config) : null };
     },
 
     async remove(t, name, digest) {

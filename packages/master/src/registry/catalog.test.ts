@@ -48,6 +48,19 @@ function registry(opts: { canDelete?: boolean } = {}) {
         new Response(JSON.stringify(MANIFEST), { headers: { 'docker-content-digest': 'sha256:m1' } }),
       );
     }
+    if (u.pathname === '/v2/team/shop-run/manifests/multi') {
+      const attestation = { platform: { os: 'unknown', architecture: 'unknown' } };
+      const manifests = [
+        { digest: 'sha256:att', size: 5, ...attestation },
+        { digest: 'sha256:gone', size: 10, platform: { os: 'linux', architecture: 'arm64' } },
+        { digest: 'sha256:m1', size: 20, platform: { os: 'linux', architecture: 'amd64' } },
+      ];
+      const headers = { 'docker-content-digest': 'sha256:idx' };
+      return Promise.resolve(new Response(JSON.stringify({ schemaVersion: 2, manifests }), { headers }));
+    }
+    if (u.pathname === '/v2/team/shop-run/manifests/sha256:m1' && method === 'GET') {
+      return Promise.resolve(new Response(JSON.stringify(MANIFEST)));
+    }
     if (u.pathname === '/v2/team/shop-run/blobs/sha256:cfg') {
       return Promise.resolve(Response.json({ created: '2026-11-30T10:00:00Z', architecture: 'arm64' }));
     }
@@ -87,6 +100,18 @@ describe('httpRegistryCatalog (task VM-317)', () => {
       'repository:team/shop-run:*',
     ]);
     expect(JSON.stringify(r.calls.filter((x) => !x.path.startsWith('/v2/token')))).not.toContain(PASSWORD);
+  });
+
+  it('an index has the date of its first readable platform image and names what it points to (VM-2262)', async () => {
+    const r = registry();
+    expect(await httpRegistryCatalog({ fetch: r.f }).manifest(target, 'team/shop-run', 'multi')).toEqual({
+      digest: 'sha256:idx',
+      size_bytes: 35,
+      created: '2026-11-30T10:00:00Z',
+      manifests: ['sha256:att', 'sha256:gone', 'sha256:m1'],
+    });
+    // The attestation is no image: never asked for.
+    expect(r.calls.some((c) => c.path.endsWith('/sha256:att'))).toBe(false);
   });
 
   it('a registry without DELETE is unsupported; wrong credentials are unauthorized without the password', async () => {
