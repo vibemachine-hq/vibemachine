@@ -44,6 +44,9 @@ describe('per-run MCP tokens (VM-1205)', () => {
     ] as const) {
       mdb.repos.repos.create({ provider_access: true, project_id: projectId, name, role: 'code', remote });
     }
+    // Not set by the owner (VM-2270): in no token.
+    const added = { name: 'added', remote: 'https://hub.example.com/acme/shop-added.git' };
+    mdb.repos.repos.create({ project_id: projectId, role: 'code', ...added });
     const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
     const vault = new SecretVault({ repos: mdb.repos, key: Buffer.alloc(32, 7), redactor: new Redactor() });
     adapter = new FakeIntegrationAdapter('fakehub', ['git', 'mcp']);

@@ -11,7 +11,6 @@ import type { RunMode } from '@vibem/shared';
 import type { Grant } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
 import type { IntegrationRow } from '../db/repositories/integrations.js';
-import { remoteName } from '../git/provider-sync.js';
 import { runTokenEnv, toggleOf } from './mcp-proxy.js';
 import type { IntegrationOpsService } from './ops.js';
 import type { IntegrationService } from './service.js';
@@ -24,7 +23,7 @@ const ACTIVE = new Set(['queued', 'starting', 'running']);
 
 export interface McpRunTokenDeps {
   integrations: Pick<IntegrationService, 'rows' | 'get' | 'prepare' | 'adapterConfig' | 'adapter' | 'scrubFor'>;
-  ops: Pick<IntegrationOpsService, 'may'>;
+  ops: Pick<IntegrationOpsService, 'may' | 'hostedName'>;
   repos: Pick<Repositories, 'runs' | 'repos' | 'integrationRunTokens'>;
   /** Registers a minted token with the redactor (logs, transcripts). */
   registerSecret?: (value: string) => void;
@@ -49,17 +48,19 @@ export class McpRunTokens {
   }
 
   /**
-   * Provider names of the project's repos hosted on the integration, the workspace repo first (a provider that scopes a
+   * Provider names of the project's repos the integration may act on ({@link IntegrationOpsService.hostedName}), the workspace repo first (a provider that scopes a
    * token to one repo, like GitLab, takes the first).
    */
-  private reposOn(row: IntegrationRow, projectId: string): string[] {
-    const base = row.url?.replace(/\/+$/, '').toLowerCase();
-    return this.deps.repos.repos
+  private async reposOn(row: IntegrationRow, projectId: string): Promise<string[]> {
+    const repos = this.deps.repos.repos
       .list(projectId)
-      .filter((r) => !base || r.remote.toLowerCase().startsWith(`${base}/`))
-      .sort((a, b) => Number(b.role === 'workspace') - Number(a.role === 'workspace'))
-      .map((r) => remoteName(r))
-      .filter((n): n is string => !!n);
+      .sort((a, b) => Number(b.role === 'workspace') - Number(a.role === 'workspace'));
+    const names: string[] = [];
+    for (const repo of repos) {
+      const name = await this.deps.ops.hostedName(row, projectId, repo);
+      if (name) names.push(name);
+    }
+    return names;
   }
 
   /**
@@ -91,7 +92,7 @@ export class McpRunTokens {
           .filter((x) => x.integration_id === row.id && !x.revoked_at);
         const minted = await adapter.runTokens.mint(cfg, {
           run_id: run.id,
-          repos: this.reposOn(row, run.project_id),
+          repos: await this.reposOn(row, run.project_id),
           write,
           ttl_s: (server.ttl_minutes ?? 120) * 60,
         });
