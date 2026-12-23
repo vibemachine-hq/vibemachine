@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ProvenanceBadge } from '../../ui/ConfigEditor.js';
+import { readTabDraft, useTabDraft, writeTabDraft } from '../../ui/drafts.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
@@ -113,6 +114,10 @@ export function nextDraft(draft: string, prev: string, saved: string): string {
   return draft.trim() === prev.trim() ? saved : draft;
 }
 
+/** The draft scope of a rule's unsaved text (VM-2588): it outlives the section, like the other settings edits. */
+export const ruleDraftScope = (projectId: string | null, mode: RuleMode | null) =>
+  `rules:${projectId ? `project:${projectId}` : 'global'}:${rulesPromptName(mode)}`;
+
 function RuleCard({
   project,
   section,
@@ -127,7 +132,8 @@ function RuleCard({
   const qc = useQueryClient();
   const name = rulesPromptName(section.mode);
   const saved = own?.body ?? '';
-  const [draft, setDraft] = useState(saved);
+  const draftScope = ruleDraftScope(project?.id ?? null, section.mode);
+  const [draft, setDraft] = useState(() => readTabDraft(draftScope) ?? saved);
   const prevSaved = useRef(saved);
   useEffect(() => {
     const prev = prevSaved.current;
@@ -135,6 +141,7 @@ function RuleCard({
     setDraft((d) => nextDraft(d, prev, saved));
   }, [saved]);
   const dirty = draft.trim() !== saved.trim();
+  useTabDraft(draftScope, dirty ? draft : null);
   const [showHistory, setShowHistory] = useState(false);
   const [reverting, setReverting] = useState<number | null>(null);
   // Awaited by the mutations: Save stays pending until the new version is loaded, so a second save never sends
@@ -154,12 +161,16 @@ function RuleCard({
         : api.ops.getGlobalPrompt({ params: { name }, query: { history: true } as never })) as Promise<Prompt>,
   });
   const save = useMutation({
-    mutationFn: () => {
-      const body = { body: draft.trim() };
+    mutationFn: (text: string) => {
+      const body = { body: text.trim() };
       const opts = own ? { ifVersion: own.version } : undefined;
       return project
         ? api.ops.putPrompt({ params: { id: project.id, name }, body }, opts)
         : api.ops.putGlobalPrompt({ params: { name }, body }, opts);
+    },
+    // The owner may have left the section meanwhile: what is saved is no draft any more.
+    onSuccess: (_saved, text) => {
+      if (readTabDraft(draftScope) === text) writeTabDraft(draftScope, null);
     },
     onSettled: invalidate,
   });
@@ -233,7 +244,7 @@ function RuleCard({
             </Button>
             <Button
               kind="primary"
-              onClick={() => save.mutate()}
+              onClick={() => save.mutate(draft)}
               disabled={!dirty || save.isPending}
               label={`Save ${section.title}`}
             >
