@@ -2902,7 +2902,11 @@ export class NodeService {
     }
     if (msg.log) this.ingestLog(nodeId, msg.log);
     this.onHeartbeat(nodeId, msg.heartbeat);
-    this.rejected.settled(nodeId, conn.greetedAt ?? this.now());
+    try {
+      this.rejected.settled(nodeId, conn.greetedAt ?? this.now());
+    } catch (err) {
+      this.opts.onError?.(err); // a health item problem must not break the heartbeat
+    }
     // The node's liveness signal (task VM-601): it reconnects when these stop coming.
     this.send(conn.socket, { type: 'heartbeat.ack', at: new Date(this.now()).toISOString() });
   }
