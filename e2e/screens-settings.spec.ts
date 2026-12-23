@@ -2521,6 +2521,7 @@ test('settings: model picker and renames', async ({ page }, info) => {
     await settle(page);
     await page.getByText('Cart badge shows stale count after login').first().click();
     const drawer = page.locator('[aria-label="Task details"]').first();
+    await drawer.locator('details[data-fold="All fields"] > summary').click();
     await drawer.getByRole('button', { name: 'Edit the model override' }).click();
     const dialog = page.getByRole('dialog').filter({ hasText: 'Dev runs' });
     const dev = dialog.getByRole('combobox', { name: 'Model for dev runs' });
@@ -2537,7 +2538,7 @@ test('settings: model picker and renames', async ({ page }, info) => {
     await devAgain.fill('');
     await devAgain.press('Escape'); // the open list would cover Save
     await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
-    await expect(drawer).toContainText("none — the mode's model");
+    await expect(drawer).not.toContainText('claude-opus-5-6');
     expect(w.problems, 'policy models: errors').toEqual([]);
   });
 });

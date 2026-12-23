@@ -2,7 +2,7 @@
  * The board-run area (split from screens.spec.ts, VM-1428): one test per user flow, its former checks as steps
  * (VM-1435). Desktop only: the screens at both widths are the screen sweep's (helpers STATIC list).
  */
-import { expect, loadMs, quiet, test, type Page } from './fixtures.js';
+import { expect, loadMs, quiet, test, type Locator, type Page } from './fixtures.js';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NODE_RUN_MODES } from '../packages/shared/src/schemas/node-settings-meta.js';
@@ -18,6 +18,12 @@ import {
   type Item,
   freshNode,
 } from './helpers.js';
+
+/** Opens a folded row of the task drawer or page (VM-2755: fields, runs, attachments… are closed at every width). */
+async function openFold(drawer: Locator, title: string): Promise<void> {
+  const fold = drawer.locator(`details[data-fold="${title}"]`);
+  if ((await fold.getAttribute('open')) === null) await fold.locator('summary').click();
+}
 
 /**
  * One step of a flow, isolated as a test of its own was: the routes it stubs end with it, and the next step starts
@@ -2347,7 +2353,7 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
             await page.goto(`${base()}/projects/shop/board?task=SHO-1`);
             await settle(page);
             await expect(drawer).toContainText('Checkout: apply VAT per country');
-            for (const label of ['Size', 'Source', 'Mode', 'Run profile', 'Model override', 'Attempts', 'Commits']) {
+            for (const label of ['Run profile', 'Model override', 'Commits']) {
               await expectShown(expert, drawer.getByText(label, { exact: true }), `${label} ${tag}`);
             }
             await expectShown(expert, drawer.getByText('Handoff', { exact: true }), `Handoff ${tag}`);
@@ -2355,14 +2361,13 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
             if (width === 1280) {
               const actions = drawer.getByRole('group', { name: 'Status actions' });
               await expect(actions.getByRole('button', { name: 'Mark done' })).toBeVisible();
-              await expectShown(expert, actions.getByRole('button', { name: 'To review' }), `To review ${tag}`);
-              await expectShown(!expert, actions.getByRole('button', { name: 'More status actions' }), `⋯ ${tag}`);
-              if (!expert) {
-                await actions.getByRole('button', { name: 'More status actions' }).click();
-                await expect(page.getByRole('menuitem', { name: 'To review' })).toBeVisible();
-                await expect(page.getByRole('menuitem', { name: 'Put on hold…' })).toBeVisible();
-                await page.keyboard.press('Escape');
-              }
+              // The other moves behind ⋯ in both modes (VM-2755); Escape closes the menu, not the drawer (VM-2508).
+              await actions.getByRole('button', { name: 'More actions' }).click();
+              await expect(page.getByRole('menuitem', { name: 'To review' })).toBeVisible();
+              await expect(page.getByRole('menuitem', { name: expert ? 'Block…' : 'Put on hold…' })).toBeVisible();
+              await page.keyboard.press('Escape');
+              await expect(page.getByRole('menu')).toHaveCount(0);
+              await expect(drawer).toBeVisible();
             } else {
               // The phone bar: Open run, then Mark done (simple) or To review (expert).
               const bar = page.getByTestId('task-action-bar');
@@ -2421,7 +2426,11 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
         await page.goto(`${base()}/projects/shop/board${from === 'drawer' ? `?task=${task.key}` : ''}`);
         await settle(page);
         if (from === 'drawer') {
-          await page.getByRole('group', { name: 'Status actions' }).getByRole('button', { name: 'Block' }).click();
+          await page
+            .getByRole('group', { name: 'Status actions' })
+            .getByRole('button', { name: 'More actions' })
+            .click();
+          await page.getByRole('menuitem', { name: 'Block…' }).click();
         } else {
           await page.getByRole('button', { name: `Move ${task.key} to…` }).click();
           await page.getByRole('menuitem', { name: 'Blocked' }).click();
@@ -2518,7 +2527,7 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
       const task = (await res.json()) as { id: string; key: string };
       await page.goto(`${base()}/projects/shop/board?task=${task.key}`);
       const drawer = page.getByRole('complementary', { name: 'Task details' });
-      await expect(drawer.getByTestId('drawer-run-profile')).toContainText('none');
+      await openFold(drawer, 'All fields');
       await drawer.getByRole('button', { name: 'Edit the run profile' }).click();
       const dialog = page.getByRole('dialog', { name: `Run profile of ${task.key}` });
       await dialog.getByRole('combobox', { name: 'Account' }).selectOption({ label: 'Any Claude account' });
@@ -2553,11 +2562,12 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
       // Clear removes it.
       await page.setViewportSize({ width: 1280, height: 860 });
       await page.goto(`${base()}/projects/shop/board?task=${task.key}`);
+      await openFold(drawer, 'All fields');
       await drawer.getByRole('button', { name: 'Edit the run profile' }).click();
       await dialog.getByRole('button', { name: 'Clear' }).click();
       await dialog.getByRole('button', { name: 'Save' }).click();
       await expect(dialog).toBeHidden();
-      await expect(drawer.getByTestId('drawer-run-profile')).toContainText('none');
+      await expect(drawer.getByTestId('run-profile-badge')).toHaveCount(0);
       expect((await api<{ run_profile: unknown }>(page, `/tasks/${task.id}`)).run_profile).toBeNull();
     },
   );
@@ -2585,7 +2595,8 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
         await settle(page);
         await page.getByText('Cart badge shows stale count after login').first().click();
         const drawer = page.locator('[aria-label="Task details"]').first();
-        await drawer.getByRole('button', { name: 'Pause after this' }).click();
+        await drawer.getByRole('button', { name: 'More actions' }).click();
+        await page.getByRole('menuitem', { name: 'Pause after this…' }).click();
         const dialog = page.getByRole('dialog');
         await expect(dialog).toContainText('The project pauses when');
         await dialog.getByRole('radio', { name: 'review' }).click();
@@ -2647,6 +2658,7 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
       const left = all.items.filter((a) => a.run_id === null);
       for (const a of left) await page.request.delete(`${base()}/api/v1/artifacts/${a.id}`);
       if (left.length) await page.reload();
+      await openFold(drawer, 'Attachments');
       const box = drawer.getByRole('group', { name: 'Add files to the task' });
       const png = await page.evaluate(async () => {
         const c = document.createElement('canvas');
@@ -2853,10 +2865,12 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
         await settle(page);
         const drawer = page.locator('[aria-label="Task details"]').first();
         await expect(drawer).toBeVisible();
+        await openFold(drawer, 'All fields');
         await expect(drawer).toContainText('Filed for');
         await expect(drawer).toContainText('Files tasks');
         await check(page, w, info, 'research-filed-for');
         await drawer.getByRole('button', { name: new RegExp(asking.key) }).click();
+        await openFold(drawer, 'All fields');
         await expect(drawer.getByTestId('task-filed-for')).toContainText(research.key);
         await check(page, w, info, 'research-asking-task');
       } finally {

@@ -556,7 +556,9 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
       const fields = drawer.locator('details[data-fold="All fields"]');
       await expect(fields).not.toHaveAttribute('open');
       await fields.locator('summary').click();
-      await expect(fields.getByText('Owner review')).toBeVisible();
+      // Default values are left out (VM-2755).
+      await expect(fields.getByText('Created')).toBeVisible();
+      await expect(fields.getByText('Owner review')).toHaveCount(0);
       // The bar: the run button and the status's primary action, ⋯ for the rest (Cancel and Delete in red).
       const bar = drawer.getByRole('group', { name: 'Task actions' });
       await expect(bar.getByRole('button', { name: 'Start', exact: true })).toBeVisible();
@@ -1071,7 +1073,8 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
         .getByRole('button', { name: 'Pause after this…' })
         .click();
     } else {
-      await drawer.getByRole('button', { name: 'Pause after this' }).click();
+      await drawer.getByRole('button', { name: 'More actions' }).click();
+      await page.getByRole('menuitem', { name: 'Pause after this…' }).click();
     }
     await expect(page.getByRole('dialog')).toContainText('The project pauses when');
     await check(page, w, info, 'dialog-pause-point', sw(1));

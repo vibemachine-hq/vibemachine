@@ -1,7 +1,6 @@
 /**
  * Standalone task page (task VM-1017): `/projects/<slug>/tasks/<KEY>` shows what the Board's task drawer shows —
- * status actions, Start run, fields, description, acceptance, handoff, notes, attachments, dependencies, runs,
- * commits, inbox — in the page instead of a side panel, so it can sit in its own window beside the board. Links to
+ * facts, actions, description, acceptance, handoff, notes and the folded rows, in the same order — in the page instead of a side panel, so it can sit in its own window beside the board. Links to
  * other tasks stay on this page; Edit opens the same form; deleting the task returns to the board.
  */
 import { useQuery } from '@tanstack/react-query';

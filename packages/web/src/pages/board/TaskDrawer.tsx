@@ -1,7 +1,9 @@
 /**
  * Task drawer (task 63, DESIGN §4 `TaskDrawer`): 380 px right panel (full screen on phones) with key + status, title,
- * the status actions the owner may take now, Start run (task VM-499), a fields grid, description, acceptance checklist, handoff (mono block),
- * notes (VM-879), assumptions, dependencies and subtasks, runs, commits and related inbox items. Deep link `?task=KEY`.
+ * the facts that say something as chips, one action row (Start run, task VM-499; the status actions the owner may take
+ * now), description, acceptance checklist, handoff (mono block), notes (VM-879), assumptions, then folded rows: all
+ * fields, runs, commits, inbox, attachments, dependencies, subtasks. One order at every width (VM-2755). Deep link
+ * `?task=KEY`.
  * VM-1017: the left edge resizes the panel on desktop (width remembered per browser) and "Open in a separate window"
  * opens the standalone task page `/projects/<slug>/tasks/<KEY>` (`TaskPage.tsx`) with the same content.
  */
@@ -34,7 +36,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useModal } from '../../ui/useModal.js';
 import { useNextMode } from '../../ui/phase.js';
 import { Link } from 'react-router';
@@ -91,7 +93,6 @@ import {
   priorityWord,
   NOTE_ACTIONS,
   priorityTone,
-  sourceLabel,
   taskFlags,
   taskKey,
   TEST_RUN_LABEL,
@@ -259,7 +260,9 @@ export function TaskDrawer({
   const task = deleted ? undefined : fresh;
   useEffect(() => {
     // Escape closes the sheet or dialog on top first (the ⋯ sheet, VM-1630), not the drawer under it as well.
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !document.querySelector('[role="dialog"]') && onClose();
+    // The ⋯ menu too (VM-2508): it is still in the page here, its own listener was added later.
+    const onKey = (e: KeyboardEvent) =>
+      e.key === 'Escape' && !document.querySelector('[role="dialog"], [role="menu"]') && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
@@ -282,7 +285,7 @@ export function TaskDrawer({
       ref={root}
       aria-label="Task details"
       style={{ '--drawer-w': `${width}px` } as React.CSSProperties}
-      className="fixed inset-y-0 right-0 z-40 flex w-[var(--drawer-w,380px)] flex-col border-l border-bd bg-s1 shadow-xl max-md:inset-0 max-md:w-full max-md:border-l-0 outline-none"
+      className="fixed inset-y-0 right-0 z-40 flex w-[var(--drawer-w,380px)] flex-col border-l border-bd bg-s1 shadow-xl max-md:inset-0 max-md:w-full max-md:border-l-0 outline-none!"
     >
       <ResizeEdge width={width} onResize={setWidth} />
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-bd px-4 max-md:h-[52px] max-md:gap-1 max-md:px-1">
@@ -348,7 +351,7 @@ export function TaskDrawer({
             milestones={milestones}
             onOpen={onOpen}
             onClose={onClose}
-            phone={phone}
+            bar={phone}
           />
         ) : deleted && seen.current ? (
           <div className="p-4">
@@ -640,9 +643,7 @@ function DrawerField({ label, children }: { label: string; children: ReactNode }
   );
 }
 
-/** Phones (VM-1630): the drawer's long tail (fields, runs, attachments, dependencies…) folds into 48 px rows. */
-const FoldSections = createContext(false);
-
+/** A part of the drawer; `fold`: the long tail (fields, runs, attachments…), a 48 px row that opens in place. */
 function Section({
   title,
   children,
@@ -652,11 +653,9 @@ function Section({
   title: string;
   children: ReactNode;
   right?: ReactNode;
-  /** Part of the long tail: a 48 px row that opens in place on phones; `always` folds it at every width. */
-  fold?: boolean | 'always';
+  fold?: boolean;
 }) {
-  const folds = useContext(FoldSections);
-  if ((folds && fold) || fold === 'always') {
+  if (fold) {
     return (
       <details className="group/fold border-t border-bd" data-fold={title}>
         <summary className="flex h-12 cursor-pointer list-none items-center gap-2 px-4 text-[14px] text-tx [&::-webkit-details-marker]:hidden">
@@ -690,7 +689,7 @@ export function DrawerBody({
   milestones,
   onOpen,
   onClose,
-  phone = false,
+  bar = false,
 }: {
   task: Task;
   project: Project;
@@ -698,8 +697,8 @@ export function DrawerBody({
   milestones: MilestoneView[];
   onOpen: (key: string) => void;
   onClose: () => void;
-  /** Phones (VM-1630): reading order first, the long tail folded, no action buttons (the drawer's bar has them). */
-  phone?: boolean;
+  /** The drawer on phones (VM-1630): its sticky bar has the actions, so the body shows no action row. */
+  bar?: boolean;
 }) {
   const projects = useProjectMap();
   const byId = new Map(all.map((t) => [t.id, t]));
@@ -712,18 +711,16 @@ export function DrawerBody({
   const dependents = all.filter((t) => t.depends_on.includes(task.id)).sort(byPriority);
   const flags = taskFlags(task).filter((f) => f.label !== task.status);
   const closed = task.status === 'done' || task.status === 'verified';
-  const taskRuns = useTaskRuns(task.id);
   const cost = useTaskCostIndex(project.id).get(task.id);
   const laneOf = useContext(LaneContext);
   const lane = laneOf.get(task.id);
-  const lanesOn = laneOf.size > 0;
   // What this interface mode shows (VM-2199): simple mode leaves out run tuning, provenance and git internals.
   const mode = useSimple() ? 'simple' : 'expert';
   const show = drawerFields(task, mode);
   const sections = drawerSections(mode);
   const extras = drawerExtras(mode);
   const priorityText = mode === 'simple' ? priorityWord(task.priority) : `P${task.priority}`;
-  // Untrusted external content (VM-844): where it came from and whether it is approved for work. Phones show it
+  // Untrusted external content (VM-844): where it came from and whether it is approved for work. It stands
   // with the key facts, never folded away: the source link is what the owner checks before approving (VM-1652).
   const trust = task.untrusted ? (
     <span className="flex min-w-0 flex-col gap-1" data-testid="task-untrusted">
@@ -753,21 +750,23 @@ export function DrawerBody({
   const blocks = {
     fields: (
       <>
-        <Section title={phone ? 'All fields' : 'Fields'} fold>
-          {show.has('lane') && (lane || lanesOn) ? (
+        <Section title="All fields" fold>
+          {show.has('lane') && lane ? (
             <DrawerField label="Lane">
               <span className="flex min-w-0 items-center gap-1.5" data-testid="task-lane">
-                <LaneBadge lane={lane ?? null} />
-                {lane ? <span className="min-w-0 truncate text-tx2">{lane.name}</span> : null}
+                <LaneBadge lane={lane} />
+                <span className="min-w-0 truncate text-tx2">{lane.name}</span>
               </span>
             </DrawerField>
           ) : null}
           {show.has('type') ? <DrawerField label="Type">{task.type}</DrawerField> : null}
-          <DrawerField label="Priority">
-            <Pill tone={priorityTone(task.priority)} mono={mode !== 'simple'}>
-              {priorityText}
-            </Pill>
-          </DrawerField>
+          {show.has('priority') ? (
+            <DrawerField label="Priority">
+              <Pill tone={priorityTone(task.priority)} mono={mode !== 'simple'}>
+                {priorityText}
+              </Pill>
+            </DrawerField>
+          ) : null}
           {show.has('size') ? (
             <DrawerField label="Size">
               <span className="font-mono" data-testid="task-size">
@@ -780,7 +779,6 @@ export function DrawerBody({
               <SourceTag source={task.source} projectName={(id) => projects.get(id)?.slug} />
             </DrawerField>
           ) : null}
-          {trust && !phone ? <DrawerField label="Trust">{trust}</DrawerField> : null}
           {show.has('mode') ? (
             <DrawerField label="Mode">
               <ModePill mode={task.mode} />
@@ -792,22 +790,16 @@ export function DrawerBody({
                 <EntityLink to={{ kind: 'milestone', project: project.slug, id: ms.id }} className="break-words">
                   <span className="font-mono text-tx3">{ms.key}</span> {ms.title}
                 </EntityLink>
-              ) : (
-                <span className="text-tx3">none</span>
-              )}
+              ) : null}
             </DrawerField>
           ) : null}
           {show.has('labels') ? (
             <DrawerField label="Labels">
-              {task.labels.length ? (
-                <span className="flex flex-wrap gap-1">
-                  {task.labels.map((l) => (
-                    <Tag key={l}>{l}</Tag>
-                  ))}
-                </span>
-              ) : (
-                <span className="text-tx3">none</span>
-              )}
+              <span className="flex flex-wrap gap-1">
+                {task.labels.map((l) => (
+                  <Tag key={l}>{l}</Tag>
+                ))}
+              </span>
             </DrawerField>
           ) : null}
           {show.has('paths') && task.paths?.length ? (
@@ -821,9 +813,7 @@ export function DrawerBody({
               </span>
             </DrawerField>
           ) : null}
-          {show.has('owner_review') ? (
-            <DrawerField label={sections.ownerReviewLabel}>{task.owner_review ? 'required' : 'no'}</DrawerField>
-          ) : null}
+          {show.has('owner_review') ? <DrawerField label={sections.ownerReviewLabel}>required</DrawerField> : null}
           {show.has('test_run') && task.test_verification != null ? (
             <DrawerField label="Test run">{TEST_RUN_LABEL[testRunOf(task)].toLowerCase()}</DrawerField>
           ) : null}
@@ -1011,11 +1001,7 @@ export function DrawerBody({
     dependencies:
       sections.dependenciesWhenSet && !task.depends_on.length && !dependents.length ? null : (
         <>
-          <Section
-            title="Dependencies"
-            right={phone && task.depends_on.length ? task.depends_on.length : undefined}
-            fold
-          >
+          <Section title="Dependencies" right={task.depends_on.length || undefined} fold>
             {task.depends_on.length ? (
               <ul className="flex flex-col gap-1">
                 {task.depends_on.map((id) => (
@@ -1045,7 +1031,7 @@ export function DrawerBody({
     subtasks: (
       <>
         {subtasks.length ? (
-          <Section title="Subtasks" right={phone ? subtasks.length : undefined} fold>
+          <Section title="Subtasks" right={subtasks.length} fold>
             <ul className="flex flex-col gap-1">
               {subtasks.map((t) => (
                 <li key={t.id}>
@@ -1059,90 +1045,58 @@ export function DrawerBody({
     ),
     runs: (
       <>
-        <RunsAndCommits task={task} project={project} commits={sections.commits} fold={sections.foldRunsInbox} />
-        <InboxLinks task={task} fold={sections.foldRunsInbox} />
+        <RunsAndCommits task={task} project={project} commits={sections.commits} />
+        <InboxLinks task={task} />
       </>
     ),
   };
-  if (phone) {
-    // Phones (VM-1630, design VM-1598 §3): what you read first — title, the key facts as chips, description,
-    // acceptance, handoff, notes; the long tail as rows that open in place; the actions live in the bar below.
-    return (
-      <FoldSections.Provider value={true}>
-        <div className="px-4 pt-3 pb-3">
-          <h2 className="text-[17px] leading-6 font-[650] break-words">{task.title}</h2>
-          <div className="mt-2 flex flex-wrap items-center gap-1.5" data-testid="task-facts">
-            {mode !== 'simple' || task.priority !== 2 ? (
-              <Pill tone={priorityTone(task.priority)} mono={mode !== 'simple'}>
-                {priorityText}
-              </Pill>
-            ) : null}
-            {show.has('type') ? <Tag>{task.type}</Tag> : null}
-            {ms ? (
-              <span title={ms.title}>
-                <Tag>{ms.key}</Tag>
-              </span>
-            ) : null}
-            {show.has('lane') && (lane || lanesOn) ? <LaneBadge lane={lane ?? null} /> : null}
-            {show.has('source') ? <Tag>{sourceLabel(task.source, (id) => projects.get(id)?.slug)}</Tag> : null}
-            {show.has('attempts') ? (
-              <span className="font-mono text-[11px] text-tx3">{`${task.attempts}/${task.max_attempts} attempts`}</span>
-            ) : null}
-            {cost && cost.cost_usd > 0 ? (
-              <span className="text-[11px] text-tx3">
-                <CostMark cost={cost} />
-              </span>
-            ) : null}
-            {show.has('mode') ? <ModePill mode={task.mode} /> : null}
-            {flags.map((f) => (
-              <Pill key={f.label} tone={f.tone}>
-                {f.label}
-              </Pill>
-            ))}
-          </div>
-          {trust ? <div className="mt-2 text-[13px] leading-6">{trust}</div> : null}
-        </div>
-        {blocks.description}
-        {blocks.acceptance}
-        {blocks.handoff}
-        {blocks.notes}
-        {blocks.assumptions}
-        {blocks.fields}
-        {blocks.runs}
-        {blocks.attachments}
-        {blocks.dependencies}
-        {blocks.subtasks}
-      </FoldSections.Provider>
-    );
-  }
+  // One order at every width (VM-2755, design VM-1598 §3): what you read first — title, the facts that say something as
+  // chips, the actions in one row, description, acceptance, handoff, notes; the long tail as rows that open in place.
   return (
     <>
-      <div className="px-4 py-3">
-        <h2 className="text-[16px] leading-6 font-[650] break-words">{task.title}</h2>
-        {flags.length ? (
-          <div className="mt-1.5 flex flex-wrap gap-1">
-            {flags.map((f) => (
-              <Pill key={f.label} tone={f.tone}>
-                {f.label}
-              </Pill>
-            ))}
-          </div>
-        ) : null}
+      <div className="px-4 pt-3 pb-3">
+        <h2 className="text-[16px] leading-6 font-[650] break-words max-md:text-[17px]">{task.title}</h2>
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 empty:hidden" data-testid="task-facts">
+          {mode !== 'simple' || task.priority !== 2 ? (
+            <Pill tone={priorityTone(task.priority)} mono={mode !== 'simple'}>
+              {priorityText}
+            </Pill>
+          ) : null}
+          {mode !== 'simple' || show.has('type') ? <Tag>{task.type}</Tag> : null}
+          {show.has('size') ? <Tag>{`size ${task.size}`}</Tag> : null}
+          {show.has('lane') && lane ? <LaneBadge lane={lane} /> : null}
+          {ms ? (
+            <span title={ms.title}>
+              <Tag>{ms.key}</Tag>
+            </span>
+          ) : null}
+          {show.has('attempts') ? (
+            <span className="font-mono text-[11px] text-tx3">{`${task.attempts}/${task.max_attempts} attempts`}</span>
+          ) : null}
+          {cost && cost.cost_usd > 0 ? (
+            <span className="text-[11px] text-tx3">
+              <CostMark cost={cost} />
+            </span>
+          ) : null}
+          {flags.map((f) => (
+            <Pill key={f.label} tone={f.tone}>
+              {f.label}
+            </Pill>
+          ))}
+        </div>
+        {trust ? <div className="mt-2 text-[13px] leading-6">{trust}</div> : null}
       </div>
-      <StatusActions task={task} project={project} />
-      <StartRunAction task={task} project={project} runs={taskRuns.data} />
-      <DesktopPauseAfter task={task} project={project} />
-      {blocks.fields}
+      {bar ? null : <TaskActionRow task={task} project={project} onDeleted={onClose} />}
       {blocks.description}
       {blocks.acceptance}
-      {blocks.attachments}
       {blocks.handoff}
       {blocks.notes}
       {blocks.assumptions}
+      {blocks.fields}
+      {blocks.runs}
+      {blocks.attachments}
       {blocks.dependencies}
       {blocks.subtasks}
-      {blocks.runs}
-      <DeleteTask task={task} onDeleted={onClose} />
     </>
   );
 }
@@ -1185,14 +1139,11 @@ function RunsAndCommits({
   task,
   project,
   commits: withCommits = true,
-  fold = false,
 }: {
   task: Task;
   project: Project;
   /** The Commits section (expert mode). */
   commits?: boolean;
-  /** Runs as a closed fold with its count at every width (simple mode). */
-  fold?: boolean;
 }) {
   const runs = useTaskRuns(task.id);
   const names = useRunNames();
@@ -1200,11 +1151,7 @@ function RunsAndCommits({
   const commits = list.flatMap((r) => r.commits.map((c) => ({ ...c, run: r.id })));
   return (
     <>
-      <Section
-        fold={fold ? 'always' : true}
-        title="Runs"
-        right={<span className="font-mono normal-case">{list.length || ''}</span>}
-      >
+      <Section fold title="Runs" right={<span className="font-mono normal-case">{list.length || ''}</span>}>
         <QueryRefreshError what="the runs" q={runs} />
         {runs.error && !runs.data ? (
           <ErrorLine className="text-[13px]">{errorMessage(runs.error)}</ErrorLine>
@@ -1324,21 +1271,11 @@ function Assumptions({ task, mode }: { task: Task; mode: UiMode }) {
   );
 }
 
-function InboxLinks({
-  task,
-  fold = false,
-}: {
-  task: Task;
-  /** A closed fold at every width (simple mode). */ fold?: boolean;
-}) {
+function InboxLinks({ task }: { task: Task }) {
   const q = useTaskInbox(task);
   const items = q.data ?? [];
   return (
-    <Section
-      fold={fold ? 'always' : true}
-      title="Inbox"
-      right={<span className="font-mono normal-case">{items.length || ''}</span>}
-    >
+    <Section fold title="Inbox" right={<span className="font-mono normal-case">{items.length || ''}</span>}>
       <QueryRefreshError what="the inbox items" q={q} />
       {q.error && !q.data ? (
         <ErrorLine className="text-[13px]">{errorMessage(q.error)}</ErrorLine>
@@ -1395,6 +1332,21 @@ function TaskCostField({ task, project }: { task: Task; project: Project }) {
   );
 }
 
+/** The Edit link of a field that is changed in place; without a value the link stands alone, its tooltip says why. */
+function EditLink({ label, hint, onClick }: { label: string; hint: string | undefined; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={hint ?? label}
+      onClick={onClick}
+      className="text-[13px] text-blue hover:underline max-md:min-h-11 max-md:min-w-11 max-md:text-start"
+    >
+      Edit
+    </button>
+  );
+}
+
 function RunProfileField({ task, lane }: { task: Task; lane: LaneView | undefined }) {
   const client = useQueryClient();
   const [editing, setEditing] = useState(false);
@@ -1419,12 +1371,12 @@ function RunProfileField({ task, lane }: { task: Task; lane: LaneView | undefine
           <RunProfileBadge profile={inherited} from={`lane ${lane.key}`} wide />
           <span className="text-[12px] text-tx3">{`from lane ${lane.key}`}</span>
         </>
-      ) : (
-        <span className="text-tx3">none — the usual choice</span>
-      )}
-      <Button square label="Edit the run profile" title="Edit the run profile" onClick={() => setEditing(true)}>
-        <Pencil size={13} aria-hidden="true" />
-      </Button>
+      ) : null}
+      <EditLink
+        label="Edit the run profile"
+        hint={own || inherited ? undefined : 'None set: the usual choice'}
+        onClick={() => setEditing(true)}
+      />
       {editing ? (
         <RunProfileDialog
           title={`Run profile of ${task.key}`}
@@ -1448,18 +1400,16 @@ function ModelOverrideField({ task }: { task: Task }) {
   const set = WORK_MODES.filter((m) => task.model_override[m]);
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-      {set.length ? (
-        set.map((m) => (
-          <Tag key={m}>
-            <span className="text-tx3">{m}</span> {task.model_override[m]}
-          </Tag>
-        ))
-      ) : (
-        <span className="text-tx3">none — the mode&apos;s model</span>
-      )}
-      <Button square label="Edit the model override" title="Edit the model override" onClick={() => setEditing(true)}>
-        <Pencil size={13} aria-hidden="true" />
-      </Button>
+      {set.map((m) => (
+        <Tag key={m}>
+          <span className="text-tx3">{m}</span> {task.model_override[m]}
+        </Tag>
+      ))}
+      <EditLink
+        label="Edit the model override"
+        hint={set.length ? undefined : "None set: the mode's model"}
+        onClick={() => setEditing(true)}
+      />
       {editing ? <ModelOverrideDialog task={task} onClose={() => setEditing(false)} /> : null}
     </span>
   );
@@ -1578,79 +1528,79 @@ function useTaskAct(task: Task): {
 }
 
 /**
- * Pause after this on desktop: its own button in expert mode; in simple mode only the pause point once set (with
- * Remove) — setting one sits under the ⋯ beside the status buttons, as on phones (VM-2214).
+ * The task's actions in one row under the title (VM-2755), everywhere but in the phone drawer (its bar has them): the run
+ * button first, Mark done (and Reject in review), everything else behind ⋯. A pause point once set shows below with
+ * Remove.
  */
-function DesktopPauseAfter({ task, project }: { task: Task; project: Project }) {
-  const mode = useSimple() ? 'simple' : 'expert';
-  const target = { kind: 'task', id: task.id, key: task.key, status: task.status } as const;
-  const points = usePausePoints(project.id);
-  if (drawerExtras(mode).pauseUnderMore && !pointFor(points.data, target)) return null;
-  return (
-    <div className="px-4 pb-3 empty:hidden">
-      <PauseAfter projectId={project.id} target={target} />
-    </div>
-  );
-}
-
-function StatusActions({ task, project }: { task: Task; project: Project }) {
+function TaskActionRow({ task, project, onDeleted }: { task: Task; project: Project; onDeleted: () => void }) {
   const act = useTaskAct(task);
   const mode = useSimple() ? 'simple' : 'expert';
-  // Simple mode (VM-2199): Mark done and Cancel; the other moves under ⋯ More.
-  const { shown, more } = drawerActions(task, mode);
-  // Simple mode (VM-2214): "Stop after this task…" under the same ⋯ while the task is open and has no pause point.
+  const { shown, more } = drawerActions(task);
+  const runs = useTaskRuns(task.id);
   const pauseTarget = { kind: 'task', id: task.id, key: task.key, status: task.status } as const;
   const points = usePausePoints(project.id);
+  const pausePoint = pointFor(points.data, pauseTarget);
   const [pausing, setPausing] = useState(false);
+  const [del, setDel] = useState(false);
   const closed = ['done', 'verified', 'cancelled'].includes(task.status);
-  const pauseItem = drawerExtras(mode).pauseUnderMore && points.data && !closed && !pointFor(points.data, pauseTarget);
-  if (shown.length + more.length === 0 && !pauseItem && !pausing && !act.prompt) return null;
+  const statusItem = (a: TaskAction): MenuItem => ({
+    label: `${actionLabel(a, mode)}${NOTE_ACTIONS.has(a) ? '…' : ''}`,
+    onPick: () => act.run(a),
+    danger: a === 'cancel',
+  });
+  const groups: MenuItem[][] = [
+    more.filter((a) => a !== 'cancel').map(statusItem),
+    points.data && !closed && !pausePoint
+      ? [{ label: `${pauseAfterLabel(mode)}…`, icon: <PauseCircle size={13} />, onPick: () => setPausing(true) }]
+      : [],
+    [
+      ...more.filter((a) => a === 'cancel').map(statusItem),
+      { label: 'Delete task…', icon: <Trash2 size={13} />, onPick: () => setDel(true), danger: true },
+    ],
+  ];
   return (
-    <div className="px-4 pb-3">
-      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Status actions">
-        {shown.map((a) => (
-          <Button
-            key={a}
-            kind={a === 'cancel' ? 'danger' : 'secondary'}
-            disabled={act.pending}
-            onClick={() => act.run(a)}
-          >
-            {ACTION_LABEL[a]}
-          </Button>
-        ))}
-        {more.length || pauseItem ? (
-          <MoreStatusActions
-            actions={more}
-            disabled={act.pending}
-            onPick={act.run}
-            extra={pauseItem ? { label: `${pauseAfterLabel(mode)}…`, onPick: () => setPausing(true) } : undefined}
-          />
-        ) : null}
+    <div className="flex flex-col gap-2 px-4 pb-3">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <StartRunAction task={task} project={project} runs={runs.data} />
+        <div className="contents" role="group" aria-label="Status actions">
+          {shown.map((a) => (
+            <Button key={a} className="px-2.5!" disabled={act.pending} onClick={() => act.run(a)}>
+              {actionLabel(a, mode)}
+            </Button>
+          ))}
+          <MoreActions groups={groups.filter((g) => g.length > 0)} disabled={act.pending} />
+        </div>
       </div>
-      {act.error ? <ErrorLine className="mt-2 text-[13px]">{act.error}</ErrorLine> : null}
+      {act.error ? <ErrorLine className="text-[13px]">{act.error}</ErrorLine> : null}
+      {pausePoint ? <PauseAfter projectId={project.id} target={pauseTarget} /> : null}
       {act.prompt}
       {pausing ? (
         <PauseAfterDialog projectId={project.id} target={pauseTarget} onClose={() => setPausing(false)} />
       ) : null}
+      {del ? <DeleteTaskDialog task={task} onClose={() => setDel(false)} onDeleted={onDeleted} /> : null}
     </div>
   );
 }
 
-/** ⋯ More beside the simple-mode status buttons: the rarer moves (To review, Reopen, Put on hold…) in a small menu. */
-function MoreStatusActions({
-  actions,
-  disabled,
-  onPick,
-  extra,
-}: {
-  actions: TaskAction[];
-  disabled: boolean;
-  onPick: (a: TaskAction) => void;
-  /** One more item after the status moves, behind a divider (simple mode: Stop after this task…, VM-2214). */
-  extra?: { label: string; onPick: () => void };
-}) {
+interface MenuItem {
+  label: string;
+  icon?: ReactNode;
+  onPick: () => void;
+  danger?: boolean;
+}
+
+/** ⋯ at the end of the action row: the rarer actions in a small menu, groups behind dividers. */
+function MoreActions({ groups, disabled }: { groups: MenuItem[][]; disabled: boolean }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  // Opens to the right of the button, or to its left where it would leave the panel (VM-2755).
+  const [left, setLeft] = useState(false);
+  useLayoutEffect(() => {
+    if (!open || !root.current || !menu.current) return;
+    const panel = root.current.closest('aside, article')?.getBoundingClientRect().right ?? window.innerWidth;
+    setLeft(root.current.getBoundingClientRect().left + menu.current.offsetWidth > panel - 8);
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const onEvent = (e: Event) => {
@@ -1669,53 +1619,46 @@ function MoreStatusActions({
     <div ref={root} className="relative">
       <button
         type="button"
-        aria-label="More status actions"
-        title="More status actions"
+        aria-label="More actions"
+        title="More actions"
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={disabled}
         onClick={() => setOpen(!open)}
-        className="inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-bd bg-s2 text-tx hover:bg-s3 disabled:cursor-not-allowed disabled:opacity-50"
+        className="inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-bd bg-s2 text-tx hover:bg-s3 disabled:cursor-not-allowed disabled:opacity-50 max-md:size-11"
       >
         <Ellipsis size={14} aria-hidden="true" />
       </button>
       {open ? (
         <div
+          ref={menu}
           role="menu"
-          aria-label="More status actions"
-          className="absolute left-0 z-20 mt-1 flex min-w-44 flex-col rounded-md border border-bd bg-s1 py-1 shadow-xl"
+          aria-label="More actions"
+          className={`absolute z-20 mt-1 flex min-w-44 flex-col rounded-md border border-bd bg-s1 py-1 whitespace-nowrap shadow-xl ${left ? 'right-0' : 'left-0'}`}
         >
-          {actions.map((a) => (
-            <button
-              key={a}
-              type="button"
-              role="menuitem"
-              className="flex h-8 w-full items-center px-3 text-start text-[13px] hover:bg-s2 focus-visible:bg-s2 focus-visible:outline-none"
-              onClick={() => {
-                setOpen(false);
-                onPick(a);
-              }}
-            >
-              {`${actionLabel(a, 'simple')}${NOTE_ACTIONS.has(a) ? '…' : ''}`}
-            </button>
+          {groups.map((items, i) => (
+            <div key={i} role="group" className={i ? 'mt-1 border-t border-bd pt-1' : ''}>
+              {items.map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  role="menuitem"
+                  className={`flex h-8 w-full items-center gap-2 px-3 text-start text-[13px] hover:bg-s2 focus-visible:bg-s2 focus-visible:outline-none max-md:h-11 ${item.danger ? 'text-red' : ''}`}
+                  onClick={() => {
+                    setOpen(false);
+                    item.onPick();
+                  }}
+                >
+                  {item.icon ? (
+                    <span aria-hidden="true" className={`shrink-0 ${item.danger ? '' : 'text-tx3'}`}>
+                      {item.icon}
+                    </span>
+                  ) : null}
+                  {item.label}
+                </button>
+              ))}
+            </div>
           ))}
-          {extra ? (
-            <>
-              {actions.length ? <div className="my-1 border-t border-bd" /> : null}
-              <button
-                type="button"
-                role="menuitem"
-                className="flex h-8 w-full items-center gap-2 px-3 text-start text-[13px] hover:bg-s2 focus-visible:bg-s2 focus-visible:outline-none"
-                onClick={() => {
-                  setOpen(false);
-                  extra.onPick();
-                }}
-              >
-                <PauseCircle size={13} aria-hidden="true" className="shrink-0 text-tx3" />
-                {extra.label}
-              </button>
-            </>
-          ) : null}
         </div>
       ) : null}
     </div>
@@ -1772,18 +1715,6 @@ export function NotePrompt({
       {NOTE_HINT[action] ? <p className="mt-1 text-[12px] text-tx3">{NOTE_HINT[action]}</p> : null}
       {error ? <ErrorLine className="mt-2 text-[13px]">{error}</ErrorLine> : null}
     </Dialog>
-  );
-}
-
-function DeleteTask({ task, onDeleted }: { task: Task; onDeleted: () => void }) {
-  const [confirm, setConfirm] = useState(false);
-  return (
-    <div className="border-t border-bd px-4 py-3">
-      <Button kind="danger" onClick={() => setConfirm(true)}>
-        <Trash2 size={13} aria-hidden="true" /> Delete task
-      </Button>
-      {confirm ? <DeleteTaskDialog task={task} onClose={() => setConfirm(false)} onDeleted={onDeleted} /> : null}
-    </div>
   );
 }
 

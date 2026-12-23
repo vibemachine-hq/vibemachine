@@ -114,8 +114,21 @@ describe('simple mode deciders (VM-2199)', () => {
     expect(cardMeta(task(1), 'simple').deps).toBeNull();
   });
 
-  it('drawerFields: expert has every field; simple hides the expert ones and the unset Type/Milestone/Labels/Owner review', () => {
-    expect([...drawerFields(task(1), 'expert')]).toEqual([...DRAWER_FIELDS]);
+  it('drawerFields: default values are left out (VM-2755); simple also hides the expert ones', () => {
+    const DEFAULTS = ['type', 'priority', 'size', 'source', 'mode', 'milestone', 'labels', 'owner_review', 'attempts'];
+    expect([...drawerFields(task(1), 'expert')]).toEqual(DRAWER_FIELDS.filter((f) => !DEFAULTS.includes(f)));
+    const every = task(1, {
+      type: 'bug',
+      priority: 1,
+      size: 'L',
+      source: 'agent',
+      mode: 'dev',
+      milestone_id: 'M',
+      labels: ['ui'],
+      owner_review: true,
+      attempts: 1,
+    });
+    expect([...drawerFields(every, 'expert')]).toEqual([...DRAWER_FIELDS]);
     const plain = drawerFields(task(1), 'simple');
     for (const f of [
       'lane',
@@ -129,35 +142,40 @@ describe('simple mode deciders (VM-2199)', () => {
       'attempts',
       'pre_gate',
       'type',
+      'priority',
       'milestone',
       'labels',
       'owner_review',
     ] as const) {
       expect(plain.has(f), f).toBe(false);
     }
-    for (const f of ['priority', 'cost', 'created', 'trust', 'waiting_on', 'run_wait', 'parent'] as const) {
+    for (const f of ['cost', 'created', 'trust', 'waiting_on', 'run_wait', 'parent'] as const) {
       expect(plain.has(f), f).toBe(true);
     }
     const set = drawerFields(task(1, { type: 'bug', milestone_id: 'M', labels: ['ui'], owner_review: true }), 'simple');
     for (const f of ['type', 'milestone', 'labels', 'owner_review'] as const) expect(set.has(f), f).toBe(true);
   });
 
-  it('drawerSections and drawerActions per mode; the phone bar leads with Mark done in simple mode', () => {
+  it('drawerSections per mode; drawerActions: Mark done, Reject in review, the rest under ⋯ (VM-2755); the phone bar leads with Mark done in simple mode', () => {
     expect(drawerSections('expert')).toEqual({
       handoffTitle: 'Handoff',
       ownerReviewLabel: 'Owner review',
       commits: true,
-      foldRunsInbox: false,
       dependenciesWhenSet: false,
     });
     expect(drawerSections('simple')).toMatchObject({
       handoffTitle: "Agent's report",
       commits: false,
-      foldRunsInbox: true,
     });
     const t = task(1, { status: 'in_progress' });
-    expect(drawerActions(t, 'expert')).toEqual({ shown: ['review', 'done', 'reopen', 'block', 'cancel'], more: [] });
-    expect(drawerActions(t, 'simple')).toEqual({ shown: ['done', 'cancel'], more: ['review', 'reopen', 'block'] });
+    expect(drawerActions(t)).toEqual({ shown: ['done'], more: ['review', 'reopen', 'block', 'cancel'] });
+    expect(drawerActions(task(1, { status: 'review', owner_review: true }))).toEqual({
+      shown: ['done', 'reject'],
+      more: ['verify', 'reopen', 'block', 'cancel'],
+    });
+    // Neither can be marked done: the one move (Reopen) leads.
+    for (const status of ['done', 'cancelled'] as const)
+      expect(drawerActions(task(1, { status }))).toEqual({ shown: ['reopen'], more: [] });
     // Phone bar: expert unchanged (two primaries without a run button), simple one primary, Mark done.
     expect(barActions(t, null)).toMatchObject({ actions: ['review', 'done'] });
     expect(barActions(t, null, 'simple')).toEqual({
@@ -225,36 +243,52 @@ describe('board and task page in both modes (VM-2199)', () => {
     expect(simple).not.toContain('attempt 1/3');
   });
 
-  it('task page: simple hides the expert fields and Commits, folds Runs/Inbox, says "Agent\'s report", Mark done + ⋯', () => {
+  it('task page: simple hides the expert fields and Commits, says "Agent\'s report"', () => {
     const { simple, expert } = renderBothModes(<TaskPage project={project} taskRef="SH-2" />, {
       location: '/projects/shop/tasks/SH-2',
       seed,
     });
-    const hidden = ['>Size<', '>Source<', '>Mode<', '>Run profile<', '>Model override<', '>Attempts<', '>Paths<'];
-    for (const s of [
-      ...hidden,
-      '>Type<',
-      '>Milestone<',
-      '>Labels<',
-      '>Owner review<',
-      '>Commits<',
-      '>Handoff<',
-      '>To review<',
-    ]) {
+    const hidden = ['>Source<', '>Mode<', '>Run profile<', '>Model override<', '>Attempts<', '>Paths<'];
+    for (const s of [...hidden, '>Commits<', '>Handoff<']) {
       expect(expert, s).toContain(s);
       expect(simple, s).not.toContain(s);
     }
-    expect(expert).not.toContain('More status actions');
     expect(simple).toContain('Agent&#x27;s report');
-    expect(simple).toContain('aria-label="More status actions"');
-    expect(simple).toContain('>Mark done<');
-    expect(simple).toContain('>Cancel task<');
-    expect(simple).toMatch(/<details[^>]*data-fold="Runs"/);
-    expect(simple).toMatch(/<details[^>]*data-fold="Inbox"/);
-    expect(expert).not.toContain('data-fold="Runs"');
     // No dependencies: no section in simple mode.
     expect(expert).toContain('Depends on nothing.');
     expect(simple).not.toContain('Depends on nothing.');
+  });
+
+  it('task page: the phone drawer order in both modes (VM-2755): facts, one action row, description … folded rows', () => {
+    const { simple, expert } = renderBothModes(<TaskPage project={project} taskRef="SH-2" />, {
+      location: '/projects/shop/tasks/SH-2',
+      seed,
+    });
+    for (const [html, report, done] of [
+      [expert, '>Handoff<', '>Acceptance<'],
+      [simple, 'Agent&#x27;s report<', '>Done when<'],
+    ] as const) {
+      const order = [
+        'data-testid="task-facts"',
+        '>Mark done<',
+        'aria-label="More actions"',
+        '>Description<',
+        done,
+        report,
+        '>Notes<',
+        'data-fold="All fields"',
+        'data-fold="Runs"',
+        'data-fold="Inbox"',
+        'data-fold="Attachments"',
+      ].map((s) => html.indexOf(s));
+      expect(order).not.toContain(-1);
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+      // Behind ⋯, and the values that are only the default nowhere.
+      for (const s of ['>To review<', '>Cancel task<', '>Milestone<', '>Labels<', '>Size<', '>none<'])
+        expect(html, s).not.toContain(s);
+    }
+    expect(expert).toContain('1/3 attempts');
+    expect(expert).toContain('data-fold="Commits"');
   });
 });
 
@@ -264,14 +298,12 @@ describe('simple mode, rest of page B (VM-2214)', () => {
       acceptanceTitle: 'Acceptance',
       verificationTitle: 'Verification',
       assumptionsTitle: 'Assumptions',
-      pauseUnderMore: false,
       runDetail: true,
     });
     expect(drawerExtras('simple')).toEqual({
       acceptanceTitle: 'Done when',
       verificationTitle: 'Extra checks',
       assumptionsTitle: "Agent's assumptions",
-      pauseUnderMore: true,
       runDetail: false,
     });
     const states = ['open', 'ok', 'changed', 'auto', 'dismissed'] as const;
@@ -346,13 +378,13 @@ describe('simple mode, rest of page B (VM-2214)', () => {
     expect(expert).toContain('Run on it');
     expect(expert).toContain('claude-opus-5-5');
     expect(expert).toContain('>dev<');
-    expect(simple).toContain('Working on it — open');
+    expect(simple).toContain('Working on it<');
     expect(simple).toContain('href="/projects/shop/runs/01JRUN00000000000000000001"');
     expect(simple).not.toContain('claude-opus-5-5');
     expect(simple).not.toContain('>dev<');
   });
 
-  it('task drawer: Pause after this is under ⋯ in simple mode; titles Done when / Extra checks', () => {
+  it('task drawer: Pause after this is under ⋯, a set pause point shows with Remove (VM-2755); titles Done when / Extra checks', () => {
     const t = task(3, {
       status: 'in_progress',
       acceptance: ['Totals add up'],
@@ -371,10 +403,11 @@ describe('simple mode, rest of page B (VM-2214)', () => {
       location: '/projects/shop/tasks/SH-3',
       seed,
     });
-    expect(expert).toContain('data-testid="pause-after"');
-    expect(expert).toContain('Pause after this');
-    expect(simple).not.toContain('data-testid="pause-after"');
-    expect(simple).toContain('aria-label="More status actions"');
+    for (const html of [expert, simple]) {
+      expect(html).not.toContain('data-testid="pause-after"');
+      expect(html).not.toContain('Pause after this');
+      expect(html).toContain('aria-label="More actions"');
+    }
     for (const [e, s] of [
       ['>Acceptance<', '>Done when<'],
       ['>Verification<', '>Extra checks<'],

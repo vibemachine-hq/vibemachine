@@ -5650,7 +5650,7 @@ it in the backlog with a task note saying why; a card answered with `create:read
 reopened issue puts an unapproved task back into the backlog. `tasks/next` never offers an unapproved untrusted task,
 whatever its status. Runs may file a task `untrusted` (it lands in the backlog) but never clear the mark; the owner or
 a controller may set or clear it (`PATCH {untrusted}`), which drops the approval. The board card shows an `untrusted`
-flag (red until approved), the task drawer a Trust row with the source link and the approval.
+flag (red until approved), the task drawer the source link and the approval under the task's facts.
 **Issue intake contract** (task VM-845): `packages/master/test/issue-intake-contract.ts` runs the intake through a real
 provider class — GitHub and GitLab on synthetic fixtures (`hosted-issues.contract.test.ts`), Gitea and Forgejo on
 fixtures recorded against real servers (`gitea-issues.contract.test.ts`, re-recorded live through

@@ -6850,3 +6850,10 @@ that can go missing quietly, hence the log line and the health item.
 Owner: bug hunts and audits need no test run. The check is by what the runs changed, not by the task type alone, and
 what is not known counts as code. It is kept on the run, not read from the activity log, which is pruned. Any task may
 opt in, also by a run: the opt-in cannot skip the test of a change outside the document paths.
+
+### 2026-12-23 — The task drawer has one order at every width, the phone's (VM-2755)
+
+Owner: the drawer and the task page use the order of the phone drawer (VM-1598 §3) everywhere: what is read first
+(facts, description, acceptance, handoff, notes) stands above the fields, which fold together with runs, commits and
+attachments. One action row stands under the title; the rarer moves are behind ⋯. Fields leave out default values. This
+replaces the earlier desktop order (all status buttons, then the fields grid, then the description).

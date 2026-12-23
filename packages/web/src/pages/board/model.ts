@@ -1188,22 +1188,29 @@ const EXPERT_FIELDS: ReadonlySet<DrawerFieldKey> = new Set([
 ]);
 
 /**
- * The fields the drawer shows for `task` in `mode`. Expert mode: every field (the drawer still leaves out the ones whose
- * value it does not have, as before: no lane while no lane is open, no paths, no parent…). Simple mode: no expert-only
- * field, and Type, Milestone, Labels and Owner review only when set (not feature / none / none / no).
+ * The fields the drawer shows for `task` in `mode`: a value that is only the default (feature, P2, size M, owner, any, no
+ * milestone, no labels, no owner review, no attempt yet) is left out in both modes (VM-2755), and simple mode leaves out
+ * the expert-only fields. The drawer itself still drops the ones the task has no value for (no paths, no parent…).
  */
 export function drawerFields(
-  task: Pick<Task, 'type' | 'milestone_id' | 'labels' | 'owner_review'>,
+  task: Pick<
+    Task,
+    'type' | 'priority' | 'milestone_id' | 'labels' | 'owner_review' | 'size' | 'source' | 'mode' | 'attempts'
+  >,
   mode: UiMode,
 ): ReadonlySet<DrawerFieldKey> {
-  if (mode !== 'simple') return new Set(DRAWER_FIELDS);
-  const unset: Partial<Record<DrawerFieldKey, boolean>> = {
+  const isDefault: Partial<Record<DrawerFieldKey, boolean>> = {
     type: task.type === 'feature',
+    priority: task.priority === 2,
+    size: (task.size ?? 'M') === 'M',
+    source: task.source === 'owner',
+    mode: task.mode === 'any',
     milestone: !task.milestone_id,
     labels: task.labels.length === 0,
     owner_review: !task.owner_review,
+    attempts: task.attempts === 0,
   };
-  return new Set(DRAWER_FIELDS.filter((f) => !EXPERT_FIELDS.has(f) && !unset[f]));
+  return new Set(DRAWER_FIELDS.filter((f) => !isDefault[f] && (mode !== 'simple' || !EXPERT_FIELDS.has(f))));
 }
 
 /** The drawer's sections besides the fields: titles and which ones show or fold. */
@@ -1211,8 +1218,6 @@ export interface DrawerSections {
   handoffTitle: string;
   ownerReviewLabel: string;
   commits: boolean;
-  /** Runs and Inbox as a closed fold with their count (always, not only on phones). */
-  foldRunsInbox: boolean;
   /** Dependencies only when the task has some (or is needed by some). */
   dependenciesWhenSet: boolean;
 }
@@ -1223,7 +1228,6 @@ export function drawerSections(mode: UiMode): DrawerSections {
     handoffTitle: simple ? "Agent's report" : 'Handoff',
     ownerReviewLabel: simple ? 'Check before done' : 'Owner review',
     commits: !simple,
-    foldRunsInbox: simple,
     dependenciesWhenSet: simple,
   };
 }
@@ -1233,8 +1237,6 @@ export interface DrawerExtras {
   acceptanceTitle: string;
   verificationTitle: string;
   assumptionsTitle: string;
-  /** Pause after this under the ⋯ beside the status buttons on desktop too, not as its own button. */
-  pauseUnderMore: boolean;
   /** Run on it: the mode pill and the model id of the run working on the task (expert only). */
   runDetail: boolean;
 }
@@ -1245,22 +1247,21 @@ export function drawerExtras(mode: UiMode): DrawerExtras {
     acceptanceTitle: simple ? 'Done when' : 'Acceptance',
     verificationTitle: simple ? 'Extra checks' : 'Verification',
     assumptionsTitle: simple ? "Agent's assumptions" : 'Assumptions',
-    pauseUnderMore: simple,
     runDetail: !simple,
   };
 }
 
 /**
- * The desktop drawer's status buttons: every legal action in expert mode; Mark done and Cancel in simple mode, the
- * others under ⋯ More (the agents and the checks move tasks through review).
+ * The status buttons beside the run button in the task's action row (VM-2755): Mark done, and Reject for a task in
+ * review; a task that cannot be marked done (done, cancelled) leads with its first move. Everything else is under ⋯.
  */
-export function drawerActions(
-  task: Pick<Task, 'status' | 'owner_review'>,
-  mode: UiMode,
-): { shown: TaskAction[]; more: TaskAction[] } {
+export function drawerActions(task: Pick<Task, 'status' | 'owner_review'>): {
+  shown: TaskAction[];
+  more: TaskAction[];
+} {
   const legal = legalActions(task);
-  if (mode !== 'simple') return { shown: legal, more: [] };
-  const shown: TaskAction[] = legal.filter((a) => a === 'done' || a === 'cancel');
+  const main = legal.filter((a) => a === 'done' || (a === 'reject' && task.status === 'review'));
+  const shown = main.length ? main : BAR_FIRST.filter((a) => legal.includes(a)).slice(0, 1);
   return { shown, more: legal.filter((a) => !shown.includes(a)) };
 }
 

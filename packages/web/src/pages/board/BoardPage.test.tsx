@@ -388,8 +388,8 @@ describe('task board (task 63)', () => {
     expect(html).toMatch(
       /href="\/projects\/shop\/tasks\/SH-2" target="_blank"[^>]*aria-label="Open in a separate window"/,
     );
-    // in_progress: To review, Mark done, Reopen, Block, Cancel task — no Start.
-    for (const s of ['To review', 'Mark done', 'Reopen', 'Block', 'Cancel task']) expect(html).toContain(s);
+    // in_progress: Mark done; To review, Reopen, Block and Cancel task sit behind ⋯ (VM-2755) — no Start.
+    for (const s of ['>Mark done<', 'aria-label="More actions"']) expect(html).toContain(s);
     expect(html).not.toContain('>Start<');
     for (const s of [
       'Line one\nLine two',
@@ -405,9 +405,7 @@ describe('task board (task 63)', () => {
       '/inbox?item=01JITEM0000000000000000001',
       '/projects/shop/runs/01JRUN00000000000000000001',
       'Edit task',
-      'Delete task',
       'Payments',
-      '0 / 3',
     ]) {
       expect(html).toContain(s);
     }
@@ -484,11 +482,11 @@ describe('task board (task 63)', () => {
     }
   });
 
-  it('drawer for a blocked task offers reopen, done and cancel; deep link by key works before the fetch', () => {
+  it('drawer for a blocked task offers Mark done, the rest behind ⋯ (VM-2755); deep link by key works before the fetch', () => {
     const html = render('/projects/shop/board?task=SH-4');
-    expect(html).toContain('Reopen');
-    expect(html).toContain('Mark done');
-    expect(html).not.toContain('>Block<');
+    expect(html).toContain('>Mark done<');
+    expect(html).toContain('aria-label="More actions"');
+    for (const s of ['>Reopen<', '>Block<', '>Cancel task<']) expect(html).not.toContain(s);
     expect(html).toContain('No handoff yet.');
   });
 });
@@ -615,7 +613,7 @@ describe('task drawer width and the standalone task page (VM-1017)', () => {
     expect(html).not.toContain('aria-label="Task details"');
     expect(html).toContain('href="/projects/shop/board?task=SH-2"');
     expect(html).toContain('aria-label="Edit task"');
-    for (const s of ['Checkout: apply VAT per country', 'VAT per EU country', 'Rates table added', 'To review']) {
+    for (const s of ['Checkout: apply VAT per country', 'VAT per EU country', 'Rates table added', 'Mark done']) {
       expect(html).toContain(s);
     }
   });

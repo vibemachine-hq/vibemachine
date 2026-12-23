@@ -668,6 +668,7 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
 
       // The task drawer lists the task's pull request and issue.
       await page.goto(`${base()}/projects/shop/board?task=${tasks[1]!.key}`);
+      await page.locator('[aria-label="Task details"] details[data-fold="All fields"] > summary').click();
       const links2 = page.locator('[data-testid="task-git-links"]');
       await expect(links2.getByRole('link', { name: /#12/ })).toHaveAttribute('href', prUrl);
       await expect(links2.getByRole('link', { name: /#31/ })).toBeVisible();

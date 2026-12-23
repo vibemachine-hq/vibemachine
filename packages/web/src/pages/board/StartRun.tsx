@@ -37,6 +37,7 @@ import { forceableOf, StartAnyway } from '../../ui/StartAnyway.js';
 import { Button, Dialog } from '../controls.js';
 import { gb } from '../NodeSystemCard.js';
 import { boardKey, drawerExtras, loadBoard } from './model.js';
+import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { LaneBadge } from './Lanes.js';
 
@@ -548,26 +549,27 @@ export function StartRunAction({
   const offer = startOffer(task, project, heldRun(runs, task.id));
   // Simple mode (VM-2214): the run mode and the model id are expert detail (the run page shows them).
   const detail = drawerExtras(useSimple() ? 'simple' : 'expert').runDetail;
+  // Phones: the label of the drawer's bar, so that the row keeps to one line.
+  const label = useMediaQuery(PHONE_QUERY) ? 'Run now…' : 'Run this task now…';
   if (!offer && !started) return null;
+  // Items of the caller's wrapping action row (VM-2755): the button first, notes on a line of their own below.
   return (
-    <div className="flex flex-col gap-2 px-4 pb-3" data-testid="task-start-run">
+    <div className="contents" data-testid="task-start-run">
       {offer?.kind === 'start' ? (
-        <div>
-          <Button kind="primary" onClick={() => setConfirm(true)}>
-            <Play size={13} aria-hidden="true" /> Run this task now…
-          </Button>
-        </div>
+        <Button kind="primary" onClick={() => setConfirm(true)}>
+          <Play size={13} aria-hidden="true" /> {label}
+        </Button>
       ) : offer?.kind === 'refused' ? (
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <>
           <Button kind="primary" disabled title={offer.reason}>
-            <Play size={13} aria-hidden="true" /> Run this task now…
+            <Play size={13} aria-hidden="true" /> {label}
           </Button>
-          <span className="min-w-0 text-[12px] text-tx3">{offer.reason}</span>
-        </div>
+          <span className="order-last min-w-0 basis-full text-[12px] text-tx3">{offer.reason}</span>
+        </>
       ) : offer?.kind === 'held' ? (
         <Link
           to={runPath(project, offer.run.id)}
-          className="flex min-w-0 items-center gap-2 rounded-md border border-bd px-2.5 py-1.5 text-[13px] hover:bg-s2"
+          className="@container flex h-8 max-w-md min-w-0 flex-[1_1_150px] items-center gap-2 rounded-md border border-bd px-2.5 text-[13px] hover:bg-s2 max-md:h-11"
         >
           <Play size={13} aria-hidden="true" className="shrink-0 text-blue" />
           {detail ? (
@@ -575,19 +577,25 @@ export function StartRunAction({
               <span className="shrink-0">Run on it</span>
               <ModePill mode={offer.run.mode} />
               <StatusPill status={offer.run.status} />
-              <span className="min-w-0 flex-1 truncate text-right font-mono text-[11px] text-tx3">
+              <span className="hidden min-w-0 flex-1 truncate text-right font-mono text-[11px] text-tx3 @[290px]:block">
                 {offer.run.model}
               </span>
             </>
           ) : (
             <>
-              <span className="min-w-0 flex-1 truncate">Working on it — open</span>
+              <span className="min-w-0 flex-1 truncate">
+                Working on it<span className="hidden @[240px]:inline"> — open</span>
+              </span>
               <StatusPill status={offer.run.status} />
             </>
           )}
         </Link>
       ) : null}
-      {started ? <StartedNote project={project} run={started} /> : null}
+      {started ? (
+        <div className="order-last basis-full">
+          <StartedNote project={project} run={started} />
+        </div>
+      ) : null}
       {confirm ? (
         <StartRunDialog
           project={project}
