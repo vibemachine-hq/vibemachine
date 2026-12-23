@@ -430,7 +430,8 @@ export const provisionCommands: Command[] = [
         params: { id: probe.id },
         query: (ctx.flag('undo') ? { undo: '1' } : {}) as never,
       });
-      ctx.print(res, () => [
+      const failed = ctx.flag('undo') && (!res.uninstalled || res.rollback.some((r) => !r.ok));
+      return ctx.printOutcome(res, failed, () => [
         `machine "${probe.name}" removed: ${res.sessions_deleted} provisioning session${res.sessions_deleted === 1 ? '' : 's'} deleted`,
         ...res.rollback.map((r) => `  rollback ${r.step_id} ${r.title}: ${r.ok ? 'ok' : `failed — ${r.error ?? ''}`}`),
         ...(ctx.flag('undo')

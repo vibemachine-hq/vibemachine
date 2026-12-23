@@ -3,12 +3,14 @@ import type {
   ApiToken,
   Device,
   DevicePatch,
+  Job,
   Node,
   NodeHistory,
   NodeLogLine,
   NodeLogs,
   NodeSystemInfo,
   PackagesUpdateResult,
+  RegistryCleanupResult,
   RegistryUsage,
 } from '@vibem/shared';
 import {
@@ -31,7 +33,7 @@ import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
 import { execLines, parseStep } from './doctor.js';
-import { follow, nextPoll, WAIT_POLL_MS } from './ops.js';
+import { follow, followJob, nextPoll, WAIT_POLL_MS } from './ops.js';
 import { timeArg } from './tasks.js';
 import { raw } from '../raw.js';
 
@@ -191,6 +193,13 @@ export function osUpdateLines(r: Pick<PackagesUpdateResult, 'node_name' | 'os'>)
   ];
 }
 
+/** A packages_update job that did not end well, or whose result names a failed tool or Nix package. */
+function packagesJobFailed(job: Pick<Job, 'status' | 'result'>): boolean {
+  const r = job.result as PackagesUpdateResult | null;
+  if (job.status !== 'succeeded' || !r) return true;
+  return !!(r.tools.failed.length || r.nix.failed.length || r.tools.error || r.nix.error);
+}
+
 /** Follow the packages_update jobs until they end; print each result. */
 async function followPackageJobs(ctx: Context, ids: string[], timeoutS: number, os: boolean): Promise<number> {
   const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
@@ -216,19 +225,23 @@ async function followPackageJobs(ctx: Context, ids: string[], timeoutS: number, 
     }
     await sleep(1000);
   }
-  let failed = false;
-  ctx.print(done, () =>
+  return ctx.printOutcome(done, done.some(packagesJobFailed), () =>
     done.flatMap((job) => {
       const r = job.result as PackagesUpdateResult | null;
       if (job.status !== 'succeeded' || !r) {
-        failed = true;
         return [`${job.node_id ?? job.id}: ${job.status}${job.error ? `: ${oneLine(job.error, 300)}` : ''}`];
       }
-      if (r.tools.failed.length || r.nix.failed.length || r.tools.error || r.nix.error) failed = true;
       return [...packagesUpdateLines(r), ...(os ? osUpdateLines(r) : [])];
     }),
   );
-  return failed ? 1 : 0;
+}
+
+/** What `vibem registry cleanup --wait` says after the job's own lines (VM-2237): the versions it could not delete. */
+export function registryCleanupLines(r: RegistryCleanupResult): string[] {
+  return [
+    ...r.failed.map((f) => line('failed', `${f.repository}@${f.digest}`, oneLine(f.error, 200))),
+    ...(r.unsupported ? ['the registry cannot delete images: it keeps every version not deleted yet'] : []),
+  ];
 }
 
 /** `vibem registry usage` lines (task VM-317): one per project, then the total and the last cleanup. */
@@ -883,7 +896,8 @@ export const nodeCommands: Command[] = [
         params: { id: ctx.arg('node') as string },
         body: { dry_run: !ctx.flag('apply'), ...(target !== undefined ? { target_mb: target } : {}) },
       });
-      ctx.print(res, () => [
+      const failed = res.items.some((i) => i.error);
+      return ctx.printOutcome(res, failed, () => [
         ...res.items.map((i) =>
           line(i.step, i.label, `${i.freed_mb} MB`, i.error ? `error: ${oneLine(i.error, 120)}` : ''),
         ),
@@ -926,7 +940,7 @@ export const nodeCommands: Command[] = [
       const res = await ctx.call('testRegistry', {
         body: { ...(project ? { project } : {}), ...(node ? { node } : {}) },
       });
-      ctx.print(res, () => [
+      return ctx.printOutcome(res, res.verdict !== 'ok', () => [
         ...res.steps.map((s) =>
           line(
             s.step,
@@ -978,7 +992,11 @@ export const nodeCommands: Command[] = [
         return;
       }
       if (!ctx.json) ctx.out(`${id}  queued ${accepted.job.kind}`);
-      return follow(ctx, accepted.job, { timeoutS: 3600 });
+      const { code, job } = await followJob(ctx, accepted.job, { timeoutS: 3600 });
+      if (code !== 0) return code;
+      const r = job.result as RegistryCleanupResult | null;
+      if (!ctx.json && r) for (const l of registryCleanupLines(r)) ctx.out(l);
+      return r?.failed.length ? 1 : 0;
     },
   },
   {

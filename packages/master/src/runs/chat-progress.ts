@@ -20,6 +20,7 @@ import {
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
+import { PIPELINE_RUN_JOB } from '../pipelines/executor.js';
 import type { RunLogService } from './run-log.js';
 
 export interface ChatProgressDeps {
@@ -79,7 +80,7 @@ export class ChatProgress {
         ended_at: job.ended_at,
         log: this.deps.repos.jobs.logTail(job.id, PROGRESS_LOG_LINES).map((l) => l.line),
         can_stop: !ended && !job.cancel_requested,
-        can_retry: ended && job.status !== 'succeeded',
+        can_retry: ended && job.status !== 'succeeded' && job.kind !== PIPELINE_RUN_JOB,
         open_path: `/jobs?job=${job.id}`,
         project: null,
       };
@@ -129,6 +130,9 @@ export class ChatProgress {
   /** The API call a Retry makes with the owner's rights: the job again, or a new run like the ended one. */
   retryCall(ref: ProgressRef): { method: 'POST'; path: string; body?: Record<string, unknown> } {
     const s = this.status(ref);
+    if (ref.type === 'job' && s.label === PIPELINE_RUN_JOB) {
+      throw HttpError.conflict(`job ${ref.id} is a pipeline run: rerun it on its page`, { reason: 'not_retryable' });
+    }
     if (!s.can_retry) {
       throw HttpError.conflict(`${ref.type} ${ref.id} is ${s.status}: only one that ended without success retries`, {
         reason: 'not_retryable',

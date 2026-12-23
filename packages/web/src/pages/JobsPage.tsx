@@ -133,6 +133,11 @@ export function jobRunHref(job: Pick<Job, 'kind' | 'params' | 'project_id'>, pro
   return `${pipelinesBase(slug)}/${encodeURIComponent(name)}/runs/${runId}`;
 }
 
+/** A pipeline run is not retried as a job (VM-2240): Rerun on the run's page, linked beside it, starts a new run. */
+export function canRetry(job: Pick<Job, 'kind' | 'status'>): boolean {
+  return (job.status === 'failed' || job.status === 'cancelled') && job.kind !== 'pipeline_run';
+}
+
 /** The kind as a small outlined mono tag. */
 function KindTag({ kind }: { kind: string }) {
   return (
@@ -366,7 +371,7 @@ function JobCardActions({ job, runHref, onLogs }: { job: Job; runHref: string | 
           {job.cancel_requested ? 'Cancelling…' : 'Cancel'}
         </Button>
       ) : null}
-      {job.status === 'failed' || job.status === 'cancelled' ? (
+      {canRetry(job) ? (
         <Button disabled={retry.isPending} onClick={() => retry.mutate()}>
           <RotateCcw size={14} aria-hidden="true" />
           Retry
@@ -621,7 +626,7 @@ function JobDrawer({
             {job.cancel_requested ? 'Cancelling…' : 'Cancel job'}
           </Button>
         ) : null}
-        {job.status === 'failed' || job.status === 'cancelled' ? (
+        {canRetry(job) ? (
           <Button disabled={retry.isPending} onClick={() => retry.mutate()}>
             <RotateCcw size={14} aria-hidden="true" />
             Retry
