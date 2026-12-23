@@ -2,6 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   CdpSession,
+  clickCount,
+  isPasteShortcut,
   keyEventParams,
   modifiers,
   normalizeUrl,
@@ -115,6 +117,37 @@ describe('cdp helpers', () => {
     expect(toPagePoint(10, 500, box, frame, meta)).toBeNull();
     // A device-pixel frame (2×) maps to CSS pixels of the page.
     expect(toPagePoint(320, 200, box, { width: 2560, height: 1600 }, meta)).toEqual({ x: 640, y: 400 });
+  });
+
+  it('clicks: the count of the event (a double click selects a word), none for a move', () => {
+    expect(clickCount('mousePressed', 1)).toBe(1);
+    expect(clickCount('mousePressed', 2)).toBe(2);
+    expect(clickCount('mouseReleased', 3)).toBe(3);
+    expect(clickCount('mousePressed', 0)).toBe(1);
+    expect(clickCount('mouseMoved', 2)).toBe(0);
+  });
+
+  it('paste shortcuts: Ctrl/Cmd+V, with Shift, Shift+Insert, non-Latin layouts; nothing else', () => {
+    const k = (key: string, code: string, mods: string) => ({
+      key,
+      code,
+      altKey: mods.includes('a'),
+      ctrlKey: mods.includes('c'),
+      metaKey: mods.includes('m'),
+      shiftKey: mods.includes('s'),
+    });
+    expect(isPasteShortcut(k('v', 'KeyV', 'c'))).toBe(true);
+    expect(isPasteShortcut(k('v', 'KeyV', 'm'))).toBe(true);
+    expect(isPasteShortcut(k('V', 'KeyV', 'cs'))).toBe(true);
+    expect(isPasteShortcut(k('м', 'KeyV', 'c'))).toBe(true);
+    expect(isPasteShortcut(k('Insert', 'Insert', 's'))).toBe(true);
+    expect(isPasteShortcut(k('v', 'KeyV', ''))).toBe(false);
+    expect(isPasteShortcut(k('Insert', 'Insert', ''))).toBe(false);
+    expect(isPasteShortcut(k('Insert', 'Insert', 'c'))).toBe(false);
+    expect(isPasteShortcut(k('c', 'KeyC', 'c'))).toBe(false);
+    expect(isPasteShortcut(k('v', 'KeyV', 'ca'))).toBe(false);
+    // Dvorak: the physical V key types k.
+    expect(isPasteShortcut(k('k', 'KeyV', 'c'))).toBe(false);
   });
 
   it('keys: printable text, Enter, shortcuts without text, modifiers', () => {
