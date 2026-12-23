@@ -467,6 +467,8 @@ one project.
   After 3 min below the threshold it restores them one per window, the most recently shed first. Runs are never killed
   or frozen; a run whose CPU limit the owner or a controller changed is not touched (an owner change also ends its
   shedding); host runs have no live limits and are skipped.
+  The in-process node of a master+node master does the same, and reports the same heartbeat (run peaks, GPU use and
+  facts, pending OS updates): both nodes build these parts from one function (`packages/node/src/node-core.ts`, VM-2453).
   The node daemon is `vibem-node` (`join`, `run`) from `packages/node`; its config with the node token lives in
   `~/.config/vibemachine/node.json` (0600, `$VIBEM_NODE_CONFIG`). Runs → `lost` after the grace period arrives with
   the runtime (task 36/39). Docker runs and host runs outlive their node process (re-adopted at the next start, VM-1661,

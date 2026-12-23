@@ -1,22 +1,13 @@
-import { mountSourceProblem } from './node-mounts.js';
-import { RunPeaks } from './run-peaks.js';
 import { join } from 'node:path';
-import { existsSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { parseArgs } from 'node:util';
-import type { DiscoveredDevice, NodeInventory } from '@vibem/shared';
-import { discoverDevices, hostGpuProbe, realDeviceFs } from './devices.js';
-import { nodeGpuUsage, type GpuUsageReport } from './gpu-usage.js';
+import type { DiscoveredDevice, NodeInventory, NodeOsUpdates } from '@vibem/shared';
+import type { GpuUsageReport } from './gpu-usage.js';
 import { DockerEngine } from './docker/engine.js';
-import { cachedPlatforms } from './platforms.js';
-import { collectSystemInfo, hostSystemSources } from './system-info.js';
-import { containerUpdateRunner, hostUpdateRunner, UpdateChecker } from './updates.js';
-import { DockerRuntime } from './docker/runtime.js';
-import { RUN_BASE_IMAGE } from './images.js';
-import { RunImageState } from './run-image-state.js';
 import { NodeAgent, pinnedWebSocketFactory, type NodeAgentOptions, type WebSocketFactory } from './agent.js';
 import type { DockerActionHandler } from './docker/actions.js';
-import { nodeCapabilities, nodeDiskUsage, nodeRunStats } from './capabilities.js';
+import type { nodeCapabilities } from './capabilities.js';
+import { inContainer, nodeCore } from './node-core.js';
 import type { DiskReport } from './disk.js';
 import {
   assertConfigWritable,
@@ -43,8 +34,6 @@ import { nodeHello } from './hello.js';
 import { startHeapSiteWatch } from './heap-sites.js';
 import { installCrashRecorder, installFatalReports, markCleanExit, notePreviousExit } from './restart-cause.js';
 import { joinFailureText, joinMaster, pinMasterCa } from './join.js';
-import { MetricsCollector, realProbe } from './metrics.js';
-import { LoadShedder, SHED_INTERVAL_MS } from './shedding.js';
 import { MasterWatchdog, type WatchdogHttp } from './watchdog.js';
 import { checkNodeHealth, NodeHealthWriter, nodeHealthPath } from './health.js';
 import { publicPlan, SelfRemover, type SelfRemovePlan } from './self-remove.js';
@@ -80,6 +69,8 @@ export interface NodeMainIO {
   devices?: () => Promise<DiscoveredDevice[]>;
   /** GPU usage measurement (task VM-191; tests). */
   gpuUsage?: () => Promise<GpuUsageReport>;
+  /** Pending OS updates (tests); default: the host's package manager, every 6 h (task VM-37). */
+  osUpdates?: () => NodeOsUpdates | null;
   /** Docker reachability for the health file (tests); default: the local Docker engine (task VM-454). */
   dockerPing?: () => Promise<void>;
   /** Called with the running agent (tests). */
@@ -275,77 +266,31 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       return undefined;
     });
     if (cli) io.err(`${new Date().toISOString()} vibem CLI bundle ${cli}`);
-    const gpuProbe = hostGpuProbe(() =>
-      new DockerEngine()
-        .json<{ Runtimes?: Record<string, unknown> }>('GET', '/info')
-        .then((i) => Object.keys(i.Runtimes ?? {})),
-    );
-    // Pending OS updates of the host (task VM-37): read-only, every 6 h; a containerised node reads the host through a
-    // read-only mount in a throwaway container.
-    const containerised = existsSync('/.dockerenv') || existsSync('/run/.containerenv');
-    // The image helper containers start on: the one runs last resolved, else the node's own (task VM-314).
-    const runImageState = new RunImageState(
-      io.env.VIBEM_RUN_IMAGE?.trim() || RUN_BASE_IMAGE,
-      join(dataDir.path('runtime'), 'run-image'),
-      (msg) => io.err(`${new Date().toISOString()} ${msg}`),
-    );
-    const updates = new UpdateChecker({
-      containerised,
-      onHost: hostUpdateRunner(),
-      inContainer: containerUpdateRunner(new DockerRuntime({ engine: new DockerEngine({ timeoutMs: 180_000 }) }), () =>
-        runImageState.current(),
-      ),
-      log: (msg) => io.err(`${new Date().toISOString()} ${msg}`),
-    });
-    // Peak memory per run (task VM-441): the heartbeat's run stats record it, the run's exit reports it.
-    const runPeaks = new RunPeaks();
-    // Container platforms, native + QEMU-emulated (task VM-509): own binfmt_misc, else the host's through a read-only
-    // inspection container; cached for 10 min.
-    const platforms = cachedPlatforms({
-      ...(io.env.VIBEM_BINFMT_DIR ? { binfmtDir: io.env.VIBEM_BINFMT_DIR } : {}),
-      inspectHost: (msg) => caps.inspectHost(msg),
-    });
-    // The host runtime's facts: on macOS also its isolation gaps and the Xcode tools (VM-2167), cached.
-    const hostFacts = hostSystemSources(io.env, realProbe.exec);
-    const metrics = new MetricsCollector({
+    const containerised = inContainer();
+    // Metrics, capabilities and load shedding, shared with the in-process node of a master+node master (VM-2453).
+    const core = nodeCore({
+      capabilities: {
+        ...replay,
+        dataDir,
+        env: io.env,
+        log: (msg) => io.err(`${new Date().toISOString()} ${msg}`),
+        masterUrl: runMasterUrl(cfg),
+        nodeId: cfg.node_id,
+        ...(cfg.ca ? { masterCa: cfg.ca } : {}),
+        ...(io.inventory ? { inventory: io.inventory } : {}),
+        ...(io.dockerActions ? { dockerActions: io.dockerActions } : {}),
+        ...(io.tunnel ? { tunnel: io.tunnel } : {}),
+        ...(io.containerLogs ? { containerLogs: io.containerLogs } : {}),
+      },
+      masterUrl: cfg.master,
       ...(io.env.VIBEM_NODE_ACCOUNTS_DIR ? { accountsDir: io.env.VIBEM_NODE_ACCOUNTS_DIR } : {}),
-      dataAccountsDir: `${dataDir.root}/accounts`,
-      diskUsage: io.diskUsage ?? nodeDiskUsage(dataDir),
-      runStats: io.runStats ?? nodeRunStats(cfg.node_id, runPeaks),
-      // GPU use and VRAM per run (task VM-191); vendor tools only run when a GPU of theirs is present.
-      gpuUsage: io.gpuUsage ?? nodeGpuUsage(new DockerEngine({ timeoutMs: 15_000 }), cfg.node_id),
-      runtimes: () => caps.runs.runtimes(),
-      // Runs a node update need not drain (VM-1661).
-      adoptableRuns: () => caps.runs.adoptableRuns(),
-      // GPU facts (task VM-189): nvidia-smi and Docker's runtimes, cached; only asked when an NVIDIA GPU is present.
-      devices: io.devices ?? (() => discoverDevices(realDeviceFs, '/sys', gpuProbe)),
-      // System facts for the node page and `vibem node show` (task VM-133), once a minute.
-      system: () =>
-        collectSystemInfo({
-          probe: realProbe,
-          dockerInfo: () => new DockerEngine().json<Record<string, unknown>>('GET', '/info'),
-          masterUrl: cfg.master,
-          dataDir: dataDir.root,
-          ...hostFacts,
-          updates: () => updates.current(),
-          platforms,
-        }),
+      ...(io.diskUsage ? { diskUsage: io.diskUsage } : {}),
+      ...(io.runStats ? { runStats: io.runStats } : {}),
+      ...(io.gpuUsage ? { gpuUsage: io.gpuUsage } : {}),
+      ...(io.devices ? { devices: io.devices } : {}),
+      ...(io.osUpdates ? { osUpdates: io.osUpdates } : {}),
     });
-    const caps = nodeCapabilities({
-      ...replay,
-      dataDir,
-      runPeaks,
-      runImageState,
-      env: io.env,
-      log: (msg) => io.err(`${new Date().toISOString()} ${msg}`),
-      masterUrl: runMasterUrl(cfg),
-      nodeId: cfg.node_id,
-      ...(cfg.ca ? { masterCa: cfg.ca } : {}),
-      ...(io.inventory ? { inventory: io.inventory } : {}),
-      ...(io.dockerActions ? { dockerActions: io.dockerActions } : {}),
-      ...(io.tunnel ? { tunnel: io.tunnel } : {}),
-      ...(io.containerLogs ? { containerLogs: io.containerLogs } : {}),
-    });
+    const { caps } = core;
     // Master-down watchdog (task VM-144): alerts on its own when the master stays unreachable.
     const log = (msg: string) => io.err(`${new Date().toISOString()} ${msg}`);
     // Why the previous process ended (task VM-528): logged and sent with the first hello, so lost runs say why.
@@ -445,16 +390,10 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
           caps.deployTargets.names(),
           caps.deployTargets.refused(),
         ),
-      heartbeat: () => metrics.collect(),
-      // A stalled collection on an overloaded host still sends fresh load/RAM (VM-1043).
-      quickHeartbeat: () => metrics.quick(),
-      // Configured mount sources (task VM-226): the run-start rules, the data dir never mountable.
-      mountCheck: (source) => mountSourceProblem(source, { dataDir: dataDir.root }),
-      onAccountsChanged: () => metrics.invalidateAccounts(),
       spool: new TranscriptSpool(nodeSpoolDir(io.env)),
-      // Inventory, Docker actions, tunnel (task 158), account wipes and the secrets policy (task 214) — shared with
-      // the in-process node of a master+node master (task 254).
-      ...caps,
+      // Heartbeats, inventory, Docker actions, tunnel (task 158), account wipes and the secrets policy (task 214) —
+      // shared with the in-process node of a master+node master (task 254).
+      ...core.agent,
       ...(io.connect ? { connect: io.connect } : cfg.ca ? { connect: pinnedWebSocketFactory(cfg.ca) } : {}),
       watchdog,
       nodeLog,
@@ -538,16 +477,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     const tmReaper = setInterval(reapTestMachines, 60_000);
     tmReaper.unref();
     // Load shedding (VM-1048): sustained overload halves the newest run's CPU limit until the load drops.
-    const shedder = new LoadShedder({
-      target: caps.runs,
-      sample: () => {
-        const q = metrics.quick();
-        return q.load?.[0] !== undefined && q.cpus ? { load: q.load[0], cores: q.cpus } : null;
-      },
-      log,
-    });
-    const shedTimer = setInterval(() => void shedder.tick(), SHED_INTERVAL_MS);
-    shedTimer.unref();
+    const stopShedding = core.startShedding();
     agent.start();
     io.onAgent?.(agent);
     // This timer is deliberately *not* unref'd: it keeps the daemon alive while the master is unreachable. Node's
@@ -564,7 +494,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     } finally {
       clearInterval(check);
       clearInterval(tmReaper);
-      clearInterval(shedTimer);
+      stopShedding();
     }
     if (removal) {
       const { plan, wipe } = removal as { plan: SelfRemovePlan; wipe: boolean };
