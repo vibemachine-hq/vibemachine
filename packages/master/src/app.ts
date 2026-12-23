@@ -3139,6 +3139,13 @@ export async function buildApp({
         gitFor: projectGit,
         ...(secretVault ? { vault: secretVault } : {}),
         cacheDir: join(env.dataDir, 'merge-scan-cache'),
+        // SSH remotes (VM-2314): fetched with the key and pinned host keys their merges use.
+        ...(deployKeys && knownHosts
+          ? {
+              sshSource: (repo: Repo) => sshUpstreamOf(repo),
+              ssh: { dir: join(env.dataDir, 'ssh-merge'), onHostKeyFailure: sshHostKeyFailure },
+            }
+          : {}),
         // An owner-only item with the actions; created after the merge's own events.
         block: ({ project_id, title, context }) =>
           queueMicrotask(() => {
