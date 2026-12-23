@@ -11,6 +11,17 @@ export interface ShellWord {
   dynamic: boolean;
   /** Whether any part of the word was quoted or escaped (a quoted here-document delimiter disables expansion). */
   quoted: boolean;
+  /** The parts the shell fills in, in order; absent when there are none. */
+  expansions?: Expansion[];
+}
+
+export interface Expansion {
+  /** Where it starts in the word's `value`. */
+  at: number;
+  /** The variable, for a plain `$x` or `${x}`; null for anything else. */
+  name: string | null;
+  /** Whether its result stays inside one word (double quotes, arithmetic). */
+  quoted: boolean;
 }
 
 /** One simple command: its words (redirections removed) and its redirections. */
@@ -100,6 +111,20 @@ function bodySubstitutions(body: string, subs: string[]): boolean {
   return true;
 }
 
+/** The expansion `text` (read at `src[i]`) as part of a word; null when its result can be no option and no more words. */
+function expansionOf(src: string, i: number, text: string, at: number, quoted: boolean): Expansion | null {
+  // `$'…'`: only escapes other than \n, \r and \t can spell something the guard does not see.
+  if (src[i + 1] === "'") return /^\$'[^']*\\[^nrt]/.test(src.slice(i)) ? { at, name: null, quoted: true } : null;
+  if (src[i + 1] === '"' || /^\$[#?$!-]$/.test(text)) return null;
+  const name = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))$/.exec(text);
+  // `"$@"` and `"${a[@]}"` are several words in spite of the quotes.
+  return {
+    at,
+    name: name?.[1] ?? name?.[2] ?? null,
+    quoted: (quoted && !text.includes('@')) || src.startsWith('$((', i),
+  };
+}
+
 const REDIRECT_OPS = ['<<<', '<<-', '<<', '<>', '<&', '>>', '>&', '>|', '<', '>'];
 
 /** Splits a script into simple commands and words; null when the guard cannot follow it. */
@@ -112,12 +137,19 @@ export function parseShell(src: string): ShellScript | null {
   let started = false;
   let dyn = false;
   let quoted = false;
+  let expansions: Expansion[] = [];
+  /** Where an unquoted `{` stands that can begin an option or be part of one (`{-o,x}`, `--{output,x}`). */
+  let brace = -1;
   let pending: string | null = null;
   const heredocs: { delim: string; strip: boolean; expand: boolean }[] = [];
 
   const endWord = () => {
     if (!started) return;
-    const w: ShellWord = { value: cur, dynamic: dyn, quoted };
+    if (brace >= 0 && /\{.*(,|\.\.).*\}/s.test(cur) && (cur.includes('-') || expansions.length)) {
+      expansions.unshift({ at: brace, name: null, quoted: false });
+      dyn = true;
+    }
+    const w: ShellWord = { value: cur, dynamic: dyn, quoted, ...(expansions.length ? { expansions } : {}) };
     if (pending) {
       redirects.push({ op: pending, target: w });
       if (pending === '<<' || pending === '<<-')
@@ -126,6 +158,12 @@ export function parseShell(src: string): ShellScript | null {
     } else words.push(w);
     cur = '';
     started = dyn = quoted = false;
+    expansions = [];
+    brace = -1;
+  };
+  const expand = (at: number, text: string, inQuotes: boolean) => {
+    const e = expansionOf(src, at, text, cur.length, inQuotes);
+    if (e) expansions.push(e);
   };
   const endCommand = (): boolean => {
     endWord();
@@ -161,6 +199,7 @@ export function parseShell(src: string): ShellScript | null {
         } else if (d === '$') {
           const x = dollar(src, i, subs);
           if (!x) return null;
+          if (x.dynamic) expand(i, x.text, true);
           cur += x.text;
           dyn ||= x.dynamic;
           i = x.end;
@@ -168,6 +207,7 @@ export function parseShell(src: string): ShellScript | null {
           const end = closingBacktick(src, i);
           if (end < 0) return null;
           subs.push(src.slice(i + 1, end).replace(/\\`/g, '`'));
+          expand(i, '$(…)', true);
           cur += '$(…)';
           dyn = true;
           i = end + 1;
@@ -181,6 +221,7 @@ export function parseShell(src: string): ShellScript | null {
     } else if (c === '$') {
       const x = dollar(src, i, subs);
       if (!x) return null;
+      if (x.dynamic) expand(i, x.text, false);
       cur += x.text;
       dyn ||= x.dynamic;
       started = true;
@@ -189,6 +230,7 @@ export function parseShell(src: string): ShellScript | null {
       const end = closingBacktick(src, i);
       if (end < 0) return null;
       subs.push(src.slice(i + 1, end).replace(/\\`/g, '`'));
+      expand(i, '$(…)', false);
       cur += '$(…)';
       started = dyn = true;
       i = end + 1;
@@ -240,6 +282,7 @@ export function parseShell(src: string): ShellScript | null {
       pending = op;
       i += op.length;
     } else {
+      if (c === '{' && brace < 0 && (cur === '' || cur.startsWith('-'))) brace = cur.length;
       cur += c;
       started = true;
       i++;
