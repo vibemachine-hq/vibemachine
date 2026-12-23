@@ -125,6 +125,14 @@ export function integrationBlock(
   return null;
 }
 
+/**
+ * Why issue sync cannot be switched on, or null when it can: with an issue tracker (Jira, Plane) in the project's
+ * `issue_sources` role the issues come from there, whatever hosts the repo (VM-2319); else as {@link integrationBlock}.
+ */
+export function issueSyncBlock(r: Pick<Repo, 'role' | 'readonly'>, block: string | null, tracker: boolean) {
+  return tracker && r.role !== 'reference' && !r.readonly ? null : block;
+}
+
 /** One `git.comment` event (VM-21) as the review view shows it. */
 export interface GitComment {
   id: string;

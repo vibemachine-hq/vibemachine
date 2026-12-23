@@ -10,6 +10,7 @@ import { gitLinksKey } from './Reviews.js';
 import { boardKey } from '../board/model.js';
 import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY } from '../../ui/git.js';
 import { ME_KEY } from '../../auth/AuthGate.js';
+import { projectRolesKey } from '../integrations/model.js';
 import { projectConfigKey } from '../settings/ProjectSettings.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -254,6 +255,23 @@ describe('pull requests and issue sync (VM-775)', () => {
     expect(html).not.toContain('aria-label="Integration of theme"');
     expect(html).toContain('Sync issues ⇄ tasks');
     expect(html).toContain('Runs open a pull request into develop');
+  });
+
+  it('with an issue tracker only the pull request switch is blocked (VM-2319)', () => {
+    const sync = (tracker: object | null) => {
+      const html = render('/projects/shop/settings?section=repos&repo=api', (c) => {
+        setup(false, [])(c);
+        c.setQueryData(reposKey(P), [{ ...code, integration: 'direct', issue_sync: false }]);
+        c.setQueryData(projectRolesKey(P), { project_id: P, roles: [], issue_tracker: tracker });
+      });
+      const at = html.slice(html.indexOf('data-testid="repo-integration"'));
+      return { box: /<input type="checkbox"[^>]*>/.exec(at)![0], html: at };
+    };
+    expect(sync(null).box).toContain('disabled');
+    const jira = sync({ id: 'I1', name: 'jira', provider: 'jira' });
+    expect(jira.box).not.toContain('disabled');
+    expect(jira.html).toContain('Issues come from jira.');
+    expect(jira.html).toContain('has no pull requests');
   });
 
   it('an owner on a Gitea project gets Install webhooks (VM-2195); others do not', () => {

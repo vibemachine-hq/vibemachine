@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   webhookPingText,
   integrationBlock,
+  issueSyncBlock,
   linkComments,
   mirrorForm,
   mirrorFormError,
@@ -117,6 +118,13 @@ describe('integration and issue sync (VM-775)', () => {
     expect(integrationBlock({ ...onGitea, remote: 'git@gitea.example.com:vibem/app.git' }, gitea)).toMatch(/ssh/);
     expect(integrationBlock({ ...onGitea, role: 'reference' }, gitea)).toMatch(/never merged/);
     expect(integrationBlock(onGitea, undefined)).toMatch(/Loading/);
+  });
+
+  it('with an issue tracker, issue sync does not depend on the git provider (VM-2319)', () => {
+    const block = 'The git provider (the built-in git server) has no pull requests.';
+    expect(issueSyncBlock(repo, block, true)).toBeNull();
+    expect(issueSyncBlock(repo, block, false)).toBe(block);
+    expect(issueSyncBlock({ ...repo, role: 'reference' }, 'Read-only repos are never merged.', true)).toMatch(/never/);
   });
 
   it('comments of a link: newest first, the per-task copies folded, at most three', () => {

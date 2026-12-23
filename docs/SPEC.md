@@ -5397,7 +5397,8 @@ with the git provider (issue ⇄ task, labels/status mapping).
 Implemented (task VM-21): repo fields `integration: direct | pull_request` (default `direct`) and `issue_sync` (default
 false); both need a provider with `pull_requests` (Gitea) and a repo on it (not a generic remote with its own
 credential), else 400; turning `issue_sync` on also needs a provider that lists issues (Bitbucket syncs pull requests
-only, so its issue authors are never asked for trust; VM-1230), else 400. **Pull requests**: the post-run merge of a `pull_request` repo opens a pull request of the run
+only, so its issue authors are never asked for trust; VM-1230), else 400. With an issue tracker in the project's
+`issue_sources` role (Trackers, below) `issue_sync` needs none of this: any repo can have it (VM-2319). **Pull requests**: the post-run merge of a `pull_request` repo opens a pull request of the run
 branch into `merge_to` instead of merging (an open one for the same branches is reused when its source is the repo itself): title `<KEY>: <task title>`,
 body with a link to the run (`notifications.ui_url`), the run summary, each task's acceptance and handoff (how it was
 verified, test results) and links to the run's artifacts. Event `run.pr_opened` (run log step `merge`); the link is a
