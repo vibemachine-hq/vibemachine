@@ -121,6 +121,7 @@ describe('TranscriptService.ingest', () => {
     ]);
     // The raw line is one string and redacted as such (it is never parsed back).
     expect(stored!.line).not.toContain('tabsecret9');
+    for (const part of ['te-secret', 'slash-secret']) expect(stored!.line).not.toContain(part);
   });
 
   it('stores an entry that cannot be redacted as one error event, acks it and reports it once (VM-630)', () => {
