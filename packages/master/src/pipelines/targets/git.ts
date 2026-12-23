@@ -220,7 +220,7 @@ export class GitTarget implements PipelineTargetRunner {
           return [{ check, status: 'error', detail: `${target.integration} cannot start CI workflows` }];
         const at = await head(t.ref!);
         if (at === null) return [{ check, status: 'error', detail: `${where}: branch ${t.ref} not found` }];
-        return [{ check, status: 'ok', detail: `would start ${t.workflow} on ${t.ref} in ${where}` }];
+        return [{ check, status: 'ok', detail: `would start ${t.workflow} on ${t.ref} in ${where}${withInputs(t)}` }];
       }
       if (t.action === 'wait_ci') {
         if (!g.ciRun || !g.ciRuns)
@@ -237,7 +237,10 @@ export class GitTarget implements PipelineTargetRunner {
           : [{ check, status: 'ok', detail: `tag ${t.name} is free in ${where}` }];
       }
       if (!g.commitChecks) return [{ check, status: 'error', detail: `${target.integration} reports no CI checks` }];
-      if (later(t.ref)) return [{ check, status: 'ok', detail: `would check CI of ${t.ref} in ${where}` }];
+      if (later(t.ref) || later(t.check)) {
+        const only = t.check ? ` [${t.check}]` : '';
+        return [{ check, status: 'ok', detail: `would check CI of ${t.ref} in ${where}${only}` }];
+      }
       if (t.search) {
         if (!g.recentCommits) return [{ check, status: 'error', detail: `${target.integration} cannot list commits` }];
         const found = await this.newestGreen(g, target.repo, t.ref!, t.search, t.check!);
@@ -620,6 +623,12 @@ const waitingFor = (t: GitSettings) =>
     ? `run ${t.run_id} of ${t.workflow}`
     : `the newest ${t.workflow} run on ${t.ref}${t.sha ? ` of ${SHA.test(t.sha) ? short(t.sha) : t.sha}` : ''}`;
 
+/** The inputs a `run_ci` step sends, for the dry run (placeholders as written: they are filled in a run). */
+const withInputs = (t: GitSettings) => {
+  const inputs = Object.entries(t.inputs ?? {});
+  return inputs.length ? ` with ${inputs.map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(', ')}` : '';
+};
+
 function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     if (signal.aborted) return resolve();
@@ -635,10 +644,32 @@ function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
 
 const short = (sha: string | null) => (sha && /^[0-9a-f]{12,}$/.test(sha) ? sha.slice(0, 12) : (sha ?? '?'));
 
+/** The text fields of a git step that take placeholders; the values of `inputs` do too. */
+const PLACEHOLDER_FIELDS = [
+  'from',
+  'into',
+  'name',
+  'ref',
+  'message',
+  'expect',
+  'version',
+  'run_id',
+  'sha',
+  'check',
+] as const;
+
+/** Every text of a git step that takes placeholders, by field: checked at save, filled by `fillAll` (VM-2318). */
+export function placeholderTexts(t: GitSettings): [field: string, text: string][] {
+  return [
+    ...PLACEHOLDER_FIELDS.flatMap((k): [string, string][] => (t[k] === undefined ? [] : [[k, t[k]]])),
+    ...Object.entries(t.inputs ?? {}).map(([k, v]): [string, string] => [`inputs.${k}`, v]),
+  ];
+}
+
 /** The settings with placeholders filled; a filled ref that is no valid ref fails the step. */
 function fillAll(t: GitSettings, ctx: PipelineStepContext): GitSettings {
   const out: Record<string, unknown> = { ...t };
-  for (const k of ['from', 'into', 'name', 'ref', 'message', 'expect', 'version', 'run_id', 'sha'] as const) {
+  for (const k of PLACEHOLDER_FIELDS) {
     const v = t[k];
     if (v === undefined) continue;
     const filled = fill(v, ctx, (x) => x).trim();
@@ -652,11 +683,15 @@ function fillAll(t: GitSettings, ctx: PipelineStepContext): GitSettings {
     } else if (k === 'version') {
       if (!SEMVER.test(filled))
         throw new Error(`version ${JSON.stringify(filled.slice(0, 100))} is not a version X.Y.Z`);
-    } else if (k !== 'message' && !REF.test(filled)) {
+    } else if (k !== 'message' && k !== 'check' && !REF.test(filled)) {
       throw new Error(`${k} ${JSON.stringify(filled.slice(0, 100))} is not a valid branch, tag or commit`);
     }
     if (!filled) throw new Error(`${k} is empty after its placeholders were filled`);
     out[k] = filled;
+  }
+  // An input is free text for the workflow: sent as filled, an empty value too.
+  if (t.inputs) {
+    out.inputs = Object.fromEntries(Object.entries(t.inputs).map(([k, v]) => [k, fill(v, ctx, (x) => x)]));
   }
   return out as GitSettings;
 }
