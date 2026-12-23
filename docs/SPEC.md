@@ -5344,7 +5344,8 @@ when its task is done or cancelled (off = the comment only). Defaults: `[{trust:
 backlog}, {trust: anyone, mode: confirm}]` — the owner and collaborators get a backlog task, everyone else a card.
 Applied by the sync (VM-1227): every new issue gets a `GitLink` at once with `author`, `intake` (`task` | `pending` |
 `ignored` | `declined` | `merged`) and `intake_reason` (the rule, the limit, the duplicate, the answer), so it is decided
-once; the daily limit counts the author's issue links of the project created in the last 24 h. Rules name a repo by
+once; the daily limit counts the author's issue links of the project created in the last 24 h (by login; for a
+tracker's issues by account id, `author_id`). Rules name a repo by
 its provider path (`acme/shop`), its provider name or its VibeMachine name. Ignored and declined issues are only
 recorded: never a task, their comments are not read. `confirm` raises an owner `approval` (gate `issue_intake`,
 internal: only the master raises it; actor `issue-intake`, dedup key `issue-intake:<link id>`) with the issue's author,
@@ -5403,8 +5404,9 @@ nothing maps to exactly moves the issue to a status of its category that no entr
 (`{Jira type: task type}`, default Bug → bug, Spike → research, else feature; given as the `type:` label, the priority
 as `priority:`). `SHOP-12` is number 12 of scope `SHOP`; an issue moved to another project leaves the scope.
 Descriptions and comments (Atlassian Document Format) are read as plain text; comments VibeMachine writes carry the
-comment property `vibemachine` instead of the HTML mark. Author trust: the integration's own account = owner, an
-account with `EDIT_ISSUES` on the project = collaborator, everyone else (service desk customers, apps) = anyone.
+comment property `vibemachine` instead of the HTML mark. Author trust (by account id, never by display
+name): the integration's own account = owner, an account with `EDIT_ISSUES` on the project = collaborator, everyone
+else (service desk customers, apps) = anyone.
 Statuses move by the issue's workflow transitions (none leading there = no move). Test/health: `serverInfo`, `myself`
 (401/403 = revoked), `mypermissions` on the project (browse, comment, transition). Ops `issue.list|get|comments|comment`
 (target `none`, optional `repo` picks its project) back `vibem issue` through the `issue_sources` role. Polled with the
@@ -5420,7 +5422,8 @@ closed). Plane has no workflow: a task status sets the issue to a state mapped t
 group that no entry maps elsewhere. Descriptions and comments (HTML) are read as plain text and written escaped;
 VibeMachine's comments carry `external_source: vibemachine`. Comment ids are UUIDs, so a comment's number is its
 creation time (ms). Plane priorities give `priority:` labels; labels named `bug`, `feature`, … give the task type as
-for git issues. Author trust: the API key's own user = owner, a project member or admin = collaborator, guests and
+for git issues. Author trust (by user id, never by display name): the API key's own user = owner, a project member
+or admin = collaborator, guests and
 everyone else = anyone. The project, its states, labels and members are read once a minute at most. Ops and polling as
 for Jira. Contract: `plane.contract.test.ts` on synthetic fixtures from the scripted instance `test/fake-plane.ts`; a
 self-hosted Plane (API, worker, Postgres, Redis, object storage) is too heavy for a light integration service.

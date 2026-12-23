@@ -637,11 +637,14 @@ export class ProviderSync {
     const trust = await author(remote, issue);
     const login = issue.author.trim().toLowerCase();
     const since = this.now() - DAY_MS;
-    const today = login
-      ? this.opts.repos.gitLinks
-          .list({ project_id: repo.project_id, kind: 'issue' })
-          .filter((l) => l.author?.toLowerCase() === login && Date.parse(l.created_at) >= since).length
-      : 0;
+    const byAuthor = (l: GitLink) =>
+      issue.authorId ? l.author_id === issue.authorId : !l.author_id && l.author?.toLowerCase() === login;
+    const today =
+      issue.authorId || login
+        ? this.opts.repos.gitLinks
+            .list({ project_id: repo.project_id, kind: 'issue' })
+            .filter((l) => byAuthor(l) && Date.parse(l.created_at) >= since).length
+        : 0;
     const title = issueTitle(issue);
     const decision = decideIssueIntake(
       settings,
@@ -656,6 +659,7 @@ export class ProviderSync {
       url: issue.url,
       title: issue.title.slice(0, 500),
       author: issue.author || null,
+      author_id: issue.authorId ?? null,
       intake_reason: decision.reason.slice(0, 2000),
     };
     if (decision.mode === 'auto') {

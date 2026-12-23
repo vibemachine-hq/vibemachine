@@ -251,6 +251,8 @@ export const gitLinks = sqliteTable(
     seen: json<{ comment: number; review: number }>('seen').notNull().default({ comment: 0, review: 0 }),
     /** Issues: the author's login (task VM-1227: the intake's daily limit). */
     author: text('author'),
+    /** Issues of a tracker: the author's account id (the daily limit counts by it; `author` is a display name). */
+    author_id: text('author_id'),
     /** Issues: what the intake did (task VM-1227). */
     intake: text('intake').$type<GitLinkIntake>(),
     intake_reason: text('intake_reason'),
