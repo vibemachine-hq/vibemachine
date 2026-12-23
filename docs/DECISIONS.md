@@ -6611,3 +6611,10 @@ reach it. An image that a deployment pins by digest therefore needs a tag of its
 recipe does). It keeps an hour after losing its tag, so that a pull can end. A repository with an upload in progress is
 skipped until the next collection: a push longer than an hour has sent its other layers long before its manifest, and
 nothing tells which of them belong to it. That may delay the freed space by a day.
+
+### 2026-12-23 — `check_ci` fails when GitHub does not show all checks (VM-2463)
+
+A refused list of check runs read as "no checks", which counts as green, so a merge or release could go out on red CI.
+Either list refused (check runs or commit statuses) now fails the step, also with `check: <name>`: a red status of that
+name could be in the refused list. An App without `Commit statuses: Read` that passed so far has to be given it; the
+error names it. The CI poll still takes the one list it can read, because it only files the failures it sees.

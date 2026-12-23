@@ -1,8 +1,8 @@
 /**
  * GitHub implementation of {@link GitProvider} over the REST API (task VM-16): github.com (`https://api.github.com`)
  * or GitHub Enterprise Server (`<url>/api/v3`), with a personal access token (classic: `repo`, plus `delete_repo` to
- * remove repos; fine-grained: Administration, Contents, Issues, Pull requests read/write on the repos; Checks and
- * Commit statuses read for the CI polling, VM-1356).
+ * remove repos; fine-grained: Administration, Contents, Issues, Pull requests read/write on the repos; Commit
+ * statuses read for the CI polling, VM-1356; GitHub shows such tokens no check runs, VM-2463).
  *
  * GitHub cannot mint repo-scoped tokens from a personal token, so `scopedTokens` is false: like Gitea's regular mode
  * (VM-178) the node clones, fetches and pushes with the provider token ({@link GitHubProvider.gitCredential}), which
@@ -790,12 +790,12 @@ export class GitHubProvider implements GitProvider {
 
   /**
    * The CI checks of a branch head (task VM-1356): its check runs (GitHub Actions jobs and other apps, the latest run
-   * of each) and its commit statuses (the newest per context). A token that may read neither (fine-grained without
-   * Checks/Commit statuses read) is reported as forbidden.
+   * of each) and its commit statuses (the newest per context). A token that may read neither is reported as forbidden;
+   * one list alone still counts, as the poll only files the failures it sees.
    */
   async branchChecks(name: string, branch: string): Promise<BranchChecks | null> {
     const sha = await this.branchHead(name, branch);
-    return sha ? this.checksOf(name, sha, branch) : null;
+    return sha ? this.checksOf(name, sha, branch, { partial: true }) : null;
   }
 
   /**
@@ -1104,10 +1104,14 @@ export class GitHubProvider implements GitProvider {
       .filter(Boolean);
   }
 
-  /** The checks of the commit a branch, tag or sha names (task VM-1359). */
-  async commitChecks(name: string, ref: string, opts: { history?: boolean } = {}): Promise<BranchChecks | null> {
+  /** The checks of the commit a branch, tag or sha names (task VM-1359); all of them or an error (VM-2463). */
+  async commitChecks(
+    name: string,
+    ref: string,
+    opts: { history?: boolean; partial?: boolean } = {},
+  ): Promise<BranchChecks | null> {
     const sha = await this.commitSha(name, ref);
-    return sha ? this.checksOf(name, sha, ref, opts.history === true) : null;
+    return sha ? this.checksOf(name, sha, ref, opts) : null;
   }
 
   /** The newest commits of a branch, newest first (VM-1405: where `check_ci` searches for a green gate). */
@@ -1214,34 +1218,92 @@ export class GitHubProvider implements GitProvider {
     return { status: 'created', sha };
   }
 
-  private async checksOf(name: string, sha: string, ref: string, history = false): Promise<BranchChecks> {
-    const repo = await this.repoPath(name);
-    const runs = await this.request<{ check_runs?: GhCheckRun[] }>(
-      'GET',
-      `${repo}/commits/${sha}/check-runs?filter=${history ? 'all' : 'latest'}&per_page=100`,
-      { allow: [403, 404] },
+  /**
+   * A commit's check runs and commit statuses. A list the token may not read is an error, because "no checks" reads as
+   * green (VM-2463); with `partial` one readable list is enough.
+   */
+  private async checksOf(
+    name: string,
+    sha: string,
+    ref: string,
+    opts: { history?: boolean; partial?: boolean } = {},
+  ): Promise<BranchChecks> {
+    const { history = false, partial = false } = opts;
+    const commit = `${await this.repoPath(name)}/commits/${sha}`;
+    const runs = await this.checkPages<GhCheckRun>(
+      `${commit}/check-runs?filter=${history ? 'all' : 'latest'}`,
+      'check_runs',
+      ref,
+      partial,
     );
-    const statuses = await this.request<{ statuses?: GhStatus[] }>(
-      'GET',
-      `${repo}/commits/${sha}/status?per_page=100`,
-      { allow: [403, 404] },
-    );
-    if (runs.status === 403 && statuses.status === 403) {
+    const statuses = await this.checkPages<GhStatus>(`${commit}/status?`, 'statuses', ref, partial);
+    if (runs.refused === 403 && statuses.refused === 403) {
       throw new GitProviderError(
         'unauthorized',
-        `GitHub refused to show the checks of ${ref}: the token needs Checks and Commit statuses read access`,
+        `GitHub refused to show the checks of ${ref}: the token needs Checks and Commit statuses read access ` +
+          `(${NO_CHECKS_API})`,
         403,
+      );
+    }
+    if (!partial && runs.refused) {
+      throw new GitProviderError(
+        'unauthorized',
+        `GitHub refused to show the check runs of ${ref} (${runs.refused}): the GitHub App needs the repository ` +
+          `permission 'Checks: Read' (a personal token: the classic scope repo; ${NO_CHECKS_API})`,
+        runs.refused,
+      );
+    }
+    if (!partial && statuses.refused) {
+      throw new GitProviderError(
+        'unauthorized',
+        `GitHub refused to show the commit statuses of ${ref} (${statuses.refused}): the GitHub App needs the ` +
+          "repository permission 'Commit statuses: Read' (a personal token: the fine-grained permission Commit " +
+          'statuses read, or the classic scope repo)',
+        statuses.refused,
       );
     }
     const checks: ProviderCheck[] = [
       // With `history` (VM-1563) each run says when it completed: the newest completed one of a name decides.
-      ...(runs.status === 200 ? (runs.body?.check_runs ?? []) : []).map((c) => {
+      ...runs.items.map((c) => {
         const check = toCheck(c);
         return history && c.completed_at ? { ...check, completed_at: c.completed_at } : check;
       }),
-      ...(statuses.status === 200 ? (statuses.body?.statuses ?? []) : []).map(statusCheck),
+      ...statuses.items.map(statusCheck),
     ];
     return { sha, checks };
+  }
+
+  /**
+   * One of a commit's two check lists, all pages of it (`total_count` says how many there are); `refused` is the
+   * status when the token may not read it. More than {@link CHECK_PAGES} pages are an error, unless `partial`.
+   */
+  private async checkPages<T>(
+    path: string,
+    key: 'check_runs' | 'statuses',
+    ref: string,
+    partial: boolean,
+  ): Promise<{ items: T[]; refused?: number }> {
+    const items: T[] = [];
+    for (let page = 1; page <= CHECK_PAGES; page++) {
+      const r = await this.request<{ total_count?: number } & Partial<Record<typeof key, T[]>>>(
+        'GET',
+        `${path}&per_page=100&page=${page}`,
+        { allow: [403, 404] },
+      );
+      if (r.status === 403 && rateLimited(r)) {
+        throw new GitProviderError('unavailable', `GitHub rate limit reached (checks of ${ref})`, 403);
+      }
+      if (r.status !== 200) return { items, refused: r.status };
+      const got = r.body?.[key] ?? [];
+      items.push(...got);
+      const total = r.body?.total_count;
+      if (!got.length || (total === undefined ? got.length < 100 : items.length >= total)) return { items };
+    }
+    if (partial) return { items };
+    throw new GitProviderError(
+      'unavailable',
+      `${ref} has more than ${CHECK_PAGES * 100} ${key === 'statuses' ? 'commit statuses' : 'check runs'} on GitHub: not all of them were read`,
+    );
   }
 
   /** `base...head`: GitHub's verdict (`ahead`, `behind`, `diverged`, `identical`), commits ahead and changed files. */
@@ -1356,6 +1418,12 @@ function rateLimited(res: JsonResponse<unknown>): boolean {
     /rate limit/i.test(serverMessage(res.body))
   );
 }
+
+/** Pages of 100 check runs or statuses of one commit read at most (VM-2463). */
+const CHECK_PAGES = 20;
+
+/** GitHub's documentation lists the Checks API among what fine-grained tokens cannot use. */
+const NO_CHECKS_API = 'GitHub shows check runs to no fine-grained token';
 
 /** Pages of 100 runs read at most: GitHub lists no more than 1000 runs of a filtered list (VM-2394). */
 const WORKFLOW_RUN_PAGES = 10;
