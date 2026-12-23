@@ -3575,7 +3575,7 @@ export async function buildApp({
         },
         sweep: (live) => {
           const health = new HealthItems({ repos: db.repos, events: bus, now });
-          for (const item of health.openWith(PLACEMENT_WAIT_PREFIX)) {
+          for (const item of health.episodesWith(PLACEMENT_WAIT_PREFIX)) {
             if (!live.has(item.dedup_key!)) health.resolve(item.dedup_key!, 'the work no longer waits for a node');
           }
         },
@@ -5111,6 +5111,8 @@ export async function buildApp({
               else inbox.resolve(item, { kind: 'owner', actor }); // items from before VM-166
               n++;
             }
+            // Without an open item it ends the quiet time after "Got it" (VM-2372).
+            health.resolve(`failure:${actor}`);
             return n;
           },
           startRun: async (projectId, input, actor) => {

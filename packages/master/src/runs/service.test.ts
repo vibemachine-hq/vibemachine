@@ -904,7 +904,7 @@ describe('a resume the provider cannot find continues in a fresh session (task V
 });
 
 describe('waking a sleeping session whose node or account is unavailable (VM-959)', () => {
-  function sleeping(mode: 'controller' | 'chat', opts: { accountId?: string } = {}) {
+  function sleeping(mode: 'controller' | 'chat' | 'dev', opts: { accountId?: string } = {}) {
     const pi = node('pi');
     const run = mdb.repos.runs.create({
       project_id: project.id,
@@ -1007,6 +1007,45 @@ describe('waking a sleeping session whose node or account is unavailable (VM-959
     expect(out.status).toBe('starting');
     expect(resumed).toEqual([run.id]);
   });
+
+  it.each([
+    ['its account is at the usage limit', /^account claude-a is at its usage limit until 2099-01-01/],
+    ['its node is not connected', /^its node pi is not connected$/],
+  ])(
+    'a taken-over run is never replaced: %s, 409 resume_blocked and it stays taken over (VM-2424)',
+    async (why, blocker) => {
+      const a = account('claude-a');
+      account('claude-b');
+      const { pi, run, starts, resumed, stopped } = sleeping('dev', { accountId: a.id });
+      mdb.repos.runs.update(run.id, { takeover: true, reason: 'taken over by owner' });
+      // Another node and account could take a fresh session.
+      connected.add(node('deck').id);
+      if (why.startsWith('its account')) {
+        connected.add(pi.id);
+        mdb.repos.accounts.update(a.id, { state: 'limited', limited_until: '2099-01-01T00:00:00.000Z' } as never);
+      }
+      const say = () => svc.input(mdb.repos.runs.get(run.id) as Run, 'now fix the test', 'owner');
+      await expect(say()).rejects.toMatchObject({
+        statusCode: 409,
+        details: { reason: 'resume_blocked', blocker: expect.stringMatching(blocker) },
+      });
+      await settle();
+      expect(mdb.repos.runs.get(run.id)).toMatchObject({
+        status: 'idle',
+        takeover: true,
+        reason: 'taken over by owner',
+      });
+      // No fresh chat, its node keeps the worktree, and the refused message is not recorded as sent.
+      expect([starts, stopped, resumed, lost()]).toEqual([[], [], [], []]);
+      expect(mdb.repos.events.list({ type: 'run.input' })).toEqual([]);
+      // Its node and account are back: the same session resumes.
+      connected.add(pi.id);
+      mdb.repos.accounts.update(a.id, { state: 'ok', limited_until: null } as never);
+      await say();
+      expect(resumed).toEqual([run.id]);
+      expect(starts).toEqual([]);
+    },
+  );
 
   it('a wake-up does not resume a session of an archived, done or deleted project; a paused one it does (VM-2331)', async () => {
     account('claude-main');

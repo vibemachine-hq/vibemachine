@@ -351,6 +351,11 @@ one project.
   Each execution is reported with the run's `tools` step (`run.step.root_setup {sha256, ok, exit_code}`) and audited
   by the master as event `run.root_setup`. Order before the session: root setup, `host_setup`, the repo script; the
   first failure fails the run (`host root setup script failed (exit N): …`, `.vibemachine/setup.sh failed (exit N): …`).
+  Stop and limit of the three scripts (VM-2417): a stopped run stops waiting at once. The script is stopped too
+  (SIGINT, SIGKILL after the grace period) when no other run waits for it; `host_setup` and the repo script also when
+  the run whose unit they use is stopped, as its workspace and account go away — a run still waiting then starts the
+  script again. A script that has not finished after the time limit of the run that started it (`max_run_minutes`, at
+  least 60 min; 60 min without one) is stopped and counts as failed. A stopped script is never remembered as done.
 - **Full machine access** (decision 67, task VM-36): owner-only project config `full_access` (default false; never
   writable by controllers or runs, not even under the `allow_all` preset) and node setting `runtime.allow_full_access`
   (default false, owner-only: a controller's `PATCH /nodes/:id` touching it → 403). A full-access project's runs are
@@ -3324,7 +3329,9 @@ interactive chat (or a terminal in the container). `Release` → project loop re
 Implemented (task 81; the terminal is task 169): `POST /runs/:id/takeover` — the node interrupts the agent but keeps
 the session (protocol 19 `run.stop.keep`: exit outcome `idle`, session dir and worktree kept); the run is `idle` with
 `takeover`, the scheduler starts nothing in the project meanwhile, and the owner's messages (`POST /runs/:id/input`,
-the run page's message box, `vibem run say`) resume the same provider session interactively on the same branch.
+the run page's message box, `vibem run say`) resume the same provider session interactively on the same branch. While
+its node or account is unavailable a message is refused with 409 `resume_blocked` and the run stays taken over: unlike a
+sleeping chat (VM-959) it never continues in a fresh session elsewhere (VM-2424).
 `POST /runs/:id/release` ends it like a stopped run: what it committed merges into `merge_to`, the loop resumes.
 
 ## 7. Scheduler
@@ -5549,8 +5556,10 @@ error and syncs no issues rather than falling back to the repo host. Intake, car
 the done/cancelled report work as for git issues (links are `git_links` of the repo, numbered within the scope).
 Tracker issues also carry `taskStatus` (the integration's status mapping) and statuses sync both ways: the link's
 `reported` is the status both sides last agreed on (set when the task is created or merged); a task that moved since
-moves the issue (VibeMachine wins when both moved); an issue moved to a status mapped to backlog, ready, done or
-cancelled moves the task through the task service as the `system` (so an unapproved untrusted task does not become
+moves the issue (VibeMachine wins when both moved). The link's `remote_status` is the mapped status the issue itself had
+at the last comparison (VM-2426: it may differ from the task's, as Jira's To Do stands for backlog and ready and nothing
+stands for blocked); only an issue moved since, to a status mapped to backlog, ready, done or
+cancelled, moves the task through the task service as the `system` (so an unapproved untrusted task does not become
 ready; done only from review/verified, a done-category issue otherwise cancels a task nobody started as before); a move
 the task cannot make leaves a task note and the issue is moved back on the next pass. Statuses runs own (in progress,
 review, verified) are never taken from the tracker. `GitSyncReport.statuses_synced` counts the moves.
@@ -7591,7 +7600,10 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   (open health items of the same check family, the `dedup_key` before its first `:`, e.g. every `guard:*`) or `POST
   /inbox/acknowledge {ids}` (all or nothing); CLI `vibem inbox ack <id…>`. A check whose condition still holds does
   not nag: the acknowledged item keeps its key quiet (`muted_until`) until the condition clears — the helper's
-  `resolve(key)` lifts it, so the next failure is a new episode — and at most 24 h; an owner's longer mute stays.
+  `resolve(key)` lifts it, so the next failure is a new episode — and at most 24 h; a mute the owner set stays. Callers
+  that look for the item first ask for the episode's (open or acknowledged, `HealthItems.episode`), so every recovery
+  ends the quiet time (VM-2372); the usage-limit wait keeps its list of waiting projects in the acknowledged item, and
+  `master-down`, over when it appears, raises again for an outage the acknowledged item does not name.
   One-shot items with no recovery condition (a run a guard stopped: `HealthRaise.oneShot`) auto-resolve after 7 days as
   resolved with `answer.option expired` by `auto` (pill "expired"); everything else waits for recovery, Got it or a
   mute.

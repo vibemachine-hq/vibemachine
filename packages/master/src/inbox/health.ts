@@ -13,6 +13,7 @@
  */
 import {
   HEALTH_ACK_OPTION,
+  HEALTH_ACK_QUIET_MINUTES,
   HEALTH_EPISODE_MARKER,
   HEALTH_ONE_SHOT_DAYS,
   healthEpisode,
@@ -110,11 +111,30 @@ export class HealthItems {
     return this.opts.repos.inbox.list({ status: 'open', type: 'health' }).find((i) => i.dedup_key === key);
   }
 
-  /** Open items whose key starts with `prefix`. */
-  openWith(prefix: string): InboxItem[] {
-    return this.opts.repos.inbox
-      .list({ status: 'open', type: 'health' })
-      .filter((i) => i.dedup_key?.startsWith(prefix));
+  /** The item the owner acknowledged ("Got it") whose key is still quiet for it, if any. */
+  acknowledged(key: string): InboxItem | undefined {
+    const quiet = this.muted(key);
+    return quiet && ackQuiet(quiet) ? quiet : undefined;
+  }
+
+  /**
+   * The item of the key's episode: the open one, else the acknowledged one. Ask this, not {@link open}, before
+   * {@link resolve}: a recovery ends the quiet time after "Got it" too (VM-2372).
+   */
+  episode(key: string): InboxItem | undefined {
+    return this.open(key) ?? this.acknowledged(key);
+  }
+
+  /** The items of the episodes whose key starts with `prefix`, open or acknowledged ({@link episode}). */
+  episodesWith(prefix: string): InboxItem[] {
+    const { inbox } = this.opts.repos;
+    const mine = (i: InboxItem) => i.dedup_key?.startsWith(prefix);
+    const open = inbox.list({ status: 'open', type: 'health' }).filter(mine);
+    const keys = new Set(open.map((i) => i.dedup_key));
+    const quiet = inbox
+      .muted(new Date(this.now()).toISOString())
+      .filter((i) => mine(i) && ackQuiet(i) && !keys.has(i.dedup_key));
+    return [...open, ...quiet];
   }
 
   /** The item whose mute (task VM-145) still silences `key`, if any. */
@@ -241,11 +261,12 @@ export class HealthItems {
   }
 
   /**
-   * Replaces the open item's context with the latest facts, its episode kept (VM-1672: a grouped item that gains or
-   * loses a member). Quiet like a reopen: the UI hears `inbox.updated`, nobody is notified. Null when none is open.
+   * Replaces the context of the episode's item with the latest facts, its episode kept (VM-1672: a grouped item that
+   * gains or loses a member, also an acknowledged one, VM-2372). Quiet like a reopen: the UI hears `inbox.updated`,
+   * nobody is notified. Null without an episode.
    */
   refresh(key: string, context: string): InboxItem | null {
-    const open = this.open(key);
+    const open = this.episode(key);
     if (!open) return null;
     const item = this.opts.repos.inbox.update(open.id, { context: withEpisode(context, readEpisode(open)) }) ?? open;
     this.opts.events?.publish({
@@ -266,7 +287,7 @@ export class HealthItems {
   resolve(key: string, note?: string, opts: { openedBefore?: number } = {}): InboxItem | null {
     const item = this.open(key);
     if (!item) {
-      this.clearAcknowledged(key);
+      this.clearAcknowledged(key, opts.openedBefore);
       return null;
     }
     const e = readEpisode(item);
@@ -296,10 +317,18 @@ export class HealthItems {
    * The condition cleared (task VM-447): an item the owner acknowledged ("Got it") kept its check quiet until now — the
    * next failure is a new episode and raises again. Mutes the owner set on purpose stay.
    */
-  private clearAcknowledged(key: string): void {
-    const quiet = this.muted(key);
-    if (quiet?.answer?.option === HEALTH_ACK_OPTION) this.opts.repos.inbox.update(quiet.id, { muted_until: null });
+  private clearAcknowledged(key: string, openedBefore?: number): void {
+    const quiet = this.acknowledged(key);
+    if (!quiet || (openedBefore !== undefined && Date.parse(readEpisode(quiet).since) >= openedBefore)) return;
+    this.opts.repos.inbox.update(quiet.id, { muted_until: null });
   }
+}
+
+/** Whether the item's mute is the quiet time of its "Got it"; one the owner set before or after it has another end. */
+function ackQuiet(item: InboxItem): boolean {
+  if (item.answer?.option !== HEALTH_ACK_OPTION || !item.muted_until) return false;
+  const end = Date.parse(item.answer.at) + HEALTH_ACK_QUIET_MINUTES * 60_000;
+  return Math.abs(Date.parse(item.muted_until) - end) < 1000;
 }
 
 /** Item types about a node's state that end with the node (task VM-326); questions and approvals stay. */
