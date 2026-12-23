@@ -19,6 +19,7 @@
  * `task_types.design.concurrency` variant runs are active. They do not count against `cluster.max_parallel_runs` and do not
  * make the project busy for its work run.
  */
+import { HttpError } from '../errors.js';
 import { cycleLine, projectCycles } from '../tasks/cycles.js';
 import {
   inWorkWindows,
@@ -202,6 +203,8 @@ interface Candidate {
   yields: boolean;
   /** Runs to start for the project this pass, in order (one without lanes). */
   starts: PlannedStart[];
+  /** Dev streams with work beyond the project's dev runs (VM-2301): each takes the slot of a refused dev start. */
+  spares: PlannedStart[];
   /**
    * Profile starts again for a slot a waiting run profile left (VM-1961): `planned` = the starts still standing, `waiting`
    * = profiles refused this pass. Only where the pass planned profile starts at all.
@@ -216,6 +219,13 @@ interface PlannedStart {
   profile?: string;
 }
 
+/** What a planner decided: the starts, the dev streams left without a slot, and why nothing starts. */
+interface Plan {
+  starts: PlannedStart[];
+  spares?: PlannedStart[];
+  idle?: string;
+}
+
 export class Scheduler {
   private timer: NodeJS.Timeout | undefined;
   private eventTimer: NodeJS.Timeout | undefined;
@@ -224,9 +234,11 @@ export class Scheduler {
   private lastPassAt = 0;
   /** Last refusal reported per project, so a stuck project is logged once per reason. */
   private readonly reported = new Map<string, string>();
+  /** The distinct refusals of each project's last pass (VM-2301): one that stays is not logged again. */
+  private readonly lastRefusals = new Map<string, ReadonlySet<string>>();
   /** Owner-fixable refusals per project (task VM-117): since when, and whether the inbox item was raised. */
   private readonly stuckSince = new Map<string, { since: number; reason: string; raised: boolean }>();
-  /** Per project with lanes: the last pass's refusal per stream (lane ULID or `main`), shown in the status (VM-184). */
+  /** Per project: the last pass's refusal per dev stream (lane ULID or `main`), shown in the status (VM-184). */
   private readonly streamRefused = new Map<string, Map<string, string>>();
   /** Side modes refused for an owner-fixable reason (VM-770), per `<project id>:<mode>`, like {@link stuckSince}. */
   private readonly sideStuckSince = new Map<string, { since: number; reason: string; raised: boolean }>();
@@ -381,25 +393,30 @@ export class Scheduler {
           lastRunAt: lastRunAt(runs),
           yields: streakMs(runs, now) >= config.cluster.slice_hours * 3_600_000,
           starts: this.testStarts(more, lanes),
+          spares: [],
         });
         continue;
       }
       const choice = this.opts.selectMode(project, config);
       const mode = choice.mode;
       if (mode === null) continue;
-      let starts: Candidate['starts'] = [{ body: {} }];
+      let starts: PlannedStart[] = [{ body: {} }];
+      let spares: PlannedStart[] = [];
       if (concurrent) {
         const planned = this.parallelStarts(project, config, choice, lanes, running);
         starts = planned.starts;
+        spares = planned.spares ?? [];
         if (planned.idle) this.refuse(result, project, planned.idle);
       } else if (choice.phase) {
         // workflow.mode direct (VM-1785): the phase decides; dev, merge and test never overlap.
         const planned = this.directStarts(project, choice, lanes, running, workCycle(config).devRuns);
         starts = planned.starts;
+        spares = planned.spares ?? [];
         if (planned.idle) this.refuse(result, project, planned.idle);
       } else if (lanes.length > 0 || auto) {
         const planned = this.laneStarts(project, config, choice, lanes, running);
         starts = planned.starts;
+        spares = planned.spares ?? [];
         if (planned.idle) this.refuse(result, project, planned.idle);
       }
       // A merge run waits while merges of ended runs are in flight (VM-195): the one that just ended may have merged the
@@ -423,6 +440,7 @@ export class Scheduler {
         const gate = this.cycleGate(project);
         if (gate) {
           starts = starts.filter((st) => (st.body.mode ?? mode) !== 'dev');
+          spares = [];
           if (starts.length === 0) this.refuse(result, project, gate);
         }
       }
@@ -447,22 +465,29 @@ export class Scheduler {
         const paced = this.opts.pacing(project);
         if (paced) {
           let room = Math.max(0, 1 - running.filter((r) => r.mode === 'dev').length);
-          const before = starts.length;
-          starts = starts.filter((st) => (st.body.mode ?? mode) !== 'dev' || room-- > 0);
-          if (starts.length < before) this.refuse(result, project, `${paced}: one dev run at a time`);
+          const held: PlannedStart[] = [];
+          starts = starts.filter((st) => {
+            if ((st.body.mode ?? mode) !== 'dev' || room-- > 0) return true;
+            held.push(st);
+            return false;
+          });
+          spares = [...held, ...spares];
+          if (held.length > 0) this.refuse(result, project, `${paced}: one dev run at a time`);
         }
       }
       if (starts.length === 0) continue;
       if (this.opts.deviceTask) {
         // One run per hardware task: parallel test sessions of a pass must not all start for the same one.
         const taken = new Set<string>();
-        starts = starts.map((st) => {
+        const assign = (st: PlannedStart) => {
           const out = this.withDeviceTask(project, mode, st);
           if (out === st || !out.body.task) return st;
           if (taken.has(out.body.task)) return st;
           taken.add(out.body.task);
           return out;
-        });
+        };
+        starts = starts.map(assign);
+        spares = spares.map(assign);
       }
       const runs = repos.runs.list({ project_id: project.id }).filter((r) => WORK_MODES.has(r.mode));
       candidates.push({
@@ -471,6 +496,7 @@ export class Scheduler {
         lastRunAt: lastRunAt(runs),
         yields: streakMs(runs, now) >= config.cluster.slice_hours * 3_600_000,
         starts,
+        spares,
         ...(profiles
           ? {
               replan: (planned: readonly PlannedStart[], waiting: ReadonlySet<string>) =>
@@ -497,57 +523,105 @@ export class Scheduler {
       this.streamRefused.delete(c.project.id);
       const waiting = new Set<string>();
       const refusedStarts = new Set<PlannedStart>();
-      // Replacements are appended while the loop runs (VM-1961): the array iterator visits them too.
-      for (const [i, st] of c.starts.entries()) {
+      const reasons = new Set<string>();
+      let started = false;
+      let ownerStuck = false;
+      /** Refused placements of this pass by what they were for (VM-2301): an equal start would be refused the same. */
+      const refusedFor = new Map<string, { err: unknown; limit: boolean }>();
+      const isDev = (st: PlannedStart) => (st.body.mode ?? c.mode) === 'dev';
+      /** A lane's or the main stream's dev start, for the status: only where the project names streams. */
+      const noteStream = (st: PlannedStart, reason: string) => {
+        const refused = this.streamRefused.get(c.project.id) ?? new Map<string, string>();
+        refused.set(st.lane?.id ?? 'main', reason);
+        this.streamRefused.set(c.project.id, refused);
+      };
+      /** The slot of a refused dev start goes to the next stream that could be placed differently. */
+      const useSpare = (st: PlannedStart) => {
+        if (!isDev(st)) return;
+        const lanesTaken = new Set(
+          c.starts.filter((x) => isDev(x) && x.lane && !refusedStarts.has(x)).map((x) => x.lane!.id),
+        );
+        const at = c.spares.findIndex(
+          (x) => !refusedFor.has(placementOf(c.mode, x)) && !(x.lane && lanesTaken.has(x.lane.id)),
+        );
+        if (at >= 0) c.starts.push(...c.spares.splice(at, 1));
+      };
+      // Replacements are appended while the loop runs (VM-1961, VM-2301): the array iterator visits them too.
+      for (const st of c.starts) {
         if (free <= 0) break;
         const stream = streamOf(c.mode, st);
+        const laneStream = st.lane !== undefined && (st.body.mode ?? 'dev') === 'dev';
+        const same = refusedFor.get(placementOf(c.mode, st));
+        if (same) {
+          refusedStarts.add(st);
+          if (laneStream) noteStream(st, same.err instanceof Error ? same.err.message : String(same.err));
+          this.noteWait(c.project, stream, same.err, same.limit);
+          useSpare(st);
+          continue;
+        }
+        let failed = false;
         try {
           const run = await this.opts.runs.start(c.project, st.body, 'scheduler', {
             nodeCaps: true,
             ...(st.lane !== undefined ? { lane: st.lane } : {}),
           });
-          if (run.status === 'failed') throw new Error(run.reason ?? 'run failed to start');
+          if (run.status === 'failed') {
+            failed = true;
+            throw new Error(run.reason ?? 'run failed to start');
+          }
           free -= 1;
-          this.reported.delete(c.project.id);
-          this.unstuck(c.project);
+          started = true;
           this.waitEnded(c.project, streamOf(run.mode, st), `a ${run.mode} run started`);
           result.started.push({ project: c.project.slug, run: run.id, mode: run.mode });
         } catch (err) {
           const reason = err instanceof Error ? err.message : String(err);
+          refusedStarts.add(st);
           // A lane stream refused for a node's run limit while the project runs elsewhere would wait silently for
           // ever: the owner raises the limit or closes the lane (VM-184).
-          const laneStream = st.lane !== undefined && (st.body.mode ?? 'dev') === 'dev';
-          if (laneStream) {
-            const refused = this.streamRefused.get(c.project.id) ?? new Map<string, string>();
-            refused.set(st.lane?.id ?? 'main', reason);
-            this.streamRefused.set(c.project.id, refused);
-          }
+          if (laneStream) noteStream(st, reason);
           const limit = laneStream && RUN_LIMIT.test(reason);
-          this.refuse(result, c.project, reason, limit);
+          if (!reasons.has(reason)) {
+            result.refused.push({ project: c.project.slug, reason });
+            if (!ownerStuck && (limit || ownerFixable(reason))) {
+              ownerStuck = true;
+              this.noteStuck(c.project, reason);
+            }
+            if (reasons.size === 0) this.reported.set(c.project.id, reason);
+            if (!this.lastRefusals.get(c.project.id)?.has(reason)) {
+              this.opts.log?.('scheduler could not start a run', { project: c.project.slug, reason });
+            }
+            reasons.add(reason);
+          }
           // A task waiting for its run profile's account (VM-1911) holds back only itself: the other starts go on, and
           // the slot it would have taken goes to another profile's ready task in this pass (VM-1961).
           if ((err as { details?: { reason?: unknown } }).details?.reason === 'run_profile_wait') {
-            if (c.replan) {
-              if (st.profile) waiting.add(st.profile);
-              refusedStarts.add(st);
-              c.starts.push(
-                ...c
-                  .replan(
-                    c.starts.filter((x) => !refusedStarts.has(x)),
-                    waiting,
-                  )
-                  .slice(0, 1),
-              );
-            }
+            if (st.profile) waiting.add(st.profile);
+            const next =
+              c
+                .replan?.(
+                  c.starts.filter((x) => !refusedStarts.has(x)),
+                  waiting,
+                )
+                .slice(0, 1) ?? [];
+            if (next.length) c.starts.push(...next);
+            else useSpare(st);
             continue;
           }
           this.noteWait(c.project, stream, err, limit);
-          // The project's next streams would be refused for the same reason (placement does not depend on the lane):
-          // they wait for a node too.
-          for (const next of c.starts.slice(i + 1)) this.noteWait(c.project, streamOf(c.mode, next), err, limit);
-          break;
+          // A run that was created and failed at once, or an unexpected error: the project's turn ends, so that a
+          // broken node does not collect a failed run per stream in every pass.
+          if (failed || !(NO_PLACEMENT.test(reason) || err instanceof HttpError)) break;
+          // What a start needs depends on its mode, the node a lane names, its model and task (VM-2301): starts that
+          // share them all wait too, the others go on.
+          refusedFor.set(placementOf(c.mode, st), { err, limit });
+          useSpare(st);
         }
       }
+      // The owner's item stays while a stream is refused for a reason only they can fix, also beside started runs.
+      if (!ownerStuck && (started || reasons.size)) this.unstuck(c.project, started);
+      if (started && !reasons.size) this.reported.delete(c.project.id);
+      if (reasons.size) this.lastRefusals.set(c.project.id, reasons);
+      else this.lastRefusals.delete(c.project.id);
     }
     this.settleWaits(false);
     return result;
@@ -1127,25 +1201,28 @@ export class Scheduler {
   }
 
   /** Records why a project could not start (logged once per distinct reason). */
-  private refuse(result: SchedulerPass, project: Project, reason: string, fixable = false): void {
+  private refuse(result: SchedulerPass, project: Project, reason: string): void {
     result.refused.push({ project: project.slug, reason });
-    if (fixable || ownerFixable(reason)) {
-      const now = this.now;
-      const cur = this.stuckSince.get(project.id) ?? { since: now, reason, raised: false };
-      cur.reason = reason;
-      this.stuckSince.set(project.id, cur);
-      if (!cur.raised && now - cur.since >= (this.opts.stuckAfterMs ?? STUCK_AFTER_MS)) {
-        cur.raised = true;
-        try {
-          this.opts.stuck?.raise(project, reason, cur.since);
-        } catch (err) {
-          this.opts.log?.('raising the stuck-placement item failed', { project: project.slug, error: String(err) });
-        }
-      }
-    } else this.unstuck(project, false);
+    if (ownerFixable(reason)) this.noteStuck(project, reason);
+    else this.unstuck(project, false);
     if (this.reported.get(project.id) !== reason) {
       this.reported.set(project.id, reason);
       this.opts.log?.('scheduler could not start a run', { project: project.slug, reason });
+    }
+  }
+
+  /** A refusal only the owner can fix (VM-117): opens or continues the project's episode; past the delay its item. */
+  private noteStuck(project: Project, reason: string): void {
+    const now = this.now;
+    const cur = this.stuckSince.get(project.id) ?? { since: now, reason, raised: false };
+    cur.reason = reason;
+    this.stuckSince.set(project.id, cur);
+    if (cur.raised || now - cur.since < (this.opts.stuckAfterMs ?? STUCK_AFTER_MS)) return;
+    cur.raised = true;
+    try {
+      this.opts.stuck?.raise(project, reason, cur.since);
+    } catch (err) {
+      this.opts.log?.('raising the stuck-placement item failed', { project: project.slug, error: String(err) });
     }
   }
 
@@ -1176,7 +1253,7 @@ export class Scheduler {
     choice: ModeChoice,
     lanes: readonly Lane[],
     running: readonly Run[],
-  ): { starts: Candidate['starts']; idle?: string } {
+  ): Plan {
     const mode = choice.mode;
     // Without open lanes (automatic parallelism, VM-1644) starts name no lane.
     const laneOpt = (lane: Lane | null) => (lanes.length > 0 ? { lane } : {});
@@ -1186,22 +1263,23 @@ export class Scheduler {
     // only against another merge run and test sessions.
     if (mode === 'merge' && mergeBlocker(running) === null) starts.push({ body: {}, ...laneOpt(null) });
     const devRuns = running.filter((r) => r.mode === 'dev');
-    let room = workCycle(config).devRuns - devRuns.length;
+    const room = workCycle(config).devRuns - devRuns.length;
     const busyLanes = new Set(running.map((r) => r.lane_id).filter((id): id is string => id !== null));
     const gate = this.cycleGate(project);
     const hasWork = (lane: string | null) =>
       !gate &&
       (this.opts.lanes ? this.opts.lanes.hasDevWork(project.id, lane) : (choice.inputs?.dev_work ?? mode === 'dev'));
-    for (const lane of lanes) {
-      if (room <= 0) break;
+    const dev: PlannedStart[] = [];
+    for (const lane of room > 0 ? lanes : []) {
       if (lane.paused || busyLanes.has(lane.id) || !hasWork(lane.id)) continue;
-      starts.push({ body: { mode: 'dev' }, lane });
-      room -= 1;
+      dev.push({ body: { mode: 'dev' }, lane });
     }
     if (mode === 'dev' && room > 0 && this.mainCanStart(config, devRuns, running, hasWork)) {
-      starts.push({ body: {}, ...laneOpt(null) });
+      dev.push({ body: {}, ...laneOpt(null) });
     }
-    if (starts.length > 0 || running.length > 0 || mode !== 'dev') return { starts };
+    const spares = dev.splice(Math.max(0, room));
+    starts.push(...dev);
+    if (starts.length > 0 || running.length > 0 || mode !== 'dev') return { starts, spares };
     // Something to verify (tasks in review, dev runs since the last test) — not merely ready `any`-mode tasks, which
     // could be the paused lane's own work.
     const verify = canVerify(choice);
@@ -1228,27 +1306,28 @@ export class Scheduler {
     lanes: readonly Lane[],
     running: readonly Run[],
     maxDevRuns: number,
-  ): { starts: Candidate['starts']; idle?: string } {
+  ): Plan {
     const mode = choice.mode;
     const laneOpt = (lane: Lane | null) => (lanes.length > 0 ? { lane } : {});
     if (mode === null) return { starts: [] };
     if (mode !== 'dev') return { starts: running.length === 0 ? [{ body: { mode }, ...laneOpt(null) }] : [] };
     if (running.some((r) => r.mode !== 'dev')) return { starts: [] };
     const devRuns = running.filter((r) => r.mode === 'dev');
-    let room = maxDevRuns - devRuns.length;
+    const room = maxDevRuns - devRuns.length;
     const busy = new Set(devRuns.map((r) => r.lane_id));
     const gate = this.cycleGate(project);
     const hasWork = (lane: string | null) =>
       !gate && (this.opts.lanes ? this.opts.lanes.hasDevWork(project.id, lane) : (choice.inputs?.dev_work ?? true));
     const starts: Candidate['starts'] = [];
-    for (const lane of lanes) {
-      if (room <= 0) break;
+    const dev: PlannedStart[] = [];
+    for (const lane of room > 0 ? lanes : []) {
       if (lane.paused || busy.has(lane.id) || !hasWork(lane.id)) continue;
-      starts.push({ body: { mode: 'dev' }, lane });
-      room -= 1;
+      dev.push({ body: { mode: 'dev' }, lane });
     }
-    if (room > 0 && !busy.has(null) && hasWork(null)) starts.push({ body: { mode: 'dev' }, ...laneOpt(null) });
-    if (starts.length > 0 || running.length > 0) return { starts };
+    if (room > 0 && !busy.has(null) && hasWork(null)) dev.push({ body: { mode: 'dev' }, ...laneOpt(null) });
+    const spares = dev.splice(Math.max(0, room));
+    starts.push(...dev);
+    if (starts.length > 0 || running.length > 0) return { starts, spares };
     // Dev chosen but no stream can start it (paused lanes, task 478): verify instead when there is something to verify.
     if (canVerify(choice)) return { starts: [{ body: { mode: 'test' }, ...laneOpt(null) }] };
     if (gate) return { starts, idle: gate };
@@ -1278,7 +1357,7 @@ export class Scheduler {
     choice: ModeChoice,
     lanes: readonly Lane[],
     running: readonly Run[],
-  ): { starts: Candidate['starts']; idle?: string } {
+  ): Plan {
     const cycle = workCycle(config);
     const i = choice.inputs;
     const merging = this.opts.merging?.(project.id) ?? false;
@@ -1306,22 +1385,23 @@ export class Scheduler {
     }
     // Dev streams: open lanes, then the main stream; at most `workflow.max_dev_runs` dev runs of the project.
     const devRuns = running.filter((r) => r.mode === 'dev');
-    let room = cycle.devRuns - devRuns.length;
+    const room = cycle.devRuns - devRuns.length;
     const busyLanes = new Set(devRuns.map((r) => r.lane_id).filter((id): id is string => id !== null));
     const gate = this.cycleGate(project);
     const hasWork = (lane: string | null) =>
       !gate &&
       (this.opts.lanes ? this.opts.lanes.hasDevWork(project.id, lane) : (i?.dev_work ?? choice.mode === 'dev'));
-    for (const lane of lanes) {
-      if (room <= 0) break;
+    const dev: PlannedStart[] = [];
+    for (const lane of room > 0 ? lanes : []) {
       if (lane.paused || busyLanes.has(lane.id) || !hasWork(lane.id)) continue;
-      starts.push({ body: { mode: 'dev' }, lane });
-      room -= 1;
+      dev.push({ body: { mode: 'dev' }, lane });
     }
     if (room > 0 && this.mainCanStart(config, devRuns, running, hasWork, true)) {
-      starts.push({ body: { mode: 'dev' }, ...laneOpt(null) });
+      dev.push({ body: { mode: 'dev' }, ...laneOpt(null) });
     }
-    if (starts.length > 0 || running.length > 0 || choice.mode !== 'dev') return { starts };
+    const spares = dev.splice(Math.max(0, room));
+    starts.push(...dev);
+    if (starts.length > 0 || running.length > 0 || choice.mode !== 'dev') return { starts, spares };
     if (gate) return { starts, idle: gate };
     const paused = lanes.filter((l) => l.paused && hasWork(l.id));
     return {
@@ -1476,6 +1556,19 @@ export function streakMs(runs: readonly Pick<Run, 'started_at' | 'created_at' | 
 
 /** A node refused a run for its run limit (placement): `capacity.max_runs` or `max_runs_per_mode` (VM-184). */
 const RUN_LIMIT = /run limit \((capacity\.max_runs|max_runs_per_mode)/;
+
+/** What decides whether a start can be placed (VM-2301): starts equal in it are refused alike. */
+function placementOf(mode: string, st: PlannedStart): string {
+  const m = st.body.mode ?? mode;
+  const lane = m === 'dev' ? st.lane : null;
+  return JSON.stringify([
+    m,
+    st.body.node ?? lane?.node ?? null,
+    st.body.task ?? null,
+    lane?.model ?? null,
+    lane?.run_profile ?? null,
+  ]);
+}
 
 /** The stream of a start (VM-948): its mode and, for a lane's dev run, the lane. */
 function streamOf(mode: string, st: { body: RunStart; lane?: Lane | null }): WaitStream {

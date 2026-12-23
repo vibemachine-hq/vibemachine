@@ -3449,7 +3449,7 @@ export async function buildApp({
             project_id: project.id,
             title: `Runs cannot start in ${project.name}`,
             context: [
-              `Since ${new Date(since).toISOString()} no run of ${project.name} could start:`,
+              `Since ${new Date(since).toISOString()} runs of ${project.name} that are due cannot start (others may go on):`,
               '',
               `> ${reason.slice(0, 2000)}`,
               '',
@@ -3463,7 +3463,7 @@ export async function buildApp({
                       ? 'Fix: log an account in again or wait for its limit to reset (Accounts).'
                       : "Fix: give a node the required labels/runtime (node page → Placement), or change the project's placement settings.",
               '',
-              'This item resolves itself when a run of the project starts.',
+              'This item resolves itself when a run of the project starts and none is refused for such a reason.',
             ].join('\n'),
             urgency: 'urgent',
           });
