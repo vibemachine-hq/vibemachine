@@ -467,7 +467,8 @@ palette still jumps to Activity, Jobs and History by name.
   `#runbooks`, `automation/pipelines/…`). Settings › Automations and `/pipelines` use the same rows (with the full
   execution log; the global Pipeline button stays primary); a workshop's Runbooks tab too (+ Runbook primary).
   Environments left with VM-991: deploys are pipelines.
-- **History & undo** (`History`): entity-type + project selects; version list of the selected entity; diff between
+- **History & undo** (`History`): entity-type + project selects (skills and pipelines: one list, global and projects'
+  own; VM-2541); version list of the selected entity; diff between
   two versions with actor/time/event id and **Revert to vN** (creates a new version); `UndoPreview` card for "undo by
   actor / time range" — conflicting later owner edits stay unchecked with a yellow notice.
 - **Node detail** (VM-220 design, approved 2026-12-02, `docs/design/proposals/VM-220/`; built by VM-221: header, tabs at
