@@ -144,7 +144,7 @@ export function ProjectTools({
             </span>
           </div>
         ) : (
-          <ul className="divide-y divide-bd" aria-label="Project tools">
+          <ul className="@container divide-y divide-bd" aria-label="Project tools">
             {entryTools.map((t) => (
               <ToolRow
                 key={t.name}
@@ -160,7 +160,7 @@ export function ProjectTools({
                 }
                 control={
                   <span className="flex items-center gap-2">
-                    <span className="text-[11px] text-tx3 max-md:hidden">
+                    <span className="text-[11px] text-tx3 @max-[660px]:hidden">
                       {t.source === 'nix' ? 'every node · Nix' : 'before a run'}
                     </span>
                     <Button square label={`Remove ${t.name}`} onClick={() => set(list.filter((e) => e !== t.name))}>
@@ -225,7 +225,7 @@ export function ProjectTools({
         {!catalog.data ? null : visible.length === 0 ? (
           <Note>No catalog entry matches.</Note>
         ) : (
-          <ul className="divide-y divide-bd" aria-label="Catalog for this project">
+          <ul className="@container divide-y divide-bd" aria-label="Catalog for this project">
             {byCategory(visible).flatMap(([category, items]) => [
               <li key={`c:${category}`} className="vm-label flex justify-between bg-s2 px-4 py-1.5">
                 <span>{category}</span>

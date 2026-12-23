@@ -398,89 +398,91 @@ function CatalogCard({
               </span>
             </p>
           ) : null}
-          <div
-            className="grid grid-cols-[minmax(0,1fr)_64px_190px_64px_120px] gap-3 border-b border-bd px-4 py-1.5 text-[11px] font-semibold tracking-[.04em] text-tx3 uppercase max-md:hidden"
-            aria-hidden="true"
-          >
-            <span>Tool</span>
-            <span>Source</span>
-            <span>Version on nodes</span>
-            <span className="text-right">Size</span>
-            <span className="text-right">Preinstall</span>
-          </div>
-          <ul className="divide-y divide-bd" aria-label="Tool catalog">
-            {byCategory(shown).flatMap(([category, items]) => {
-              const collapse = filter === 'all' && source === 'any' && !text.trim() && !expanded.has(category);
-              const { visible, hidden } = collapse
-                ? collapseGroup(
-                    items,
-                    (t) =>
-                      wanted(t.name) ||
-                      failed.has(t.name) ||
-                      updates.has(t.name) ||
-                      open === t.name ||
-                      wanted(t.name) !== stored.includes(t.name) ||
-                      !!cfg.versions[t.name],
-                  )
-                : { visible: items, hidden: 0 };
-              return [
-                <li
-                  key={`category:${category}`}
-                  className="vm-label flex justify-between gap-2 bg-s2 px-4 py-1.5"
-                  data-testid="tool-category"
-                >
-                  <span>{category}</span>
-                  <span className="font-normal normal-case">
-                    {items.every((t) => t.source === 'image')
-                      ? 'built in'
-                      : `${items.filter((t) => wanted(t.name)).length} of ${items.length} on every node`}
-                  </span>
-                </li>,
-                ...visible.map((t) => (
-                  <ToolRow
-                    key={t.name}
-                    tool={t}
-                    cells={cells.get(t.name)!}
-                    wanted={wanted(t.name)}
-                    staged={wanted(t.name) !== stored.includes(t.name)}
-                    pinned={!!cfg.versions[t.name] || !!(t.source === 'nix' && packages?.pins[t.package])}
-                    active={open === t.name}
-                    onOpen={() => onOpen(t.name)}
-                    extra={updates.has(t.name) ? <Pill tone="yellow">update</Pill> : null}
-                    control={
-                      t.source === 'image' ? (
-                        <span className="text-[11px] whitespace-nowrap text-tx3">in the run image</span>
-                      ) : (
-                        <span className="flex items-center gap-2">
-                          <span className="text-[11px] whitespace-nowrap text-tx3 max-md:hidden">
-                            {wanted(t.name) ? 'every node' : 'on demand'}
+          <div className="@container">
+            <div
+              className="grid grid-cols-[minmax(0,1fr)_64px_190px_64px_120px] gap-3 border-b border-bd px-4 py-1.5 text-[11px] font-semibold tracking-[.04em] text-tx3 uppercase @max-[660px]:hidden"
+              aria-hidden="true"
+            >
+              <span>Tool</span>
+              <span>Source</span>
+              <span>Version on nodes</span>
+              <span className="text-right">Size</span>
+              <span className="text-right">Preinstall</span>
+            </div>
+            <ul className="divide-y divide-bd" aria-label="Tool catalog">
+              {byCategory(shown).flatMap(([category, items]) => {
+                const collapse = filter === 'all' && source === 'any' && !text.trim() && !expanded.has(category);
+                const { visible, hidden } = collapse
+                  ? collapseGroup(
+                      items,
+                      (t) =>
+                        wanted(t.name) ||
+                        failed.has(t.name) ||
+                        updates.has(t.name) ||
+                        open === t.name ||
+                        wanted(t.name) !== stored.includes(t.name) ||
+                        !!cfg.versions[t.name],
+                    )
+                  : { visible: items, hidden: 0 };
+                return [
+                  <li
+                    key={`category:${category}`}
+                    className="vm-label flex justify-between gap-2 bg-s2 px-4 py-1.5"
+                    data-testid="tool-category"
+                  >
+                    <span>{category}</span>
+                    <span className="font-normal normal-case">
+                      {items.every((t) => t.source === 'image')
+                        ? 'built in'
+                        : `${items.filter((t) => wanted(t.name)).length} of ${items.length} on every node`}
+                    </span>
+                  </li>,
+                  ...visible.map((t) => (
+                    <ToolRow
+                      key={t.name}
+                      tool={t}
+                      cells={cells.get(t.name)!}
+                      wanted={wanted(t.name)}
+                      staged={wanted(t.name) !== stored.includes(t.name)}
+                      pinned={!!cfg.versions[t.name] || !!(t.source === 'nix' && packages?.pins[t.package])}
+                      active={open === t.name}
+                      onOpen={() => onOpen(t.name)}
+                      extra={updates.has(t.name) ? <Pill tone="yellow">update</Pill> : null}
+                      control={
+                        t.source === 'image' ? (
+                          <span className="text-[11px] whitespace-nowrap text-tx3">in the run image</span>
+                        ) : (
+                          <span className="flex items-center gap-2">
+                            <span className="text-[11px] whitespace-nowrap text-tx3 @max-[660px]:hidden">
+                              {wanted(t.name) ? 'every node' : 'on demand'}
+                            </span>
+                            <Toggle
+                              label={`Preinstall ${t.name}`}
+                              on={wanted(t.name)}
+                              onChange={(next) => toggle(t.name, next)}
+                            />
                           </span>
-                          <Toggle
-                            label={`Preinstall ${t.name}`}
-                            on={wanted(t.name)}
-                            onChange={(next) => toggle(t.name, next)}
-                          />
-                        </span>
-                      )
-                    }
-                  />
-                )),
-                ...(hidden
-                  ? [
-                      <li key={`more:${category}`} className="px-4 py-1.5">
-                        <button
-                          type="button"
-                          className="text-[12px] text-blue hover:underline max-md:py-2"
-                          onClick={() => setExpanded((cur) => new Set([...cur, category]))}
-                        >
-                          {`Show ${hidden} more in ${category}`}
-                        </button>
-                      </li>,
-                    ]
-                  : []),
-              ];
-            })}
-          </ul>
+                        )
+                      }
+                    />
+                  )),
+                  ...(hidden
+                    ? [
+                        <li key={`more:${category}`} className="px-4 py-1.5">
+                          <button
+                            type="button"
+                            className="text-[12px] text-blue hover:underline max-md:py-2"
+                            onClick={() => setExpanded((cur) => new Set([...cur, category]))}
+                          >
+                            {`Show ${hidden} more in ${category}`}
+                          </button>
+                        </li>,
+                      ]
+                    : []),
+                ];
+              })}
+            </ul>
+          </div>
           <DotsLegend nodes={states.refs} />
         </>
       )}
@@ -488,7 +490,11 @@ function CatalogCard({
   );
 }
 
-/** One catalog row (`ToolRow`): name + ★ + pills, description, source, `NodeVersions`, size, the control. */
+/**
+ * One catalog row (`ToolRow`): name + ★ + pills, description, source, `NodeVersions`, size, the control. The columns need
+ * 660 px of list width (the name keeps 140 px); a narrower list, on any window, has the phone layout: the list around the
+ * rows is the `@container` (VM-2773).
+ */
 export function ToolRow({
   tool: t,
   cells,
@@ -515,13 +521,13 @@ export function ToolRow({
 }) {
   return (
     <li
-      className={`relative grid min-w-0 grid-cols-[minmax(0,1fr)_64px_190px_64px_120px] items-center gap-3 px-4 py-2 max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-1 ${
+      className={`relative grid min-w-0 grid-cols-[minmax(0,1fr)_64px_190px_64px_120px] items-center gap-3 px-4 py-2 @max-[660px]:grid-cols-[minmax(0,1fr)_auto] @max-[660px]:gap-y-1 ${
         active ? 'bg-[color-mix(in_srgb,var(--ac)_7%,transparent)]' : ''
       }`}
     >
       {staged ? <span className="absolute inset-y-0 left-0 w-[3px] bg-ac" aria-hidden="true" /> : null}
-      <div className="flex min-w-0 flex-col max-md:col-start-1 max-md:row-start-1">
-        <span className="flex min-w-0 items-center gap-1.5">
+      <div className="flex min-w-0 flex-col @max-[660px]:col-start-1 @max-[660px]:row-start-1">
+        <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
           {onOpen ? (
             <button
               type="button"
@@ -545,7 +551,7 @@ export function ToolRow({
           {staged ? <Pill tone="ac">unsaved</Pill> : null}
           {extra}
         </span>
-        <span className="text-[12px] text-tx3 max-md:line-clamp-2 md:truncate" title={t.description}>
+        <span className="text-[12px] text-tx3 @max-[660px]:line-clamp-2 @min-[660px]:truncate" title={t.description}>
           {t.description}
         </span>
         {t.cache_env.length ? (
@@ -557,16 +563,18 @@ export function ToolRow({
           </span>
         ) : null}
       </div>
-      <span className="max-md:hidden">
+      <span className="@max-[660px]:hidden">
         <Tag>{t.source}</Tag>
       </span>
-      <span className="min-w-0 max-md:hidden">
+      <span className="min-w-0 @max-[660px]:hidden">
         <NodeVersions cells={cells} wanted={wanted} source={t.source} />
       </span>
-      <span className="text-right font-mono text-[12px] text-tx2 max-md:hidden">{sizeLabel(t.size_mb)}</span>
-      <span className="flex justify-end max-md:col-start-2 max-md:row-start-1 max-md:self-start">{control}</span>
-      {/* Phones: one meta line under the text (source, versions, size). */}
-      <span className="col-span-2 col-start-1 row-start-2 flex min-w-0 items-center gap-2 md:hidden">
+      <span className="text-right font-mono text-[12px] text-tx2 @max-[660px]:hidden">{sizeLabel(t.size_mb)}</span>
+      <span className="flex justify-end @max-[660px]:col-start-2 @max-[660px]:row-start-1 @max-[660px]:self-start">
+        {control}
+      </span>
+      {/* Narrow lists: one meta line under the text (source, versions, size). */}
+      <span className="col-span-2 col-start-1 row-start-2 flex min-w-0 items-center gap-2 @min-[660px]:hidden">
         <Tag>{t.source}</Tag>
         <NodeVersions cells={cells} wanted={wanted} source={t.source} />
         <span className="ml-auto shrink-0 font-mono text-[12px] text-tx3">{sizeLabel(t.size_mb)}</span>
