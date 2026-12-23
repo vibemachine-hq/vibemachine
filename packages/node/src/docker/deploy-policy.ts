@@ -9,7 +9,7 @@
  * With the project's registry access (task VM-208) a deploy may also push images named `<prefix><image>:<tag>`
  * (`<registry>/<namespace>/<project>-…`); the node logs those pushes and pulls in itself.
  */
-import { classify, listField, ProxyDenied, type Route } from './proxy-policy.js';
+import { classify, listField, ProxyDenied, refuseSystemPaths, type Route } from './proxy-policy.js';
 import type { DeployTarget } from './deploy-targets.js';
 
 export const COMPOSE_PROJECT_LABEL = 'com.docker.compose.project';
@@ -145,6 +145,7 @@ export function checkContainerCreate(
   const secOpt = listField(hc, 'SecurityOpt').map(String);
   if (secOpt.some((o) => !/^no-new-privileges(?:[:=]true)?$/.test(o)))
     refuse('SecurityOpt other than no-new-privileges');
+  refuseSystemPaths(hc);
   if (!(Number(hc.Memory ?? 0) > 0)) refuse('every container needs a memory limit (mem_limit)');
   // Storage: the target's bind sources, its volumes, tmpfs.
   const volumes: string[] = [];

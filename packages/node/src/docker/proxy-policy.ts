@@ -63,6 +63,8 @@ export const CONTAINER_CREATE: BodyShape = {
     Sysctls: null,
     OomKillDisable: null,
     SecurityOpt: null,
+    MaskedPaths: null,
+    ReadonlyPaths: null,
     Binds: null,
     Mounts: { each: { Type: null, Source: null, VolumeOptions: { DriverConfig: null } } },
     NetworkMode: null,
@@ -126,6 +128,13 @@ export function listField(from: Record<string, unknown>, key: string): unknown[]
   if (v === undefined || v === null) return [];
   if (!Array.isArray(v)) throw new ProxyDenied(`container create: ${key} must be a list`, 400);
   return v;
+}
+
+/** The daemon's own lists of masked and read-only system paths stay as they are (null = its defaults). */
+export function refuseSystemPaths(hc: Record<string, unknown>): void {
+  for (const key of ['MaskedPaths', 'ReadonlyPaths']) {
+    if (hc[key] !== undefined && hc[key] !== null) throw new ProxyDenied(`container create: ${key} is not allowed`);
+  }
 }
 
 /** The labels every object a run creates carries (SPEC §17.28 label contract). */
@@ -357,6 +366,7 @@ export function rewriteContainerCreate(
   const secOpt = listField(hc, 'SecurityOpt').map(String);
   if (secOpt.some((o) => !/^no-new-privileges(?:[:=]true)?$/.test(o)))
     refuse('SecurityOpt other than no-new-privileges');
+  refuseSystemPaths(hc);
   // Storage: named volumes of this run and tmpfs only — no host paths.
   const volumes: string[] = [];
   const binds = listField(hc, 'Binds').map(String);
@@ -457,6 +467,16 @@ export function rewriteVolumeCreate(body: Record<string, unknown>, run: ProxyRun
     throw new ProxyDenied('volume driver options are not allowed (they can mount host paths)');
   }
   return { ...body, Driver: 'local', Labels: withRunLabels(body.Labels, run) };
+}
+
+/**
+ * A body that is passed on unread must not be a form: the daemon merges form fields with the query parameters, which
+ * are what the policy checks.
+ */
+export function refuseFormBody(contentType: string | undefined): void {
+  if (/x-www-form-urlencoded|multipart\//i.test(contentType ?? '')) {
+    throw new ProxyDenied('form-encoded request bodies are not supported; use query parameters', 415);
+  }
 }
 
 /** Query of a legacy `POST /build`: labelled, never the host network, memory within the budget. */
