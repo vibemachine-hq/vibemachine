@@ -12,6 +12,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { ChevronDown, ChevronRight, X } from 'lucide-react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
+import { entityHref } from '../../ui/EntityLink.js';
 import { ago } from '../../ui/format.js';
 import { Note, Pill } from '../../ui/kit.js';
 import { Button } from '../controls.js';
@@ -328,7 +329,10 @@ function LaneSettings({
             {lane.stuck ? 'paused · stuck' : 'paused'}
           </Pill>
         ) : run ? (
-          <Link to={`/runs/${run.id}`} className="text-[12px] text-blue hover:underline">
+          <Link
+            to={entityHref({ kind: 'run', project: project.slug, id: run.id })}
+            className="text-[12px] text-blue hover:underline"
+          >
             running
           </Link>
         ) : lane.idle_reason ? (

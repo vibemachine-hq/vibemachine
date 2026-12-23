@@ -25,6 +25,7 @@ function render(notes: TaskNote[] | undefined) {
       <QueryClientProvider client={c}>
         <TaskNotes
           task={{ id: 'T1', key: 'VM-1' } as Task}
+          project={{ slug: 'shop' }}
           section={(title, right, body) => (
             <section>
               <h3>
@@ -62,7 +63,7 @@ describe('task notes (VM-879)', () => {
     ]);
     expect(html).toContain('Notes');
     expect(html.indexOf('Flaky on arm64')).toBeLessThan(html.indexOf('Owner remark'));
-    expect(html).toContain('href="/runs/01M96MZJW8WE08QHZ6N9KHSB10"');
+    expect(html).toContain('href="/projects/shop/runs/01M96MZJW8WE08QHZ6N9KHSB10"');
     expect(html).toMatch(/>test</);
     // Text is escaped, not HTML.
     expect(html).toContain('&lt;b&gt;');

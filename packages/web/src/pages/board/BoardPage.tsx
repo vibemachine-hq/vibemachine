@@ -510,7 +510,7 @@ export function BoardPage({
                           />
                         )}
                         {lanesFooter}
-                        <RunsByLane lanes={openLanes} runs={runs.data ?? []} tasks={all} />
+                        <RunsByLane project={project} lanes={openLanes} runs={runs.data ?? []} tasks={all} />
                       </>
                     ) : view === 'kanban' ? (
                       <Kanban

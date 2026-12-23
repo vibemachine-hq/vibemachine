@@ -971,6 +971,7 @@ export function DrawerBody({
       <>
         <TaskNotes
           task={task}
+          project={project}
           section={(title, right, body) => (
             <Section title={title} right={right}>
               {body}
