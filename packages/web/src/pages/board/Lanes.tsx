@@ -23,6 +23,7 @@ import {
 } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
+import { entityHref } from '../../ui/EntityLink.js';
 import { ago } from '../../ui/format.js';
 import { Card, ErrorLine, ModePill, Note, Pill, RunStatusPill } from '../../ui/kit.js';
 import { GlossaryTerm } from '../../ui/Glossary.js';
@@ -555,7 +556,10 @@ function LaneItem({
           <PausedReason project={project} reason={lane.paused.reason} taskKey={pausedKey} />
         </span>
       ) : run ? (
-        <Link to={`/runs/${run.id}`} className="shrink-0 text-blue hover:underline">
+        <Link
+          to={entityHref({ kind: 'run', project: project.slug, id: run.id })}
+          className="shrink-0 text-blue hover:underline"
+        >
           {runLabel(run)}
         </Link>
       ) : lane.idle_reason ? (
@@ -624,7 +628,10 @@ export function LaneDetails({
       <PausedLine project={project} lane={lane} pausedKey={pausedKey} />
       {run ? (
         <span className="text-[12px]">
-          <Link to={`/runs/${run.id}`} className="text-blue hover:underline">
+          <Link
+            to={entityHref({ kind: 'run', project: project.slug, id: run.id })}
+            className="text-blue hover:underline"
+          >
             {runLabel(run)}
           </Link>
         </span>
@@ -1004,7 +1011,7 @@ export function SwimlaneBoard({
 }
 
 /** A lane's state in its header: paused (· stuck), its live run, idle or open. */
-function LaneState({ lane, run }: { lane: LaneView; run: Run | undefined }) {
+function LaneState({ project, lane, run }: { project: Project; lane: LaneView; run: Run | undefined }) {
   if (lane.paused)
     return (
       <Pill tone={lane.stuck ? 'red' : 'yellow'} title={pausedText(lane)}>
@@ -1013,7 +1020,7 @@ function LaneState({ lane, run }: { lane: LaneView; run: Run | undefined }) {
     );
   if (run)
     return (
-      <Link to={`/runs/${run.id}`} className="text-blue hover:underline">
+      <Link to={entityHref({ kind: 'run', project: project.slug, id: run.id })} className="text-blue hover:underline">
         {runLabel(run)}
       </Link>
     );
@@ -1063,13 +1070,15 @@ function Swimlane({
         <h3 className="min-w-0 truncate text-[13px] font-semibold max-md:flex-1" title={lane?.name}>
           {lane ? lane.name : 'Tasks outside every lane'}
         </h3>
-        {lane && phone ? <PhoneLaneLine lane={lane} run={run} blocker={blocker} taskHref={taskHref} /> : null}
+        {lane && phone ? (
+          <PhoneLaneLine project={project} lane={lane} run={run} blocker={blocker} taskHref={taskHref} />
+        ) : null}
         <span
           className={`flex shrink-0 items-center gap-2.5 text-[12px] whitespace-nowrap text-tx3 ${lane ? 'max-md:hidden' : ''}`}
         >
           {lane ? (
             <>
-              <LaneState lane={lane} run={run} />
+              <LaneState project={project} lane={lane} run={run} />
               <span
                 className="h-1.5 w-20 shrink-0 overflow-hidden rounded-full bg-s3"
                 role="progressbar"
@@ -1154,11 +1163,13 @@ function BlockerLine({ children, className = '' }: { children: ReactNode; classN
  * Only rendered on phones (attempt 2: a CSS-hidden copy doubled "paused · stuck" for desktop locators).
  */
 export function PhoneLaneLine({
+  project,
   lane,
   run,
   blocker,
   taskHref,
 }: {
+  project: Project;
   lane: LaneView;
   run: Run | undefined;
   blocker: string | null;
@@ -1171,7 +1182,10 @@ export function PhoneLaneLine({
       data-testid="lane-phone-line"
     >
       {run ? (
-        <Link to={`/runs/${run.id}`} className="shrink-0 text-blue hover:underline">
+        <Link
+          to={entityHref({ kind: 'run', project: project.slug, id: run.id })}
+          className="shrink-0 text-blue hover:underline"
+        >
           {runLabel(run)}
         </Link>
       ) : (
@@ -1452,10 +1466,12 @@ function SwimColumns({
 
 /** Runs grouped by lane; test sessions (exclusive) on their own "all" row. */
 export function RunsByLane({
+  project,
   lanes,
   runs,
   tasks,
 }: {
+  project: Project;
   lanes: readonly LaneView[];
   runs: readonly Run[];
   tasks: readonly Task[];
@@ -1491,7 +1507,10 @@ export function RunsByLane({
               <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                   {g.label === 'all' ? <AllBadge /> : <LaneBadge lane={g.label} />}
-                  <Link className="font-mono text-[12px] text-blue hover:underline" to={`/runs/${r.id}`}>
+                  <Link
+                    className="font-mono text-[12px] text-blue hover:underline"
+                    to={entityHref({ kind: 'run', project: project.slug, id: r.id })}
+                  >
                     {shortRun(r.id)}
                   </Link>
                   <ModePill mode={r.mode} />
@@ -1513,7 +1532,10 @@ export function RunsByLane({
                     {i === 0 ? g.label === 'all' ? <AllBadge /> : <LaneBadge lane={g.label} /> : null}
                   </td>
                   <td className="px-2 py-1.5">
-                    <Link className="font-mono text-[12px] text-blue hover:underline" to={`/runs/${r.id}`}>
+                    <Link
+                      className="font-mono text-[12px] text-blue hover:underline"
+                      to={entityHref({ kind: 'run', project: project.slug, id: r.id })}
+                    >
                       {shortRun(r.id)}
                     </Link>
                   </td>

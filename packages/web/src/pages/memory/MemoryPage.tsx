@@ -15,6 +15,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { Markdown } from '../../transcript/markdown.js';
+import { entityHref } from '../../ui/EntityLink.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, Chip, EmptyState, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { SortBar, useTableSort } from '../../ui/sort.js';
@@ -578,7 +579,11 @@ function EntryView({
               // A run tag links to its run, in the short id format (VM-428).
               const run = /^run:([0-9a-z]{26})$/i.exec(t)?.[1];
               return run ? (
-                <Link key={t} to={`/runs/${run.toUpperCase()}`} className="hover:underline">
+                <Link
+                  key={t}
+                  to={entityHref({ kind: 'run', project: project.slug, id: run.toUpperCase() })}
+                  className="hover:underline"
+                >
                   <Pill tone="blue" mono>
                     {shortRun(run)}
                   </Pill>

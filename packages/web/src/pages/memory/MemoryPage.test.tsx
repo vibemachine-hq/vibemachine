@@ -170,6 +170,12 @@ describe('memory tags (VM-428)', () => {
     expect(tagText('controller')).toBe('#controller');
     expect(tagText('run:short')).toBe('#run:short');
   });
+
+  it('the run tag of an open entry links to the run page of the project (VM-2517)', () => {
+    const tagged = { ...entries[0]!, tags: ['run:01m8xw8wgpwthcb1vy413x1spf'] };
+    const html = render('/projects/shop/memory?entry=M1', [tagged]);
+    expect(html).toContain('href="/projects/shop/runs/01M8XW8WGPWTHCB1VY413X1SPF"');
+  });
 });
 
 describe('similar decisions (VM-1765)', () => {

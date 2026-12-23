@@ -313,6 +313,22 @@ describe('lanes on the board (task 476)', () => {
     expect(html).toContain('Runs by lane');
     expect(html).toContain('exclusive test session');
     expect(html).toContain('>all<');
+    // Run links open the project's run page; `/runs/<id>` is no route (VM-2517).
+    expect(html).toMatch(/href="\/projects\/shop\/runs\/01JRUN00000000000000000001"[^>]*>dev · running/);
+    expect(html).toContain('href="/projects/shop/runs/01JRUN00000000000000000002"');
+    expect(html).not.toContain('href="/runs/');
+    const phone = renderToString(
+      <MemoryRouter>
+        <PhoneLaneLine
+          project={project}
+          lane={lanes[0]!}
+          run={run('01JRUN00000000000000000001', {})}
+          blocker={null}
+          taskHref={(k) => `/t/${k}`}
+        />
+      </MemoryRouter>,
+    );
+    expect(phone).toContain('href="/projects/shop/runs/01JRUN00000000000000000001"');
   });
 
   it('swimlane rows: progress and a Settings link to the LaneDrawer (VM-1442)', () => {
@@ -344,7 +360,7 @@ describe('lanes on the board (task 476)', () => {
     expect(html).not.toContain('data-testid="lane-phone-line"');
     const phone = renderToString(
       <MemoryRouter>
-        <PhoneLaneLine lane={idle[0]!} run={undefined} blocker="SH-4" taskHref={(k) => `/t/${k}`} />
+        <PhoneLaneLine project={project} lane={idle[0]!} run={undefined} blocker="SH-4" taskHref={(k) => `/t/${k}`} />
       </MemoryRouter>,
     );
     expect(phone).toMatch(/idle<\/span>.*0\/2 done.*waits: SH-1 needs SH-4 \(backlog\).*>Open SH-4<\/a>/);
