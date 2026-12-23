@@ -72,6 +72,8 @@ exit 0
 // `offline-after-files` cuts it once the compose files are there.
 const CURL = `#!/bin/sh
 if [ -e "$STUB/offline" ]; then echo "curl: (6) Could not resolve host" >&2; exit 6; fi
+# \`releases\` is a directory here (it holds \`latest\`): the list has its own file.
+case "$2" in */api/releases) set -- "$1" "\${2%releases}list.json" "$3" "$4" ;; esac
 /usr/bin/curl "$@"
 rc=$?
 case "$*" in *docker-compose.release.yml*) if [ -e "$STUB/offline-after-files" ]; then : >"$STUB/offline"; fi ;; esac
@@ -156,7 +158,6 @@ export function dockerInstall(versions) {
       const one = (tag) => `{\n    "tag_name": "${tag}",\n    "prerelease": ${tag.includes('-')}\n  }`;
       mkdirSync(join(dir, 'api/releases'), { recursive: true });
       writeFileSync(join(dir, 'api/releases/latest'), `${one(latest)}\n`);
-      // file://…/releases is a directory here, so the list has its own file and curl is pointed at it.
       writeFileSync(join(dir, 'api/list.json'), `[\n  ${all.map(one).join(',\n  ')}\n]\n`);
     },
     remove: () => rmSync(dir, { recursive: true, force: true }),

@@ -38,7 +38,8 @@
 #                     hidden user vibemachine; Docker is never installed there (docs/INSTALL-NATIVE.md › macOS)
 #   --update          update the install on this machine in place (VM-1485), Docker or native, master or node: found
 #                     from what is installed (--dir or --native pick one). To --version, else the newest release of
-#                     --channel stable (default) or prerelease (nightlies and release candidates too). Docker: the
+#                     --channel stable (default) or prerelease (nightlies and release candidates too), never to an
+#                     older one than installed (only --version vX.Y.Z goes back). Docker: the
 #                     target image pinned by its digest, a master backup, the target release's install.sh, health
 #                     check; a failure rolls back (a version that started: the backup is restored). Native: the bundle
 #                     checked against its .sha256, then `vibem self-update` (backup, switch, restart, health check,
@@ -337,14 +338,27 @@ if [ "$update" = 1 ]; then
   fi
   # shellcheck disable=SC2086 # the two default directories, split on purpose
   [ -n "$kind" ] || die "no VibeMachine install found ($conf, $(printf '%s/.env, ' $default_dirs | sed 's/, $//')): pass --dir <dir> or --native"
+  # The target picked here, not by the owner: it never goes back to an older version (VM-2390).
+  picked=""
   if [ -z "$version" ]; then
+    picked="${channel:-stable}"
     version="$(release_tag "${channel:-latest}")"
     [ -n "$version" ] || die "could not find the newest ${channel:-stable} release on GitHub; pass --version vX.Y.Z"
   elif [ "$version" = nightly ]; then
+    picked=nightly
     version="$(release_tag nightly)"
     [ -n "$version" ] || die "could not find a nightly pre-release on GitHub; pass --version X.Y.Z-nightly.YYYYMMDD[.N]"
   fi
 fi
+# stay_on_newer <install>: ends an update whose picked target is older than $current. The older master would run on a
+# database the newer one migrated, and its backup, which every update needs, refuses that one.
+stay_on_newer() {
+  [ -n "$picked" ] && is_semver "$current" && is_semver "$version" && ver_gt "$current" "$version" || return 0
+  say "$1: $current is newer than the newest $picked release ($version): nothing to do."
+  [ "$picked" != stable ] || say "--channel prerelease updates to the newest nightly or release candidate."
+  say "--version $version goes back to it on purpose."
+  exit 0
+}
 if [ "$kind" = native ]; then
   [ "$my_uid" = 0 ] || [ "$mac_agent" = 1 ] || die "a native install updates as root (curl … | sudo sh -s -- --update)"
   [ -f "$conf" ] || die "no native VibeMachine install here ($conf is missing)"
@@ -361,6 +375,7 @@ if [ "$kind" = native ]; then
     v[0-9]*.[0-9]*.[0-9]* | [0-9]*.[0-9]*.[0-9]*-nightly.[0-9]*) ;;
     *) die "a native install updates to a release or a nightly (vX.Y.Z, X.Y.Z-nightly.YYYYMMDD[.N]), not $version" ;;
   esac
+  stay_on_newer "VibeMachine $nrole (native, $nos/$arch)"
   say "VibeMachine $nrole (native, $nos/$arch): ${current:-?} → ${version#v}"
   if [ "${current#v}" = "${version#v}" ] && [ "$force" = 0 ]; then
     say "Already on ${version#v}: nothing to do."
@@ -618,6 +633,7 @@ if [ "$update" = 1 ]; then
   fi
   set --
   [ "$role" != master ] || set -- --port "$(envv VIBEM_PORT)"
+  stay_on_newer "VibeMachine $role (Docker, $dir)"
   say "VibeMachine $role (Docker, $dir): ${current:-?} → $version"
   [ -z "$drift" ] || say "$dir/.env names another version than the one that runs (an update that was cut off)."
   if [ "$current" = "$version" ] && [ -z "$drift" ] && [ "$force" = 0 ]; then

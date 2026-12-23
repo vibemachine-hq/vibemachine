@@ -363,7 +363,10 @@ It finds the install from what is on the machine: a standalone install by `/etc/
 one by `/opt/vibemachine/.env` or `/opt/vibemachine-node/.env` (`--native` or `--dir <dir>` pick one when there are
 several), and reads the role (master, master+node or node) from it. Without `--version` the target is the newest
 release of `--channel stable` (default). It prints `from → to` first; already on the target, it does nothing (Docker:
-the running container decides, so an update that was cut off half-way can be repeated).
+the running container decides, so an update that was cut off half-way can be repeated). A release it picks itself is
+never older than the installed version: on a nightly or release candidate that is ahead of the last stable release it
+says so and changes nothing. Only `--version vX.Y.Z` goes back; the older master then runs on the newer database, which
+its backup command refuses once the newer version has migrated it, and later updates stop there.
 
 - **Docker:** pulls the target image and pins it to the digest its tag has now, gets the release's files and other
   images with its install.sh (from source: builds them) while the old version works on, backs the master up

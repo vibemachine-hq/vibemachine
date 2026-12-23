@@ -3785,7 +3785,7 @@
   "priority": "2",
   "where": "install.sh:324 (without --version the target is GitHub's newest stable release) with :567-570 (Docker) and :348 (native): only equality with the installed version is tested. `ver_gt` (:222) exists but is used for nodes only. packages/master/src/admin.ts:120 and openAdminDb: `vibem-master backup` refuses a database with unknown migrations",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/rel-update-nightly-downgrades.test.ts"
+   "scripts/install-update-older.test.mjs"
   ],
   "fail": "AssertionError: expected { runs: 'v0.6.0', out: '→ v0.6.0' } to deeply equal { runs: '0.6.1-nightly.20261221', out: null }\nNative: expected 'self-update --to …/vibemachine-0.6.0-linux-amd64.tar.gz …' to be ''",
   "reach": "1. An install that went to a nightly or release candidate (`--update --channel prerelease`, `--update --version nightly`, both documented). 2. Later the owner runs the short documented line `curl … | sudo sh -s -- --update` (docs/INSTALL.md, docs/OPERATIONS.md \"The short way\"). 3. The target is the newest stable release. Until the next release comes out it is older than the nightly. 4. The script prints \"0.6.1-nightly.20261221 → v0.6.0\" and \"Updated\", exit code 0. The line in the Updates inbox item is safe, it names the version.",
