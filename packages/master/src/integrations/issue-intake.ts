@@ -16,6 +16,7 @@ import type {
   IssueTrustLevel,
   ProviderIssue,
 } from '@vibem/shared';
+import { GitProviderError } from '../git/provider.js';
 
 export interface IssueIntakeSettings {
   rules: readonly IssueIntakeRule[];
@@ -130,7 +131,8 @@ export function decideIssueIntake(
  * An issue author's trust for one sync pass (task VM-1226): asks the provider's `issueAuthor` at most once per repo
  * and author, and not at all when the issue already says the author is the owner or a collaborator (GitHub's
  * `author_association`) — merged pull requests only matter below that. A provider without the lookup, or one that
- * fails, leaves what the issue reported (unknown = anyone). Create one per pass: trust changes between passes.
+ * fails, leaves what the issue reported (unknown = anyone); `failed` says why when asking again may answer (VM-2313).
+ * Create one per pass: trust changes between passes.
  * A tracker's author is looked up by account id (`authorId`), never by name; without an id nobody is trusted.
  */
 export function issueAuthorLookup(
@@ -138,8 +140,8 @@ export function issueAuthorLookup(
 ): (
   repo: string,
   issue: Pick<ProviderIssue, 'author' | 'authorId' | 'authorTrust'>,
-) => Promise<Pick<IssueIntakeIssue, 'trust' | 'merged_prs'>> {
-  const seen = new Map<string, Promise<IssueAuthorInfo | null>>();
+) => Promise<Pick<IssueIntakeIssue, 'trust' | 'merged_prs'> & { failed?: string }> {
+  const seen = new Map<string, Promise<IssueAuthorInfo | { failed?: string }>>();
   return async (repo, issue) => {
     const reported = issue.authorTrust;
     if (reported === 'owner' || reported === 'collaborator') return { trust: reported };
@@ -149,11 +151,15 @@ export function issueAuthorLookup(
     const key = `${repo}\n${issue.authorId === undefined ? `login:${who.toLowerCase()}` : `id:${who}`}`;
     let info = seen.get(key);
     if (!info) {
-      info = git.issueAuthor(repo, who).catch(() => null);
+      info = git.issueAuthor(repo, who).catch((err: unknown) => {
+        // The provider's answer about this login (a deleted user), not a failure: the next pass gets the same.
+        if (err instanceof GitProviderError && (err.code === 'not_found' || err.code === 'invalid')) return {};
+        return { failed: err instanceof Error ? err.message : String(err) };
+      });
       seen.set(key, info);
     }
     const found = await info;
-    if (!found) return { trust: reported ?? null };
+    if (!('trust' in found)) return { trust: reported ?? null, ...found };
     return { trust: found.trust ?? reported ?? null, merged_prs: found.merged_prs };
   };
 }
