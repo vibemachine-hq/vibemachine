@@ -163,7 +163,7 @@ async function wizard(page: Page, info: TestInfo): Promise<void> {
   await page.getByRole('radio', { name: /From a description/ }).check();
   await expect(page.getByRole('textbox', { name: 'What should it do?' })).toBeVisible();
   await shot('setup-3-project-description');
-  await page.getByRole('radio', { name: /New project/ }).check();
+  await page.getByRole('radio', { name: /Empty repository/ }).check();
   await page.getByRole('textbox', { name: 'Name' }).fill('First app');
   await shot('setup-3-project');
   await cont.click();

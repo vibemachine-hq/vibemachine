@@ -139,7 +139,7 @@ export function FirstProjectFields({
                   ['description', 'From a description', 'Say what it should do; the first run plans and starts it.'],
                 ] as const)
               : []),
-            ['new', 'New project', 'An empty repository is created for it.'],
+            ['new', 'Empty repository', 'A new one is created for the project.'],
             ['existing', 'Existing repository', 'Agents work on a repository you already have.'],
           ] as const
         ).map(([key, label, hint]) => (

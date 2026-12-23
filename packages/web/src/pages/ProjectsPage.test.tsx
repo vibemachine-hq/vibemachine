@@ -282,6 +282,8 @@ describe('new project dialog from the first-run checklist (VM-1859)', () => {
     const html = render('/projects', () => undefined, <NewProjectDialog onClose={() => undefined} />);
     expect(html).toContain('aria-label="Project source"');
     expect(html).toContain('New project');
+    // The choice is not named like the dialog (VM-2747).
+    expect(html).toContain('Empty repository');
     expect(html).toContain('Existing repository');
     expect(html).not.toContain('Repository URL');
     // The Name field stops at the master's limit (VM-2067: it took 200, the API refuses more than 100).

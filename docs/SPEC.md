@@ -5800,7 +5800,7 @@ for custom templates): "Add a README section" (generic, docs-only) or "Run the t
 python-uv, rust, android). `POST /projects {sample_task: true}` files it `ready` as the owner's chore (label `sample`),
 so the first run has something small and real to do; the guided first run asks for it by default.
 Web UI (task VM-776): the New project dialog's `TemplatePicker` (built-ins in their canonical order, then custom ones,
-each with title and description; `generic` preselected), Settings › Templates (every template with its bundle summary,
+each with its title and a few words, the chosen one's description below, a select on phones; `generic` preselected), Settings › Templates (every template with its bundle summary,
 Show for the whole bundle, Delete for custom ones) and Project settings › General › Save as template (name proposed from
 the slug, title, description, Replace). Since VM-991 a bundle with environments is refused (400), as is a stored one at
 the migration (§17.45.8).
