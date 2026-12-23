@@ -6836,3 +6836,11 @@ A Linux node with the host runtime whose Docker daemon is not there installs its
 with npm from the native bundle. No tool set of its own as on macOS: the builds and the session paths are the same, so
 Docker can come later without a reinstall. System libraries of browsers are not installed by VibeMachine; the error names
 the command. `install.sh --allow-root-runs` creates the run user `vibem`.
+
+### 2026-12-23 — An invalid message does not cost a node its channel (VM-2919)
+
+One Docker label of 1590 characters closed a node's channel (4400) after every reconnect, and nothing said why. The master
+now keeps a greeted node connected, uses the parts of the message that pass the schema and drops the rest. Reports the
+node sends only once (`run.exit`, `run.salvaged`) get defaults for unusable fields: a run that ends with a wrong reason is
+better than one that never ends. Free text is cut to its limit; ids, branches and commits never are. The price is data
+that can go missing quietly, hence the log line and the health item.

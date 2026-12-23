@@ -454,6 +454,14 @@ one project.
   master that closes the channel right after the welcome is not hammered every second; the node logs the streak once).
   Docker limits neither labels nor names: the node clips the texts and lists of its inventory to the schema's limits,
   and the master clips what an older node sent instead of refusing it (`clipInventory`, VM-2919).
+  Any other message of a greeted node that fails the schema keeps the channel open too (VM-2919): the master handles its
+  valid rest (heartbeat fields, transcript entries, watchdog events, a run's exit with defaults for unusable fields),
+  confirms the batch, answers a request it cannot read with an error and ends a tunnel stream that lost a part; the
+  rest is dropped. Close 4400 "bad message" is left for what is not JSON or of an unknown type and for an invalid
+  message before `hello` or an invalid `hello`. The master logs `rejected node message` with node, message type and
+  failing field paths, never values, at most once a minute per type and field. The 3rd rejection with gaps under 3 min
+  raises one `health` item per node (`node-message-rejected:<node>`, urgent when the channel is closed for it); it
+  resolves once the node has been connected for 3 min without one.
   A node message the master fails on closes the channel (4400 "internal error") and raises one `health` item per node
   (`node-channel-error:<node>`); a newer connection of the same node replaces the older.
   Liveness (VM-601): the master answers every heartbeat with `heartbeat.ack`; a node that got one on its connection
@@ -7748,7 +7756,9 @@ same: **pinned projects** and the **interface mode** (simple / expert, VM-1779).
   the Projects list row menu ("⋯"), the sidebar item's context menu (right-click, Shift+F10) and Ctrl K ("Pin project" /
   "Unpin project"). Active, paused and done projects can be pinned; archived and trashed ones drop out automatically
   (left out of the answer at once, removed from the stored list on the next write — a project restored before that
-  write shows up pinned again).
+  write shows up pinned again). A write sends the whole list, so the UI never writes from a list it does not know: a pin
+  pressed while the preferences load, or after their read failed, reads them first and is added to the pins that exist
+  (VM-2730); when that read fails nothing is written.
 - **Sidebar**: a "Pinned" group at the top of the project list in the owner's order — reorder by dragging (pointer,
   long-press on touch, the board's drag & drop) or Alt+↑/↓ / the context menu's Move up/down — each row with status dot,
   the live run's mode and the open-inbox badge. Below it "Recent": the other active/paused projects, recently opened in

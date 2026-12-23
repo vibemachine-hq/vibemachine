@@ -2694,6 +2694,7 @@ export async function buildApp({
               }
             : {}),
           onError: (err) => app.log.error({ err }, 'node channel error'),
+          onRejected: (entry) => app.log.warn(entry, 'rejected node message'),
         })
       : undefined;
   // stdio MCP servers of integrations run in node sidecars (VM-1058); integration writes stop the ones switched off.
