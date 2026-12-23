@@ -17,6 +17,7 @@ import {
   SETTINGS_ARCHIVE_ENTITIES,
   SETTINGS_ARCHIVE_FORMAT,
   SETTINGS_ARCHIVE_VERSION,
+  SETTINGS_CONFIG_REFUSED,
   VERSION,
   migrateConfigLayer,
   parseExternalSecretRef,
@@ -143,7 +144,7 @@ export class SettingsArchiver {
         return { name: r.name, body: r.body } as Row;
       });
     const merged = deepMerge(before, incoming);
-    const config = configChanges(before, merged);
+    let config = configChanges(before, merged);
     // Applied last: it may name the integrations created below (notification channels).
 
     const projectIds = new Map(repos.projects.list().map((p) => [p.slug, p.id]));
@@ -271,7 +272,9 @@ export class SettingsArchiver {
       try {
         this.opts.config.patchGlobal(mergePatch(before, merged) as JsonObject, actor);
       } catch (err) {
-        notes.push(`the config was not imported: ${(err as Error).message}`);
+        notes.push(`${SETTINGS_CONFIG_REFUSED}: ${(err as Error).message}`);
+        // The result lists what is stored: nothing of the config.
+        config = [];
       }
     }
     if (missing.length) notes.push(`secrets not on this master: ${missing.join(', ')} (import the secrets file first)`);

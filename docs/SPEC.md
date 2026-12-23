@@ -123,7 +123,9 @@ one project.
   (`install.sh` / `install.sh-source`), `VIBEM_INSTALL_DIR`, `VIBEM_INSTALL_VERSION`; lines below a marker are the
   user's and kept) into `--dir` (default `/opt/vibemachine`), pulls, hands the data volume to the uid, starts, waits for
   the image health check and prints the URL and the setup code (or that setup was done). The master receives
-  `VIBEM_INSTALL_METHOD`/`VIBEM_INSTALL_DIR` for the update feature. `--from-source` clones the tag and builds,
+  `VIBEM_INSTALL_METHOD`/`VIBEM_INSTALL_DIR` for the update feature. A re-run takes the port, address,
+  registry, run image, extra compose files and `--from-source` from `.env` unless given again (VM-2238; `--published`
+  leaves `--from-source`), and refuses a new port that is in use. `--from-source` clones the tag and builds,
   `--no-start`, `--uninstall [--purge]`, `--dry-run` (checks and the plan, writes nothing). `scripts/install-it.sh`
   checks it in a throwaway project. **macOS (VM-2165):** the same container install on Apple Silicon and Intel with
   Docker Desktop, OrbStack or Colima (detected from the docker context and daemon, never installed; missing or stopped:
@@ -5625,9 +5627,18 @@ the settings again; one restricted to projects not here yet is created **disable
 global prompt with another body gets a new version; rows of a name that exists stay; pipelines arrive disabled; node
 settings apply to a joined node of that name (else `skipped`: join it, import again). The config merges into this
 master's (the archive wins per key) and is applied last, after the integrations it may name (notification
-channels); a refused config is a note, the rest stays imported. The dry run reports the same (config
-changes as `path: before → after`). Order on a fresh master: secrets → settings → projects → settings again (for
-restrictions and nodes). References to projects or nodes by id inside automations or schedules are kept as they are.
+channels); a refused config is a note (`config` is then empty), the rest stays imported. The dry run reports the same (config
+changes as `path: before → after`). Order on a fresh master: projects → secrets → settings (secrets find their
+projects by slug, integrations restricted to projects need them), then the settings again once the nodes joined;
+projects on an external git provider wait for its integration (INSTALL "Moving to a new install"). References to projects or nodes by id inside automations or schedules are kept as they are.
+
+Web UI (task VM-2823): Settings › Updates & backups › **Move to another master** (expert mode) names the three files of
+a move in that order, with links to the projects and the secrets, **Export settings** (one file, secret names only) and
+**Import settings…**: the picked file (`.json` or `.json.gz`) is dry-run at once and the plan shown — config keys before
+and after, items to create, to update and skipped with the reason, what stays, missing secrets with **Add** for each
+(the plan is then made again) — and nothing changes before **Import**. A project archive, a secrets file, any other file
+and a newer format are refused in the browser with the reason. `/settings/updates?import=settings` opens the import in
+both modes; the setup wizard's AI account step links to it.
 
 ### 17.17 Context providers
 Context assembly (§6.3) asks registered `ContextProvider`s for task-relevant snippets within the token budget:

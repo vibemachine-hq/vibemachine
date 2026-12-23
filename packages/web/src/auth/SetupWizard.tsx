@@ -30,6 +30,7 @@ import {
 } from '../pages/FirstProjectFields.js';
 import { useRemoteCheck } from '../pages/repos/RemoteCheck.js';
 import { ReadyCheck } from '../pages/ReadyCheck.js';
+import { IMPORT_SETTINGS_HREF } from '../pages/settings/importSettingsLink.js';
 import { useTemplates } from '../pages/templates/Templates.js';
 import { Logo } from '../shell/Logo.js';
 
@@ -452,7 +453,7 @@ export function SetupWizard({
               </p>
             </>
           ) : step === ACCOUNT_STEP ? (
-            <AccountStep />
+            <AccountStep onMove={() => finish(IMPORT_SETTINGS_HREF)} />
           ) : step === PROJECT_STEP ? (
             project ? (
               <>
@@ -820,8 +821,11 @@ function DefaultsFields({
   );
 }
 
-/** Step 5 (VM-1657): the Accounts page's add dialog with its login flows; the accounts added so far. */
-function AccountStep() {
+/**
+ * Step 5 (VM-1657): the Accounts page's add dialog with its login flows; the accounts added so far. An owner who moves
+ * from another master leaves the wizard for the settings import (VM-2823), which brings the accounts along.
+ */
+function AccountStep({ onMove }: { onMove: () => void }) {
   const client = useQueryClient();
   const [adding, setAdding] = useState(false);
   const accounts = useQuery({
@@ -850,6 +854,13 @@ function AccountStep() {
           {list.length ? 'Add another account' : 'Add an AI account'}
         </button>
       </div>
+      <p className="text-[13px] text-tx3">
+        Moving from another master?{' '}
+        <button type="button" className="text-blue hover:underline max-md:min-h-11" onClick={onMove}>
+          Import its settings
+        </button>{' '}
+        instead: they bring the AI accounts and integrations along.
+      </p>
       {adding ? (
         <AddAccountDialog
           onClose={() => setAdding(false)}

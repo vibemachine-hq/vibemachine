@@ -1,15 +1,14 @@
-// VM-2222: running install.sh again without `--port` moves a master installed with `--port 3107` back to port 3100. The
-// address is read back from the old .env (`old VIBEM_PUBLIC_HOSTS`), the port is not: `port=3100` is the option's default
-// and .env is written from it. The port check is skipped too, because the master runs (on its own port).
-// Expected (docs/INSTALL.md "Re-running it is safe: `.env` … and the data are kept, so it also repairs or moves an install to
-// another `--version`"; "use a stable one with `--host` … and re-run install.sh after it changes"): the port is kept.
+// VM-2238: install.sh run again on an installed master keeps what the first install was told (port, registry, run image,
+// extra compose files, --from-source), as docs/INSTALL.md promises. Without --port it moved the master back to 3100, and
+// a new port held by another service was not noticed while the master ran. Stand-ins for docker, ss and git.
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-const ROOT = resolve(import.meta.dirname, '../../../..');
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const VERSION = 'v0.0.0-rerun';
 
 const DOCKER = `#!/bin/sh
@@ -29,9 +28,9 @@ esac
 exit 0
 `;
 
-describe('install.sh run again on an installed master (VM-2222)', () => {
-  let dir: string;
-  let env: NodeJS.ProcessEnv;
+describe('install.sh run again on an installed master (VM-2238)', () => {
+  let dir;
+  let env;
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'vibem-inst-rerun-'));
     const stub = join(dir, 'stub');
@@ -40,13 +39,15 @@ describe('install.sh run again on an installed master (VM-2222)', () => {
     for (const f of ['docker-compose.yml', 'docker-compose.release.yml']) {
       copyFileSync(join(ROOT, f), join(dir, 'raw', VERSION, f));
     }
-    const put = (name: string, text: string) => {
+    const put = (name, text) => {
       writeFileSync(join(stub, name), text);
       chmodSync(join(stub, name), 0o755);
     };
     put('docker', DOCKER);
     // Another service listens on 3100, which is why this master was installed with --port.
     put('ss', '#!/bin/sh\necho "LISTEN 0 4096 0.0.0.0:3100 0.0.0.0:*"\n');
+    // `git clone … <dir>` makes the checkout, so that the next run fetches in it.
+    put('git', '#!/bin/sh\nif [ "$1" = clone ]; then for d; do :; done; mkdir -p "$d/.git"; fi\n');
     env = {
       PATH: `${stub}:/usr/bin:/bin`,
       HOME: dir,
@@ -57,15 +58,22 @@ describe('install.sh run again on an installed master (VM-2222)', () => {
       STUB_CALLS: join(dir, 'calls'),
       STUB_UP: join(dir, 'up'),
     };
-    writeFileSync(env.STUB_CALLS!, '');
+    writeFileSync(env.STUB_CALLS, '');
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  const install = (...args: string[]) => {
-    const r = spawnSync('/bin/sh', [join(ROOT, 'install.sh'), '--dir', join(dir, 'vm'), ...args], { cwd: dir, env, encoding: 'utf8' });
+  const install = (...args) => {
+    const r = spawnSync('/bin/sh', [join(ROOT, 'install.sh'), '--dir', join(dir, 'vm'), ...args], {
+      cwd: dir,
+      env,
+      encoding: 'utf8',
+    });
     const file = readFileSync(join(dir, 'vm/.env'), 'utf8');
-    const get = (k: string) => new RegExp(`^${k}=(.*)$`, 'm').exec(file)?.[1];
-    return { ...r, env: { port: get('VIBEM_PORT'), host: get('VIBEM_PUBLIC_HOSTS'), run: get('VIBEM_RUN_MASTER_URL') } };
+    const get = (k) => new RegExp(`^${k}=(.*)$`, 'm').exec(file)?.[1];
+    return {
+      ...r,
+      env: { port: get('VIBEM_PORT'), host: get('VIBEM_PUBLIC_HOSTS'), run: get('VIBEM_RUN_MASTER_URL') },
+    };
   };
 
   it('control: the first install takes --port, and a re-run that repeats it keeps it', () => {
@@ -82,7 +90,6 @@ describe('install.sh run again on an installed master (VM-2222)', () => {
     install('--version', VERSION, '--host', '192.0.2.10', '--port', '3107');
     const again = install();
     expect(again.status).toBe(0);
-    // While the bug is there: { port: '3100', host: '192.0.2.10', run: 'http://192.0.2.10:3100' }.
     expect(again.env).toEqual({ port: '3107', host: '192.0.2.10', run: 'http://192.0.2.10:3107' });
   });
 
@@ -94,7 +101,7 @@ describe('install.sh run again on an installed master (VM-2222)', () => {
   });
 
   it('moving a running master to a port another service holds is refused, and .env stays as it was', () => {
-    // 3100 is taken (the `ss` stand-in). The port check is skipped because the master runs, on its own port 3107.
+    // 3100 is taken (the `ss` stand-in); the running master holds 3107.
     install('--version', VERSION, '--host', '192.0.2.10', '--port', '3107');
     const moved = install('--port', '3100');
     expect(moved.env.port, moved.stdout).toBe('3107');
@@ -120,5 +127,49 @@ describe('install.sh run again on an installed master (VM-2222)', () => {
     install('--version', VERSION, '--host', '192.0.2.10', '--port', '3107');
     const again = install('--host', '192.0.2.77');
     expect(again.env).toEqual({ port: '3107', host: '192.0.2.77', run: 'http://192.0.2.77:3107' });
+  });
+
+  const file = () => readFileSync(join(dir, 'vm/.env'), 'utf8');
+  const FIRST = ['--version', VERSION, '--host', '192.0.2.10', '--port', '3107'];
+
+  it('a running master moves to a free port', () => {
+    install(...FIRST);
+    const moved = install('--port', '3108');
+    expect(moved.status, moved.stderr).toBe(0);
+    expect(moved.env.port).toBe('3108');
+  });
+
+  it('keeps an own run image; an empty variable goes back to the default', () => {
+    Object.assign(env, { VIBEM_RUN_IMAGE: 'registry.example.com/run:1', VIBEM_REGISTRY: 'registry.example.com/vibem' });
+    install(...FIRST);
+    delete env.VIBEM_RUN_IMAGE;
+    delete env.VIBEM_REGISTRY;
+    install();
+    expect(file()).toContain('VIBEM_RUN_IMAGE=registry.example.com/run:1');
+    Object.assign(env, { VIBEM_RUN_IMAGE: '', VIBEM_REGISTRY: '' });
+    expect(install().status).toBe(0);
+    expect(file()).not.toMatch(/^VIBEM_(RUN_IMAGE|REGISTRY)=/m);
+  });
+
+  it("does not copy the user's own lines above the marker", () => {
+    install(...FIRST);
+    writeFileSync(join(dir, 'vm/.env'), `${file()}VIBEM_RUN_IMAGE=registry.example.com/mine:1\n`);
+    install();
+    expect(file().match(/^VIBEM_RUN_IMAGE=.*$/gm)).toEqual(['VIBEM_RUN_IMAGE=registry.example.com/mine:1']);
+  });
+
+  it('stays with --from-source until --published', () => {
+    install(...FIRST, '--from-source');
+    expect(install('--dry-run').stdout).toContain('built here from');
+    expect(install().status).toBe(0);
+    expect(file()).toContain('VIBEM_INSTALL_METHOD=install.sh-source');
+    expect(file()).toMatch(/^COMPOSE_FILE=src\/docker-compose\.yml$/m);
+
+    const back = install('--published');
+    expect(back.status, back.stderr).toBe(0);
+    expect(file()).toMatch(/^VIBEM_INSTALL_METHOD=install\.sh$/m);
+    expect(file()).toMatch(/^COMPOSE_FILE=docker-compose\.yml:docker-compose\.release\.yml$/m);
+    // The run image built here is no published one.
+    expect(file()).not.toMatch(/^VIBEM_RUN_IMAGE=/m);
   });
 });

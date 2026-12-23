@@ -6,13 +6,16 @@ import { named } from './registry.js';
  * Master settings export / import (task VM-1543, SPEC §17.16.1): what a new install needs besides the projects and
  * the vault — the global config layer, integrations (git providers, AI accounts, notification channels, MCP, …),
  * global prompts, skills, MCP servers, automations, schedules and pipelines, and the nodes' settings. Rows are the
- * master's rows (integrations: their API view); secret values never, only names. Order on a fresh master: secrets →
- * settings → projects.
+ * master's rows (integrations: their API view); secret values never, only names. Order on a fresh master: projects →
+ * secrets → settings.
  */
-import { SETTINGS_ARCHIVE_FORMAT } from './archive-parts.js';
-export { SETTINGS_ARCHIVE_FORMAT };
-export const SETTINGS_ARCHIVE_VERSION = 1;
-export const SETTINGS_ARCHIVE_MAX_BYTES = 16 * 1024 * 1024;
+import {
+  SETTINGS_ARCHIVE_FORMAT,
+  SETTINGS_ARCHIVE_MAX_BYTES,
+  SETTINGS_ARCHIVE_VERSION,
+  SETTINGS_CONFIG_REFUSED,
+} from './archive-parts.js';
+export { SETTINGS_ARCHIVE_FORMAT, SETTINGS_ARCHIVE_MAX_BYTES, SETTINGS_ARCHIVE_VERSION, SETTINGS_CONFIG_REFUSED };
 
 /** Entity arrays of a settings archive, in import order. */
 export const SETTINGS_ARCHIVE_ENTITIES = [

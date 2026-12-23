@@ -15,13 +15,15 @@
 #                     ~/Library/VibeMachine and ~/Library/VibeMachine-node): compose files, .env, the node's data dir
 #   --master <url>    node: the master's URL;  --token <t>: the join token;  --ca-sha256 <fp>: the master's CA pin;
 #   --name <name>     node: its name on the master (default: the host name)
-#   --port <port>     the master's port (default 3100)
-#   --host <address>  the address browsers and run containers use to reach the master (default: this machine's
-#                     first LAN address)
+#   --port <port>     the master's port (default: the installed master's, else 3100)
+#   --host <address>  the address browsers and run containers use to reach the master (default: the installed
+#                     master's, else this machine's first LAN address)
 #   --digest <sha256:…>  pin the master/node image to this digest of --version (the update the owner approved, VM-1393):
 #                     refused (exit 3, nothing changed) when the tag points at another image now; a re-run of the same
 #                     version keeps the pin, another version drops it
-#   --from-source     clone the release with git and build the images on this machine instead of pulling them
+#   --from-source     clone the release with git and build the images on this machine instead of pulling them; a re-run
+#                     stays with it until --published
+#   --published       go back from --from-source to the published images
 #   --native          install standalone as systemd services instead of containers (VM-1484, run it as root, e.g.
 #                     `curl … | sudo sh -s -- --native`): downloads the release's bundle for this machine
 #                     (vibemachine-<version>-linux-<arch>.tar.gz), checks its .sha256 and runs its own installer;
@@ -55,7 +57,10 @@
 # What it does: checks the machine (Linux or macOS, amd64/arm64, Docker 23+ with Compose 2.24+, the port, free disk), puts
 # docker-compose.yml + docker-compose.release.yml of the release and a .env into --dir, pulls the images, starts the
 # master (it is also the first node) and prints its URL and the one-time setup code; a node joins the master instead. It never installs Docker or other
-# packages itself (--native installs Docker Engine for the runs, see above). Re-running it is safe: .env and data are kept; --version moves the install to another release.
+# packages itself (--native installs Docker Engine for the runs, see above). Re-running it is safe: .env and data are kept, and so are the
+# port, address, registry (VIBEM_REGISTRY), run image (VIBEM_RUN_IMAGE), extra compose files and --from-source of the
+# install unless given again (an empty VIBEM_REGISTRY= or VIBEM_RUN_IMAGE= goes back to the default); --version moves
+# the install to another release.
 # Afterwards: cd <dir> && docker compose ps|logs|pull|up -d. Documentation: docs/INSTALL.md in the repo.
 set -eu
 
@@ -85,9 +90,10 @@ master_url=""
 join_token=""
 ca_sha=""
 node_name=""
-port=3100
+port=""
 host=""
 from_source=0
+published=0
 no_start=0
 uninstall=0
 purge=0
@@ -130,6 +136,7 @@ while [ $# -gt 0 ]; do
     --port) need_value "$@"; port="$2"; shift 2 ;;
     --host) need_value "$@"; host="$2"; shift 2 ;;
     --from-source) from_source=1; shift ;;
+    --published) published=1; shift ;;
     --native) native=1; shift ;;
     --no-docker) no_docker=1; shift ;;
     --memory-max) need_value "$@"; memory_max="$2"; shift 2 ;;
@@ -146,7 +153,7 @@ while [ $# -gt 0 ]; do
     *) die "unknown option $1 (--help lists them)" ;;
   esac
 done
-case "$port" in '' | *[!0-9]*) die "--port must be a number" ;; esac
+case "$port" in *[!0-9]*) die "--port must be a number" ;; esac
 dir_given="$dir"
 # Default install directories: /opt on Linux; on macOS under the user's Library (VM-2165: no root, inside the home
 # directory every Mac Docker runtime shares with its VM by default, no space in the path for the bind mounts).
@@ -179,6 +186,11 @@ fi
 if [ -n "$digest" ]; then
   printf '%s' "$digest" | grep -Eqx 'sha256:[0-9a-f]{64}' || die "--digest is sha256:<64 hex digits>"
   [ "$from_source" = 0 ] || die "--digest pins a published image: not with --from-source"
+fi
+
+if [ "$published" = 1 ]; then
+  [ "$from_source" = 0 ] || die "--published and --from-source exclude each other"
+  [ "$native" = 0 ] && [ "$update" = 0 ] || die "--published goes without --native and --update"
 fi
 
 # Root for what needs it (the install directory under /opt), sudo otherwise.
@@ -459,7 +471,7 @@ if [ "$native" = 1 ]; then
 
   case "$role" in master) nrole="master+node" ;; *) nrole=node ;; esac
   set -- --role "$nrole"
-  [ "$nrole" = node ] || set -- "$@" --port "$port"
+  [ "$nrole" = node ] || set -- "$@" --port "${port:-3100}"
   [ -z "$svc_user" ] || set -- "$@" --user "$svc_user"
   [ "$allow_root_runs" = 0 ] || set -- "$@" --allow-root-runs
   [ -z "$memory_max" ] || set -- "$@" --memory-max "$memory_max"
@@ -719,7 +731,23 @@ installed=0
 [ -f "$dir/.env" ] && installed=1
 running=""
 [ "$installed" = 1 ] && running="$(compose ps -q "$role" 2>/dev/null || true)"
-if [ "$role" = master ] && [ -z "$running" ] && port_busy "$port"; then
+# What the last install wrote to .env (above the marker: the user's own lines stay theirs) is this one's default
+# (VM-2238): a re-run changes only what it is told to.
+old() { if [ -f "$dir/.env" ]; then sed -n -e '/^# --- your settings below/q' -e "s/^$1=//p" "$dir/.env" | head -n1; fi; }
+old_port="$(old VIBEM_PORT)"
+port="${port:-${old_port:-3100}}"
+case "$port" in *[!0-9]*) die "VIBEM_PORT in $dir/.env is no number: pass --port" ;; esac
+if [ "$(old VIBEM_INSTALL_METHOD)" = install.sh-source ]; then
+  # --digest pins a published image. The run image of a source install is its own build: not kept for published ones.
+  [ "$published" = 1 ] || [ -n "$digest" ] || from_source=1
+else
+  VIBEM_RUN_IMAGE="${VIBEM_RUN_IMAGE-$(old VIBEM_RUN_IMAGE)}"
+fi
+VIBEM_REGISTRY="${VIBEM_REGISTRY-$(old VIBEM_REGISTRY)}"
+VIBEM_INSTALL_EXTRA_COMPOSE="${VIBEM_INSTALL_EXTRA_COMPOSE-$(old COMPOSE_FILE |
+  sed -e 's#^docker-compose.yml:docker-compose.release.yml:\{0,1\}##' -e 's#^src/docker-compose.yml:\{0,1\}##')}"
+# A running master holds its own port; another one must be free.
+if [ "$role" = master ] && { [ -z "$running" ] || [ "$port" != "${old_port:-3100}" ]; } && port_busy "$port"; then
   die "port $port is in use: free it or pick another with --port"
 fi
 
@@ -789,22 +817,21 @@ this_name() {
 # ── Dry run ──────────────────────────────────────────────────────────────────
 # What a real run would do with these options; nothing is written, pulled or started.
 if [ "$dry_run" = 1 ]; then
-  envd() { if [ -f "$dir/.env" ]; then sed -n "s/^$1=//p" "$dir/.env" | head -n1; fi; }
   step "Dry run: nothing is written, pulled or started"
   say "role:       $role (compose project $PROJECT)"
   if [ "$installed" = 1 ]; then say "directory:  $dir (installed: a re-run keeps .env and the data)"; else say "directory:  $dir (new)"; fi
   if [ "$from_source" = 1 ]; then say "images:     built here from $GIT_URL at $version"
   else say "image:      ${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine:$tag${digest:+@$digest} (linux/$arch)"; fi
   if [ "$role" = master ]; then
-    dh="${host:-$(envd VIBEM_PUBLIC_HOSTS)}"
+    dh="${host:-$(old VIBEM_PUBLIC_HOSTS)}"
     dh="${dh:-$(this_address)}"
     [ -n "$dh" ] || die "could not find this machine's LAN address: pass --host <address>"
     say "master URL: http://$dh:$port"
   else
-    dm="${master_url:-$(envd VIBEM_MASTER_URL)}"
+    dm="${master_url:-$(old VIBEM_MASTER_URL)}"
     [ -n "$dm" ] || die "a node needs --master <url> (Nodes › Add node on the master prints the line)"
     [ -n "$join_token" ] || [ "$installed" = 1 ] || die "a node needs --token <join token> (Nodes › Add node on the master)"
-    dn="${node_name:-$(envd VIBEM_NODE_NAME)}"
+    dn="${node_name:-$(old VIBEM_NODE_NAME)}"
     say "node:       ${dn:-$(this_name)}, joins $dm"
   fi
   say "Run it again without --dry-run to install."
@@ -865,7 +892,6 @@ else
 fi
 [ -z "${VIBEM_INSTALL_EXTRA_COMPOSE:-}" ] || compose_file="$compose_file:$VIBEM_INSTALL_EXTRA_COMPOSE"
 
-old() { if [ -f "$dir/.env" ]; then sed -n "s/^$1=//p" "$dir/.env" | head -n1; fi; }
 if [ "$role" = node ]; then
   # The join values of a first install; a re-run keeps them (the node joined already: its token is in its volume).
   master_url="${master_url:-$(old VIBEM_MASTER_URL)}"
@@ -945,7 +971,7 @@ build_mem_mb() {
 build_failed() {
   die "building the images failed (exit $1). If the log above says 'Killed', 'exit code: 137' or 'out of memory', \
 this machine ran out of memory while building: it needs about 3 GB free for the build (${mem_mb:-?} MiB found). \
-Install the published images instead (without --from-source), add swap, or build on a larger machine."
+Install the published images instead (--published), add swap, or build on a larger machine."
 }
 if [ "$from_source" = 1 ]; then
   step "Building the images (this takes a while)"
