@@ -2222,7 +2222,10 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
    that exited 0 is unloaded, which reads as exit 0; a failed one keeps its exit status or signal). Output is read
    from the files as the reader asks for it, so a stalled reader holds nothing and the command never waits for it.
    Since VM-2285 the unit also writes its exit code to its io dir (`exit`), which counts once systemd has no unit of
-   that name: a unit gone without one was cut off (a reboot), never exit 0.
+   that name: a unit gone without one was cut off (a reboot), never exit 0. A `systemctl` call that failed says nothing
+   about the unit (VM-2418): the node asks again, takes the unit for running meanwhile, and repeats a signal of a stop
+   until systemd took it. Whether a unit runs is its `ActiveState`; its `LoadState` can turn `error` while it runs (a
+   `daemon-reload` on systemd 252).
    The adoption state of a host run names its unit and the byte offsets of both files the transcript has
    (`cursor`); a re-adopting node reads on from there (no repeated lines) and keeps the unit's terminals (its user and
    workspace). The unit's state file keeps what `exec` needs (user, cwd, plain env; no secrets).
@@ -7377,7 +7380,8 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   of its own). Root comes only from a provisioning probe on the machine, which the owner starts with the bootstrap
   line (409 `no_probe` says so); VibeMachine installs no standing root helper. The node is cordoned while the plan runs
   (no new runs); with runs active the call waits up to `drain_wait_s` (≤ 1800) for them, else 409 `runs_active`
-  (status restored, the approval stays usable). The steps run in a probe session of their own, stopping at the first
+  (status restored, the approval stays usable); sleeping sessions and runs kept on a usage limit are not active, as for a
+  drain (VM-2358). The steps run in a probe session of their own, stopping at the first
   failure; then the node's read-only update script is re-run through the probe (`updates_after`), the probe uninstalls
   itself and its record is deleted (its secret stops working) whatever happened, and the node gets its status back.
   Each command, its exit and the end of its output are node activity (`node.update.step`, `node.update.cordoned`,
