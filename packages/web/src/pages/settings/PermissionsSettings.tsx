@@ -14,6 +14,7 @@ import {
   CAPABILITY_GROUPS,
   PERMISSION_PRESETS,
   PERMISSION_ROLES,
+  PERMISSION_VALUES,
   PRESET_LABELS,
   presetDoc,
   replaceRoleDocPatch,
@@ -27,6 +28,7 @@ import type { ConfigDocument, PermissionsView, Project } from '@vibem/shared';
 import { AlertTriangle } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
+import { readTabDraft, useTabDraft, writeTabDraft } from '../../ui/drafts.js';
 import { fullTime, until as untilText } from '../../ui/format.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
@@ -82,6 +84,31 @@ interface DangerGrant {
   capability: string;
   label: string;
   from: PermissionValue;
+}
+
+/** The draft scope of a layer's pending cells (VM-2588): they outlive the section, like the other settings edits. */
+export const permissionsDraftScope = (projectId: string | null) =>
+  `permissions:${projectId ? `project:${projectId}` : 'global'}`;
+
+/** Pending cells as a draft, null when there are none. */
+export const pendingToDraft = (pending: Pending): string | null => (pending.size ? JSON.stringify([...pending]) : null);
+
+/** A draft back as pending cells; whatever is no cell of the matrix (a broken draft, a capability gone) is dropped. */
+export function pendingFromDraft(text: string | null): Pending {
+  const out: Pending = new Map();
+  try {
+    const pairs: unknown = JSON.parse(text ?? '[]');
+    for (const pair of Array.isArray(pairs) ? (pairs as unknown[]) : []) {
+      if (!Array.isArray(pair)) continue;
+      const [k, value] = pair as [unknown, PermissionValue | null];
+      const [role, cap] = String(k).split(' ');
+      const known = PERMISSION_ROLES.some((r) => r === role) && CAPABILITIES.some((c) => c.id === cap);
+      if (known && (value === null || PERMISSION_VALUES.includes(value))) out.set(String(k), value);
+    }
+  } catch {
+    // A broken draft is no draft.
+  }
+  return out;
 }
 
 /** The merge patch of pending cells (setting a value without an expiry drops an old one; inherit drops both). */
@@ -157,10 +184,12 @@ export function PermissionsSettings({
     queryFn: () => api.ops.getPermissions({ query: {} } as never) as Promise<PermissionsView>,
     enabled: !!project,
   });
+  const draftScope = permissionsDraftScope(project?.id ?? null);
   const [mode, setMode] = useState<'matrix' | 'sources' | 'changed'>('matrix');
   const [roleFilter, setRoleFilter] = useState<PermissionRole | 'all'>('all');
   const [search, setSearch] = useState('');
-  const [pending, setPending] = useState<Pending>(new Map());
+  const [pending, setPending] = useState<Pending>(() => pendingFromDraft(readTabDraft(draftScope)));
+  useTabDraft(draftScope, pendingToDraft(pending));
   const [danger, setDanger] = useState<DangerGrant[] | null>(null);
   const [presetOpen, setPresetOpen] = useState(false);
 
@@ -191,6 +220,7 @@ export function PermissionsSettings({
         : api.ops.patchConfig({ body, ...query }, options);
     },
     onSuccess: () => {
+      writeTabDraft(draftScope, null); // also when the owner has left the section meanwhile
       setPending(new Map());
       setDanger(null);
     },

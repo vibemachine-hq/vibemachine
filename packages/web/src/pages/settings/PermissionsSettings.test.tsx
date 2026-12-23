@@ -4,9 +4,18 @@ import { effectivePermissions, PERMISSION_ROLES, ROLE_LABELS, type PermissionsDo
 import type { ConfigDocument, PermissionsView, Project } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CAPABILITIES } from '@vibem/shared/light';
-import { pendingPatch, permissionsKey, PermissionsSettings, SourcesTable } from './PermissionsSettings.js';
+import { CONFIG_DRAFT_PREFIX } from '../../ui/drafts.js';
+import {
+  pendingFromDraft,
+  pendingPatch,
+  pendingToDraft,
+  permissionsDraftScope,
+  permissionsKey,
+  PermissionsSettings,
+  SourcesTable,
+} from './PermissionsSettings.js';
 
 const project = { id: 'P1', slug: 'shop', name: 'Shop', status: 'active' } as Project;
 
@@ -144,5 +153,29 @@ describe('PermissionsSettings (task VM-901)', () => {
         merge: { 'git.push_own': null },
       },
     });
+  });
+});
+
+describe('unsaved permission changes outlive the section (VM-2588)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('opens with the kept changes of its own layer only', () => {
+    const draft = pendingToDraft(new Map([['dev tasks.cancel', 'allow']]))!;
+    const kept: Record<string, string> = { [CONFIG_DRAFT_PREFIX + permissionsDraftScope(null)]: draft };
+    vi.stubGlobal('sessionStorage', { getItem: (k: string) => kept[k] ?? null });
+    expect(render(null, {}, null)).toContain('1 unsaved permission change');
+    expect(render(project, {}, {})).not.toContain('unsaved permission change');
+  });
+
+  it('keeps values and inherit; drops unknown cells and broken drafts', () => {
+    const pending = new Map([
+      ['dev tasks.cancel', 'deny' as const],
+      ['test tasks.cancel', null],
+    ]);
+    expect(pendingFromDraft(pendingToDraft(pending))).toEqual(pending);
+    expect(pendingToDraft(new Map())).toBeNull();
+    for (const bad of [null, '{oops', '{}', '[1,["dev no.such","deny"],["nobody tasks.cancel","deny"]]'])
+      expect(pendingFromDraft(bad).size).toBe(0);
+    expect(pendingFromDraft('[["dev tasks.cancel","maybe"]]').size).toBe(0);
   });
 });

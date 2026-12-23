@@ -19,7 +19,7 @@ import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { ErrorLine, Pill } from '../../ui/kit.js';
 import { Button, Dialog, INPUT, Segmented, Tag } from '../controls.js';
-import { stageRecord, stageValue } from '../settings/GeneralSettings.js';
+import { stageList, stageRecord } from '../settings/GeneralSettings.js';
 import { categoryLabel, CELL_LABEL, sizeLabel, TOOL_CATALOG_KEY, type CatalogTool, type NodeCell } from './model.js';
 import { shortRev } from './packages-model.js';
 import { cellsOf, NodeStatusDots, useToolsRefresh, type NodeStates } from './parts.js';
@@ -99,7 +99,7 @@ export function ToolDrawer({
     },
   });
   const setInstall = (every: boolean) =>
-    stageValue(
+    stageList(
       rows,
       editing,
       'tools.preinstall',

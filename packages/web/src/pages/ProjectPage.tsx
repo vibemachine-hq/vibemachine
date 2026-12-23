@@ -316,11 +316,11 @@ function ProjectView({
             <BoardTab project={project} />
           )
         ) : tab.path === 'memory' ? (
-          <MemoryPage project={project} />
+          <MemoryPage key={project.id} project={project} />
         ) : tab.path === 'workbench' ? (
           <WorkbenchPage project={project} sub={rest.split('/')[1]} />
         ) : tab.path === 'settings' ? (
-          <ProjectSettings project={project} />
+          <ProjectSettings key={project.id} project={project} />
         ) : tab.path === 'automation' ? (
           <AutomationTab project={project} sub={rest.split('/').slice(1).join('/')} />
         ) : tab.path === 'runbooks' ? (

@@ -12,7 +12,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Account, AccountKind, AccountRefreshResult, IntegrationTestResult, Node, Provider } from '@vibem/shared';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { api, ApiError, errorMessage } from '../lib/api.js';
+import { api, ApiError, conflictVersion, errorMessage } from '../lib/api.js';
 import { useProjectMap } from '../ui/projects.js';
 import { LOGIN_HELP, SetupTokenLogin } from './AccountAddLogin.js';
 import { CopyRow, DeviceLoginDialog } from './AccountLogins.js';
@@ -515,6 +515,13 @@ export function reloginModes(account: Pick<Account, 'provider' | 'kind'>): Relog
   return account.provider === 'claude' && account.kind === 'subscription' ? ['login', 'paste'] : ['paste'];
 }
 
+/** Why a change of an account was refused; after a conflict the dialogs hold its new version (VM-2571). */
+export function accountError(err: unknown): string {
+  return err instanceof ApiError && err.code === 'version_conflict'
+    ? 'The account changed meanwhile — reloaded, try again.'
+    : errorMessage(err);
+}
+
 /**
  * Re-login of a vault account (task 527): paste a fresh token/key; the master replaces the secret's value and sets the
  * account back to ok. Claude subscriptions can instead "Log in here" (task 545, the default): the token from a node's
@@ -526,12 +533,18 @@ export function CredentialDialog({ account, onClose }: { account: Account; onClo
   const [mode, setMode] = useState<ReloginMode>(modes[0]!);
   const [value, setValue] = useState('');
   const [done, setDone] = useState<Account | null>(null);
+  // Changed meanwhile (VM-2571): the next Save goes to the account as it is now.
+  const [version, setVersion] = useState(account.version);
   const save = useMutation({
     mutationFn: () =>
       api.ops.updateAccount(
         { params: { id: account.id }, body: { credential: value.trim() } },
-        { ifVersion: account.version },
+        { ifVersion: version },
       ) as Promise<Account>,
+    onError: (err) => {
+      setVersion((v) => conflictVersion(err) ?? v);
+      void qc.invalidateQueries({ queryKey: ['accounts'] });
+    },
     onSuccess: (a) => {
       void qc.invalidateQueries({ queryKey: ['accounts'] });
       setValue('');
@@ -606,7 +619,7 @@ export function CredentialDialog({ account, onClose }: { account: Account; onClo
               </span>
             ) : null}
           </label>
-          {save.error ? <ErrorLine className="text-[12px]">{errorMessage(save.error)}</ErrorLine> : null}
+          {save.error ? <ErrorLine className="text-[12px]">{accountError(save.error)}</ErrorLine> : null}
           <button type="submit" hidden />
         </form>
       )}

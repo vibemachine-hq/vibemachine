@@ -3,8 +3,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Project, Prompt } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
-import { layerRules, nextDraft, RULES_FILTER, RulesPanel } from './RulesPanel.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CONFIG_DRAFT_PREFIX } from '../../ui/drafts.js';
+import { layerRules, nextDraft, ruleDraftScope, RULES_FILTER, RulesPanel } from './RulesPanel.js';
 
 const project = { id: 'P1', slug: 'shop', name: 'Shop', status: 'active' } as Project;
 const prompt = (name: string, scope: 'global' | 'project', body: string, version = 1) =>
@@ -71,5 +72,33 @@ describe('nextDraft (VM-1987)', () => {
     expect(nextDraft(' Check receipts.\n', 'Check receipts.', 'Reverted text.')).toBe('Reverted text.');
     expect(nextDraft('', '', 'First version.')).toBe('First version.');
     expect(nextDraft('My edit.', 'Check receipts.', 'Other tab.')).toBe('My edit.');
+  });
+});
+
+describe('unsaved rules outlive the section (VM-2588)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('a rule opens with its kept text, an emptied one too; the others show what is saved', () => {
+    const kept: Record<string, string> = {
+      [CONFIG_DRAFT_PREFIX + ruleDraftScope(null, null)]: 'Typed, not saved.',
+      [CONFIG_DRAFT_PREFIX + ruleDraftScope(null, 'dev')]: '',
+      [CONFIG_DRAFT_PREFIX + ruleDraftScope('P1', 'test')]: 'Of a project.',
+    };
+    vi.stubGlobal('sessionStorage', { getItem: (k: string) => kept[k] ?? null });
+    const c = new QueryClient();
+    const own = [prompt('rules', 'global', 'Saved.'), prompt('rules.dev', 'global', 'Saved dev.')];
+    own.push(prompt('rules.test', 'global', 'Saved test.'));
+    c.setQueryData(['rules', 'layer', 'global'], { global: own, own });
+    const html = renderToString(
+      <QueryClientProvider client={c}>
+        <MemoryRouter>
+          <RulesPanel project={null} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('Typed, not saved.');
+    expect(html).toContain('Saved test.');
+    expect(html).not.toMatch(/Saved\.|Saved dev\.|Of a project\./);
+    expect(html.match(/>Unsaved</g)).toHaveLength(2);
   });
 });

@@ -163,14 +163,58 @@ export function clearDrafts(kv: DraftKV | null = local(), store: DraftAttachment
   announce();
 }
 
-/** Unsaved settings edits kept in this tab (VM-2073, `vm-config-draft:<scope>`) go at sign-out too. */
+/**
+ * Where unsaved settings edits wait (VM-2073): this tab's session storage. Scopes: `global`, `project:<id>` (the shared
+ * save bar), `permissions:<layer>` and `rules:<layer>:<prompt>` (VM-2588).
+ */
+export const CONFIG_DRAFT_PREFIX = 'vm-config-draft:';
+
+/** The kept edits of a scope, null when there are none. */
+export function readTabDraft(scope: string | undefined): string | null {
+  if (!scope || typeof sessionStorage === 'undefined') return null;
+  try {
+    return sessionStorage.getItem(CONFIG_DRAFT_PREFIX + scope);
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps the edits of a scope; null removes them. Never throws. */
+export function writeTabDraft(scope: string | undefined, text: string | null): void {
+  if (!scope || typeof sessionStorage === 'undefined') return;
+  try {
+    if (text === null) sessionStorage.removeItem(CONFIG_DRAFT_PREFIX + scope);
+    else sessionStorage.setItem(CONFIG_DRAFT_PREFIX + scope, text);
+  } catch {
+    // Storage full or off: the edits still live on this page.
+  }
+}
+
+/**
+ * Keeps a page's unsaved edits (`text`, null = none) while it is open, so leaving it through a link, Back or a reload
+ * loses nothing; read them back with `readTabDraft` on mount. While `unsaved`, closing the tab asks first.
+ */
+export function useTabDraft(scope: string | undefined, text: string | null, unsaved = text !== null): void {
+  useEffect(() => writeTabDraft(scope, text), [scope, text]);
+  useEffect(() => {
+    if (!unsaved) return;
+    const onUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onUnload);
+    return () => window.removeEventListener('beforeunload', onUnload);
+  }, [unsaved]);
+}
+
+/** Unsaved settings edits kept in this tab go at sign-out too. */
 function clearConfigDrafts(): void {
   try {
     if (typeof sessionStorage === 'undefined') return;
     const keys: string[] = [];
     for (let i = 0; i < sessionStorage.length; i++) {
       const k = sessionStorage.key(i);
-      if (k?.startsWith('vm-config-draft:')) keys.push(k);
+      if (k?.startsWith(CONFIG_DRAFT_PREFIX)) keys.push(k);
     }
     for (const k of keys) sessionStorage.removeItem(k);
   } catch {
