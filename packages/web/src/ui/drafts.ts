@@ -3,8 +3,9 @@
  * `localStorage` (per origin = per master) under `vm-draft:<target>` — targets like `controller:<project id>`,
  * `controller:global`, `chat:<project id>:<run id>`, `steer:<run id>`, `takeover:<run id>`,
  * `task-note:<task id>`, `request:<chat request id>` (JSON, VM-2653) — saved debounced (300 ms) and on
- * `pagehide`/hidden, removed when the text is empty (a successful send clears it; a failed one keeps it). Pending
- * attachments go to IndexedDB (`vibem-drafts`), already downscaled. Two targets whose conversations change places swap
+ * `pagehide`/hidden, removed when the text is empty. Pending attachments go to IndexedDB (`vibem-drafts`), already
+ * downscaled. A message the server took is no draft any more, wherever the owner is by then (`draftSent`, VM-2637); a
+ * failed send keeps it. Two targets whose conversations change places swap
  * their drafts (`swapDrafts`, VM-2527). Drafts older than 30 days are pruned on load;
  * signing out removes them all (shared machines).
  */
@@ -85,6 +86,14 @@ export interface DraftComposer {
   flush(): void;
   /** `part`: the texts swap at once, the attachments when IndexedDB is done. */
   reload(targets: readonly string[], part: 'text' | 'attachments'): void;
+  /** The message of `target` was sent: takes it out of the box, `next` in its place; what was typed since stays. */
+  sent(target: string, message: SentMessage, next: string): void;
+}
+
+/** What a composer handed to the server: its text and the ids of its attachment drafts. */
+export interface SentMessage {
+  text: string;
+  files: readonly string[];
 }
 
 const composers = new Set<DraftComposer>();
@@ -131,6 +140,34 @@ export async function swapDrafts(
     return; // IndexedDB failed: the attachments stay where they were
   }
   for (const c of composers) c.reload([a, b], 'attachments');
+}
+
+const sentFiles = new Set<string>();
+/** An attachment draft that went out with a message: a composer that was still loading must not show it again. */
+export const isSentFile = (id: string): boolean => sentFiles.has(id);
+
+/**
+ * The server took the message of `target` (VM-2637). Call it from the request itself (`mutationFn`), not from a callback
+ * of `mutate()`: those are not called once the page is left. Clears the open composer, also one opened since the send,
+ * and the stored draft; text changed since and files added since stay. Never rejects.
+ */
+export async function draftSent(
+  target: string,
+  message: SentMessage,
+  next = '',
+  kv: DraftKV | null = local(),
+  store: DraftAttachmentStore | null = idbStore(),
+): Promise<void> {
+  for (const id of message.files) sentFiles.add(id);
+  for (const c of composers) c.flush();
+  for (const c of composers) c.sent(target, message, next);
+  if (readDraft(target, kv).trim() === message.text.trim()) writeDraft(target, next, Date.now(), kv);
+  if (!message.files.length) return;
+  try {
+    await store?.remove(message.files);
+  } catch {
+    // IndexedDB failed: the files are hidden until a reload
+  }
 }
 
 function draftKeys(kv: DraftKV): string[] {
@@ -232,6 +269,8 @@ export interface DraftAttachmentStore {
   delete(target: string): Promise<void>;
   /** Changes one stored attachment, whichever target it is kept under now; nothing when it is gone. */
   update(id: string, change: (draft: AttachmentDraft) => AttachmentDraft): Promise<void>;
+  /** Removes attachments by id, whichever target they are kept under now. */
+  remove(ids: readonly string[]): Promise<void>;
   /** Exchanges the entries of two targets in one step. */
   swap(a: string, b: string): Promise<void>;
   clear(): Promise<void>;
@@ -286,6 +325,16 @@ export function idbStore(): DraftAttachmentStore | null {
         if (!v?.drafts?.some((d) => d.id === id)) continue;
         await request(store.put({ ...v, drafts: v.drafts.map((d) => (d.id === id ? change(d) : d)) }, k));
         return;
+      }
+    },
+    async remove(ids) {
+      const store = await tx('readwrite');
+      for (const k of await request(store.getAllKeys())) {
+        const v = (await request(store.get(k))) as { drafts?: AttachmentDraft[]; at?: number } | undefined;
+        const drafts = v?.drafts?.filter((d) => !ids.includes(d.id));
+        if (!v || !drafts || drafts.length === v.drafts?.length) continue;
+        if (drafts.length) await request(store.put({ ...v, drafts }, k));
+        else await request(store.delete(k));
       }
     },
     async swap(a, b) {
@@ -367,6 +416,8 @@ export function useDraft(target: string | null): [string, (text: string) => void
     text = target ? readDraft(target) : '';
     setState({ target, text });
   }
+  const shown = useRef(text);
+  shown.current = text;
   const pending = useRef<{ target: string; text: string } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flush = useCallback(() => {
@@ -379,6 +430,7 @@ export function useDraft(target: string | null): [string, (text: string) => void
   const setText = useCallback(
     (next: string) => {
       setState({ target, text: next });
+      shown.current = next;
       if (!target) return;
       if (pending.current && pending.current.target !== target) flush();
       pending.current = { target, text: next };
@@ -393,6 +445,9 @@ export function useDraft(target: string | null): [string, (text: string) => void
         flush,
         reload: (targets, part) => {
           if (part === 'text' && target && targets.includes(target)) setState({ target, text: readDraft(target) });
+        },
+        sent: (to, message, next) => {
+          if (to === target && shown.current.trim() === message.text.trim()) setState({ target, text: next });
         },
       }),
     [target, flush],

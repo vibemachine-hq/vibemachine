@@ -25,7 +25,7 @@ import { api, ApiError, errorMessage, isNotFound } from '../../lib/api.js';
 import { RunTranscript } from '../../transcript/Transcript.js';
 import { useComposerAttachments } from '../../ui/Attachments.js';
 import { Composer } from '../../ui/Composer.js';
-import { useDraft } from '../../ui/drafts.js';
+import { draftSent, useDraft } from '../../ui/drafts.js';
 import { ago } from '../../ui/format.js';
 import { forceableOf, StartAnyway } from '../../ui/StartAnyway.js';
 import { Card, CardHeader, ErrorLine, Note, Pill, RefreshError, type Tone } from '../../ui/kit.js';
@@ -459,14 +459,16 @@ function AgentMessageBox({
   inline?: boolean;
 }) {
   const qc = useQueryClient();
-  const [text, setText] = useDraft(`provision:${s.id}`);
-  const att = useComposerAttachments(`provision:${s.id}`);
+  const target = `provision:${s.id}`;
+  const [text, setText] = useDraft(target);
+  const att = useComposerAttachments(target);
   const say = useMutation({
-    mutationFn: (body: { text: string; attachments?: MessageAttachment[] }) =>
-      api.ops.inputRun({ params: { id: runId }, body }),
+    mutationFn: async (body: { text: string; attachments?: MessageAttachment[] }) => {
+      const files = att.ids();
+      await api.ops.inputRun({ params: { id: runId }, body });
+      void draftSent(target, { text: body.text, files });
+    },
     onSuccess: () => {
-      setText('');
-      att.clear();
       void qc.invalidateQueries({ queryKey: PROVISION_KEYS.detail(s.id) });
     },
   });

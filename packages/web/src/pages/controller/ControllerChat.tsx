@@ -62,7 +62,7 @@ import { Composer, ComposerChip } from '../../ui/Composer.js';
 import { ComposerNoteProvider } from '../../transcript/composerNote.js';
 import { attachIntent, StickToBottom } from '../../ui/stick-bottom.js';
 import { useComposerAttachments } from '../../ui/Attachments.js';
-import { useDraft } from '../../ui/drafts.js';
+import { draftSent, type SentMessage, useDraft } from '../../ui/drafts.js';
 import { builtinOf, helpLines, slashRegistry, type SlashCommand } from '../../ui/slash.js';
 import { useModelCatalog } from '../../ui/modelCatalog.js';
 import { builtinCommands, settingCommand, statusLines, SystemLines, type SystemLine } from './commands.js';
@@ -260,6 +260,12 @@ export function ControllerChat({
   });
   const [text, setText] = useDraft(draftKey ?? null);
   const att = useComposerAttachments(draftKey ?? null);
+  // The server took it: gone from the composer, also when this page was left meanwhile (VM-2637).
+  const sent = (message: SentMessage, next = '') => {
+    if (draftKey) return void draftSent(draftKey, message, next);
+    setText(next);
+    att.clear();
+  };
   // Messages waiting for the agent's turn (task VM-173): the composer says how many.
   // A sleeping session too: its last message may be edited (task VM-1415).
   const holds = !!run && (LIVE_STATUSES.has(run.status) || run.status === 'idle');
@@ -274,10 +280,13 @@ export function ControllerChat({
   const [count, setCount] = useState(0);
   const scroll = useChatScroll(count, run?.id ?? null);
   const say = useMutation({
-    mutationFn: (m: { text: string; attachments: MessageAttachment[] }) => send(m.text, m.attachments),
+    mutationFn: async (m: { text: string; attachments: MessageAttachment[] }) => {
+      const files = att.ids();
+      const r = await send(m.text, m.attachments);
+      sent({ text: m.text, files });
+      return r;
+    },
     onSuccess: (r) => {
-      setText('');
-      att.clear();
       qc.setQueryData(queryKey, r);
       void qc.invalidateQueries({ queryKey: inputsKey(r.id) });
       void qc.invalidateQueries({ queryKey: deliveryKey(r.id) });
@@ -298,13 +307,15 @@ export function ControllerChat({
   const [editing, setEditing] = useState<{ inputId: string; draft: string } | null>(null);
   const editable = run && (run.status === 'running' || run.status === 'idle') ? editableInput(delivery?.items) : null;
   const doRerun = useMutation({
-    mutationFn: (m: { runId: string; inputId: string; text: string }) =>
-      api.ops.rerunRunInput({
+    mutationFn: async (m: { runId: string; inputId: string; text: string }) => {
+      const r = (await api.ops.rerunRunInput({
         params: { id: m.runId, input_id: m.inputId },
         body: { text: m.text },
-      }) as Promise<RunInputRecord>,
+      })) as RunInputRecord;
+      sent({ text: m.text, files: [] }, editing?.draft);
+      return r;
+    },
     onSuccess: (r) => {
-      setText(editing?.draft ?? '');
       setEditing(null);
       void qc.invalidateQueries({ queryKey });
       void qc.invalidateQueries({ queryKey: inputsKey(r.run_id) });
@@ -603,7 +614,10 @@ export function ControllerChat({
 
   const fill = useFillMain<HTMLElement>();
   // Text in the composer goes with a widget answer as the owner's note (task VM-1417).
-  const composerNote = useMemo(() => ({ text, clear: () => setText('') }), [text, setText]);
+  const composerNote = useMemo(
+    () => ({ text, clear: () => (draftKey ? void draftSent(draftKey, { text, files: [] }) : setText('')) }),
+    [text, setText, draftKey],
+  );
 
   return (
     // Task 559: the chat fills the visible height, so the composer sits at the bottom even with a short transcript.
