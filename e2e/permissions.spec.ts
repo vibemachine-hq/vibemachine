@@ -72,6 +72,11 @@ test('settings: permissions matrix', { tag: '@smoke' }, async ({ page }, info) =
   await expect(page.getByText('1 unsaved permission change')).toBeVisible();
   await bulk.scrollIntoViewIfNeeded();
   await shot(page, info, 'permissions-pending');
+  // Another section and back: the change is still there (VM-2588).
+  await page.goto(`${base()}/settings/security`);
+  await page.goto(`${base()}/settings/permissions`);
+  await expect(page.getByText('1 unsaved permission change')).toBeVisible();
+  await expect(bulk).toHaveValue('allow');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText('1 unsaved permission change')).toHaveCount(0);
   await expect(bulk).toHaveValue('allow');
