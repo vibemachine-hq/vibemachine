@@ -2,31 +2,35 @@
  * Pinned projects (task 539, SPEC §17.39): the owner's pinned sidebar projects live on the master
  * (`GET|PATCH /preferences`), so every device shows the same list in the same order. Changes are applied optimistically
  * and the answer of the master replaces them; `preferences.changed` events (another device) and project events
- * (archiving drops a pin) refetch. Recently opened projects stay per browser (localStorage `vm-recent-projects`).
+ * (archiving drops a pin) refetch. A write replaces the whole list, so a change made while the list is not known (still
+ * loading, or its read failed) reads it first (VM-2730). Recently opened projects stay per browser (localStorage `vm-recent-projects`).
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  CancelledError,
+  useMutation,
+  useMutationState,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query';
 import type { OwnerPreferences } from '@vibem/shared';
-import { useCallback } from 'react';
 import { api } from '../lib/api.js';
 
 export const PREFERENCES_KEY = ['preferences'] as const;
 
+const PREFERENCES_QUERY = {
+  queryKey: PREFERENCES_KEY,
+  queryFn: () => api.ops.getPreferences({}) as Promise<OwnerPreferences>,
+  staleTime: 60_000,
+};
+
 export function usePreferences() {
-  return useQuery({
-    queryKey: PREFERENCES_KEY,
-    queryFn: () => api.ops.getPreferences({}) as Promise<OwnerPreferences>,
-    staleTime: 60_000,
-  });
+  return useQuery(PREFERENCES_QUERY);
 }
 
 /** Ids of the pinned projects in order (empty while loading). */
 export function usePinnedIds(): string[] {
   return usePreferences().data?.pinned_projects ?? [];
-}
-
-/** `list` with `id` added at the end, or removed when it is there. */
-export function togglePinned(list: readonly string[], id: string): string[] {
-  return list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
 }
 
 /** `list` with `id` moved to `index` (counted in the list without it; clamped). */
@@ -37,47 +41,106 @@ export function movePinned(list: readonly string[], id: string, index: number): 
   return [...rest.slice(0, at), id, ...rest.slice(at)];
 }
 
-/** Writes the pinned list (whole list, optimistic). */
-export function useSetPinned() {
+/** One change of the pinned list. It says what the owner wants, so it can be applied to a list read later. */
+export type PinChange = { op: 'pin' | 'unpin'; id: string } | { op: 'move'; id: string; index: number };
+
+/** `list` after `change`: a pin goes to the end; pinning a pinned project or unpinning another changes nothing. */
+export function applyPinChange(list: readonly string[], change: PinChange): string[] {
+  if (change.op === 'move') return movePinned(list, change.id, change.index);
+  if (change.op === 'unpin') return list.filter((x) => x !== change.id);
+  return list.includes(change.id) ? [...list] : [...list, change.id];
+}
+
+/** The preferences this browser has, else the master's answer (joins a read that is running); throws when it fails. */
+async function knownPreferences(client: QueryClient): Promise<OwnerPreferences> {
+  for (;;) {
+    const known = client.getQueryData<OwnerPreferences>(PREFERENCES_KEY);
+    if (known) return known;
+    try {
+      return await client.fetchQuery(PREFERENCES_QUERY);
+    } catch (err) {
+      // Another write (the interface mode) cancelled the read: read again.
+      if (!(err instanceof CancelledError)) throw err;
+    }
+  }
+}
+
+const PINS_MUTATION_KEY = ['preferences', 'pins'] as const;
+
+const PINS_PENDING = { mutationKey: PINS_MUTATION_KEY, status: 'pending' } as const;
+
+/** Puts a list of the master in the cache with the changes still under way on top (not `done`). */
+function showPreferences(client: QueryClient, prefs: OwnerPreferences, done: PinChange): void {
+  const list = client
+    .getMutationCache()
+    .findAll(PINS_PENDING)
+    .map((m) => m.state.variables as PinChange | undefined)
+    .reduce((l, c) => (c && c !== done ? applyPinChange(l, c) : l), prefs.pinned_projects);
+  client.setQueryData<OwnerPreferences>(PREFERENCES_KEY, { ...prefs, pinned_projects: list });
+}
+
+/**
+ * Applies one change to the pinned list and writes it (whole list, optimistic). Never writes from an unknown list.
+ * Changes are sent one after the other, so none is made from a list that lacks the one before it.
+ */
+export function useChangePins() {
   const client = useQueryClient();
-  const m = useMutation({
-    mutationFn: (pinned: string[]) =>
-      api.ops.patchPreferences({ body: { pinned_projects: pinned } }) as Promise<OwnerPreferences>,
-    onMutate: async (pinned) => {
+  return useMutation({
+    mutationKey: PINS_MUTATION_KEY,
+    scope: { id: PINS_MUTATION_KEY.join('.') },
+    mutationFn: async (change: PinChange) => {
+      const { pinned_projects } = await knownPreferences(client);
+      return (await api.ops.patchPreferences({
+        body: { pinned_projects: applyPinChange(pinned_projects, change) },
+      })) as OwnerPreferences;
+    },
+    onMutate: async (change) => {
+      const read = await knownPreferences(client);
       await client.cancelQueries({ queryKey: PREFERENCES_KEY });
-      const before = client.getQueryData<OwnerPreferences>(PREFERENCES_KEY);
+      // Another change may have been applied during the waits; no wait between this read and the write below.
+      const before = client.getQueryData<OwnerPreferences>(PREFERENCES_KEY) ?? read;
       client.setQueryData<OwnerPreferences>(PREFERENCES_KEY, {
-        version: before?.version ?? 0,
-        updated_at: before?.updated_at ?? null,
-        ui_mode: before?.ui_mode ?? 'expert',
-        pinned_projects: pinned,
+        ...before,
+        pinned_projects: applyPinChange(before.pinned_projects, change),
       });
       return { before };
     },
-    onError: (_e, _v, ctx) => {
-      if (ctx?.before) client.setQueryData(PREFERENCES_KEY, ctx.before);
+    onError: (_e, change, ctx) => {
+      if (ctx?.before) showPreferences(client, ctx.before, change);
       void client.invalidateQueries({ queryKey: PREFERENCES_KEY });
     },
-    onSuccess: (prefs) => client.setQueryData(PREFERENCES_KEY, prefs),
+    onSuccess: (prefs, change) => showPreferences(client, prefs, change),
   });
-  return m;
+}
+
+/** Ids of the pins that wait for the list to be read, from the changes under way (oldest first). */
+export function waitingPins(changes: readonly (PinChange | undefined)[]): string[] {
+  return changes.reduce<string[]>((list, c) => (c ? applyPinChange(list, c) : list), []);
 }
 
 /** `{pinned, toggle, move}` for one place in the UI. */
 export function usePins() {
   const client = useQueryClient();
-  const pinned = usePinnedIds();
-  const set = useSetPinned();
-  const current = useCallback(
-    () => client.getQueryData<OwnerPreferences>(PREFERENCES_KEY)?.pinned_projects ?? [],
-    [client],
+  const known = usePreferences().data?.pinned_projects;
+  const waiting = waitingPins(
+    useMutationState({
+      filters: PINS_PENDING,
+      select: (m) => m.state.variables as PinChange | undefined,
+    }),
   );
+  // While the list is not known, a project just pinned already shows as pinned.
+  const pinned = known ?? waiting;
+  const { mutate, error } = useChangePins();
   return {
     pinned,
     isPinned: (id: string) => pinned.includes(id),
-    toggle: (id: string) => set.mutate(togglePinned(current(), id)),
-    move: (id: string, index: number) => set.mutate(movePinned(current(), id, index)),
-    error: set.error,
+    toggle: (id: string) => {
+      // The cache is newer than this render when two presses come quickly.
+      const now = client.getQueryData<OwnerPreferences>(PREFERENCES_KEY)?.pinned_projects ?? waiting;
+      mutate({ op: now.includes(id) ? 'unpin' : 'pin', id });
+    },
+    move: (id: string, index: number) => mutate({ op: 'move', id, index }),
+    error,
   };
 }
 

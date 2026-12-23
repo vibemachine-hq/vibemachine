@@ -8,7 +8,7 @@
  * the projects the query names) and New project / New workshop; Tab moves to the next group.
  */
 import { useMutation, useQueryClient, useQuery } from '@tanstack/react-query';
-import type { OwnerPreferences, Project, Run, SearchHit } from '@vibem/shared';
+import type { Project, Run, SearchHit } from '@vibem/shared';
 import {
   CornerDownLeft,
   FolderKanban,
@@ -29,7 +29,7 @@ import { api, errorMessage } from '../lib/api.js';
 import { Highlighted, fetchSearch, hitHref, searchHref, searchTypeTone, useDebounced } from '../pages/SearchPage.js';
 import { ErrorLine, Pill } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
-import { PREFERENCES_KEY, usePins, useSetPinned } from '../ui/pins.js';
+import { useChangePins, usePins } from '../ui/pins.js';
 import { NAV_TARGETS } from './nav.js';
 import { platformHref, projectHref, searchSettings } from '../ui/settingsSearchModel.js';
 
@@ -391,17 +391,12 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
   }, [current]);
 
   const qc = useQueryClient();
-  const setPinned = useSetPinned();
+  const changePins = useChangePins();
   const act = useMutation({
     mutationFn: async (a: NonNullable<PaletteAction['do']>) => {
       const params = { id: a.project.id };
       if (a.op === 'pin' || a.op === 'unpin') {
-        const now = qc.getQueryData<OwnerPreferences>(PREFERENCES_KEY)?.pinned_projects ?? pins.pinned;
-        await setPinned.mutateAsync(
-          a.op === 'pin'
-            ? [...now.filter((id) => id !== a.project.id), a.project.id]
-            : now.filter((id) => id !== a.project.id),
-        );
+        await changePins.mutateAsync({ op: a.op, id: a.project.id });
         return null;
       }
       if (a.op === 'run') return (await api.ops.startRun({ params, body: {} })) as Run;
