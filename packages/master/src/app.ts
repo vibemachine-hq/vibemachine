@@ -6479,8 +6479,9 @@ export async function buildApp({
             new NodeUpdatePlans({
               probes,
               nodes: db.repos.nodes,
+              // As NodeService.activeRuns: a sleeping session or a run kept on a limit has no container there (VM-2358).
               activeRuns: (nodeId) =>
-                (['queued', 'starting', 'running', 'idle'] as const).flatMap((status) =>
+                (['queued', 'starting', 'running'] as const).flatMap((status) =>
                   db.repos.runs.list({ node_id: nodeId, status }),
                 ),
               ...(bus ? { publish: (event) => bus.publish(event) } : {}),
