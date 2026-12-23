@@ -2273,7 +2273,8 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
 
 ### 6.2 Mode choice (per project, at run start)
 **Pause points** (task VM-95, opt-in; nothing pauses by itself without one): the owner — or a controller on the owner's
-word — sets a point per project: after given tasks reach review or done, or after a milestone's tasks are all done;
+word — sets a point per project: after given tasks reach review or done (a verified task that waits for the owner is past review and
+counts as such, not as done, VM-2411), or after a milestone's tasks are all done;
 one-shot unless recurring (a recurring point fires again only after its condition stopped holding and turned true
 again; a master restart or a project import is no new time, VM-2244). When it fires the project pauses (no run starts automatically; active runs and manual
 starts go on, task VM-939), and a question "Paused: … — check and resume" asks the owner
@@ -2853,7 +2854,9 @@ dev|test|merge] [--global]`.
   is retried after 5 min; while the project is held for its daily budget the session waits (a resume is refused 409,
   VM-2029). A kept run counts as the project's active run for its own rules (one dev run or one per lane in direct
   mode, `max_dev_runs`, the pause-after-cycle drain) but holds no cluster or node slot while it waits; it resumes only
-  when `cluster.max_parallel_runs`, its node's `capacity.max_runs` and the project's own rules leave room (VM-2035). It
+  when `cluster.max_parallel_runs`, its node's `capacity.max_runs` and the project's own rules leave room (VM-2035).
+  Once nothing but a slot is missing it takes its turn in the scheduler's pass (§7), so new runs do not keep it waiting
+  (VM-2357); while its account is limited it claims none. It
   also waits while its project is archived, done or in the trash, and while its node is draining or cordoned for anything
   but the owner's plain cordon (drain, update, protocol mismatch); the 36 h go on. Deleting a project counts it as a live
   run (409 `live_runs`: stop it first) (VM-2331). The
@@ -2864,7 +2867,8 @@ dev|test|merge] [--global]`.
   with the other provider, while its own tasks wait with its session (ending it would drop what it had not committed).
   A run no account could resume within 36 h ends `limited` as before (its tasks back to the
   queue, what it pushed merged, the node drops the worktree), also one whose resumes keep failing (the first failed
-  retry past 36 h ends it). The 36 h count from the keep stored on the run (`stamps.limit_kept_at`, VM-2030), so a
+  retry past 36 h ends it); the reason names what it waited for at the end (accounts, no free slot, its node not
+  connected …). The 36 h count from the keep stored on the run (`stamps.limit_kept_at`, VM-2030), so a
   master restart does not start them again; one whose node stays unreachable past the lost grace
   ends `lost` with the node's other runs. Stopping it ends it like any idle run; a run soft-stopped before it was kept
   (budget, guard, controller, pipeline: `stamps.soft_stop`) is never resumed and ends `stopped` when its 2-minute
@@ -3328,7 +3332,8 @@ the run page's message box, `vibem run say`) resume the same provider session in
   Candidates: active projects without an active run (one run per project), not cooling down (hook for §6.4 stalls, task 49), inside
   `schedule.work_windows` (owner time zone), whose §6.2 choice has work. Order: yielding projects last when others
   wait (a *stretch* of back-to-back runs — gaps < 10 min — reached `slice_hours`), then project priority, then least
-  recently run (never-run first). Starts go through the normal run start (actor `scheduler`, placement + accounts)
+  recently run (never-run first). A run kept on a usage limit (§6.4) that could go on now is ordered like its project and
+  resumed on its turn, before the project's new runs; its waiting time uses up no slice (VM-2357). Starts go through the normal run start (actor `scheduler`, placement + accounts)
   and additionally respect each node's `capacity.max_runs` (manual starts do not); a project that cannot be placed is
   skipped and logged once per reason. Off when config `cluster.scheduler: off` — the **Settings switch**, effective at
   runtime without a restart (task 530). `VIBEM_SCHEDULER` only seeds that setting: written once at startup while the
