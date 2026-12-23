@@ -48,7 +48,17 @@ import { TaskKeyText } from '../../ui/TaskRef.js';
 import { CostMark, TaskCostView, useTaskCosts, useTaskCostIndex } from './TaskCost.js';
 import { api, errorMessage, isNotFound } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { EmptyState, ErrorLine, ModePill, Note, Pill, RunStatusPill, StatusPill, type Tone } from '../../ui/kit.js';
+import {
+  EmptyState,
+  ErrorLine,
+  ModePill,
+  Note,
+  Pill,
+  QueryRefreshError,
+  RunStatusPill,
+  StatusPill,
+  type Tone,
+} from '../../ui/kit.js';
 import { ModelPicker } from '../../ui/ModelPicker.js';
 import { RunProfileBadge, RunProfileDialog } from '../../ui/RunProfile.js';
 import { useProjectMap } from '../../ui/projects.js';
@@ -1190,7 +1200,8 @@ function RunsAndCommits({
         title="Runs"
         right={<span className="font-mono normal-case">{list.length || ''}</span>}
       >
-        {runs.error ? (
+        <QueryRefreshError what="the runs" q={runs} />
+        {runs.error && !runs.data ? (
           <ErrorLine className="text-[13px]">{errorMessage(runs.error)}</ErrorLine>
         ) : runs.isPending ? (
           <p className="text-[13px] text-tx3">Loading…</p>
@@ -1323,7 +1334,8 @@ function InboxLinks({
       title="Inbox"
       right={<span className="font-mono normal-case">{items.length || ''}</span>}
     >
-      {q.error ? (
+      <QueryRefreshError what="the inbox items" q={q} />
+      {q.error && !q.data ? (
         <ErrorLine className="text-[13px]">{errorMessage(q.error)}</ErrorLine>
       ) : items.length === 0 ? (
         <p className="text-[13px] text-tx3">{q.isPending ? 'Loading…' : 'No inbox items.'}</p>
