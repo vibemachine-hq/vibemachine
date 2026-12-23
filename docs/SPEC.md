@@ -123,7 +123,9 @@ one project.
   (`install.sh` / `install.sh-source`), `VIBEM_INSTALL_DIR`, `VIBEM_INSTALL_VERSION`; lines below a marker are the
   user's and kept) into `--dir` (default `/opt/vibemachine`), pulls, hands the data volume to the uid, starts, waits for
   the image health check and prints the URL and the setup code (or that setup was done). The master receives
-  `VIBEM_INSTALL_METHOD`/`VIBEM_INSTALL_DIR` for the update feature. `--from-source` clones the tag and builds,
+  `VIBEM_INSTALL_METHOD`/`VIBEM_INSTALL_DIR` for the update feature. A re-run takes the port, address,
+  registry, run image, extra compose files and `--from-source` from `.env` unless given again (VM-2238; `--published`
+  leaves `--from-source`), and refuses a new port that is in use. `--from-source` clones the tag and builds,
   `--no-start`, `--uninstall [--purge]`, `--dry-run` (checks and the plan, writes nothing). `scripts/install-it.sh`
   checks it in a throwaway project. **macOS (VM-2165):** the same container install on Apple Silicon and Intel with
   Docker Desktop, OrbStack or Colima (detected from the docker context and daemon, never installed; missing or stopped:
@@ -901,9 +903,9 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   goes `backlog` → `ready` (note "Follow-up fired: …"), while a `controller` one stays in the backlog with that note
   and the project controller gets a message (held for its usage limit like any) to do it and close the task (only
   while the task is still in the backlog). Nobody sends that message again, so when the controller cannot take it
-  now — its session is queued or starting, or a fresh one is refused (no node) — it is held the same way and goes in
-  once a controller session runs (`run.started`) or at the queue's next retry (VM-2018; also a chat follow-up's
-  instruction, VM-1002). A follow-up that can no longer be acted on is `cancelled` (VM-1792/1793,
+  now — its session is queued or starting, asleep on a node that is away (VM-2226), or a fresh one is refused (no
+  node) — it is held the same way and goes in once a controller session runs (`run.started`), a node connects or at the
+  queue's next retry (VM-2018; also a chat follow-up's instruction, VM-1002, and a progress card's outcome). A follow-up that can no longer be acted on is `cancelled` (VM-1792/1793,
   event `followup.cancelled {followup, task, note}`): its own task was cancelled, done or deleted, or its trigger can
   never hold — the trigger task was cancelled or deleted, the inbox item is gone or closed without an answer (then its
   task stays in the backlog with a note "Follow-up cancelled: …"). Unknown
@@ -3823,7 +3825,8 @@ event's `data.placement`.
   while the master was down or the session slept still fires. When the condition holds the master answers the request
   `{fired_at, met: true, note}` — stored first — and delivers `[follow-up <id> fired] <title> → <what happened>`, the
   instruction and how to report back, through the input path: a sleeping session wakes, a refreshed controller's
-  current session gets it. A condition that can no longer hold (the task cancelled, the run ended without a push, the
+  current session gets it. A controller that cannot take it now gets it from its queue (§4.3); a chat has no queue, so
+  what did not reach an open chat is sent again every 30 s until it does (`delivered_to` set, VM-2226). A condition that can no longer hold (the task cancelled, the run ended without a push, the
   run, item or job gone) fires with `met: false` (`cannot happen`). Nobody answers one (409 `not_answerable`); it
   expires after 7 days by default, or an hour after its time (at most 30 days), and an expired one tells the session
   (`[follow-up <id> expired] …`). The session records what it did with `vibem chat follow-up result <id> "<line>"
@@ -6118,7 +6121,9 @@ The owner can see **everything a run has started right now** and control it by h
   job by its call id from the adapter's `background_task` events (started/running → pending; the
   `<task-notification>` completion, failure or kill, or a `KillShell`/`TaskStop` call naming it → done) and holds only
   while one is still pending: a job that finished before the result never holds; when the last one completes during a
-  hold the session gets the 30 s quiet time to start the notification turn, else stdin closes. A work run whose agent
+  hold the session gets the 30 s quiet time to start the notification turn, else stdin closes. While a background
+  subagent runs the hold goes on, 10 min at a time, whatever else is open (VM-1501, VM-2239; the run's time limit bounds
+  it); commands still open when the last one reports get their 10 min from then. A work run whose agent
   called `vibem summary` ends at its next result regardless (leftover jobs die with the container). A hold is a run-log
   `session` info step "holding for background job <task id> (<command>)…" (and "stopped waiting…" when the cap ends
   it), so the run page shows why it waits. A graceful stop of a waiting session first writes a wrap-up message

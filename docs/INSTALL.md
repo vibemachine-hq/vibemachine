@@ -35,7 +35,10 @@ files only), `--dry-run` (check the machine and print what would be installed wh
 elsewhere now; `--update` pins it by itself), `--uninstall` (data stays) and `--uninstall --purge`; `--role node`
 installs a node instead ([`INSTALL-NODE.md`](INSTALL-NODE.md): the master prints that line). Re-running it is safe:
 `.env` (lines below its marker are yours) and the data are kept, so it also repairs or moves an install to another
-`--version`. Afterwards manage it with `cd /opt/vibemachine && docker compose ps|logs|pull|up -d`.
+`--version`. The port, the address, a registry mirror (`VIBEM_REGISTRY`), an own run image (`VIBEM_RUN_IMAGE`), extra
+compose files and `--from-source` stay as installed unless you give them again; `--published` goes back from
+`--from-source` to the published images, an empty `VIBEM_REGISTRY=` or `VIBEM_RUN_IMAGE=` to the default. A new `--port`
+must be free. Afterwards manage it with `cd /opt/vibemachine && docker compose ps|logs|pull|up -d`.
 
 Either way, go on with [5. First-run setup](#5-first-run-setup). The master tells you about a newer release (Settings ›
 Updates & backups and the Updates inbox item, checked on GHCR every 6 hours) with the line to run:

@@ -138,7 +138,11 @@ want_run="${VIBEM_IT_INSTALL_RUN_IMAGE:-${registry:-ghcr.io/vibemachine-hq}/vibe
 echo "VIBEM_LOG_LEVEL=debug" >>"$dir/.env"
 api() { docker exec "$master" node -e "fetch('http://127.0.0.1:3100/api/v1$1', { method: '$2', headers: { 'content-type': 'application/json' }, body: process.argv[1] || undefined }).then(async (r) => { console.log(r.status); })" "${3:-}"; }
 [ "$(api /auth/setup POST "{\"password\":\"install-it-owner-pw\",\"setup_code\":\"$code\"}")" = 201 ] || fail "owner setup with the printed code failed"
-out="$(inst 2>&1)" || fail "re-run failed: $out"
+# Without the first install's options and variables: port, address, registry and extra compose file come from .env
+# (VM-2238).
+out="$(env VIBEM_INSTALL_RAW_URL="file://$work/raw" VIBEM_INSTALL_PROJECT="$project" sh ./install.sh --dir "$dir" 2>&1)" ||
+  fail "re-run failed: $out"
+printf '%s' "$out" | grep -q "is running: http://$mhost:$port" || fail "re-run changed the master's URL: $out"
 grep -qx "VIBEM_LOG_LEVEL=debug" "$dir/.env" || fail "re-run dropped the user's .env line"
 printf '%s' "$out" | grep -q "setup was done before" || fail "re-run did not notice the setup: $out"
 

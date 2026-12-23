@@ -6291,6 +6291,15 @@ request. The master logs it as an error instead. An uncaught exception still end
 interrupted may have left its state half changed. The separate node process keeps its crash recorder: it restarts
 without ending its runs.
 
+### 2026-12-23 — Master messages for a sleeping session wait for its node (VM-2226)
+
+VM-2018 held the master's one-time messages only when the controller session had ended. A session asleep on a node that
+is away refused them with 409 `resume_blocked`, and they were lost, for example at every master start before the nodes
+reconnect. They now go into the same queue, which is also tried when a node connects, one pass at a time so two nodes
+connecting together cannot send a message twice. Chats have no such queue: a follow-up or progress outcome that did not
+reach an open chat (`delivered_to` null) is sent again with the 30-second follow-up sweep. A master that stops between
+sending and recording the delivery can send it to a chat twice, which is better than losing it.
+
 ### 2026-12-23 — The git proxy spools packs up to 512 MiB (VM-2236)
 
 - A full clone of this repo is 120 MiB, over the 96 MiB of VM-1716, so a cut near its end was no longer retried. That

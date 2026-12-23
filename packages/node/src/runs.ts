@@ -484,6 +484,8 @@ interface ActiveRun {
      * adapter's `background_task` events add them and their completion (or a kill) removes them.
      */
     jobs: Map<string, { taskId?: string; command?: string; agent?: boolean }>;
+    /** When the last background subagent reported its end (ms, VM-2239). */
+    agentEndedAt?: number;
     /** Longest hold after a result while a job runs (VM-338; `background_hold_minutes`). */
     holdMs: number;
     /** How long a finished session may outlive its closed stdin before it is stopped (VM-966). */
@@ -3015,14 +3017,25 @@ export class RunExecutor {
             return;
           }
           const jobs = input.jobs.size;
-          // Background subagents (VM-1501) report their end and wake the session: hold on for them, another `holdMs` at
-          // a time (the run's time limit bounds it), instead of stopping it.
-          const agents = [...input.jobs.values()].filter((j) => j.agent).length;
-          if (agents > 0 && agents === jobs) {
-            input.logHold?.(`${agents} background subagent(s) still running: holding ${holdText(input.holdMs)} more`);
-            const next = setTimeout(expire, input.holdMs);
+          const again = (ms: number) => {
+            const next = setTimeout(expire, ms);
             next.unref?.();
-            input.holding = { until: this.now() + input.holdMs, timer: next };
+            input.holding = { until: this.now() + ms, timer: next };
+          };
+          // Background subagents (VM-1501) report their end and wake the session: hold on for them, another `holdMs` at
+          // a time (the run's time limit bounds it), instead of stopping it, whatever else is open (VM-2239).
+          const agents = [...input.jobs.values()].filter((j) => j.agent).length;
+          if (agents > 0) {
+            input.logHold?.(`${agents} background subagent(s) still running: holding ${holdText(input.holdMs)} more`);
+            again(input.holdMs);
+            return;
+          }
+          // The last subagent reported during this hold: its turn may be about to start, so the commands still open get
+          // their `holdMs` from then.
+          const left =
+            jobs > 0 && input.agentEndedAt !== undefined ? input.agentEndedAt + input.holdMs - this.now() : 0;
+          if (left > 0) {
+            again(left);
             return;
           }
           if (jobs > 0) {
@@ -5535,9 +5548,11 @@ function noteWake(input: NonNullable<ActiveRun['input']>, ev: AgentEvent, now: n
       if (ev.tool === 'Agent' || ev.tool === 'Task') job.agent = true;
       input.jobs.set(key, job);
     } else {
-      input.jobs.delete(ev.id);
-      for (const [id, job] of input.jobs)
-        if (job.taskId === ev.id || (ev.taskId && job.taskId === ev.taskId)) input.jobs.delete(id);
+      for (const [id, job] of input.jobs) {
+        if (id !== ev.id && job.taskId !== ev.id && !(ev.taskId && job.taskId === ev.taskId)) continue;
+        if (job.agent) input.agentEndedAt = now;
+        input.jobs.delete(id);
+      }
     }
   } else if (ev.kind === 'tool') {
     const args = (ev.input ?? {}) as Record<string, unknown>;

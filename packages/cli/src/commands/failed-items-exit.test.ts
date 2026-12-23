@@ -1,13 +1,8 @@
-// VM-2222: CLI commands that print a failure of what they were asked to do and still exit 0. `vibem run push` with a
-// refused push (RunPushResult.repos[].status "error") is the worst: `vibem run push && …` goes on as if the work were
-// saved. The same in: git webhooks install, git sync, registry test, registry cleanup --wait, node gc --apply,
-// machine removal with --undo, project config-sync --now, system update check, admin db integrity.
-// Expected: API.md "Exit codes: 0 ok, 1 error from the master or network"; the siblings `repo test`, `git provider
-// test`, `task bulk`, `container prune --apply` and `doctor` exit 1 on a failed item.
+// VM-2237: a command whose answer names a failed item exits 1 (API.md "Exit codes"), with --json as without it.
 import type { FetchLike } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { main } from '../../../../packages/cli/src/index.js';
-import { fakeIO } from '../../../../packages/cli/test/io.js';
+import { main } from '../index.js';
+import { fakeIO } from '../../test/io.js';
 
 const RUN = '01MAAAAAAAAAAAAAAAAAAAAAAA';
 const NODE = '01MACCCCCCCCCCCCCCCCCCCCCC';
@@ -42,7 +37,7 @@ const pushed = (status: string, error: string | null) => ({
   repos: [{ repo: 'web', branch: `vibem/run-${RUN}`, status, sha: null, commits: 0, error }],
 });
 
-describe('VM-2222 run push: a refused push and the exit code', () => {
+describe('run push: a refused push and the exit code (VM-2237)', () => {
   it('control: exits 0 when every repo is pushed', async () => {
     const r = await run([[PUSH, pushed('up_to_date', null)]], ['run', 'push', RUN]);
     expect(r.code, r.err).toBe(0);
@@ -93,8 +88,8 @@ const cleaned = {
   unsupported: false,
 };
 
-// [command line, what the master answers, the failure in the CLI's own words (null: the CLI does not even say it)]
-const siblings: [string[], [RegExp, unknown][], string | null][] = [
+// [command line, what the master answers, the failure in the CLI's own words]
+const siblings: [string[], [RegExp, unknown][], string][] = [
   [
     ['git', 'webhooks', 'install'],
     [
@@ -131,7 +126,7 @@ const siblings: [string[], [RegExp, unknown][], string | null][] = [
       [/^POST \/registry\/cleanup$/, { job_id: JOB, job: job('registry.cleanup', cleaned) }],
       [/^GET \/jobs\//, job('registry.cleanup', cleaned)],
     ],
-    null,
+    'failed  shop/web@sha256:aa  403 denied',
   ],
   [
     ['node', 'gc', 'board', '--apply'],
@@ -223,13 +218,112 @@ const siblings: [string[], [RegExp, unknown][], string | null][] = [
   ],
 ];
 
-describe('VM-2222 the same in other commands', () => {
+describe('a failed item in the answer of other commands (VM-2237)', () => {
   for (const [argv, routes, text] of siblings) {
-    it(`${argv.join(' ')} exits 1 when it failed`, async () => {
+    it(`${argv.join(' ')} exits 1 when it failed, with --json too`, async () => {
       const r = await run(routes, argv);
-      if (text) expect(r.out, r.err).toContain(text);
-      expect(r.err).not.toContain('not_found');
+      expect(r.out, r.err).toContain(text);
       expect(r.code, r.out).toBe(1);
+      const json = await run(routes, [...argv, '--json']);
+      expect(() => void JSON.parse(json.out), json.out).not.toThrow();
+      expect(json.code, json.err).toBe(1);
     });
   }
+});
+
+describe('what is no failure exits 0 (VM-2237)', () => {
+  const answer = (name: string) => siblings.find(([argv]) => argv.join(' ').startsWith(name))![1][0]![1] as object;
+  const syncStatus = (status: string) => ({ ...answer('project config-sync'), status, error: null });
+  const ok: [string, string[], [RegExp, unknown][]][] = [
+    [
+      'a config sync that waits for an answer',
+      ['project', 'config-sync', 'shop', '--now'],
+      [[/^POST .*config-sync$/, syncStatus('conflict')]],
+    ],
+    [
+      'the status of a config sync that failed earlier',
+      ['project', 'config-sync', 'shop'],
+      [[/^GET .*config-sync$/, syncStatus('error')]],
+    ],
+    [
+      'the last update check, which failed',
+      ['system', 'update', 'check', '--cached'],
+      [[/^GET \/system\/update$/, answer('system update')]],
+    ],
+    ['a git sync without errors', ['git', 'sync'], [[/git\/sync$/, { ...syncReport, errors: [] }]]],
+    [
+      'a cleanup that deleted everything it should',
+      ['registry', 'cleanup', '--wait'],
+      [[/^POST \/registry\/cleanup$/, { job_id: JOB, job: job('registry.cleanup', { ...cleaned, failed: [] }) }]],
+    ],
+    [
+      'a machine removed without --undo',
+      ['probe', 'rm', 'deck'],
+      [
+        [/^GET \/probes$/, { items: [{ id: NODE, name: 'deck' }], next_cursor: null }],
+        [/^DELETE \/probes\//, { sessions_deleted: 0, rollback: [], uninstalled: false }],
+      ],
+    ],
+  ];
+  for (const [name, argv, routes] of ok) {
+    it(name, async () => {
+      const r = await run(routes, argv);
+      expect(r.code, r.out + r.err).toBe(0);
+    });
+  }
+});
+
+const failedUpdate = {
+  id: JOB,
+  kind: 'packages_update',
+  status: 'failed',
+  progress: { percent: null, message: null },
+  node_id: NODE,
+  error: 'node agent restarted',
+  result: null,
+};
+const updateRoutes: [RegExp, unknown][] = [
+  [/^POST \/nodes\/[^/]+\/packages\/update$/, { job_id: JOB, job: { ...failedUpdate, status: 'queued' } }],
+  [/^GET \/jobs\//, failedUpdate],
+];
+
+const pruned = {
+  id: JOB,
+  kind: 'docker.prune',
+  status: 'succeeded',
+  progress: { percent: 100, message: null },
+  node_id: NODE,
+  error: null,
+  result: {
+    dry_run: false,
+    removed: [],
+    failed: [{ kind: 'image', name: 'vibemachine-run:old', error: 'image is being used by a stopped container' }],
+  },
+};
+const pruneRoutes: [RegExp, unknown][] = [
+  [/^POST \/nodes\/[^/]+\/prune$/, { job_id: JOB, job: pruned }],
+  [/^GET \/jobs\//, pruned],
+];
+
+describe('--json and the exit code (VM-2237)', () => {
+  it('control: node update-packages --wait exits 1 when the job failed', async () => {
+    const r = await run(updateRoutes, ['node', 'update-packages', NODE, '--wait']);
+    expect(r.out + r.err).toContain('failed');
+    expect(r.code).toBe(1);
+  });
+  it('node update-packages --wait --json exits 1 when the job failed', async () => {
+    const r = await run(updateRoutes, ['node', 'update-packages', NODE, '--wait', '--json']);
+    expect(r.out).toContain('"status": "failed"');
+    expect(r.code).toBe(1);
+  });
+  it('control: container prune --apply exits 1 when an object could not be removed', async () => {
+    const r = await run(pruneRoutes, ['container', 'prune', '--node', NODE, '--apply']);
+    expect(r.out, r.err).toContain('failed  image');
+    expect(r.code).toBe(1);
+  });
+  it('container prune --apply --json exits 1 when an object could not be removed', async () => {
+    const r = await run(pruneRoutes, ['container', 'prune', '--node', NODE, '--apply', '--json']);
+    expect(r.out, r.err).toContain('image is being used');
+    expect(r.code).toBe(1);
+  });
 });

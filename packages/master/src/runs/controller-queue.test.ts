@@ -558,4 +558,43 @@ describe('controller that cannot take a message now (VM-2018)', () => {
     expect(mdb.repos.controllerPending.list(shop.id)).toHaveLength(1);
     expect(sent).toEqual([]);
   });
+
+  it('a sleeping session whose node is away: a held message goes in once when the node connects (VM-2226)', async () => {
+    svc.startPendingDelivery();
+    const session = running((await svc.controllerSend(shop, 'hello', 'owner')).run!);
+    const node = mdb.repos.nodes.list()[0]!;
+    mdb.repos.runs.update(session.id, { node_id: node.id } as never);
+    svc.idle(mdb.repos.runs.get(session.id) as Run, 'idle for 30 min', 'system');
+    sent = [];
+    mdb.repos.nodes.update(node.id, { status: 'unreachable' });
+    const asleep = () => mdb.repos.runs.get(session.id) as Run;
+
+    // The owner is told to send again; the master's own message is held.
+    await expect(svc.controllerInput(asleep(), 'status?', 'owner')).rejects.toMatchObject({
+      details: { reason: 'resume_blocked' },
+    });
+    expect(mdb.repos.controllerPending.list(shop.id)).toEqual([]);
+    const out = await svc.controllerInput(asleep(), 'follow-up fired', 'system', [], { hold_if_unavailable: true });
+    expect(out).toMatchObject({ id: session.id, status: 'idle' });
+    expect(mdb.repos.controllerPending.list(shop.id)).toMatchObject([
+      { text: 'follow-up fired', limited_until: null, reason: expect.stringContaining('unreachable') as string },
+    ]);
+
+    mdb.repos.nodes.update(node.id, { status: 'ready' });
+    svc.nodeConnected();
+    await vi.waitFor(() => expect(mdb.repos.controllerPending.list(shop.id)).toEqual([]));
+    svc.nodeConnected();
+    await settle();
+    expect(sent).toEqual([
+      { kind: 'resume', run: session.id, text: expect.stringContaining('follow-up fired') as string },
+    ]);
+  });
+
+  it('delivery passes that overlap send a held message once (VM-2226)', async () => {
+    mdb.repos.nodes.update(mdb.repos.nodes.list()[0]!.id, { status: 'offline' } as never);
+    await svc.controllerSend(shop, 'deploy finished', 'system', [], { hold_if_unavailable: true });
+    mdb.repos.nodes.update(mdb.repos.nodes.list()[0]!.id, { status: 'ready' });
+    expect(await Promise.all([svc.deliverPending(), svc.deliverPending()])).toEqual([1, 0]);
+    expect(sent).toHaveLength(1);
+  });
 });

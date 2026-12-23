@@ -106,11 +106,25 @@ export function resolvePruneTargets(
   return { targets: [...targets], unknown };
 }
 
-export async function follow(
+export async function follow(ctx: Context, start: Job, opts: FollowOptions = {}): Promise<number> {
+  return (await followJob(ctx, start, opts)).code;
+}
+
+interface FollowOptions {
+  quiet?: boolean;
+  timeoutS?: number;
+  noPrint?: boolean;
+}
+
+/**
+ * {@link follow} with the job as last seen: a job that succeeded may still name failed items in its result, and the
+ * command's exit code has to say so, with --json too (VM-2237).
+ */
+export async function followJob(
   ctx: Context,
   start: Job,
-  opts: { quiet?: boolean; timeoutS?: number; noPrint?: boolean } = {},
-): Promise<number> {
+  opts: FollowOptions = {},
+): Promise<{ code: number; job: Job }> {
   const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = ctx.io.now ?? Date.now;
   const timeoutS = ctx.int('timeout', { min: 1 }) ?? opts.timeoutS ?? DEFAULT_WAIT_TIMEOUT_S;
@@ -128,7 +142,7 @@ export async function follow(
     if (poll >= maxPolls || now() >= deadline) {
       ctx.io.err(`vibem: job ${job.id} is still ${job.status} after ${timeoutS}s (vibem job show ${job.id})`);
       if (ctx.json) ctx.print(job, () => []);
-      return 1;
+      return { code: 1, job };
     }
     await sleep(interval);
     interval = nextPoll(interval);
@@ -137,7 +151,7 @@ export async function follow(
   if (ctx.json && !opts.noPrint) ctx.print(job, () => []);
   if (job.status === 'failed') ctx.io.err(`vibem: job ${job.kind} ${job.id} failed: ${oneLine(job.error ?? '', 500)}`);
   if (job.status === 'cancelled') ctx.io.err(`vibem: job ${job.kind} ${job.id} was cancelled`);
-  return job.status === 'succeeded' ? 0 : 1;
+  return { code: job.status === 'succeeded' ? 0 : 1, job };
 }
 
 function backupLines(list: BackupList): string[] {
@@ -428,21 +442,22 @@ export const opsCommands: Command[] = [
       }
       const job = await prune(body);
       // The result lines below say everything; no job progress lines (task 262).
-      const code = await follow(ctx, job, { quiet: true });
-      if (ctx.json || code !== 0) return code;
-      const finished = await ctx.call('getJob', { params: { id: job.id } });
+      const { code, job: finished } = await followJob(ctx, job, { quiet: true });
+      if (code !== 0) return code;
       const r = (finished.result ?? {}) as {
         dry_run?: boolean;
         would_remove?: PruneResultItem[];
         removed?: PruneResultItem[];
         failed?: { kind: string; name: string; error: string }[];
       };
+      const failed = r.failed ?? [];
+      if (ctx.json) return failed.length > 0 ? 1 : 0;
       const items = r.dry_run ? (r.would_remove ?? []) : (r.removed ?? []);
       for (const i of items) ctx.out(`${r.dry_run ? 'would remove' : 'removed'}  ${i.kind}  ${i.name}  ${i.reason}`);
-      for (const f of r.failed ?? []) ctx.out(`failed  ${f.kind}  ${f.name}  ${oneLine(f.error, 200)}`);
+      for (const f of failed) ctx.out(`failed  ${f.kind}  ${f.name}  ${oneLine(f.error, 200)}`);
       if (items.length === 0) ctx.out('nothing to remove');
       else if (r.dry_run) ctx.out('dry run: repeat with --apply to remove');
-      return (r.failed ?? []).length > 0 ? 1 : 0;
+      return failed.length > 0 ? 1 : 0;
     },
   },
   {

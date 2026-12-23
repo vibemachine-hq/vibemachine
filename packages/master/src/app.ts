@@ -3911,6 +3911,8 @@ export async function buildApp({
     nodeService.onConnected = (nodeId) => {
       preinstall.onConnected(nodeId);
       packageSync.onConnected(nodeId);
+      // Messages held for a controller asleep on this node, or with no node to start on (VM-2226).
+      runService?.nodeConnected();
     };
     if (bus) {
       const off = bus.subscribe((event) => {
@@ -6296,10 +6298,11 @@ export async function buildApp({
           deliver: async (run, project, text, actor, attachments = [], link) => {
             // The request the message answers rides on its `run.input` event (VM-1150).
             const opts = link ? { meta: { ...link } } : {};
-            if (sessionOpen(run)) return runs.controllerInput(run, text, actor, attachments, opts);
             // The master's own deliveries (a fired follow-up, VM-2018) are sent once: a controller that cannot take
-            // them now (starting, no node) gets them once a session runs; the owner's get the 409 and send again.
+            // them now (starting, asleep on a node that is away, no node) gets them once a session runs; the owner's
+            // get the 409 and send again.
             const held = actor === 'system' ? { ...opts, hold_if_unavailable: true } : opts;
+            if (sessionOpen(run)) return runs.controllerInput(run, text, actor, attachments, held);
             if (run.mode === 'controller') {
               // Back to the chat that made the request (VM-2120); a chat closed meanwhile: the main chat.
               return project.internal && global

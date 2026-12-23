@@ -138,7 +138,7 @@ export const dbMaintenanceCommands: Command[] = [
     summary: 'SQLite integrity and foreign key check',
     async run(ctx) {
       const r = await ctx.call('getDbIntegrity', {});
-      ctx.print(r, () =>
+      return ctx.printOutcome(r, !r.ok, () =>
         r.ok
           ? ['ok']
           : [
