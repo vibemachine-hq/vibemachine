@@ -6602,6 +6602,14 @@ and names them in the run's git errors. Keeping the session dir for them instead
 tasks for up to 7 days over a forgotten branch. Only commits made since the run was created count, so a pull request an
 agent fetched to look at is neither taken over nor saved. Not covered: a detached HEAD in an extra `git worktree`.
 
+### 2026-12-23 — Pipelines of a closed project start nothing (VM-2423)
+
+Triggers and waiting runs looked only at the pipeline's own switch, so an archived or trashed project went on deploying.
+A done project counts too, as for schedules (VM-2819). The status is checked where runs start and on the 30 s tick, not
+by switching the pipelines off when the project closes: so a resumed project has them as the owner left them. A skipped
+trigger is recorded as fired, else the last missed nightly deploy would run the moment the project is resumed. A running
+deploy is not cut off, because half a deploy is worse than a finished one. A start by hand is refused as for agent runs.
+
 ### 2026-12-23 — The built-in registry keeps what a tag needs, nothing else (VM-2444)
 
 Its garbage collection counted every manifest as in use, so the images below a deleted index and the former images of a
@@ -6620,3 +6628,10 @@ accept shortened and bundled spellings, so every such list has gaps. For the too
 the `network` danger inside approved steps. The cost: an unusual but harmless option (`curl -o /dev/null`,
 `xargs -I{} cat {}`) needs the owner's approval; the agent can rephrase it. The guard stays best effort: inline
 interpreter code is still judged by patterns, and options that only exist at run time (`$(…)`) are not seen.
+
+### 2026-12-23 — `check_ci` fails when GitHub does not show all checks (VM-2463)
+
+A refused list of check runs read as "no checks", which counts as green, so a merge or release could go out on red CI.
+Either list refused (check runs or commit statuses) now fails the step, also with `check: <name>`: a red status of that
+name could be in the refused list. An App without `Commit statuses: Read` that passed so far has to be given it; the
+error names it. The CI poll still takes the one list it can read, because it only files the failures it sees.

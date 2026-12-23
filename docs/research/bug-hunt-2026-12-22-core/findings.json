@@ -4606,7 +4606,7 @@
   "priority": "2",
   "where": "packages/master/src/pipelines/triggers.ts:203 tick(), :133 onEvent(), :258 webhook() (all through fire(), :155) and packages/master/src/pipelines/executor.ts:551 tickWindows(): they check only the pipeline's own `enabled`, never the status of its project; execute() (:843) does not check it either. Archiving or trashing a project does not touch its pipelines (nothing in projects/ or on the project.archived/project.deleted events does)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/step-archived-project-pipeline-fires.test.ts"
+   "packages/master/src/pipelines/closed-project.test.ts"
   ],
   "fail": "a cron trigger starts no run in a project that is archived: AssertionError: expected [ 'queued' ] to deeply equal []\nthe same for a project that is deleted (in the trash)\na run waiting for its window does not start once the project is archived: expected [ 'queued' ] to not deeply equal [ 'queued' ]\nThe control passes: an active project's trigger fires.",
   "reach": "1. A project has a pipeline with a schedule (a nightly deploy or backup), a webhook, or a trigger on pushes or CI runs of its repo. 2. The owner archives the project, or deletes it (7 days in the trash by default). Neither step touches the pipelines. 3. Every 30 s the master looks at the enabled pipelines of all projects and starts what is due, without looking at the project's status. A webhook, a push event and a waiting run whose window opens take the same path. 4. The run's steps are carried out on a node, over SSH, Docker or Kubernetes. Only a step that starts an agent is refused, because starting a run checks the project.",
@@ -5730,7 +5730,7 @@
   "priority": "2",
   "where": "packages/master/src/git/github.ts checksOf() (:1164): `check-runs?…&per_page=100` with `allow: [403, 404]`; an answer that is not 200 becomes an empty list, only both lists refused is an error, and there is no second page (`total_count` is not read). packages/master/src/pipelines/targets/git.ts:707 verdict(): no checks = green",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/gitx-check-ci-green-when-checks-unreadable.test.ts"
+   "packages/master/src/git/github.test.ts"
   ],
   "fail": "2 failed, 1 passed (control: a failed check run on the first page fails the step, a green one passes)\n- check runs answered with 403, no commit statuses: expected exit_code 1, received 0 (\"no checks reported\")\n- 100 green check runs and a failed 101st: expected exit_code 1, received 0 (\"100 checks green\")",
   "reach": "1. A pipeline checks CI with check_ci (without a check name) and then merges or tags, as the project's own release pipeline does. 2. The GitHub token or App may read commit statuses but not check runs. GitHub Actions reports only as check runs. 3. GitHub answers 403 for the check runs and an empty list for the statuses. The provider turns the 403 into 'no check runs' and says nothing. 4. 'No checks reported' counts as green, so the step passes. Second way: the commit has more than 100 check runs (a big test matrix; with `check` all reruns count too) and the failed one is not on the first page, the only one that is read.",
