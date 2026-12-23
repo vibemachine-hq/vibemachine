@@ -20,7 +20,7 @@ import {
   type Uploader,
 } from './attachmentsModel.js';
 import { AnnotateDialog } from './AnnotateDialog.js';
-import { idbStore, type DraftAttachmentStore } from './drafts.js';
+import { idbStore, registerComposer, type DraftAttachmentStore } from './drafts.js';
 import { useGlobalEffectiveConfig } from './slots.js';
 
 export interface ComposerAttachments {
@@ -77,6 +77,18 @@ export function useComposerAttachments(
   const [error, setError] = useState<string | null>(null);
   // The key whose stored attachments are loaded: nothing is written before (it would overwrite them with []).
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  // Counts the swaps of this target's stored attachments (VM-2527): each loads them again.
+  const [swaps, setSwaps] = useState(0);
+  useEffect(
+    () =>
+      registerComposer({
+        flush: () => undefined, // saved at once, see below
+        reload: (targets, part) => {
+          if (part === 'attachments' && draftKey && targets.includes(draftKey)) setSwaps((n) => n + 1);
+        },
+      }),
+    [draftKey],
+  );
   useEffect(() => {
     if (!draftKey || !store) return;
     let live = true;
@@ -93,7 +105,7 @@ export function useComposerAttachments(
     return () => {
       live = false;
     };
-  }, [draftKey, store]);
+  }, [draftKey, store, swaps]);
   useEffect(() => {
     if (!draftKey || !store || loadedKey !== draftKey) return;
     // Attachments change rarely (add, remove, send): saved at once, so leaving the page right after loses nothing.

@@ -696,6 +696,12 @@ export const EMPTY_FORM: TaskForm = {
   run_profile: EMPTY_PROFILE,
 };
 
+/** Whether the form differs from what it opened with; text of only spaces and line breaks is no input (VM-2529). */
+export function formDirty(before: TaskForm, now: TaskForm): boolean {
+  const flat = (f: TaskForm) => JSON.stringify(f, (_, v: unknown) => (typeof v === 'string' ? v.trim() : v));
+  return flat(before) !== flat(now);
+}
+
 const lines = (s: string) =>
   s
     .split('\n')

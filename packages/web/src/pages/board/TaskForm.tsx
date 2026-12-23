@@ -4,6 +4,7 @@
  * backlog. Edits send only the changed fields with If-Match on the version the dialog opened at; a conflict says so
  * and offers to reload. Under the type: which run mode takes it (VM-1618) and, for a side mode, a hint when the text
  * asks for code changes (no block). The run profile (VM-1913): account, model, effort and fallback of its dev runs.
+ * Closing it with changed fields asks first (VM-2529).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -23,12 +24,14 @@ import { RunProfileFields, useProfileAccounts } from '../../ui/RunProfile.js';
 import { taskHref } from '../../ui/TaskRef.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { Button, Segmented } from '../controls.js';
+import { useDiscardGuard } from '../DiscardGuard.js';
 import {
   boardKey,
   createTask,
   duplicateCandidates,
   editTask,
   EMPTY_FORM,
+  formDirty,
   formFields,
   formOf,
   formProblem,
@@ -169,14 +172,20 @@ export function TaskFormDialog({
   const shows = (k: Parameters<typeof fields.has>[0]) =>
     fields.has(k) || (k === 'max_attempts' && invalid?.field === 'max_attempts');
   const root = useRef<HTMLDivElement>(null);
-  useEffect(() => title.current?.focus(), []);
   // Tab stays inside, the board behind is inert, focus returns to '+ Task' (or the card) on close (VM-2052).
   useModal(root);
+  // After useModal: it notes the opener first, while that still has the focus.
+  useEffect(() => title.current?.focus(), []);
+  const { requestClose, question } = useDiscardGuard({
+    dirty: formDirty(base.form, form),
+    what: base.task ? `changes to ${base.task.key}` : 'new task',
+    onClose,
+  });
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && isTopModal(root.current) && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && isTopModal(root.current) && requestClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [requestClose]);
 
   const save = useMutation({
     mutationFn: ({ form: f, allowDuplicate }: { form: TaskForm; allowDuplicate?: boolean }) =>
@@ -231,7 +240,12 @@ export function TaskFormDialog({
       ref={root}
       className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 pt-[6vh] max-md:p-0"
       style={{ background: 'var(--scrim)' }}
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+      onMouseDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        // The press must not take the focus away from the question it opens.
+        e.preventDefault();
+        requestClose();
+      }}
     >
       <form
         role="dialog"
@@ -248,7 +262,7 @@ export function TaskFormDialog({
           <button
             type="button"
             aria-label="Close"
-            onClick={onClose}
+            onClick={requestClose}
             className="flex size-8 shrink-0 items-center justify-center rounded-md text-tx2 hover:bg-s2 max-md:size-11"
           >
             <X size={16} aria-hidden="true" />
@@ -542,12 +556,13 @@ export function TaskFormDialog({
         </div>
         <footer className="mt-auto flex justify-end gap-2 border-t border-bd px-5 py-3 max-md:px-4">
           {/* The shared Button styles (VM-424): the same Cancel / primary pair as every other dialog. */}
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={requestClose}>Cancel</Button>
           <Button kind="primary" type="submit" disabled={save.isPending}>
             {save.isPending ? 'Saving…' : base.task ? 'Save' : 'Create task'}
           </Button>
         </footer>
       </form>
+      {question}
     </div>
   );
 }
