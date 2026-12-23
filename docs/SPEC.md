@@ -1236,7 +1236,11 @@ master (its heartbeat's `agent_memory.with_master`), `node` for every other node
 column beside the hardware line (arch · cores · RAM) under the name.
 *Cordon reasons (task VM-450):* `cordon_reason` says who cordoned a node and so who lifts it — `protocol_mismatch` (the
 master, on an incompatible hello; lifted by the next compatible hello), `owner` (`POST /nodes/:id/cordon`, `vibem node
-cordon`; survives reconnects and mismatches), `drain`, `auto_update`, `update_plan` and `image_update` (the manual node update, VM-448) (lifted by that update only);
+cordon`; survives reconnects and mismatches), `drain`, `auto_update`, `update_plan` and `image_update` (the `node.update` job, VM-448): lifted by
+that update when it ends, also when the node is offline then. An update cordon nothing owns any more is lifted by the
+master (VM-2260): at its start `update_plan`, and `image_update` without a queued or running job, the latter also with
+every auto-update tick. A `node.update` job that a master shutdown queued again keeps its cordon and waits up to 10 min
+for its node to reconnect;
 null when not cordoned (any other status clears it). `POST /nodes/:id/uncordon` (`vibem node uncordon`, the node page's
 Uncordon button; owner and global controller) lifts any cordon or drain; an incompatible node is cordoned again on its
 next hello. Cordons from before the reason existed count as `protocol_mismatch` (migration 0077).
