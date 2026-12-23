@@ -12,7 +12,7 @@ import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } fr
 import { formatSize } from '../../ui/attachmentsModel.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Lightbox } from '../../ui/Lightbox.js';
-import { Button } from '../controls.js';
+import { Button, ConfirmDialog } from '../controls.js';
 import { contentUrl } from '../runs/RunArtifacts.js';
 import { shortRun } from '../runs/model.js';
 import { ErrorLine } from '../../ui/kit.js';
@@ -103,8 +103,13 @@ export function TaskAttachments({
   });
   const remove = useMutation({
     mutationFn: (id: string) => api.ops.deleteArtifact({ params: { id } }),
-    onSuccess: refresh,
+    onSuccess: () => {
+      setRemoving(null);
+      refresh();
+    },
   });
+  // The stored file goes for good, so the bin asks first (VM-2649).
+  const [removing, setRemoving] = useState<Artifact | null>(null);
   const groups = groupTaskArtifacts(list.data ?? []);
   const total = list.data?.length ?? 0;
   const open = (items: Artifact[], a: Artifact) => {
@@ -122,14 +127,15 @@ export function TaskAttachments({
         <ArtifactGrid
           items={groups.own}
           onOpen={(a) => open(groups.own, a)}
-          onRemove={(a) => remove.mutate(a.id)}
-          removing={remove.isPending ? remove.variables : undefined}
+          onRemove={(a) => {
+            remove.reset();
+            setRemoving(a);
+          }}
         />
       ) : list.isPending || total > 0 ? null : (
         // Only when nothing is attached at all: run screenshots below are attachments too (VM-549).
         <p className="text-[12px] text-tx3">No files attached to this task yet.</p>
       )}
-      {remove.error ? <ErrorLine className="text-[12px]">{errorMessage(remove.error)}</ErrorLine> : null}
       {/* Paste target: the drawer has no text field for files, so this box takes Ctrl+V and drops. */}
       <div
         tabIndex={0}
@@ -160,6 +166,19 @@ export function TaskAttachments({
           <ArtifactGrid items={g.items} onOpen={(a) => open(g.items, a)} />
         </div>
       ))}
+      {removing ? (
+        <ConfirmDialog
+          title="Delete attachment?"
+          action="Delete"
+          pending={remove.isPending}
+          error={remove.error}
+          onConfirm={() => remove.mutate(removing.id)}
+          onClose={() => setRemoving(null)}
+        >
+          <span className="font-mono text-tx">{removing.name}</span>
+          {` (${formatSize(removing.size)}) is deleted from ${task.key} for good. There is no undo.`}
+        </ConfirmDialog>
+      ) : null}
       {viewing ? (
         <Lightbox
           images={viewing.list.map((a) => ({ src: contentUrl(a.id), name: a.name }))}
@@ -176,12 +195,10 @@ function ArtifactGrid({
   items,
   onOpen,
   onRemove,
-  removing,
 }: {
   items: Artifact[];
   onOpen: (a: Artifact) => void;
   onRemove?: (a: Artifact) => void;
-  removing?: string | undefined;
 }) {
   const images = items.filter(isViewableImage);
   const files = items.filter((a) => !isViewableImage(a));
@@ -191,9 +208,8 @@ function ArtifactGrid({
         type="button"
         aria-label={`Remove ${a.name}`}
         title="Remove"
-        disabled={removing === a.id}
         onClick={() => onRemove(a)}
-        className="flex size-7 shrink-0 items-center justify-center rounded text-tx3 hover:bg-s3 hover:text-red disabled:opacity-50 max-md:size-11"
+        className="flex size-7 shrink-0 items-center justify-center rounded text-tx3 hover:bg-s3 hover:text-red max-md:size-11"
       >
         <Trash2 size={13} aria-hidden="true" />
       </button>
