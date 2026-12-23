@@ -28,6 +28,8 @@ export {
   NODE_INVENTORY_INTERVAL_MS,
   NODE_UPDATE_LOG_TAIL,
   NODE_WS_CLOSE,
+  NodeRunExitMessage,
+  NodeRunSalvagedMessage,
   NodeUpdateOffer,
   RUN_EVENT_BATCH,
   RUN_SALVAGE_PROTOCOL,

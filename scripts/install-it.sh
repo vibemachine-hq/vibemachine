@@ -14,7 +14,8 @@
 # volume and dir; --from-source --no-start clones the tag (a local bare repo) and points compose at its build.
 # --update (VM-1485): a node never goes ahead of its master (refused, exit 3); the master moves to another release
 # (backup, pinned image, healthy, data kept), the same release again is a no-op, and a release whose master does not
-# start is rolled back (exit 1: the previous version runs with the backup restored).
+# start is rolled back (exit 1: the previous version runs with the backup restored), without the old release's files on
+# the server; a release whose images cannot be pulled leaves the running master alone (VM-2389).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=it-docker.sh
@@ -248,6 +249,29 @@ grep -qx "VIBEM_LOG_LEVEL=debug" "$dir/.env" || fail "the update dropped the use
 setup_done || fail "data lost in the update"
 out="$(inst --update --version "$v2" 2>&1)" || fail "--update to the running version failed: $out"
 printf '%s' "$out" | grep -q "Already on $v2: nothing to do" || fail "--update to the running version did something: $out"
+# A release whose other image cannot be pulled (VM-2389): the same master container works on, nothing is restored.
+nopull="$version-it.4-nopull"
+mkdir -p "$work/raw/$nopull"
+cp docker-compose.yml install.sh "$work/raw/$nopull/"
+sed '/^  run-image:/,$ s#^    image: .*#    image: vibem-test-install-missing.invalid/run:1#' docker-compose.release.yml \
+  >"$work/raw/$nopull/docker-compose.release.yml"
+docker tag "$repo_img:$version" "$repo_img:$nopull"
+tagged+=("$repo_img:$nopull")
+master_id() { (cd "$dir" && docker compose ps -q master); }
+before="$(cat "$dir/.env")"
+was="$(master_id)"
+for _ in 1 2; do # the second try is no "Already on"
+  rc=0
+  out="$(inst --update --version "$nopull" 2>&1)" || rc=$?
+  [ "$rc" = 1 ] || fail "an update without its images: exit $rc $out"
+  printf '%s' "$out" | grep -q "$nopull never started: $v2 stays" || fail "no 'never started' line: $out"
+  if printf '%s' "$out" | grep -q "^Restoring"; then fail "a failed download restored the backup: $out"; fi
+  [ "$(master_id)" = "$was" ] || fail "a failed download replaced the master container"
+  [ "$(cat "$dir/.env")" = "$before" ] || fail "a failed download changed .env"
+  cmp -s docker-compose.release.yml "$dir/docker-compose.release.yml" || fail "a failed download left its compose file"
+done
+setup_done || fail "the master is not healthy after a failed download"
+mv "$work/raw/$v2" "$work/raw/gone" # like a pruned nightly: the rollback needs only what is on this machine
 rc=0
 out="$(inst --update --version "$bad" 2>&1)" || rc=$?
 [ "$rc" = 1 ] || fail "a broken release was not rolled back (exit $rc): $out"
@@ -255,7 +279,8 @@ printf '%s' "$out" | grep -q "Restoring /" || fail "the rollback restored no bac
 printf '%s' "$out" | grep -q "Rolled back: $v2 runs again" || fail "no rollback line: $out"
 grep -qx "VIBEM_INSTALL_VERSION=$v2" "$dir/.env" || fail ".env does not name $v2 after the rollback"
 setup_done || fail "data lost in the rollback"
-echo "install-it: --update: a node never past its master, the master updated (backup, data kept), no-op, a broken release rolled back" >&2
+mv "$work/raw/gone" "$work/raw/$v2"
+echo "install-it: --update: a node never past its master, the master updated (backup, data kept), no-op, a failed download changes nothing, a broken release rolled back" >&2
 
 # 4. --uninstall keeps the data; a new install is still set up.
 inst --uninstall >/dev/null 2>&1 || fail "--uninstall failed"

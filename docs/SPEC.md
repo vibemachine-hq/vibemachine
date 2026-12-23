@@ -640,7 +640,8 @@ Renaming changes `name` only (CLI session stores are keyed by path, so the slug/
   controllers start any mode by hand (UI Run now / Start run, `vibem run start`, merge runs), controller and chat
   sessions start and resume (task VM-160), and no task, inbox, memory or config call is refused for the pause. The
   scheduler line says "the project is paused: automatic runs stopped; manual runs and active runs continue".
-  Archived/done projects start nothing; their schedules are skipped.
+  Archived/done projects start nothing; their schedules are skipped, a run kept on a usage limit does not resume and
+  the master wakes none of their sleeping sessions (VM-2331).
 - **Delete** (decision 65, task 452; owner only, API.md "Projects"): the owner types the slug or name and sees a plan
   first (repos VibeMachine created → deleted on the provider unless kept; external remotes → unlinked, never deleted;
   DB rows, project-only secrets, node data). The project goes to the **trash** (`deleted`: hidden, frozen, no runs)
@@ -1274,7 +1275,8 @@ next hello. Cordons from before the reason existed count as `protocol_mismatch` 
 *Drain (task VM-5):* `POST /nodes/:id/drain` (`vibem node drain [--wait <s>]`, the node page's Drain… button; owner and
 global controller) stops new runs and lets the active (queued/starting/running) ones finish: `draining` while any is
 left, then `cordoned` with `cordon_reason: drain` (at once on an empty node; else on the next drain call or the 10 s
-sweep), so the node stays empty until uncordoned. Uncordon ends a drain in progress. An offline node holds the drain
+sweep), so the node stays empty until uncordoned: a run kept there on a usage limit waits for the uncordon, a sleeping
+chat or controller wakes on another node (VM-2331). Uncordon ends a drain in progress. An offline node holds the drain
 like an owner's cordon (VM-557), and a draining node that goes offline keeps it: either comes back `cordoned` (drain).
 `?finish=1` (`--finish`, the dialog's "Finish tasks and drain", VM-1713) also asks each running task run on it to
 "Finish and stop" (§17.19): finish its current task, take no new one, end; `vibem node update <node> --drain` (body
@@ -2844,7 +2846,10 @@ dev|test|merge] [--global]`.
   is retried after 5 min; while the project is held for its daily budget the session waits (a resume is refused 409,
   VM-2029). A kept run counts as the project's active run for its own rules (one dev run or one per lane in direct
   mode, `max_dev_runs`, the pause-after-cycle drain) but holds no cluster or node slot while it waits; it resumes only
-  when `cluster.max_parallel_runs`, its node's `capacity.max_runs` and the project's own rules leave room (VM-2035). The
+  when `cluster.max_parallel_runs`, its node's `capacity.max_runs` and the project's own rules leave room (VM-2035). It
+  also waits while its project is archived, done or in the trash, and while its node is draining or cordoned for anything
+  but the owner's plain cordon (drain, update, protocol mismatch); the 36 h go on. Deleting a project counts it as a live
+  run (409 `live_runs`: stop it first) (VM-2331). The
   limit policy applies to a kept run as to one that ended `limited` (VM-2328): the `ask` question and the usage-limit
   notice come when it is kept, and while the project may use the other provider (`fallback`, `wait` past `max_hours`, the
   owner's answer), its own has no usable account and the other has one, the run **steps aside** (`stamps.limit_aside`,
