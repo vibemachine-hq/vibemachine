@@ -6260,3 +6260,11 @@ rules. An undo skips what the caller may not change and applies the rest; a capa
 the whole call. `POST /history/undo` has no route capability on purpose: an explicit allow of `tasks.history_revert`
 would open it to project controllers, so the service only applies the deny. `POST /tasks/:id/revert` keeps
 `tasks.revert_own` as its only capability.
+
+### 2026-12-23 — Every owner WebSocket ends with its login (VM-2229)
+
+The rule of VM-2011 and VM-2089 (a dead credential closes the socket with 4401, a session sign-out at once) now lives
+in one helper, `LiveLogins`, and also covers the terminal, preview and browser sockets. They check before each frame and
+every 30 s when idle. They send no pings of their own, so a busy client is not dropped for a late pong. The terminal's
+shell stays open: the owner may have signed out only one of several devices, and sees and closes it in the Workbench. A
+preview origin has its own cookie, so its link and session remember the login they came from and end with it.

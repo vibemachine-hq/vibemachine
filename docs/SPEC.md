@@ -5201,11 +5201,13 @@ existing endpoints are brought in line by the foundation tasks (149–158).
     `/api/v1/preview/<run>/<port>/` for the owner, for ports in config `preview.ports`, with a sandbox CSP (opaque
     origin), owner credentials stripped and app cookies confined to the preview path (SECURITY.md T5, G14).
     Terminals/takeover reuse the WebSocket stream kind with their tasks.
+    Terminal, preview and browser WebSockets end with the login that opened them, like the event stream (point 3): no
+    frame passes in either direction once it is signed out, revoked or expired (VM-2229).
     Preview origins (task 253): with `VIBEM_PREVIEW_HOST=<suffix>` (a wildcard DNS name pointing at the master, e.g.
     `*.preview.vibem.lan`) every run port is served at the root of its own host `<run>-<port>.<suffix>` (same port
     as the master), without the sandbox, so SPAs can call their own backend with their own cookies. The UI/CLI link
     is `GET /api/v1/preview-open/<run>/<port>` (owner): a single-use one-minute token, traded on the preview host for
-    a host-only `vibem_preview` cookie (12 h, bound to run and port). Preview hosts serve nothing but the proxy.
+    a host-only `vibem_preview` cookie (12 h, bound to run and port, ends with the login that opened it, VM-2229). Preview hosts serve nothing but the proxy.
     Without the setting `preview-open` redirects to the sandboxed path.
     Suffix (decision 47, task 271): global config `preview.host` (an own wildcard domain, or `off` = sandboxed path
     mode only) › `VIBEM_PREVIEW_HOST` › the zero-setup default `<master IPv4 with dashes>.sslip.io` (public wildcard
