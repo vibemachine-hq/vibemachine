@@ -2,9 +2,10 @@
  * The project's "needs secrets" banner (task VM-1518, part 3 of VM-1483): while a project uses vault secrets or a git
  * provider this master lacks, its runs are held (VM-1517: `GET /projects/:id/secret-needs`, run starts answer 409
  * `needs_secrets`). The banner names each missing one with where it is used and offers the one next action: Add for a
- * secret (the vault's Add secret dialog with the name filled in and the project's scope), Integrations for a git
- * provider. It disappears once nothing is missing. It sits in the sticky project header (the Controller tab's chat
- * scrolls the page to its end, which would hide anything below the header) as one line; Fix opens the list.
+ * secret (the vault's Add secret dialog with the name filled in, stored by name only unless the owner adds projects),
+ * Integrations for a git provider. It disappears once nothing is missing. It sits in the sticky project header (the
+ * Controller tab's chat scrolls the page to its end, which would hide anything below the header) as one line; Fix opens
+ * the list.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Project, ProjectSecretNeeds, Secret } from '@vibem/shared';
@@ -40,6 +41,22 @@ export function heldLine(needs: Pick<ProjectSecretNeeds, 'missing'>): string {
 
 const ACTION =
   'inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx hover:bg-s2 max-md:h-11';
+
+/**
+ * Adds a missing secret. Everything the banner lists refers to its secret by name, which needs no project scope: the
+ * dialog is the vault's own, not the project's, so it starts as "by name only" and shows the scope to choose (VM-2567).
+ */
+export function AddMissingSecret({
+  name,
+  existing,
+  onClose,
+}: {
+  name: string;
+  existing: readonly Secret[];
+  onClose: () => void;
+}) {
+  return <SecretDialog project={undefined} existing={existing} replacing={null} initialName={name} onClose={onClose} />;
+}
 
 export function SecretNeedsBanner({ project }: { project: Pick<Project, 'id' | 'slug'> }) {
   const needs = useSecretNeeds(project.id);
@@ -99,11 +116,9 @@ export function SecretNeedsBanner({ project }: { project: Pick<Project, 'id' | '
         </ul>
       ) : null}
       {adding !== null && secrets.data ? (
-        <SecretDialog
-          project={project}
+        <AddMissingSecret
+          name={adding}
           existing={secrets.data}
-          replacing={null}
-          initialName={adding}
           onClose={() => {
             setAdding(null);
             void qc.invalidateQueries({ queryKey: secretNeedsKey(project.id) });

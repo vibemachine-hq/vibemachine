@@ -91,6 +91,7 @@ describe('needs secrets (VM-1517)', () => {
     expect(items).toHaveLength(1);
     expect(items[0]!.title).toBe('Shop needs secrets: LIB_TOKEN');
     expect(items[0]!.context).toContain('- LIB_TOKEN: repo lib');
+    expect(items[0]!.context).toContain('`vibem secret set <NAME>`'); // by name, no project scope (VM-2567)
 
     // A manual start is refused with that reason (the project arrives paused: resume it first).
     expect((await dst.call('POST', `/projects/${project.id}/resume`)).status).toBe(200);

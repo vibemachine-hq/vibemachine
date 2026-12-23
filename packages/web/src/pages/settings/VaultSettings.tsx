@@ -104,13 +104,7 @@ export function Secrets({
   const setOpen = onAdding ?? setOwnAdding;
   const [replacing, setReplacing] = useState<Secret | null>(null);
   const [renaming, setRenaming] = useState<Secret | null>(null);
-  const [removing, setRemovingName] = useState<string | null>(null);
-  // Deleting a secret something uses names every user and needs a tick (VM-2190).
-  const [removeConfirmed, setRemoveConfirmed] = useState(false);
-  const setRemoving = (name: string | null) => {
-    setRemovingName(name);
-    setRemoveConfirmed(false);
-  };
+  const [removing, setRemoving] = useState<Secret | null>(null);
   const del = useMutation({
     mutationFn: (n: string) => api.ops.deleteSecret({ params: { name: n } }),
     onSuccess: () => {
@@ -119,8 +113,7 @@ export function Secrets({
     },
   });
   const list = project ? (q.data ?? []).filter((s) => s.project_ids.includes(project.id)) : q.data;
-  const removingSecret = removing ? (q.data ?? []).find((s) => s.name === removing) : undefined;
-  const removingUsers = removingSecret ? usedBy(removingSecret, accounts.data ?? []) : [];
+  const slugOf = (id: string) => bySlug.get(id) ?? id.slice(-6).toLowerCase();
   return (
     <div className="flex flex-col gap-3">
       {project ? null : (
@@ -208,7 +201,7 @@ export function Secrets({
                           ) : s.project_ids.length ? (
                             s.project_ids.map((id) => (
                               <Pill key={id} tone="blue" mono>
-                                {bySlug.get(id) ?? id.slice(-6).toLowerCase()}
+                                {slugOf(id)}
                               </Pill>
                             ))
                           ) : (
@@ -246,19 +239,14 @@ export function Secrets({
                         {system ? (
                           keyProject || !projects.data ? null : (
                             <span className="flex justify-end gap-1">
-                              <Button
-                                square
-                                kind="danger"
-                                label={`Delete ${s.name}`}
-                                onClick={() => setRemoving(s.name)}
-                              >
+                              <Button square kind="danger" label={`Delete ${s.name}`} onClick={() => setRemoving(s)}>
                                 <Trash2 size={14} aria-hidden="true" />
                               </Button>
                             </span>
                           )
                         ) : generated ? (
                           <span className="flex justify-end gap-1">
-                            <Button onClick={() => setRemoving(s.name)} label={`Rotate ${s.name}`}>
+                            <Button onClick={() => setRemoving(s)} label={`Rotate ${s.name}`}>
                               <RotateCcw size={13} aria-hidden="true" />
                               Rotate
                             </Button>
@@ -271,7 +259,7 @@ export function Secrets({
                             <Button onClick={() => setReplacing(s)} label={`Replace ${s.name}`}>
                               Replace
                             </Button>
-                            <Button square kind="danger" label={`Delete ${s.name}`} onClick={() => setRemoving(s.name)}>
+                            <Button square kind="danger" label={`Delete ${s.name}`} onClick={() => setRemoving(s)}>
                               <Trash2 size={14} aria-hidden="true" />
                             </Button>
                           </span>
@@ -301,56 +289,118 @@ export function Secrets({
           secret={renaming}
           users={usedBy(renaming, accounts.data ?? [])}
           names={(q.data ?? []).map((s) => s.name)}
-          projectSlugs={renaming.project_ids.map((id) => bySlug.get(id) ?? id.slice(-6).toLowerCase())}
+          projectSlugs={renaming.project_ids.map(slugOf)}
           onClose={() => setRenaming(null)}
         />
       ) : null}
       {removing ? (
-        <Dialog
-          title={`${GENERATED_SECRETS[removing] ? 'Rotate' : 'Delete'} ${removing}?`}
-          onClose={() => setRemoving(null)}
-          actions={
-            <>
-              <Button onClick={() => setRemoving(null)}>Cancel</Button>
-              <Button
-                kind="danger"
-                disabled={
-                  del.isPending || (removingUsers.length > 0 && !removeConfirmed && !GENERATED_SECRETS[removing])
-                }
-                onClick={() => del.mutate(removing)}
-              >
-                {GENERATED_SECRETS[removing] ? 'Rotate' : 'Delete'}
-              </Button>
-            </>
-          }
-        >
-          {GENERATED_SECRETS[removing] ? (
-            <p>{GENERATED_SECRETS[removing].rotate}</p>
-          ) : removingUsers.length ? (
-            <>
-              <p>{`${removingUsers.length === 1 ? 'This user stops' : `These ${removingUsers.length} users stop`} working until it is set again:`}</p>
-              <ul className="mt-1 max-h-48 list-disc overflow-y-auto pl-5 break-words" aria-label="Used by">
-                {removingUsers.map((u) => (
+        <DeleteSecretDialog
+          name={removing.name}
+          users={usedBy(removing, accounts.data ?? [])}
+          projectSlugs={removing.project_ids.map(slugOf)}
+          projectSlug={project?.slug}
+          pending={del.isPending}
+          error={del.error}
+          onDelete={() => del.mutate(removing.name)}
+          onClose={() => {
+            setRemoving(null);
+            del.reset();
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+const andList = (items: readonly string[]) =>
+  items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+
+/**
+ * Confirms deleting a secret (or rotating a generated one). It names everything that loses the secret: its users
+ * (VM-2190) and the projects whose runs get it as an environment variable (VM-2558); either needs a tick. The secret is
+ * deleted as a whole, so a project's page (`projectSlug`) says which other projects lose it too.
+ */
+export function DeleteSecretDialog({
+  name,
+  users,
+  projectSlugs,
+  projectSlug,
+  pending,
+  error,
+  onDelete,
+  onClose,
+}: {
+  name: string;
+  users: readonly string[];
+  projectSlugs: readonly string[];
+  projectSlug?: string | undefined;
+  pending: boolean;
+  error: unknown;
+  onDelete: () => void;
+  onClose: () => void;
+}) {
+  const [confirmed, setConfirmed] = useState(false);
+  const generated = GENERATED_SECRETS[name];
+  const verb = generated ? 'Rotate' : 'Delete';
+  const inUse = users.length > 0 || projectSlugs.length > 0;
+  const others = projectSlug ? projectSlugs.filter((s) => s !== projectSlug) : [];
+  const loss = [
+    ...(users.length ? ['what uses it fails'] : []),
+    ...(projectSlugs.length ? ['new runs start without it'] : []),
+  ].join(' and ');
+  return (
+    <Dialog
+      title={`${verb} ${name}?`}
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="danger" disabled={pending || (inUse && !confirmed && !generated)} onClick={onDelete}>
+            {verb}
+          </Button>
+        </>
+      }
+    >
+      {generated ? (
+        <p>{generated.rotate}</p>
+      ) : inUse ? (
+        <div className="flex flex-col gap-3 [overflow-wrap:anywhere]">
+          {users.length ? (
+            <div>
+              <p>{`${users.length === 1 ? 'This user stops' : `These ${users.length} users stop`} working until it is set again:`}</p>
+              <ul className="mt-1 max-h-48 list-disc overflow-y-auto pl-5" aria-label="Used by">
+                {users.map((u) => (
                   <li key={u}>{u}</li>
                 ))}
               </ul>
-              <label className="mt-3 flex items-start gap-2 max-md:min-h-11">
-                <input
-                  type="checkbox"
-                  className="mt-0.5 size-4 accent-[var(--ac)]"
-                  checked={removeConfirmed}
-                  onChange={(e) => setRemoveConfirmed(e.target.checked)}
-                />
-                <span>{`Delete it anyway: ${removingUsers.length === 1 ? 'it fails' : 'they fail'} until a secret named ${removing} is set again`}</span>
-              </label>
-            </>
-          ) : (
-            <p>Nothing uses this secret.</p>
-          )}
-          {del.error ? <ErrorLine className="mt-2">{errorMessage(del.error)}</ErrorLine> : null}
-        </Dialog>
-      ) : null}
-    </div>
+            </div>
+          ) : null}
+          {projectSlugs.length ? (
+            <p>
+              {`Runs of ${andList(projectSlugs)} get it as `}
+              <span className="font-mono">{`$${name}`}</span>.
+            </p>
+          ) : null}
+          {others.length ? (
+            <p className="text-yellow">
+              {`This deletes it for every project, not only ${projectSlug}: ${andList(others)} ${others.length === 1 ? 'loses' : 'lose'} it too.`}
+            </p>
+          ) : null}
+          <label className="flex items-start gap-2 max-md:min-h-11">
+            <input
+              type="checkbox"
+              className="mt-0.5 size-4 shrink-0 accent-[var(--ac)]"
+              checked={confirmed}
+              onChange={(e) => setConfirmed(e.target.checked)}
+            />
+            <span>{`Delete it anyway: ${loss} until a secret named ${name} is set again`}</span>
+          </label>
+        </div>
+      ) : (
+        <p>Nothing uses this secret.</p>
+      )}
+      {error ? <ErrorLine className="mt-2">{errorMessage(error)}</ErrorLine> : null}
+    </Dialog>
   );
 }
 

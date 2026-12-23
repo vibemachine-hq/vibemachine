@@ -310,7 +310,7 @@ export class NodeUpdates {
         { reason: 'not_connected' },
       );
     }
-    if (!state.available && !body.force) {
+    if (!state.available && !body.force && !body.reinstall) {
       throw HttpError.conflict(`${node.name} is up to date (force updates anyway)`, { reason: 'up_to_date' });
     }
     const { job } = jobs.enqueue(

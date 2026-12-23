@@ -6790,3 +6790,11 @@ A preview answers a `plan` (the newest history record it saw and a hash of what 
 would not do: a revert goes back to the version before the range, so it would also drop a later edit of a previewed
 entity by the same actor. Such an edit makes the undo fail as a whole instead of skipping the item, because the owner
 confirmed a set of changes. Without `plan` (the CLI, older callers) the range is judged when it is applied, as before.
+
+### 2026-12-23 — *Update anyway* waits for active runs: `reinstall` next to `force` (VM-2570)
+
+`force` of `POST /nodes/:id/image-update` means two things: update when nothing differs, and do not wait for active runs.
+The dialog therefore preselected it on an up-to-date node, and without it the master refused (409 `up_to_date`), so no
+update of such a node could wait. `reinstall` is the first half alone; *Update anyway* sends it, and Force in the dialog
+only means "do not wait" and is never preselected. The dialog counts the runs the restarted node re-adopts (VM-1661)
+apart: they go on either way.

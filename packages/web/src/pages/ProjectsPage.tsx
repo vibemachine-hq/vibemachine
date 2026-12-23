@@ -736,19 +736,20 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
           ...(prefix ? { key_prefix: prefix } : {}),
         } as never,
       }),
-    onSuccess: (p) => {
-      void client.invalidateQueries({ queryKey: PROJECTS_KEY });
-      onClose();
-      void navigate(`/projects/${encodeURIComponent(p.slug)}`);
-    },
+    onSuccess: () => void client.invalidateQueries({ queryKey: PROJECTS_KEY }),
   });
+  // Given to mutate(), not to the mutation: a dialog closed while creating no longer moves the page (VM-2552).
+  const openCreated = (p: Pick<Project, 'slug'>) => {
+    onClose();
+    void navigate(`/projects/${encodeURIComponent(p.slug)}`);
+  };
   const prefixRefused = keyPrefixError(create.error);
   // An existing repository is tested first (VM-2185); a failure asks for "Create anyway".
   const remote = useRemoteCheck(remoteTestBody(form), provider || undefined);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if ('problem' in projectBody || prefixProblem || remote.pending || create.isPending) return;
-    void remote.gate().then((go) => go && create.mutate());
+    void remote.gate().then((go) => go && create.mutate(undefined, { onSuccess: openCreated }));
   };
   return (
     <div
