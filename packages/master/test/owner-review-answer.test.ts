@@ -1,19 +1,18 @@
 /**
- * VM-2222 (apix-review-text-approves): the owner answers the review card of a verified task ("Approve SHO-1: ...") with
- * a text and no option, e.g. "the totals are wrong". The master reads it as the default option: the task is done.
- * Expected: only `approve` finishes it (API.md "Inbox": "option `approve` -> task `done`, otherwise `reject` (back to
- * `ready`, attempts + 1, the text as rejection note)"), as for design reviews and owner checks.
+ * The review card of a verified task ("Approve SHO-1: ...") answered with a text and no option, e.g. "the totals are
+ * wrong" (VM-2496): only `approve` finishes the task, a text alone sends it back with that note (API.md "Inbox"), as for
+ * design reviews and owner checks. It used to count as the card's default, Approve.
  */
 import type { InboxItem, Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { pino } from '../../../../packages/master/node_modules/pino/pino.js';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { FakeGitProvider } from '../../../../packages/master/src/git/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { FakeGitProvider } from '../src/git/index.js';
+import { memoryDb } from './db.js';
 
 const REASON = 'The totals are wrong for orders with a discount';
 let db: MasterDatabase;
