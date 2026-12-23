@@ -131,22 +131,25 @@ export function decideIssueIntake(
  * and author, and not at all when the issue already says the author is the owner or a collaborator (GitHub's
  * `author_association`) — merged pull requests only matter below that. A provider without the lookup, or one that
  * fails, leaves what the issue reported (unknown = anyone). Create one per pass: trust changes between passes.
+ * A tracker's author is looked up by account id (`authorId`), never by name; without an id nobody is trusted.
  */
 export function issueAuthorLookup(
   git: Pick<GitProvider, 'issueAuthor'>,
 ): (
   repo: string,
-  issue: Pick<ProviderIssue, 'author' | 'authorTrust'>,
+  issue: Pick<ProviderIssue, 'author' | 'authorId' | 'authorTrust'>,
 ) => Promise<Pick<IssueIntakeIssue, 'trust' | 'merged_prs'>> {
   const seen = new Map<string, Promise<IssueAuthorInfo | null>>();
   return async (repo, issue) => {
     const reported = issue.authorTrust;
     if (reported === 'owner' || reported === 'collaborator') return { trust: reported };
-    if (!git.issueAuthor || !issue.author) return { trust: reported ?? null };
-    const key = `${repo}\n${issue.author.toLowerCase()}`;
+    const who = issue.authorId === undefined ? issue.author : issue.authorId;
+    if (!git.issueAuthor || !who) return { trust: reported ?? null };
+    // Logins ignore case, account ids do not.
+    const key = `${repo}\n${issue.authorId === undefined ? `login:${who.toLowerCase()}` : `id:${who}`}`;
     let info = seen.get(key);
     if (!info) {
-      info = git.issueAuthor(repo, issue.author).catch(() => null);
+      info = git.issueAuthor(repo, who).catch(() => null);
       seen.set(key, info);
     }
     const found = await info;

@@ -5,6 +5,7 @@ import { FakePlane, PLANE_DEV, PLANE_GUEST, PLANE_ME } from '../../test/fake-pla
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
+import type { FetchLike } from '../git/fetch.js';
 import { ProviderSync } from '../git/provider-sync.js';
 import { InboxService } from '../inbox/service.js';
 import { TaskService, type TaskActor } from '../tasks/service.js';
@@ -70,6 +71,7 @@ describe('Plane issues in the provider sync: intake and status both ways (VM-847
   let project: Project;
   let repo: Repo;
   let plane: FakePlane;
+  let fetchPlane: FetchLike;
   let tasks: TaskService;
   let sync: ProviderSync;
 
@@ -87,7 +89,10 @@ describe('Plane issues in the provider sync: intake and status both ways (VM-847
     const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
     tasks = new TaskService({ db: mdb, events });
     const inbox = new InboxService({ db: mdb, tasks, events });
-    const tracker = new PlaneIntegrationAdapter({ fetch: plane.fetch }).facets.tracker(config());
+    fetchPlane = plane.fetch;
+    const tracker = new PlaneIntegrationAdapter({ fetch: (url, init) => fetchPlane(url, init) }).facets.tracker(
+      config(),
+    );
     sync = new ProviderSync({
       repos: mdb.repos,
       gitFor: { forProject: () => new NoGitProvider() },
@@ -106,6 +111,25 @@ describe('Plane issues in the provider sync: intake and status both ways (VM-847
     expect(report.errors).toEqual([]);
     return report;
   };
+
+  it('trusts the creator’s account, not the display name (VM-2271)', async () => {
+    plane.add(1, { name: 'Own idea', by: PLANE_ME });
+    plane.add(2, { name: 'Another wish', by: PLANE_GUEST });
+    const members = [
+      { member: PLANE_ME, role: 20 },
+      { member: { ...PLANE_GUEST, display_name: PLANE_ME.display_name }, role: 5 },
+    ];
+    fetchPlane = (url, init) =>
+      new URL(url).pathname.endsWith('/members/') ? Promise.resolve(Response.json(members)) : plane.fetch(url, init);
+    expect(await pass()).toMatchObject({ tasks_created: 1, issues_pending: 1 });
+    expect(taskOf(1)).toMatchObject({ untrusted: false });
+    expect(link(2)).toMatchObject({
+      intake: 'pending',
+      task_ids: [],
+      author: PLANE_ME.display_name,
+      author_id: PLANE_GUEST.id,
+    });
+  });
 
   it('a member’s issue becomes a task, a guest’s waits; statuses follow both ways', async () => {
     plane.add(1, { name: 'Checkout crashes', priority: 'urgent', labels: ['bug'], by: PLANE_DEV });

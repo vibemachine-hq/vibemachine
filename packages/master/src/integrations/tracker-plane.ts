@@ -179,8 +179,6 @@ export class PlaneIntegrationAdapter implements IntegrationAdapter {
   /** Project, states, labels and members per integration and identifier, for one sync pass's worth of calls. */
   private readonly projects = new Map<string, { at: number; info: Promise<ProjectInfo> }>();
   private readonly myself = new Map<string, string | null>();
-  /** Issue authors seen in listings: display name → user id (per integration and scope). */
-  private readonly authors = new Map<string, string>();
 
   constructor(private readonly opts: PlaneAdapterOptions = {}) {
     this.ops = planeOps((cfg) => this.tracker(cfg));
@@ -272,7 +270,7 @@ export class PlaneIntegrationAdapter implements IntegrationAdapter {
       getIssue: (scope, n) => this.getIssue(cfg, settings, scope, n),
       listComments: (scope, n) => this.listComments(cfg, settings, scope, n),
       commentIssue: (scope, n, body, o) => this.commentIssue(cfg, settings, scope, n, body, o),
-      issueAuthor: (scope, login) => this.issueAuthor(cfg, settings, scope, login),
+      issueAuthor: (scope, userId) => this.issueAuthor(cfg, settings, scope, userId),
       setTaskStatus: (scope, n, status) => this.setTaskStatus(cfg, settings, scope, n, status),
     };
   }
@@ -330,7 +328,6 @@ export class PlaneIntegrationAdapter implements IntegrationAdapter {
     const state = p.states.find((s) => s.id === stateId);
     const authorId = str(raw.created_by) ?? '';
     const author = p.members.get(authorId)?.name ?? authorId;
-    if (author && authorId) this.authors.set(`${cfg.id}\n${p.identifier}\n${lower(author)}`, authorId);
     const labels = (Array.isArray(raw.labels) ? (raw.labels as unknown[]) : [])
       .map((l) => (typeof l === 'string' ? p.labels.get(l) : str(obj(l).name)))
       .filter((l): l is string => !!l);
@@ -344,6 +341,7 @@ export class PlaneIntegrationAdapter implements IntegrationAdapter {
       labels: [...labels, ...(priority ? [priority] : [])],
       url: `${this.web(cfg, settings)}/${ws}/browse/${p.identifier}-${n}/`,
       author,
+      authorId: authorId || null,
       updatedAt: str(raw.updated_at) ?? '',
       taskStatus: this.stateOf(settings, state),
     };
@@ -484,16 +482,16 @@ export class PlaneIntegrationAdapter implements IntegrationAdapter {
     return id;
   }
 
+  /** Trust of an issue's creator by user id (`ProviderIssue.authorId`). */
   async issueAuthor(
     cfg: IntegrationConfig,
     settings: Settings,
     scope: string,
-    login: string,
+    userId: string,
   ): Promise<IssueAuthorInfo> {
-    const id = this.authors.get(`${cfg.id}\n${scope}\n${lower(login)}`);
-    if (!id) return { trust: null, merged_prs: null };
-    if (id === (await this.ownUser(cfg))) return { trust: 'owner', merged_prs: null };
-    const member = (await this.project(cfg, settings, scope)).members.get(id);
+    if (!userId) return { trust: null, merged_prs: null };
+    if (userId === (await this.ownUser(cfg))) return { trust: 'owner', merged_prs: null };
+    const member = (await this.project(cfg, settings, scope)).members.get(userId);
     return { trust: member && member.role >= 15 ? 'collaborator' : null, merged_prs: null };
   }
 

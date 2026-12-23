@@ -1,7 +1,7 @@
 import type { IntegrationConfig, Project, Repo, TrackerSource } from '@vibem/shared';
 import { NoGitProvider } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { FakeJira, JIRA_CUSTOMER, JIRA_DEV, JIRA_ME } from '../../test/fake-jira.js';
+import { FakeJira, JIRA_CUSTOMER, JIRA_DEV, JIRA_GUEST, JIRA_ME } from '../../test/fake-jira.js';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
@@ -141,6 +141,7 @@ describe('Jira issues in the provider sync: intake and status both ways (VM-846)
       tasks,
       events,
       inbox: () => inbox,
+      now: () => mdb.clock!(),
     });
   });
   afterEach(() => mdb.close());
@@ -176,6 +177,37 @@ describe('Jira issues in the provider sync: intake and status both ways (VM-846)
     jira.add(4, { summary: 'Own idea', reporter: JIRA_ME });
     await pass();
     expect(taskOf(4)).toMatchObject({ untrusted: false });
+  });
+
+  it('trusts the reporter’s account, not the display name (VM-2271)', async () => {
+    // The accounts the names belong to have the oldest issues: listed last.
+    jira.add(1, { summary: 'Own idea', reporter: JIRA_ME });
+    jira.add(2, { summary: 'A colleague’s idea', reporter: JIRA_DEV });
+    const labels = ['ready'];
+    jira.add(3, { summary: 'One', labels, reporter: { ...JIRA_GUEST, displayName: JIRA_ME.displayName } });
+    jira.add(4, { summary: 'Two', reporter: { ...JIRA_CUSTOMER, displayName: JIRA_ME.displayName } });
+    jira.add(5, { summary: 'Three', labels, reporter: { ...JIRA_GUEST, displayName: JIRA_DEV.displayName } });
+    expect(await pass()).toMatchObject({ tasks_created: 2, issues_pending: 3 });
+    for (const n of [3, 4, 5]) expect(link(n)).toMatchObject({ intake: 'pending', task_ids: [] });
+    expect(link(3)).toMatchObject({ author: JIRA_ME.displayName, author_id: JIRA_GUEST.accountId });
+    expect(taskOf(1)).toMatchObject({ untrusted: false });
+    expect(taskOf(2)).toMatchObject({ untrusted: true });
+    // The owner’s account under any other name stays the owner.
+    jira.add(6, { summary: 'Renamed', reporter: { ...JIRA_ME, displayName: JIRA_GUEST.displayName } });
+    await pass();
+    expect(taskOf(6)).toMatchObject({ untrusted: false });
+  });
+
+  it('counts the daily limit per account: a new name does not reset it, a shared name does not use it up', async () => {
+    for (let n = 1; n <= 5; n++) {
+      jira.add(n, { summary: `Wish number ${n}`, reporter: { ...JIRA_GUEST, displayName: `Name ${n}` } });
+    }
+    await pass();
+    jira.add(6, { summary: 'One more', reporter: { ...JIRA_GUEST, displayName: 'Name 6' } });
+    jira.add(7, { summary: 'Unrelated question', reporter: { ...JIRA_CUSTOMER, displayName: 'Name 1' } });
+    await pass();
+    expect(link(6)).toMatchObject({ intake: 'ignored' });
+    expect(link(7)).toMatchObject({ intake: 'pending' });
   });
 
   it('moves the issue with the task and the task with the issue, within the trust gate', async () => {

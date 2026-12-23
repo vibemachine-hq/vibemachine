@@ -6283,3 +6283,10 @@ in one helper, `LiveLogins`, and also covers the terminal, preview and browser s
 every 30 s when idle. They send no pings of their own, so a busy client is not dropped for a late pong. The terminal's
 shell stays open: the owner may have signed out only one of several devices, and sees and closes it in the Workbench. A
 preview origin has its own cookie, so its link and session remember the login they came from and end with it.
+
+### 2026-12-23 — The master logs an unhandled promise rejection and goes on (VM-2338)
+
+Node's default ends the process, which in the master stops every page, transfer and pipeline step for one failed
+request. The master logs it as an error instead. An uncaught exception still ends the process, because the code it
+interrupted may have left its state half changed. The separate node process keeps its crash recorder: it restarts
+without ending its runs.

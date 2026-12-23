@@ -74,10 +74,9 @@ interface Stream {
   credit?: () => void;
   socket?: TunnelSocket;
   terminal?: TunnelTerminal & TunnelTerminalHandlers;
-  failed?: Error;
 }
 
-/** How long the target may take to answer (connect + response headers). */
+/** How long the target may take to answer, counted from the request or the last progress of its body. */
 export const TUNNEL_RESPONSE_TIMEOUT_MS = 60_000;
 
 export class TunnelClient {
@@ -92,7 +91,10 @@ export class TunnelClient {
     return this.streams.size;
   }
 
-  /** Sends a request (streaming `body` with flow control) and resolves with the response head and a body stream. */
+  /**
+   * Sends a request (streaming `body` with flow control) and resolves with the response head and a body stream. The
+   * answer does not wait for the body: a target may answer, and a stream may fail, while the upload still arrives.
+   */
   async http(req: TunnelRequest, body?: AsyncIterable<Uint8Array>): Promise<TunnelHttpResponse> {
     const id = this.reserve();
     const stream = this.bodyStream(id);
@@ -107,27 +109,36 @@ export class TunnelClient {
       path: req.path,
       headers: req.headers,
     });
+    void this.relayBody(id, stream, body);
+    const msg = await head;
+    return { status: msg.status, headers: msg.headers, body: stream.body! };
+  }
+
+  /** Relays the request body; its failure fails the stream, so this never rejects. */
+  private async relayBody(id: string, stream: Stream, body: AsyncIterable<Uint8Array> | undefined): Promise<void> {
+    const live = () => this.streams.get(id) === stream;
     try {
-      if (body) {
-        for await (const chunk of body) {
-          const buf = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-          for (let off = 0; off < buf.length; off += TUNNEL_CHUNK) {
-            if (stream.failed) throw stream.failed;
-            const part = buf.subarray(off, off + TUNNEL_CHUNK);
-            while (stream.inflight >= TUNNEL_WINDOW && !stream.failed) {
-              await new Promise<void>((resolve) => (stream.credit = resolve));
-            }
-            stream.inflight += part.length;
-            this.send({ type: 'tunnel.data', stream_id: id, data: part.toString('base64') });
+      for await (const chunk of body ?? []) {
+        const buf = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+        // Once the stream is over the rest is read and dropped: ending the iteration would destroy the client's
+        // connection before it got the answer.
+        for (let off = 0; off < buf.length && live(); off += TUNNEL_CHUNK) {
+          while (stream.inflight >= TUNNEL_WINDOW && live()) {
+            await new Promise<void>((resolve) => (stream.credit = resolve));
           }
+          if (!live()) break;
+          const part = buf.subarray(off, off + TUNNEL_CHUNK);
+          stream.inflight += part.length;
+          stream.opened?.timer.refresh();
+          this.send({ type: 'tunnel.data', stream_id: id, data: part.toString('base64') });
         }
       }
-      if (!stream.failed) this.send({ type: 'tunnel.end', stream_id: id });
+      if (!live()) return;
+      stream.opened?.timer.refresh();
+      this.send({ type: 'tunnel.end', stream_id: id });
     } catch (err) {
       this.abort(id, err as Error);
     }
-    const msg = await head;
-    return { status: msg.status, headers: msg.headers, body: stream.body! };
   }
 
   /**
@@ -197,11 +208,13 @@ export class TunnelClient {
         // The consumer went away before the end: stop the node side.
         if (this.streams.get(id) === stream) {
           this.send({ type: 'tunnel.error', stream_id: id, code: 'aborted', message: 'client closed' });
-          this.streams.delete(id);
+          this.drop(id, stream);
         }
         cb(err);
       },
     });
+    // The stream may fail before its consumer listens; the consumer still sees the error of the destroyed body.
+    stream.body.on('error', () => undefined);
     this.streams.set(id, stream);
     return stream;
   }
@@ -277,11 +290,16 @@ export class TunnelClient {
       }
       case 'tunnel.ack':
         stream.inflight = Math.max(0, stream.inflight - msg.bytes);
+        stream.opened?.timer.refresh();
         stream.credit?.();
         stream.credit = undefined;
         return;
       case 'tunnel.end':
-        this.streams.delete(msg.stream_id);
+        if (stream.opened) {
+          this.fail(msg.stream_id, stream, tunnelError('aborted', 'the stream ended without an answer'));
+          return;
+        }
+        this.drop(msg.stream_id, stream);
         if (stream.kind === 'ws') stream.socket?.onClose?.(msg.code);
         else if (stream.kind === 'terminal') stream.terminal?.closed();
         else stream.body?.push(null);
@@ -311,7 +329,7 @@ export class TunnelClient {
   }
 
   private awaitResponse(id: string, stream: Stream): Promise<TunnelResponseMessage> {
-    return new Promise<TunnelResponseMessage>((resolve, reject) => {
+    const head = new Promise<TunnelResponseMessage>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.abort(
           id,
@@ -321,6 +339,9 @@ export class TunnelClient {
       timer.unref?.();
       stream.opened = { resolve, reject, timer };
     });
+    // The caller gets the rejection from its own await, however late that comes.
+    head.catch(() => undefined);
+    return head;
   }
 
   private ackBody(id: string, stream: Stream): void {
@@ -338,10 +359,15 @@ export class TunnelClient {
     this.fail(id, stream, err);
   }
 
-  private fail(id: string, stream: Stream, err: Error): void {
+  /** Forgets a stream and wakes a body relay that waits for credit. */
+  private drop(id: string, stream: Stream): void {
     this.streams.delete(id);
-    stream.failed = err;
     stream.credit?.();
+    stream.credit = undefined;
+  }
+
+  private fail(id: string, stream: Stream, err: Error): void {
+    this.drop(id, stream);
     if (stream.opened) {
       clearTimeout(stream.opened.timer);
       stream.opened.reject(err);

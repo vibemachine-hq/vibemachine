@@ -201,8 +201,8 @@ export class JiraIntegrationAdapter implements IntegrationAdapter {
     tracker: (cfg: IntegrationConfig): TrackerSource => this.tracker(cfg),
   };
   readonly ops: readonly IntegrationOpDef[];
-  /** Reporters seen in listings (per integration, scope and display name): account id and type. */
-  private readonly reporters = new Map<string, { id: string; type: string | null }>();
+  /** Account types of the reporters read so far (per integration and account id). */
+  private readonly accountTypes = new Map<string, string | null>();
   /** The integration's own account id (per integration and credential). */
   private readonly myself = new Map<string, string | null>();
 
@@ -280,7 +280,7 @@ export class JiraIntegrationAdapter implements IntegrationAdapter {
       getIssue: (scope, n) => this.getIssue(cfg, settings, scope, n),
       listComments: (scope, n) => this.listComments(cfg, scope, n),
       commentIssue: (scope, n, body, o) => this.commentIssue(cfg, settings, scope, n, body, o),
-      issueAuthor: (scope, login) => this.issueAuthor(cfg, scope, login),
+      issueAuthor: (scope, accountId) => this.issueAuthor(cfg, scope, accountId),
       setTaskStatus: (scope, n, status) => this.setTaskStatus(cfg, settings, scope, n, status),
     };
   }
@@ -303,9 +303,7 @@ export class JiraIntegrationAdapter implements IntegrationAdapter {
     const reporter = obj(f.reporter);
     const author = str(reporter.displayName) ?? str(reporter.accountId) ?? '';
     const accountId = str(reporter.accountId);
-    if (author && accountId) {
-      this.reporters.set(`${cfg.id}\n${scope}\n${lower(author)}`, { id: accountId, type: str(reporter.accountType) });
-    }
+    if (accountId) this.accountTypes.set(`${cfg.id}\n${accountId}`, str(reporter.accountType));
     const type = str(obj(f.issuetype).name);
     const types = settings.issue_types ?? DEFAULT_TYPES;
     const taskType = type
@@ -326,6 +324,7 @@ export class JiraIntegrationAdapter implements IntegrationAdapter {
       labels,
       url: `${this.base(cfg)}/browse/${key}`,
       author,
+      authorId: accountId,
       updatedAt: str(f.updated) ?? '',
       taskStatus: mapStatus(settings, status),
     };
@@ -469,20 +468,21 @@ export class JiraIntegrationAdapter implements IntegrationAdapter {
     return id;
   }
 
-  async issueAuthor(cfg: IntegrationConfig, scope: string, login: string): Promise<IssueAuthorInfo> {
+  /** Trust of a reporter by account id (`ProviderIssue.authorId`). */
+  async issueAuthor(cfg: IntegrationConfig, scope: string, accountId: string): Promise<IssueAuthorInfo> {
     const none: IssueAuthorInfo = { trust: null, merged_prs: null };
-    const who = this.reporters.get(`${cfg.id}\n${scope}\n${lower(login)}`);
+    const type = this.accountTypes.get(`${cfg.id}\n${accountId}`);
     // Service desk customers and apps have no standing on the project.
-    if (!who || (who.type && who.type !== 'atlassian')) return none;
-    if (who.id === (await this.ownAccount(cfg))) return { trust: 'owner', merged_prs: null };
+    if (type === undefined || (type && type !== 'atlassian')) return none;
+    if (accountId === (await this.ownAccount(cfg))) return { trust: 'owner', merged_prs: null };
     const q = new URLSearchParams({
       projectKey: scope,
       permissions: 'EDIT_ISSUES',
-      accountId: who.id,
+      accountId,
       maxResults: '1',
     });
     const users = await this.ok(cfg, 'a permission check', `/rest/api/3/user/permission/search?${q}`);
-    const editor = Array.isArray(users) && users.some((u) => obj(u).accountId === who.id);
+    const editor = Array.isArray(users) && users.some((u) => obj(u).accountId === accountId);
     return { trust: editor ? 'collaborator' : null, merged_prs: null };
   }
 

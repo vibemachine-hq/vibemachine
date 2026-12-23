@@ -3,7 +3,7 @@ import { masterInvocation, runAdmin, unknownCommandMessage } from './admin.js';
 import { EnvError, loadEnv } from './env.js';
 import { MasterLockError } from './lock.js';
 import { MasterKeyError } from './secrets/index.js';
-import { installShutdown, startMaster } from './server.js';
+import { installRejectionLog, installShutdown, startMaster } from './server.js';
 
 // A typo (`vibem-master reset-pasword`) prints usage instead of starting a second master (task 275).
 if (masterInvocation(process.argv[2]) === 'unknown') {
@@ -35,6 +35,7 @@ if (masterInvocation(process.argv[2]) === 'admin') {
 try {
   const env = loadEnv();
   const master = await startMaster(env);
+  installRejectionLog(master.app.log);
   installShutdown(master, env.shutdownTimeoutMs);
 } catch (err) {
   if (err instanceof EnvError || err instanceof MasterKeyError || err instanceof MasterLockError) {
