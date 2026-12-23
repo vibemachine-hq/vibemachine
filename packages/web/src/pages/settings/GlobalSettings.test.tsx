@@ -70,6 +70,7 @@ const secrets = [
   { name: 'CLAUDE_SETUP_TOKEN', version: 1, project_ids: [], created_at: now, updated_at: now },
   { name: 'SHOP_STRIPE_KEY', version: 1, project_ids: [P], created_at: now, updated_at: now },
   { name: `VIBEM_DEPLOY_KEY_${P}`, version: 1, project_ids: [], created_at: now, updated_at: now },
+  { name: 'VIBEM_DEPLOY_KEY_GONE', version: 1, project_ids: [], created_at: now, updated_at: now },
   { name: 'VIBEM_VAPID_KEYS', version: 1, project_ids: [], created_at: now, updated_at: now },
 ] as unknown as Secret[];
 const tokens = [
@@ -616,7 +617,10 @@ describe('global settings (task 326)', () => {
     // a project deploy key is a read-only system secret (task 345)
     expect(html).toContain('system · deploy key of shop');
     expect(html).toContain('aria-label="Delete SHOP_STRIPE_KEY"');
-    expect(html).not.toContain(`aria-label="Delete VIBEM_DEPLOY_KEY_`);
+    expect(html).not.toContain(`aria-label="Delete VIBEM_DEPLOY_KEY_${P}`);
+    // …unless its project is gone: then it can be deleted (VM-2458).
+    expect(html).toContain('system · deploy key of a deleted project');
+    expect(html).toContain('aria-label="Delete VIBEM_DEPLOY_KEY_GONE"');
     // The master's generated keys (VM-1248): a system pill, what uses them, and Rotate as the only action.
     expect(html).toContain('system · Web Push keys');
     expect(html).toContain('Web Push notifications');

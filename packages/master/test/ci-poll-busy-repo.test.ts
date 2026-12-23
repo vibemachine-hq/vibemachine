@@ -174,6 +174,26 @@ describe('polling for a workflow run on a busy repo', () => {
     });
   }
 
+  it('a run of days ago that is run again now fires the follow-up, without reading more pages (VM-2469)', async () => {
+    const day = 24 * 60;
+    hostRuns = [
+      { id: 42, name: 'Nightly', created: -3 * day, completed: 10 },
+      // Older than the pages that are read in full: 300 runs of four days ago.
+      ...Array.from({ length: 300 }, (_, i) => ({
+        id: 1000 + i,
+        name: 'Lint',
+        created: -4 * day - i,
+        completed: -4 * day,
+      })),
+    ];
+    follow({ on: 'ci_finished', workflow: 'Nightly' });
+    clock = T0 + 15 * 60_000;
+    await ci.poll();
+    await svc.sweepFollowUps();
+    expect(delivered.join('\n')).toContain('Nightly on develop finished: success');
+    expect(calls.filter((c) => c.endsWith('/runs'))).toHaveLength(1);
+  });
+
   it('a run recorded before many others is not recorded again, and a follow-up pinned to it still fires', async () => {
     const repo = db.repos.repos.list(session.project_id!)[0]!;
     const run = (id: number, name: string) => ({

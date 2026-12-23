@@ -800,9 +800,9 @@ export class GitHubProvider implements GitProvider {
 
   /**
    * Completed GitHub Actions workflow runs (VM-1421: `ci:<workflow>` follow-ups without a webhook), newest first: on
-   * `branch` when given, created at or after a day before `since` and completed at or after it; failing ones with their
-   * failed jobs (one more call each). GitHub sorts by creation, so a long run ends behind younger ones: all pages of the
-   * time window are read (VM-2394), of one workflow when its file is named. `run` reads that run alone.
+   * `branch` when given, completed at or after `since`; failing ones with their failed jobs (one more call each).
+   * GitHub sorts by creation, so a long run ends behind younger ones: all pages of runs created since a day before
+   * `since` are read (VM-2394), of one workflow when its file is named. `run` reads that run alone.
    */
   async workflowRuns(name: string, opts: WorkflowRunsQuery = {}): Promise<WorkflowRunInfo[]> {
     const repo = await this.repoPath(name);
@@ -813,6 +813,7 @@ export class GitHubProvider implements GitProvider {
       if (!r.conclusion || !completed || Date.parse(completed) < since) continue;
       const run = {
         id: String(r.id),
+        ...(typeof r.run_attempt === 'number' ? { attempt: r.run_attempt } : {}),
         event: r.event ?? '',
         ...workflowOrigin(
           r.head_repository?.full_name,
@@ -842,8 +843,10 @@ export class GitHubProvider implements GitProvider {
   private async completedRuns(repo: string, opts: WorkflowRunsQuery): Promise<GhWorkflowRun[]> {
     const q = new URLSearchParams({ status: 'completed', per_page: '100' });
     if (opts.branch) q.set('branch', opts.branch);
-    // A nightly that started before `since` and finished after it still counts: look a day further back.
-    if (opts.since) q.set('created', `>=${new Date(Date.parse(opts.since) - 86_400_000).toISOString()}`);
+    // A nightly that started before `since` and finished after it still counts: all pages a day further back are read.
+    // A rerun keeps its run's creation time (VM-2469): older runs count too, as far as those pages hold them.
+    const since = opts.since ? Date.parse(opts.since) : 0;
+    if (opts.since) q.set('created', `>=${new Date(since - RERUN_DAYS * 86_400_000).toISOString()}`);
     let base = opts.workflow
       ? `${repo}/actions/workflows/${enc(workflowFile(opts.workflow))}/runs`
       : `${repo}/actions/runs`;
@@ -870,6 +873,7 @@ export class GitHubProvider implements GitProvider {
       for (const r of list) runs.set(r.id, r);
       // Without a time window the newest page is enough.
       if (list.length < 100 || !opts.since) break;
+      if (Date.parse(list.at(-1)!.created_at ?? '') < since - 86_400_000) break;
     }
     return [...runs.values()];
   }
@@ -1427,6 +1431,9 @@ const NO_CHECKS_API = 'GitHub shows check runs to no fine-grained token';
 
 /** Pages of 100 runs read at most: GitHub lists no more than 1000 runs of a filtered list (VM-2394). */
 const WORKFLOW_RUN_PAGES = 10;
+
+/** How long before the time window a run that was run again may have been created (VM-2469). */
+const RERUN_DAYS = 7;
 
 /** A GitHub Actions workflow run as `GET /repos/:o/:r/actions/runs` lists it (the fields VM-1421 reads). */
 interface GhWorkflowRun {

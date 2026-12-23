@@ -630,6 +630,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
         completed_at: z.string(),
         failed_jobs: z.array(z.string()),
         host_run_id: z.string(),
+        /** The run's attempt (VM-2469: a rerun keeps the run's id), when the host said. */
+        attempt: z.number().optional(),
         source: z.enum(['webhook', 'poll']),
       }),
     ),

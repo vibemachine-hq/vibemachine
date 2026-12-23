@@ -1,8 +1,9 @@
 /**
  * Completed CI workflow runs as events (task VM-1421): `git.workflow_run {repo_id, repo, workflow, branch, sha,
- * conclusion, url, completed_at, failed_jobs, host_run_id, source}` — what `ci:<workflow>[@<branch>]` follow-ups wait
+ * conclusion, url, completed_at, failed_jobs, host_run_id, attempt?, source}` — what `ci:<workflow>[@<branch>]` follow-ups wait
  * for. Two sources: the `workflow_run` webhook (completed) and, for follow-ups still waiting, a poll of the host's
- * Actions API (no webhook needed; every {@link CI_POLL_MS}). One event per host run: a run seen by both is recorded once.
+ * Actions API (no webhook needed; every {@link CI_POLL_MS}). One event per attempt of a host run: one seen by both is recorded once,
+ * a rerun (same run id, next attempt) is another completion (VM-2469).
  */
 import type { ChatRequestFollowUpSpec, Repo, WorkflowRunInfo } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
@@ -45,6 +46,8 @@ export interface WorkflowRunEventData {
   completed_at: string;
   failed_jobs: string[];
   host_run_id: string;
+  /** The run's attempt, when the host said (VM-2469; absent on runs recorded before). */
+  attempt?: number;
   source: 'webhook' | 'poll';
 }
 
@@ -72,7 +75,7 @@ export function matchesWorkflow(
 /** `Nightly on develop finished: failure (https://…); failed jobs: gate, e2e`. */
 export function workflowRunNote(d: WorkflowRunEventData): string {
   const jobs = d.failed_jobs.length ? `; failed jobs: ${d.failed_jobs.slice(0, 10).join(', ')}` : '';
-  return `${d.workflow} on ${d.branch || 'its branch'} finished: ${d.conclusion}${d.url ? ` (${d.url})` : ''}${jobs}`;
+  return `${d.workflow} on ${d.branch || 'its branch'} finished: ${d.conclusion}${(d.attempt ?? 1) > 1 ? ` on attempt ${d.attempt}` : ''}${d.url ? ` (${d.url})` : ''}${jobs}`;
 }
 
 /** The completed run a GitHub `workflow_run` webhook delivery reports, or null (not completed, no run). */
@@ -85,6 +88,7 @@ export function workflowRunOf(payload: Record<string, unknown>): Omit<WorkflowRu
   const file = workflowFileOf(str(run.path));
   return {
     id,
+    ...(typeof run.run_attempt === 'number' ? { attempt: run.run_attempt } : {}),
     event: str(run.event),
     ...workflowOrigin(
       (run.head_repository as { full_name?: unknown } | null)?.full_name,
@@ -116,9 +120,22 @@ interface HostRead {
   wants: WantedRun[];
 }
 
-/** Recorded already; without its workflow file it counts only until the host reports the file (VM-1791). */
-function isRecorded(stored: StoredRun[], run: Pick<WorkflowRunInfo, 'id' | 'file'>): boolean {
-  const same = stored.filter((d) => d?.host_run_id === run.id);
+/**
+ * Recorded already: this attempt of the run or a later one (VM-2469; a late delivery of an older attempt is no news).
+ * Where either side has no attempt the conclusion tells a rerun apart, not the time, which hosts also change for other
+ * reasons. Without its workflow file a run counts only until the host reports the file (VM-1791).
+ */
+function isRecorded(
+  stored: StoredRun[],
+  run: Pick<WorkflowRunInfo, 'id' | 'attempt' | 'conclusion' | 'file'>,
+): boolean {
+  const same = stored.filter(
+    (d) =>
+      d?.host_run_id === run.id &&
+      (d.attempt !== undefined && run.attempt !== undefined
+        ? d.attempt >= run.attempt
+        : d.conclusion === run.conclusion),
+  );
   return same.length > 0 && (!run.file || same.some((d) => d?.workflow_file));
 }
 
@@ -138,7 +155,7 @@ export class CiWorkflowRuns {
   }
 
   /**
-   * Publishes a completed run once (a run already recorded for the project is skipped); returns whether it did. A run
+   * Publishes a completed run once per attempt (one already recorded for the project is skipped); returns whether it did. A run
    * recorded without its workflow file (by a master before VM-1710) is recorded again once the host reports the file
    * (VM-1791): events are not edited, and `ci:<file>` follow-ups match only a stored file.
    */
@@ -159,6 +176,7 @@ export class CiWorkflowRuns {
       completed_at: run.completed_at,
       failed_jobs: run.failed_jobs,
       host_run_id: run.id,
+      ...(run.attempt !== undefined ? { attempt: run.attempt } : {}),
       source,
     };
     this.deps.events?.publish({

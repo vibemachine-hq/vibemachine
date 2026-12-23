@@ -21,6 +21,9 @@ export const DEPLOY_KEY_SECRET_PREFIX = 'VIBEM_DEPLOY_KEY_';
 export const deployKeySecret = (projectId: string) => `${DEPLOY_KEY_SECRET_PREFIX}${projectId}`;
 /** A name in the deploy-key namespace, any case (task 355: `vibem_deploy_key_x` must not slip past the guards). */
 export const isDeployKeySecret = (name: string) => name.toUpperCase().startsWith(DEPLOY_KEY_SECRET_PREFIX);
+/** The project id in the name of a deploy key; undefined for any other secret. */
+export const deployKeyProject = (name: string): string | undefined =>
+  isDeployKeySecret(name) ? name.slice(DEPLOY_KEY_SECRET_PREFIX.length) : undefined;
 
 export interface SshRemote {
   user: string | null;

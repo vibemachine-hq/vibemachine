@@ -6602,6 +6602,15 @@ and names them in the run's git errors. Keeping the session dir for them instead
 tasks for up to 7 days over a forgotten branch. Only commits made since the run was created count, so a pull request an
 agent fetched to look at is neither taken over nor saved. Not covered: a detached HEAD in an extra `git worktree`.
 
+### 2026-12-23 — Deploy keys and auto-created secrets survive a move to a new master (VM-2458)
+
+A deploy key's name holds the project's id, which a project import changes. The secrets file now names the project, and
+the import stores the key under the id the project has here; without the project it is left out, because a key under the
+old id would never be used. `created_for` goes along too, but integrations and automations get new ids. Instead of
+mapping them in the file, a pasted value also rotates an auto-created secret whose only user is the field's owner, who
+then counts as the one it was created for. That needs no order between the secrets and the settings import. A secret
+made by hand, or used elsewhere too, is still never overwritten.
+
 ### 2026-12-23 — Pipelines of a closed project start nothing (VM-2423)
 
 Triggers and waiting runs looked only at the pipeline's own switch, so an archived or trashed project went on deploying.
@@ -6649,3 +6658,12 @@ The commits were kept in memory by run id, so a rerun of a failed deploy and a r
 branch as it was by then, with outputs built from older code. They are stored on the run now. A rerun from the first step
 could take the new head without mixing anything, but SPEC §17.45.5 says "same commits", and a button that repeats a run
 should not depend on the step it starts at. To run the new head, start the pipeline again.
+
+### 2026-12-23 — A rerun of a CI run is another completion (VM-2469)
+
+"Recorded once per host run" (VM-1421) meant one completion seen by the webhook and by the poll. GitHub keeps the run's
+id when failed jobs are run again, so a nightly that turned green on the second attempt was dropped, and what waited for
+its success did not start. Runs are now recorded once per attempt. Where an attempt is unknown (events of an older
+master) the conclusion tells a rerun apart; the time does not, as GitHub changes `updated_at` for other reasons too. A
+rerun also keeps the creation time GitHub filters by: the poll asks for runs up to 7 days older, but reads no more pages
+for them. A rerun of an older run is seen by the webhook only.

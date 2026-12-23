@@ -749,7 +749,7 @@ describe('GitHubProvider (VM-16)', () => {
       status: 'completed',
       per_page: '100',
       branch: 'develop',
-      created: '>=2026-12-08T02:00:00.000Z',
+      created: '>=2026-12-02T02:00:00.000Z',
     });
     // Without Actions read access: a clear error.
     const denied = scripted({ ...me, 'GET /repos/octo/shop/actions/runs': () => [403, { message: 'Forbidden' }] });

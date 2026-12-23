@@ -3960,11 +3960,12 @@ event's `data.placement`.
   of the project on a provider that reports workflow runs (GitHub), else 400 `invalid_spec` with the reason; the global
   controller must name the project. Only runs trusted under §6.5 qualify, including for pinned follow-ups (VM-2016).
   They become `git.workflow_run` events `{trusted: true, repo_id, repo, workflow, workflow_file?,
-  branch, sha, conclusion, url, completed_at, failed_jobs, host_run_id, source webhook|poll}`, once per host run: from the
+  branch, sha, conclusion, url, completed_at, failed_jobs, host_run_id, attempt?, source webhook|poll}`, once per attempt of a host run (a rerun keeps the run's
+  id and is another completion, VM-2469; a pinned follow-up takes the newest attempt recorded): from the
   `workflow_run` webhook (GitHub hooks subscribe to it) and, while a `ci:` follow-up waits, from polling the Actions API
   every 2.5 min (no webhook needed; the token needs Actions read): a pinned run by its id, a workflow named by its file
   in that workflow's runs, one named otherwise in the runs of all workflows, all pages created since a day before the
-  follow-up (GitHub lists at most 1000; VM-2394). The poll records only runs something waits for. What it refers to must
+  follow-up (GitHub lists at most 1000; VM-2394), and on those pages runs up to 7 days older, for reruns. The poll records only runs something waits for. What it refers to must
   be of the session's project (the global controller: any), a time at most 30 days ahead (400 `invalid_spec`). The
   master checks the stored state on every event that can make one hold (run/task/inbox/job/pipeline/workflow-run events), at
   start and every 30 s, and a time before the next sweep gets a timer of its own; so a follow-up whose event happened
@@ -4378,10 +4379,10 @@ routing stays in Settings.
   `<data dir>/master.key` (generated with mode 0600 on first start — back it up with the database). Secret names are
   env var names (`[A-Za-z_][A-Za-z0-9_]{0,127}`); the name is bound into the ciphertext (AAD). With a wrong key the
   master still starts, logs the unreadable secret names and never returns garbage (reveal → 500).
-- Moving the vault (task VM-1481): the owner exports every vault secret (values, project scopes by id and slug) into
+- Moving the vault (task VM-1481): the owner exports every vault secret (values, project scopes by id and slug, `created_for`) into
   one file encrypted with a key scrypt derives from a passphrase (AES-256-GCM, the readable header as additional
   data) and imports it on another master (`POST /secrets/export|import`, `vibem secret export|import`, Settings ›
-  Secrets). Owner only: never opened to controllers by `allow_all`, danger mode or an owner-action proposal (owner-only capabilities, VM-1928); runs and
+  Secrets). A project's SSH deploy key follows the project to its new id. Owner only: never opened to controllers by `allow_all`, danger mode or an owner-action proposal (owner-only capabilities, VM-1928); runs and
   controllers get 403. Both are audited (`secret.exported`, `secret.imported`: names only). The file is not an
   artifact and is never shown in a chat; the master keeps neither the passphrase nor the file.
 - Runs: non-root user in container, no host network, resource limits, no docker socket (only a filtered socket proxy
@@ -9004,7 +9005,7 @@ log like automations (§17.11; the consumer starts at the newest event, never re
 - `webhook` — `POST /api/v1/pipelines/:id/hooks` with an HMAC-SHA256 signature of the body (header
   `X-VibeMachine-Signature`, key from the vault, `webhook_secret`); the JSON body is `VIBEM_TRIGGER_JSON` (at most
   64 KiB); a bad signature answers 401 and starts nothing.
-- `ci {workflow, branch?, conclusion?}` (VM-1845) — a CI workflow run of the project's repos completed
+- `ci {workflow, branch?, conclusion?}` (VM-1845) — a CI workflow run of the project's repos completed, a rerun again
   (`git.workflow_run`, VM-1421: the host's `workflow_run` webhook, or the Actions API polled every 2.5 min for projects
   whose enabled pipelines have a `ci` trigger, runs since the pipeline's last change and at most 6 h back). Only runs
   trusted under §6.5 qualify, even with an explicit branch filter. Both pipelines and chat follow-ups ignore older

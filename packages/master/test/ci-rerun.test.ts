@@ -1,17 +1,15 @@
-// VM-2222: CiWorkflowRuns.record() keeps one event per GitHub run id. "Re-run failed jobs" keeps the run's id and only
-// raises its attempt (CiRunInfo `attempt`; `ciJobs`: "the jobs of a run's latest attempt"). So after a red nightly that
-// is run again and turns green, the success is dropped: the pipeline with `{type: ci, conclusion: success}` never starts.
-// Expected: SPEC §17.45.3 `ci`: "a CI workflow run of the project's repos completed", with `conclusion` success; it did.
+// VM-2469: "Re-run failed jobs" on GitHub keeps the run's id and raises its attempt. A red nightly that is run again and
+// turns green is another completion: it is recorded, and what waits for its success starts.
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import type { GitProvider, WorkflowRunInfo } from '../../../../packages/shared/src/index.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { CiWorkflowRuns, WORKFLOW_RUN_EVENT } from '../../../../packages/master/src/git/ci-workflow-runs.js';
-import { JobService } from '../../../../packages/master/src/jobs/index.js';
-import { PipelineRunService } from '../../../../packages/master/src/pipelines/executor.js';
-import { PipelineService } from '../../../../packages/master/src/pipelines/service.js';
-import { PipelineTriggers } from '../../../../packages/master/src/pipelines/triggers.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import type { GitProvider, WorkflowRunInfo } from '@vibem/shared';
+import type { MasterDatabase } from '../src/db/index.js';
+import { EventBus } from '../src/events/bus.js';
+import { CiWorkflowRuns, WORKFLOW_RUN_EVENT } from '../src/git/ci-workflow-runs.js';
+import { JobService } from '../src/jobs/index.js';
+import { PipelineRunService } from '../src/pipelines/executor.js';
+import { PipelineService } from '../src/pipelines/service.js';
+import { PipelineTriggers } from '../src/pipelines/triggers.js';
+import { memoryDb } from './db.js';
 
 const NOW = Date.parse('2026-12-13T02:00:00.000Z');
 const at = (min: number) => new Date(NOW + min * 60_000).toISOString();
@@ -59,8 +57,9 @@ steps: [{name: s, target: {node: {}}, run: 'true'}]`,
 });
 afterEach(() => db.close());
 
-const nightly = (id: string, conclusion: string, min: number): WorkflowRunInfo => ({
+const nightly = (id: string, conclusion: string, min: number, attempt?: number): WorkflowRunInfo => ({
   id,
+  ...(attempt ? { attempt } : {}),
   event: 'schedule',
   name: 'Nightly',
   file: 'nightly.yml',
@@ -99,4 +98,43 @@ it('a red nightly whose failed jobs are run again and pass starts the pipeline',
     recorded: ['failure', 'success'],
     started: 1,
   });
+});
+
+it.each([
+  ['the same conclusion on the next attempt is recorded', [1, 'failure'], [2, 'failure'], ['failure', 'failure']],
+  ['a run recorded before attempts were known counts as recorded', [undefined, 'success'], [1, 'success'], ['success']],
+  ['its rerun is told apart by the conclusion', [undefined, 'failure'], [2, 'success'], ['failure', 'success']],
+  ['another time alone is no rerun', [undefined, 'success'], [undefined, 'success'], ['success']],
+  ['a late report of an older attempt is dropped', [2, 'success'], [1, 'failure'], ['success']],
+] as const)('%s', async (_name, first, second, recorded) => {
+  const runs = [nightly('41', first[1], 30, first[0]), nightly('41', second[1], 60, second[0])];
+  expect((await nights(...runs)).recorded).toEqual(recorded);
+});
+
+it('an attempt seen by the webhook and the poll is recorded once', async () => {
+  await nights(nightly('41', 'failure', 30, 1));
+  const repo = db.repos.repos.list(projectId)[0]!;
+  const payload = (attempt: number, conclusion: string) => ({
+    action: 'completed',
+    repository: { full_name: 'octo/shop' },
+    workflow_run: {
+      id: 41,
+      run_attempt: attempt,
+      name: 'Nightly',
+      path: '.github/workflows/nightly.yml',
+      event: 'schedule',
+      head_branch: 'develop',
+      head_sha: 'f'.repeat(40),
+      head_repository: { full_name: 'octo/shop' },
+      conclusion,
+      html_url: 'https://github.com/octo/shop/actions/runs/41',
+      updated_at: at(60),
+    },
+  });
+  expect(await ci.fromWebhook(repo, payload(1, 'failure'))).toBe(false);
+  expect(await ci.fromWebhook(repo, payload(2, 'success'))).toBe(true);
+  expect(await nights(nightly('41', 'success', 61, 2))).toEqual({ recorded: ['failure', 'success'], started: 1 });
+  const [last] = db.repos.events.list({ type: WORKFLOW_RUN_EVENT, project_id: projectId });
+  expect(last!.data).toMatchObject({ host_run_id: '41', attempt: 2 });
+  expect(last!.summary).toContain('finished: success on attempt 2');
 });

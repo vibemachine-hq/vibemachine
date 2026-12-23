@@ -220,11 +220,14 @@ export const SecretsImportItem = named(
   z.object({
     name: SecretName,
     action: z.enum(['create', 'replace', 'skip']),
-    /** Why it is skipped: `exists` (no `replace`) or `system` (a key the master generates itself). */
-    reason: z.enum(['exists', 'system']).optional(),
-    /** Slugs of the projects it is scoped to on this master. */
+    /**
+     * Why it is skipped: `exists` (no `replace`), `system` (a key the master generates itself) or `missing_project`
+     * (the SSH deploy key of a project that is not here).
+     */
+    reason: z.enum(['exists', 'system', 'missing_project']).optional(),
+    /** Slugs of the projects it is scoped to on this master; for a deploy key, its project. */
     projects: z.array(z.string()),
-    /** Projects of the old master not found here (by slug, then id): the secret is imported without them. */
+    /** Projects of the old master not found here (by slug, then id): the secret is imported without them (a deploy key not at all). */
     missing_projects: z.array(z.string()),
   }),
 );

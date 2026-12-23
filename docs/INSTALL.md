@@ -433,7 +433,10 @@ along, export them on the old master and import them on the new one (owner token
 4. **Secrets** (new master): `vibem secret import secrets.vibem-secrets --dry-run` lists what would be created,
    which names exist already (skipped; `--replace` overwrites them) and which projects are missing (matched by slug;
    the secret is stored without them). Then the same without `--dry-run`. A project imported later: run the import
-   again with `--replace` to scope its secrets. Projects whose secrets are still missing say so on import.
+   again with `--replace` to scope its secrets. SSH deploy keys go to the project of the same slug, so the remotes keep
+   working; one whose project is missing is left out until you import again after the project, and one the project has
+   already generated here is kept unless you pass `--replace`. Do not run `vibem secret cleanup` before the settings
+   import (step 5): until then nothing uses the imported secrets. Projects whose secrets are still missing say so on import.
 5. **Settings** (old master → new master): `vibem settings export -o vibemachine.vibem-settings.json` carries the
    global config, integrations and AI accounts (secret names only), global prompts, skills, MCP servers, automations,
    schedules, pipelines and node settings. On the new master, after the secrets: `vibem settings import

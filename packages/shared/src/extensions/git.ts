@@ -356,6 +356,8 @@ export interface RepoFile {
 export interface WorkflowRunInfo extends Pick<CiRunInfo, 'event' | 'head_repo' | 'fork'> {
   /** The host's id of the run. */
   id: string;
+  /** Which attempt completed, from 1: a rerun keeps the id (VM-2469); absent when the host does not say. */
+  attempt?: number | undefined;
   /** The workflow's name. */
   name: string;
   /** The workflow's file name (GitHub: `nightly.yml` of `.github/workflows/nightly.yml`; VM-1710), when the host says. */
