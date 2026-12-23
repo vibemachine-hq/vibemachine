@@ -6637,7 +6637,7 @@ accept shortened and bundled spellings, so every such list has gaps. For the too
 the `network` danger inside approved steps. Tools whose first operand is the verb take only listed options before it:
 the value of an unknown one could be read as the verb. The cost: an unusual but harmless option (`systemctl --prop=Id
 show x`, `xargs -I{} cat {}`) needs the owner's approval; the agent can rephrase it. The guard stays best effort: inline
-interpreter code is still judged by patterns, and options that only exist at run time (`$(…)`) are not seen.
+interpreter code is still judged by patterns. Options that only exist at run time were not seen; VM-2900 closed that.
 
 ### 2026-12-23 — A kept session goes on with the repos it has (VM-2474)
 
@@ -6761,3 +6761,11 @@ the downtime, and the master, not the session, runs the plan and keeps its resul
 Gitea 1.22–1.25 and Forgejo 9–13 page the combined status of a commit (30 by default, at most 50), its `state` and
 `total_count` cover only that page, and only the `x-total-count` header has the real count. All pages are read now, and
 fewer statuses than that count fail the step after three tries, as on GitHub (VM-2463).
+
+### 2026-12-23 — The provisioning guard refuses words that may become options (VM-2900)
+
+Refusing every run-time word would have sent ordinary loops over disks or interfaces to the owner, so the guard follows
+the variables a script sets itself: plain values pass, everything else (`read`, `$(…)`, the environment, `$1`) may be an
+option. Tools that read whatever they get (`cat`, `grep`, `stat` …) are not affected. The cost: `sed -n 1p "$f"` with a
+file name read from a pipe needs `--` before it, `sysctl` and `nft` take no variables, and `find "$HOME"` needs the path
+spelled out.
