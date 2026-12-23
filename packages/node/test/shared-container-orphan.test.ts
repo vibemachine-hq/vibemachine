@@ -1,17 +1,15 @@
-// VM-2222 (core bug hunt 2026-12-22): the global controller's chats run in one shared container (VM-2121) whose
-// `vibem.run` label is `shared-controller-<project>`, which is no run. The master's orphan sweep takes it for the
-// container of an unknown run and stops it after 10 minutes, with every chat session in it (the same mistake as VM-1568
-// and VM-1798). Expected (SPEC §10, VM-2121): the container lives until its last session ends. The container is created
-// by the real node runtime (only the Docker engine is a stand-in) and reported with the node's own inventory code.
+// The global controller's chats run in one shared container (VM-2121) whose run label names the share, not a run: the
+// master's orphan sweep leaves it alone while a session lives (VM-2337). The container is created by the real node
+// runtime (only the Docker engine is a stand-in) and reported with the node's own inventory code.
 import { Duplex } from 'node:stream';
 import type { InventoryContainer, NodeInventory, RuntimeSpec } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { ORPHAN_GRACE_MS, OrphanTracker } from '../../../../packages/master/src/nodes/orphans.js';
-import { controllerShareKey } from '../../../../packages/master/src/runs/dispatch.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { toContainer } from '../../../../packages/node/src/docker/inventory.js';
-import { DockerRuntime } from '../../../../packages/node/src/docker/runtime.js';
+import type { MasterDatabase } from '../../master/src/db/index.js';
+import { ORPHAN_GRACE_MS, OrphanTracker } from '../../master/src/nodes/orphans.js';
+import { controllerShareKey } from '../../master/src/runs/dispatch.js';
+import { memoryDb } from '../../master/test/db.js';
+import { toContainer } from '../src/docker/inventory.js';
+import { DockerRuntime } from '../src/docker/runtime.js';
 
 const SESSIONS = '/data/workspaces/global/sessions';
 const T0 = Date.parse('2026-12-22T10:00:00.000Z');
@@ -103,7 +101,7 @@ async function world(share: boolean) {
   return { containers, stopped, reasons: containers.map((c) => tracker.orphanOf(node.id, c.id)?.reason ?? null) };
 }
 
-describe('VM-2222 the orphan sweep and the global controller', () => {
+describe('the orphan sweep and the global controller (VM-2337)', () => {
   it('control: two running sessions with a container each are left alone', async () => {
     const w = await world(false);
     expect(w.containers).toHaveLength(2);
@@ -113,6 +111,7 @@ describe('VM-2222 the orphan sweep and the global controller', () => {
   it('two running sessions in the shared container are left alone too', async () => {
     const w = await world(true);
     expect(w.containers).toHaveLength(1);
+    expect(w.containers[0]!.run_id).toBeNull();
     expect({ stopped: w.stopped, reasons: w.reasons }).toEqual({ stopped: [], reasons: [null] });
   });
 });

@@ -19,6 +19,9 @@ export const VIBEM_LABELS = {
   /** ULID of the node that created the object (task 232): several nodes/masters may share one Docker daemon, so
    * reaping and orphan auto-stops only touch objects labelled with their own node. */
   node: 'vibem.node',
+  /** Share key of a shared session container (VM-2121): it hosts the live controller sessions of its project on the
+   * node, and its run label names the share, not a run. */
+  share: 'vibem.share',
 } as const;
 
 export const MANAGED_KINDS = [

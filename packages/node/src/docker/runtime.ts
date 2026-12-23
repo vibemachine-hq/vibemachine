@@ -1274,7 +1274,7 @@ function wireOutput(stream: Readable): {
 }
 
 /** Label of a shared session container (VM-2121): its share key. */
-export const SHARE_LABEL = 'vibem.share';
+export const SHARE_LABEL = VIBEM_LABELS.share;
 
 /** The runtime id of the shared session container of a share key (its container: `vibem-run-shared-<key>`). */
 export const sharedHolderId = (key: string) => `shared-${key}`;

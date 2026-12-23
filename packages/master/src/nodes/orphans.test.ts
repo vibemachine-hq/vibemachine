@@ -292,3 +292,43 @@ describe('node script containers (VM-1798, bug hunt VM-1721)', () => {
     expect(stops).toEqual(['old-step']);
   });
 });
+
+describe('shared session containers (VM-2337)', () => {
+  it('are left behind only without a live controller session of the project in a container of the node', () => {
+    const t = setup();
+    const node = mdb.repos.nodes.create({ name: 'n1', arch: 'arm64' });
+    const other = mdb.repos.nodes.create({ name: 'n2', arch: 'arm64' });
+    // As the node labels it; older nodes report the run label as `run_id` too.
+    const shared = container('shared', {
+      ...managedLabels({ kind: 'run', createdBy: 'system', project: t.project.id, node: node.id }),
+      'vibem.run': `shared-controller-${t.project.id.toLowerCase()}`,
+      'vibem.share': `controller-${t.project.id.toLowerCase()}`,
+    });
+    const reason = () => t.tracker.reason(shared, node.id);
+    const session = (over: object = {}) =>
+      mdb.repos.runs.create({
+        project_id: t.project.id,
+        mode: 'controller',
+        provider: 'claude',
+        model: 'haiku',
+        effort: 'low',
+        status: 'running',
+        node_id: node.id,
+        ...over,
+      });
+    expect(reason()).toBe('run_ended');
+    // None of these is in the container.
+    session({ node_id: other.id });
+    session({ runtime: 'host' });
+    session({ mode: 'dev' });
+    session({ status: 'idle' });
+    expect(reason()).toBe('run_ended');
+    const first = session();
+    const second = session({ status: 'starting' });
+    expect(reason()).toBeNull();
+    mdb.repos.runs.update(first.id, { status: 'succeeded' });
+    expect(reason()).toBeNull();
+    mdb.repos.runs.update(second.id, { status: 'stopped' });
+    expect(reason()).toBe('run_ended');
+  });
+});
