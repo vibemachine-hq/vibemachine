@@ -26,7 +26,7 @@ CLI details (task 193): settings come from env (`VIBEM_API`, `VIBEM_TOKEN`, `VIB
 `vibem login` reads the owner password from stdin, creates an owner token `vibem-cli@<host>` and stores it;
 `vibem logout` revokes it. Without the password, inside the master container: `vibem-master reset-password` (stdin) and
 `vibem-master token create [--name N] [--scope S]` (SPEC §12 local recovery; task 264). Every invocation sends one `X-Request-Id` and a W3C `traceparent`; each write (POST,
-PATCH, PUT, DELETE; VM-2004) carries an `Idempotency-Key` that is reused when the CLI retries (network failure, 502–504; at most 2 retries). Write commands
+PATCH, PUT, DELETE; VM-2004) carries an `Idempotency-Key` that is reused when the CLI retries (network failure, 502–504; at most 2 retries; a command that waits polls on until its own timeout, VM-2381). Write commands
 take `--if-version <n>` (If-Match; a conflict prints the current version). List commands take `--limit`, `--cursor`,
 `--all` (follow `next_cursor`), `--fields a,b` and repeatable `--filter field[op]=value` (`field=value` = `eq`).
 A page with more after it ends with `more: --cursor <c>  (only N items shown, more exist: use --all for every page)` on

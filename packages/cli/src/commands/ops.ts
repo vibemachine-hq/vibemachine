@@ -3,6 +3,7 @@
 import type { ActivityEvent, BackupEstimate, BackupList, Job, JobLogLine, PruneRequest } from '@vibem/shared';
 import { optionsOf, UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
+import { outlast } from '../outlast.js';
 import { clean, detail, line, oneLine } from '../output.js';
 import { raw } from '../raw.js';
 import { bytes } from './containers.js';
@@ -113,6 +114,8 @@ export async function follow(ctx: Context, start: Job, opts: FollowOptions = {})
 interface FollowOptions {
   quiet?: boolean;
   timeoutS?: number;
+  /** End of a wait that began before this (ms of the IO's clock); default `timeoutS` from now. */
+  deadline?: number;
   noPrint?: boolean;
 }
 
@@ -128,7 +131,8 @@ export async function followJob(
   const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = ctx.io.now ?? Date.now;
   const timeoutS = ctx.int('timeout', { min: 1 }) ?? opts.timeoutS ?? DEFAULT_WAIT_TIMEOUT_S;
-  const deadline = now() + timeoutS * 1000;
+  const deadline = opts.deadline ?? now() + timeoutS * 1000;
+  const patient = outlast(ctx.io, deadline);
   const maxPolls = Math.ceil((timeoutS * 1000) / WAIT_POLL_MS);
   const progress = (line: string) => (ctx.json ? ctx.io.err(line) : ctx.out(line));
   let job = start;
@@ -146,7 +150,7 @@ export async function followJob(
     }
     await sleep(interval);
     interval = nextPoll(interval);
-    job = await ctx.call('getJob', { params: { id: job.id } });
+    job = await patient(() => ctx.call('getJob', { params: { id: start.id } }));
   }
   if (ctx.json && !opts.noPrint) ctx.print(job, () => []);
   if (job.status === 'failed') ctx.io.err(`vibem: job ${job.kind} ${job.id} failed: ${oneLine(job.error ?? '', 500)}`);

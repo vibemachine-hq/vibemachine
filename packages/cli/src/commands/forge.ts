@@ -6,6 +6,7 @@
 import type { BranchChecks, CiJobInfo, IntegrationOpResult, RepoRule, RepoRuleset } from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
+import { outlast } from '../outlast.js';
 import { line, oneLine } from '../output.js';
 import { projectOpt, textArg } from './inbox.js';
 
@@ -133,9 +134,10 @@ async function ciWait(ctx: Context, id: string, repo: string | undefined): Promi
   const now = ctx.io.now ?? Date.now;
   const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const deadline = now() + timeoutS * 1000;
+  const patient = outlast(ctx.io, deadline);
   let last = '';
   for (;;) {
-    const r = await op(ctx, 'repo_host', 'ci.run', { repo, id });
+    const r = await patient(() => op(ctx, 'repo_host', 'ci.run', { repo, id }));
     const run = r.result as CiRun | null;
     if (!run) {
       ctx.io.err(`vibem: CI run ${id} not found (${r.integration})`);

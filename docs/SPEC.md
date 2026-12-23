@@ -5914,7 +5914,11 @@ and `vibem artifact wait --task <KEY>|--run <id> [--name <glob>]` poll the API (
 default 600 s), print the final state line and exit 0 when reached, 1 on timeout or when it can no longer be reached
 (a run waited for `running` that ended, a failed provisioning step). `ended` counts `idle` only for controller, chat
 and taken-over sessions: a work run kept `idle` on a usage limit (VM-1677) resumes after the reset, so waits (and
-`vibem run log -f`) keep waiting for it (VM-1794). The same waits are `POST /wait` (MCP `wait_for`)
+`vibem run log -f`) keep waiting for it (VM-1794). A master that is away (no connection, or a gateway's 502–504: a
+restart, an update) is neither end: every waiting command, also `approve-request`, `inbox wait`, `chat request --wait`,
+`tool add`, `ci wait`, `node drain --wait`, the `exec` follows and a call that waits for the owner's approval, says so
+once on stderr, tries again every 5 s and ends with the connection error only at its own deadline (VM-2381; `vibem run
+log --system -f` has none: 10 minutes after the master went away). The same waits are `POST /wait` (MCP `wait_for`)
 for sessions without a shell: server-side, at most 120 s per call, each check a normal API read with the caller's own
 credentials (shared logic: `packages/shared/src/wait.ts`).
 

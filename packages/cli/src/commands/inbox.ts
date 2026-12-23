@@ -4,6 +4,7 @@ import type { InboxBulkAction, InboxBulkResult, InboxCreate, InboxItem } from '@
 import { ApiError, hideMarkers } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
+import { outlast } from '../outlast.js';
 import { detail, line, oneLine } from '../output.js';
 
 /** `-` reads stdin, `@file` reads a file, anything else is the text itself. */
@@ -186,9 +187,10 @@ async function waitForApproval(ctx: Context, item: InboxItem): Promise<number> {
   const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = ctx.io.now ?? Date.now;
   const deadline = now() + (ctx.int('timeout', { min: 1 }) ?? APPROVAL_WAIT_S) * 1000;
+  const patient = outlast(ctx.io, deadline);
   ctx.io.err(`waiting for the owner to answer ${item.id} (gate ${item.gate ?? '-'})…`);
   for (;;) {
-    const current = await ctx.call('getInboxItem', { params: { id: item.id } });
+    const current = await patient(() => ctx.call('getInboxItem', { params: { id: item.id } }));
     const answer = current.answer;
     if (answer?.option === 'approve') {
       const line = `approved by ${answer.by}${answer.text ? `: ${answer.text}` : ''}`;
@@ -225,6 +227,7 @@ async function waitForAnswers(ctx: Context, ids: readonly string[], group: strin
   const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = ctx.io.now ?? Date.now;
   const deadline = now() + (ctx.int('timeout', { min: 1 }) ?? APPROVAL_WAIT_S) * 1000;
+  const patient = outlast(ctx.io, deadline);
   const project = ctx.str('project') ?? ctx.settings.project;
   const load = async (): Promise<InboxItem[]> => {
     const byId = await Promise.all(ids.map((id) => ctx.call('getInboxItem', { params: { id } })));
@@ -236,7 +239,7 @@ async function waitForAnswers(ctx: Context, ids: readonly string[], group: strin
     return [...byId, ...page.items.filter((i) => !seen.has(i.id))];
   };
   const told = new Set<string>();
-  let items = await load();
+  let items = await patient(load);
   if (items.length === 0) {
     ctx.io.err(`vibem: no inbox items${group ? ` in group ${group}` : ''}`);
     return 1;
@@ -261,7 +264,7 @@ async function waitForAnswers(ctx: Context, ids: readonly string[], group: strin
       return 1;
     }
     await sleep(APPROVAL_POLL_MS);
-    items = await load();
+    items = await patient(load);
   }
 }
 
