@@ -2189,6 +2189,15 @@ export class RunService {
     if (dispatcher && run.status === 'idle' && run.session_ref) {
       const blocker = this.wakeBlocker(run);
       if (blocker) {
+        // Taken-over work is its session, branch and uncommitted files (SPEC §6.6): it waits, nothing replaces it
+        // (VM-2424), like a taken-over run whose conversation the provider lost (VM-252).
+        if (run.takeover) {
+          throw HttpError.conflict(
+            `the taken-over session can't resume: ${blocker}; it stays taken over. Send the message again when that ` +
+              'is resolved, or release the run',
+            { reason: 'resume_blocked', blocker },
+          );
+        }
         const message = { text, actor, attachments: stored ? [] : attachments, via: viaOf(meta), turn };
         return this.wakeElsewhere(run, blocker, message);
       }

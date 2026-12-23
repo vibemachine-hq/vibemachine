@@ -17,7 +17,13 @@ import { exitPeak, type RunPeaks } from './run-peaks.js';
 import { checkNodeMounts } from './node-mounts.js';
 import { prepareStdinDir } from './stdin-relay.js';
 import type { SheddableRun } from './shedding.js';
-import { readRepoSetup, REPO_SETUP_FILE, type HostSetupKind, type HostSetups } from './host/setup.js';
+import {
+  HOST_SETUP_LIMIT_MS,
+  readRepoSetup,
+  REPO_SETUP_FILE,
+  type HostSetupKind,
+  type HostSetups,
+} from './host/setup.js';
 import { harnessOf, renderMcpConfig, type McpFormat, type RenderedMcpConfig } from '@vibem/agent-adapters';
 import type {
   RunLogState,
@@ -4113,12 +4119,22 @@ export class RunExecutor {
             if (!script) continue;
             const as = kind === 'root' || run.as_root ? 'as root' : 'as the run user';
             begin('tools', `${label} ${script.sha256.slice(0, 12)} (${as})`);
-            const setup = await setups.ensure(run.project_id, script, runtime, spec, kind);
+            const setup = await setups.ensure(run.project_id, script, runtime, spec, kind, {
+              signal: entry.abort.signal,
+              // The run's own limit starts with its session; a short one still leaves an install its hour.
+              limitMs: Math.max((run.max_run_minutes ?? 0) * 60_000, HOST_SETUP_LIMIT_MS),
+              graceMs: () => (entry.stopKill ? 0 : (this.opts.stopGraceMs ?? 10_000)),
+            });
             // The root setup is audited by the master whenever it actually ran (task VM-35).
             const audit =
               kind === 'root' && setup.ran
                 ? { root_setup: { sha256: script.sha256, ok: setup.ok, exit_code: setup.exitCode ?? null } }
                 : {};
+            if (setup.stopped) {
+              done('warn', { detail: 'stopped', ...(setup.tail ? { output: setup.tail } : {}), ...audit });
+              exit = { ...exit, outcome: 'stopped', reason: entry.stopReason ?? 'stopped before start' };
+              return;
+            }
             if (!setup.ok) {
               done('failed', {
                 detail: `exit ${setup.exitCode ?? '?'}`,

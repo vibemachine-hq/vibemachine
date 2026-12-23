@@ -6552,6 +6552,14 @@ it is named by its file, and a pinned run by its id. To keep the calls few it re
 asks for the failed jobs of those alone; before, other runs of the page were recorded too. Naming the file is the cheaper
 form on a busy repo.
 
+### 2026-12-23 — The node uploads a run's Git LFS files itself (VM-2410)
+
+Refusing every new pointer would have been enough to lose nothing, but would have stopped all work on projects with LFS.
+The node runs `git lfs push` from its staging repo instead of the repo's hooks, which the run could have changed. It
+ignores the address in `.lfsconfig`, which the run can write too: another server means a refusal, not an upload there.
+The image gets Debian's `git-lfs` without its system-wide filters; with them every checkout of the node would download
+LFS files. On a native node git-lfs stays the owner's choice: without it only runs that add LFS files are refused.
+
 ### 2026-12-23 — A kept run takes its turn for a slot in the scheduler's pass (VM-2357)
 
 A run kept on a usage limit asked once a minute for a free slot, which the scheduler had always filled seconds after a
@@ -6559,6 +6567,14 @@ run ended. The pass now resumes it itself, ordered like its project (priority, t
 project's new runs. Reserving a slot for the minute check was the other way; it leaves slots empty and needs the same
 order twice. A better project priority still goes first, so a kept run of a low-priority project may wait longer. The
 minute check stays: it ends sessions after 36 h and resumes them while the scheduler is off.
+
+### 2026-12-23 — A host setup script can be stopped and has a time limit (VM-2417)
+
+A script that hung held its run, and every host run waiting for the same script, until the node restarted. A stop now
+ends the wait. `host_setup` and the repo script run in a unit with the workspace and account of the run that started
+them, so they end with that run and a waiting one starts them again; the root script uses nothing of the run and goes on
+while anyone waits. The limit is the run's own `max_run_minutes`, at least 60 minutes, so that a mode with short runs
+does not cut off a first install, and there is no new setting.
 
 ### 2026-12-23 — A tracker issue moves its task only when the issue itself moved (VM-2426)
 

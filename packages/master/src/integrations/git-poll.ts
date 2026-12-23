@@ -479,7 +479,7 @@ export class IntegrationPoller {
         if (st.rate?.low) this.healthItems().resolve(budgetHealthKey(id), 'integration no longer polled');
       }
       for (const row of this.opts.integrations.rows()) {
-        if (!live.has(row.id) && this.healthItems().open(webhookHealthKey(row.id))) {
+        if (!live.has(row.id) && this.healthItems().episode(webhookHealthKey(row.id))) {
           this.healthItems().resolve(webhookHealthKey(row.id), `integration ${row.name} no longer waits for webhooks`);
         }
       }
@@ -707,7 +707,7 @@ export class IntegrationPoller {
         ].join('\n'),
         urgency: 'normal',
       });
-    } else if (r && items.open(key)) {
+    } else if (r && items.episode(key)) {
       items.resolve(key, `integration ${row.name} has API budget again`);
     }
   }
@@ -768,7 +768,7 @@ export class IntegrationPoller {
         ].join('\n'),
         urgency: 'normal',
       });
-    } else if (items.open(key)) {
+    } else if (items.episode(key)) {
       items.resolve(
         key,
         mode === 'webhook' ? `webhooks of ${row.name} deliver again` : `integration ${row.name} polls now`,

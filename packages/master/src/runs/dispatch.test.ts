@@ -775,6 +775,25 @@ describe('NodeRunDispatcher', () => {
     expect(second[0]!.context).not.toContain('remote: rejected');
   });
 
+  it('a push refused for Git LFS files says so, not "huge file" (VM-2410)', () => {
+    const run = mkRun({ status: 'running' } as never);
+    dispatcher.onExit(nodeId, {
+      type: 'run.exit',
+      run_id: run.id,
+      exit_code: 0,
+      oom: false,
+      killed: false,
+      at: '2026-11-25T18:05:00.000Z',
+      outcome: 'succeeded',
+      reason: 'agent finished',
+      git_errors: ['workspace: push refused: the contents of model.bin (Git LFS) are not on the remote: no git-lfs.'],
+    });
+    const [item] = mdb.repos.inbox.list({ type: 'health' }).filter((i) => i.dedup_key === `push-refused:${run.id}`);
+    expect(item!.title).toMatch(/refused: its Git LFS files are not on the remote$/);
+    expect(item!.context).toContain('model.bin (Git LFS)');
+    expect(item!.context).not.toContain('huge');
+  });
+
   it('path guard (VM-112): a research run that changed paths outside write_paths is refused, never merged', () => {
     const merged: Run[] = [];
     const d = new NodeRunDispatcher({
