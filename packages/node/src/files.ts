@@ -4,7 +4,8 @@
  * live session worktree
  * (`<root>/<slug>/sessions/<id>/ws[/<path>]`, uncommitted and untracked files included).
  *
- * Git runs with hooks and fsmonitor off and `safe.directory=*` (session repos may belong to the session owner).
+ * Git runs with hooks and fsmonitor off and `safe.directory=*` (session repos may belong to the session owner), in a
+ * live worktree through a git dir of the node's own (worktree-git.ts, VM-2255): the session's git config is not used.
  * Worktree reads resolve symlinks and refuse anything outside the repo, so a run cannot point the browser at node
  * files. Content above {@link FILES_READ_MAX_BYTES} is not sent (`too_large` + a download hint); a `download` read
  * (VM-692, `GET /files/raw`) sends any file up to {@link FILES_DOWNLOAD_MAX_BYTES} as base64.
@@ -14,6 +15,7 @@ import { lstat, open, readFile, realpath, stat } from 'node:fs/promises';
 import { extname, join, sep } from 'node:path';
 import type { FilesDiff, FilesRead, FilesRequest, FilesSearch, FilesTree } from '@vibem/shared';
 import { gitEnv } from './git-env.js';
+import { WorktreeGitError, withWorktreeGit } from './worktree-git.js';
 import {
   FILES_DIFF_MAX_FILES,
   FILES_DOWNLOAD_MAX_BYTES,
@@ -24,12 +26,19 @@ import {
 } from '@vibem/shared/node';
 
 const GIT_BASE = ['-c', 'safe.directory=*', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
+/** Every diff: only git's own output, never a helper program; submodules by their commit, without looking inside. */
+const DIFF = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--ignore-submodules=dirty'];
 const GIT_MAX_BUFFER = 64 * 1024 * 1024;
 
 /** Runs git and returns stdout as bytes; `okCodes` are exit codes that are not errors (git grep: 1 = no match). */
-export type GitBytes = (args: readonly string[], cwd: string, okCodes?: readonly number[]) => Promise<Buffer>;
+export type GitBytes = (
+  args: readonly string[],
+  cwd: string,
+  okCodes?: readonly number[],
+  env?: Readonly<Record<string, string>>,
+) => Promise<Buffer>;
 
-export const hostGitBytes: GitBytes = (args, cwd, okCodes = [0]) =>
+export const hostGitBytes: GitBytes = (args, cwd, okCodes = [0], env = {}) =>
   new Promise((resolve, reject) => {
     execFile(
       'git',
@@ -40,7 +49,7 @@ export const hostGitBytes: GitBytes = (args, cwd, okCodes = [0]) =>
         maxBuffer: GIT_MAX_BUFFER,
         timeout: 60_000,
         // Never an inherited GIT_DIR/GIT_WORK_TREE: git reads the repo in `cwd` (VM-1103).
-        env: gitEnv({ GIT_TERMINAL_PROMPT: '0' }),
+        env: gitEnv({ GIT_TERMINAL_PROMPT: '0', ...env }),
       },
       (err, stdout, stderr) => {
         const code = err && typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : 0;
@@ -127,6 +136,8 @@ interface Located {
   commit: string | null;
   /** Live worktree: the session's base commit of this repo (from the node's session state), if known. */
   sessionBase: string | null;
+  /** Live worktree: the env of its git calls ({@link withWorktreeGit}). */
+  env?: Readonly<Record<string, string>>;
 }
 
 export class FileBrowser {
@@ -137,6 +148,21 @@ export class FileBrowser {
 
   async handle(req: FilesRequest): Promise<FilesTree | FilesRead | FilesSearch | FilesDiff> {
     const at = await this.locate(req);
+    if (at.commit) return this.answer(at, req);
+    const legacyObjects = join(this.root, req.project_slug, 'mirrors', `${req.repo.name}.git`, 'objects');
+    try {
+      return await withWorktreeGit(at.dir, (env) => this.answer({ ...at, env }, req), { legacyObjects });
+    } catch (err) {
+      if (err instanceof WorktreeGitError) throw new FilesError('forbidden', err.message);
+      throw err;
+    }
+  }
+
+  private run(at: Located, args: readonly string[], okCodes?: readonly number[]): Promise<Buffer> {
+    return this.git(args, at.dir, okCodes, at.env);
+  }
+
+  private async answer(at: Located, req: FilesRequest): Promise<FilesTree | FilesRead | FilesSearch | FilesDiff> {
     switch (req.op) {
       case 'tree':
         return this.tree(at, req.path ?? '');
@@ -178,6 +204,10 @@ export class FileBrowser {
     if (!(await stat(join(dir, '.git')).catch(() => null))) {
       throw new FilesError('not_found', 'the session worktree is gone (the run ended and its workspace was released)');
     }
+    // The run owns everything below ws: a repo path it turned into a symlink would lead elsewhere on the node.
+    if ((await realpath(dir)) !== join(await realpath(join(sessionDir, 'ws')), ...rel)) {
+      throw new FilesError('forbidden', `${repo.path} points outside the session workspace`);
+    }
     const state = await readFile(join(sessionDir, 'state.json'), 'utf8')
       .then((s) => JSON.parse(s) as { repos?: { name: string; base: string }[] })
       .catch(() => null);
@@ -204,7 +234,7 @@ export class FileBrowser {
     const prefix = path.replace(/\/+$/, '');
     const under = (p: string) => !prefix || p === prefix || p.startsWith(`${prefix}/`);
     if (at.commit) {
-      const out = await this.git(['ls-tree', '-r', '-t', '-l', '-z', at.commit], at.dir);
+      const out = await this.run(at, ['ls-tree', '-r', '-t', '-l', '-z', at.commit]);
       const entries: FilesTree['entries'] = [];
       for (const line of nulSplit(out)) {
         const m = /^(\d+) (\w+) [0-9a-f]+ +(-|\d+)\t(.*)$/s.exec(line);
@@ -218,11 +248,13 @@ export class FileBrowser {
       }
       return { commit: at.commit, ...cap(entries, FILES_TREE_MAX) };
     }
-    const head = (await this.git(['rev-parse', 'HEAD'], at.dir).catch(() => Buffer.from(''))).toString().trim();
-    const tracked = nulSplit(await this.git(['ls-files', '-z'], at.dir));
-    const untracked = nulSplit(await this.git(['ls-files', '-z', '--others', '--exclude-standard'], at.dir));
+    const head = (await this.run(at, ['rev-parse', 'HEAD']).catch(() => Buffer.from(''))).toString().trim();
+    const tracked = nulSplit(await this.run(at, ['ls-files', '-z']));
+    const untracked = nulSplit(await this.run(at, ['ls-files', '-z', '--others', '--exclude-standard']));
     const status = new Map<string, 'A' | 'M' | 'D' | 'R' | '?'>();
-    const porcelain = nulSplit(await this.git(['status', '--porcelain=v1', '-z', '--untracked-files=all'], at.dir));
+    const porcelain = nulSplit(
+      await this.run(at, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=dirty']),
+    );
     for (let i = 0; i < porcelain.length; i++) {
       const rec = porcelain[i]!;
       const xy = rec.slice(0, 2);
@@ -315,10 +347,10 @@ export class FileBrowser {
     let head: () => Promise<Buffer | null> = async () => null;
     if (at.commit) {
       const spec = `${at.commit}:${path}`;
-      const type = (await this.git(['cat-file', '-t', spec], at.dir).catch(() => Buffer.from(''))).toString().trim();
+      const type = (await this.run(at, ['cat-file', '-t', spec]).catch(() => Buffer.from(''))).toString().trim();
       if (type !== 'blob') throw new FilesError('not_found', `no file ${path}`);
-      size = Number((await this.git(['cat-file', '-s', spec], at.dir)).toString().trim());
-      load = () => this.git(['cat-file', 'blob', spec], at.dir);
+      size = Number((await this.run(at, ['cat-file', '-s', spec])).toString().trim());
+      load = () => this.run(at, ['cat-file', 'blob', spec]);
     } else {
       const base = await realpath(at.dir);
       const real = await realpath(join(at.dir, path)).catch(() => null);
@@ -355,7 +387,7 @@ export class FileBrowser {
     else args.push('--untracked');
     args.push('--');
     if (path) args.push(path);
-    const out = (await this.git(args, at.dir, [0, 1])).toString('utf8');
+    const out = (await this.run(at, args, [0, 1])).toString('utf8');
     const matches: FilesSearch['matches'] = [];
     const lead = at.commit ? `${at.commit}:` : '';
     let truncated = names.length > FILES_SEARCH_MAX;
@@ -382,7 +414,7 @@ export class FileBrowser {
       const ref = baseRef ?? 'HEAD';
       const baseCommit = await this.resolveCopyRef(at.dir, ref);
       if (!baseCommit) throw new FilesError('not_found', `unknown base ${ref}`);
-      const b = await this.git(['merge-base', '--end-of-options', baseCommit, at.commit], at.dir).catch(() => {
+      const b = await this.run(at, ['merge-base', '--end-of-options', baseCommit, at.commit]).catch(() => {
         throw new FilesError('not_found', `no common history between ${ref} and the browsed ref`);
       });
       base = b.toString().trim();
@@ -390,17 +422,15 @@ export class FileBrowser {
       range = [base, at.commit];
     } else {
       const resolved = baseRef
-        ? await this.git(['rev-parse', '--verify', '--end-of-options', `${baseRef}^{commit}`], at.dir).catch(() => null)
+        ? await this.run(at, ['rev-parse', '--verify', '--end-of-options', `${baseRef}^{commit}`]).catch(() => null)
         : null;
       base =
-        resolved?.toString().trim() ??
-        at.sessionBase ??
-        (await this.git(['rev-parse', 'HEAD'], at.dir)).toString().trim();
+        resolved?.toString().trim() ?? at.sessionBase ?? (await this.run(at, ['rev-parse', 'HEAD'])).toString().trim();
       head = 'worktree';
       range = [base];
     }
-    const names = nulSplit(await this.git(['diff', '--name-status', '-z', '--no-renames', ...range, '--'], at.dir));
-    const numstat = nulSplit(await this.git(['diff', '--numstat', '-z', '--no-renames', ...range, '--'], at.dir));
+    const names = nulSplit(await this.run(at, [...DIFF, '--name-status', '-z', ...range, '--']));
+    const numstat = nulSplit(await this.run(at, [...DIFF, '--numstat', '-z', ...range, '--']));
     const counts = new Map<string, [number | null, number | null]>();
     for (const rec of numstat) {
       const m = /^(-|\d+)\t(-|\d+)\t(.*)$/s.exec(rec);
@@ -414,11 +444,11 @@ export class FileBrowser {
       files.push({ path: p, status: s === 'A' || s === 'D' ? s : 'M', additions, deletions });
     }
     if (!at.commit) {
-      for (const p of nulSplit(await this.git(['ls-files', '-z', '--others', '--exclude-standard'], at.dir))) {
+      for (const p of nulSplit(await this.run(at, ['ls-files', '-z', '--others', '--exclude-standard']))) {
         files.push({ path: p, status: '?', additions: null, deletions: null });
       }
     }
-    let patch = (await this.git(['diff', '--no-color', '--no-renames', ...range, '--'], at.dir)).toString('utf8');
+    let patch = (await this.run(at, [...DIFF, '--no-color', ...range, '--'])).toString('utf8');
     let truncated = files.length > FILES_DIFF_MAX_FILES;
     if (Buffer.byteLength(patch) > FILES_PATCH_MAX_BYTES) {
       patch = Buffer.from(patch).subarray(0, FILES_PATCH_MAX_BYTES).toString('utf8');
