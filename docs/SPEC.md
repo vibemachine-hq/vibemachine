@@ -2768,6 +2768,10 @@ dev|test|merge] [--global]`.
 - Usage-limit detection from adapter output (structured where available, text fallback for
   `seconds_until_reset`; never match the agent's own prose). → account `limited_until`, run `limited`, then
   `limits.on_limit` policy: wait (requeue at reset), fallback (next account / provider for that mode), ask (inbox).
+  A **short throttle** (VM-2334; HTTP 429 from busy servers or an API key's requests or tokens per minute: Claude Code
+  "Server is temporarily limiting requests (not your usage limit)", "Request rejected (429)", Codex "Rate limit reached
+  … try again in 11.054s") is a limit too, with a reset minutes away, so the run is kept and resumed the same way; one
+  of at most 15 min raises neither the `ask` question nor the usage-limit wait item.
 - **Kept sessions on a limit (VM-1677):** a work run (not a controller/chat session) that hits a usage limit after
   working at least 5 min (`run.start.limit_keep.after_s`, 300; a resumed segment always) keeps its worktree and provider
   session on its node like an idle session: the node pushes what it committed and reports `run.exit` `limited` with
@@ -3362,7 +3366,8 @@ event's `data.placement`.
   chosen node (vault-backed accounts count as logged in everywhere; a `limited` account whose `limited_until` has
   passed is usable again). Usage per account tracked from run usage; limits from provider responses: a `limit` event
   → `limited` until the reported reset (default +1 h when unknown; a wall-clock reset in a limit text that passed at
-  most 10 min ago means "about now" and becomes now + 2 min, never the same time tomorrow, VM-2033) — it goes back to `ok` (event `account.state`
+  most 10 min ago means "about now" and becomes now + 2 min, never the same time tomorrow, VM-2033; a short throttle, an HTTP 429 that is no used-up plan
+  limit, until the time its text names, at least 1 min, else 5 min, VM-2334) — it goes back to `ok` (event `account.state`
   `limited → ok`) once `limited_until` has passed (checked on every account read and selection) or when a run of the
   account ends with a successful `result` (task VM-452) — only the run that hit the limit or one started after it
   (VM-1796: a sibling run's turn may have ended just before the limit; after a master restart only the reset or the

@@ -19,6 +19,7 @@
  *   projects, unless the project already has an open `limit` question (policy `ask`, accounts/limits.ts). A project
  *   leaves the list when its next run of that provider is not limited; the item resolves when none is left.
  */
+import { isShortThrottle } from '@vibem/agent-adapters';
 import { WORK_MODES, type InboxItem, type Job, type Node, type Run } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
@@ -121,7 +122,9 @@ export class HealthEvents {
       return done.find((x) => x) ?? null;
     }
     if (run.status !== 'limited' && run.status !== 'queued') this.limitThrough(run);
-    if (run.status === 'limited') return this.limitWait(run);
+    // A short throttle (VM-2334) is over in minutes and no usage limit: nothing to tell the owner.
+    if (run.status === 'limited')
+      return isShortThrottle(run.reason ?? '', new Date(this.now())) ? null : this.limitWait(run);
     if (run.status !== 'failed') return null;
     if (/^oom\b/i.test(run.reason ?? '')) {
       const name = this.projectName(p);
