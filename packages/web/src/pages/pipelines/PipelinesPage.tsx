@@ -339,11 +339,12 @@ function PipelineScreen({
   const [base0, setBase0] = useState(saved);
   useEffect(() => {
     if (saved !== base0) {
-      if (sameDraft(draft, base0)) setDraft(saved);
+      if (sameDraft(draft, base0) && !yamlInvalid) setDraft(saved);
       setBase0(saved);
     }
-  }, [saved, base0, draft]);
-  const dirty = !sameDraft(draft, saved);
+  }, [saved, base0, draft, yamlInvalid]);
+  // YAML that does not parse is an edit too: the draft does not have it, Discard drops it (VM-2581).
+  const dirty = yamlInvalid || !sameDraft(draft, saved);
   // Lines the form cannot read (VM-2580): Save would drop them, so it waits; a closed step hides its own message.
   const unread = lineProblems(draft);
   // The last failed save's problems in words, the step names as they were then (VM-1820).
@@ -410,7 +411,8 @@ function PipelineScreen({
           <Button disabled={!!disabledWhy} title={disabledWhy} onClick={() => setDialog('run')}>
             <Play size={13} aria-hidden="true" /> Run
           </Button>
-          {dirty && pipeline ? <Button onClick={() => setDraft(saved)}>Discard</Button> : null}
+          {/* A copy: the YAML view writes its text again for a draft it did not make, also when only its text differs. */}
+          {(dirty && pipeline) || yamlInvalid ? <Button onClick={() => setDraft({ ...saved })}>Discard</Button> : null}
           {pipeline ? (
             <Button square label={`Delete ${pipeline.name}`} onClick={() => setDialog('delete')}>
               <Trash2 size={13} aria-hidden="true" />
@@ -466,10 +468,10 @@ function PipelineScreen({
           onChange={(v) => navigate(`${base}/${pipeline.name}${v === 'runs' ? '/runs' : ''}`)}
         />
       ) : null}
-      {tab === 'runs' && pipeline ? (
-        <PipelineRunsList pipeline={pipeline} base={base} />
-      ) : (
-        <div data-pipeline-editor className="contents">
+      {tab === 'runs' && pipeline ? <PipelineRunsList pipeline={pipeline} base={base} /> : null}
+      {/* Behind the Runs tab the editor stays only for YAML that does not parse: the draft does not have its text. */}
+      {tab === 'runs' && pipeline && !yamlInvalid ? null : (
+        <div data-pipeline-editor className={tab === 'runs' && pipeline ? 'hidden' : 'contents'}>
           <PipelineEditor
             draft={draft}
             onChange={setDraft}

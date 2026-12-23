@@ -17,7 +17,17 @@ import {
   type Secret,
 } from '@vibem/shared';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, GripVertical, Plus, Trash2 } from 'lucide-react';
-import { createContext, Fragment, useContext, useEffect, useId, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  Fragment,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { usePointerDrag } from '../../ui/dnd.js';
 import { describeCron } from '../../ui/SettingField.js';
@@ -147,14 +157,26 @@ export function PipelineEditor({
   const secretList = usableSecrets(pickers.secrets, projectId);
   const listId = useId();
   const global = projectId === null;
+  // The drafts the YAML text was written from or parsed to (each one: typing is faster than rendering). Any other draft
+  // (Discard, a save, a newer version) writes the text again (VM-2581).
+  const yamlDrafts = useRef(new WeakSet<Draft>());
+  const showYaml = async (d: Draft) => {
+    yamlDrafts.current.add(d);
+    const { stringify } = await import('yaml');
+    setYamlText(stringify(yamlDoc(d), { lineWidth: 0 }));
+    setYamlError(null);
+    onInvalid?.(false);
+  };
+  const refreshYaml = useEffectEvent((d: Draft) => {
+    if (view === 'yaml' && !yamlDrafts.current.has(d)) void showYaml(d);
+  });
+  useEffect(() => refreshYaml(draft), [draft]);
   // Leaving the YAML view parses it into the draft; a parse error keeps it open with the message.
   const switchTo = async (next: 'form' | 'yaml') => {
     if (next === 'yaml') {
       // The YAML could not hold a line the form cannot read: it is fixed first (the page lists it, VM-2580).
       if (lineProblems(draft).length) return;
-      const { stringify } = await import('yaml');
-      setYamlText(stringify(yamlDoc(draft), { lineWidth: 0 }));
-      setYamlError(null);
+      await showYaml(draft);
       setView('yaml');
       return;
     }
@@ -164,7 +186,9 @@ export function PipelineEditor({
   const applyYaml = async (text: string): Promise<boolean> => {
     try {
       const { parse } = await import('yaml');
-      onChange(draftFromDoc(parse(text), global));
+      const next = draftFromDoc(parse(text), global);
+      yamlDrafts.current.add(next);
+      onChange(next);
       setYamlError(null);
       onInvalid?.(false);
       return true;
