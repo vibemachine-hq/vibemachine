@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { KEY_PREFIX_PATTERN } from '../format/key-prefix.js';
 import { named } from './registry.js';
 
 /** Crockford base32 ULID (26 chars, case-insensitive on input, canonical upper case). */
@@ -16,7 +17,7 @@ export const Slug = named('Slug', z.string().regex(SLUG_PATTERN), 'Immutable pro
 export type Slug = z.infer<typeof Slug>;
 
 /** Immutable per-project task key prefix (SPEC §4.1), e.g. `SM`. */
-export const KEY_PREFIX_PATTERN = /^[A-Z][A-Z0-9]{0,9}$/;
+export { KEY_PREFIX_PATTERN };
 export const KeyPrefix = named('KeyPrefix', z.string().regex(KEY_PREFIX_PATTERN), 'Immutable task key prefix, e.g. SM');
 export type KeyPrefix = z.infer<typeof KeyPrefix>;
 

@@ -623,7 +623,7 @@ Renaming changes `name` only (CLI session stores are keyed by path, so the slug/
   controllers start any mode by hand (UI Run now / Start run, `vibem run start`, merge runs), controller and chat
   sessions start and resume (task VM-160), and no task, inbox, memory or config call is refused for the pause. The
   scheduler line says "the project is paused: automatic runs stopped; manual runs and active runs continue".
-  Archived/done projects start nothing.
+  Archived/done projects start nothing; their schedules are skipped.
 - **Delete** (decision 65, task 452; owner only, API.md "Projects"): the owner types the slug or name and sees a plan
   first (repos VibeMachine created → deleted on the provider unless kept; external remotes → unlinked, never deleted;
   DB rows, project-only secrets, node data). The project goes to the **trash** (`deleted`: hidden, frozen, no runs)
@@ -7395,8 +7395,8 @@ update dependencies", "every Monday at 9 ask me for the weekly review".
   missed while it was down collapse into one catch-up fire — then moves `next_run_at` to the next time after now. The
   action runs as actor `schedule:<id>`; the outcome is kept on the schedule (`last_run_at`, `last_status`
   succeeded/failed/skipped, `last_error`). A failure publishes `schedule.failed` and keeps one open, non-blocking inbox
-  item per schedule ("Schedule x failed (n times)"), resolved by its next success. A project that is archived or in the
-  trash is skipped; "Run now" fires at once without moving the regular next fire.
+  item per schedule ("Schedule x failed (n times)"), resolved by its next success. A project that is done, archived
+  or in the trash is skipped (VM-2819); "Run now" fires at once without moving the regular next fire.
 - **Who**: the owner manages all schedules; a project controller manages its own project's (it may already create tasks,
   ask the owner and start runs); global schedules are owner-only. API `/schedules`, CLI `vibem schedule`, UI: the
   project's Automations tab and Settings › Automations.

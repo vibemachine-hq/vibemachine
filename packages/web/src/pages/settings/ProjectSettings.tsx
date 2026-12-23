@@ -1,12 +1,13 @@
 /**
  * Project · Settings (task 70, DESIGN §5; task 550): `SettingsSubNav` (General, MCP, Skills, Prompts, Tools (VM-875; `?section=packages` redirects there),
- * Registry (task VM-206), Secrets, Permissions (VM-901), Danger zone) beside the section. General shows the project facts, then the project's effective config
+ * Registry (task VM-206), Secrets, Permissions (VM-901), Danger zone) beside the section. General shows the project facts and
+ * the form for description, priority and definition of done (VM-2819), then the project's effective config
  * (`GET /projects/:id/config?effective=1&explain=1`) in the platform's intent groups with Basic/Advanced
  * (`SettingsGroups`): each key says "overridden here" (Reset to inherited) or "inherited from platform" (a link to the
  * platform value); changes are pending edits sent by the sticky Save as one merge patch with If-Match. The former
  * config sections (`?section=models|limits|placement|gates|other`) open General with Advanced on; General also has Save as
  * template (VM-776). The Danger zone
- * turns the project's danger switches on (owner password, auto-revert) / off, archives and deletes the project.
+ * turns the project's danger switches on (owner password, auto-revert) / off, marks the project done, archives and deletes it.
  */
 import { OnDemand, useKitMode } from '../../ui/simple.js';
 import { ReposPage } from '../repos/ReposPage.js';
@@ -25,6 +26,8 @@ import type { ConfigRow } from '../../ui/config.js';
 import { SettingsSearch } from '../../ui/SettingsSearch.js';
 import { DangerSwitches } from '../../ui/DangerSwitches.js';
 import { DeleteProjectCard } from './DeleteProject.js';
+import { FinishProjectCard } from './FinishProject.js';
+import { ProjectDetailsForm } from './ProjectDetails.js';
 import { FullAccessCard } from './FullAccessCard.js';
 import { TestMachinesCard } from './TestMachinesCard.js';
 import { MemoryStatsCard } from './MemoryStatsCard.js';
@@ -359,7 +362,6 @@ function General({
             )}
           </Fact>
           <Fact label="Created">{ago(project.created_at)}</Fact>
-          {project.description ? <Fact label="Description">{project.description}</Fact> : null}
           {doc?.updated_at ? <Fact label="Config changed">{ago(doc.updated_at)}</Fact> : null}
           {sync?.enabled ? (
             <Fact label="Config as code">
@@ -398,6 +400,7 @@ function General({
             )}
           </Fact>
         </dl>
+        <ProjectDetailsForm key={project.id} project={project} />
       </Card>
       {failed || plain ? null : <MemoryStatsCard project={project} doc={doc} />}
       {/* Simple mode (VM-2206): the occasional actions folded into one line. */}
@@ -503,6 +506,7 @@ function DangerZone({
           <TestMachinesCard project={project} doc={doc} />
         </>
       )}
+      <FinishProjectCard project={project} />
       <Card>
         <CardHeader title="Archive project" />
         <div className="flex flex-wrap items-center gap-3 px-4 py-3">

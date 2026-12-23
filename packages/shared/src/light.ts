@@ -37,6 +37,7 @@ export { preGateCommandsSummary, preGateLine } from './config/merge-gate.js';
 export * from './permissions-catalog.js';
 export { createClientCore as createClient } from './client/core.js';
 export { slugify, uniqueSlug, SLUG_MAX } from './format/slug.js';
+export { deriveKeyPrefix, KEY_PREFIX_PATTERN, uniqueKeyPrefix } from './format/key-prefix.js';
 export * from './format/ui-shots.js';
 export { deployKeyPage, genericRemoteInfo, isSshRemoteUrl, repoSshKeyName } from './format/generic-remote.js';
 export { reserveExplanation } from './schemas/node-reserve.js';

@@ -240,7 +240,9 @@ export class ProjectService {
       if (trusted && r.remote && (await providerHosts(provider.git, r.remote))) hosted.add(r.name);
     }
     if (input.key_prefix && projects.list().some((p) => p.key_prefix === input.key_prefix)) {
-      throw HttpError.conflict(`key prefix ${input.key_prefix} is already used by another project`);
+      throw HttpError.conflict(`key prefix ${input.key_prefix} is already used by another project`, {
+        field: 'key_prefix',
+      });
     }
 
     // Reserve slug, key prefix and repo rows first (synchronous transaction), then talk to the git provider.

@@ -13,16 +13,20 @@ import { currentTab, ProjectPage, projectKey, projectTabs, taskPageRef } from '.
 import { movedTab } from './ProjectFrame.js';
 import {
   PROJECTS_PAGE_KEYS,
+  KeyPrefixField,
   NewProjectDialog,
   NewProjectNameHint,
   ProjectsPage,
   currentMilestone,
   currentTaskKey,
+  keyPrefixError,
+  keyPrefixProblem,
   latestRunPerProject,
   milestonesKey,
   projectColumns,
   projectGrid,
   shownFilters,
+  suggestedKeyPrefix,
   visibleProjects,
 } from './ProjectsPage.js';
 import { renderBothModes } from '../ui/renderModes.js';
@@ -300,6 +304,39 @@ describe('new project dialog from the first-run checklist (VM-1859)', () => {
     );
     expect(form).toContain('Repository URL');
     expect(form).toContain('Credential');
+  });
+});
+
+describe('key prefix of a new project (VM-2819)', () => {
+  const taken = [project({}), project({ slug: 'photo-backup', name: 'Photo Backup', key_prefix: 'PB' })];
+  it('suggests what the master takes: from the slug it will get, with a free number', () => {
+    expect(suggestedKeyPrefix('  ', taken)).toBe('');
+    expect(suggestedKeyPrefix('Sync Music', taken)).toBe('SM');
+    expect(suggestedKeyPrefix('Pixel Bench', taken)).toBe('PB2');
+    expect(suggestedKeyPrefix('Shop', taken)).toBe('S2');
+  });
+
+  it('an invalid or taken prefix is refused with the reason, also when only the master knows', () => {
+    expect(keyPrefixProblem('OK1', taken)).toBeNull();
+    for (const bad of ['1A', 'A-B', 'ÄB', 'ABCDEFGHIJK']) expect(keyPrefixProblem(bad, taken)).toContain('Use 1 to 10');
+    expect(keyPrefixProblem('SHO', taken)).toBe('SHO is already used by Shop.');
+    const refused = new ApiError(409, 'conflict', 'key prefix X is already used by another project', {
+      field: 'key_prefix',
+    });
+    expect(keyPrefixError(refused)).toBe('Key prefix X is already used by another project.');
+    expect(keyPrefixError(new ApiError(409, 'conflict', 'other'))).toBeNull();
+    const html = renderToString(
+      <KeyPrefixField value="SHO" suggested="SM" error="SHO is already used by Shop." onChange={() => undefined} />,
+    );
+    expect(html).toContain('aria-invalid="true"');
+    expect(html).toMatch(/role="alert"[^>]*>SHO is already used by Shop\./);
+  });
+
+  it('sits under More options, in expert mode only', () => {
+    const { simple, expert } = renderBothModes(<NewProjectDialog onClose={() => undefined} />);
+    expect(expert).toContain('More options');
+    expect(expert).toContain('Key prefix');
+    expect(simple).not.toContain('Key prefix');
   });
 });
 

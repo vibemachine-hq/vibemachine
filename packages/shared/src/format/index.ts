@@ -2,6 +2,7 @@ export * from './next.js';
 export * from './untrusted.js';
 export * from './markers.js';
 export * from './slug.js';
+export { deriveKeyPrefix, uniqueKeyPrefix } from './key-prefix.js';
 export * from './run-log.js';
 export * from './transcript-scan.js';
 export { deployKeyPage, genericRemoteInfo, isSshRemoteUrl, repoSshKeyName } from './generic-remote.js';
