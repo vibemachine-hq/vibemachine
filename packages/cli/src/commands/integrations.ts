@@ -223,7 +223,12 @@ function kindsOf(ctx: Context): string[] | undefined {
 const health = (i: Integration) =>
   i.enabled ? `${i.health.state}${i.health.error ? `: ${oneLine(i.health.error, 60)}` : ''}` : 'disabled';
 
+/** Exit code of a test: 1 = it failed; a test that could not tell (`not_tested`) is no failure. */
+const testExit = (r: IntegrationTestResult) => (r.ok || r.not_tested ? undefined : 1);
+
 function testLines(r: IntegrationTestResult): string[] {
+  // The test could not tell (VM-2703): the reason alone, no FAILED.
+  if (r.not_tested) return [oneLine(r.error ?? 'not tested', 300)];
   const missing = r.capabilities.filter((c) => !c.ok);
   return [
     `${r.ok ? 'ok' : 'FAILED'}${r.version ? ` version ${r.version}` : ''}${r.identity ? ` as ${r.identity}` : ''}${r.reachable ? '' : ' (not reachable)'}`,
@@ -284,7 +289,7 @@ export const integrationCommands: Command[] = [
       ctx.print(i, () =>
         detail([
           ['integration', `${oneLine(i.name)} (${i.id})`],
-          ['provider', `${i.provider}${i.adapter ? '' : ' (no adapter on this master yet)'}`],
+          ['provider', `${i.provider}${i.adapter ? '' : ' (no connection test for it yet)'}`],
           ['kinds', i.kinds.join(', ')],
           ['url', i.url ?? undefined],
           [
@@ -386,7 +391,7 @@ export const integrationCommands: Command[] = [
       if (ctx.flag('dry-run')) {
         const r = await ctx.call('testIntegrationDraft', { body: body as never });
         ctx.print(r, () => testLines(r));
-        return r.ok ? undefined : 1;
+        return testExit(r);
       }
       const i = await ctx.call('createIntegration', { body: body as never });
       const r = ctx.flag('test') ? await ctx.call('testIntegration', { params: { ref: i.id } }) : undefined;
@@ -395,7 +400,7 @@ export const integrationCommands: Command[] = [
         ...(i.auth.secret ? [`credential stored in vault as ${i.auth.secret}`] : []),
         ...(r ? testLines(r) : [`test it: vibem integration test ${i.name}`]),
       ]);
-      return r && !r.ok ? 1 : undefined;
+      return r ? testExit(r) : undefined;
     },
   },
   {
@@ -448,7 +453,7 @@ export const integrationCommands: Command[] = [
     async run(ctx) {
       const r = await ctx.call('testIntegration', { params: { ref: ctx.arg('integration') as string } });
       ctx.print(r, () => testLines(r));
-      return r.ok ? undefined : 1;
+      return testExit(r);
     },
   },
   {

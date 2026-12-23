@@ -422,6 +422,57 @@ describe('integrations model (VM-1037)', () => {
     expect(nameProblem('Мой гитея', [])).toBeNull();
   });
 
+  it('deploy targets: what the dialog asks for, and which have no test (VM-2703)', () => {
+    const info = (provider: string, adapter: boolean, needs_url: boolean | null) => ({
+      provider,
+      kinds: ['deploy' as const],
+      adapter,
+      auth_methods: adapter ? ['token' as const] : [],
+      needs_url,
+      presets: [],
+    });
+    const byId = Object.fromEntries(
+      providerChoices('deploy', [
+        info('docker', true, false),
+        info('kubernetes', true, false),
+        info('portainer', true, true),
+        info('ssh', false, null),
+      ]).map((c) => [c.id, c]),
+    );
+    expect(byId.docker).toMatchObject({ needsUrl: false });
+    expect(byId.docker?.extraSecrets?.map((f) => f.key)).toEqual(['ca', 'cert']);
+    expect(byId.kubernetes).toMatchObject({ needsUrl: false, optionalUrl: true });
+    expect(byId.kubernetes?.extraSecrets?.map((f) => f.key)).toEqual(['ca']);
+    expect(byId.portainer).toMatchObject({ needsUrl: true });
+    expect(byId.portainer?.untestable).toBeUndefined();
+    expect(byId.ssh?.untestable).toBe(true);
+  });
+
+  it('a card says why a test could not tell, without calling it failed (VM-2703)', () => {
+    const row: Integration = {
+      ...base,
+      name: 'port',
+      provider: 'portainer',
+      kinds: ['deploy'],
+      health: { state: 'unknown', error: null, checked_at: now, since: now, failures: 0 },
+      last_test: {
+        ok: false,
+        reachable: false,
+        not_tested: true,
+        version: null,
+        identity: null,
+        capabilities: [],
+        missing_scopes: [],
+        error: 'not tested: the master cannot reach it',
+        tested_at: now,
+      },
+    };
+    const out = render('/integrations/deploy', [row]);
+    expect(out).toContain('Not tested: the master cannot reach it');
+    expect(out).toMatch(/>not tested · /);
+    expect(out).not.toMatch(/>failed · /);
+  });
+
   it('urls', () => {
     expect(urlProblem('', true)).toMatch(/needs a URL/);
     expect(urlProblem('', false)).toBeNull();
@@ -432,9 +483,7 @@ describe('integrations model (VM-1037)', () => {
 
   it('health text, managed elsewhere, used by, global roles, allowed projects', () => {
     expect(healthText({ ...base, enabled: false })).toBe('disabled');
-    expect(healthText({ ...base, adapter: false, health: { ...base.health, state: 'unknown' } })).toBe(
-      'no adapter yet',
-    );
+    expect(healthText({ ...base, adapter: false, health: { ...base.health, state: 'unknown' } })).toBe('no test yet');
     expect(healthText({ ...base, health: { ...base.health, state: 'unknown' } })).toBe('not checked');
     expect(managedElsewhere(base)).toBeNull();
     expect(managedElsewhere({ source: 'env', migrated_from: null, provider: 'gitea' })).toMatch(/environment/);

@@ -62,6 +62,13 @@ describe('vibem integration (VM-817)', () => {
     expect(test.code).toBe(0);
     expect(test.out).toContain('missing pull_requests: needs pull_requests: write');
 
+    // A provider without a connection test (VM-2703): said in words, no failure.
+    const box = ['integration', 'add', 'box', '--provider', 'ssh', '--url', 'https://box.example.com', '--test'];
+    const untested = await run(box);
+    expect(untested, untested.err).toMatchObject({ code: 0 });
+    expect(untested.out).toContain('not tested: VibeMachine has no connection test for provider ssh yet');
+    expect(untested.out).not.toContain('FAILED');
+
     const show = await run(['integration', 'show', 'hub']);
     expect(show.out).toMatch(/auth: token, vault INTEGRATION_HUB_TOKEN/);
     expect(show.out).toMatch(/projects: shop/);

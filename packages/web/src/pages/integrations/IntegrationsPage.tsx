@@ -62,6 +62,7 @@ import {
   extraSecretsPatch,
   globalRoles,
   HEALTH_TONE,
+  FILE_SECRET,
   healthText,
   INTEGRATION_TABS,
   managedElsewhere,
@@ -315,6 +316,8 @@ function IntegrationCard({
   const [removing, setRemoving] = useState(false);
   const [result, setResult] = useState<IntegrationTestResult | string | null>(null);
   const resultText = result === null ? null : typeof result === 'string' ? result : testLine(result);
+  // A test that could not tell (VM-2703) keeps its reason on the card, in grey: the pill only says "not checked".
+  const untold = result === null && i.last_test?.not_tested ? i.last_test.error : null;
   const healthError = cardHealthError(i.health, i.enabled, resultText);
   const refresh = () => void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
   const test = useMutation({
@@ -420,7 +423,7 @@ function IntegrationCard({
             <>
               <dt className="text-tx3">Last test</dt>
               <dd className="min-w-0 truncate text-tx2" title={fullTime(i.last_test.tested_at)}>
-                {`${i.last_test.ok ? 'ok' : 'failed'} · ${ago(i.last_test.tested_at)}`}
+                {`${i.last_test.ok ? 'ok' : i.last_test.not_tested ? 'not tested' : 'failed'} · ${ago(i.last_test.tested_at)}`}
               </dd>
             </>
           ) : null}
@@ -453,10 +456,17 @@ function IntegrationCard({
         {healthError ? (
           <ErrorLine className="text-[12px] [overflow-wrap:anywhere]">{sentence(healthError)}</ErrorLine>
         ) : null}
+        {untold ? <p className="text-[12px] [overflow-wrap:anywhere] text-tx3">{sentence(untold)}</p> : null}
         {resultText !== null ? (
           <p
             role="status"
-            className={`text-[12px] [overflow-wrap:anywhere] ${typeof result === 'string' || !result?.ok ? 'text-red' : 'text-green'}`}
+            className={`text-[12px] [overflow-wrap:anywhere] ${
+              typeof result !== 'string' && result?.not_tested
+                ? 'text-tx2'
+                : typeof result === 'string' || !result?.ok
+                  ? 'text-red'
+                  : 'text-green'
+            }`}
           >
             {sentence(resultText)}
           </p>
@@ -788,8 +798,9 @@ export function IntegrationDialog({
       void qc.invalidateQueries({ queryKey: SECRETS_KEY });
       // A notify channel just added gets nothing until routed (VM-2194): the dialog goes on with its routing.
       if (test.ok && !entry && dialogSaysRouteIt(tab.kind, null)) setRouteStep({ id: saved.id, name: saved.name });
-      // Closed when it works, or when the owner already saved it knowing the draft failed ("Add anyway").
-      else if (test.ok || conn.failed) onClose();
+      // Closed when it works, when the owner already saved it knowing the draft failed ("Add anyway"), or when the test
+      // could not tell (VM-2703: no failure; the card says why).
+      else if (test.ok || test.not_tested || conn.failed) onClose();
       else setAfterSave({ name: saved.name, result: test });
     },
   });
@@ -815,6 +826,7 @@ export function IntegrationDialog({
     formRef.current?.querySelector('[aria-invalid="true"], [data-save-error]')?.scrollIntoView?.({ block: 'nearest' });
   }, [save.error]);
   const needsUrl = choice?.needsUrl ?? false;
+  const fileSecret = method === 'token' && choice ? FILE_SECRET[choice.provider] : undefined;
   const nameErr = nameProblem(name, taken, entry?.name);
   const urlErr = urlProblem(url.trim(), needsUrl);
   // Switching to or from GitHub App sign-in changes what the secret is (a key vs a token): a new one is needed, and the
@@ -932,9 +944,9 @@ export function IntegrationDialog({
               <span>{`Renames ${entry.name}; the old name keeps resolving for a while.`}</span>
             ) : null}
           </label>
-          {needsUrl || url ? (
+          {needsUrl || url || choice?.optionalUrl ? (
             <label className="flex flex-col gap-1 text-[12px] text-tx2">
-              URL
+              {choice?.optionalUrl ? 'URL (only with a token)' : 'URL'}
               <input
                 className={`${field} font-mono`}
                 value={url}
@@ -983,7 +995,7 @@ export function IntegrationDialog({
                       ? 'Secret ID'
                       : method === 'app'
                         ? 'App private key'
-                        : 'Token'
+                        : (fileSecret?.label ?? 'Token')
                 }
                 // Remounted when the provider changes whether external refs are offered (its modes change) and when the
                 // secret changes kind (VM-1304), so a value typed for the other kind does not carry over.
@@ -1001,9 +1013,11 @@ export function IntegrationDialog({
                           ? ` Required: the stored token ${entry.auth.secret} is not an App key and is not used with App sign-in.`
                           : ''),
                     }
-                  : kindChanges && entry?.auth.secret
-                    ? { hint: `Required: the stored App key ${entry.auth.secret} is not a token.` }
-                    : {})}
+                  : fileSecret
+                    ? { multiline: true, upload: true, hint: fileSecret.hint }
+                    : kindChanges && entry?.auth.secret
+                      ? { hint: `Required: the stored App key ${entry.auth.secret} is not a token.` }
+                      : {})}
                 {...(extAllowed ? { external: sources, onProblem: setSecretProblem } : {})}
               />
               {method === 'token' && choice ? <ProviderTokenHelp choice={choice} url={url} /> : null}
@@ -1149,8 +1163,12 @@ export function IntegrationDialog({
           <TestConnection
             state={conn}
             hint={`Checks the service with this ${method === 'none' ? 'address' : 'credential'} and what its role needs; nothing is stored.`}
-            disabled={!ok}
-            disabledReason="Fill in the required fields to test."
+            disabled={!ok || choice?.untestable === true}
+            disabledReason={
+              choice?.untestable
+                ? `There is no connection test for ${providerLabel(choice.provider)} yet. You can save it without one; that does not count as a failure.`
+                : 'Fill in the required fields to test.'
+            }
           />
           {saveRest ? (
             <ErrorLine className="text-[13px] [overflow-wrap:anywhere]" data-save-error>

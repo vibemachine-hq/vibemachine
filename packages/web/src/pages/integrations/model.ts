@@ -185,6 +185,10 @@ export interface ProviderChoice {
   url: string;
   /** The provider needs a URL (self-hosted or a fixed public one). */
   needsUrl: boolean;
+  /** A URL that only some credentials need (VM-2703: a Kubernetes token, not a kubeconfig): offered, not required. */
+  optionalUrl?: boolean;
+  /** This master has no connection test for the provider (VM-2703). */
+  untestable?: boolean;
   /** Auth methods offered, first = default. */
   auth: readonly AuthChoice[];
   /** Provider settings the dialog asks for (VM-1176). */
@@ -443,6 +447,21 @@ export function tokenGuideFor(provider: string, url: string): TokenGuide | null 
 
 /** Providers that need no URL (a hosted API with one address, or nothing to reach). */
 const NO_URL = new Set(['webpush', 'claude', 'codex', 'telegram', 'discord', 'slack', 'dockerhub', 'ghcr']);
+/** Providers whose URL depends on the credential. */
+const OPTIONAL_URL = new Set(['kubernetes']);
+/**
+ * Deploy targets whose secret is a file with line breaks (VM-2703): the label and hint of its multi-line field.
+ */
+export const FILE_SECRET: Readonly<Record<string, { label: string; hint: string }>> = {
+  docker: {
+    label: 'Private key',
+    hint: 'The SSH private key for ssh://, or the TLS client key (PEM) for tcp://.',
+  },
+  kubernetes: {
+    label: 'Kubeconfig or token',
+    hint: 'A kubeconfig file, or a service-account token (then fill in the URL and the CA certificate).',
+  },
+};
 /** Providers whose usual address is fixed. */
 const DEFAULT_URL: Readonly<Record<string, string>> = {
   github: 'https://github.com',
@@ -500,7 +519,9 @@ export function providerChoices(
       label: i.provider === 'github' ? 'GitHub Enterprise Server' : providerLabel(i.provider),
       provider: i.provider,
       url: DEFAULT_URL[i.provider] ?? '',
-      needsUrl: needsUrlOf(i),
+      needsUrl: needsUrlOf(i) && !OPTIONAL_URL.has(i.provider),
+      ...(OPTIONAL_URL.has(i.provider) ? { optionalUrl: true } : {}),
+      ...(infos && !i.adapter ? { untestable: true } : {}),
       auth: authOf(i),
       settings: settingFieldsOf(i),
       extraSecrets: extraSecretFieldsOf(i),
@@ -582,10 +603,10 @@ export const HEALTH_TONE: Readonly<Record<Integration['health']['state'], Tone>>
   unknown: 'tx3',
 };
 
-/** Health pill text: `ok`, `failing`, `not checked`, `no adapter yet`. */
+/** Health pill text: `ok`, `failing`, `not checked`, `no test yet`. */
 export function healthText(i: Pick<Integration, 'health' | 'adapter' | 'enabled'>): string {
   if (!i.enabled) return 'disabled';
-  if (!i.adapter && i.health.state === 'unknown') return 'no adapter yet';
+  if (!i.adapter && i.health.state === 'unknown') return 'no test yet';
   return i.health.state === 'unknown' ? 'not checked' : i.health.state;
 }
 

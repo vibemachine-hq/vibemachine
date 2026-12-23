@@ -4,7 +4,7 @@
  * primary button reads ("Add anyway" after a failed test of this draft).
  */
 import { useMutation } from '@tanstack/react-query';
-import { CircleCheck, CircleX } from 'lucide-react';
+import { CircleCheck, CircleMinus, CircleX } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { errorMessage } from '../lib/api.js';
 import { Button } from '../pages/controls.js';
@@ -42,12 +42,12 @@ export function useConnectionTest(run: () => Promise<ConnectionResult>, draft: s
     pending: m.isPending,
     result,
     stale: last !== null && result === null,
-    failed: result !== null && !result.ok,
+    failed: result !== null && !result.ok && !result.not_tested,
     show: (r) => setLast({ draft, result: r }),
   };
 }
 
-/** A result: the line in green or red, then the checks as pills (a failed one a role needs in red, with its reason). */
+/** A result: the line in green or red (grey when the test could not tell), then the checks as pills (a failed one a role needs in red, with its reason). */
 export function ConnectionResultView({
   result,
   pills = true,
@@ -61,9 +61,13 @@ export function ConnectionResultView({
   const needed = result.checks.filter((c) => !c.ok && c.needed_by);
   return (
     <div className="flex min-w-0 flex-col gap-1.5" role="status" data-testid="connection-result">
-      <span className={`flex min-w-0 items-start gap-1.5 ${result.ok ? 'text-green' : 'text-red'}`}>
+      <span
+        className={`flex min-w-0 items-start gap-1.5 ${result.ok ? 'text-green' : result.not_tested ? 'text-tx2' : 'text-red'}`}
+      >
         {result.ok ? (
           <CircleCheck size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+        ) : result.not_tested ? (
+          <CircleMinus size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
         ) : (
           <CircleX size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
         )}
