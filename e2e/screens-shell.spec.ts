@@ -1235,7 +1235,7 @@ test('shell: projects list and create dialogs', async ({ page }, info) => {
     await page.goto(`${base()}/projects`);
     await settle(page);
     await page.getByRole('button', { name: /^new/i }).first().click();
-    await page.getByRole('menuitem', { name: /product/i }).click();
+    await page.getByRole('menuitem', { name: /^project/i }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await check(page, w, info, 'new-project-dialog');
   });
@@ -2352,9 +2352,15 @@ test('shell: pins and sidebar order', { tag: '@smoke' }, async ({ page, browser 
         const saved = page.waitForResponse(
           (r) => r.url().endsWith('/api/v1/preferences') && r.request().method() === 'PATCH',
         );
-        await main().getByRole('switch', { name: 'Expert mode' }).click();
+        // The switch is in the menu at the bottom of the sidebar (VM-2740).
+        const menu = main().getByTestId('sidebar-menu-button');
+        const expertMode = main().getByRole('menuitemcheckbox', { name: 'Expert mode' });
+        await menu.click();
+        await expertMode.click();
         expect((await saved).ok()).toBe(true);
-        await expect(main().getByRole('switch', { name: 'Expert mode' })).toHaveAttribute('aria-checked', 'false');
+        if (!(await expertMode.isVisible())) await menu.click();
+        await expect(expertMode).toHaveAttribute('aria-checked', 'false');
+        await page.keyboard.press('Escape');
         for (const hidden of ['Pipelines', 'Nodes', 'Integrations', 'Inbox', 'Activity · Jobs · History']) {
           await expect(main().getByRole('link', { name: hidden, exact: true })).toHaveCount(0);
         }
