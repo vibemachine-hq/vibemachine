@@ -11,6 +11,7 @@
  * it off before it commits and pushes.
  */
 import {
+  isStrayBranch,
   API_PREFIX,
   nodeSetting,
   resolveConfig,
@@ -645,20 +646,22 @@ export class TerminalService {
    */
   private ended(s: WorkspaceSession, pushed: TerminalPush['pushed'], errors: string[], actor: string): void {
     this.endWorkspace(s.id);
-    const auto = pushed.some((p) => p.commits > 0) && this.mergeMode(s.project_id) === 'auto' && this.deps.merge;
+    // Commits made outside the terminal branch (VM-2891) may be a dropped try: saved and named, never merged by themselves.
+    const own = pushed.filter((p) => !isStrayBranch(p.branch));
+    const auto = own.some((p) => p.commits > 0) && this.mergeMode(s.project_id) === 'auto' && this.deps.merge;
     this.deps.events?.publish({
       type: 'terminal.closed',
       actor,
       project_id: s.project_id,
       node_id: s.node_id,
       summary: pushed.length
-        ? `terminal ${s.id} ended; pushed ${pushed.map((p) => `${p.branch} of ${p.repo} (${p.commits} commit${p.commits === 1 ? '' : 's'})`).join(', ')}${auto ? '; merging' : ''}`
+        ? `terminal ${s.id} ended; pushed ${pushed.map((p) => `${p.branch} of ${p.repo} (${p.commits} commit${p.commits === 1 ? '' : 's'}${isStrayBranch(p.branch) ? ' made outside the terminal branch, not merged' : ''})`).join(', ')}${auto ? '; merging' : ''}`
         : `terminal ${s.id} ended`,
       data: { terminal_id: s.id, pushed, errors, merge: auto ? 'auto' : 'manual' },
     });
     if (auto) {
       try {
-        this.deps.merge!({ id: s.id, project_id: s.project_id, node_id: s.node_id, pushed });
+        this.deps.merge!({ id: s.id, project_id: s.project_id, node_id: s.node_id, pushed: own });
       } catch (err) {
         this.deps.log?.('terminal merge failed', {
           terminal_id: s.id,

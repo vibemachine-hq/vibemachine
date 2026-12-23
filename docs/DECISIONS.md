@@ -6769,3 +6769,9 @@ the variables a script sets itself: plain values pass, everything else (`read`, 
 option. Tools that read whatever they get (`cat`, `grep`, `stat` …) are not affected. The cost: `sed -n 1p "$f"` with a
 file name read from a pipe needs `--` before it, `sysctl` and `nft` take no variables, and `find "$HOME"` needs the path
 spelled out.
+
+### 2026-12-23 — Commits made in a terminal outside its branch are kept (VM-2891)
+
+The rule of VM-2422 for runs also holds for workspace terminals: HEAD that continues the terminal branch is the terminal
+branch and merges per `terminal.merge`; other commits go to a branch beside it, which the owner merges or deletes. They
+are named among the pushed branches, not as errors, because an error keeps the checkout and tries again.
