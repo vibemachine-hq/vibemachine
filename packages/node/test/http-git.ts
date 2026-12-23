@@ -4,6 +4,7 @@
  * check which credential reached which server. Bind it to a free test port (3101–3119).
  */
 import { spawn, execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 
@@ -16,13 +17,14 @@ export interface HttpGitServer {
 
 /**
  * Serves `root` on `port`; only `user:password` may read and push (anonymous requests get a 401 challenge).
+ * `lfs` (VM-2410): a directory for Git LFS contents; without it the LFS API answers 404 like a server without LFS.
  * `readOnly` (VM-2184): a second credential that may read, and gets 403 on the push service like a read-only token.
  */
 export async function startHttpGit(
   root: string,
   port: number,
   auth: { username: string; password: string },
-  opts: { readOnly?: { username: string; password: string } } = {},
+  opts: { readOnly?: { username: string; password: string }; lfs?: string } = {},
 ): Promise<HttpGitServer> {
   const backend = join(execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim(), 'git-http-backend');
   const seen: string[] = [];
@@ -40,6 +42,32 @@ export async function startHttpGit(
       }
     } else if (given !== expected) {
       res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="git"' }).end();
+      return;
+    }
+    const lfs = /\/info\/lfs\/(.*)$/.exec(url.pathname)?.[1];
+    if (lfs !== undefined) {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        const body = Buffer.concat(chunks);
+        const json = (status: number, value: unknown) =>
+          res.writeHead(status, { 'Content-Type': 'application/vnd.git-lfs+json' }).end(JSON.stringify(value));
+        const oid = /^objects\/([0-9a-f]{64})$/.exec(lfs)?.[1];
+        if (opts.lfs && oid && req.method === 'PUT') {
+          mkdirSync(opts.lfs, { recursive: true });
+          writeFileSync(join(opts.lfs, oid), body);
+          res.writeHead(200).end();
+        } else if (opts.lfs && lfs === 'objects/batch') {
+          const { objects } = JSON.parse(body.toString()) as { objects: { oid: string; size: number }[] };
+          const href = `http://${req.headers.host}${url.pathname.replace(/batch$/, '')}`;
+          json(200, {
+            transfer: 'basic',
+            objects: objects.map((o) =>
+              existsSync(join(opts.lfs!, o.oid)) ? o : { ...o, actions: { upload: { href: `${href}${o.oid}` } } },
+            ),
+          });
+        } else json(404, { message: 'Not found' });
+      });
       return;
     }
     const child = spawn(backend, [], {

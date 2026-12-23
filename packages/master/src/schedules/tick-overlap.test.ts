@@ -1,29 +1,26 @@
 /**
- * VM-2222 (repo-schedule-tick-overlap): ScheduleService.tick reads all due schedules once and runs their actions one
- * after the other. app.ts starts a tick every 30 s without waiting for the last one. When one action takes longer than
- * that (a run start waiting for its node), the next tick fires the schedules behind it, and the first tick then fires
- * them a second time from its old list, also when they were switched off meanwhile.
- * Expected: SPEC 17.38 "fires each enabled schedule whose next_run_at passed **once**"; the comment in tick():
- * "Claim first ... so a slow action is never fired twice".
+ * Ticks of the schedules may overlap: app.ts starts one every 30 s, and a run start that waits for its node can take
+ * longer. Each due schedule still fires once (SPEC §17.38), and one switched off, deleted or moved while the tick waited
+ * does not fire (VM-2402, found by bug hunt VM-2222).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { ScheduleService, SCHEDULE_TICK_MS } from '../../../../packages/master/src/schedules/service.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import type { MasterDatabase } from '../db/index.js';
+import { ScheduleService, SCHEDULE_TICK_MS } from './service.js';
+import { memoryDb } from '../../test/db.js';
 
 const owner = { actor: 'owner', project: null };
 let db: MasterDatabase;
 let t: number;
 
 beforeEach(() => {
-  t = Date.parse('2026-11-27T10:00:00.000Z');
   db = memoryDb();
   db.repos.config.put({ schedule: { timezone: 'UTC' } });
 });
 afterEach(() => db.close());
 
 /** A nightly run start that waits for `started`, and a nightly task, both due at 03:00. */
-function setup() {
+function setup(slug = 'shop') {
+  t = Date.parse('2026-11-27T10:00:00.000Z');
   const tasks: string[] = [];
   let started!: () => void;
   const slow = new Promise<void>((resolve) => (started = resolve));
@@ -42,20 +39,20 @@ function setup() {
       },
     },
   });
-  db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+  db.repos.projects.create({ slug, name: slug });
   service.create(
-    { project: 'shop', name: 'nightly test', cron: '0 3 * * *', action: { kind: 'start_run', mode: 'test' } },
+    { project: slug, name: 'nightly test', cron: '0 3 * * *', action: { kind: 'start_run', mode: 'test' } },
     owner,
   );
   const task = service.create(
-    { project: 'shop', name: 'nightly deps', cron: '0 3 * * *', action: { kind: 'create_task', title: 'Update deps' } },
+    { project: slug, name: 'nightly deps', cron: '0 3 * * *', action: { kind: 'create_task', title: 'Update deps' } },
     owner,
   );
   t = Date.parse('2026-11-28T03:00:10.000Z');
   return { service, tasks, task, started };
 }
 
-describe('VM-2222 schedules due together with a slow one', () => {
+describe('schedules due together with a slow one', () => {
   it('fires each due schedule once although the next tick comes while an action still runs', async () => {
     const { service, tasks, started } = setup();
     const first = service.tick();
@@ -74,6 +71,19 @@ describe('VM-2222 schedules due together with a slow one', () => {
     started();
     await first;
     expect({ tasks, next: db.repos.schedules.get(task.id)!.next_run_at }).toEqual({ tasks: [], next: null });
+  });
+
+  it('does not fire a schedule that was deleted or moved to another time meanwhile', async () => {
+    for (const change of ['delete', 'move'] as const) {
+      const { service, tasks, task, started } = setup(change);
+      const first = service.tick();
+      if (change === 'delete') service.delete(task.id, owner);
+      else service.patch(task.id, { cron: '0 5 * * *' }, undefined, owner);
+      started();
+      await first;
+      expect(tasks, change).toEqual([]);
+      if (change === 'move') expect(db.repos.schedules.get(task.id)!.next_run_at).toBe('2026-11-28T05:00:00.000Z');
+    }
   });
 
   it('control: without a second tick both fire once', async () => {

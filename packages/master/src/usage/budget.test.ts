@@ -173,6 +173,51 @@ describe('BudgetMonitor (task 55)', () => {
     expect(budgetItems().map((i) => i.status)).toEqual(['resolved']);
   });
 
+  /** The owner saves the budget: the bus tells the monitor at once, as in app.ts. */
+  function saveBudget(daily_usd: number | null, layer: 'project' | 'global'): void {
+    setBudget({ daily_usd }, layer === 'project' ? shop : undefined);
+    monitor.onEvent({
+      type: 'config.changed',
+      ...(layer === 'project' ? { project_id: shop.id } : {}),
+      data: { layer, paths: ['budget.daily_usd'] },
+    });
+  }
+
+  it.each([
+    ['project', 20],
+    ['project', null],
+    ['global', 20],
+  ] as const)('%s budget 10, then %s, then 10 again: held again with a new item (VM-2428)', (layer, raised) => {
+    saveBudget(10, layer);
+    spend(running(shop), 12);
+    saveBudget(raised, layer);
+    expect(monitor.holdUntil(project(shop))).toBeNull();
+    expect(budgetItems().map((i) => i.status)).toEqual(['resolved']);
+
+    now += 10 * 60_000;
+    saveBudget(10, layer);
+    const run = running(shop);
+    spend(run, 9);
+    expect(stops.map((s) => s.run)).toContain(run.id);
+    expect(monitor.holdUntil(project(shop))).not.toBeNull();
+    const open = budgetItems().filter((i) => i.status === 'open');
+    expect(open).toHaveLength(1);
+    // One item for the renewed hold; dismissing it lifts that one.
+    monitor.holdUntil(project(shop));
+    expect(budgetItems()).toHaveLength(2);
+    inbox.resolve(open[0]!, { kind: 'owner', actor: 'owner' });
+    expect(monitor.holdUntil(project(shop))).toBeNull();
+  });
+
+  it('a hold the owner dismissed stays lifted when the budget was higher for a while (VM-2428)', () => {
+    saveBudget(10, 'project');
+    spend(running(shop), 12);
+    inbox.resolve(budgetItems()[0]!, { kind: 'owner', actor: 'owner' });
+    saveBudget(20, 'project');
+    saveBudget(10, 'project');
+    expect(monitor.holdUntil(project(shop))).toBeNull();
+  });
+
   it('a budget change lifts the hold item at once, without a scheduler pass (task 327)', () => {
     setBudget({ daily_usd: 0.002 }, shop);
     spend(running(shop), 0.003);
