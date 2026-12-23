@@ -1,6 +1,8 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Repo } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { parseCredential, REMOTE_CREDS_ENV, remoteCredentialsEnv } from './remote-creds.js';
+import { parseCredential, REMOTE_CREDS_ENV, remoteCredentialsEnv, repoCredential } from './remote-creds.js';
 
 const repo = (over: Partial<Repo>): Repo =>
   ({
@@ -44,5 +46,42 @@ describe('remote credentials of generic remotes (task 332)', () => {
     ]);
     expect(errors).toEqual(['gone: secret not found']);
     expect(remoteCredentialsEnv([repo({})], vault)).toEqual({});
+  });
+});
+
+describe('the credential at a repo remote (VM-2429)', () => {
+  const login = { username: 'vibem', password: 'provider' };
+  const of = (over: Partial<Repo>, secret: string | null = 'bot:own') =>
+    repoCredential(repo(over), { reveal: () => secret, provider: async () => login });
+
+  it('own secret, else the provider with provider access, else none', async () => {
+    const own = { username: 'bot', password: 'own' };
+    expect(await of({ credential: 'S', provider_access: true })).toEqual(own);
+    expect(await of({ credential: 'S', provider_access: false })).toEqual(own);
+    expect(await of({ provider_access: true })).toEqual(login);
+    expect(await of({ provider_access: false })).toBeNull();
+    // A secret that is gone never opens the provider's to a repo without access.
+    expect(await of({ credential: 'S', provider_access: false }, null)).toBeNull();
+    expect(await of({ credential: 'S', provider_access: true }, null)).toEqual(login);
+  });
+
+  it('nothing else asks a provider for its credential', () => {
+    const src = join(import.meta.dirname, '..');
+    const direct = readdirSync(src, { recursive: true, encoding: 'utf8' })
+      .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))
+      .flatMap((f) =>
+        readFileSync(join(src, f), 'utf8')
+          .split('\n')
+          .filter((line) => /\.gitCredential\b/.test(line) && !/^\s*\*/.test(line) && !/\bprovider: \(\) =>/.test(line))
+          .map(() => f.replaceAll('\\', '/')),
+      )
+      .sort();
+    // A new reader of a repo goes through `repoCredential`. These four check the remote themselves:
+    expect(direct).toEqual([
+      'api/git.ts', // a remote the provider says it hosts, before its project exists
+      'app.ts', // a remote given as a provider ref (`inspectRemote`)
+      'projects/history.ts', // pushes into a repo the provider just provisioned
+      'runs/dispatch.ts', // node credentials, only for repos with provider access
+    ]);
   });
 });

@@ -40,7 +40,7 @@ This repo is public, so open security holes appear here by task key only. Their 
 | VM-2255 | P1 | security | Security finding, details only in the task until it is fixed | attached to the task | in the task |
 | VM-2270 | P1 | security | Security finding, details only in the task until it is fixed | attached to the task | in the task |
 | VM-2271 | P1 | security | Security finding, details only in the task until it is fixed | attached to the task | in the task |
-| VM-2337 | P1 | nodes / containers left behind, global controller chats | Global controller chats are cut off after about ten minutes: the master takes the container they share for a leftover and stops it, with every chat in it | `repro/nsvc-shared-container-stopped-as-orphan.test.ts` | `01MAF2ZA9VEV2MV8GDYXJT974B` |
+| VM-2337 | P1 | nodes / containers left behind, global controller chats | Global controller chats are cut off after about ten minutes: the master takes the container they share for a leftover and stops it, with every chat in it | `packages/node/test/shared-container-orphan.test.ts` | `01MAF2ZA9VEV2MV8GDYXJT974B` |
 | VM-2338 | P1 | security | Security finding, details only in the task until it is fixed | attached to the task | in the task |
 | VM-2345 | P1 | security | Security finding, details only in the task until it is fixed | attached to the task | in the task |
 | VM-2413 | P1 | security | Security finding, details only in the task until it is fixed | attached to the task | in the task |

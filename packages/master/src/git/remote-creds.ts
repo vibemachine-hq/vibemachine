@@ -31,6 +31,23 @@ export function parseCredential(value: string): { username: string; password: st
 }
 
 /**
+ * What the master authenticates with at an http(s) repo's remote (SPEC §4.2): the repo's own secret, else the project
+ * provider's credential when the repo has `provider_access`, else nothing (anonymous). Every reader of a repo's remote
+ * goes through here; `reveal` returns null for a secret that should count as absent.
+ */
+export async function repoCredential(
+  repo: Pick<Repo, 'credential' | 'provider_access'>,
+  from: {
+    reveal: (name: string) => string | null;
+    provider: () => Promise<{ username: string; password: string } | null | undefined> | undefined;
+  },
+): Promise<{ username: string; password: string } | null> {
+  const own = repo.credential ? from.reveal(repo.credential) : null;
+  if (own !== null) return parseCredential(own);
+  return repo.provider_access ? ((await from.provider()) ?? null) : null;
+}
+
+/**
  * Session env with the credentials of the project's http(s) repos that name one. Unreadable or missing secrets are
  * skipped and reported through `onError` (the node then fetches anonymously and its push fails with git's message).
  */

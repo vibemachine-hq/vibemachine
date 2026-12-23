@@ -54,7 +54,7 @@ import {
   type GitleaksRunner,
   type MirrorScan,
 } from './mirror-scan.js';
-import { parseCredential } from './remote-creds.js';
+import { parseCredential, repoCredential } from './remote-creds.js';
 import type { ProjectGit } from './providers.js';
 import type { SshUpstream } from './ssh-bridge.js';
 import { withSshGit, type SshGitOptions } from './ssh-git.js';
@@ -327,18 +327,16 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
     }
     const reveal = (name: string) => {
       if (!opts.vault) throw new Error('the secrets vault is not available');
-      return parseCredential(opts.vault.reveal(name));
+      return opts.vault.reveal(name);
     };
     // An SSH source's credential is its key (sshSource), not a username/password.
     const source: Creds = viaSsh
       ? null
-      : repo.credential
-        ? reveal(repo.credential)
-        : // The provider's credential only for a repo it hosts for the project (VM-1364); others are fetched anonymously.
-          repo.provider_access
-          ? ((await (opts.gitFor?.forProject(repo.project_id) ?? opts.git).gitCredential?.()) ?? null)
-          : null;
-    const target: Creds = mirror.credential ? reveal(mirror.credential) : null;
+      : await repoCredential(repo, {
+          reveal,
+          provider: () => (opts.gitFor?.forProject(repo.project_id) ?? opts.git).gitCredential?.(),
+        });
+    const target: Creds = mirror.credential ? parseCredential(reveal(mirror.credential)) : null;
 
     await mkdir(opts.cacheDir, { recursive: true });
     const cache = join(opts.cacheDir, `${repo.id}.git`);
