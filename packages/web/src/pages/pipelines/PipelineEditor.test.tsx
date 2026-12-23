@@ -5,7 +5,7 @@ import type { PipelineStep } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { blankDraft, newStep, type Draft } from './model.js';
+import { blankDraft, newStep, parseConditions, parseKv, type Draft } from './model.js';
 import { PipelineEditor } from './PipelineEditor.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -184,5 +184,20 @@ describe('entity links in the editor (VM-2162)', () => {
     expect(html).toContain('href="/nodes/N1"');
     expect(html).toContain('href="/settings/secrets"');
     expect(render(d)).not.toContain('href="/nodes/');
+  });
+});
+
+describe('pipeline editor lines (VM-2580)', () => {
+  it('marks a condition or variable line it cannot read, and keeps its text', () => {
+    const html = render({
+      ...blankDraft(false),
+      vars: parseKv('REGION eu-west-1'),
+      rules: { if: parseConditions('data.branch: main') as never },
+    });
+    expect(html).toMatch(/<textarea aria-label="Conditions" aria-invalid="true"[^>]*>data\.branch: main</);
+    expect(html).toMatch(/<textarea aria-label="Variables" aria-invalid="true"[^>]*>REGION eu-west-1</);
+    expect(text(html)).toContain('Line 1: write path = value');
+    expect(text(html)).toContain('Line 1: write KEY=value');
+    expect(render(blankDraft(false))).not.toContain('aria-invalid="true"');
   });
 });

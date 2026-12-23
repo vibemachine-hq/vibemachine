@@ -25,7 +25,8 @@ import {
   NEW_SEGMENT,
   blankDraft,
   draftOf,
-  kvText,
+  lineProblems,
+  linesProblem,
   parseKv,
   pipelinesBase,
   problemList,
@@ -343,6 +344,8 @@ function PipelineScreen({
     }
   }, [saved, base0, draft]);
   const dirty = !sameDraft(draft, saved);
+  // Lines the form cannot read (VM-2580): Save would drop them, so it waits; a closed step hides its own message.
+  const unread = lineProblems(draft);
   // The last failed save's problems in words, the step names as they were then (VM-1820).
   const [problems, setProblems] = useState<Problem[] | null>(null);
   const save = useMutation({
@@ -395,9 +398,9 @@ function PipelineScreen({
         <span className="ml-auto flex flex-wrap gap-2 max-md:ml-0 max-md:w-full">
           <Button
             kind="primary"
-            disabled={!dirty || save.isPending || yamlInvalid}
+            disabled={!dirty || save.isPending || yamlInvalid || unread.length > 0}
             onClick={() => save.mutate()}
-            title={yamlInvalid ? 'The YAML does not parse' : undefined}
+            title={yamlInvalid ? 'The YAML does not parse' : unread.length ? 'Fix the marked lines first' : undefined}
           >
             {save.isPending ? 'Saving…' : pipeline ? 'Save' : 'Create'}
           </Button>
@@ -423,6 +426,18 @@ function PipelineScreen({
           </Link>
           {', or pick other secrets below.'}
         </p>
+      ) : null}
+      {unread.length ? (
+        <div role="alert" className="rounded-md border border-red/50 px-3 py-2 text-[12px] text-red">
+          <p className="font-semibold">Fix these lines before you save or switch to YAML:</p>
+          <ul className="mt-1 list-disc pl-5">
+            {unread.map((t) => (
+              <li key={t} className="break-words">
+                {t}
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : null}
       {save.error ? (
         <div role="alert" className="rounded-md border border-red/50 px-3 py-2 text-[12px] text-red">
@@ -496,6 +511,7 @@ const CHECK_TONE = { ok: 'green', warn: 'yellow', error: 'red' } as const;
 function TestDialog({ pipeline, onClose }: { pipeline: Pipeline; onClose: () => void }) {
   const qc = useQueryClient();
   const [vars, setVars] = useState('');
+  const problem = linesProblem(parseKv(vars));
   const test = useMutation({
     mutationFn: async () =>
       (await api.ops.testPipeline({
@@ -515,7 +531,7 @@ function TestDialog({ pipeline, onClose }: { pipeline: Pipeline; onClose: () => 
       actions={
         <>
           <Button onClick={onClose}>Close</Button>
-          <Button kind="primary" disabled={test.isPending} onClick={() => test.mutate()}>
+          <Button kind="primary" disabled={test.isPending || problem !== null} onClick={() => test.mutate()}>
             <FlaskConical size={13} aria-hidden="true" /> {plan ? 'Test again' : 'Test'}
           </Button>
         </>
@@ -530,11 +546,17 @@ function TestDialog({ pipeline, onClose }: { pipeline: Pipeline; onClose: () => 
           <span className="text-tx2">Variables for this test (KEY=value per line, optional)</span>
           <textarea
             aria-label="Test variables"
+            aria-invalid={problem ? true : undefined}
             value={vars}
             onChange={(e) => setVars(e.target.value)}
             rows={2}
-            className={`${AREA} font-mono text-[12px]`}
+            className={`${AREA} font-mono text-[12px] aria-[invalid=true]:border-red`}
           />
+          {problem ? (
+            <span role="alert" className="text-[12px] break-words text-red">
+              {problem}
+            </span>
+          ) : null}
         </label>
         {test.error ? (
           <p role="alert" className="break-words text-red">
@@ -597,8 +619,9 @@ function Checks({ checks }: { checks: PipelinePlan['checks'] }) {
 function RunDialog({ pipeline, base, onClose }: { pipeline: Pipeline; base: string; onClose: () => void }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const [vars, setVars] = useState(kvText({}));
+  const [vars, setVars] = useState('');
   const [from, setFrom] = useState('');
+  const problem = linesProblem(parseKv(vars));
   const run = useMutation({
     mutationFn: async () =>
       (await api.ops.runPipeline({
@@ -620,7 +643,7 @@ function RunDialog({ pipeline, base, onClose }: { pipeline: Pipeline; base: stri
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button kind="primary" disabled={run.isPending} onClick={() => run.mutate()}>
+          <Button kind="primary" disabled={run.isPending || problem !== null} onClick={() => run.mutate()}>
             <Play size={13} aria-hidden="true" /> Run
           </Button>
         </>
@@ -640,11 +663,17 @@ function RunDialog({ pipeline, base, onClose }: { pipeline: Pipeline; base: stri
           <span className="text-tx2">Variables for this run (KEY=value per line, optional)</span>
           <textarea
             aria-label="Run variables"
+            aria-invalid={problem ? true : undefined}
             value={vars}
             onChange={(e) => setVars(e.target.value)}
             rows={2}
-            className={`${AREA} font-mono text-[12px]`}
+            className={`${AREA} font-mono text-[12px] aria-[invalid=true]:border-red`}
           />
+          {problem ? (
+            <span role="alert" className="text-[12px] break-words text-red">
+              {problem}
+            </span>
+          ) : null}
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-tx2">Start at</span>

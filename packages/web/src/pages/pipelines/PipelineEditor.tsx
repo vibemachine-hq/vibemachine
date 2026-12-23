@@ -38,6 +38,9 @@ import {
   conditionsText,
   draftFromDoc,
   headersText,
+  lineProblems,
+  linesProblem,
+  linesText,
   kvText,
   yamlErrorParts,
   moveItem,
@@ -147,6 +150,8 @@ export function PipelineEditor({
   // Leaving the YAML view parses it into the draft; a parse error keeps it open with the message.
   const switchTo = async (next: 'form' | 'yaml') => {
     if (next === 'yaml') {
+      // The YAML could not hold a line the form cannot read: it is fixed first (the page lists it, VM-2580).
+      if (lineProblems(draft).length) return;
       const { stringify } = await import('yaml');
       setYamlText(stringify(yamlDoc(draft), { lineWidth: 0 }));
       setYamlError(null);
@@ -262,8 +267,9 @@ export function PipelineEditor({
               <Row label="Variables" help="KEY=value per line; steps get them as environment variables.">
                 <TextLines
                   label="Variables"
-                  value={kvText(draft.vars)}
-                  parse={(t) => set('vars', parseKv(t))}
+                  value={linesText(draft.vars, kvText)}
+                  problem={linesProblem(draft.vars)}
+                  onChange={(t) => set('vars', parseKv(t))}
                   placeholder={'APP_URL=https://app.example.com'}
                 />
               </Row>
@@ -360,47 +366,40 @@ function Switch({
   );
 }
 
-/**
- * A textarea whose text is parsed on every change; it keeps its own text (a half-typed `KEY=` line stays) and takes a
- * new value from outside only when it differs from what its text parses to.
- */
+/** A textarea of lines, parsed by the caller on every change; `problem` names the line that cannot be read (VM-2580). */
 function TextLines({
   label,
   value,
-  parse,
+  onChange,
+  problem = null,
   placeholder,
-  rows = 2,
-  mono = true,
 }: {
   label: string;
   value: string;
-  parse: (text: string) => void;
+  onChange: (text: string) => void;
+  problem?: string | null;
   placeholder?: string;
-  rows?: number;
-  mono?: boolean;
 }) {
-  const [text, setText] = useState(value);
-  const [seen, setSeen] = useState(value);
-  useEffect(() => {
-    if (value !== seen) {
-      setText(value);
-      setSeen(value);
-    }
-  }, [value, seen]);
+  const id = useId();
   return (
-    <textarea
-      aria-label={label}
-      value={text}
-      spellCheck={false}
-      onChange={(e) => {
-        setText(e.target.value);
-        parse(e.target.value);
-      }}
-      onBlur={() => setSeen(value)}
-      rows={Math.max(rows, text.split('\n').length)}
-      placeholder={placeholder}
-      className={mono ? MONO_AREA : AREA}
-    />
+    <>
+      <textarea
+        aria-label={label}
+        aria-invalid={problem ? true : undefined}
+        aria-describedby={problem ? id : undefined}
+        value={value}
+        spellCheck={false}
+        onChange={(e) => onChange(e.target.value)}
+        rows={Math.max(2, value.split('\n').length)}
+        placeholder={placeholder}
+        className={`${MONO_AREA} ${BAD}`}
+      />
+      {problem ? (
+        <p id={id} className="text-[12px] break-words text-red">
+          {problem}
+        </p>
+      ) : null}
+    </>
   );
 }
 
@@ -665,8 +664,9 @@ function RulesSection({ rules, onChange }: { rules: Draft['rules']; onChange: (r
       <Row label="Conditions" help="path = value per line on the trigger's event data; a, b = one of several values.">
         <TextLines
           label="Conditions"
-          value={conditionsText(r.if)}
-          parse={(t) => onChange({ ...r, if: parseConditions(t) as NonNullable<typeof r.if> })}
+          value={linesText(r.if, conditionsText)}
+          problem={linesProblem(r.if)}
+          onChange={(t) => onChange({ ...r, if: parseConditions(t) as NonNullable<typeof r.if> })}
           placeholder="data.labels = deploy"
         />
       </Row>
@@ -1079,8 +1079,9 @@ function StepForm({
       <Row label="Env" help="KEY=value per line, for this step only.">
         <TextLines
           label="Step env"
-          value={kvText(step.env)}
-          parse={(text) => onChange({ ...step, env: parseKv(text) })}
+          value={linesText(step.env, kvText)}
+          problem={linesProblem(step.env)}
+          onChange={(text) => onChange({ ...step, env: parseKv(text) })}
         />
       </Row>
       <Row label="Limits">
@@ -1373,8 +1374,9 @@ function TargetFields({
           <Row label="Headers" help="Name: value per line; secret:NAME sends a vault secret.">
             <TextLines
               label="Headers"
-              value={headersText(t.headers as Record<string, string | { secret: string }> | undefined)}
-              parse={(x) => setT({ headers: parseHeaders(x) })}
+              value={linesText(t.headers as Record<string, string | { secret: string }> | undefined, headersText)}
+              problem={linesProblem(t.headers as object | undefined)}
+              onChange={(x) => setT({ headers: parseHeaders(x) })}
               placeholder="Authorization: secret:DEPLOY_TOKEN"
             />
           </Row>
@@ -1383,7 +1385,7 @@ function TargetFields({
               <TextLines
                 label="Body"
                 value={typeof t.body === 'string' ? t.body : t.body ? JSON.stringify(t.body, null, 2) : ''}
-                parse={(x) => setT({ body: x })}
+                onChange={(x) => setT({ body: x })}
               />
             </Row>
           ) : null}
