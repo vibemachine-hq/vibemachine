@@ -4796,7 +4796,7 @@
   "priority": "2",
   "where": "packages/master/src/nodes/service.ts onMessage(), `run.event`: when ingest() throws, the whole batch is acknowledged and dropped (VM-630). packages/master/src/transcripts/service.ts ingest(): `if (e.seq !== last + 1) break`: the store still waits for the first entry of the dropped batch and refuses everything after it",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/repo-transcript-stops-after-full-disk.test.ts"
+   "packages/master/src/nodes/transcript-gap.test.ts"
   ],
   "fail": "goes on after the disk of the master was full for a moment: expected [ 'before' ] to deeply equal ArrayContaining [ 'before', 'after 1', 'after 2' ]\ngoes on after a power loss of the master that took the last acknowledged line: the same\nBoth controls (no failed write; an ordinary restart) pass.",
   "reach": "Every entry of a transcript has a number, and the master stores only the one that follows the last. Way 1: the master's disk is full for a moment and one append fails. The master tells the node that it has the batch, although it stored nothing, so that one bad entry cannot block the connection. The node deletes the batch. The next entry no longer follows the last stored one and is refused, and so is every later one, also after a restart. Way 2: the master's machine loses power. Transcript lines are not forced to disk, so the last seconds are gone, but they were acknowledged. Sessions on other nodes go on, and their next entries are refused in the same way.",
@@ -5028,8 +5028,7 @@
   "verification": "\n1. Read by a second reader: the list function returns the project rules and the global ones, as its own comment says, and this caller does not filter, while it does filter MCP servers by project. The repro fails for a global rule; the control (a rule of one project holds that project only) passes.\n2. Read by a second reader: neither the loop over MCP servers nor the one over automations looks at the enabled switch. The repro fails for both; the control passes.",
   "dup_check": "See the task.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/cfgx-global-automation-secret-holds-all.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/cfgx-disabled-needs-secrets.test.ts"
+   "packages/master/test/project-secret-needs.test.ts"
   ],
   "paths": [
    "packages/master/src/projects/secret-needs.ts",

@@ -2739,7 +2739,8 @@ export class NodeService {
           : Math.max(...entries.map((e) => e.seq));
       } catch (err) {
         // A batch the master cannot store must not close the channel (VM-630): the node would reconnect and replay the
-        // same entries forever, and every drop ended its runs as lost. Reported, acknowledged and dropped.
+        // same entries forever, and every drop ended its runs as lost. Reported, acknowledged and dropped; the
+        // transcript goes on after the gap (VM-2430).
         this.opts.onError?.(err);
         seq = Math.max(0, ...entries.map((e) => e.seq));
       }

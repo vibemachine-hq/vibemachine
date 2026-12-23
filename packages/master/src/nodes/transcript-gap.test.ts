@@ -1,21 +1,17 @@
-// VM-2222: one transcript write that fails on the master (a full disk) ends the transcript of that run for good. The
-// master acknowledges the batch it could not store, so the node drops it; but the store still waits for the first
-// entry of that batch and refuses every later one as a gap, also when the disk has room again. The same happens when
-// the master's machine loses power: lines it had acknowledged but the disk had not written yet are gone.
-// Expected: what the agent does afterwards is stored. NodeService: a batch that cannot be stored is
-// "Reported, acknowledged and dropped"; TranscriptService: "gap: the node replays from the ack".
+// VM-2430 (from the core bug hunt VM-2222): entries the master lost, on a full disk or by a power loss after their ack,
+// cost those entries only. Real node channel, transcript service, file store and the node's own spool.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PROTOCOL_VERSION } from '../../../../packages/shared/src/index.js';
+import { PROTOCOL_VERSION } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { NodeService, type NodeSocket } from '../../../../packages/master/src/nodes/service.js';
-import { TranscriptService } from '../../../../packages/master/src/transcripts/service.js';
-import { FileTranscriptStore } from '../../../../packages/master/src/transcripts/store.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { TranscriptSpool } from '../../../../packages/node/src/spool.js';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { NodeService, type NodeSocket } from './service.js';
+import { TranscriptService } from '../transcripts/service.js';
+import { FileTranscriptStore } from '../transcripts/store.js';
+import { memoryDb } from '../../test/db.js';
+import { TranscriptSpool } from '../../../node/src/spool.js';
 
 let dir: string;
 let mdb: MasterDatabase;
@@ -111,7 +107,7 @@ describe('the transcript of a run', () => {
     diskFull = false;
     await say('after 1');
     await say('after 2');
-    expect(stored()).toEqual(expect.arrayContaining(['before', 'after 1', 'after 2']));
+    expect(stored()).toEqual(['before', '', 'after 1', 'after 2']);
   });
 
   it('goes on after a power loss of the master that took the last acknowledged line', async () => {
@@ -123,7 +119,7 @@ describe('the transcript of a run', () => {
     await boot();
     await say('after 1');
     await say('after 2');
-    expect(stored()).toEqual(expect.arrayContaining(['before', 'after 1', 'after 2']));
+    expect(stored()).toEqual(['before', '', 'after 1', 'after 2']);
   });
 
   it('control: a restart of the master changes nothing', async () => {

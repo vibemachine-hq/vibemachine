@@ -399,11 +399,13 @@ one project.
   (idempotent by `run_id` + sequence number). Transcripts (task 39, proto 2): every provider output line is one entry
   `{seq, at, line, events}` (seq from 1 per run, no gaps; `events` = the adapter's normalised events), appended to the
   node spool (`$VIBEM_NODE_SPOOL_DIR`, default `~/.local/state/vibemachine/spool`; `<data>/spool` for the in-process
-  node, `/data/spool` in a node container) before it is sent as `run.event {run_id, entries[≤200]}`; the master stores only the next expected seqs
-  (duplicates skipped, a gap stops the batch), redacts them (string by string — the raw line and every string of the
+  node, `/data/spool` in a node container) before it is sent as `run.event {run_id, entries[≤200]}`; the master skips
+  duplicates and, as the node sends in order from the first entry not acknowledged, takes seqs missing before an entry as
+  lost for good: one `error` entry ("transcript entries 5 to 7 lost: …") at the first of them stands in for them, a
+  `health` item is raised once per run, and the transcript goes on (VM-2430); it redacts them (string by string — the raw line and every string of the
   events, never their serialized JSON, VM-630; an entry that still cannot be stored is kept as one `error` event
   "transcript entry dropped: <reason>", reported once per run as a `health` item and acknowledged like any other, and a
-  batch the master cannot store at all is acknowledged and dropped, so one poison entry never closes the channel), appends them to `<data>/transcripts/<run>.jsonl`
+  batch the master cannot store at all, e.g. on a full disk, is acknowledged and dropped, so one poison entry never closes the channel), appends them to `<data>/transcripts/<run>.jsonl`
   (gzip on finalise), sets the run's `session_ref`/`transcript_ref` and answers `run.ack {run_id, seq}`; the node
   replays everything unacknowledged after each `welcome` and drops a closed run once it is fully acknowledged. Bounded (task VM-592): at most 16 MB of unacknowledged entries stay in the node's memory over all runs, older ones are read back from the spool file by byte offset; event strings are cut at 32 KB; the node sends at most 4 MB per run not yet acknowledged (messages ≤ 1 MB) and each `run.ack` sends the next, so a slow or stuck master costs disk, not the agent's heap. Long uptime (task VM-688): the master's and the node's
   per-run in-memory state goes with the run or is capped (activity and input history of the most recently used 200
@@ -5755,7 +5757,8 @@ until the integration exists; `move-git` onto that name then gives the repos it 
 archive without it only the provider named `builtin` was the built-in git — repos of any other provider are connected
 again by URL and their bundles are not pushed, with a note naming them (VM-1545). Missing secrets come with where they are used (`missing_secret_uses`).
 Needs secrets (task VM-1517): a project whose secrets or git provider are missing on this master (repo/mirror
-credentials, secret settings and `{{secret:…}}` references of its config, its MCP servers and automations) is held —
+credentials, secret settings and `{{secret:…}}` references of its config, its MCP servers and automations; not those
+switched off, nor global automations, whose own delivery reports it, VM-2438) is held —
 the scheduler starts nothing and manual starts answer 409 `needs_secrets` naming each and where it is used; controller
 and chat sessions still start — and one inbox item lists them. It clears by itself once all exist and comes back when
 a used secret is deleted (`GET /projects/:id/secret-needs`, `vibem project show`). Import keeps the names of missing
@@ -7630,7 +7633,8 @@ update dependencies", "every Monday at 9 ask me for the weekly review".
   project schedule. Every fire publishes `schedule.fired` (`data.schedule {id, name, cron, action}`), so automation
   rules (§17.11) add scripts or webhooks on top: `when: {events: ["schedule.fired"], if: {"data.schedule.name": "nightly"}}`.
 - **Firing**: the master ticks every 30 s and fires each enabled schedule whose `next_run_at` passed **once** — fires
-  missed while it was down collapse into one catch-up fire — then moves `next_run_at` to the next time after now. The
+  missed while it was down collapse into one catch-up fire — then moves `next_run_at` to the next time after now. A
+  slow action does not hold up the others: the next tick fires them, each still once (VM-2402). The
   action runs as actor `schedule:<id>`; the outcome is kept on the schedule (`last_run_at`, `last_status`
   succeeded/failed/skipped, `last_error`). A failure publishes `schedule.failed` and keeps one open, non-blocking inbox
   item per schedule ("Schedule x failed (n times)"), resolved by its next success. A project that is done, archived

@@ -249,11 +249,18 @@ export class ScheduleService {
     return this.get(id);
   }
 
-  /** Fires every due schedule once and moves it to its next time after now. Never throws. */
+  /**
+   * Fires every due schedule once and moves it to its next time after now. Never throws. Ticks may overlap: a later one
+   * fires what waits behind a slow action of an earlier one.
+   */
   async tick(): Promise<number> {
     const nowIso = new Date(this.now()).toISOString();
     let fired = 0;
-    for (const s of this.repos.schedules.due(nowIso)) {
+    for (const due of this.repos.schedules.due(nowIso)) {
+      // Read again (VM-2402): while an action before it was awaited, the next tick may have fired it, or the owner
+      // changed, switched off or deleted it.
+      const s = this.repos.schedules.get(due.id);
+      if (!s?.enabled || s.next_run_at !== due.next_run_at) continue;
       // Claim first: the next fire moves before the action runs, so a slow action is never fired twice.
       this.repos.schedules.update(s.id, { next_run_at: this.nextRun(s.cron, true) });
       try {

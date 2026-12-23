@@ -1,5 +1,5 @@
 // Transcript storage and ingestion (task 39): seq dedup/gaps, redaction, session_ref, file store gzip, route scopes.
-import { existsSync, statSync } from 'node:fs';
+import { appendFileSync, existsSync, statSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -45,15 +45,41 @@ function fixture() {
 }
 
 describe('TranscriptService.ingest', () => {
-  it('stores consecutive seqs once: replays are skipped, a gap stops the batch, the ack is the last stored seq', () => {
+  it('stores consecutive seqs once: replays are skipped, the ack is the last stored seq', () => {
     const { node, run } = fixture();
     const store = new MemoryTranscriptStore();
     const svc = new TranscriptService({ repos: db.repos, store });
     expect(svc.ingest(node.id, run.id, [entry(1), entry(2)])).toBe(2);
     expect(svc.ingest(node.id, run.id, [entry(1), entry(2), entry(3)])).toBe(3); // replay overlapping the stored
-    expect(svc.ingest(node.id, run.id, [entry(5), entry(6)])).toBe(3); // gap: nothing stored
-    expect(svc.ingest(node.id, run.id, [entry(3), entry(4), entry(6)])).toBe(4);
+    expect(svc.ingest(node.id, run.id, [entry(3), entry(4)])).toBe(4);
     expect(store.read(run.id, 0, 100).map((e) => e.seq)).toEqual([1, 2, 3, 4]);
+  });
+
+  it('goes on after entries that are gone, one error entry in their place, reported once per run (VM-2430)', () => {
+    const { node, run } = fixture();
+    const store = new MemoryTranscriptStore();
+    const raised: string[] = [];
+    const health = { raise: (i: { key: string }) => (raised.push(i.key), { item: {} as never, created: true }) };
+    const svc = new TranscriptService({ repos: db.repos, store, health });
+    svc.ingest(node.id, run.id, [entry(1, [{ kind: 'tool', name: 'Bash' }])]);
+    svc.activity(run.id);
+    expect(svc.ingest(node.id, run.id, [entry(5), entry(6, [{ kind: 'tool', name: 'Read' }])])).toBe(6);
+    expect(svc.ingest(node.id, run.id, [entry(8)])).toBe(8);
+    expect(store.read(run.id, 0, 100).map((e) => [e.seq, e.line])).toEqual([
+      [1, 'line 1'],
+      [2, ''],
+      [5, 'line 5'],
+      [6, 'line 6'],
+      [7, ''],
+      [8, 'line 8'],
+    ]);
+    const errors = svc.read(run.id).items.flatMap((i) => ('events' in i ? i.events : []));
+    expect(errors.filter((e) => e.kind === 'error').map((e) => (e as { message?: unknown }).message)).toEqual([
+      'transcript entries 2 to 4 lost: the master could not keep them',
+      'transcript entry 7 lost: the master could not keep them',
+    ]);
+    expect(svc.activity(run.id).last_tool?.name).toBe('Read');
+    expect(raised).toEqual([`transcript-entry-dropped:${run.id}`]);
   });
 
   it("drops entries of unknown runs and of another node's run, acknowledging them", () => {
@@ -257,6 +283,25 @@ describe('FileTranscriptStore', () => {
     again.append(id, [entry(3)]);
     expect(again.read(id, 0, 10).map((e) => e.seq)).toEqual([1, 2, 3]);
     expect(() => store.append('../etc/passwd', [entry(1)])).toThrow(/invalid run id/);
+  });
+
+  it('a write cut short by a full disk leaves nothing of the batch behind (VM-2430)', () => {
+    const dir = join(tmp, 'transcripts');
+    const id = '01JABCDEFGHJKMNPQRSTVWXYZ2';
+    let full = false;
+    // A full disk takes only the first entry and a half.
+    const store = new FileTranscriptStore(dir, (file, text, opts) => {
+      if (!full) return appendFileSync(file, text, opts);
+      appendFileSync(file, text.slice(0, text.indexOf('\n') + 20), opts);
+      throw new Error('ENOSPC: no space left on device, write');
+    });
+    store.append(id, [entry(1)]);
+    full = true;
+    expect(() => store.append(id, [entry(2), entry(3)])).toThrow('ENOSPC');
+    full = false;
+    expect(new FileTranscriptStore(dir).lastSeq(id)).toBe(1);
+    store.append(id, [entry(4)]);
+    expect(store.read(id, 0, 10).map((e) => e.seq)).toEqual([1, 4]);
   });
 
   it('keeps the directory 0700 and transcript files 0600 regardless of the umask (task 231)', () => {

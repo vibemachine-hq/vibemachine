@@ -118,6 +118,81 @@ describe('needs secrets (VM-1517)', () => {
     expect(openItems(dst, project.id)).toHaveLength(1);
   });
 
+  // VM-2438: only what the project uses holds it.
+  const secret = async (name: string) =>
+    expect((await dst.call('POST', '/secrets', { name, value: 'shop-value-0001' })).status).toBe(201); // secret-scan: allow (fake)
+  const dropSecret = async (name: string) => expect((await dst.call('DELETE', `/secrets/${name}`)).status).toBe(200);
+  const newProject = async (name: string, key_prefix: string) =>
+    (await dst.call<Project>('POST', '/projects', { name, key_prefix })).body;
+  const missingOf = async (p: Project) =>
+    (await dst.call<ProjectSecretNeeds>('GET', `/projects/${p.id}/secret-needs`)).body.missing;
+  const startError = async (p: Project) =>
+    (await dst.call<{ error?: { code: string } }>('POST', `/projects/${p.id}/runs`, { mode: 'dev' })).body.error?.code;
+  const webhook = async (project?: Project) => {
+    const res = await dst.call<{ id: string }>('POST', '/automations', {
+      ...(project ? { project: project.id } : {}),
+      name: 'notify',
+      when: { events: ['milestone.done'] },
+      then: { kind: 'webhook', url: 'https://hooks.example.com/x', secret: 'SHOP_HOOK' },
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    return res.body.id;
+  };
+
+  it('switching off the MCP server or automation that misses its secret clears the hold (VM-2438)', async () => {
+    const p = await newProject('Shop', 'SH');
+    await secret('SHOP_MCP_TOKEN');
+    await secret('SHOP_HOOK');
+    const server = await dst.call('POST', '/mcp', {
+      name: 'shop-tools',
+      transport: 'http',
+      url: 'https://mcp.example.com/sse',
+      headers: { Authorization: 'Bearer {{secret:SHOP_MCP_TOKEN}}' },
+      project: p.id,
+    });
+    expect(server.status, JSON.stringify(server.body)).toBe(200);
+    const rule = await webhook(p);
+    await dropSecret('SHOP_MCP_TOKEN');
+    await dropSecret('SHOP_HOOK');
+    expect(await missingOf(p)).toEqual([
+      { name: 'SHOP_HOOK', kind: 'secret', where: ['automation notify'] },
+      { name: 'SHOP_MCP_TOKEN', kind: 'secret', where: ['MCP server shop-tools'] },
+    ]);
+    expect(await startError(p)).toBe('needs_secrets');
+
+    expect((await dst.call('PATCH', `/automations/${rule}`, { enabled: false })).status).toBe(200);
+    expect(openItems(dst, p.id).map((i) => i.title)).toEqual(['Shop needs secrets: SHOP_MCP_TOKEN']);
+    expect((await dst.call('PATCH', '/mcp/shop-tools', { enabled: false })).status).toBe(200);
+    expect(await missingOf(p)).toEqual([]);
+    expect(openItems(dst, p.id)).toEqual([]);
+    expect(await startError(p)).not.toBe('needs_secrets');
+
+    // Switching it on again, or naming another missing secret, still needs the secret.
+    const patch = async (body: object) =>
+      (await dst.call<{ error?: { message: string } }>('PATCH', '/mcp/shop-tools', body)).body.error?.message;
+    expect(await patch({ enabled: true })).toContain('SHOP_MCP_TOKEN');
+    expect(await patch({ headers: { Authorization: 'Bearer {{secret:OTHER_TOKEN}}' } })).toContain('OTHER_TOKEN');
+    await secret('SHOP_MCP_TOKEN');
+    expect(await patch({ enabled: true })).toBeUndefined();
+    await dropSecret('SHOP_MCP_TOKEN');
+    expect(openItems(dst, p.id).map((i) => i.title)).toEqual(['Shop needs secrets: SHOP_MCP_TOKEN']);
+  });
+
+  it('a global automation without its secret holds no project; a project rule only its own (VM-2438)', async () => {
+    const [shop, blog] = [await newProject('Shop', 'SH'), await newProject('Blog', 'BL')];
+    await secret('SHOP_HOOK');
+    await webhook();
+    await dropSecret('SHOP_HOOK');
+    expect([await startError(shop), await startError(blog)]).not.toContain('needs_secrets');
+    expect([...openItems(dst, shop.id), ...openItems(dst, blog.id)]).toEqual([]);
+
+    await secret('SHOP_HOOK');
+    await webhook(shop);
+    await dropSecret('SHOP_HOOK');
+    expect(await startError(shop)).toBe('needs_secrets');
+    expect(await startError(blog)).not.toBe('needs_secrets');
+  });
+
   it('a project with everything in place is not held', async () => {
     const p = (await dst.call<Project>('POST', '/projects', { name: 'Plain', key_prefix: 'PL' })).body;
     expect((await dst.call<ProjectSecretNeeds>('GET', `/projects/${p.id}/secret-needs`)).body).toEqual({

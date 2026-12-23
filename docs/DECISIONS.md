@@ -6585,6 +6585,14 @@ before the update have none: their first pass only notes it, so a move made in t
 not taken over. An issue filed directly in a status mapped to ready still makes its trusted task ready, as before; for one
 taken in by a card the owner's answer decides.
 
+### 2026-12-23 — A transcript goes on after entries the master lost (VM-2430)
+
+The master acknowledges a batch it cannot store (VM-630), and a power loss can take lines it had acknowledged. It still
+waited for the first of them, so the run's transcript, usage and limits ended there. The node sends in order from the
+first entry not acknowledged, so a gap in front of an entry never fills: it is now marked by one error entry and
+accepted. Not acknowledging on a full disk would lose nothing, but the node sends a batch again only after a reconnect;
+that needs a protocol change and is left out.
+
 ### 2026-12-23 — Commits a run made outside its run branch are kept (VM-2422)
 
 An agent that starts a feature branch or ends on a detached HEAD lost its commits: the node reads only the run branch.
