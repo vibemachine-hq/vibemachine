@@ -664,6 +664,7 @@ describe('global settings (task 326)', () => {
       provider: 'gitea',
       kinds: ['git'],
       enabled: true,
+      capabilities: { items: [], detected_at: null },
       url: 'http://gitea.lan:3000',
       auth: { method: 'token', secret: 'GITEA_TOKEN', username: null, extra: {} },
       settings: {},
