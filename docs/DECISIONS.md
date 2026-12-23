@@ -6559,3 +6559,12 @@ run ended. The pass now resumes it itself, ordered like its project (priority, t
 project's new runs. Reserving a slot for the minute check was the other way; it leaves slots empty and needs the same
 order twice. A better project priority still goes first, so a kept run of a low-priority project may wait longer. The
 minute check stays: it ends sessions after 36 h and resumes them while the scheduler is off.
+
+### 2026-12-23 — A tracker issue moves its task only when the issue itself moved (VM-2426)
+
+The status sync compared the issue's mapped status with the task's. Those differ for good where no tracker status stands
+for the task's (Jira's To Do is backlog and ready alike, blocked has none), so untouched issues pulled ready and blocked
+tasks back. The link now keeps the issue's own last status (`remote_status`) and only a change of it counts. Links from
+before the update have none: their first pass only notes it, so a move made in the tracker right around the update is
+not taken over. An issue filed directly in a status mapped to ready still makes its trusted task ready, as before; for one
+taken in by a card the owner's answer decides.

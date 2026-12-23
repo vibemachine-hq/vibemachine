@@ -311,6 +311,11 @@ export const GitLink = named(
     intake_reason: z.string().nullable(),
     /** Issues: the task status already reported on the issue (done/cancelled), so it is reported once. */
     reported: z.string().nullable(),
+    /**
+     * Issues of a tracker: the task status the issue's own status mapped to when both were last compared (VM-2426); the
+     * task follows the issue only once this changes. Null = not compared yet, and for git issues.
+     */
+    remote_status: z.string().nullable(),
     created_at: z.string(),
     updated_at: z.string(),
   }),
