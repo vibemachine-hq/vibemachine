@@ -121,6 +121,8 @@ export interface ConfigPatchOptions {
   restore?: {
     summary: string;
     projectFields?: Partial<Pick<Project, 'name' | 'description' | 'priority' | 'definition_of_done'>>;
+    /** Run every check, write nothing (the plan of a history undo, VM-2859). */
+    checkOnly?: boolean;
   };
 }
 
@@ -611,7 +613,8 @@ export class ConfigService {
   }
 
   /** History stores complete layers. Keep missing keys absent and explicit nulls intact while applying the
-   * same validation, permission checks, audit and notifications as PATCH (VM-2025). */
+   * same validation, permission checks, audit and notifications as PATCH (VM-2025). `checkOnly` runs the checks (they
+   * throw as in PATCH) and writes nothing (VM-2859). */
   restoreLayer(
     snapshot: JsonObject,
     actor: string,
@@ -620,6 +623,7 @@ export class ConfigService {
     why: string,
     project?: Project,
     projectFields?: NonNullable<ConfigPatchOptions['restore']>['projectFields'],
+    checkOnly = false,
   ): void {
     const layer = project ? 'project' : 'global';
     const doc = migrateDangerSwitches(snapshot, layer, this.now()).doc as JsonObject;
@@ -628,6 +632,7 @@ export class ConfigService {
       restore: {
         summary: project ? `config of ${project.name} ${why}` : `global config ${why}`,
         ...(projectFields ? { projectFields } : {}),
+        ...(checkOnly ? { checkOnly } : {}),
       },
     };
     if (project) this.patchProject(project, doc, actor, undefined, {}, writer, undefined, opts);
@@ -681,6 +686,7 @@ export class ConfigService {
         ...this.limitsCheck(paths, { global: next as ConfigOverrides }, opts),
         ...retiredModelNotices(next),
       ];
+      if (opts.restore?.checkOnly) return this.global(view);
       if (paths.length > 0 || opts.restore) {
         this.repos.config.put(next, opts.reason);
         const event = this.opts.events?.publish({
@@ -927,6 +933,7 @@ export class ConfigService {
         // A layer that still names a retired model says so on every save (VM-1725).
         ...retiredModelNotices(next),
       ];
+      if (opts.restore?.checkOnly) return this.project(current, view);
       let updated = current;
       if (paths.length > 0 || opts.restore) {
         updated =

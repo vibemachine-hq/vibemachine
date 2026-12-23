@@ -69,6 +69,10 @@ const DELETE_ROUTE = { task: 'deleteTask', milestone: 'deleteMilestone' } as con
 const TASK_FIELD_CAPABILITY = { priority: 'tasks.priority', depends_on: 'tasks.depends_on' } as const;
 const REVERT_CAPABILITY = 'tasks.history_revert';
 
+/** The 409 of a config write that grants dangerous permissions without `confirm_danger` (VM-900). */
+const isDangerousGrant = (err: unknown): err is HttpError =>
+  err instanceof HttpError && (err.details as { reason?: string } | undefined)?.reason === 'dangerous_grant';
+
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /**
@@ -317,6 +321,31 @@ export class HistoryService {
     return RESTORED[entity].every((f) => !(f in data) || same(current[f], data[f]));
   }
 
+  /** The checks of `PATCH /config` on a config layer an undo restores (VM-2859): throws what applying it would. */
+  private assertConfigRestorable(
+    entity: HistoryEntity,
+    id: string,
+    data: JsonObject,
+    grant: Grant | null,
+    who: TaskActor,
+    confirmDanger = false,
+  ): void {
+    const field = entity === 'config' ? 'data' : 'config_overrides';
+    if ((entity !== 'config' && entity !== 'project') || !(field in data)) return;
+    const project = entity === 'project' ? this.repos.projects.get(id) : undefined;
+    if (entity === 'project' && !project) return;
+    this.opts.config.restoreLayer(
+      (data[field] ?? {}) as JsonObject,
+      who.actor,
+      this.opts.writer(grant, project?.id ?? null),
+      confirmDanger,
+      'undo check',
+      project,
+      undefined,
+      true,
+    );
+  }
+
   /** Writes a snapshot's restorable fields as a new version and announces it. */
   private apply(
     entity: HistoryEntity,
@@ -444,7 +473,8 @@ export class HistoryService {
    * Undo everything `actor` changed in [since, until] (SPEC §17.18): per entity, back to the version before the
    * actor's first change in the range; entities the actor created are deleted (tasks, milestones). Entities changed
    * by someone else afterwards, or deleted since, are skipped, and so is what the caller may not change through the
-   * entity's own route. `dry_run` (default) only returns the plan.
+   * entity's own route (config: also the per-key rules of `PATCH /config`, VM-2859).
+   * `dry_run` (default) only returns the plan.
    */
   undo(input: HistoryUndo, grant: Grant | null, who: TaskActor): HistoryUndoResult {
     const dryRun = input.dry_run ?? true;
@@ -468,13 +498,17 @@ export class HistoryService {
         if (other) return { ...base, action: 'skip' as const, reason: `changed by ${other.actor} afterwards` };
         const last = later.at(-1) ?? rec;
         if (last.op === 'delete') return { ...base, action: 'skip' as const, reason: 'deleted' };
-        /** Why the caller may not do it (skipped), or that the owner is asked first when it is applied. */
+        /** Why the caller may not do it (skipped), or what the owner has to approve or confirm when it is applied. */
         const check = (data: JsonObject | null): { refused?: string; asks?: string } => {
           try {
             this.assertAllowed(rec.entity, rec.entity_id, rec.project_id, data, grant, who);
+            if (data) {
+              this.assertConfigRestorable(rec.entity, rec.entity_id, data, grant, who, input.confirm_danger);
+            }
             return {};
           } catch (err) {
-            if (err instanceof AskRequired) {
+            // Only the owner can confirm a dangerous grant (`confirm_danger`); for anyone else it is a refusal.
+            if (err instanceof AskRequired || (grant?.kind === 'owner' && isDangerousGrant(err))) {
               if (!dryRun) throw err;
               return { asks: err.message };
             }
