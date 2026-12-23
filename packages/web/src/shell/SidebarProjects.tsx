@@ -336,14 +336,15 @@ export function SidebarProjects({
   });
 
   // Every answer first: rows arriving one by one would move things (task 369's zero shift). A master without
-  // preferences or an inbox error just shows no pins / badges.
-  const prefsReady = prefs.data !== undefined || prefs.isError;
+  // preferences or an inbox error just shows no pins / badges, also while they are read again (VM-2730: a pin pressed
+  // after a failed read reads them first; the list must not vanish under the pointer).
+  const prefsReady = prefs.isFetched;
   const inboxReady = inbox.data !== undefined || inbox.isError;
   if (!projects.data || !runs.data || !prefsReady || !inboxReady) return null;
   const counts = inbox.data ?? {};
   const currentMatch = /^\/projects\/([^/]+)/.exec(pathname)?.[1];
   const open = currentMatch ? decodeURIComponent(currentMatch) : null;
-  const opts = { pinned: prefs.data?.pinned_projects ?? [], recent };
+  const opts = { pinned: pins.pinned, recent };
   const first = sidebarProjects(projects.data, runs.data, SIDEBAR_PROJECTS, open, opts);
   const pinned = first.pinned;
   const pinnedIds = new Set(pinned.map((p) => p.id));

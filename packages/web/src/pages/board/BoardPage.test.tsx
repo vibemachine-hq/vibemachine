@@ -15,6 +15,7 @@ import {
   clampDrawerWidth,
   DRAWER_DEFAULT_WIDTH,
   DRAWER_MIN_WIDTH,
+  NotePrompt,
   parseDrawerWidth,
   taskInboxKey,
   taskPageHref,
@@ -638,5 +639,23 @@ describe('task drawer width and the standalone task page (VM-1017)', () => {
     const html = render('/projects/shop/tasks/SH-404', client(), <TaskPage project={project} taskRef="SH-404" />);
     expect(html).toContain('SH-404');
     expect(html).toContain('Loading…');
+  });
+});
+
+describe('NotePrompt', () => {
+  const prompt = (props: { busy?: boolean; error?: string | null }) =>
+    render(
+      '/projects/shop/board',
+      client(),
+      <NotePrompt task={tasks[1]!} action="block" onCancel={() => {}} onConfirm={() => {}} {...props} />,
+    );
+
+  it('shows why the action failed and can be sent again; while it is on its way it cannot (VM-2721)', () => {
+    const failed = prompt({ error: 'Stale version: expected 1, current is 2.' });
+    expect(failed).toMatch(/role="alert"[^>]*>Stale version: expected 1, current is 2\./);
+    expect(failed).not.toContain('disabled=""');
+    const busy = prompt({ busy: true });
+    expect(busy).toMatch(/<button[^>]*disabled=""[^>]*>Block<\/button>/);
+    expect(busy).not.toContain('role="alert"');
   });
 });

@@ -7756,7 +7756,9 @@ same: **pinned projects** and the **interface mode** (simple / expert, VM-1779).
   the Projects list row menu ("⋯"), the sidebar item's context menu (right-click, Shift+F10) and Ctrl K ("Pin project" /
   "Unpin project"). Active, paused and done projects can be pinned; archived and trashed ones drop out automatically
   (left out of the answer at once, removed from the stored list on the next write — a project restored before that
-  write shows up pinned again).
+  write shows up pinned again). A write sends the whole list, so the UI never writes from a list it does not know: a pin
+  pressed while the preferences load, or after their read failed, reads them first and is added to the pins that exist
+  (VM-2730); when that read fails nothing is written.
 - **Sidebar**: a "Pinned" group at the top of the project list in the owner's order — reorder by dragging (pointer,
   long-press on touch, the board's drag & drop) or Alt+↑/↓ / the context menu's Move up/down — each row with status dot,
   the live run's mode and the open-inbox badge. Below it "Recent": the other active/paused projects, recently opened in
