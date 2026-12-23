@@ -70,6 +70,8 @@ export const NodeUpdateRequest = named(
   z.strictObject({
     /** Update even when nothing differs, and without waiting for running runs to end (they are lost). */
     force: z.boolean().optional(),
+    /** Update even when nothing differs, but wait for running runs as usual (VM-2570; implied by `force`). */
+    reinstall: z.boolean().optional(),
     /**
      * Drain with "Finish and stop" (VM-1713): the running task runs are asked to finish their current task, take no
      * new one and end; the update waits for them (ignored with `force`).

@@ -1438,7 +1438,7 @@ channel (`latest`, `stable`, `off`) is updated by hand.
 [--force] [--wait] (UI: VM-464) moves a node to the master's own image as a job `node.update`. Offered (`Node.update`)
 when the node's protocol, version or build commit differs from the master's, when the master refused it for a
 protocol mismatch, or when it lacks the master's run image (`VIBEM_RUN_IMAGE`, from its inventory); `force` updates
-anyway. The master's in-process node is never updated (`hello.capabilities.in_process`: a no-op job). Images (VM-1581):
+anyway without waiting for active runs, `reinstall` (VM-2570, the UI's *Update anyway*) updates anyway and waits for them. The master's in-process node is never updated (`hello.capabilities.in_process`: a no-op job). Images (VM-1581):
 the published refs the master runs itself, `VIBEM_IMAGE` and `VIBEM_RUN_IMAGE` (GHCR, digest-pinned, multi-arch,
 pulled anonymously); nothing is looked up or built in a registry. A master on a local (unpublished) build answers 409
 `local_build` ("this master runs a local build … nodes are updated with the deploy scripts") and builds nothing. The node is cordoned and its active runs awaited (`force` does not wait; up to 6 h) — except the runs its heartbeat lists as `adoptable_runs` (VM-1661: Docker runs the restarted node re-adopts, §6.1 step 4), which go on across the update; only runs the node cannot re-adopt (an attached browser session, an interactive session

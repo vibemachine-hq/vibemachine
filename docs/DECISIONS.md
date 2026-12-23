@@ -6783,3 +6783,11 @@ files, because run containers cannot use the `127.0.0.1` fallback. Clone URLs ar
 would stop matching the provider; the master moves them itself, but only its own repos on a loopback host and its own
 port. A change from one LAN address to another is still the owner's to make: the old address may be another master's.
 On a Mac without Docker nothing is written, as host runs work over loopback and laptops change networks.
+
+### 2026-12-23 — *Update anyway* waits for active runs: `reinstall` next to `force` (VM-2570)
+
+`force` of `POST /nodes/:id/image-update` means two things: update when nothing differs, and do not wait for active runs.
+The dialog therefore preselected it on an up-to-date node, and without it the master refused (409 `up_to_date`), so no
+update of such a node could wait. `reinstall` is the first half alone; *Update anyway* sends it, and Force in the dialog
+only means "do not wait" and is never preselected. The dialog counts the runs the restarted node re-adopts (VM-1661)
+apart: they go on either way.

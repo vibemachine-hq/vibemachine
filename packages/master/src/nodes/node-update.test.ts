@@ -641,6 +641,16 @@ describe('NodeUpdates job', () => {
     inventoryImages = [{ tags: [RUN_LOCAL], labels: {} }];
     expect(reason(() => updates.enqueue(jobs, node.id, {}, 'owner'))).toBe('up_to_date');
     expect(reason(() => updates.enqueue(jobs, node.id, { force: true }, 'owner'))).toBe('ok');
+    // Reinstall (VM-2570): nothing differs either, but the job still waits for the active runs.
+    let params: unknown;
+    const queue = {
+      enqueue: (j: { params: unknown }) => {
+        params = j.params;
+        return { job: { id: 'J' } };
+      },
+    } as unknown as JobService;
+    expect(reason(() => updates.enqueue(queue, node.id, { reinstall: true }, 'owner'))).toBe('ok');
+    expect(params).toMatchObject({ force: false });
     conn = null;
     expect(reason(() => updates.enqueue(jobs, node.id, { force: true }, 'owner'))).toBe('not_connected');
   });
