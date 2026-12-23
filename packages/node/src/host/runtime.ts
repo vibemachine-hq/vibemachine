@@ -302,7 +302,7 @@ function unitExit(
   show: Readonly<Record<string, string>>,
   written: number | null,
 ): { exitCode: number | null; signal?: string } {
-  if (show.LoadState !== 'loaded' || !show.ExecMainCode) return { exitCode: written };
+  if (show.LoadState === 'not-found' || !show.ExecMainCode) return { exitCode: written };
   const status = Number(show.ExecMainStatus);
   if (show.ExecMainCode === '1') return { exitCode: status };
   if (show.ExecMainCode === '2' || show.ExecMainCode === '3') {
@@ -340,9 +340,13 @@ interface UnitState {
 
 const RUNNING_STATES = new Set(['active', 'activating', 'deactivating', 'reloading']);
 
-/** Whether a unit runs by systemd's answer; no answer (null) says nothing about it, so it counts as running. */
+/**
+ * Whether a unit runs by systemd's answer; no answer (null) says nothing about it, so it counts as running. Not by its
+ * LoadState: after a `daemon-reload` a unit that runs on can be `error` (systemd 252 cannot read a transient unit's
+ * command line of several lines back, VM-2418). A unit that is gone is `inactive`.
+ */
 const isRunning = (show: Readonly<Record<string, string>> | null) =>
-  !show || (show.LoadState === 'loaded' && RUNNING_STATES.has(show.ActiveState ?? ''));
+  !show || RUNNING_STATES.has(show.ActiveState ?? '');
 
 /** What {@link unitExit} reads. */
 const EXIT_PROPS = ['Result', 'ExecMainCode', 'ExecMainStatus'];
@@ -714,7 +718,7 @@ export class HostRuntime implements Runtime {
     while (Date.now() < deadline) {
       const s = await this.show(unit, ['ActiveState']);
       // Gone again: it ran and ended (exit 0 unloads it).
-      if (s && (s.LoadState !== 'loaded' || STARTED_STATES.has(s.ActiveState ?? ''))) {
+      if (s && (s.LoadState === 'not-found' || STARTED_STATES.has(s.ActiveState ?? ''))) {
         up = true;
         break;
       }

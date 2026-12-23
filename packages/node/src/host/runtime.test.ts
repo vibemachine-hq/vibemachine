@@ -760,6 +760,21 @@ describe('HostRuntime and failed systemctl calls (VM-2418)', () => {
     ]);
   });
 
+  it('a unit systemd cannot read back after a daemon-reload (LoadState error) runs on until it ends', async () => {
+    let shows = 0;
+    systemd = killableSystemd(() => (++shows > 2 ? { LoadState: 'error' } : {}));
+    const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands: systemd.commands });
+    const gate = join(dir, 'go');
+    const h = await rt.start({ ...base, argv: ['sh', '-c', `until [ -e ${gate} ]; do sleep 0.02; done; exit 3`] });
+    let ended = false;
+    void h.wait().then(() => (ended = true));
+    await until(() => ended || shows > 5);
+    expect({ ended, alive: alive() }).toEqual({ ended: false, alive: 1 });
+    expect((await rt.list()).map((u) => u.state)).toEqual(['running']);
+    await writeFile(gate, '');
+    expect((await h.wait()).exitCode).toBe(3);
+  });
+
   it('a start keeps the secrets file until systemd says that the unit runs', async () => {
     const { commands, left } = flaky();
     const secrets = join(dir, 'runs', hostUnitName(base.runId), 'secrets.env');
