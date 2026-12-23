@@ -5725,7 +5725,8 @@ describe('salvage of lost runs after a node restart (VM-155)', () => {
       second.attach({ ...channel, requestSecrets: () => Promise.resolve(freshCreds) });
       expect(await second.adoptRuns()).toEqual([RUN]);
       await until(() => second.adoptableRuns().length === 1);
-      await second.input(RUN, 'hello again');
+      // Its record is written a moment before the session takes input.
+      await vi.waitFor(() => second.input(RUN, 'hello again'), { timeout: 5000, interval: 5 });
       expect(boxes.boxes.get('c1')!.input.at(-1)).toContain('hello again');
       boxes.finish('c1', 0);
       await until(() => second.activeRuns().length === 0);

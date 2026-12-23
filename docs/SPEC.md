@@ -2214,6 +2214,12 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
    The adoption state of a host run names its unit and the byte offsets of both files the transcript has
    (`cursor`); a re-adopting node reads on from there (no repeated lines) and keeps the unit's terminals (its user and
    workspace). The unit's state file keeps what `exec` needs (user, cwd, plain env; no secrets).
+   **What a session waits for (VM-2287):** the adoption state also has the background jobs and subagents still running,
+   the planned wake-up, whether the agent wrote its run summary, whether its stdin is closed already, and whether it is
+   in a turn it started itself; the owner's pause and changed CPU and memory limits, and those of the load shedder. A
+   re-adopted session that waits keeps its input open as before the restart; the longest hold for a job counts anew from
+   the take-over, and a wake-up that came while the agent was down counts as due then. A paused run stays paused until
+   Resume. Pause and limits are written at once, not with the next output.
    Not adopted, and reaped + salvaged as before: runs with an attached browser session (it lives in the node process),
    interactive sessions without a stdin relay (they resume from idle), runs of a runtime whose sessions are node
    child processes (the macOS host runtime), and runs whose container or unit is gone. The heartbeat lists the
