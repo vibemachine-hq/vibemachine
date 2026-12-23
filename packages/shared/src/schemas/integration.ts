@@ -443,7 +443,7 @@ const IntegrationSettings = z.record(z.string().min(1).max(100), z.unknown());
  * `auth_header` as `auth_prefix` + secret. stdio form (`transport: stdio`): `command` + `args` run in a memory-capped
  * sidecar container of the run image on a node (`node`, empty = any connected node), outside every run container, with
  * the credential in its env as `credential_env`; `env` holds plain values only. `modes` are the run modes that get it;
- * `tool_allowlist` (empty = every tool) narrows its tools; `write_tools` off hides tools not annotated read-only.
+ * `tool_allowlist` (empty = every tool, resources and prompts too) narrows it to these tools; `write_tools` off hides tools not annotated read-only.
  * Per-run tokens are a later form (not accepted yet).
  */
 export const IntegrationMcpHttpServer = named(

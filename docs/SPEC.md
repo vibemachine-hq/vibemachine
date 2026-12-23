@@ -8330,7 +8330,9 @@ kept only in the master's memory; a row without the App refuses the form; the ad
   credentials. Preferred form: a **master-side proxy** — the master connects to the server (a remote http server with
   the credential added by the master; a stdio server in a memory-capped sidecar container on a node, outside every run
   container) and exposes it to runs at `/integrations/:id/mcp` (Streamable HTTP, run-token auth), filtering tools by
-  the allowlist and the run's permissions and auditing each call like an op. The integration appears in the MCP
+  the allowlist and the run's permissions and auditing each call like an op. Every message that can bring the server's
+  text is such a call (`resources/read`, `prompts/get`, methods the proxy does not know; not connecting, pings,
+  notifications and lists); with a tool allowlist only its tools are served. The integration appears in the MCP
   catalog as a generated read-only entry (`source: integration:<name>`) that `mcp.<mode>` selects like any other;
   turning the toggle off removes it from new runs. **Exception**: a server that must run inside the container with the
   token gets a short-lived per-run token minted from the integration (GitHub App installation token, GitLab project
