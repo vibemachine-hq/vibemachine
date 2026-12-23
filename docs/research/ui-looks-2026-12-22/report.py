@@ -8,7 +8,8 @@ import re
 HERE = os.path.dirname(os.path.abspath(__file__))
 AREAS = [('lead', 'Shared components and states'), ('work', 'Dashboard, projects, board, tasks, runs'),
          ('talk', 'Inbox, chats, workshop, workbench, memory, automation, search'),
-         ('conn', 'Integrations, AI accounts, nodes, pipelines'), ('conf', 'Settings, usage, activity, setup wizard')]
+         ('conn', 'Integrations, AI accounts, nodes, pipelines'), ('conf', 'Settings, usage, activity, setup wizard'),
+         ('live', 'Live node, dialogs and states (third run)')]
 load = lambda n: json.load(open(os.path.join(HERE, n)))
 filed, arts = load('filed.json'), load('artifacts.json')
 text = lambda v: ' '.join(v) if isinstance(v, list) else str(v or '')

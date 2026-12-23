@@ -18,7 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 os.chdir(os.path.join(HERE, '../../..'))
 ARTS = os.path.join(HERE, 'artifacts.json')
 FILED = os.path.join(HERE, 'filed.json')
-BUILD = 'f95ae1d5f'
+BUILD = 'f95ae1d5f'  # no product change since: also the build of LIVE-*
 LIMIT = 200
 args = [a for a in sys.argv[1:] if not a.startswith('--')]
 dry = '--dry' in sys.argv
