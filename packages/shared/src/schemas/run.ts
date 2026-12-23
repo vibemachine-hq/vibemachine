@@ -213,6 +213,12 @@ export const RunStamps = named(
     /** The account a run profile pinned the run to (VM-1911): a setup retry that moves the run keeps it. */
     account_pin: z.string().optional(),
     /**
+     * The run draws a design variant (VM-504, VM-2302): its name and the account names it may use (empty = the
+     * provider's accounts). Such a run has a slot of its own beside the project's work, and its automatic retries and
+     * the resume of its kept session stay on these accounts. Absent on every other run.
+     */
+    design_variant: z.object({ name: z.string(), accounts: z.array(z.string()) }).optional(),
+    /**
      * The run profile the run was started for (VM-1912, `runProfileKey`: `account=… model=… effort=…`); absent = a
      * plain run. `tasks/next` and a run's `task start` give it only tasks whose effective profile has this key.
      */

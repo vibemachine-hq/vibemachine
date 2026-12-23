@@ -4,7 +4,7 @@
  * for it takes — the scheduler starts it with the variant's provider/model/effort and accounts — and writes its proposal
  * under `docs/design/proposals/<KEY>/<name>/`. The reviewer picks one variant from a single inbox item (VM-748).
  */
-import type { Config, Effort, Provider, Task } from '@vibem/shared';
+import type { Config, Effort, Provider, Run, Task } from '@vibem/shared';
 
 /** Label prefix of a variant subtask: `design-variant:<name>`. */
 export const VARIANT_LABEL = 'design-variant:';
@@ -64,6 +64,30 @@ export function variantProfile(
   const name = variantName(task);
   // The parent's own label may have cut the list since; the subtask keeps its profile while the config has it.
   return designVariants(config, { ...parent, labels: [] }).find((v) => v.name === name) ?? null;
+}
+
+/**
+ * Whether the run draws a design variant (stamped at its start, VM-2302): it has a slot of its own and is no work run of
+ * its project's loop, nor of the cluster cap. Its node's `capacity.max_runs` still counts it.
+ */
+export const isVariantRun = (run: { stamps?: Pick<Run['stamps'], 'design_variant'> | null | undefined }): boolean =>
+  !!run.stamps?.design_variant;
+
+/**
+ * The variant a run draws and the accounts it may use: its stamp, else (a run started before VM-2302) the current
+ * profile of its variant task; null when it draws none.
+ */
+export function runVariant(
+  run: Pick<Run, 'stamps' | 'task_ids'>,
+  config: Pick<Config, 'task_types'>,
+  getTask: (id: string) => Task | undefined,
+): { name: string; accounts: string[] } | null {
+  if (run.stamps?.design_variant) return run.stamps.design_variant;
+  const task = run.task_ids.map(getTask).find((t) => t && isVariant(t));
+  if (!task) return null;
+  const parent = getTask(task.parent_id!);
+  const profile = parent ? variantProfile(config, parent, task) : null;
+  return { name: variantName(task)!, accounts: profile?.accounts ?? [] };
 }
 
 /** Folder of a variant's proposal: `docs/design/proposals/<KEY of the design task>/<name>/`. */

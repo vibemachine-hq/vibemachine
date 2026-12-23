@@ -126,6 +126,21 @@ export interface McpWriter {
 }
 const OWNER: McpWriter = { actor: 'owner', owner: true };
 
+/** A header's auth scheme (`Bearer `, `Basic `, `Token `) stays in the header; only the credential is a secret. */
+function splitScheme(field: 'env' | 'headers', value: string): { scheme: string; credential: string } {
+  const m = field === 'headers' ? /^(Bearer|Basic|Token)\s+(\S.*)$/i.exec(value) : null;
+  return m ? { scheme: `${m[1]} `, credential: m[2]! } : { scheme: '', credential: value };
+}
+
+/** Whose secret a pasted env/header value is: its suggested name and the secret the key references now. */
+const secretOwner = (server: string, key: string, current: Record<string, string>, projectIds?: string[]) => ({
+  kind: 'mcp_server',
+  id: server,
+  suggest: `MCP_${server}_${key}`,
+  current: SECRET_REF_ONE.exec(current[key] ?? '')?.[1] ?? null,
+  ...(projectIds ? { projectIds } : {}),
+});
+
 /** `{{secret:NAME}}` anywhere in a stored value → NAME (the first one). */
 const SECRET_REF_ONE = /\{\{secret:([A-Za-z_][A-Za-z0-9_]*)\}\}/;
 
@@ -255,23 +270,33 @@ export class McpService {
   /** `POST /mcp` — an owner-defined server. */
   create(input: McpServerCreate, writer: McpWriter = OWNER): McpServer {
     if (this.repos.mcpCatalog.get(input.name)) throw HttpError.conflict(`MCP server ${input.name} already exists`);
+    // Pasted secrets and the entry commit together: a refused entry leaves no stray vault secret.
+    return this.atomic(() => this.createNow(input, writer));
+  }
+
+  /** Stores a new entry; `was` = the entry it replaces (its own secrets rotate), `secretProjects` scopes new secrets. */
+  private createNow(
+    input: McpServerCreate,
+    writer: McpWriter,
+    opts: { was?: McpServer; secretProjects?: string[] } = {},
+  ): McpServer {
     const { project, env, headers, ...rest } = input;
     const projectId = project !== undefined ? this.projectId(project) : null;
-    // Pasted secrets and the entry commit together: a refused entry leaves no stray vault secret.
-    return this.atomic(() => {
-      const entry: McpServerInput = {
-        ...rest,
-        ...(env !== undefined ? { env: this.resolveValues(input.name, 'env', env, {}, writer) } : {}),
-        ...(headers !== undefined ? { headers: this.resolveValues(input.name, 'headers', headers, {}, writer) } : {}),
-        builtin: false,
-        scope: projectId ? 'project' : 'global',
-        project_id: projectId,
-      };
-      this.validate(entry);
-      const created = this.repos.mcpCatalog.upsert(entry);
-      this.audit('mcp.created', created, writer.actor);
-      return created;
-    });
+    const { was, secretProjects } = opts;
+    const values = (field: 'env' | 'headers', map: Record<string, McpValueInput>) =>
+      this.resolveValues(input.name, field, map, was?.[field] ?? {}, writer, secretProjects);
+    const entry: McpServerInput = {
+      ...rest,
+      ...(env !== undefined ? { env: values('env', env) } : {}),
+      ...(headers !== undefined ? { headers: values('headers', headers) } : {}),
+      builtin: false,
+      scope: projectId ? 'project' : 'global',
+      project_id: projectId,
+    };
+    this.validate(entry);
+    const created = this.repos.mcpCatalog.upsert(entry);
+    this.audit('mcp.created', created, writer.actor);
+    return created;
   }
 
   private atomic<T>(fn: () => T): T {
@@ -289,6 +314,7 @@ export class McpService {
     input: Record<string, McpValueInput>,
     current: Record<string, string>,
     writer: McpWriter,
+    secretProjects?: string[],
   ): Record<string, string> {
     const out: Record<string, string> = {};
     for (const [key, v] of Object.entries(input)) {
@@ -298,18 +324,12 @@ export class McpService {
         if (!writer.owner)
           throw new HttpError(403, 'forbidden', `only the owner can store a secret value (${field}.${key})`);
         if (!this.deps.inline) throw new HttpError(503, 'unavailable', 'no secret vault on this master');
-        const scheme = field === 'headers' ? /^(Bearer|Basic|Token)\s+(\S.*)$/i.exec(v.value) : null;
+        const { scheme, credential } = splitScheme(field, v.value);
         const name = this.deps.inline.resolve(
-          { value: scheme ? scheme[2]! : v.value },
-          {
-            kind: 'mcp_server',
-            id: server,
-            suggest: `MCP_${server}_${key}`,
-            current: SECRET_REF_ONE.exec(current[key] ?? '')?.[1] ?? null,
-            actor: writer.actor,
-          },
+          { value: credential },
+          { ...secretOwner(server, key, current, secretProjects), actor: writer.actor },
         );
-        out[key] = scheme ? `${scheme[1]} {{secret:${name}}}` : `{{secret:${name}}}`;
+        out[key] = `${scheme}{{secret:${name}}}`;
       }
     }
     return out;
@@ -386,44 +406,50 @@ export class McpService {
   }
 
   /**
-   * `POST /mcp/import`: parses the snippet, moves literal secrets into `{{secret:MCP_<NAME>_<KEY>}}` (stored in the
-   * vault unless `dry_run`; global secrets, delivered only to runs that get the server) and creates the entries.
+   * `POST /mcp/import`: parses the snippet, decides per server whether it is imported, and creates the accepted ones in
+   * one transaction. Their literal secrets are pasted values like in `POST /mcp` (owner only, own secret rotated on
+   * `replace`, else a free `MCP_<NAME>_<KEY>`; scoped to `project`). A dry run stores nothing and names what would be.
    */
-  import(req: McpImportRequest): McpImportResult {
+  import(req: McpImportRequest, writer: McpWriter = OWNER): McpImportResult {
     const dryRun = req.dry_run ?? true;
     const parsed = parseMcpImport(req.text, req.format);
     const projectId = req.project !== undefined ? this.projectId(req.project) : null;
-    const secrets: McpImportResult['secrets'] = [];
-    const values = new Map<string, string>();
+    const secretProjects = projectId ? [projectId] : [];
     const skipped = [...parsed.skipped];
-    const servers: McpServerCreate[] = [];
+    const names = new Set<string>();
+    const taken = new Set<string>();
+    const accepted: { input: McpServerCreate; preview: McpServerCreate; was: McpServer | undefined }[] = [];
     for (const raw of parsed.servers) {
-      const server: McpServerCreate = { ...raw, ...(req.project !== undefined ? { project: req.project } : {}) };
+      const was = this.repos.mcpCatalog.get(raw.name);
+      const reason = was?.builtin
+        ? 'a built-in server has this name'
+        : was && !req.replace
+          ? 'exists (import with replace to overwrite)'
+          : names.has(raw.name)
+            ? 'named twice in the snippet (the first one counts)'
+            : undefined;
+      if (reason) {
+        skipped.push({ name: raw.name, reason });
+        continue;
+      }
+      const input: McpServerCreate = { ...raw, ...(req.project !== undefined ? { project: req.project } : {}) };
+      const texts: Partial<Record<'env' | 'headers', Record<string, string>>> = {};
+      const own = new Set<string>();
       for (const field of ['env', 'headers'] as const) {
-        const map = server[field];
-        if (!map) continue;
-        const out: Record<string, string> = {};
-        for (const [k, v] of Object.entries(map)) {
-          out[k] = this.importValue(server.name, field, k, v as string, secrets, values); // parsed text, never objects
-        }
-        server[field] = out;
+        if (!raw[field]) continue;
+        const values = this.importValues(raw[field] as Record<string, string>); // parsed text, never objects
+        input[field] = values;
+        texts[field] = this.previewValues(
+          raw.name,
+          field,
+          values,
+          was?.[field] ?? {},
+          new Set([...taken, ...own]),
+          own,
+        );
       }
-      servers.push(server);
-    }
-    const created: string[] = [];
-    const accepted: McpServerCreate[] = [];
-    for (const server of servers) {
-      const existing = this.repos.mcpCatalog.get(server.name);
-      if (existing?.builtin) {
-        skipped.push({ name: server.name, reason: 'a built-in server has this name' });
-        continue;
-      }
-      if (existing && !req.replace) {
-        skipped.push({ name: server.name, reason: 'exists (import with replace to overwrite)' });
-        continue;
-      }
+      const { project: _p, ...rest } = { ...input, ...texts };
       try {
-        const { project: _p, ...rest } = server;
         this.validate(
           {
             ...(rest as Omit<McpServerInput, 'builtin' | 'scope' | 'project_id'>),
@@ -431,33 +457,48 @@ export class McpService {
             scope: projectId ? 'project' : 'global',
             project_id: projectId,
           },
-          new Set(values.keys()),
+          own,
         );
       } catch (err) {
-        skipped.push({ name: server.name, reason: err instanceof HttpError ? err.message : String(err) });
+        skipped.push({ name: raw.name, reason: err instanceof HttpError ? err.message : String(err) });
         continue;
       }
-      accepted.push(server);
+      names.add(raw.name);
+      for (const n of own) taken.add(n);
+      accepted.push({ input, preview: { ...input, ...texts }, was });
     }
+    const created: string[] = [];
     if (!dryRun) {
-      if (values.size > 0 && !this.deps.vault) throw new HttpError(500, 'internal', 'no vault to store secrets');
-      for (const [name, value] of values) {
-        const server = secrets.find((f) => f.secret === name)?.server;
-        this.deps.vault!.put({
-          name,
-          value,
-          project_ids: projectId ? [projectId] : [],
-          // Created for the server it was found in (inline secrets, task VM-67): listed as used by it, cleaned up.
-          ...(server && !this.deps.vault!.get(name) ? { created_for: ownerKey('mcp_server', server) } : {}),
-        });
-      }
-      for (const server of accepted) {
-        if (this.repos.mcpCatalog.get(server.name)) this.repos.mcpCatalog.delete(server.name);
-        this.create(server);
-        created.push(server.name);
-      }
+      this.atomic(() => {
+        for (const a of accepted) {
+          if (a.was) this.repos.mcpCatalog.delete(a.was.name);
+          const entry = this.createNow(a.input, writer, { ...(a.was ? { was: a.was } : {}), secretProjects });
+          // What was stored, not what the preview expected.
+          if (a.input.env) a.preview.env = entry.env;
+          if (a.input.headers) a.preview.headers = entry.headers;
+          created.push(entry.name);
+        }
+      });
     }
-    return { format: parsed.format, dry_run: dryRun, servers: accepted, secrets, created, skipped };
+    const secrets: McpImportResult['secrets'] = accepted.flatMap(({ input, preview }) =>
+      (['env', 'headers'] as const).flatMap((field) =>
+        Object.entries(input[field] ?? {})
+          .filter(([, v]) => typeof v === 'object')
+          .map(([key]) => ({
+            server: input.name,
+            field: `${field}.${key}`,
+            secret: SECRET_REF_ONE.exec(preview[field]![key] as string)![1]!,
+          })),
+      ),
+    );
+    return {
+      format: parsed.format,
+      dry_run: dryRun,
+      servers: accepted.map((a) => a.preview),
+      secrets,
+      created,
+      skipped,
+    };
   }
 
   /** The servers a run of `project` in `mode` gets (optionally only those rendered for `provider`). */
@@ -871,29 +912,42 @@ export class McpService {
     if (problems.length > 0) throw HttpError.badRequest(problems.join('; '), { problems });
   }
 
-  /** One imported env/header value: literal secrets become `{{secret:MCP_<SERVER>_<KEY>}}`. */
-  private importValue(
+  /** Imported env/header values as inputs: literal secrets become pasted values (`{value}`), the rest stays text. */
+  private importValues(map: Record<string, string>): Record<string, McpValueInput> {
+    const out: Record<string, McpValueInput> = {};
+    for (const [key, value] of Object.entries(map)) {
+      // `${VAR}` naming a vault secret becomes a vault reference; other run-env references stay.
+      const text = value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (m, name: string) =>
+        this.deps.vault?.get(name) ? `{{secret:${name}}}` : m,
+      );
+      out[key] = looksSecret(key, text) ? { value: text } : text;
+    }
+    return out;
+  }
+
+  /** The texts {@link resolveValues} would store, without storing a secret; adds the names to `names`. */
+  private previewValues(
     server: string,
     field: 'env' | 'headers',
-    key: string,
-    value: string,
-    found: McpImportResult['secrets'],
-    values: Map<string, string>,
-  ): string {
-    // `${VAR}` naming a vault secret becomes a vault reference; other run-env references stay.
-    const withRefs = value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (m, name: string) =>
-      this.deps.vault?.get(name) ? `{{secret:${name}}}` : m,
-    );
-    if (!looksSecret(key, withRefs)) return withRefs;
-    const secret = `MCP_${server}_${key}`
-      .toUpperCase()
-      .replace(/[^A-Z0-9_]/g, '_')
-      .slice(0, 128);
-    // Keep an auth scheme in the header and move only the credential.
-    const scheme = /^(Bearer|Basic|Token)\s+(\S.*)$/i.exec(withRefs);
-    values.set(secret, scheme ? scheme[2]! : withRefs);
-    found.push({ server, field: `${field}.${key}`, secret });
-    return scheme ? `${scheme[1]} {{secret:${secret}}}` : `{{secret:${secret}}}`;
+    input: Record<string, McpValueInput>,
+    current: Record<string, string>,
+    taken: Set<string>,
+    names: Set<string>,
+  ): Record<string, string> {
+    if (!this.deps.inline && Object.values(input).some((v) => typeof v === 'object'))
+      throw new HttpError(503, 'unavailable', 'no secret vault on this master');
+    const out: Record<string, string> = {};
+    for (const [key, v] of Object.entries(input)) {
+      if (typeof v === 'string') out[key] = v;
+      else if ('secret' in v) out[key] = `{{secret:${v.secret}}}`;
+      else {
+        const name = this.deps.inline!.nameFor(secretOwner(server, key, current), taken);
+        taken.add(name);
+        names.add(name);
+        out[key] = `${splitScheme(field, v.value).scheme}{{secret:${name}}}`;
+      }
+    }
+    return out;
   }
 
   private audit(type: string, entry: McpServer, actor = 'owner', config?: string[]): void {

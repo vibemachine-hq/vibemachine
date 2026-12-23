@@ -6383,3 +6383,24 @@ and then every hour, because it can run for weeks. The master hands credentials 
 A rewritten branch goes to `<branch>-salvaged`: forcing it would drop commits, and the owner sees both. What a normal end
 would not merge is not merged this way either, and work on untrusted input still waits for the owner. The protocol number
 stays: the fields are optional, and with an older master the node removes the dir as before.
+
+### 2026-12-23 — A run says that it draws a design variant (VM-2302)
+
+Since VM-1839 variant runs are dev runs, and nothing on them said otherwise: they filled the work slots, and the automatic
+retries lost the variant's model and accounts. The start now stamps `stamps.design_variant {name, accounts}`. Stamped runs
+are left out of the cluster cap, the project's active runs, the direct-mode phases and slice fairness; a node's
+`capacity.max_runs` still counts them. Retries take the provider, model and effort from the killed run, not from the
+config, which may have changed since. A run started by hand for a variant's task is stamped too, with no accounts of its
+own. Runs from before the update have no stamp: they count as work until they end, but their retries and kept sessions
+look the accounts up in the config.
+
+### 2026-12-23 — Pipeline windows and `replace` apply when a run starts (VM-2263)
+
+Both were decided when a run was created: a run that had to wait for approval or its window stopped a running deploy, and
+a queued run started after the window closed. They now apply when a run gets its turn. A new run cancels older ones that
+have not started at once, but one waiting for approval cancels only others waiting for approval: it may be declined, and
+an approved deploy must not be lost to it. A queued run outside the window waits, or is skipped with `window_policy:
+skip`; in a pipeline with `approval` it waits, like an approval given after the window closed. A run that stopped a
+running one starts even if the window closes while the old one stops, and a run interrupted by a restart continues
+outside the window: a half-done deploy is worse than a late one. A rerun of an old version follows the pipeline's
+current rules.

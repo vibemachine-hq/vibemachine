@@ -4,7 +4,8 @@
  *
  * Each pass:
  *   - off when config `cluster.scheduler` is `off` (or the app was built without a scheduler: tests, `VIBEM_SCHEDULER=0`);
- *   - free slots = `cluster.max_parallel_runs` − active dev/test/merge runs (controllers and chats do not count);
+ *   - free slots = `cluster.max_parallel_runs` − active dev/test/merge runs (controllers, chats and design variant runs
+ *     do not count);
  *   - candidates = active projects without an active run (one run per project), not cooling down (stall, task 49;
  *     a hook), not held after repeated setup failures (task VM-49; a hook), inside their work windows, whose mode
  *     choice (SPEC §6.2) has work;
@@ -41,7 +42,7 @@ import {
   workCycle,
   runProfileKey,
 } from '@vibem/shared';
-import type { DesignVariant } from '../tasks/design-variants.js';
+import { isVariantRun, type DesignVariant } from '../tasks/design-variants.js';
 import type { Repositories } from '../db/index.js';
 import { isKeptWorkRun, type ModeChoice } from '../runs/mode.js';
 import type { RunService } from '../runs/service.js';
@@ -61,6 +62,8 @@ export const SCHEDULER_MIN_GAP_MS = 5_000;
 /** Runs closer than this belong to one stretch of work (slice fairness). */
 const STREAK_GAP_MS = 10 * 60_000;
 const WORK_MODES = new Set(['dev', 'test', 'merge']);
+/** A run of the work slot: design variant runs have their own (VM-1839, VM-2302). */
+const isWorkRun = (r: Run) => WORK_MODES.has(r.mode) && !isVariantRun(r);
 /** Unclaimed review tasks per test session before a further parallel one starts (task VM-333). */
 export const TASKS_PER_TEST_SESSION = 2;
 const ACTIVE_STATUSES = ['queued', 'starting', 'running'] as const;
@@ -337,9 +340,7 @@ export class Scheduler {
     const global = this.globalConfig();
     if (global.cluster.scheduler === 'off') return { ...result, skipped: 'off' };
     const { repos } = this.opts;
-    const active = ACTIVE_STATUSES.flatMap((status) => repos.runs.list({ status })).filter((r) =>
-      WORK_MODES.has(r.mode),
-    );
+    const active = ACTIVE_STATUSES.flatMap((status) => repos.runs.list({ status })).filter((r) => isWorkRun(r));
     let free = global.cluster.max_parallel_runs - active.length;
     const now = this.now;
     if (free <= 0) {
@@ -353,7 +354,7 @@ export class Scheduler {
     // max_dev_runs, lanes; VM-2035) but holds no cluster slot while it waits: LimitedSessions resumes it into room.
     // A pipeline agent step's run (VM-1190) takes a cluster slot but is no run of the project's loop (VM-2036): no task,
     // no stream, no test phase.
-    for (const r of [...active, ...idle.filter(isKeptWorkRun)]) {
+    for (const r of [...active, ...idle.filter((r) => isKeptWorkRun(r) && !isVariantRun(r))]) {
       if (r.pipeline_step) continue;
       activeOf.set(r.project_id, [...(activeOf.get(r.project_id) ?? []), r]);
     }
@@ -386,7 +387,7 @@ export class Scheduler {
       if (testsOnly) {
         const more = this.moreTestSessions(project, config, running, 0);
         if (more === 0) continue;
-        const runs = repos.runs.list({ project_id: project.id }).filter((r) => WORK_MODES.has(r.mode));
+        const runs = repos.runs.list({ project_id: project.id }).filter(isWorkRun);
         candidates.push({
           project,
           mode: 'test',
@@ -489,7 +490,7 @@ export class Scheduler {
         starts = starts.map(assign);
         spares = spares.map(assign);
       }
-      const runs = repos.runs.list({ project_id: project.id }).filter((r) => WORK_MODES.has(r.mode));
+      const runs = repos.runs.list({ project_id: project.id }).filter(isWorkRun);
       candidates.push({
         project,
         mode,
@@ -866,9 +867,7 @@ export class Scheduler {
         ? 'the scheduler is off — runs start only manually'
         : null;
     const { repos } = this.opts;
-    const active = ACTIVE_STATUSES.flatMap((status) => repos.runs.list({ status })).filter((r) =>
-      WORK_MODES.has(r.mode),
-    );
+    const active = ACTIVE_STATUSES.flatMap((status) => repos.runs.list({ status })).filter((r) => isWorkRun(r));
     const takenOver = new Set(
       repos.runs
         .list({ status: 'idle' })
@@ -1524,7 +1523,7 @@ export class Scheduler {
     for (const run of active) {
       const project = this.opts.repos.projects.get(run.project_id);
       if (!project) continue;
-      const runs = this.opts.repos.runs.list({ project_id: project.id }).filter((r) => WORK_MODES.has(r.mode));
+      const runs = this.opts.repos.runs.list({ project_id: project.id }).filter(isWorkRun);
       if (streakMs(runs, now) >= this.projectConfig(project).cluster.slice_hours * 3_600_000) out.push(project.slug);
     }
     return out;
