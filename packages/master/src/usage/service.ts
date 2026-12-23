@@ -4,10 +4,11 @@
  * project/account/provider/model. A provider that reports no cost gets an estimate from the versioned price table
  * (`cost_estimated`); usage of unknown models has no cost: it counts as `unpriced` (task 223) and the run's usage
  * gets `cost_unknown`. Codex names no model in its stream (`model: ''`): the run's model is
- * used. `GET /usage` reads the series grouped by minute, hour or day.
+ * used. Codex also reports the running total of its conversation, not a turn: only what a total adds is counted
+ * (VM-2252, {@link UsageService.record}). `GET /usage` reads the series grouped by minute, hour or day.
  */
-import { estimateCostUsd } from '@vibem/agent-adapters';
-import type { AgentUsage, Run, Usage, UsageQuery, UsageReport } from '@vibem/shared';
+import { ClaudeCodeAdapter, CodexAdapter, estimateCostUsd } from '@vibem/agent-adapters';
+import type { AgentUsage, ProviderAdapter, Run, Usage, UsageQuery, UsageReport } from '@vibem/shared';
 import type { AccountService } from '../accounts/index.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
@@ -35,6 +36,15 @@ interface Counters {
 const COUNTER_KEYS = ['input', 'output', 'cache_read', 'cache_write', 'reasoning', 'requests', 'cost_usd'] as const;
 const ZERO: Counters = { input: 0, output: 0, cache_read: 0, cache_write: 0, reasoning: 0, requests: 0, cost_usd: 0 };
 
+/** Providers whose `usage` events are running totals of the conversation (VM-2252). */
+const TOTALS_PROVIDERS: ReadonlySet<string> = new Set(
+  ([new ClaudeCodeAdapter(), new CodexAdapter()] as ProviderAdapter[])
+    .filter((a) => a.capabilities.usageTotals)
+    .map((a) => a.name),
+);
+const THREAD_KEYS = ['input', 'output', 'cache_read', 'cache_write', 'reasoning'] as const;
+type Thread = NonNullable<Usage['thread']>;
+
 const pos = (v: number | undefined) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
 const round = (v: number) => Math.round(v * 1e8) / 1e8;
 const plus = (a: Counters, b: Counters): Counters =>
@@ -55,6 +65,29 @@ function sum(prev: Usage, c: Counters) {
   };
 }
 
+/** A reported total as the counted part of its conversation. */
+function threadOf(id: string, u: AgentUsage): Thread {
+  return { id, ...Object.fromEntries(THREAD_KEYS.map((k) => [k, pos(u[k])])) } as Thread;
+}
+
+/** The settled part of a run's usage (without the running turn's `live`) as counted for conversation `id`. */
+function settledThread(id: string, u: Usage): Thread {
+  const live: Partial<Counters> = u.live ?? {};
+  const counted = THREAD_KEYS.map((k) => [k, Math.max(0, (u[k] ?? 0) - (live[k] ?? 0))]);
+  return { id, ...Object.fromEntries(counted) } as Thread;
+}
+
+/**
+ * What the total `u` of conversation `id` adds to what the run counted of it. A run without a ledger (its first turn,
+ * or usage from before VM-2252) counted this conversation in its settled usage; another conversation starts at zero. A
+ * total below the counted part adds nothing: it never makes earlier turns count twice.
+ */
+function sinceCounted(prev: Usage, id: string, u: AgentUsage): AgentUsage {
+  const base = prev.thread ? (prev.thread.id === id ? prev.thread : undefined) : settledThread(id, prev);
+  const added = THREAD_KEYS.map((k) => [k, Math.max(0, pos(u[k]) - (base?.[k] ?? 0))]);
+  return { ...u, ...Object.fromEntries(added) } as AgentUsage;
+}
+
 export class UsageService {
   private readonly now: () => number;
   constructor(private readonly opts: UsageServiceOptions) {
@@ -64,11 +97,19 @@ export class UsageService {
   /**
    * Records one usage event of a run at `at` (the transcript entry time): a turn's exact figures. The provisional
    * usage of that turn (`usage_live`, task VM-938) is taken back first, so the totals end up as if only the exact
-   * figures had been recorded.
+   * figures had been recorded. A provider that reports running totals (Codex) adds only what the total of `thread`
+   * (its conversation) exceeds the part counted before (VM-2252).
    */
-  record(run: Run, at: string, event: { model?: string; usage: AgentUsage }): void {
+  record(
+    run: Run,
+    at: string,
+    event: { model?: string; usage: AgentUsage },
+    thread: string | null = run.session_ref,
+  ): void {
     const model = event.model || run.model;
-    const u = event.usage;
+    let prev: Usage = this.opts.repos.runs.get(run.id)?.usage ?? run.usage;
+    const totals = TOTALS_PROVIDERS.has(run.provider);
+    const u = totals ? sinceCounted(prev, thread ?? '', event.usage) : event.usage;
     const reported = typeof u.cost_usd === 'number' && Number.isFinite(u.cost_usd);
     const estimate = reported ? undefined : estimateCostUsd(model, u);
     const unpriced = !reported && estimate === undefined;
@@ -82,7 +123,6 @@ export class UsageService {
       requests: pos(u.requests),
       cost_usd: cost,
     };
-    let prev: Usage = this.opts.repos.runs.get(run.id)?.usage ?? run.usage;
     let windows = counters;
     if (prev.live) {
       const live: Counters = { ...ZERO, ...prev.live };
@@ -98,6 +138,7 @@ export class UsageService {
       // Always present once usage was recorded, so Claude and Codex runs have the same shape.
       cost_unknown: (prev.cost_unknown ?? false) || unpriced,
       ...(prev.window_ids ? { window_ids: prev.window_ids } : {}),
+      ...(totals ? { thread: threadOf(thread ?? '', event.usage) } : {}),
     };
     this.save(run, next);
   }
@@ -147,12 +188,23 @@ export class UsageService {
   /**
    * A new provider session started (Claude `init`, task VM-938): provisional usage of a turn that never got its result
    * (a killed or failed process) stays as the best figure there is; it is no longer replaced by a later result.
+   * `thread` = the conversation up to now: for a provider with running totals (VM-2252) that usage is counted as part
+   * of it, since the conversation's next total contains it.
    */
-  settleLive(run: Run): void {
+  settleLive(run: Run, thread: string | null = run.session_ref): void {
     this.live.delete(run.id);
     const prev = this.opts.repos.runs.get(run.id)?.usage;
-    if (!prev?.live) return;
-    const { live: _drop, ...rest } = prev;
+    if (!prev) return;
+    const { live, ...rest } = prev;
+    if (thread !== null && TOTALS_PROVIDERS.has(run.provider)) {
+      const had = prev.thread;
+      if (had && !live) return;
+      if (!had) rest.thread = settledThread(thread, rest);
+      else if (live) {
+        const added = THREAD_KEYS.map((k) => [k, had[k] + (k === 'reasoning' ? 0 : live[k])]);
+        rest.thread = { id: had.id, ...Object.fromEntries(added) } as Thread;
+      }
+    } else if (!live) return;
     this.opts.repos.runs.update(run.id, { usage: rest });
   }
 

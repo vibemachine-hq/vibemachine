@@ -552,6 +552,77 @@ describe('NodeUpdates job', () => {
     expect(mdb.repos.nodes.get(node.id)?.status).toBe('ready');
   });
 
+  describe('the cordon after an interrupted update (VM-2260)', () => {
+    const state = () => {
+      const n = mdb.repos.nodes.get(node.id)!;
+      return { status: n.status, cordon: n.cordon_reason ?? null };
+    };
+    const cordon = (cordon_reason: 'image_update' | 'update_plan' | 'owner') =>
+      mdb.repos.nodes.setState(node.id, { status: 'cordoned', cordon_reason });
+
+    it('waits for a node that is not back yet, then updates it and lifts the cordon', async () => {
+      cordon('image_update');
+      const back = conn;
+      conn = null;
+      const c = ctx({ node_id: node.id });
+      const log = c.log;
+      c.log = (l) => {
+        log(l);
+        if (l.includes('waiting for it')) conn = back;
+      };
+      const result = (await new NodeUpdates(deps()).runner()(c)) as { result: string; from: { commit: string } };
+      expect(result).toMatchObject({ result: 'updated', from: { commit: C_OLD } });
+      expect(state()).toEqual({ status: 'ready', cordon: null });
+    });
+
+    it('a node that stays away fails the update but is not left cordoned', async () => {
+      cordon('image_update');
+      conn = null;
+      step = 60_000;
+      await expect(new NodeUpdates(deps()).runner()(ctx({ node_id: node.id }))).rejects.toThrow('is not connected');
+      expect(state()).toEqual({ status: 'ready', cordon: null });
+    });
+
+    it('a shutdown keeps the cordon for the queued job, a cancel lifts it', async () => {
+      for (const [reason, status] of [
+        ['shutdown', 'cordoned'],
+        ['cancel', 'ready'],
+      ] as const) {
+        cordon('image_update');
+        conn = null;
+        const abort = new AbortController();
+        const c = { ...ctx({ node_id: node.id }), signal: abort.signal, progress: () => abort.abort(reason) };
+        await expect(new NodeUpdates(deps()).runner()(c)).rejects.toThrow();
+        expect(state().status).toBe(status);
+      }
+    });
+
+    it('releases only cordons that no job owns', () => {
+      const updates = new NodeUpdates(deps());
+      const job = mdb.repos.jobs.create({ kind: 'node.update', scope: 'node', node_id: node.id, created_by: 'owner' });
+      cordon('image_update');
+      expect(updates.releaseOrphanedCordons(true)).toEqual([]);
+      mdb.repos.jobs.transition(job.id, ['queued'], { status: 'cancelled' });
+      expect(updates.releaseOrphanedCordons().map((n) => n.id)).toEqual([node.id]);
+      expect(state()).toEqual({ status: 'ready', cordon: null });
+      expect(events.at(-1)).toMatchObject({ type: 'node.status', data: { status: 'ready' } });
+      // A plan may be running in this process; only a restart ends it. The owner's cordon is never touched.
+      cordon('update_plan');
+      expect(updates.releaseOrphanedCordons()).toEqual([]);
+      expect(updates.releaseOrphanedCordons(true)).toHaveLength(1);
+      cordon('owner');
+      expect(updates.releaseOrphanedCordons(true)).toEqual([]);
+    });
+
+    it('a node refused for its protocol stays cordoned for that', () => {
+      cordon('image_update');
+      conn = null;
+      mismatch = { proto: 30, vibem_version: '0.3.9', commit: C_OLD, arch: 'amd64', at: '2026-12-02T10:00:00.000Z' };
+      new NodeUpdates(deps()).releaseOrphanedCordons(true);
+      expect(state()).toEqual({ status: 'cordoned', cordon: 'protocol_mismatch' });
+    });
+  });
+
   it('is a no-op for the in-process node; refuses what it cannot do', async () => {
     conn = { proto: PROTOCOL_VERSION, commit: C_OLD, at: 1, secure: true, inProcess: true };
     const updates = new NodeUpdates(deps());

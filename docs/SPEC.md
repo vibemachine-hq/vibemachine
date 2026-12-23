@@ -1236,7 +1236,11 @@ master (its heartbeat's `agent_memory.with_master`), `node` for every other node
 column beside the hardware line (arch · cores · RAM) under the name.
 *Cordon reasons (task VM-450):* `cordon_reason` says who cordoned a node and so who lifts it — `protocol_mismatch` (the
 master, on an incompatible hello; lifted by the next compatible hello), `owner` (`POST /nodes/:id/cordon`, `vibem node
-cordon`; survives reconnects and mismatches), `drain`, `auto_update`, `update_plan` and `image_update` (the manual node update, VM-448) (lifted by that update only);
+cordon`; survives reconnects and mismatches), `drain`, `auto_update`, `update_plan` and `image_update` (the `node.update` job, VM-448): lifted by
+that update when it ends, also when the node is offline then. An update cordon nothing owns any more is lifted by the
+master (VM-2260): at its start `update_plan`, and `image_update` without a queued or running job, the latter also with
+every auto-update tick. A `node.update` job that a master shutdown queued again keeps its cordon and waits up to 10 min
+for its node to reconnect;
 null when not cordoned (any other status clears it). `POST /nodes/:id/uncordon` (`vibem node uncordon`, the node page's
 Uncordon button; owner and global controller) lifts any cordon or drain; an incompatible node is cordoned again on its
 next hello. Cordons from before the reason existed count as `protocol_mismatch` (migration 0077).
@@ -1693,6 +1697,12 @@ that cannot be read) is shown in the dialog and nothing is added until the owner
 list and a session that authenticated set it too; a new credential clears it. An `ok` account nothing has proven yet
 (no `checked_at`, no completed node login, no provider-reported limits) shows `not checked` instead of `ok`, and its
 integration health stays `unknown`; placement still uses it.
+**Replaced credential** (VM-2249): a session keeps the vault credential it started with. When the owner stores a fresh
+one (or another secret, or sets a refused account back to ok: `credential_at`), a refused login, spent credits or a
+success of a session still on the old one changes nothing on the account, as with limits (VM-1796); so does a login
+check or a Test under way during the change. The master remembers which credential each session got; after a master
+restart a run that started before `credential_at` counts as on the old one. A session that got the new credential and is
+refused turns the account `invalid` as usual.
 
 ### 4.10 Memory
 `id, project_id, kind (decision|fact|run_summary|state|note), title, body, tags[], task_ids[], source (agent|owner|
@@ -5206,7 +5216,12 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    requests}`. The turn's `usage` at its result takes the provisional part back and records the exact figures, so the
    end totals are the provider's; a new provider session (`session` event) settles a turn that never got a result (its
    provisional usage stays). Clients mark a cost with `≈` while `live` is set; the transcript bar sums the same
-   `usage_live` events. Codex reports usage only per turn (`turn.completed`), so a Codex turn still counts at its end.
+   `usage_live` events. Codex's per-call figures come from its rollout (VM-1984, §6.4).
+   **Running totals** (VM-2252): Codex's `turn.completed` reports the total of the whole thread, over every process that
+   resumed it (adapter capability `usageTotals`). The master keeps what it counted of the thread in `run.usage.thread
+   {id, input, output, cache_read, cache_write, reasoning}` and adds only what a new total exceeds it by; usage of a
+   turn without a result counts as part of the thread. Another thread id starts at zero; a total below the counted
+   part adds nothing and becomes the new base.
 9. **Correlation and observability.** Every log line and event carries `run_id`, `task_id`, `project_id`,
    `node_id`, `request_id` where applicable; OpenTelemetry-compatible trace ids propagated master ⇄ node ⇄ CLI/MCP;
    Prometheus-format `/metrics` on master and nodes (runs, queue, usage, node resources, outbox lag).

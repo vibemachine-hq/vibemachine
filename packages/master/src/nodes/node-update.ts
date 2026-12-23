@@ -387,13 +387,17 @@ export class NodeUpdates {
     const { nodes, repos } = this.deps;
     const node = nodes.load(nodeId);
     const master = this.deps.build();
-    const mismatch = nodes.mismatchOf(node.id);
-    const live = nodes.liveBuild(node.id);
-    const from = {
-      version: mismatch && !live ? mismatch.vibem_version : node.vibem_version,
-      commit: live ? live.commit : (mismatch?.commit ?? null),
-      proto: nodes.protocolOf(node.id) ?? mismatch?.proto ?? null,
+    const reachable = () => nodes.liveBuild(node.id) !== null || nodes.mismatchOf(node.id) !== null;
+    const buildOf = () => {
+      const mismatch = nodes.mismatchOf(node.id);
+      const live = nodes.liveBuild(node.id);
+      return {
+        version: mismatch && !live ? mismatch.vibem_version : nodes.load(node.id).vibem_version,
+        commit: live ? live.commit : (mismatch?.commit ?? null),
+        proto: nodes.protocolOf(node.id) ?? mismatch?.proto ?? null,
+      };
     };
+    const from = buildOf();
     const to = { version: master.version, commit: master.commit, proto: PROTOCOL_VERSION };
     const result: NodeUpdateResult = {
       node_id: node.id,
@@ -424,6 +428,13 @@ export class NodeUpdates {
       );
       ctx.log(`published images: the node pulls them from ${refs.registry}`);
 
+      if (!reachable()) {
+        // An update a master shutdown queued again (VM-2260) starts before its node is back.
+        ctx.log(`${node.name} is not connected: waiting for it`);
+        ctx.progress(10, 'waiting for the node to connect');
+        await this.waitFor(ctx, reachable, NODE_UPDATE_RECONNECT_MS, `${node.name} is not connected`);
+        result.from = buildOf();
+      }
       const connected = nodes.liveBuild(node.id) !== null;
       if (connected) await this.drain(ctx, node, force, finish);
       ctx.progress(40, 'replacing the node container');
@@ -526,11 +537,8 @@ export class NodeUpdates {
       return result;
     } catch (err) {
       const why = errText(err);
-      // Back to ready when only the update cordoned it; a protocol-mismatch node stays cordoned.
-      const now = repos.nodes.get(node.id);
-      if (now?.status === 'cordoned' && now.cordon_reason === 'image_update' && nodes.protocolOf(node.id) !== null) {
-        repos.nodes.setState(node.id, { status: 'ready' });
-      }
+      // A master shutdown queues the job again, and it keeps its cordon until then (VM-2260).
+      if (ctx.signal.reason !== 'shutdown') this.liftCordon(node.id);
       // It did not come back (the helper rolled back, or the new container never stayed up): whatever the node logged
       // since the swap began is the best clue.
       if (!failureLog && swapped) failureLog = this.storedLog(node, since);
@@ -541,6 +549,61 @@ export class NodeUpdates {
       if (!ctx.signal.aborted) this.report(node, result, why, failureLog, auto ? (ctx.job?.id ?? 'auto') : null);
       throw new Error(why, { cause: err });
     }
+  }
+
+  /**
+   * The update ended: back to ready when only it cordoned the node, connected or not (an offline one becomes
+   * `unreachable` with the next sweep); one refused for its protocol stays cordoned for that (VM-450).
+   */
+  private liftCordon(nodeId: string): Node | undefined {
+    const { nodes, repos } = this.deps;
+    const now = repos.nodes.get(nodeId);
+    if (now?.status !== 'cordoned' || now.cordon_reason !== 'image_update') return undefined;
+    const refused = nodes.protocolOf(nodeId) === null && nodes.mismatchOf(nodeId) !== null;
+    return repos.nodes.setState(
+      nodeId,
+      refused ? { status: 'cordoned', cordon_reason: 'protocol_mismatch' } : { status: 'ready' },
+    );
+  }
+
+  /**
+   * Lifts update cordons nothing will lift any more (VM-2260): `image_update` without a queued or running job of the
+   * node (a master crash fails the job without its runner, a queued one can be cancelled). `atStart`: also
+   * `update_plan`, since a plan is a call of the master process that a restart ended. Called at the master's start, once
+   * the job queue has settled what the last process left, and with every auto-update tick.
+   */
+  releaseOrphanedCordons(atStart = false): Node[] {
+    const { repos } = this.deps;
+    const cordoned = repos.nodes.list().filter((n) => n.status === 'cordoned');
+    const released: Node[] = [];
+    for (const node of cordoned) {
+      let after: Node | undefined;
+      if (node.cordon_reason === 'image_update' && repos.jobs) {
+        const updating = repos.jobs
+          .list({ kind: NODE_UPDATE_JOB })
+          .some((j) => j.node_id === node.id && !(JOB_TERMINAL as readonly string[]).includes(j.status));
+        if (!updating) after = this.liftCordon(node.id);
+      } else if (node.cordon_reason === 'update_plan' && atStart) {
+        after = repos.nodes.setState(node.id, { status: 'ready' });
+      }
+      if (!after) continue;
+      released.push(after);
+      this.deps.events?.publish({
+        type: 'node.status',
+        actor: 'system',
+        node_id: node.id,
+        summary:
+          `node ${node.name} ${after.status === 'ready' ? 'uncordoned' : 'stays cordoned for its protocol'}: ` +
+          'the update that cordoned it no longer runs',
+        data: {
+          node_id: node.id,
+          name: node.name,
+          status: after.status,
+          ...(after.cordon_reason ? { cordon_reason: after.cordon_reason } : {}),
+        },
+      });
+    }
+    return released;
   }
 
   /** The smoke passed: the node removes the old container it kept (task VM-465); best effort. */
