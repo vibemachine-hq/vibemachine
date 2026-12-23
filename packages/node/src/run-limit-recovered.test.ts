@@ -1,17 +1,14 @@
-// VM-2222: the node remembers a `limit` event for the whole process (`tally.limit`, runs.ts) and reports the exit as
-// `limited` even when the agent worked on and its last result was ok; only `interrupted` is cleared by an ok result.
-// So a chat that hit a limit once, answered again after the reset and later goes to sleep ENDS (its context is gone)
-// instead of going idle, and a work run that went on after a limit and finished its task is parked "until the reset",
-// nothing merged. Expected: SPEC §10 "A session ends only on Fresh context, the owner's Stop or an
-// unrecoverable error"; VM-1677 keeps runs that stopped on a limit, not finished ones.
+// VM-2332 (from the core bug hunt VM-2222): the last result decides how a session that met a usage limit ends. One that
+// answered again goes idle (chat, controller) or succeeds (work run); only one that stopped on its limit is `limited`
+// and kept for the reset (VM-1677).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { Containers, RUN, init, recorder, result, run, text, until, world, type World } from './node-harness.js';
+import { Containers, RUN, init, recorder, result, run, text, until, world, type World } from '../test/run-harness.js';
 
 /** The recorded lines of a turn that hit the 5-hour limit: the error message and the failed result. */
 const [, limitMessage, limitResult] = readFileSync(
-  join(import.meta.dirname, '../../../../packages/agent-adapters/test/fixtures/claude/five-hour-limit.jsonl'),
+  join(import.meta.dirname, '../../agent-adapters/test/fixtures/claude/five-hour-limit.jsonl'),
   'utf8',
 )
   .split('\n')
@@ -19,7 +16,7 @@ const [, limitMessage, limitResult] = readFileSync(
 
 /** A background command as the CLI reports it: the call, its start, and the notification of its end. */
 const [, job, jobStarted, , , , , jobEnded] = readFileSync(
-  join(import.meta.dirname, '../../../../packages/agent-adapters/test/fixtures/claude/background.jsonl'),
+  join(import.meta.dirname, '../../agent-adapters/test/fixtures/claude/background.jsonl'),
   'utf8',
 )
   .split('\n')
@@ -56,8 +53,17 @@ it('control: a chat without a limit goes idle and stays resumable', async () => 
 });
 
 it('a chat that answered again after its limit goes idle, it does not end', async () => {
-  const exit = await chat([[init(), result('one')], [limitMessage!, limitResult!], [text('back'), result('three')]]);
+  const exit = await chat([
+    [init(), result('one')],
+    [limitMessage!, limitResult!],
+    [text('back'), result('three')],
+  ]);
   expect(exit.outcome).toBe('idle');
+});
+
+it('a chat whose last turn failed on a limit ends as limited, also after an earlier recovery', async () => {
+  const limited = [limitMessage!, limitResult!];
+  expect((await chat([[init(), ...limited], [text('back'), result('two')], limited])).outcome).toBe('limited');
 });
 
 /** Plays a work run whose session goes on for the lines after its first result, and returns how it ends. */
@@ -107,6 +113,9 @@ it('a work run whose subagent met the limit of another model, but that finished 
     rate_limit_info: { status: 'rejected', resetsAt: 1796547600, rateLimitType: 'seven_day_opus' },
     session_id: 'S1',
   });
-  const end = await work([init(), limitOfOtherModel, text('The subagent failed, I did it myself.'), result('done')], []);
+  const end = await work(
+    [init(), limitOfOtherModel, text('The subagent failed, I did it myself.'), result('done')],
+    [],
+  );
   expect(end).toEqual({ outcome: 'succeeded', kept: false });
 });

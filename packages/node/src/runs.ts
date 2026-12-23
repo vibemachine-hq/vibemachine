@@ -601,6 +601,7 @@ interface SharedScriptWorkspace {
 
 export interface Tally {
   result?: boolean;
+  /** The usage limit the last turn failed on; a later ok result clears it (VM-2332): the session worked again. */
   limit?: string;
   error?: string;
   auth?: boolean;
@@ -5368,7 +5369,10 @@ function tallyEvent(t: Tally, ev: AgentEvent): void {
   if (ev.kind === 'result') {
     t.result = ev.ok;
     t.working = false;
-    if (ev.ok) t.interrupted = false;
+    if (ev.ok) {
+      t.interrupted = false;
+      delete t.limit;
+    }
   } else if (ev.kind === 'text' || ev.kind === 'tool') t.working = true;
   else if (ev.kind === 'limit') t.limit = ev.message;
   else if (ev.kind === 'error') {
