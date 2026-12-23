@@ -831,6 +831,11 @@ function StepsSection({
 }) {
   // Steps open for editing by index; a new step opens itself.
   const [open, setOpen] = useState<Set<number>>(() => new Set(steps.length === 1 ? [0] : []));
+  // React keys that go along with a step when it moves, so the focus does too; never made of what the step's fields edit
+  // (VM-2650). Steps past the known ones (YAML, Discard) get new ones.
+  const [ids, setIds] = useState<number[]>(() => steps.map((_, i) => i));
+  const freeId = Math.max(-1, ...ids) + 1;
+  const keys = steps.map((_, i) => ids[i] ?? freeId + i);
   // A step a failed save named opens, so its marked field is in view (VM-1820).
   const zonePath = zone === 'rollback' ? 'rollback_steps' : 'steps';
   const paths = useContext(InvalidPaths);
@@ -850,6 +855,7 @@ function StepsSection({
   const move = (from: number, to: number) => {
     if (to < 0 || to >= steps.length || from === to) return;
     onChange(moveItem(steps, from, to));
+    setIds(moveItem(keys, from, to));
     setOpen((o) => {
       const shifted = new Set<number>();
       const order = moveItem(
@@ -882,86 +888,93 @@ function StepsSection({
             ) : null;
           seen++;
           const isOpen = open.has(i);
-          return [
-            gap,
-            <li
-              key={`${i}-${s.name}`}
-              data-drag-item={String(i)}
-              aria-label={`Step ${s.name}`}
-              className="flex min-w-0 flex-col rounded-md border border-bd bg-s2"
-              onKeyDown={(e) => {
-                if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
-                e.preventDefault();
-                move(i, i + (e.key === 'ArrowUp' ? -1 : 1));
-              }}
-            >
-              <div {...dnd.bind(i, String(i))} className="flex min-w-0 items-center gap-1.5 px-2 py-1.5 max-md:py-0.5">
-                <span
-                  title="Drag to reorder (or Alt+↑/↓)"
-                  className="flex cursor-grab touch-none items-center self-stretch text-tx3"
+          return (
+            <Fragment key={keys[i]}>
+              {gap}
+              <li
+                data-drag-item={String(i)}
+                aria-label={`Step ${s.name}`}
+                className="flex min-w-0 flex-col rounded-md border border-bd bg-s2"
+                onKeyDown={(e) => {
+                  if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+                  e.preventDefault();
+                  move(i, i + (e.key === 'ArrowUp' ? -1 : 1));
+                }}
+              >
+                <div
+                  {...dnd.bind(i, String(i))}
+                  className="flex min-w-0 items-center gap-1.5 px-2 py-1.5 max-md:py-0.5"
                 >
-                  <GripVertical size={14} aria-hidden="true" />
-                </span>
-                <span className="w-5 shrink-0 text-right font-mono text-[11px] text-tx3">{i + 1}.</span>
-                <button
-                  type="button"
-                  aria-expanded={isOpen}
-                  onClick={() => toggle(i)}
-                  className="flex min-h-8 min-w-0 flex-1 items-center gap-2 text-start max-md:min-h-11"
-                >
-                  {isOpen ? (
-                    <ChevronDown size={14} className="shrink-0 text-tx3" aria-hidden="true" />
-                  ) : (
-                    <ChevronRight size={14} className="shrink-0 text-tx3" aria-hidden="true" />
-                  )}
-                  <span className="min-w-0 truncate font-mono text-[13px] font-semibold">{s.name || '(unnamed)'}</span>
-                  <Pill mono tone={targetKind(s.target) === 'agent' ? 'yellow' : 'tx2'}>
-                    {targetKind(s.target)}
-                  </Pill>
-                  <span className="min-w-0 truncate font-mono text-[12px] text-tx3 max-md:hidden">
-                    {stepSummary(s)}
+                  <span
+                    title="Drag to reorder (or Alt+↑/↓)"
+                    className="flex cursor-grab touch-none items-center self-stretch text-tx3"
+                  >
+                    <GripVertical size={14} aria-hidden="true" />
                   </span>
-                </button>
-                <span className="flex shrink-0 gap-1">
-                  <Button square label={`Move ${s.name} up`} disabled={i === 0} onClick={() => move(i, i - 1)}>
-                    <ArrowUp size={13} aria-hidden="true" />
-                  </Button>
-                  <Button
-                    square
-                    label={`Move ${s.name} down`}
-                    disabled={i === steps.length - 1}
-                    onClick={() => move(i, i + 1)}
+                  <span className="w-5 shrink-0 text-right font-mono text-[11px] text-tx3">{i + 1}.</span>
+                  <button
+                    type="button"
+                    aria-expanded={isOpen}
+                    onClick={() => toggle(i)}
+                    className="flex min-h-8 min-w-0 flex-1 items-center gap-2 text-start max-md:min-h-11"
                   >
-                    <ArrowDown size={13} aria-hidden="true" />
-                  </Button>
-                  <Button
-                    square
-                    label={`Remove step ${s.name}`}
-                    onClick={() => {
-                      onChange(steps.filter((_, j) => j !== i));
-                      setOpen(new Set([...open].filter((j) => j !== i).map((j) => (j > i ? j - 1 : j))));
-                    }}
-                  >
-                    <Trash2 size={13} aria-hidden="true" />
-                  </Button>
-                </span>
-              </div>
-              {isOpen ? (
-                <StepPath.Provider value={`${zonePath}.${i}`}>
-                  <StepForm
-                    step={s}
-                    onChange={(x) => onChange(steps.map((y, j) => (j === i ? x : y)))}
-                    pickers={pickers}
-                    listId={listId}
-                    global={global}
-                    projectId={projectId}
-                    inputChoices={agentInputChoices(vars, [...before, ...steps.slice(0, i)])}
-                    failover={zone === 'rollback' ? 'none' : noRollback ? 'no-rollback-steps' : 'rollback'}
-                  />
-                </StepPath.Provider>
-              ) : null}
-            </li>,
-          ];
+                    {isOpen ? (
+                      <ChevronDown size={14} className="shrink-0 text-tx3" aria-hidden="true" />
+                    ) : (
+                      <ChevronRight size={14} className="shrink-0 text-tx3" aria-hidden="true" />
+                    )}
+                    <span className="min-w-0 truncate font-mono text-[13px] font-semibold">
+                      {s.name || '(unnamed)'}
+                    </span>
+                    <Pill mono tone={targetKind(s.target) === 'agent' ? 'yellow' : 'tx2'}>
+                      {targetKind(s.target)}
+                    </Pill>
+                    <span className="min-w-0 truncate font-mono text-[12px] text-tx3 max-md:hidden">
+                      {stepSummary(s)}
+                    </span>
+                  </button>
+                  <span className="flex shrink-0 gap-1">
+                    <Button square label={`Move ${s.name} up`} disabled={i === 0} onClick={() => move(i, i - 1)}>
+                      <ArrowUp size={13} aria-hidden="true" />
+                    </Button>
+                    <Button
+                      square
+                      label={`Move ${s.name} down`}
+                      disabled={i === steps.length - 1}
+                      onClick={() => move(i, i + 1)}
+                    >
+                      <ArrowDown size={13} aria-hidden="true" />
+                    </Button>
+                    <Button
+                      square
+                      label={`Remove step ${s.name}`}
+                      onClick={() => {
+                        onChange(steps.filter((_, j) => j !== i));
+                        setIds(keys.filter((_, j) => j !== i));
+                        setOpen(new Set([...open].filter((j) => j !== i).map((j) => (j > i ? j - 1 : j))));
+                      }}
+                    >
+                      <Trash2 size={13} aria-hidden="true" />
+                    </Button>
+                  </span>
+                </div>
+                {isOpen ? (
+                  <StepPath.Provider value={`${zonePath}.${i}`}>
+                    <StepForm
+                      step={s}
+                      onChange={(x) => onChange(steps.map((y, j) => (j === i ? x : y)))}
+                      pickers={pickers}
+                      listId={listId}
+                      global={global}
+                      projectId={projectId}
+                      inputChoices={agentInputChoices(vars, [...before, ...steps.slice(0, i)])}
+                      failover={zone === 'rollback' ? 'none' : noRollback ? 'no-rollback-steps' : 'rollback'}
+                    />
+                  </StepPath.Provider>
+                ) : null}
+              </li>
+            </Fragment>
+          );
         })}
         {slot !== null && slot >= seen ? (
           <li aria-hidden="true" className="h-10 list-none rounded-md border border-dashed border-ac/60 bg-s2" />
@@ -972,6 +985,7 @@ function StepsSection({
           label={zone === 'main' ? 'Add step' : 'Add rollback step'}
           onClick={() => {
             onChange([...steps, newStep(steps, global)]);
+            setIds([...keys, Math.max(-1, ...keys) + 1]);
             setOpen(new Set([...open, steps.length]));
           }}
         >

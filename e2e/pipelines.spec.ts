@@ -63,7 +63,10 @@ test('pipelines: create, run, logs', { tag: '@smoke' }, async ({ page }, info) =
     const second = steps.getByRole('listitem').nth(1);
     await second.getByLabel('Target', { exact: true }).selectOption('http');
     await second.getByLabel('URL', { exact: true }).fill(health);
-    await second.getByLabel('Step name').fill('check');
+    // Typed letter by letter: the field keeps the focus (VM-2650).
+    await second.getByLabel('Step name').fill('');
+    await second.getByLabel('Step name').pressSequentially('check');
+    await expect(second.getByLabel('Step name')).toHaveValue('check');
     await shot(page, info, `pipelines-new`);
     await steps.getByRole('button', { name: 'Move check up' }).click();
     await expect(steps.getByRole('listitem').first()).toHaveAccessibleName('Step check');
