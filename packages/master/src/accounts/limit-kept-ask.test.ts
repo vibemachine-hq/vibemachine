@@ -1,22 +1,17 @@
-// VM-2222: `limits.on_limit: ask` asks the owner only when a run ENDS limited (LimitPolicy.afterRun hangs on afterEnd).
-// Since VM-1677 a run that worked 5 minutes keeps its session on a limit and goes idle instead, so the usual limited run
-// never asks: no item, no way to answer `fallback`, every run waits for the reset. Same for `wait` past
-// `wait.max_hours` with `then: ask`. Expected (SPEC §6.4 task 50): "`ask` = one open `limit` inbox item per project and
-// provider (options `wait`, default, and `fallback`)", whichever way the limited run waits.
-import { createRequire } from 'node:module';
+// The limit policy asks the owner also when the limited run keeps its session (SPEC §6.4, VM-2328): `on_limit: ask`, and
+// `wait` past `wait.max_hours` with `then: ask`.
 import type { Node, Project, Run } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { FakeGitProvider } from '../../../../packages/master/src/git/index.js';
-import type { NodeService } from '../../../../packages/master/src/nodes/service.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { buildApp } from '../app.js';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { loadEnv } from '../env.js';
+import { FakeGitProvider } from '../git/index.js';
+import type { NodeService } from '../nodes/service.js';
+import { memoryDb } from '../../test/db.js';
 
-// pino is a dependency of the master package, not of the repo root.
-const { pino } = createRequire(new URL('../../../../packages/master/package.json', import.meta.url))('pino');
 const HOUR = 3_600_000;
 let mdb: MasterDatabase;
 let app: FastifyInstance;
@@ -102,4 +97,18 @@ it('on_limit ask: a run kept on the limit asks the owner too', () => {
 it('wait past max_hours with then: ask: a run kept on the limit asks the owner too', () => {
   expect(limitedRun({ on_limit: 'wait', wait: { max_hours: 6, then: 'ask' } }, 72, true).status).toBe('idle');
   expect(asked()).toEqual([['wait', 'fallback']]);
+});
+
+it('the run waiting for its reset is on the usage-limit notice too', () => {
+  const notices = () =>
+    mdb.repos.inbox.list({ status: 'open' }).filter((i) => /wait for claude usage limits/.test(i.title));
+  limitedRun({ on_limit: 'wait' }, 3, true);
+  expect(asked()).toEqual([]);
+  expect(notices()).toHaveLength(1);
+});
+
+it('with ask there is one question and no notice beside it', () => {
+  limitedRun({ on_limit: 'ask' }, 3, true);
+  const open = mdb.repos.inbox.list({ status: 'open' }).filter((i) => /usage limits|are limited until/.test(i.title));
+  expect(open.map((i) => i.type)).toEqual(['limit']);
 });
