@@ -828,9 +828,9 @@ test('sweep: nodes, accounts and usage screens', { tag: '@both' }, async ({ page
         await page.goto(`${base()}/`);
         await settle(page);
         const live = page.locator('section', { has: page.getByRole('heading', { name: 'Live runs', exact: true }) });
-        const note = live.getByRole('note', { name: 'node unreachable' }).first();
-        await expect(note).toBeVisible();
-        await expect(note).toContainText('Node pi5-master unreachable · last seen 7 min ago');
+        const mark = live.getByText('node offline', { exact: true }).first();
+        await expect(mark).toBeVisible();
+        await expect(mark).toHaveAttribute('title', 'node pi5-master unreachable · last seen 7 min ago');
         const bar = live.getByRole('progressbar').first();
         if (await bar.count()) await expect(bar.locator('span')).toHaveAttribute('style', /var\(--tx3\)/);
         const nodesCard = page.locator('section', { has: page.getByRole('heading', { name: 'Nodes', exact: true }) });
@@ -854,7 +854,7 @@ test('sweep: nodes, accounts and usage screens', { tag: '@both' }, async ({ page
             return c;
           }),
         );
-        await expect(live.getByRole('note', { name: 'node unreachable' })).toHaveCount(0);
+        await expect(live.getByText('node offline', { exact: true })).toHaveCount(0);
         await check(page, w, info, 'dashboard-node-docker');
       },
     );
@@ -1329,7 +1329,7 @@ test('shell: projects list and create dialogs', async ({ page }, info) => {
               } else expect(glance, 'expert phone glance: tokens').toMatch(/\btok\b/);
               await expect(page.getByTestId('live-run-meta').first()).toBeVisible();
               expect(types, 'expert Recent activity: the mode switch').toContain('preferences.changed');
-              await expect(activity.getByText('preferences.changed', { exact: true }).first()).toBeVisible();
+              await expect(activity.getByTitle('preferences.changed', { exact: true }).first()).toBeVisible();
               await expect(card('Nodes').locator('a[href="/nodes"]')).toBeVisible();
               const accounts = card('Accounts · 5 h window');
               await expect(accounts.getByText('claude', { exact: true }).first()).toBeVisible();

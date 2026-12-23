@@ -45,7 +45,7 @@ import {
   tempTone,
   type Tone,
 } from '../ui/kit.js';
-import { nodeReports, runNodeDown } from '../ui/nodeDown.js';
+import { nodeDownText, nodeReports, runNodeDown } from '../ui/nodeDown.js';
 import { runHref, useProjectMap } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { ENTITY_HIT, ENTITY_TRUNCATE, EntityLink } from '../ui/EntityLink.js';
@@ -172,6 +172,51 @@ function AddAction({ label, dialog }: { label: string; dialog: (close: () => voi
   );
 }
 
+/**
+ * The line under the Runs number (VM-2748), which counts every live run: the slots in use ("2 of 3 slots"; no ready node
+ * has none, task 416), then what is not in them, each named apart (VM-609): waiting runs, runs on offline or cordoned
+ * nodes, sessions. Simple mode says machines and leaves sessions out (VM-2204). `slots` undefined = still loading.
+ */
+export function runsText(k: ReturnType<typeof runKpi>, slots: number | undefined, simple = false): string {
+  const { used } = slotUse(k, slots || null);
+  const over = k.running - used;
+  const node = simple ? 'machine' : 'node';
+  return [
+    slots === 0
+      ? `no ${node} ${simple ? 'online' : 'ready'}`
+      : simple
+        ? `at most ${slots ?? '–'} at once`
+        : `${used} of ${slots ?? '–'} slots`,
+    over ? `${over} over the limit` : '',
+    k.waiting ? `${k.waiting} starting or queued` : '',
+    k.unreachable ? `${k.unreachable} on an offline ${node}` : '',
+    k.cordoned ? `${k.cordoned} on a ${simple ? 'paused' : 'cordoned'} ${node}` : '',
+    simple ? '' : sessionsNote(k.sessions).slice(3),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** What an offline node's open cause says about its live runs (VM-2748); null for other causes. */
+export function offlineRunsNote(
+  item: Pick<InboxItem, 'node_id'>,
+  runs: readonly Run[],
+  nodes: readonly Node[] | undefined,
+): string | null {
+  const node = item.node_id ? nodes?.find((n) => n.id === item.node_id) : undefined;
+  const n = node ? runs.filter((r) => r.node_id === node.id && runNodeDown(r, node)).length : 0;
+  return n ? `its ${n === 1 ? 'live run is' : `${n} live runs are`} lost if it does not come back` : null;
+}
+
+/** The link of a card's header to the full list (VM-2748): blue with an arrow on every card. */
+function CardLink({ to, children }: { to: string; children: ReactNode }) {
+  return (
+    <Link to={to} className="inline-flex items-center text-blue hover:underline">
+      {children} <ChevronRight size={14} aria-hidden="true" />
+    </Link>
+  );
+}
+
 /** Minutes since the run started and the share of its time limit (null when unknown). */
 export function runProgress(run: Pick<Run, 'started_at' | 'created_at'>, limitMin: number | null, now = Date.now()) {
   const start = Date.parse(run.started_at ?? run.created_at);
@@ -235,21 +280,14 @@ export function DashboardPage() {
   // Runs on unreachable or cordoned nodes are named apart: their slots are not in the total (VM-609).
   const states = new Map((d.nodes.data ?? []).map((n) => [n.id, nodeState(n)]));
   const kpi = runKpi(active, (id) => states.get(id));
-  const { running, waiting, sessions } = kpi;
   // Same slots as the Nodes summary; before nodes and config load: '–' (task 398).
   const slots =
     d.nodes.data && d.config.data
       ? runSlots(d.nodes.data, (n) => nodeState(n) === 'ready', d.config.data.cluster?.max_parallel_runs)
       : undefined;
-  // No ready node = no capacity: "2/0" read like a bug, say it instead (as the Nodes summary, task 416).
-  const noSlots = slots === 0;
-  const { used, note: away } = slotUse(kpi, noSlots ? null : slots);
-  // The KPI sub line and the phone line name runs outside the slots short (VM-1817: "3 on unreachable nodes" was cut
-  // at 1280 px); the title spells them out.
-  const awayRuns = running - used + kpi.unreachable + kpi.cordoned;
-  const awayShort = awayRuns ? ` · ${awayRuns} away` : '';
-  // Simple mode's words for the same (VM-2204): machines, not nodes; no session count.
-  const awayPlain = awayRuns ? ` · ${awayRuns} waiting for an offline machine` : '';
+  // The first number is the Live runs card's count, so both say the same (VM-2748); the slots, waiting runs, runs on
+  // nodes outside the slots and sessions stand under it.
+  const kpiText = runsText(kpi, slots, simple);
   // One meaning of 'needs you' (VM-2080): the Needs me queue — its count is the sidebar badge's and the Needs me
   // page's (open owner actions of the inbox and pending chat requests; FYI and stale items left out). Unknown until it
   // loaded: a failed or slow read is '–', never "0 need you" (VM-2086).
@@ -288,24 +326,16 @@ export function DashboardPage() {
         className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[12px] whitespace-nowrap text-tx2 md:hidden"
         aria-label="Today at a glance"
       >
-        <span>
+        <span className="whitespace-normal">
           {!runsKnown ? (
             <>
-              <b className="font-mono text-[14px] text-tx">–</b> running
+              <b className="font-mono text-[14px] text-tx">–</b> live
               <Unloaded error={d.runs.error} />
-            </>
-          ) : noSlots ? (
-            <>
-              <b className="font-mono text-[14px] text-tx">{running}</b>
-              {simple ? ' working · no machine online' : ' running · no node ready'}
-              {simple ? awayPlain : awayShort}
-              {sessions && !simple ? ` · ${sessions} sess.` : ''}
             </>
           ) : (
             <>
-              <b className="font-mono text-[14px] text-tx">{`${used}/${slots ?? '–'}`}</b> slots
-              {simple ? awayPlain : awayShort}
-              {sessions && !simple ? ` · ${sessions} sess.` : ''}
+              <b className="font-mono text-[14px] text-tx">{active.length}</b>
+              {` live · ${kpiText}`}
             </>
           )}
         </span>
@@ -327,50 +357,12 @@ export function DashboardPage() {
         <Kpi
           label="Runs"
           wrap
-          value={
-            !runsKnown ? (
-              '–'
-            ) : (
-              <>
-                {noSlots ? running : used}
-                {noSlots ? null : <span className="text-[16px] text-tx3">/{slots ?? '–'}</span>}
-              </>
-            )
-          }
+          value={runsKnown ? active.length : '–'}
           sub={
-            !runsKnown ? (
-              <UnloadedSub error={d.runs.error} />
+            runsKnown ? (
+              <span title={kpi.sessions ? 'Chat and controller sessions take no run slot' : undefined}>{kpiText}</span>
             ) : (
-              <span
-                title={
-                  [
-                    away ? `Work runs outside the counted slots: ${away.slice(3).replaceAll(' · ', ', ')}` : '',
-                    sessions
-                      ? `${sessions} chat/controller session${sessions === 1 ? '' : 's'} running (they take no run slot)`
-                      : '',
-                  ]
-                    .filter(Boolean)
-                    .join('. ') || undefined
-                }
-              >
-                {/* Runs outside the slots replace "running / slots" and are named short, so the line fits at 1280 px
-                  (VM-609, VM-1817); a longer one wraps to a second line instead of being cut. */}
-                {simple
-                  ? noSlots
-                    ? `working · no machine online${awayPlain}`
-                    : waiting
-                      ? `${waiting} starting or queued${awayPlain}`
-                      : awayRuns
-                        ? `${awayRuns} waiting for an offline machine`
-                        : 'working now / at most'
-                  : (noSlots
-                      ? `running · no node ready${awayShort}`
-                      : waiting
-                        ? `${waiting} starting or queued${awayShort}`
-                        : awayRuns
-                          ? `${awayRuns} away`
-                          : 'running / slots') + sessionsNote(sessions)}
-              </span>
+              <UnloadedSub error={d.runs.error} />
             )
           }
         />
@@ -399,7 +391,11 @@ export function DashboardPage() {
       {/* One line per open health cause (VM-1760); nothing while all is well. A failed inbox read says the status is
           unknown instead of looking like "all is well" (VM-2086). */}
       {inboxKnown ? (
-        <HealthStrip items={openItems} projectRef={(id) => projects.get(id)} />
+        <HealthStrip
+          items={openItems}
+          projectRef={(id) => projects.get(id)}
+          noteOf={(i) => offlineRunsNote(i, active, d.nodes.data)}
+        />
       ) : d.inbox.error ? (
         <HealthUnknown error={d.inbox.error} />
       ) : null}
@@ -422,14 +418,7 @@ export function DashboardPage() {
             {accounts}
           </div>
           <Card>
-            <CardHeader
-              title="Recent activity"
-              right={
-                <Link to="/activity" className="hover:underline">
-                  all
-                </Link>
-              }
-            />
+            <CardHeader title="Recent activity" right={<CardLink to="/activity">All activity</CardLink>} />
             <ActivityFeed compact simple={simple} />
           </Card>
         </div>
@@ -559,7 +548,7 @@ function RunCard({
     retry: false,
   });
   const prog = runProgress(run, limitMin);
-  // A run on a node that stopped reporting (VM-608): a red note and a grey bar instead of a healthy-looking card.
+  // A run on a node that stopped reporting (VM-608): a red pill and a grey bar instead of a healthy-looking card.
   const nodeDown = runNodeDown(run, node);
   const tok = run.usage.input + run.usage.output;
   const lastTool = monitor.data?.agent?.last_tool;
@@ -588,6 +577,12 @@ function RunCard({
             {simple ? null : <span className="font-mono text-[12px] text-tx3 max-md:hidden">{shortRun(run.id)}</span>}
           </RowLink>
           {run.status !== 'running' && <RunStatusPill status={run.status} />}
+          {/* Short here; what it means for the run stands once, in the Status card (VM-2748). */}
+          {nodeDown ? (
+            <Pill tone="red" title={nodeDownText(node!)}>
+              {simple ? 'machine offline' : 'node offline'}
+            </Pill>
+          ) : null}
           <span className="ml-auto shrink-0 font-mono text-[12px] text-tx3">{prog.minutes} min</span>
         </div>
         <div className={`mt-1 text-[13px] text-tx2 ${ENTITY_TRUNCATE}`}>
@@ -671,15 +666,6 @@ function RunCard({
             />
           </div>
         )}
-        {nodeDown ? (
-          <div role="note" aria-label="node unreachable" className="mt-1.5 text-[12px] break-words text-red">
-            Node{' '}
-            <EntityLink to={{ kind: 'node', id: node!.id }} className={ENTITY_HIT}>
-              {node!.name}
-            </EntityLink>
-            {` unreachable · last seen ${ago(node!.last_heartbeat?.at)} — the run is lost if it does not come back.`}
-          </div>
-        ) : null}
         {lastTool && !simple && (
           <div className="mt-1.5 flex min-w-0 items-center gap-1.5 font-mono text-[11px] text-tx3">
             <Wrench size={11} aria-hidden="true" className="shrink-0" />
@@ -723,16 +709,7 @@ function NeedsYou({
   const top = topItems(items);
   return (
     <Card className={count ? 'border-[color-mix(in_srgb,var(--ac)_45%,var(--bd))]' : ''}>
-      <CardHeader
-        title="Needs you"
-        right={
-          count > 0 ? (
-            <Link to="/needs-me" className="inline-flex items-center text-blue hover:underline">
-              {count} open <ChevronRight size={14} aria-hidden="true" />
-            </Link>
-          ) : null
-        }
-      />
+      <CardHeader title="Needs you" right={count > 0 ? <CardLink to="/needs-me">{`${count} open`}</CardLink> : null} />
       <Loading loading={loading} error={error}>
         {top.length === 0 ? (
           <Note>Nothing waits for you.</Note>
@@ -830,13 +807,7 @@ function NodesCard({
     <Card>
       <CardHeader
         title={simple ? 'Machines' : 'Nodes'}
-        right={
-          simple ? null : (
-            <Link to="/nodes" className="hover:underline">
-              all
-            </Link>
-          )
-        }
+        right={simple ? null : <CardLink to="/nodes">All nodes</CardLink>}
       />
       <Loading loading={loading} error={error}>
         {!nodes?.length ? (
@@ -957,11 +928,7 @@ function AccountsCard({
     <Card>
       <CardHeader
         title={simple ? 'AI accounts · usage limit' : 'Accounts · 5 h window'}
-        right={
-          <Link to="/integrations/ai" className="hover:underline">
-            all
-          </Link>
-        }
+        right={<CardLink to="/integrations/ai">All accounts</CardLink>}
       />
       <Loading loading={loading} error={error}>
         {!accounts?.length ? (

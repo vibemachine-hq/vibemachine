@@ -147,7 +147,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `ImageCompare` | toolbar (Fit, 100 %, zoom −/+, Compare side by side), two checkerboard panes with ref labels; the newer pane has an orange border |
 | `TerminalTabs` / `Terminal` | tabs with status dot and `root` pill for root shells; terminal surface is always dark (`#0B0D10`, text `#D7DBE0`) in both themes; reconnect banner (orange tint, spinner, Retry now); status bar (worktree, cols×rows, shortcuts) |
 | `ExtraKeyRow` | phone terminal: two rows of 44 px keys (Esc, Tab, Ctrl (toggle, orange when held), Alt, \|, ~, /, arrows, PgUp/PgDn, Paste) above the system keyboard |
-| `ActivityRow` | time, colour square, type tag, project, text, actor (mono), link (open/diff/undo) — grouped by day |
+| `ActivityRow` | one row from a 560 px container: time, colour square, type as a word (from 768 px; the raw type is the tooltip), project, text, actor (mono; the owner and the system only in the time's tooltip), link (open/diff/undo); narrower the parts stack — grouped by day (VM-2748) |
 | `SearchResult` | type pill + title + meta, snippet with `<mark>` (orange 28 % tint) |
 | `ProposalCard` | controller proposal: orange border, key/value grid (goal, template, milestones, placement, cost), questions with defaults, Approve & create / Adjust / Discard |
 | `TrustedNetworkRow` | CIDR (mono), label, state pill, remove; add row with CIDR + label |
@@ -204,9 +204,12 @@ Icons: inline stroke SVG (1.8 stroke, round caps), 18 px in the sidebar and the 
 No emoji in UI.
 
 ## 5. Screens (artboards)
-- **Dashboard** (`Main`): KPI row (runs/slots, open questions, tasks today, tokens today); left column: live run
+- **Dashboard** (`Main`): KPI row (live runs — the Live runs card's count, with the slots in use, waiting runs, runs on
+  offline nodes and sessions under it —, open questions, tasks today, tokens today); left column: live run
   cards (project, mode, task, node, account·model, tokens, commits, progress vs `max_run_minutes`, last tool line)
-  and activity feed; right column: "Needs you" (top 3 inbox), nodes meters, accounts 5 h window bars.
+  and activity feed; right column: "Needs you" (top 3 inbox), nodes meters, accounts 5 h window bars. A run on
+  an offline node carries a red "node offline" pill; what that means stands once, at the node's cause in the Status
+  card. Every card links its full list the same way: blue with an arrow, "All nodes ›" (VM-2748).
 - **Inbox desktop** (`Inbox`): header counters + view chips (Open/Answered/Archive), type chips + project filter;
   two panes: list (440 px) and detail (context, options, text answer, Answer/Discuss/Snooze, note where the answer
   goes). **One click on an option answers** (task VM-210, like one tap on phones), with the note typed before it;

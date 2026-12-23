@@ -62,11 +62,14 @@ const DOT: Record<InboxItem['urgency'], string> = { urgent: 'bg-red', normal: 'b
 export function HealthStrip({
   items,
   projectRef,
+  noteOf,
   now = Date.now(),
 }: {
   items: readonly InboxItem[];
   /** A cause's project (its link, VM-2163); undefined = unknown or deleted: no project shown. */
   projectRef: (id: string) => { slug: string; name: string; internal?: boolean | undefined } | undefined;
+  /** What a cause means right now, said after its title (VM-2748: the live runs of an offline node). */
+  noteOf?: (item: InboxItem) => string | null;
   now?: number;
 }) {
   const causes = healthStatuses(items);
@@ -79,6 +82,8 @@ export function HealthStrip({
       </h2>
       <ul className="divide-y divide-bd">
         {causes.map((c) => {
+          const item = noteOf ? items.find((i) => i.id === c.id) : undefined;
+          const note = item ? noteOf?.(item) : null;
           const project = c.project_id ? projectRef(c.project_id) : undefined;
           return (
             // The cause opens in the Inbox; its project is a link of its own (row pattern, VM-2163).
@@ -95,6 +100,7 @@ export function HealthStrip({
                 >
                   {c.title}
                 </RowLink>
+                {note ? <span className="min-w-0 text-[12px] text-red md:shrink-0">{note}</span> : null}
                 <span className="shrink-0 text-[12px] text-tx3">
                   {project ? (
                     <>

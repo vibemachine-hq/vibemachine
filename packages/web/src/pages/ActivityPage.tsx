@@ -48,6 +48,27 @@ export function activityDomain(type: string): ActivityDomain {
   return DOMAIN_OF_PREFIX[type.split('.')[0] ?? ''] ?? 'other';
 }
 
+const TYPE_WORD: Record<string, string> = {
+  tasks: 'task',
+  config: 'settings',
+  preferences: 'settings',
+  auth: 'sign-in',
+  doctor: 'self-test',
+  tools: 'tool',
+  packages: 'package',
+  git_provider: 'git',
+  chat_request: 'chat',
+};
+
+/** An event's type as a word (VM-2748): `preferences.changed` → settings; the raw type is its tooltip. */
+export function activityWord(type: string): string {
+  const prefix = type.split('.')[0] ?? type;
+  return TYPE_WORD[prefix] ?? prefix.replaceAll('_', ' ');
+}
+
+/** Whether a row names its actor (VM-2748): the owner and the system go without saying; the time's tooltip has them. */
+export const namesActor = (actor: string) => actor !== 'owner' && actor !== 'system';
+
 /** Type-filter chips: label and the type prefixes sent as `?type=` (a comma list of types or prefixes). */
 export const ACTIVITY_GROUPS = [
   { id: 'all', label: 'All', types: [] },
@@ -431,24 +452,35 @@ export function ActivityRow({
   const entities = eventEntities(ev, project, nodes);
   const actor = actorEntity(ev.actor, project, ev.actor === `run:${ev.run_id}` ? runMode(ev.data) : undefined);
   const actorExists = actor?.kind !== 'node' || !nodes || nodes.has(actor.id);
-  // One-line row only from a 1024 px container (VM-383): narrower, the fixed columns left the text ~215 px and a
-  // wider screen made rows taller than the stacked layout; at 1024 px the text keeps ~480 px.
+  const actorShown = !simple && namesActor(ev.actor);
+  // One row from a 560 px container (VM-2748: the Dashboard's column has about 600 px). Below 768 px the type is only
+  // the square's tooltip there, so the text keeps the room; narrower than 560 px the parts stack.
   return (
     <li
       {...(link ? rowProps() : {})}
-      className={`${link ? ROW : ''} ${fresh ? 'vm-fade-in' : ''} flex min-w-0 flex-col gap-1 border-b border-bd px-4 py-2 text-[13px] last:border-b-0 @5xl:flex-row @5xl:items-center @5xl:gap-3`}
+      className={`${link ? ROW : ''} ${fresh ? 'vm-fade-in' : ''} flex min-w-0 flex-col gap-1 border-b border-bd px-4 py-2 text-[13px] last:border-b-0 @min-[560px]:flex-row @min-[560px]:items-baseline @min-[560px]:gap-3`}
       data-type={ev.type}
       data-danger={danger ? 'true' : undefined}
     >
-      <div className="flex min-w-0 items-center gap-2 @5xl:shrink-0">
-        <time dateTime={ev.ts} title={fullTime(ev.ts)} className="w-11 shrink-0 font-mono text-[12px] text-tx3">
+      <div className="flex min-w-0 items-center gap-2 @min-[560px]:shrink-0">
+        <time
+          dateTime={ev.ts}
+          title={simple ? fullTime(ev.ts) : `${fullTime(ev.ts)} · ${actorLabel(ev.actor)}`}
+          className="w-11 shrink-0 font-mono text-[12px] text-tx3"
+        >
           {clock(ev.ts)}
         </time>
-        <span aria-hidden className="size-2.5 shrink-0 rounded-[3px]" style={{ background: toneVar(tone) }} />
+        <span
+          role="img"
+          aria-label={activityWord(ev.type)}
+          title={simple ? activityWord(ev.type) : ev.type}
+          className="size-2.5 shrink-0 rounded-[3px]"
+          style={{ background: toneVar(tone) }}
+        />
         {simple ? null : (
-          <span className="flex shrink-0 @5xl:w-[136px]">
-            <Pill tone={danger ? 'red' : 'gray'} mono title={ev.type}>
-              <span className="max-w-[120px] truncate">{ev.type}</span>
+          <span className="flex shrink-0 @min-[560px]:hidden @3xl:flex @3xl:w-[92px]">
+            <Pill tone={danger ? 'red' : 'gray'} title={ev.type}>
+              {activityWord(ev.type)}
             </Pill>
           </span>
         )}
@@ -458,12 +490,14 @@ export function ActivityRow({
               to={{ kind: 'project', slug: project.slug, internal: project.internal }}
               quiet
               title={project.name}
-              className="min-w-0 truncate text-[12px] text-tx2 @5xl:w-36 @5xl:shrink-0"
+              className="min-w-0 truncate text-[12px] text-tx2 @min-[560px]:w-24 @min-[560px]:shrink-0 @3xl:w-36"
             >
               {project.name}
             </EntityLink>
           ) : (
-            <span className="text-[12px] text-tx3 @max-5xl:hidden @5xl:w-36 @5xl:shrink-0">global</span>
+            <span className="text-[12px] text-tx3 @max-[560px]:hidden @min-[560px]:w-24 @min-[560px]:shrink-0 @3xl:w-36">
+              global
+            </span>
           )
         ) : null}
       </div>
@@ -473,18 +507,25 @@ export function ActivityRow({
       >
         <SummaryText text={readableSummary(ev.summary)} entities={entities} />
       </p>
-      <div className="flex min-w-0 items-center gap-3 text-[12px] @5xl:w-[160px] @5xl:shrink-0 @5xl:justify-end">
-        {simple ? null : (
-          <EntityLink to={actor} exists={actorExists} className="truncate font-mono text-tx3" title={ev.actor}>
-            {actorLabel(ev.actor)}
-          </EntityLink>
-        )}
-        {link ? (
-          <RowLink to={link.href} className="shrink-0 font-semibold text-blue hover:underline">
-            {link.label} →
-          </RowLink>
-        ) : null}
-      </div>
+      {actorShown || link ? (
+        <div className="flex min-w-0 items-center gap-3 text-[12px] @min-[560px]:shrink-0 @min-[560px]:justify-end">
+          {actorShown ? (
+            <EntityLink
+              to={actor}
+              exists={actorExists}
+              className="truncate font-mono text-tx3 @min-[560px]:max-w-[110px]"
+              title={ev.actor}
+            >
+              {actorLabel(ev.actor)}
+            </EntityLink>
+          ) : null}
+          {link ? (
+            <RowLink to={link.href} className="shrink-0 font-semibold text-blue hover:underline">
+              {link.label} →
+            </RowLink>
+          ) : null}
+        </div>
+      ) : null}
     </li>
   );
 }
