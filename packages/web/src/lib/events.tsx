@@ -60,7 +60,6 @@ const ROOT: Record<string, string> = {
   artifact: 'artifacts',
   automation: 'automations',
   backup: 'backups',
-  device: 'nodes',
   git_provider: 'git',
   integration: 'integrations',
   job: 'jobs',
