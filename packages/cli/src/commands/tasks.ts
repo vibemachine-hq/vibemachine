@@ -197,6 +197,15 @@ const taskDetail = (t: Task, keys: RefKeys = new Map()) => {
     // Space-separated: a brace glob holds commas (`packages/{web,cli}/**`).
     ['paths', t.paths?.length ? t.paths.join(' ') : undefined],
     ['verification', t.verification ?? undefined],
+    // VM-2736: only when the task says so itself; else its type decides.
+    [
+      'test run',
+      t.test_verification == null
+        ? ''
+        : t.test_verification
+          ? 'always'
+          : 'if needed (none when only documents changed)',
+    ],
     ['milestone', k(t.milestone_id)],
     ['parent', k(t.parent_id)],
     ['lane', t.lane ? laneText(t.lane) : undefined],
@@ -308,6 +317,7 @@ const projectOpt = {
 
 const TYPES = ['feature', 'bug', 'chore', 'research', 'design', 'test', 'merge', 'request'] as const;
 const MODES = ['dev', 'test', 'any'] as const;
+const TEST_RUNS = ['always', 'if-needed', 'by-type'] as const;
 const STATUSES = [
   'backlog',
   'ready',
@@ -340,6 +350,12 @@ const taskFieldOptions: Record<string, OptionSpec> = {
     value: '<text>',
     description:
       "extra checks on top of the standard verification, e.g. 'run scripts/cluster-it.sh' (runs report each; none clears)",
+  },
+  'test-run': {
+    type: 'string',
+    value: `<${TEST_RUNS.join('|')}>`,
+    description:
+      'test run after review: if-needed = none when only documents changed; by-type = its type decides (default)',
   },
   mode: { type: 'string', value: '<dev|test|any>', description: 'which runs may take it' },
   milestone: { type: 'string', value: '<M1|ulid>', description: 'milestone' },
@@ -400,6 +416,8 @@ async function taskFields(ctx: Context, project: () => Promise<string>): Promise
   }
   const verify = ctx.str('verify');
   if (verify !== undefined) body.verification = verify.trim() === 'none' ? null : verify;
+  const testRun = oneOf(ctx, 'test-run', TEST_RUNS);
+  if (testRun) body.test_verification = testRun === 'by-type' ? null : testRun === 'always';
   const mode = oneOf(ctx, 'mode', MODES);
   if (mode) body.mode = mode;
   const milestone = ctx.str('milestone');

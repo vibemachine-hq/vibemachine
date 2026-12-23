@@ -228,6 +228,15 @@ describe('vibem task', () => {
     );
     expect((await vibem(['task', 'set', k6, '--verify', 'none'])).code).toBe(0);
     expect(parse<Task>((await vibem(['task', 'show', k6, '--json'])).out).verification).toBeNull();
+    // VM-2736: whether document-only work gets a test run; by-type goes back to the default.
+    const testRun = async () => parse<Task>((await vibem(['task', 'show', k6, '--json'])).out).test_verification;
+    expect(await testRun()).toBeNull();
+    expect((await vibem(['task', 'set', k6, '--test-run', 'if-needed'])).code).toBe(0);
+    expect(await testRun()).toBe(false);
+    expect((await vibem(['task', 'show', k6])).out.join('\n')).toContain('test run: if needed');
+    expect((await vibem(['task', 'set', k6, '--test-run', 'by-type'])).code).toBe(0);
+    expect(await testRun()).toBeNull();
+    expect((await vibem(['task', 'set', k6, '--test-run', 'never'])).code).not.toBe(0);
     expect((await vibem(['task', 'rm', k6])).code).toBe(0);
     const shown = parse<Task>((await vibem(['task', 'show', k1, '--json'])).out);
     expect(shown.acceptance).toEqual(['works, really', 'tested']);

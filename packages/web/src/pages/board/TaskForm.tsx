@@ -39,6 +39,7 @@ import {
   priorityOption,
   TASK_MODES,
   TASK_TYPES,
+  TEST_RUN_LABEL,
   taskKey,
   upsert,
   type FormField,
@@ -163,7 +164,7 @@ export function TaskFormDialog({
   const maxAttempts = useRef<HTMLInputElement>(null);
   // Simple mode (VM-1779, onboarding audit VM-1749): title, description, acceptance and priority; "More fields" opens
   // the rest: type, size, milestone, labels, dependencies, parent, Check before done and Start in. Mode, verification,
-  // paths, max attempts and the run profile are expert only (VM-2199).
+  // test run, paths, max attempts and the run profile are expert only (VM-2199).
   const simple = useSimple();
   const mode = simple ? 'simple' : 'expert';
   const [more, setMore] = useState(openMore);
@@ -425,6 +426,26 @@ export function TaskFormDialog({
                     placeholder="run scripts/cluster-it.sh"
                     className={`${textarea} resize-y`}
                   />
+                </Row>
+              ) : null}
+              {shows('test_run') ? (
+                <Row
+                  label="Test run"
+                  htmlFor={f('test-run')}
+                  hint="By task type: research needs none when only documents changed. A change to anything else always gets one."
+                >
+                  <select
+                    id={f('test-run')}
+                    value={form.test_run}
+                    onChange={(e) => set('test_run', e.target.value as TaskForm['test_run'])}
+                    className={input}
+                  >
+                    {(['', 'if-needed', 'always'] as const).map((v) => (
+                      <option key={v} value={v}>
+                        {TEST_RUN_LABEL[v]}
+                      </option>
+                    ))}
+                  </select>
                 </Row>
               ) : null}
               {shows('paths') ? (
