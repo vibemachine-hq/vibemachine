@@ -1,23 +1,20 @@
-// VM-2222 (core bug hunt 2026-12-22): a `node.update` job (by hand, or automatic: `follow_master` is the default channel)
-// cordons its node (`image_update`) and waits for the node's active runs, up to hours. When the master restarts
-// meanwhile, nothing lifts the cordon: a crash fails the job without its runner (max_attempts 1), a shutdown queues it
-// again and it runs in onReady, before the node can have reconnected, and fails "is not connected". VM-1801 fixed the
-// same for the older `auto_update` cordon only. Expected: a node is cordoned for an update only while one is running
-// (nodes/problems.ts: "it is uncordoned when the update ends"). The cordon of a machine update plan (`update_plan`) has
-// the same gap after a crash: only the `finally` of the call that set it lifts it.
+// A master restart during a node update does not leave the node cordoned (VM-2260), with a real master and node agent:
+// after a shutdown the queued job goes on once the node is back, after a crash the master lifts the cordon at its start.
 import type { Job, Project, Run } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { NodeAgent, joinMaster, nodeHello } from '../../../../packages/node/src/index.js';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { createLogger } from '../../../../packages/master/src/logger.js';
-import { Redactor } from '../../../../packages/master/src/redact.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { listenOnTestPort } from '../../../../packages/master/test/ports.js';
-import { until, within } from './node-harness.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NodeAgent, joinMaster, nodeHello } from '../../node/src/index.js';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { createLogger } from '../src/logger.js';
+import { Redactor } from '../src/redact.js';
+import { memoryDb } from './db.js';
+import { listenOnTestPort } from './ports.js';
+
+const until = (cond: () => boolean, timeout = 8000) =>
+  vi.waitFor(() => expect(cond()).toBe(true), { timeout, interval: 5 });
 
 let app: FastifyInstance;
 let db: MasterDatabase;
@@ -99,53 +96,40 @@ const startAgain = async () => {
   await app.listen({ port, host: '127.0.0.1' });
   await until(() => agent.state === 'connected');
 };
-/** An update that is still going on may keep the cordon; one that ended may not. */
-const state = () => {
-  const active = ['queued', 'running'].includes(job().status);
-  return { update: active ? 'going on' : 'ended', node: active ? 'cordoned' : node().status };
-};
+const state = () => ({ update: job().status, node: node().status, cordon: node().cordon_reason ?? null });
+const endRun = () => db.repos.runs.update(row.id, { status: 'succeeded', ended_at: new Date().toISOString() });
 
-describe('VM-2222 a node update while the master restarts', () => {
-  it('control: an update that fails without a restart gives its node back', async () => {
-    await updateWaits();
-    // The run ends; this node cannot replace itself, so the update fails.
-    db.repos.runs.update(row.id, { status: 'succeeded', ended_at: new Date().toISOString() });
-    await until(() => job().status === 'failed', 8000);
-    expect(state()).toEqual({ update: 'ended', node: 'ready' });
-  });
-
-  it('a master shutdown during the wait does not leave the node cordoned without an update', async () => {
+describe('a node update while the master restarts (VM-2260)', () => {
+  it('after a shutdown the update waits for its node, goes on and gives the node back when it ends', async () => {
     await updateWaits();
     await app.close();
+    expect(job().status).toBe('queued');
     await startAgain();
-    await within(() => job().status === 'failed', 3000);
-    expect([
-      { update: 'going on', node: 'cordoned' },
-      { update: 'ended', node: 'ready' },
-    ]).toContainEqual(state());
+    // Still the same update, waiting for the active run a second time.
+    const waits = () => db.repos.jobs.logs(job().id).filter((l) => l.line.includes('waiting for 1 active run'));
+    await until(() => waits().length === 2);
+    expect(state()).toEqual({ update: 'running', node: 'cordoned', cordon: 'image_update' });
+    // The run ends; this node cannot replace itself, so the update fails.
+    endRun();
+    await until(() => job().status === 'failed');
+    expect(state()).toEqual({ update: 'failed', node: 'ready', cordon: null });
   });
 
-  it('nor does a master crash during the wait', async () => {
+  it('after a crash the update has failed and the node is ready', async () => {
     await updateWaits();
     const before = job();
     await app.close();
     // What a killed master leaves: the job `running` in its first attempt.
     db.repos.jobs.transition(before.id, ['queued'], { status: 'running', attempts: before.attempts });
     await startAgain();
-    await within(() => job().status === 'failed', 3000);
-    expect([
-      { update: 'going on', node: 'cordoned' },
-      { update: 'ended', node: 'ready' },
-    ]).toContainEqual(state());
+    expect(state()).toEqual({ update: 'failed', node: 'ready', cordon: null });
   });
 
-  it('nor does a crash during a machine update plan', async () => {
-    db.repos.runs.update(row.id, { status: 'succeeded', ended_at: new Date().toISOString() });
+  it('after a crash during a machine update plan the node is ready', async () => {
+    endRun();
     await app.close();
-    // What a killed master leaves (NodeUpdatePlans.apply); the plan is a running call, so no process goes on with it.
     db.repos.nodes.setState(node().id, { status: 'cordoned', cordon_reason: 'update_plan' });
     await startAgain();
-    await within(() => node().status === 'ready', 1500);
     expect({ status: node().status, cordon: node().cordon_reason ?? null }).toEqual({ status: 'ready', cordon: null });
   });
 });
