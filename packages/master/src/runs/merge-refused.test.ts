@@ -85,6 +85,17 @@ describe('mergeRefusedByRemote (VM-2183)', () => {
 });
 
 describe('a merge the remote refuses (VM-2183)', () => {
+  it('leaves a task alone that a later run reworked and merged (VM-2303)', async () => {
+    const { run, taskId } = reviewedRun();
+    const later = reviewedRun().run;
+    mdb.repos.tasks.update(taskId, {
+      merged: { workspace: { sha: 'c2', at: new Date().toISOString(), run_id: later.id, base: 'main', paths: [] } },
+    } as never);
+    git.failWith = new GitProviderError('unauthorized', PROTECTED, 403);
+    await merges.afterRun(run);
+    expect(mdb.repos.tasks.get(taskId)).toMatchObject({ status: 'review', depends_on: [], handoff: 'done: README' });
+  });
+
   it('keeps the task in review behind a blocked merge task, notes it and opens one inbox item', async () => {
     const { run, taskId } = reviewedRun();
     git.failWith = new GitProviderError('unauthorized', PROTECTED, 403);

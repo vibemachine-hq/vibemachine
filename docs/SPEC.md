@@ -3033,7 +3033,9 @@ dev|test|merge] [--global]`.
   only it pauses lanes (§17.35); a per-task 409 publishes `task.merge_conflict {task_id, key, run_id, repo, base,
   files}` and nothing else. A lost run's salvage (VM-528) files a merge task only for the commits after the newest
   one its reviews merged (the node lists them newest first; all of them when none is listed), and its tasks merged on
-  review neither wait for that task nor for the salvage: they are test work at once. Merge runs therefore see only
+  review neither wait for that task nor for the salvage: they are test work at once. A task that was rejected and that a
+  later run reworked and merged belongs to that run: a held, declined, refused or conflicting run-end merge of the
+  first one neither sends it back nor makes it wait (VM-2303). Merge runs therefore see only
   leftovers. Test, merge, research and design runs keep the run-end merge. The cycle measures count per-task merges
   (`task.merged` repos + `task.merge_conflict`, `waited_ms` request → result) and, beside them, fallback merge tasks
   (run-end conflicts of dev runs); both stay `null` in a window without per-task merges.
@@ -7020,10 +7022,11 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   lane walks it and returns the **first task that is not done, cancelled, verified or in review** (review and test of a
   task never hold the next dev task) — unless the lane sets `wait_for_merge`: a task in review whose run's branch has
   not reached the merge branch yet (its run still active, or lost and not merged) then holds the lane whatever the
-  policy. When that first task cannot be taken (blocked, waiting, backlog, in progress elsewhere, or held by its
-  dependencies, devices or placement), `order_policy` decides: `stop` (default) — the lane waits and its `idle_reason`
-  names the task; `skip` — the next task of the order goes, and the lane comes back to the first one as soon as it can
-  be taken. A run's own unfinished task still comes first. Order edits (`PATCH`): `tasks` replaces the list (in order),
+  policy. When that first task cannot be taken (blocked, waiting, backlog, in progress elsewhere, held by its
+  dependencies, devices or placement, or of another kind of work than the asking run's, §6.2.1: with `stop` that run
+  gets no task and the lane's next run starts with it, VM-2304), `order_policy` decides: `stop` (default) — the lane
+  waits and its `idle_reason` names the task; `skip` — the next task of the order goes, and the lane comes back to the
+  first one as soon as it can be taken. A run's own unfinished task still comes first. Order edits (`PATCH`): `tasks` replaces the list (in order),
   `add_tasks {tasks, before?|after?}` inserts (at the end without a position; a task already in the list moves),
   `remove_tasks` drops, `move {task, before|after}` moves one task; positions name tasks of the list. Ordered lanes
   keep the independence rules and run in parallel like any lane (one dev run each, up to `workflow.max_dev_runs`). UI: the
