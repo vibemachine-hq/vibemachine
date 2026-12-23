@@ -147,7 +147,8 @@ function itemContext(project: Project, missing: readonly SecretNeed[]): string {
   return (
     `This master lacks what ${project.name} uses, so its runs are held (the scheduler starts none; a manual start ` +
     `is refused with this list):\n\n${lines.join('\n')}\n\nAdd the secrets in Settings › Secrets ` +
-    `(\`vibem secret set <NAME> -p ${project.slug}\`, or \`vibem secret import\` with a file of the old master) and ` +
+    '(`vibem secret set <NAME>`, or `vibem secret import` with a file of the old master; they are used by name, so ' +
+    'they need no project scope) and ' +
     'the git provider in Settings › Integrations. The hold and this item clear by themselves once everything exists.'
   );
 }
