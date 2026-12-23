@@ -20,6 +20,8 @@ class GitHubLike extends FakeIntegrationAdapter {
 }
 
 const git = new FakeGitProvider('acme');
+/** The provider hosts exactly the project repo's remote (VM-2270). */
+const hosted = { name: 'shop-app', cloneUrl: 'https://forge.example.com/acme/shop-app.git' };
 let m: TestMaster;
 let runToken: string;
 
@@ -33,7 +35,7 @@ beforeAll(async () => {
     role: 'code',
     remote: 'https://forge.example.com/acme/shop-app.git',
   });
-  git.repos.set('shop-app', {} as never);
+  git.repos.set('shop-app', hosted as never);
   await git.openPullRequest({ repo: 'shop-app', head: 'feat/cart', base: 'main', title: 'Add cart', body: '' });
   await git.openPullRequest({ repo: 'shop-app', head: 'fix/old', base: 'main', title: 'Old fix', body: '' });
   await git.commentIssue('shop-app', 2, '', { close: true });
@@ -178,7 +180,7 @@ describe('vibem ci (VM-1470)', () => {
     expect(git.dispatched).toEqual([]);
 
     // The owner starts it on the repo's default branch with an input, then waits: queued → in_progress → success.
-    git.repos.set('shop-app', { defaultBranch: 'develop' } as never);
+    git.repos.set('shop-app', { ...hosted, defaultBranch: 'develop' } as never);
     const started = await run(m.owner, ['ci', 'run', 'nightly.yml', '--input', 'force=true']);
     expect(started, started.err).toMatchObject({ code: 0 });
     expect(started.out).toBe(
