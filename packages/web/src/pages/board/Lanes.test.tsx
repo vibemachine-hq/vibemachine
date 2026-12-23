@@ -420,6 +420,22 @@ async function swimHtml(ts: Task[], over: Partial<LaneView> = {}) {
   );
 }
 
+describe('swimlane header (VM-2744)', () => {
+  it('keeps the order tag and run profile in a row of their own, apart from the state and progress', async () => {
+    const html = await swimHtml([task(1)], {
+      ordered: true,
+      run_profile: { model: 'opus', effort: 'high', allow_fallback: false },
+    });
+    const [facts, notes] = html.slice(html.indexOf('<h3')).split('data-testid="lane-header-notes"');
+    expect(facts).toContain('0/1 done');
+    expect(facts).not.toContain('ordered ·');
+    // The tag may be cut, so its whole text is the tooltip.
+    expect(notes).toMatch(/title="(ordered · [^"]+)">\1</);
+    expect(notes).toContain('data-testid="run-profile-badge"');
+    expect(await swimHtml([task(1)])).not.toContain('lane-header-notes');
+  });
+});
+
 describe('swimlane cells (VM-395)', () => {
   it('shows blocked, waiting, verified and backlog tasks of a lane with their badges', async () => {
     const ts = [

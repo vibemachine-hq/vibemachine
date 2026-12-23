@@ -761,7 +761,9 @@ platform settings** (`/settings?q=<query>`, whose box starts with it). The **Ctr
   wait-for-merge controls stay in the drawer). The main stream ("Tasks outside every lane") is the last swimlane.
   Under them the closed lanes fold into one dashed line "Closed lanes · 9  W, X, Y … newest first" that unfolds to
   the list (when and why each closed). Phones stack the columns and hide the empty ones; the header facts wrap to a
-  second row. **Settings** opens the **LaneDrawer**
+  second row. From 768 to 1279 px (VM-2744) the lane's name takes the free room (at least 120 px), **Settings** is an
+  icon button, and the order tag and run profile stand on a second row; wider, they are cut before the name.
+  **Settings** opens the **LaneDrawer**
   (`?lane_settings=<key>`; 420 px side drawer at 1280, a full-screen sheet on phones; ✕ or Escape closes it) with
   every setting of the old Lanes tab: name, preferred model and node, owned paths (Save / Discard), the paused line,
   the task order (Ordered / Unordered, policy, wait for merge, drag, add/remove), why it is independent, Close lane….

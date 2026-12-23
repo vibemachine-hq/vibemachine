@@ -1063,12 +1063,18 @@ function Swimlane({
       aria-label={lane ? `Lane ${lane.key}: ${lane.name}` : 'Main stream'}
       className="min-w-0 overflow-hidden rounded-lg border border-bd bg-s1"
     >
+      {/* Below 1280 px (VM-2744; the open sidebar leaves an 800 px card at 1100) the name takes the free room (120 px at
+          least), Settings is an icon and the order note and run profile stand on a second row; wider they share one row,
+          where the notes shrink before the name does. */}
       <header
-        className="flex min-w-0 items-center gap-x-2.5 gap-y-1 border-b border-bd py-1.5 pr-1.5 pl-3 max-md:flex-wrap max-md:gap-y-0 max-md:py-0 max-md:pr-0"
+        className="flex min-w-0 items-center gap-x-2.5 gap-y-1 border-b border-bd py-1.5 pr-1.5 pl-3 max-xl:flex-wrap max-md:gap-y-0 max-md:py-0 max-md:pr-0"
         style={{ borderLeft: `3px solid ${color}` }}
       >
         <LaneBadge lane={lane} />
-        <h3 className="min-w-0 truncate text-[13px] font-semibold max-md:flex-1" title={lane?.name}>
+        <h3
+          className="min-w-0 truncate text-[13px] font-semibold max-md:flex-1 md:max-xl:flex-[1_1_120px]"
+          title={lane?.name}
+        >
           {lane ? lane.name : 'Tasks outside every lane'}
         </h3>
         {lane && phone ? (
@@ -1094,26 +1100,37 @@ function Swimlane({
                 className="font-mono text-[11px]"
                 title={`${lane.progress.done} of ${lane.progress.total} tasks done`}
               >{`${lane.progress.done}/${lane.progress.total} done`}</span>
-              {tag ? (
-                <span className="rounded bg-s3 px-1.5 font-mono text-[11px] leading-[18px] text-tx2 max-md:hidden">
-                  {tag}
-                </span>
-              ) : null}
-              {lane.run_profile ? <RunProfileBadge profile={lane.run_profile} /> : null}
             </>
           ) : (
             <span className="font-mono text-[11px]">{`${tasks.length} task${tasks.length === 1 ? '' : 's'}`}</span>
           )}
         </span>
-        <span className="grow max-md:hidden" />
+        {lane && (tag || lane.run_profile) ? (
+          <span
+            className="flex min-w-40 shrink-[999] items-center gap-2.5 max-md:hidden max-xl:order-last max-xl:w-full"
+            data-testid="lane-header-notes"
+          >
+            {tag ? (
+              <span
+                className="min-w-0 truncate rounded bg-s3 px-1.5 font-mono text-[11px] leading-[18px] text-tx2"
+                title={tag}
+              >
+                {tag}
+              </span>
+            ) : null}
+            {lane.run_profile ? <RunProfileBadge profile={lane.run_profile} /> : null}
+          </span>
+        ) : null}
+        <span className="grow max-xl:hidden" />
         {lane && settingsHref ? (
           <Link
             to={settingsHref}
             aria-label={`Settings of lane ${lane.key}`}
+            title={`Settings of lane ${lane.key}`}
             className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-bd bg-s2 px-2 text-[12px] text-tx hover:bg-s3 max-md:hidden"
           >
             <Settings size={13} aria-hidden="true" />
-            <span className="max-md:sr-only">Settings</span>
+            <span className="max-xl:hidden">Settings</span>
           </Link>
         ) : null}
         {lane ? <LaneMenu project={project} lane={lane} settingsHref={settingsHref} /> : null}
