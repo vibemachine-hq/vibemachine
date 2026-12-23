@@ -728,6 +728,10 @@
   {
    "title": "While a save is running the model table and the run access ladder stay enabled, although the ordinary rows are disabled",
    "why_unconfirmed": "Seen once; a ladder click during the save stayed as an unsaved change afterwards, so no loss was found."
+  },
+  {
+   "title": "Project settings (Advanced) offer settings that look owner-wide, such as 'Update channel' (updates.channel) and 'Send messages with' (ui.send_with); a value saved there may do nothing",
+   "why_unconfirmed": "Seen on two masters, both can be changed and saved in a project. Whether the master or the page ever reads the project's value was not looked up."
   }
  ],
  "covered": [

@@ -396,6 +396,36 @@
     "dark"
    ],
    "mode": "simple"
+  },
+  {
+   "id": "SI15",
+   "severity": "P3",
+   "mode": "simple",
+   "title": "Settings > Notifications in simple mode: a ticked event under 'More events' jumps up out of sight at once, and an unticked one disappears into the closed 'More events'; the next tap hits another event",
+   "screen": "Settings > Notifications, 'What notifies, where' (/settings?section=notifications)",
+   "steps": "1. Simple mode. Open 'More events' and tick 'Inbox - agent decision'. 2. Tap the same place again (for example to undo it). 3. Reload; in the main list untick 'Node offline'.",
+   "expected": "The row stays where it is while the page is being edited; the lists are sorted anew after Save or on the next visit.",
+   "actual": "Step 1: the row leaves the open list before anything is saved and lands about 450 px higher (1280) or 950 px higher, outside the screen (390). Step 2 on the phone: 'Milestone done' is now under the finger and gets ticked instead. Step 3: the row vanishes, 'More events' is closed, and only the save bar says '1 unsaved change'; a wrong click cannot be put right without knowing where the row went.",
+   "cause": "packages/web/src/pages/settings/NotificationsSettings.tsx, NotificationTableCard: `events` keeps a row when routeOf(e).length > 0, and routeOf() reads the staged value, so every tick sorts the lists again. 'Approve from here' (approvalsShown) uses the staged value in the same way (only read).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/notif-jump-desktop.png",
+    ".playwright-mcp/hunt/shots/notif-jump-phone.png",
+    ".playwright-mcp/hunt/shots/notif-untick-desktop.png",
+    ".playwright-mcp/hunt/shots/notif-untick-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/NotificationsSettings.tsx"
+   ],
+   "dup": "VM-2206 (done) introduced the two lists.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "repro": 2
   }
  ],
  "suspicions": [

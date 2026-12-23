@@ -1,12 +1,12 @@
 # Web UI bug hunt, 22 December 2026 · VM-2223
 
 <!-- BEGIN summary -->
-**221 bug tasks filed** in the backlog of M33 (labels `ui`, `bug-hunt`) for 226 confirmed findings: 0 P1, 65 P2, 156 P3. 30 unconfirmed suspicions are listed apart and not filed.
+**225 bug tasks filed** in the backlog of M33 (labels `ui`, `bug-hunt`) for 230 confirmed findings: 0 P1, 65 P2, 160 P3. 30 unconfirmed suspicions are listed apart and not filed.
 <!-- END summary -->
 
-**This hunt is not finished.** Twenty runs worked on it so far (`01MAFDTB`, `01MAFEXD`, `01MAFG6G`, `01MAFGVP`, `01MAFHFX`,
+**This hunt is not finished.** Twenty-one runs worked on it so far (`01MAFDTB`, `01MAFEXD`, `01MAFG6G`, `01MAFGVP`, `01MAFHFX`,
 `01MAFJYF`, `01MAFM6S`, `01MAFNWN`, `01MAFQ81`, `01MAFRS5`, `01MAFT5E`, `01MAFVMR`, `01MAFWJB`, `01MAFXCX`, `01MAFY7X`, `01MAFZC0`,
-`01MAG0MH`, `01MAG1MR`, `01MAG2R7`, `01MAG4TS`, builds `28f1b59ed` to `30c03249e`, the same product code);
+`01MAG0MH`, `01MAG1MR`, `01MAG2R7`, `01MAG4TS`, `01MAG5Z4`, builds `28f1b59ed` to `af0b90a05`, the same product code);
 all stopped early on their context limit. The section "Not covered yet" says what a next run has to
 do. Every task is in the backlog: the owner reviews the list before any of them becomes ready (decision of 2026-12-22).
 This report contains no product changes.
@@ -99,6 +99,11 @@ Two more findings are described only in their tasks: VM-2567 (P2, second run) an
   terminal and the file viewer in Chromium, Firefox and WebKit (FL75, the same in all three; nothing differed between the engines). All seven were seen on
   two masters; FL75 only at 1280 px. Test causes: 230 and 520 screenshots written into the test database (FL73), an aborted request and a priority change through the API (FL74),
   made-up monitor answers, one of them aborted (ER20), 216 secrets through the API (SE25), an answer that took 0.4 s (FL76). The machines of NO20 were offline.
+- **Twenty-first run.** Three masters, two of them with the scheduler on and watched at the same time (1280 light, 390 dark). The open points came first: a schedule
+  that fires (FL77), the macOS card, the MCP install (CO12), Enter twice, radio settings, dialogs in Firefox and WebKit. Then patterns nobody had tried: browser language
+  (a note on VM-2692), full or blocked storage, odd address parameters (`urlscan.mjs`), HTML error pages of a proxy, memory over repeated navigation, layers on top of a drawer
+  (`nestscan.mjs`) and a live connection that goes silent (ER21). Only the last one and the language found something. SI15 came from reading the notification table. All four new
+  findings were seen on both masters. Test causes: no connected node (CO12, FL77), messages of the WebSocket swallowed in the browser (ER21), macOS facts written into the test database.
 - **Each finding** has its steps, its cause in the code (file and line) and screenshots in its task. Findings of the
   earlier rounds (VM-1222, VM-1722, VM-1959, VM-1994) and of the core hunt VM-2222 were excluded with
   `vibem task similar --all`.
@@ -152,6 +157,11 @@ Two more findings are described only in their tasks: VM-2567 (P2, second run) an
   screens in 50 s with 2 or 3 tabs. An `ERROR ... Browser closed` means that the server ran out of memory.
 - `setscan.mjs <port> <path> <select|number|toggle|radio|time|text> [first] [count] [batch]`: changes settings in batches, saves, reloads and prints what is not
   shown as it was set. A unit that falls back is by design. It changes everything: a master of its own.
+- `urlscan.mjs <port> <desktop|phone> <shard>/<shards>`: opens 20 screens with odd values in every address parameter and prints crashes, page errors, raw values and empty pages. 344
+  addresses: use three shards or more, each stops after 50 s.
+- `nestscan.mjs <port> <desktop|phone> <simple|expert> <esc|out> <path>[>>text that opens the drawer]…`: opens the dialogs and menus of a drawer and closes them with Escape or a click beside
+  them; prints when the drawer closed too or the focus was lost.
+- `start-master.sh` with `SCHED=1` starts the master with the scheduler on (schedule triggers fire then).
 - `sheet.mjs`: contact sheets of screenshots.
 - `lib.mjs launch()` shares four browser slots between all scripts. The run container has 7.4 GB: without the slots,
   masters were killed by the memory limit three times. Start masters with `NODE_OPTIONS=--max-old-space-size=700`.
@@ -230,20 +240,25 @@ Two more findings are described only in their tasks: VM-2567 (P2, second run) an
   the project and task pages close with Escape under Safari's focus rule. Job log download works in all three engines. Dropped: a file dropped beside the chat box
   opens in a new tab (the browser's own way); a typed note on a question that is answered elsewhere is gone, but the card says 'resolved'.
 
+- Twenty-first run: a schedule trigger fires at the full minute and waits when approval is on, and the open page of its run follows. The System tab of a Mac (version, Xcode, SDKs, simulators, what is not
+  enforced) at both widths, with made-up facts. Enter twice sends one request in New task and in an inbox reply (the submit button of the form is disabled meanwhile; the join token forms
+  have the same, read); Enter in an unfinished lane form names what is missing. The 29 radio groups of Settings and of the project settings keep their value (without the run access ladder, which asks
+  first). Reverting a version of the Prompt builder says that unsaved edits are replaced. 33 pages with a full browser storage show no page error. About 310 odd addresses: only a section named
+  `constructor` or `__proto__` breaks a page, which nobody types. A proxy's HTML page on a write reads 'Payload Too Large'. 15 rounds over ten pages leave the number of page nodes and listeners as it was. About 35 layers on
+  the task, MCP and tool drawers: only VM-2508 and VM-2652. Dialogs of memory and inbox in WebKit and of the controller in Firefox: only the known popovers. Ctrl+click and selecting text in rows are handled (read, ui/rowlink.tsx).
+
 ## Not covered yet
 
 In this order. The areas' own lists at the end of this report have the details.
 
 1. **Work flows** (`work`, `flows`): workspace, run and container terminals (they need Docker on the node; the node shell is done), undo of
-   an attachment through History, pipeline triggers CI and schedule (a schedule of every minute had not fired after about a minute; the test
-   masters run with the scheduler off, so this says nothing yet).
-2. **Settings** (`settings`): project settings: Prompts (read only) and presets; the rest was used in the browser. The radio groups of the settings round trip.
+   an attachment through History, the pipeline trigger CI (schedule works, twenty-first run).
+2. **Settings** (`settings`): project settings: Prompts (read only) and presets; the rest was used in the browser. Whether a project's 'Update channel' and 'Send messages with' do anything (suspicion below).
 3. **Errors** (`errors`): slow saves: leaving a page while a save runs was tried in the chats (FL33) and the
    settings (SE14); the editors of pipelines, prompts and skills lose what is typed during a save or on leaving in any case (VM-2597, VM-2589, VM-2685). The scan for one failed read
    covered about 100 of 150 screens; in simple mode the 143 different reads of the project settings were tried in the twentieth run (seeded project `shop`);
    the provisioning page was only read (a failed refresh replaces it, the pattern of VM-2575).
-4. **Nodes and connections**: MCP install, macOS card (its facts come from another read than `GET /nodes`, so the try of the eighteenth run
-   did not show it). The edit forms of
+4. **Nodes and connections**: the MCP install with a connected node (without one: CO12); a real Mac. The edit forms of
    schedules, rules, runbooks, repos, accounts and integrations keep the version they were opened with (read), so a change made elsewhere is
    refused there and not overwritten.
 5. **Live updates**: page listeners that compare `e.type` with a type the master wraps as `activity` (FL30, VM-2550). Still only
@@ -266,10 +281,11 @@ In this order. The areas' own lists at the end of this report have the details.
    not seen. Not tried: a laptop that wakes from sleep.
 13. **Other engines**: the twentieth run compared about 10 screens in simple mode and the run, task and drawer pages, and used drag and drop, the node terminal and the
    file viewer in Firefox and WebKit: no difference that matters. `typescan.mjs` and `dialogscan.mjs` ran there on about 20 screens, several of them cut by the time limit
-   (in expert mode inbox, memory, controller and New task are open).
+   (the twenty-first run did the dialogs of memory and inbox and the fields of inbox and New task in WebKit, the dialogs of the controller in Firefox; the browser server crashed on Needs me).
 14. **Overlays and Back**: tools, tasks, jobs, milestones and inbox items have an address and close on Back (jobs and milestones only read); the MCP server drawer does not
    (note on VM-2715). The setup wizard was only read: Back leaves the app, its step is kept for the tab, typed text is not.
-15. **Enter twice** (new, gave FL76): the forms named in its task (Open a lane, join tokens), Change password, the inbox answer and the chat request cards were only read.
+15. **Enter twice** (gave FL76): Change password and the chat request cards were only read. A form is safe when its submit button is inside it and disabled while it saves.
+16. **Big components read again** (new): NodesPage, NodeSettingsCard, ContainersPanel, DashboardPage, SidebarProjects, RunsPage; Lanes, LanesTab, LaneOrder, Transcript, RunPage, RunLive have few findings for their size.
 
 ## Findings
 
@@ -290,6 +306,7 @@ In this order. The areas' own lists at the end of this report have the details.
 | SI12 | VM-2513 | P3 | Sidebar footer, Expert mode switch (any page) | 1280 | light, dark | both | A failed Expert mode switch snaps back without a word | `01MAFER9XJYG035JBBPYMYQ9B5` |
 | SI13 | VM-2604 | P3 | Project > Runs, simple mode | 1280 | light | simple | Runs list in simple mode: a sort by a column that simple mode hides (Cost, Tokens, Node, Model) stays active without any sign, so the runs stand in an order nobody can explain | `01MAFM2V2RQN9ZF5PDK7JMQZ43` |
 | SI14 | VM-2606 | P3 | Project > Board (Kanban), cards in To do | 1280 | light, dark | simple | Board, simple mode: a card says 'waits for 1' although the task it depends on is already done | `01MAFMVAW21971HRQ0W5NV2RH9`, `01MAFMVB3QHET2ZSMAZRJQ9AGB` |
+| SI15 | VM-2729 | P3 | Settings > Notifications, 'What notifies, where' (/settings?section=n… | 1280, 390 | light, dark | simple | Settings > Notifications in simple mode: a ticked event under 'More events' jumps up out of sight at once, and an unticked one disappears into the closed 'More events'; the next tap hits another event | `01MAG745001C4Q8FD3K5ZHZGD5`, `01MAG74553QY4F9NWF9DR7VG6X`, `01MAG745A1C88HBHGRT1EWBNGR` |
 | CO1 | VM-2514 | P3 | Integrations > Git > Add integration (/integrations/git) | 1280, 390 | light | expert | Integrations > Git > Add integration: the name the dialog suggests for Gitea ('gitea') is always refused, after the form is filled in | `01MAFERBG3H7JRTC3H511CFFVS`, `01MAFERBKXFC44HJ9JWS33STBB` |
 | CO2 | VM-2515 | P3 | Integrations > Git (/integrations/git) | 1280, 390 | light, dark | expert | Integrations > Git: a provider added with 'Add integration' does not appear until the page is reloaded, and the failed-test dialog sends the owner to a card that does not exist | `01MAFERD4N1SHGN9YC9BD2RW29`, `01MAFERD8JVV1SCE6GD18XRMS9` |
 | CO3 | VM-2516 | P2 | Integrations > Git > Git providers (/integrations/git) | 1280, 390 | light, dark | expert | Integrations > Git: a provider whose token cannot push or merge is shown as green 'reachable', also after Test, while the inbox says it lacks a scope | `01MAFEREAT27MF3DP3A0GEEH08` |
@@ -301,6 +318,7 @@ In this order. The areas' own lists at the end of this report have the details.
 | CO9 | VM-2688 | P3 | Integrations > any tab (tried on Registry), card and Remove dialog | 1280, 390 | light, dark | expert | Integrations: with more than 50 projects a card says 'Used by -' and Remove says 'No project uses it' for an integration that a later project uses | `01MAFZ82D1R3B8BB53K4MYSE56`, `01MAFZ82J1JV6B5NRK5Z20RTDW`, `01MAFZ82P6VWYNF2H249NKM16W` |
 | CO10 | VM-2703 | P2 | Integrations > Deploy (/integrations/deploy), Add and Test; Needs me,… | 1280, 390 | light, dark | expert | Integrations > Deploy: no deploy target can pass its test ('No adapter for provider portainer ... yet'), so a working target stands as 'failing' with a health alert that cannot be cleared | `01MAG1GECERWZCWC9GGRPV29XP`, `01MAG1GF70PBNQDS86VTCAQATX`, `01MAG1GFAW1RFPFSTT70EB49GJ` |
 | CO11 | VM-2700 | P3 | Integrations > Trackers (/integrations/trackers) | 1280, 390 | light, dark | expert | Integrations > Trackers: a Jira tracker without a project key tests as 'Works' and shows green 'ok', although it can read no issue; the card does not say why its capability pills are yellow | `01MAG1GFK0E4MAYFDWSCKQBBRC`, `01MAG1GFPXG81K91EG4GNSH055`, `01MAG1GFTPG6XG30J2H9GXZ18F` |
+| CO12 | VM-2726 | P3 | Integrations > MCP > a server (/integrations/mcp) | 1280, 390 | light, dark | expert | MCP server > Install on nodes: the button says 'Install queued' for ever, also when the job failed at once; with no node connected it is offered although it can only fail | `01MAG6NFNQ77R9NVN581JYT9JR`, `01MAG6NFV7KHP1XSFK8W343EG4` |
 | RE1 | VM-2552 | P2 | Projects > New project (/projects?new=1), Existing repository | 1280 | light | expert | New project, existing repository: Cancel or Escape while 'Testing access…' runs does not stop it; the project is created anyway, and an edited URL is created without a test | `01MAFFYHBSXSWVENJAGBTH3WJY`, `01MAFFYHFKZ2VV1597EEPX12H5`, `01MAFFYHKESDH87JF875RH3F2Y` |
 | RE2 | VM-2553 | P3 | Projects > New project (/projects?new=1), Existing repository | 1280 | light | expert | New project, existing repository: with a used name the hint only says 'The repository will be attached to this project', then a second project of that name is created as shop-2 | `01MAFFYJJJPRWRN2YMBTBEST83` |
 | RE3 | VM-2554 | P3 | Project settings > Repos & Git > Add repo, Credential (and every othe… | 1280 | light | expert | Secret fields, 'Use existing secret': when the vault list cannot be loaded the picker says 'The vault is empty: paste the value instead.' | `01MAFFYKKAPNDR9FJCWXCZE7S6` |
@@ -363,6 +381,7 @@ In this order. The areas' own lists at the end of this report have the details.
 | ER18 | VM-2645 | P3 | Activity > History, card Undo by actor / time range (/activity/histor… | 1280, 390 | light, dark | expert | History > Undo by actor: the actor list holds only who is in the newest 200 events, so on a busy master a run of an hour ago cannot be chosen, whatever the range says | `01MAFT1X5ARRTVQ8H956EDDFEA`, `01MAFT1X91YV5Z4ZGNJJ9RHE9M` |
 | ER19 | VM-2681 | P3 | Every page, when it is opened offline (the installed app on a phone) | 1280, 390 | light, dark | expert | App opened without a connection: 'Cannot reach the master' stays after the connection is back, until Retry is pressed or the tab is left | `01MAFYV12HQSAX8G6FMMFXF2VN`, `01MAFYV16QFJ9KT521H03ADMM9` |
 | ER20 | VM-2722 | P3 | Run page, tab Live; dashboard card of a running run | 1280, 390 | light, dark | expert | Run page > Live: after one failed request the live numbers (CPU, RAM, processes) stand still for the rest of the run and the page keeps saying 'The master is not reachable', although it answers again | `01MAG5KE171PYBQGNZPJYDC584`, `01MAG5KE5J1CBMPDCSQTDNX0M7`, `01MAG5KE9EEP9DAZGRA778XKB8` |
+| ER21 | VM-2728 | P3 | Every page (seen on the board) | 1280, 390 | light, dark | expert | Live updates can stop without a sign: when the connection to the master goes silent without being closed (laptop wakes from sleep, VPN or NAT change), the page goes on saying 'live' and stands still | `01MAG6Z1BJGB01G0S9BMNCRWE9`, `01MAG6Z1GMM40A7SP4T3G2VCJ5` |
 | SE1 | VM-2530 | P2 | Settings > General > Advanced (/settings?advanced=1) and project Sett… | 1280, 390 | light | expert | Settings: changing a '(default)' row also overwrites the exceptions listed under it, although the page shows them unchanged until Save (a project loses 'test runs: no network') | `01MAFERK8GYXHGX9R2ZHBYS168`, `01MAFERKC9JB3J9QAP4H0TNPYP`, `01MAFERKG6JT5SA4DM4A756E6V` |
 | SE2 | VM-2520 | P3 | Settings > General > Advanced > Schedule > Inbox (/settings?advanced=… | 1280, 390 | light | expert | Settings: 'Auto-resolve default (urgent)' shows 0 min although the value is 'never', and no default row of the auto-resolve times can be set to 'never' | `01MAFERKQV8EC5GSTX5Y9Z58DW`, `01MAFERKVMSFMAPW20BK3VVGJ1` |
 | SE3 | VM-2521 | P3 | Settings > General > Advanced > Schedule > Work windows (/settings?se… | 1280 | light, dark | expert | Settings > Work windows: typing a time loses the focus after the first number, so '05:30 PM' becomes 05:00 PM and the rest of the typing goes nowhere | `01MAFERMSKQD2P4RCFGWSVVWB6` |
@@ -493,6 +512,7 @@ In this order. The areas' own lists at the end of this report have the details.
 | FL74 | VM-2721 | P2 | Task drawer and task page (Block, Reject), board (drop on Blocked) | 1280, 390 | light, dark | expert | Board and task: Block or Reject with a typed note closes the dialog before the master answered; when the task changed meanwhile ('Stale version') or the connection failed, the note is gone | `01MAG5DA6QYXH87E887NCWR86V`, `01MAG5DAAMERW0XQ3VKQKDJXZF`, `01MAG5DAEJB3M4542AT0T4WZWC` |
 | FL75 | VM-2723 | P3 | Board, Kanban view | 1280 | light, dark | expert | Board: a card dropped on the free space of a column jumps back without a word; only the small 'Drop here' box or the cards at the top take it | `01MAG5Q3KF9GPT80RFBEZAMQBJ`, `01MAG5Q3QE9VTHSMZPZ96PBP8X`, `01MAG5Q3VQZD7H5WYEFXA08A4C` |
 | FL76 | VM-2725 | P3 | Board > Milestones > New milestone | 1280, 390 | light, dark | expert | New milestone: Enter pressed twice creates the milestone twice, because the form does not look whether a save is already running | `01MAG5V4GZX52W1E8WB0ZV4QSA`, `01MAG5V4N8CP2VFAMAQ8KTSKJW` |
+| FL77 | VM-2727 | P3 | Inbox > a pipeline approval; Pipelines > a pipeline > its run | 1280, 390 | light, dark | expert | A pipeline run that waits for approval and its inbox card do not lead to each other: the run page has only Cancel, the card shows the pipeline and the run as raw ids without a link | `01MAG6NH6CDPCE3XTG1VMX859K`, `01MAG6NHETBR4DQ4AYGPT11HWZ`, `01MAG6NHQTA3NHF9D3PE93WRM4` |
 | LE1 | VM-2527 | P2 | Controller with several chats (/controller, /controller?chat=<id>) | 1280, 390 | light | both | Controller chats: after 'Make main chat' the unsent text of the two chats changes places, so a message typed for one conversation is sent to the other | `01MAFERWDC06TAFS8R0VDJ8CB5`, `01MAFERWH64WHPRZH7K5A9Y5HP`, `01MAFERWMYWPRBSYSQF04EKTW6` |
 | LE2 | VM-2531 | P3 | Integrations > AI, 'When an account hits its limit' (/integrations/ai) | 1280 | light | both | Keyboard: picking an option with the arrow keys in a choice that saves at once (for example 'When an account hits its limit') throws the focus back to the top of the page | `01MAFERXMP8G4TV0AQ0VWQ4T81` |
 | LE3 | VM-2528 | P3 | Project controller and Controller side chat without a session (/proje… | 1280 | light, dark | simple | Simple mode: a controller chat without a session shows the internal name 'controller:<project>' or 'controller:global' in its header | `01MAFERXWMNA6ETBPKD6ZYRYM9`, `01MAFERY0M1FB4FTX1YJ7C4HRR` |
@@ -513,9 +533,11 @@ In this order. The areas' own lists at the end of this report have the details.
 - **nodes** · A Mac whose Docker cannot be reached is told to run 'systemctl restart docker' — Seen on two masters, but only with macOS facts put into the answer of GET /nodes; the text is fixed in packages/master/src/doctor/checks.ts:310. No Mac was available.
 - **links** · LI3 at 390 px — The page stayed at the top right after the click, but the position of the note was not measured at that width.
 - **errors** · History > Undo deletes a task of a project that is in the trash, although such a project should be frozen — Seen once: HG-1 of the trashed project was in the plan as 'delete' and answered 404 afterwards. A master matter, not looked up.
+- **errors** · With the browser set to block all site data every page stays blank, without a word — Seen on 33 pages with a script that makes localStorage throw (lib/theme.ts:28 reads it unguarded); a real browser with that setting was not tried, and signing in needs its cookie anyway.
 - **settings** · A setting that is being edited and is changed elsewhere meanwhile is overwritten without a warning: 30 staged, 99 saved through the API, the live update refreshed the version, Save stored 30 — Seen once. The row does say 'Changed just now by owner', and it may be intended; no decision was looked up.
 - **settings** · Version conflict while saving: with a change through the API just before the PATCH, one try answered 409, a second try ended without a conflict message — The two tries disagree and the test intercepted the request, so the script may be the reason. The 409 message of the save bar was never seen.
 - **settings** · While a save is running the model table and the run access ladder stay enabled, although the ordinary rows are disabled — Seen once; a ladder click during the save stayed as an unsaved change afterwards, so no loss was found.
+- **settings** · Project settings (Advanced) offer settings that look owner-wide, such as 'Update channel' (updates.channel) and 'Send messages with' (ui.send_with); a value saved there may do nothing — Seen on two masters, both can be changed and saved in a project. Whether the master or the page ever reads the project's value was not looked up.
 - **work** · Pipeline runs (50) and earlier controller sessions (50) stop silently like History and Jobs (WO9) — Read in the code only; named in the task of WO9 as places to check.
 - **work** · Workbench > Browser on a phone: after Take control no keyboard opens, because the live view is no text field — Only read: the view is a div with tabIndex (BrowserPane.tsx:467). It needs a real phone.
 - **work** · Workbench > Browser, Take control: Tab and Escape go to the remote page, so a keyboard user cannot leave the view — Seen on two masters, but it may be intended: the head says that keys go to the browser. The SPEC names no way out.
@@ -525,8 +547,6 @@ In this order. The areas' own lists at the end of this report have the details.
 - **flows** · Workbench > Files: a refusal that starts with a path gets a capital letter ('Src is not a file.' for src), and a binary file reads '2.9 KB' in the head and '3 KB' in the body — Seen once each at 1280, cosmetic.
 - **flows** · Workbench > Terminal: the provider account list offers accounts whose login is invalid, without a word — Seen once; it was not tried whether opening such a terminal says so.
 - **flows** · Phone board: while a card is held over the status chips, the lifted card covers the chips, so the target cannot be read — Seen on one screenshot (390 dark); the drop itself was not finished on an allowed column.
-- **flows** · Pipeline run page: a run that waits for approval shows only 'waiting approval' and Cancel, no link to the inbox item and no Approve — Seen once at 1280; whether a link belongs there was not looked up.
-- **flows** · Notification channel > 'Send these here' after Add may be refused with 'Stale version' when a setting changed meanwhile — Only read: integrations/RouteAfterAdd.tsx sends the version of a cached config (the class of VM-2578). Not tried.
 - **flows** · Automation, 'Execution log: N today' counts the UTC day, so around local midnight it shows the day before or after — Only read: AutomationsPanel.tsx:72. The same line is in VM-2621 (it never counts more than 20).
 - **flows** · CSV exports have no byte order mark, so Excel on Windows may show Cyrillic and Chinese names garbled — Only read: ui/csv.tsx writes plain UTF-8. Excel was not available.
 - **flows** · Chat, card of a followed job or run: Stop ends the run with one click, while the run page asks first — Only read: transcript/ProgressRequestCard.tsx. It may be intended; SPEC section 10 was not compared.

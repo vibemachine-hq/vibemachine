@@ -2251,10 +2251,6 @@
    "why_unconfirmed": "Seen on one screenshot (390 dark); the drop itself was not finished on an allowed column."
   },
   {
-   "title": "Notification channel > 'Send these here' after Add may be refused with 'Stale version' when a setting changed meanwhile",
-   "why_unconfirmed": "Only read: integrations/RouteAfterAdd.tsx sends the version of a cached config (the class of VM-2578). Not tried."
-  },
-  {
    "title": "Automation, 'Execution log: N today' counts the UTC day, so around local midnight it shows the day before or after",
    "why_unconfirmed": "Only read: AutomationsPanel.tsx:72. The same line is in VM-2621 (it never counts more than 20)."
   },

@@ -562,12 +562,46 @@
    "repro": 2,
    "dup": "VM-617 (done) added the notice and Retry for a failed request; that the polling never resumes was not part of it.",
    "not_duplicate": true
+  },
+  {
+   "id": "ER21",
+   "severity": "P3",
+   "title": "Live updates can stop without a sign: when the connection to the master goes silent without being closed (laptop wakes from sleep, VPN or NAT change), the page goes on saying 'live' and stands still",
+   "screen": "Every page (seen on the board)",
+   "steps": "1. Open the board and wait for 'live'. 2. Let the events WebSocket go silent without closing (the test swallowed its messages in the browser; in real life the master drops a sleeping laptop after two missed pings and the browser does not hear of it). 3. Create a task elsewhere (API, CLI, a run).",
+   "expected": "The page notices within a minute or so that nothing arrives any more, says 'reconnecting' and opens a new connection. The node side already does this: SPEC says that a half-open connection otherwise stays open for hours.",
+   "actual": "75 seconds later the task is still missing and the header says 'live'. No new connection was opened. Coming back to the tab or the browser's offline/online events load the page's data once, but the dead connection stays, the pill says 'live' again, and the next change is missed as well. On a phone there is no pill, so nothing shows it at all.",
+   "cause": "packages/web/src/lib/events.tsx: the state changes only in onopen and onclose, and the online handler sets 'live' when readyState is OPEN. There is no timer for 'nothing received for N seconds'. The master pings every 30 s (packages/master/src/events/ws.ts:194), but a page cannot see ping frames, so it would need a message of its own. How long a real browser takes to notice a dead connection was not measured: it depends on its TCP keep-alive.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/ws-dead-desktop.png",
+    ".playwright-mcp/hunt/shots/ws-dead-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/lib/events.tsx",
+    "packages/master/src/events/ws.ts"
+   ],
+   "dup": "VM-2434 is the same class for a machine that is being added (probe), VM-2177 and VM-2094 (done) are about sockets that close or are refused.",
+   "not_duplicate": "VM-2434 is the probe's connection to the master, not the web page",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
   }
  ],
  "suspicions": [
   {
    "title": "History > Undo deletes a task of a project that is in the trash, although such a project should be frozen",
    "why_unconfirmed": "Seen once: HG-1 of the trashed project was in the plan as 'delete' and answered 404 afterwards. A master matter, not looked up."
+  },
+  {
+   "title": "With the browser set to block all site data every page stays blank, without a word",
+   "why_unconfirmed": "Seen on 33 pages with a script that makes localStorage throw (lib/theme.ts:28 reads it unguarded); a real browser with that setting was not tried, and signing in needs its cookie anyway."
   }
  ],
  "covered": [
