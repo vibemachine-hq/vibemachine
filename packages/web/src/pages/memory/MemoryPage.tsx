@@ -695,8 +695,11 @@ function conflictText(err: unknown): string {
     : errorMessage(err);
 }
 
-function EditDialog({ memory: m, onClose }: { memory: Memory; onClose: () => void }) {
+function EditDialog({ memory, onClose }: { memory: Memory; onClose: () => void }) {
   const qc = useQueryClient();
+  // The entry as it was when the dialog opened: the live one follows other writers, so comparing the form with it would
+  // send their old text back as an edit, at a version that always matches (VM-2615).
+  const [m] = useState(memory);
   const [form, setForm] = useState(formOf(m));
   const set = <K extends keyof EntryForm>(k: K, v: EntryForm[K]) => setForm((f) => ({ ...f, [k]: v }));
   const patch = patchOf(m, form);
