@@ -2680,6 +2680,10 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
       // Remove both again (the seed stays as it was for the other tests).
       for (const name of [/^Remove .*badge\.png$/, /^Remove .*cart\.log$/]) {
         await drawer.getByRole('button', { name }).click();
+        // The file goes for good, so the bin asks first (VM-2649).
+        const confirm = page.getByRole('dialog', { name: 'Delete attachment?' });
+        await confirm.getByRole('button', { name: 'Delete' }).click();
+        await expect(confirm).toHaveCount(0);
       }
       await expect(thumb).toHaveCount(0);
       await expect(drawer.getByText('No files attached to this task yet.')).toBeVisible();
