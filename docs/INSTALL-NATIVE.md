@@ -79,6 +79,17 @@ and `--prefix`, `--data`, `--etc`, `--bin`, `--systemd-dir` to move the paths be
 | Commands | `/usr/local/bin/vibem`, `vibem-master` (local admin with the master's settings), `vibem-node` |
 | Services | `vibemachine-master.service`, `vibemachine-node.service` |
 
+### The master's address for run containers
+
+The installer writes `VIBEM_RUN_MASTER_URL=http://<this machine's LAN address>:<port>` into `vibemachine.env` (VM-2906):
+run containers and other nodes reach the master and its built-in git there, as `127.0.0.1` in a container is the
+container itself. An upgrade adds it to an older install, and the master then moves repos of the built-in git that were
+stored with a loopback address to it at its next start. A value that is there is kept: change it and restart the master
+when the machine's address changes (better: give the machine a fixed address), or set the variable for `install.sh` to
+choose another one at the first install. It is not written when `VIBEM_HOST` names one address (the master uses that
+one), nor on a Mac without a running Docker, where host runs use `127.0.0.1`; run `install.sh` again after Docker is
+there.
+
 ### Service user
 
 A new install runs its services as the system user `vibemachine` (VM-1665): `useradd --system` (BusyBox `adduser -S`

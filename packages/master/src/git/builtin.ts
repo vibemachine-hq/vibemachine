@@ -161,6 +161,11 @@ export class BuiltinGitProvider implements GitProvider {
     return `${this.opts.baseUrl.replace(/\/+$/, '')}/git/${name}.git`;
   }
 
+  /** Whether this server hosts the repo `name`. */
+  hasRepo(name: string): boolean {
+    return NAME.test(name) && !name.includes('..') && existsSync(this.repoDir(name));
+  }
+
   async check(): Promise<GitProviderStatus> {
     try {
       const version = (await git(['--version'])).trim().replace(/^git version /, '');

@@ -6775,3 +6775,11 @@ spelled out.
 The rule of VM-2422 for runs also holds for workspace terminals: HEAD that continues the terminal branch is the terminal
 branch and merges per `terminal.merge`; other commits go to a branch beside it, which the owner merges or deletes. They
 are named among the pushed branches, not as errors, because an error keeps the checkout and tries again.
+
+### 2026-12-23 — Native installs name the master's LAN address; loopback built-in remotes follow it (VM-2906)
+
+`install.sh` of the native bundle writes `VIBEM_RUN_MASTER_URL` like the compose installer, also into older settings
+files, because run containers cannot use the `127.0.0.1` fallback. Clone URLs are absolute (task 322), so existing repos
+would stop matching the provider; the master moves them itself, but only its own repos on a loopback host and its own
+port. A change from one LAN address to another is still the owner's to make: the old address may be another master's.
+On a Mac without Docker nothing is written, as host runs work over loopback and laptops change networks.

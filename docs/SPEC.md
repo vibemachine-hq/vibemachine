@@ -212,7 +212,8 @@ one project.
   an arch (its `/app` master/cli/web/probe and its Node.js 22 binary, plus `images/native/install.sh`, `VERSION`,
   `ARCH`; `.sha256` beside it). `install.sh` installs into `/opt/vibemachine/releases/<version>` with `current` and
   `previous` links (two releases kept), writes the settings files once (`vibemachine.env` with `VIBEM_DATA_DIR=
-  /var/lib/vibemachine/master`, `VIBEM_NODE_DATA`, `VIBEM_WEB_DIR`, `VIBEM_PROBE_DIR`, `VIBEM_CLI_BUNDLE`;
+  /var/lib/vibemachine/master`, `VIBEM_NODE_DATA`, `VIBEM_WEB_DIR`, `VIBEM_PROBE_DIR`, `VIBEM_CLI_BUNDLE`,
+  `VIBEM_RUN_MASTER_URL` from the LAN address — added on upgrades when missing, VM-2906;
   `vibemachine-node.env` with `VIBEM_NODE_CONFIG`, `VIBEM_NODE_DATA`, `VIBEM_NODE_SPOOL_DIR`), wrappers `vibem`,
   `vibem-master` (with the master's settings), `vibem-node`, and the units (`User=` the system user `vibemachine` by
   default, VM-1665, or `--user`, created as a system user — `useradd`, BusyBox `adduser` on Alpine — and put in the
@@ -6851,7 +6852,8 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
     Implemented (task 322): the default of every image (`VIBEM_DATA_DIR` set, no `VIBEM_GITEA_URL`); a checkout without
     a data dir keeps `none`. Repos live in `<data>/git/repos/<slug>-<repo>.git` and are served at `/git/<slug>-<repo>.git`
     (flat provider names as with Gitea, not `/git/<slug>/<repo>.git`); clone URLs use `VIBEM_GIT_BASE_URL`, else
-    `VIBEM_RUN_MASTER_URL`, else `http://<VIBEM_HOST>:<port>` (`127.0.0.1` when bound to `0.0.0.0`/`::`). Basic auth with an owner API token (everything) or a scoped
+    `VIBEM_RUN_MASTER_URL`, else `http://<VIBEM_HOST>:<port>` (`127.0.0.1` when bound to `0.0.0.0`/`::`); at start the master moves its own
+    repos' loopback clone URLs to a base URL that is not loopback (VM-2906). Basic auth with an owner API token (everything) or a scoped
     token the provider issued for a run (its project's repos; read or write); `main`/`merge_to` are protected by a
     pre-receive hook (only the owner/master moves them). Merges and seeding run in the bare repos. Backups (task 101)
     must include `<data>/git`.

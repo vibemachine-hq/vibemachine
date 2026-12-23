@@ -649,6 +649,40 @@ EOF
   if ! grep -q '^VIBEM_INSTALL_KIND=' "$etc/vibemachine.env"; then
     echo 'VIBEM_INSTALL_KIND=native' >>"$etc/vibemachine.env"
   fi
+  # How run containers and other nodes reach the master and its built-in git (VM-2906): without it they are told
+  # 127.0.0.1, which in a container is the container. Written once, also into the settings of an older install; a
+  # master that listens on one address only names that one itself. A Mac without Docker has host runs only: they keep
+  # 127.0.0.1, which survives a change of network.
+  if ! grep -q '^VIBEM_RUN_MASTER_URL=' "$etc/vibemachine.env"; then
+    run_url="${VIBEM_RUN_MASTER_URL:-}"
+    listen="$(sed -n 's/^VIBEM_HOST=//p' "$etc/vibemachine.env" | tail -n1)"
+    case "$listen" in '' | 0.0.0.0 | ::) wildcard=1 ;; *) wildcard=0 ;; esac
+    if [ -z "$run_url" ] && [ "$wildcard" = 1 ]; then
+      if [ "$mac" = 0 ]; then
+        run_host="$(lan_address)"
+      elif command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+        run_host="$(mac_lan_address)"
+      else
+        run_host=""
+      fi
+      run_port="$(sed -n 's/^VIBEM_PORT=//p' "$etc/vibemachine.env" | tail -n1)"
+      if [ -n "$run_host" ]; then
+        run_url="http://$run_host:${run_port:-3100}"
+      elif [ "$mac" = 0 ]; then
+        echo "note: no LAN address found: run containers cannot reach the master until VIBEM_RUN_MASTER_URL=http://<this" \
+          "machine's address>:${run_port:-3100} is in $etc/vibemachine.env (then restart the master)."
+      fi
+    fi
+    if [ -n "$run_url" ]; then
+      # A settings file edited by hand may end without a newline.
+      [ -z "$(tail -c 1 "$etc/vibemachine.env")" ] || echo >>"$etc/vibemachine.env"
+      cat >>"$etc/vibemachine.env" <<EOF
+# How run containers and other nodes reach this master; change it when this machine's address changes.
+VIBEM_RUN_MASTER_URL=$run_url
+EOF
+      echo "run containers reach the master at $run_url (VIBEM_RUN_MASTER_URL in $etc/vibemachine.env)"
+    fi
+  fi
 fi
 if [ "$node_role" = 1 ]; then
   mkdir -p "$data/node"

@@ -281,6 +281,32 @@ const agit = (cwd: string, ...args: string[]) =>
   });
 
 describe('built-in git over smart HTTP (task 322)', () => {
+  it('a project made on the loopback address follows the master to its LAN address at the next start (VM-2906)', async () => {
+    const mdb = memoryDb();
+    const start = (over: Record<string, string>) =>
+      buildApp({
+        env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_DATA_DIR: join(tmp, 'data'), ...over }),
+        logger: pino({ level: 'silent' }),
+        db: mdb,
+        tokens,
+      });
+    const tokens = new TokenService({ repos: mdb.repos });
+    const headers = { authorization: `Bearer ${tokens.create({ scope: 'owner' }).secret}` };
+    const remotes = () => mdb.repos.repos.listAll().map((r) => r.remote);
+    let app = await start({});
+    try {
+      const made = await app.inject({ method: 'POST', url: '/api/v1/projects', headers, payload: { name: 'Shop' } });
+      expect(made.statusCode).toBe(201);
+      expect(remotes()).toEqual(['http://127.0.0.1:3100/git/shop-workspace.git']);
+      await app.close();
+      app = await start({ VIBEM_RUN_MASTER_URL: 'http://192.0.2.10:3100' });
+      expect(remotes()).toEqual(['http://192.0.2.10:3100/git/shop-workspace.git']);
+    } finally {
+      await app.close();
+      mdb.close();
+    }
+  });
+
   it('a fresh install hosts project repos; owner and scoped tokens clone/push within their grants; main is protected', async () => {
     // The git base URL names the port, so each attempt builds its own master; EADDRINUSE (another worker took the
     // port between the check and the bind, test session 40) retries on the next free one (VM-730).

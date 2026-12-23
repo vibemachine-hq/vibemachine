@@ -324,6 +324,7 @@ import type {
 } from '@vibem/shared';
 import { giteaFactory, hostedFactory, registerMasterBuiltins, selectGitProvider } from './extensions.js';
 import { BuiltinGitProvider } from './git/builtin.js';
+import { moveLoopbackRemotes } from './git/builtin-remotes.js';
 import { dataMigrationRecords } from './db/data-migrations.js';
 import { INTEGRATIONS_MIGRATION_ID, syncLegacyIntegrations } from './integrations/legacy.js';
 import { legacyBridge, type LegacyBridge } from './integrations/legacy-bridge.js';
@@ -1393,6 +1394,11 @@ export async function buildApp({
   // whenever the master hosts repos, also when another provider is the default.
   const builtinGit = git ?? registry.get('git', 'builtin');
   if (builtinGit instanceof BuiltinGitProvider) {
+    // Repos made while the master only knew its loopback address follow it to the real one (VM-2906).
+    const moved = db ? moveLoopbackRemotes(db.repos.repos, builtinGit, env.port) : [];
+    if (moved.length) {
+      app.log.info({ repos: moved.map((r) => r.remote) }, 'built-in repos moved from a loopback clone URL');
+    }
     // Pushes to built-in repos publish repo.pushed / repo.tagged like provider webhooks (VM-1128).
     const onPush: OnBuiltinPush | undefined = db
       ? (name, updates) => {
