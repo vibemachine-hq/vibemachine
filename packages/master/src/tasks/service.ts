@@ -42,6 +42,7 @@ import {
 } from '@vibem/shared';
 import { cycleMoved } from './cycles.js';
 import { NO_BROWSER_PREFIX } from './browser-gate.js';
+import { DOCUMENTS_ONLY_PREFIX } from './document-review.js';
 import {
   DUPLICATE_NOTICE_KEEP,
   DUPLICATE_NOTICE_PREFIX,
@@ -1357,6 +1358,7 @@ export class TaskService {
         ...(input.max_attempts !== undefined ? { max_attempts: input.max_attempts } : {}),
         ...(input.paths?.length ? { paths: normTaskPaths(input.paths) } : {}),
         ...(input.verification?.trim() ? { verification: input.verification.trim() } : {}),
+        ...(input.test_verification !== undefined ? { test_verification: input.test_verification } : {}),
         created_by: who.actor,
       });
     });
@@ -1920,6 +1922,7 @@ export class TaskService {
       if (patch.labels !== undefined) values.labels = normLabels(patch.labels);
       if (patch.paths !== undefined) values.paths = normTaskPaths(patch.paths);
       if (patch.verification !== undefined) values.verification = patch.verification?.trim() || null;
+      if (patch.test_verification !== undefined) values.test_verification = patch.test_verification;
       if (patch.depends_on !== undefined) {
         values.depends_on = this.resolveDeps(task.project_id, patch.depends_on, task.id, aliases);
       }
@@ -2697,7 +2700,10 @@ export class TaskService {
     const settledParent = updated.parent_id && from !== updated.status ? updated.parent_id : null;
 
     // A verify without a browser check names its reason in the summary the Activity page shows (task VM-161).
-    const reason = note?.startsWith(NO_BROWSER_PREFIX) ? ` — ${note.slice(0, 200)}` : '';
+    // So does one without a test run (VM-2736).
+    const reason = [NO_BROWSER_PREFIX, DOCUMENTS_ONLY_PREFIX].some((p) => note?.startsWith(p))
+      ? ` — ${note!.slice(0, 200)}`
+      : '';
     const notice = duplicate ? created.find(isDuplicateNotice) : undefined;
     this.publish('task.updated', updated, who, `${task.key}: ${from} → ${updated.status} (${action})${reason}`, {
       action,

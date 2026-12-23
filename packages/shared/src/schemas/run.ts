@@ -188,6 +188,24 @@ export const RunStamps = named(
       )
       .max(50)
       .optional(),
+    /**
+     * What the run changed outside the document paths (`task_types.research.write_paths`), one entry per merge on
+     * review and one per exit of its session (VM-2736): a task whose runs changed only documents may close without a
+     * test run. `unknown`: the changed paths could not be listed. An ended run without a `final` entry is unknown too.
+     */
+    doc_changes: z
+      .array(
+        z.object({
+          at: z.string().max(64),
+          outside: z.array(z.string().max(1200)).max(5),
+          unknown: z.boolean().optional(),
+          final: z.boolean().optional(),
+        }),
+      )
+      .max(200)
+      .optional(),
+    /** Repos whose run-end merge reached the merge branch (VM-2736). */
+    landed_repos: z.array(z.string().max(200)).max(100).optional(),
     /** VibeMachine version of the master that created the run. */
     vibem_version: z.string().nullable(),
     /** `vibem_version` of the node that ran it. */

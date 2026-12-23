@@ -224,7 +224,17 @@ export class MergeSecretScan {
     if (!/^[0-9a-f]{7,64}$/.test(sha)) return null;
     try {
       const cache = await this.fetchPair(repo, branch);
-      const out = await this.exec(['-C', cache, 'diff', '--name-only', `refs/heads/${repo.merge_to}...${sha}`]);
+      // A renamed file counts at its old path too (VM-2736), and names stay as they are (no quoted UTF-8).
+      const out = await this.exec([
+        '-c',
+        'core.quotePath=false',
+        '-C',
+        cache,
+        'diff',
+        '--name-only',
+        '--no-renames',
+        `refs/heads/${repo.merge_to}...${sha}`,
+      ]);
       return out
         .split('\n')
         .map((l) => l.trim())

@@ -375,7 +375,11 @@ function build() {
     })(),
     /** Rules by task type (VM-1840): research and design tasks are dev work with their own paths and guards. */
     task_types: obj({
-      research: typeRules,
+      /**
+       * `test_verification` (VM-2736): false = a research task whose runs changed only `write_paths` closes at review
+       * without a test run; true = it gets one like any other task.
+       */
+      research: typeRules.extend({ test_verification: z.boolean() }),
       /**
        * Design review (VM-218, SPEC §6.2.1): who approves a finished design before its implementation starts —
        * `owner` (default; an approval item in the inbox), `controller` (the project controller reviews it against
@@ -1506,6 +1510,7 @@ export const DEFAULT_CONFIG: Config = {
         memory_entries: 50,
         self_raise_max: 50,
       },
+      test_verification: false,
     },
     // Design tasks (VM-521): mockups of pages/screens as standalone HTML plus screenshots, under docs/design/ only.
     design: {
