@@ -6326,3 +6326,12 @@ paused the project again. The master now works it out for all recurring points w
 event, and for the points of an imported project, instead of storing it: the task and milestone states already say it
 and no migration is needed. A condition that turned true while no master checked it (a crash right between the change
 and its event) counts as already held.
+
+### 2026-12-23 — The outcome of a replaced account credential does not touch the new one (VM-2249)
+
+A session still running with the old vault credential marked the account invalid again after the owner had stored a fresh
+one. The master now compares the credential the session got (its SHA-256, in memory) with the stored one, which also
+covers `vibem secret set` and sessions that woke up with the new credential. After a master restart the run's start
+against the new column `accounts.credential_at` decides. Spent credits and successes of the old credential are ignored
+too. Usage limits still count whichever credential reports them: they belong to the provider account and reset by
+themselves.

@@ -2203,8 +2203,8 @@ export async function buildApp({
           ...(providerFetch ? { fetch: providerFetch } : {}),
           ...(accountService
             ? {
-                refused: (id, reason) => accountService.recordRefusedKey(id, reason),
-                accepted: (id) => accountService.markChecked(id),
+                refused: (id, reason, key) => accountService.recordRefusedKey(id, reason, key),
+                accepted: (id, key) => accountService.markChecked(id, key),
               }
             : {}),
         }),
@@ -2611,9 +2611,9 @@ export async function buildApp({
                       // Provider auth of the run's account (vault-backed accounts, task 41).
                       ...(accountService
                         ? [
-                            (run: { id: string }) => {
+                            (run: { id: string; adopt?: boolean }) => {
                               const r = db.repos.runs.get(run.id);
-                              return r ? accountService.sessionEnv(r) : {};
+                              return r ? accountService.sessionEnv(r, { adopt: run.adopt === true }) : {};
                             },
                           ]
                         : []),

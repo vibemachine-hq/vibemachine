@@ -1693,6 +1693,12 @@ that cannot be read) is shown in the dialog and nothing is added until the owner
 list and a session that authenticated set it too; a new credential clears it. An `ok` account nothing has proven yet
 (no `checked_at`, no completed node login, no provider-reported limits) shows `not checked` instead of `ok`, and its
 integration health stays `unknown`; placement still uses it.
+**Replaced credential** (VM-2249): a session keeps the vault credential it started with. When the owner stores a fresh
+one (or another secret, or sets a refused account back to ok: `credential_at`), a refused login, spent credits or a
+success of a session still on the old one changes nothing on the account, as with limits (VM-1796); so does a login
+check or a Test under way during the change. The master remembers which credential each session got; after a master
+restart a run that started before `credential_at` counts as on the old one. A session that got the new credential and is
+refused turns the account `invalid` as usual.
 
 ### 4.10 Memory
 `id, project_id, kind (decision|fact|run_summary|state|note), title, body, tags[], task_ids[], source (agent|owner|

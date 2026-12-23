@@ -173,15 +173,32 @@ export class AccountLoginChecks {
     return out;
   }
 
-  /** The vault credential's check, or null when the master has nothing to check it with. */
-  private async vault(account: Account): Promise<AccountAuthCheckResult | null> {
-    let credential: string | undefined;
+  /** The account's vault credential; undefined for a node login or a missing vault secret (the doctor names that). */
+  private credential(account: Account): string | undefined {
     try {
-      credential = Object.values(this.opts.accounts.credentialEnv(account))[0];
+      return Object.values(this.opts.accounts.credentialEnv(account))[0];
     } catch {
-      return null; // a missing vault secret: the doctor's secret check says so
+      return undefined;
     }
+  }
+
+  /** The stored vault credential's check, or null when the master has nothing to check it with. */
+  private async vault(account: Account): Promise<AccountAuthCheckResult | null> {
+    const credential = this.credential(account);
     if (!credential) return null;
+    const r = await this.checkCredential(account, credential);
+    if (!r) return null;
+    // Replaced while the provider answered (VM-2249): the answer says nothing about the credential stored now.
+    let now: string | undefined;
+    try {
+      now = this.credential(this.opts.accounts.load(account.id));
+    } catch {
+      return null; // the account was deleted meanwhile
+    }
+    return now === credential ? r : { status: 'unchecked', reason: 'the credential was replaced during the check' };
+  }
+
+  private async checkCredential(account: Account, credential: string): Promise<AccountAuthCheckResult | null> {
     if (account.kind === 'api_key') {
       const r = await checkApiKey(account.provider as 'claude' | 'codex', credential, { fetch: this.opts.fetch });
       if (r.ok) return { status: 'ok' };
