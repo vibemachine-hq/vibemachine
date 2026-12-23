@@ -298,6 +298,12 @@ export const SECRET_INPUT_FIELDS: Readonly<Record<string, readonly string[]>> = 
   '/api/v1/chat-requests/:id/answer': ['answer.secret'],
 };
 
+/**
+ * Text fields the owner pastes secrets into together with other text; the route takes the known values out itself, after
+ * parsing (VM-2870). Only for the owner: a controller's call may wait on a confirmation card, which stores and shows it.
+ */
+export const OWNER_SNIPPET_FIELDS: Readonly<Record<string, string>> = { '/api/v1/mcp/import': 'text' };
+
 const isValueInput = (v: unknown): v is { value: unknown } =>
   typeof v === 'object' && v !== null && !Array.isArray(v) && Object.keys(v).length === 1 && 'value' in v;
 
