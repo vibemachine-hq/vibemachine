@@ -30,6 +30,7 @@ import {
   type IntegrationHealthOutcome,
   type IntegrationKind,
   type IntegrationOpDef,
+  type IntegrationOpTarget,
   type IntegrationTestOutcome,
   type IssueAuthorInfo,
   type ProviderComment,
@@ -40,6 +41,7 @@ import {
 import { z } from 'zod';
 import { fetchFailure, type FetchLike } from '../git/fetch.js';
 import { VIBEM_MARK } from '../runs/merge.js';
+import { TRACKER_KEY_MAX, trackerScope } from './tracker-scope.js';
 
 const TIMEOUT_MS = 15_000;
 const MAX_ISSUES = 1000;
@@ -79,7 +81,7 @@ export const PlaneSettings = z
   .object({
     workspace: z.string().regex(SLUG, 'a workspace slug (acme)').optional(),
     project: z.string().regex(IDENTIFIER, 'a project identifier (SHOP)').optional(),
-    projects: z.record(z.string().min(1).max(100), z.string().regex(IDENTIFIER)).optional(),
+    projects: z.record(z.string().min(1).max(TRACKER_KEY_MAX), z.string().regex(IDENTIFIER)).optional(),
     state_map: z.record(z.string().min(1).max(100), z.enum(TASK_STATUSES)).optional(),
     web_url: z.url({ protocol: /^https?$/ }).optional(),
   })
@@ -265,7 +267,7 @@ export class PlaneIntegrationAdapter implements IntegrationAdapter {
     const settings = this.settings(cfg);
     return {
       name: cfg.name,
-      scope: (repo) => settings.projects?.[repo.name] ?? settings.project ?? null,
+      scope: (repo) => trackerScope(settings, repo),
       listIssues: (scope, o) => this.listIssues(cfg, settings, scope, o?.since),
       getIssue: (scope, n) => this.getIssue(cfg, settings, scope, n),
       listComments: (scope, n) => this.listComments(cfg, settings, scope, n),
@@ -570,7 +572,7 @@ export function planeOps(tracker: (cfg: IntegrationConfig) => TrackerSource): In
     name: 'repo',
     type: 'string' as const,
     required: false,
-    description: "the project's repo whose Plane project to use (default: the integration's project)",
+    description: "the project's repo whose Plane project to use (default: the project's own repo)",
   };
   const numberArg = {
     name: 'number',
@@ -578,10 +580,10 @@ export function planeOps(tracker: (cfg: IntegrationConfig) => TrackerSource): In
     required: true,
     description: 'issue number (12 of SHOP-12)',
   };
-  const scope = (cfg: IntegrationConfig, args: Readonly<Record<string, unknown>>): string => {
-    const s = tracker(cfg).scope({ name: typeof args.repo === 'string' ? args.repo : '', remote: '' });
-    if (!s) throw new Error(`the Plane integration ${cfg.name} has no project (setting project)`);
-    return s;
+  // The master looked it up for the caller's own repo; `args.repo` is only a name the caller gave (VM-2272).
+  const scope = (cfg: IntegrationConfig, target: IntegrationOpTarget): string => {
+    if (!target.scope) throw new Error(`the Plane integration ${cfg.name} has no project (setting project)`);
+    return target.scope;
   };
   return [
     {
@@ -591,8 +593,8 @@ export function planeOps(tracker: (cfg: IntegrationConfig) => TrackerSource): In
       write: false,
       target: 'none',
       args: [repoArg, { name: 'since', type: 'string', required: false, description: 'ISO time: changed since' }],
-      run: (cfg, args) =>
-        tracker(cfg).listIssues(scope(cfg, args), typeof args.since === 'string' ? { since: args.since } : {}),
+      run: (cfg, args, target) =>
+        tracker(cfg).listIssues(scope(cfg, target), typeof args.since === 'string' ? { since: args.since } : {}),
     },
     {
       name: 'issue.get',
@@ -601,7 +603,8 @@ export function planeOps(tracker: (cfg: IntegrationConfig) => TrackerSource): In
       write: false,
       target: 'none',
       args: [repoArg, numberArg],
-      run: async (cfg, args) => (await tracker(cfg).getIssue(scope(cfg, args), args.number as number)) ?? null,
+      run: async (cfg, args, target) =>
+        (await tracker(cfg).getIssue(scope(cfg, target), args.number as number)) ?? null,
     },
     {
       name: 'issue.comments',
@@ -610,7 +613,7 @@ export function planeOps(tracker: (cfg: IntegrationConfig) => TrackerSource): In
       write: false,
       target: 'none',
       args: [repoArg, numberArg],
-      run: (cfg, args) => tracker(cfg).listComments(scope(cfg, args), args.number as number),
+      run: (cfg, args, target) => tracker(cfg).listComments(scope(cfg, target), args.number as number),
     },
     {
       name: 'issue.comment',
@@ -619,8 +622,8 @@ export function planeOps(tracker: (cfg: IntegrationConfig) => TrackerSource): In
       write: true,
       target: 'none',
       args: [repoArg, numberArg, { name: 'body', type: 'string', required: true, description: 'plain text' }],
-      run: async (cfg, args) => {
-        await tracker(cfg).commentIssue(scope(cfg, args), args.number as number, String(args.body));
+      run: async (cfg, args, target) => {
+        await tracker(cfg).commentIssue(scope(cfg, target), args.number as number, String(args.body));
         return { ok: true };
       },
     },

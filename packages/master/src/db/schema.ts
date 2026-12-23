@@ -210,6 +210,8 @@ export const repos = sqliteTable(
      * calls and pipeline git steps act only on such repos.
      */
     remote_trusted: bool('remote_trusted').notNull().default(false),
+    /** The owner set the name (VM-2272): settings that name repos across projects count only for such repos. */
+    name_trusted: bool('name_trusted').notNull().default(false),
     /** `direct` or `pull_request` (SPEC §17.13, task VM-21). */
     integration: text('integration').$type<RepoIntegration>().notNull().default('direct'),
     /** Issues of the repo on the git provider become tasks (task VM-21). */

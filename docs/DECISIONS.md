@@ -6442,3 +6442,13 @@ when the message waits. It now follows the message by its `run.input` events, an
 message (`via`) wherever it waits: behind a turn, for the usage limit (stored) or while a fresh session starts for it.
 Approvals stay held from its arrival to the end of that turn; the 30 minutes count from when it goes in. When messages go
 in together, the reply is the text of their common turn.
+
+### 2026-12-23 — Issue trackers look a repo up by project and by a name the owner set (VM-2272)
+
+One Jira or Plane integration may serve several projects, and its `projects` setting named repos only by name. Entries
+may now be `<project slug>/<repo name>`; a bare name stays valid for repos the owner named (`repos.name_trusted`). A
+mark of its own, not `remote_trusted`: a provisioned remote is trusted whoever chose the repo's name, and a rename must
+not take the remote's mark away. Existing names are trusted by the last add or rename in the activity log, without one
+in projects the owner created. Repos of other projects that a bare entry names stop syncing with an error that gives
+both ways out. An issue call without `repo` follows the project's own repos and asks when they lead to several tracker
+projects.

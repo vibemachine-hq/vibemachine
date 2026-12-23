@@ -687,6 +687,9 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
 - `remote_trusted` (bool, read-only, VM-2270): the owner set the remote or the provider provisioned it. Integration calls,
   pipeline `git` steps and per-run tokens act only on such repos (§17.44.6). A remote a controller added has it false
   until the owner sets it again (the same URL is enough: `vibem repo set <repo> --remote <url>`).
+- `name_trusted` (bool, read-only, VM-2272): the owner set the name. Only then does a bare repo name in an issue
+  tracker's `projects` setting count for the repo (§17.13). A name a controller chose (add or rename, provisioned repos
+  too) has it false until the owner sets it (the same name is enough: `vibem repo set <repo> --name <repo>`).
 - `remote` (task 235): http(s)/ssh URL without a password, `user@host:path` or a provider ref; never a local path,
   `file://` or a git remote helper (`ext::` would run commands on the node). Nodes use only http(s) for remotes and
   give the git credentials only to the provider origin (`GitCredentials.origin`). A provider ref
@@ -5455,7 +5458,7 @@ fixtures recorded against real servers (`gitea-issues.contract.test.ts`, re-reco
 `scripts/it-services.mjs run gitea|forgejo`): a collaborator's issue becomes an untrusted backlog task, a stranger's
 waits on a card, nothing is decided twice. Issues synced before the integrations migration keep their tasks.
 **Trackers** (task VM-846): an integration with a `tracker` facet (`TrackerSource`: the git provider's issue methods
-keyed by a scope, plus `scope(repo)` and `setTaskStatus`) named first in the project's `issue_sources` role replaces the
+keyed by a scope, plus `scope(repo)` → `{scope, mapped, unconfirmed}` and `setTaskStatus`) named first in the project's `issue_sources` role replaces the
 repo host as the issue source of its `issue_sync` repos — any repo, not only provider repos; a repo the tracker holds
 no scope for has no issues; a role naming a tracker that cannot be used now (disabled secret, backend down) reports an
 error and syncs no issues rather than falling back to the repo host. Intake, cards, untrusted marking, comments and
@@ -5467,9 +5470,13 @@ cancelled moves the task through the task service as the `system` (so an unappro
 ready; done only from review/verified, a done-category issue otherwise cancels a task nobody started as before); a move
 the task cannot make leaves a task note and the issue is moved back on the next pass. Statuses runs own (in progress,
 review, verified) are never taken from the tracker. `GitSyncReport.statuses_synced` counts the moves.
+One tracker integration may serve several projects (VM-2272): its `projects` setting maps repos to tracker projects by
+`<project slug>/<repo name>`, which goes first, or by the bare repo name, which counts only for a repo with
+`name_trusted`; a repo with a bare entry it may not use has no issues (the sync reports the way to confirm the name),
+not those of the default `project`. A repo without an entry uses `project`.
 **Jira Cloud** (`jira` adapter, task VM-846; REST API v3): auth `basic` (account email as `auth.username`, API token as
 the secret) or `token` (bearer: OAuth access token or a Data Center PAT); URL = the site. Settings: `project` (key),
-`projects` (`{repo name: key}`), `jql` (an extra filter ANDed with the project), `status_map` (`{Jira status: task
+`projects` (`{repo name or project slug/repo name: key}`), `jql` (an extra filter ANDed with the project), `status_map` (`{Jira status: task
 status}`; unmapped statuses go by category: To Do → backlog, In Progress → in_progress, Done → done; a task status
 nothing maps to exactly moves the issue to a status of its category that no entry maps elsewhere), `issue_types`
 (`{Jira type: task type}`, default Bug → bug, Spike → research, else feature; given as the `type:` label, the priority
@@ -5480,14 +5487,14 @@ name): the integration's own account = owner, an account with `EDIT_ISSUES` on t
 else (service desk customers, apps) = anyone.
 Statuses move by the issue's workflow transitions (none leading there = no move). Test/health: `serverInfo`, `myself`
 (401/403 = revoked), `mypermissions` on the project (browse, comment, transition). Ops `issue.list|get|comments|comment`
-(target `none`, optional `repo` picks its project) back `vibem issue` through the `issue_sources` role. Polled with the
+(target `none`; they act on the tracker project of the caller's own repo, §17.44.6) back `vibem issue` through the `issue_sources` role. Polled with the
 provider sync (`git.poll_minutes`); no webhooks yet. Contract: `packages/master/test/tracker-contract.ts`, Jira on
 synthetic fixtures from the scripted site `test/fake-jira.ts` (`jira.contract.test.ts`); the live check against a
 test Jira Cloud site is the owner's.
 **Plane** (`plane` adapter, task VM-847; REST API v1, cloud or self-hosted): auth `token` = an API key
 (`X-API-Key`); URL = the API host (`https://api.plane.so` for Plane Cloud, whose issue links go to
 `https://app.plane.so`; setting `web_url` overrides). Settings: `workspace` (slug), `project` (identifier), `projects`
-(`{repo name: identifier}`), `state_map` (`{state name: task status}`; unmapped states go by group: backlog → backlog,
+(`{repo name or project slug/repo name: identifier}`), `state_map` (`{state name: task status}`; unmapped states go by group: backlog → backlog,
 unstarted → ready, started → in_progress, completed → done, cancelled → cancelled; completed and cancelled issues are
 closed). Plane has no workflow: a task status sets the issue to a state mapped to it, else the first state of its
 group that no entry maps elsewhere. Descriptions and comments (HTML) are read as plain text and written escaped;
@@ -8376,6 +8383,10 @@ kept only in the master's memory; a row without the App refuses the form; the ad
   VM-803 and the permissions decision of 2026-12-06). Controllers follow their scope; the owner may call anything.
   A repo is the project's own on an integration when the integration hosts its remote (same host, owner and name) and
   the owner stands behind it: `provider_access` on the project's git provider, `remote_trusted` on any other (VM-2270).
+  Tracker ops act on the scope the tracker holds for the project's repo (§17.13 "Trackers", VM-2272): `repo` must be a
+  repo of the project, else 400 `not_project_resource`, as for a name the owner has not confirmed. Without `repo` the
+  repos with `issue_sync` decide, else all non-reference repos, a mapped one before the default `project`; several scopes
+  → 400 naming the repos. The owner without a project may name any entry of the map.
   Every call is audited (`integration.called {integration, op, actor, run_id, target, status, ms}`, no bodies) and
   rate-limited per run (§17.19).
 - **MCP for agents** (`mcp {enabled, server, modes[], tool_allowlist[], write_tools}`): attaches a third-party MCP

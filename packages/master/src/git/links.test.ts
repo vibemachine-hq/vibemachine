@@ -198,7 +198,7 @@ it("issue links of the project's tracker stay with an unchanged scope", async ()
   const issue = { project_id: projectId, repo_id: repo.id, kind: 'issue', number: 7, title: 't' } as const;
   mdb.repos.gitLinks.create({ ...issue, url: 'https://tracker.example.com/browse/S-7' });
   await runWithPull('Add a parser');
-  const tracker = { scope: () => 'S' } as unknown as TrackerSource;
+  const tracker = { scope: () => ({ scope: 'S', mapped: true, unconfirmed: false }) } as unknown as TrackerSource;
   repos = new RepoService({ db: mdb, git, events, tasks, trackerFor: () => Promise.resolve(tracker) });
   await move();
   expect(links().map((l) => l.kind)).toEqual(['issue']);
