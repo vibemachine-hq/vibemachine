@@ -18,7 +18,7 @@ import { useState, type ReactNode } from 'react';
 import { api } from '../../lib/api.js';
 import { Lightbox } from '../../ui/Lightbox.js';
 import { contentUrl } from '../runs/RunArtifacts.js';
-import { isViewableImage, taskAttachmentsKey } from './TaskAttachments.js';
+import { isViewableImage, loadTaskArtifacts, taskAttachmentsKey } from './TaskAttachments.js';
 import { useTaskRuns } from './TaskDrawer.js';
 
 const PHASE_LABEL = { before: 'Before', after: 'After', test: 'Test run' } as const;
@@ -61,8 +61,7 @@ export function UiShots({
   const [viewing, setViewing] = useState<{ list: Artifact[]; index: number } | null>(null);
   const list = useQuery({
     queryKey: taskAttachmentsKey(taskId),
-    queryFn: async () =>
-      (await api.ops.listTaskAttachments({ params: { id: taskId }, query: { limit: 200 } })).items as Artifact[],
+    queryFn: () => loadTaskArtifacts(taskId),
   });
   const { pairs, preview } = uiShotsOf(list.data ?? []);
   const recorded = useQuery({

@@ -56,8 +56,12 @@ const taskAttachOpt = {
 /** Names of the files attached to a task itself (task VM-150); none when the master is older. */
 async function taskFileNames(ctx: Context, taskId: string): Promise<string[]> {
   try {
-    const list = await ctx.call('listTaskAttachments', { params: { id: taskId }, query: { limit: 100 } });
-    // The API lists newest first; show them in the order they were attached.
+    const list = await ctx.call('listTaskAttachments', {
+      params: { id: taskId },
+      query: { filter: { run_id: 'null' }, limit: 500 },
+    });
+    // Only its own: a page with the runs' files would leave out the owner's (VM-2720). The API lists newest first; show
+    // them in the order they were attached.
     return list.items
       .filter((a) => a.run_id === null)
       .map((a) => a.name)

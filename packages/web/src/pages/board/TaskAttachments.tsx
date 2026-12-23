@@ -20,10 +20,34 @@ import { ErrorLine } from '../../ui/kit.js';
 export const taskAttachmentsKey = (id: string) => ['tasks', id, 'attachments'] as const;
 export const attachmentCountsKey = (projectId: string) => ['artifacts', 'task-counts', projectId] as const;
 
+/** Page size of each request (the API's maximum). */
+const PAGE = 500;
+
+/** Every item of a paged list. The oldest come last: the files the owner attached first of all (VM-2720). */
+export async function allPages<T>(
+  load: (page: { limit: number; cursor?: string }) => Promise<{ items: T[]; next_cursor?: string | null }>,
+): Promise<T[]> {
+  const items: T[] = [];
+  let cursor: string | undefined;
+  for (;;) {
+    const page = await load({ limit: PAGE, ...(cursor ? { cursor } : {}) });
+    items.push(...page.items);
+    const next = page.next_cursor ?? undefined;
+    // A cursor that does not move (or an empty page) would loop forever: treat it as the end.
+    if (!next || next === cursor || page.items.length === 0) return items;
+    cursor = next;
+  }
+}
+
+/** Every file of a task, newest first: its own and those runs linked (the query of `taskAttachmentsKey`). */
+export function loadTaskArtifacts(taskId: string): Promise<Artifact[]> {
+  return allPages((query) => api.ops.listTaskAttachments({ params: { id: taskId }, query }));
+}
+
 /** Files attached to each task of the board (task id → count), for the paperclip on its card. */
 export const AttachmentCounts = createContext<ReadonlyMap<string, number>>(new Map());
 
-/** Task id → number of files attached to it (run-less task artifacts, newest 500 of the project). */
+/** Task id → number of files attached to it (run-less task artifacts). */
 export function countTaskAttachments(items: readonly Pick<Artifact, 'run_id' | 'task_ids'>[]): Map<string, number> {
   const out = new Map<string, number>();
   for (const a of items) if (a.run_id === null) for (const t of a.task_ids) out.set(t, (out.get(t) ?? 0) + 1);
@@ -33,17 +57,18 @@ export function countTaskAttachments(items: readonly Pick<Artifact, 'run_id' | '
 export function useTaskAttachmentCounts(projectId: string): ReadonlyMap<string, number> {
   const q = useQuery({
     queryKey: attachmentCountsKey(projectId),
-    queryFn: async () =>
-      (
-        await api.ops.listArtifacts({
+    // Only files without a run: the runs' screenshots would push the owner's out of the page (VM-2720).
+    queryFn: () =>
+      allPages<Pick<Artifact, 'run_id' | 'task_ids'>>((page) =>
+        api.ops.listArtifacts({
           query: {
             project: projectId,
-            filter: { kind: 'screenshot,attachment' },
+            filter: { run_id: 'null', kind: 'screenshot,attachment' },
             fields: 'id,run_id,task_ids',
-            limit: 500,
+            ...page,
           } as never,
-        })
-      ).items as Pick<Artifact, 'run_id' | 'task_ids'>[],
+        }),
+      ),
     staleTime: 30_000,
   });
   return useMemo(() => countTaskAttachments(q.data ?? []), [q.data]);
@@ -87,8 +112,7 @@ export function TaskAttachments({
   const [viewing, setViewing] = useState<{ list: Artifact[]; index: number } | null>(null);
   const list = useQuery({
     queryKey: taskAttachmentsKey(task.id),
-    queryFn: async () =>
-      (await api.ops.listTaskAttachments({ params: { id: task.id }, query: { limit: 200 } })).items as Artifact[],
+    queryFn: () => loadTaskArtifacts(task.id),
   });
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: taskAttachmentsKey(task.id) });

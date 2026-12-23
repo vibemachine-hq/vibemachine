@@ -277,8 +277,11 @@ export const artifactCommands: Command[] = [
     async run(ctx) {
       const ref = ctx.arg('key') as string;
       const task = await ctx.call('getTask', { params: { id: ref } });
-      const list = await ctx.call('listTaskAttachments', { params: { id: task.id }, query: { limit: 500 } });
-      // Oldest first (the API lists newest first): the order they were attached.
+      const list = await ctx.call('listTaskAttachments', {
+        params: { id: task.id },
+        query: { filter: { run_id: 'null' }, limit: 500 },
+      });
+      // Only its own (VM-2720), oldest first (the API lists newest first): the order they were attached.
       const own = list.items.filter((a) => a.run_id === null).reverse();
       if (!ctx.io.writeBytes) throw new UsageError('this CLI build cannot write binary files', ctx.command);
       const dir = (ctx.str('dir') ?? `attachments/task-${task.key}`).replace(/\/+$/, '');
