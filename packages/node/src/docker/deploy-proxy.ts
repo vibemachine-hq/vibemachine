@@ -34,6 +34,7 @@ import {
   CONTAINER_CREATE,
   NETWORK_CREATE,
   ProxyDenied,
+  refuseFormBody,
   VOLUME_CREATE,
   type BodyShape,
 } from './proxy-policy.js';
@@ -195,7 +196,7 @@ export class DeployDockerProxy {
         headers['content-type'] = 'application/json';
         headers['content-length'] = String(Buffer.byteLength(data));
         delete headers['transfer-encoding'];
-      }
+      } else refuseFormBody(req.headers['content-type']);
       const preq = request({ socketPath: this.opts.daemonSocket, method: req.method, path, headers }, (pres) => {
         res.writeHead(pres.statusCode ?? 500, pres.headers);
         // Long polls (wait, events, logs -f) answer their headers before their body (VM-109).

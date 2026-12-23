@@ -102,6 +102,20 @@ describe('legacy /packages lists (task VM-895)', () => {
     expect((await call('POST', '/packages', ctl, { attrs: ['jq'], project: other.slug })).statusCode).toBe(403);
   });
 
+  it('refuses another project in the body whatever the query names (VM-2228)', async () => {
+    const listOf = () =>
+      (mdb.repos.projects.get(other.id)?.config_overrides as { packages?: { project?: string[] } }).packages?.project;
+    await call('POST', '/packages', owner, { attrs: ['ripgrep'], project: other.slug });
+    expect(listOf()).toEqual(['ripgrep']);
+    for (const query of ['', `?project=${project.slug}`, `?project=${project.id}`]) {
+      const add = await call('POST', `/packages${query}`, ctl, { attrs: ['jq'], project: other.slug });
+      const rm = await call('POST', `/packages/remove${query}`, ctl, { attrs: ['ripgrep'], project: other.slug });
+      expect([add.statusCode, rm.statusCode, listOf()]).toEqual([403, 403, ['ripgrep']]);
+    }
+    const own = await call('POST', `/packages?project=${project.slug}`, ctl, { attrs: ['jq'] });
+    expect(own.json()).toEqual({ scope: 'project:shop', wanted: ['jq'] });
+  });
+
   it('the owner and the global controller still edit the shared list', async () => {
     expect((await call('POST', '/packages', owner, { attrs: ['jq'] })).json()).toEqual({
       scope: 'shared',

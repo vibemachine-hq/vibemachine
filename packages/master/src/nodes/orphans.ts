@@ -13,6 +13,7 @@
 import { TERMINAL_RUN_STATUSES } from '../auth/tokens.js';
 import {
   nodeSetting,
+  RUN_STATUSES,
   VIBEM_LABELS,
   type ContainerOrphan,
   type InventoryContainer,
@@ -30,6 +31,9 @@ export const ORPHAN_GRACE_MS = 10 * 60_000;
 export const ORPHAN_SWEEP_MS = 60_000;
 /** A failed removal of an expired run image is tried again after this long. */
 export const RUN_IMAGE_RETRY_MS = 60 * 60_000;
+
+/** Sessions that hold a container: not ended, and not let go after their idle time. */
+const LIVE_RUN_STATUSES = RUN_STATUSES.filter((s) => !TERMINAL_RUN_STATUSES.has(s) && s !== 'idle');
 
 type Reason = (typeof ORPHAN_REASONS)[number];
 
@@ -95,7 +99,11 @@ export class OrphanTracker {
     // node script's container (a pipeline step, VM-1798): `vibem.job` = `vibem.run` = the script id, never a run row;
     // the script's own timeout ends it.
     const script = c.labels[VIBEM_LABELS.kind] === 'job' && c.labels[VIBEM_LABELS.job] === c.run_id;
-    if (c.run_id && c.labels[VIBEM_LABELS.kind] !== 'terminal' && !script) {
+    if (c.labels[VIBEM_LABELS.share]) {
+      // The shared container of a project's controller chats (VM-2121) belongs to every live session on the node, not
+      // to one run (VM-2337): left behind only when none is left.
+      if (c.project_id && !this.hasLiveController(c.project_id, nodeId)) return 'run_ended';
+    } else if (c.run_id && c.labels[VIBEM_LABELS.kind] !== 'terminal' && !script) {
       const run = this.opts.repos.runs.get(c.run_id);
       if (!run) return 'run_unknown';
       if (TERMINAL_RUN_STATUSES.has(run.status)) return 'run_ended';
@@ -106,6 +114,15 @@ export class OrphanTracker {
       if (project.status === 'archived') return 'project_archived';
     }
     return null;
+  }
+
+  /** Whether a controller session of the project that has not ended is placed on the node in a container. */
+  private hasLiveController(projectId: string, nodeId: string): boolean {
+    return LIVE_RUN_STATUSES.some((status) =>
+      this.opts.repos.runs
+        .list({ project_id: projectId, node_id: nodeId, mode: 'controller', status })
+        .some((r) => r.runtime !== 'host'),
+    );
   }
 
   /** The orphan record of a container in a view (from the last sweep), or null. */

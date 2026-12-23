@@ -6026,7 +6026,9 @@ Goal: at any moment it is clear **what VibeMachine has running and stored, per p
   Implemented (task 234): the master's `OrphanTracker` sweeps the inventories every 60 s; reasons `run_ended`,
   `run_unknown` (label names a run this master does not know), `project_archived`, `project_unknown` — only for
   containers labelled `vibem.node=<the reporting node>`: containers of other nodes/masters on a shared Docker daemon,
-  or unlabelled ones of older versions, are never orphans (task 232). Views carry
+  or unlabelled ones of older versions, are never orphans (task 232). A shared session container (label `vibem.share`,
+  §10) belongs to no single run: it is an orphan (`run_ended`) only when its project has no live controller session on
+  that node (VM-2337). Views carry
   `container.orphan {reason, since, stop_at, stopped_at, stop_error}`; a running orphan is stopped once, 10 min after it
   was first seen (`docker.orphan_stopped` activity); a test stack left running by a run is reported once as
   `run.leftover` activity, and `leftovers(run)` feeds the run summary (M3). Sessions join when they exist.

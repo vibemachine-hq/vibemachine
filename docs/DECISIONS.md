@@ -6252,6 +6252,13 @@ settings off per call, because the list of settings grows with git and the run c
 Consequences: changes inside a submodule do not mark it as modified in the file browser (a moved submodule commit
 does), and the node user's own git config does not apply to these reads.
 
+### 2026-12-23 — A request names one project (VM-2228)
+
+The route guard checks every project a request names (path, `?project=`, body `project_id`/`project`), not one of them.
+It does so for undeclared fields too, so a new route needs no list of its own. Query and body naming different projects
+is a 400 for every caller, the owner included: permissions, the trash freeze and the audit follow one project, which
+must be the one that changes. An object in the path still wins, as the handlers read it.
+
 ### 2026-12-23 — History reverts follow the rules of the entity's own route (VM-2230, VM-2345, VM-2346)
 
 `HistoryService` checks each restored entity before it writes: the capability of the entity's edit or delete route, the

@@ -94,7 +94,8 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
 - Auth: owner session cookie (web UI; 48 h sliding, at most 30 days), a trusted single address (SPEC §12), or `Authorization: Bearer <secret>` with an API token
   (secrets start with `vbm_`). A bearer header always takes precedence and is never widened; an unknown/expired token
   → 401. Scope not allowed → 403 `forbidden`; controller:<project> and run tokens reaching another project's object
-  (path `:id`, `?project=`, body `project_id`) → 403, a missing object → 404.
+  (path `:id`, `?project=`, body `project_id`/`project`; every project the request names is checked) → 403, a missing
+  object → 404. `?project=` and a body naming different projects → 400 for any caller (an object in the path wins).
 - Browser checks (requests without a bearer token, incl. WebSocket upgrades): an `Origin` header other than the
   master's own origin or a `VIBEM_ALLOWED_ORIGINS` entry → 403 `forbidden` (`Origin: null` included); no `Origin` →
   not checked. Trusted-network access is granted only when `Host` is an IP literal, `localhost` or a

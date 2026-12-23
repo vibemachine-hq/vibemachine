@@ -44,11 +44,11 @@ const ofProject = (id: string | null | undefined): AccessTarget =>
   id === undefined ? { kind: 'missing' } : id === null ? { kind: 'global' } : { kind: 'project', id };
 
 /**
- * Resolves the project a request targets from its path (`/projects/:id…`, `/tasks/:id…`, `/runs/:id…`,
+ * The object a request names in its path (`null` = none): `:id` of (`/projects/:id…`, `/tasks/:id…`, `/runs/:id…`,
  * `/memory/:id`, `/inbox/:id…`, `/jobs/:id…`, `/artifacts/:id…`,
- * `/schedules/:id…`, `/pipelines/:id…`, `/pipeline-runs/:id…`, `/runbooks/:id…`, `/chat-requests/:id…`, `/diagnoses/:id…`, project `/skills/:id`), else from `?project=` or a body `project_id`/`project`.
+ * `/schedules/:id…`, `/pipelines/:id…`, `/pipeline-runs/:id…`, `/runbooks/:id…`, `/chat-requests/:id…`, `/diagnoses/:id…`, project `/skills/:id`).
  */
-export function resolveTarget(route: Pick<RouteDef, 'path'>, parts: RequestParts, repos: TargetRepos): AccessTarget {
+function pathTarget(route: Pick<RouteDef, 'path'>, parts: RequestParts, repos: TargetRepos): AccessTarget | null {
   const id = str(parts.params, 'id');
   const [, head, param] = route.path.split('/');
   if (id && param === ':id') {
@@ -96,9 +96,36 @@ export function resolveTarget(route: Pick<RouteDef, 'path'>, parts: RequestParts
       }
     }
   }
-  const ref = str(parts.query, 'project') ?? str(parts.body, 'project_id') ?? str(parts.body, 'project');
-  if (ref) return ofProject(repos.projects.resolve(ref)?.id);
-  return { kind: 'none' };
+  return null;
+}
+
+/**
+ * Every project a request names: its path object first, then `?project=`, then a body `project_id` and `project`
+ * (VM-2228). All of them count, also on routes that declare no such field: which one the handler reads is not known
+ * here. Never empty: a request that names nothing is `[{ kind: 'none' }]`.
+ */
+export function resolveTargets(
+  route: Pick<RouteDef, 'path'>,
+  parts: RequestParts,
+  repos: TargetRepos,
+): [AccessTarget, ...AccessTarget[]] {
+  const refs = [str(parts.query, 'project'), str(parts.body, 'project_id'), str(parts.body, 'project')];
+  const [first, ...rest] = [
+    pathTarget(route, parts, repos),
+    ...refs.map((ref) => (ref ? ofProject(repos.projects.resolve(ref)?.id) : null)),
+  ].filter((t): t is AccessTarget => t !== null);
+  return first ? [first, ...rest] : [{ kind: 'none' }];
+}
+
+/**
+ * Refuses a request whose query and body name different projects (VM-2228): the project layer's permissions, the trash
+ * freeze and the audit follow one target, which must be the project the handler acts on. An object in the path wins
+ * over both, as in the handlers.
+ */
+export function assertOneProject(route: Pick<RouteDef, 'path'>, parts: RequestParts, repos: TargetRepos): void {
+  if (pathTarget(route, parts, repos)) return;
+  const ids = resolveTargets(route, parts, repos).flatMap((t) => (t.kind === 'project' ? [t.id] : []));
+  if (new Set(ids).size > 1) throw HttpError.badRequest('the request names different projects; name one');
 }
 
 /** The project a grant is confined to (controller:<project>, run tokens); null = all projects. */
@@ -125,14 +152,14 @@ export function scopeAllows(grant: Grant, scopes: RouteDef['scopes']): boolean {
 }
 
 /**
- * Authorises a request (SPEC §12, API.md scope letters). `grant` is null for anonymous callers; `target` is only
- * consulted for project-confined grants. Throws 401/403/404 HttpErrors. `allowAll` (task VM-290) decides whether a
+ * Authorises a request (SPEC §12, API.md scope letters). `grant` is null for anonymous callers; `targets` (every
+ * project the request names, each must be the caller's) is only consulted for project-confined grants. Throws 401/403/404 HttpErrors. `allowAll` (task VM-290) decides whether a
  * controller passes an owner-only route under the `allow_all` preset; returns true when the call passed that way.
  */
 export function authorize(
   grant: Grant | null,
   route: Pick<RouteDef, 'scopes'>,
-  target: () => AccessTarget,
+  targets: () => readonly AccessTarget[],
   opts: {
     invalidToken?: boolean;
     allowAll?: () => boolean;
@@ -180,12 +207,13 @@ export function authorize(
   }
   const own = projectRestriction(grant);
   if (own === null) return viaAllowAll;
-  const t = target();
-  if (t.kind === 'none') return viaAllowAll;
-  if (t.kind === 'missing') throw HttpError.notFound();
-  if (t.kind === 'global' || t.id !== own) {
-    if (t.kind === 'project' && opts.crossProject?.()) return viaAllowAll;
-    throw new HttpError(403, 'forbidden', 'this token is confined to another project');
+  for (const t of targets()) {
+    if (t.kind === 'none') continue;
+    if (t.kind === 'missing') throw HttpError.notFound();
+    if (t.kind === 'global' || t.id !== own) {
+      if (t.kind === 'project' && opts.crossProject?.()) continue;
+      throw new HttpError(403, 'forbidden', 'this token is confined to another project');
+    }
   }
   return viaAllowAll;
 }
