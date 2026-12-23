@@ -9,6 +9,7 @@ import {
   SEARCH_PAGE_LIMIT,
   SearchPage,
   countText,
+  fieldText,
   totalOf,
   hitHref,
   parseTypes,
@@ -320,5 +321,18 @@ describe('search date filter (task 385)', () => {
     expect(sinceOf(null, now)).toBeUndefined();
     expect(sinceOf('nonsense', now)).toBeUndefined();
     expect(sinceOf('24h', now)).toBe('2026-11-26T10:30:00.000Z');
+  });
+});
+
+describe('the query field and the URL (VM-2542)', () => {
+  it('keeps what is typed when its own query comes back, and follows a query from elsewhere', () => {
+    // A space before a pause: the URL has the trimmed query.
+    expect(fieldText('checkout ', 'checkout', 'checkout')).toBe('checkout ');
+    // Typed on before the URL change arrived.
+    expect(fieldText('checkout vat', 'checkout', 'checkout')).toBe('checkout vat');
+    expect(fieldText('  ', '', '')).toBe('  ');
+    // The top bar's search, Back, a cleared query.
+    expect(fieldText('checkout ', 'cart', 'checkout')).toBe('cart');
+    expect(fieldText('checkout', '', 'checkout')).toBe('');
   });
 });
