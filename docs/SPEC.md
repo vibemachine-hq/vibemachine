@@ -1283,7 +1283,8 @@ VM-715) makes it `unreachable`, not `ready`; the sweep uses the same rule. A nod
 (its active runs go on) that goes silent is swept to `unreachable` like a ready one, keeping its `cordon_reason`, so
 its runs are lost after the grace (VM-4) and it comes back `cordoned` (VM-1278). The master's own cordons
 (`protocol_mismatch`, node updates) are not swept: a mismatched node reconnects without heartbeats, an updating one
-restarts.
+restarts. The node stays `cordoned`, but its runs are lost after the same grace since its last heartbeat (VM-2359): it
+may have died during the update, or be refused until someone updates it.
 *Problems (task VM-469):* `GET /nodes(/:id)` carry `problems[]` — what is wrong with the node, most serious first,
 derived on read (protocol mismatch, offline/never connected, a cordon by its reason, draining, Docker unavailable,
 disk low/full, too hot, an update available), each with a short title, what it means, since when and a direct fix

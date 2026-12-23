@@ -1,25 +1,22 @@
-// VM-2222 (core bug hunt 2026-12-22): a node that goes away has its active runs given up after 10 minutes, so their
-// tasks go on elsewhere (SPEC §3.3, VM-4; VM-1278 for a node the owner cordoned). The sweep leaves the master's own
-// cordons out (`protocol_mismatch`, `image_update`, `auto_update`, `update_plan`): such a node never becomes
-// `unreachable`, and only the runs of an `unreachable` node are given up. So the runs of a node that dies during its
-// update, or that an updated master refuses, stay `running` until the node is back; the owner's Stop waits for the node
-// too (VM-2014: "a node past the unreachable grace loses its runs anyway"). Expected: given up after the same 10
-// minutes. Real master, real node agent; only the clock is moved.
+// VM-2359: the master leaves its own cordons (`protocol_mismatch`, `image_update`, …) out of the sweep, so a node that
+// dies during its update, or that an updated master refuses, does not become `unreachable` while they hold. Its runs are
+// given up after the same 10 minutes as those of any silent node (SPEC §3.3, VM-4, VM-1278). Real master, real node
+// agent; only the clock is moved.
 import type { Project, Run } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { NodeAgent, joinMaster, nodeHello } from '../../../../packages/node/src/index.js';
-import { defaultWebSocketFactory } from '../../../../packages/node/src/agent.js';
-import { PROTOCOL_VERSION } from '../../../../packages/shared/src/index.js';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { createLogger } from '../../../../packages/master/src/logger.js';
-import { Redactor } from '../../../../packages/master/src/redact.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { listenOnTestPort } from '../../../../packages/master/test/ports.js';
-import { until } from './node-harness.js';
+import { NodeAgent, joinMaster, nodeHello } from '../../node/src/index.js';
+import { defaultWebSocketFactory } from '../../node/src/agent.js';
+import { PROTOCOL_VERSION } from '@vibem/shared';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { createLogger } from '../src/logger.js';
+import { Redactor } from '../src/redact.js';
+import { memoryDb } from './db.js';
+import { listenOnTestPort } from './ports.js';
+import { until } from './scenarios/world.js';
 
 const HOUR = 3_600_000;
 let app: FastifyInstance;
@@ -31,7 +28,11 @@ let ahead: number;
 let proto: number;
 
 const node = () => db.repos.nodes.list()[0]!;
-const state = () => ({ node: node().status, cordon: node().cordon_reason ?? null, run: db.repos.runs.get(row.id)!.status });
+const state = () => ({
+  node: node().status,
+  cordon: node().cordon_reason ?? null,
+  run: db.repos.runs.get(row.id)!.status,
+});
 /** The master's sweep, as its timer calls it, an hour after the node was last heard of. */
 const anHourLater = () => {
   ahead += HOUR;
@@ -82,7 +83,12 @@ beforeEach(async () => {
     // The update's swap: the old container goes. In these tests the new one never comes up (power cut, broken disk).
     selfUpdate: (input) => {
       setTimeout(() => agent.stop(), 20);
-      return Promise.resolve({ from_image: 'old', to_image: input.image, container: 'vibem-node', helper: 'h' } as never);
+      return Promise.resolve({
+        from_image: 'old',
+        to_image: input.image,
+        container: 'vibem-node',
+        helper: 'h',
+      } as never);
     },
     connect: (to, headers) => {
       const ws = defaultWebSocketFactory(to, headers);
@@ -102,7 +108,7 @@ afterEach(async () => {
   db.close();
 });
 
-describe('VM-2222 the runs of a node that is gone while the master itself holds it out of service', () => {
+describe('the runs of a node that is gone while the master itself holds it out of service', () => {
   it('control: a node that just goes away has its runs given up', async () => {
     agent.stop();
     await until(() => !app.nodes!.connected(node().id));

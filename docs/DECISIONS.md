@@ -6466,3 +6466,10 @@ Only messages sent through the controller route were remembered for a turn that 
 memory. The run service now records every message where it goes into a controller session, in the table
 `controller_turn_inputs`. The activity log was not enough as a source: it does not know which turn ended well, and it
 holds messages joined and without their inbox item. Messages still waiting behind a turn stay in memory, as before.
+
+### 2026-12-23 — A silent node's runs are given up under the master's own cordons too (VM-2359)
+
+VM-1278 left the master's own cordons (`protocol_mismatch`, node updates) out of the sweep so that the status does not
+flap. That also kept the runs of such a node `running` until it was back. The status still stays `cordoned`, but the runs
+are lost 10 minutes after the last heartbeat, as on any silent node. A refused node that updates itself (VM-2320) within
+that time keeps its sessions; one that takes longer has them stopped when it is back.
