@@ -2060,7 +2060,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Keep activity log',
       description:
         'Days to keep activity log entries (the events behind Activity, run and task timelines and the audit log); ' +
-        'the cleanup job deletes older ones. Empty = keep the whole log.',
+        'the cleanup job deletes older ones, except the messages of a conversation whose transcript is kept. ' +
+        'Empty = keep the whole log.',
       control: days,
       effect: 'immediate',
       unit: 'days',

@@ -5,7 +5,7 @@
  * model, effort, node and the first message; what a chat commits merges like a run when it ends.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ActivityEvent, Node, Project, Provider, Run, RunListQuery } from '@vibem/shared';
+import type { Node, Project, Provider, Run, RunListQuery } from '@vibem/shared';
 import { PROVIDER_NAMES, chatRightsNote } from '@vibem/shared';
 import { Bot, ChevronLeft, GitBranch, Plus } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
@@ -37,21 +37,14 @@ export interface ChatRow {
   title: string;
 }
 
-/** Chats with their titles: the message that opened each (a `run.input` with `started`), else the run id. */
-export function chatRows(
-  runs: readonly Run[],
-  inputs: readonly Pick<ActivityEvent, 'run_id' | 'ts' | 'data'>[],
-): ChatRow[] {
-  const first = new Map<string, { ts: string; text: string }>();
-  for (const e of inputs) {
-    const text = typeof e.data.text === 'string' ? e.data.text.trim() : '';
-    if (!e.run_id || !text) continue;
-    const seen = first.get(e.run_id);
-    if (!seen || e.ts < seen.ts) first.set(e.run_id, { ts: e.ts, text });
-  }
+/** What a chat is called: its first message (`title`, from the master; VM-2695), else the end of its run id. */
+export const chatTitle = (run: Pick<Run, 'id' | 'title'>): string => run.title || `Chat ${run.id.slice(-6)}`;
+
+/** Chats with their titles, the newest first. */
+export function chatRows(runs: readonly Run[]): ChatRow[] {
   return [...runs]
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
-    .map((run) => ({ run, title: (first.get(run.id)?.text ?? `Chat ${run.id.slice(-6)}`).replace(/\s+/g, ' ') }));
+    .map((run) => ({ run, title: chatTitle(run) }));
 }
 
 /** `GET /runs` query of the Chats tab: this project's chats (task 433 — `project`, not `project_id`). */
@@ -84,18 +77,12 @@ function useChats(project: Project) {
     queryKey: chatsKey(project.id),
     queryFn: async () => (await api.ops.listRuns({ query: chatListQuery(project.id) })).items as Run[],
   });
-  const inputs = useQuery({
-    queryKey: [...chatsKey(project.id), 'inputs'],
-    queryFn: async () =>
-      (await api.ops.listActivity({ query: { project: project.id, type: 'run.input', limit: 500 } }))
-        .items as ActivityEvent[],
-  });
   useEventListener((e) => {
     if (e.project_id !== project.id || !e.type.startsWith('run.') || isRunStream(e.type)) return;
     void qc.invalidateQueries({ queryKey: chatsKey(project.id) });
   });
   return {
-    rows: chatRows(runs.data ?? [], inputs.data ?? []),
+    rows: chatRows(runs.data ?? []),
     loading: runs.isPending,
     error: runs.error,
   };
@@ -496,14 +483,16 @@ function ChatView({ project, chatId, title }: { project: Project; chatId: string
     return <ChatNotFound project={project} />;
   }
   if (!run.data) return <Note>Loading…</Note>;
+  // A chat older than the listed ones brings its own title (VM-2695).
+  const name = title ?? run.data.title;
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <ControllerChat
         // The title rides in the chat's sticky bar (VM-399): following a long transcript never scrolls it away.
         title={
-          title ? (
-            <h2 className="min-w-0 truncate text-[15px] font-semibold" title={title}>
-              {title}
+          name ? (
+            <h2 className="min-w-0 truncate text-[15px] font-semibold" title={name}>
+              {name}
             </h2>
           ) : undefined
         }

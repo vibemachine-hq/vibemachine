@@ -14,6 +14,7 @@ import {
   provisionSessions,
   provisionTokens,
   pushSubscriptions,
+  runs,
   secrets,
   telegramMessages,
 } from '../schema.js';
@@ -235,6 +236,17 @@ export interface EventListFilter {
   without_progress?: boolean;
 }
 
+/** A `run.input*` event the retention keeps: its run's transcript is still there, or it opened a chat (VM-2695). */
+const keptMessage = sql`(
+  (${events.type} = 'run.input' OR ${prefixRange(events.type, 'run.input.')})
+  AND EXISTS (
+    SELECT 1 FROM ${runs} WHERE ${runs.id} = ${events.run_id} AND (
+      ${runs.transcript_ref} IS NOT NULL
+      OR (${runs.mode} = 'chat' AND ${events.type} = 'run.input' AND json_extract(${events.data}, '$.started') = 1)
+    )
+  )
+)`;
+
 /** Append-only activity / audit log. */
 export function eventRepository({ db, newId, now }: RepoContext) {
   return {
@@ -299,18 +311,32 @@ export function eventRepository({ db, newId, now }: RepoContext) {
     },
 
     /**
+     * The first text message of a session (its oldest `run.input` with text), at most `max` characters of it: a chat's
+     * title (VM-2695). Walks the run's own events from the oldest, so it stops at the opening message.
+     */
+    openingText(runId: string, max: number): string | null {
+      const text = sql<string>`substr(trim(json_extract(${events.data}, '$.text'), char(9, 10, 13, 32)), 1, ${max})`;
+      return (
+        db
+          .select({ text })
+          .from(events)
+          .where(and(eq(events.run_id, runId), eq(events.type, 'run.input'), sql`${text} <> ''`))
+          .orderBy(asc(events.seq))
+          .limit(1)
+          .get()?.text ?? null
+      );
+    },
+
+    /**
      * Retention: removes events older than `ts`, at most `limit` (the oldest first; VM-1505 deletes in batches so no
-     * statement holds the write lock long); returns how many were removed.
+     * statement holds the write lock long); returns how many were removed. The messages of a session whose transcript is
+     * kept stay with it, and so does the message that opened a chat, its title (VM-2695).
      */
     deleteBefore(ts: string, limit?: number): number {
-      if (limit === undefined) return db.delete(events).where(lt(events.ts, ts)).run().changes;
+      const old = and(lt(events.ts, ts), sql`NOT ${keptMessage}`);
+      if (limit === undefined) return db.delete(events).where(old).run().changes;
       // The old rows sit at the head of the seq order: walking it stops after `limit` hits, no index on ts needed.
-      const batch = db
-        .select({ seq: events.seq })
-        .from(events)
-        .where(lt(events.ts, ts))
-        .orderBy(asc(events.seq))
-        .limit(limit);
+      const batch = db.select({ seq: events.seq }).from(events).where(old).orderBy(asc(events.seq)).limit(limit);
       return db.delete(events).where(inArray(events.seq, batch)).run().changes;
     },
   };

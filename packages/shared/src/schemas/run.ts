@@ -967,6 +967,9 @@ export const RunStopRequest = named(
 );
 export type RunStopRequest = z.infer<typeof RunStopRequest>;
 
+/** Length limit of a chat's `title`. */
+export const CHAT_TITLE_MAX = 200;
+
 export const Run = named(
   'Run',
   z.object({
@@ -1047,6 +1050,11 @@ export const Run = named(
      * null/absent = the main chat (and every project controller's run).
      */
     chat_id: z.string().nullable().optional(),
+    /**
+     * Chats only (VM-2695): the first text message, whitespace collapsed, at most {@link CHAT_TITLE_MAX} characters;
+     * null = it has none. `GET /runs` and `GET /runs/:id` compute it, events and answers of actions leave it out.
+     */
+    title: z.string().nullable().optional(),
   }),
   'One agent session in a container (SPEC §4.6)',
 );

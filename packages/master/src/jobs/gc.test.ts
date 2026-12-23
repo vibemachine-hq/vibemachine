@@ -68,6 +68,35 @@ describe('gc: activity log retention (VM-1505)', () => {
     expect(mdb.repos.events.list()).toHaveLength(4);
   });
 
+  it('keeps the messages of a session with its transcript, and the opening message of a chat (VM-2695)', async () => {
+    const project = mdb.repos.projects.create({ slug: 'gc-chat', name: 'GC' });
+    const run = (mode: 'chat' | 'controller', transcript_ref: string | null) => {
+      const r = mdb.repos.runs.create({ project_id: project.id, mode, provider: 'claude', model: 'm', effort: 'low' });
+      if (transcript_ref) mdb.repos.runs.update(r.id, { transcript_ref });
+      return r.id;
+    };
+    const add = (run_id: string | null, type: string, data: object) =>
+      mdb.repos.events.append({ type, actor: 'owner', run_id, data: data as never }).seq;
+    const kept: number[] = [];
+    const withTranscript = run('controller', 'transcripts/a');
+    kept.push(add(withTranscript, 'run.input', { text: 'a', started: true }));
+    kept.push(add(withTranscript, 'run.input.delivered', { input_id: 'i' }));
+    add(withTranscript, 'run.started', {});
+    const bareChat = run('chat', null);
+    kept.push(add(bareChat, 'run.input', { text: 'Why?', started: true }));
+    add(bareChat, 'run.input', { text: 'follow-up' });
+    const bareController = run('controller', null);
+    add(bareController, 'run.input', { text: 'b', started: true });
+    add(null, 'run.input', { text: 'no run', started: true });
+    add('01NOSUCHRUN0000000000000000', 'run.input', { text: 'deleted run', started: true });
+    mdb.sqlite.prepare('UPDATE events SET ts = ?').run(new Date(NOW - 200 * DAY_MS).toISOString());
+    expect((await gc(2)).result.events_purged).toBe(5);
+    expect(mdb.repos.events.list({ order: 'asc' }).map((e) => e.seq)).toEqual(kept);
+    expect(mdb.repos.events.openingText(bareChat, 200)).toBe('Why?');
+    // Without a limit the same rows stay.
+    expect(mdb.repos.events.deleteBefore(new Date(NOW).toISOString())).toBe(0);
+  });
+
   it('outbox consumers behind the oldest kept event continue after it; a resume behind it is a gap', async () => {
     const old = seed(3, 200);
     const fresh = seed(2, 1);

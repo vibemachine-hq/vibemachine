@@ -2,6 +2,7 @@ import type { AccountHistory } from '../accounts/history.js';
 import { projectCycles } from '../tasks/cycles.js';
 import {
   API_PREFIX,
+  CHAT_TITLE_MAX,
   filtersOf,
   resolveConfig,
   routes,
@@ -98,6 +99,12 @@ export async function runMonitor(
   };
 }
 
+/** A chat's title, from its first message (VM-2695); nothing for other runs. */
+function chatTitle(events: Repositories['events'], run: Pick<Run, 'id' | 'mode'>): { title?: string | null } {
+  if (run.mode !== 'chat') return {};
+  return { title: events.openingText(run.id, CHAT_TITLE_MAX)?.replace(/\s+/g, ' ') ?? null };
+}
+
 /** Run routes: list/show/start/stop (task 267), transcript (task 39), monitor (task 183). */
 export function registerRunRoutes(
   api: FastifyInstance,
@@ -144,11 +151,12 @@ export function registerRunRoutes(
     registerRoute(api, routes.listRuns, deps, ({ query, principal }) => {
       // Run tokens list every run of their project (VM-883, VM-1773; the guard decides `runs.read`).
       const items = runs.list(query, principal ? projectRestriction(principal.grant) : null);
-      return pageList(items, query, principal, {
+      const page = pageList(items, query, principal, {
         filters: filtersOf(routes.listRuns),
         sort: (r) => [r.created_at, r.id],
         order: 'desc',
       });
+      return { ...page, items: page.items.map((r) => ({ ...r, ...chatTitle(deps.repos.events, r) })) };
     });
     registerRoute(api, routes.getRunStats, deps, ({ query, principal }) =>
       runs.stats(query, principal ? projectRestriction(principal.grant) : null),
@@ -208,6 +216,7 @@ export function registerRunRoutes(
         ...run,
         ...(run.mode === 'dev' ? { work_kind: runSideRules(deps.repos, run) ?? ('dev' as const) } : {}),
         summary: deps.repos.runs.summary(run.id),
+        ...chatTitle(deps.repos.events, run),
       };
     });
     registerRoute(api, routes.getRunGit, deps, ({ params, principal }) => {
