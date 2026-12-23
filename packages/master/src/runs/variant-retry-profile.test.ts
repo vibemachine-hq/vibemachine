@@ -1,21 +1,19 @@
-// VM-2222: the automatic retries of a design variant's run forget the variant's profile, which is not kept on the run.
-// The OOM retry (startOomRetry) starts the project's normal dev model on the variant's subtask, the setup retry on another
-// node (movedForRetry, runs/service.ts) takes any account of the provider.
-// Expected: SPEC §6.2.1 (VM-504): a variant is drawn with its own provider/model/effort and only its accounts ("a design
-// variant's accounts are a pin", VM-1728); VM-322/VM-1813: a retry is the same run again, not another profile.
+// VM-2302 (found by bug hunt VM-2222): the automatic retries of a design variant's run forgot the variant's profile: the OOM
+// retry took the project's normal dev model, the setup retry on another node any account of the provider.
+// Expected: SPEC §6.2.1 (VM-504): a variant is drawn with its own provider/model/effort and only its accounts.
 import { randomBytes } from 'node:crypto';
 import type { Project, Run } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { AccountService } from '../../../../packages/master/src/accounts/index.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { NodeRunDispatcher } from '../../../../packages/master/src/runs/dispatch.js';
-import { RunLogService } from '../../../../packages/master/src/runs/run-log.js';
-import { RunService } from '../../../../packages/master/src/runs/service.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/vault.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { Redactor } from '../../../../packages/shared/src/index.js';
+import { AccountService } from '../accounts/index.js';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { NodeRunDispatcher } from './dispatch.js';
+import { RunLogService } from './run-log.js';
+import { RunService } from './service.js';
+import { SecretVault } from '../secrets/vault.js';
+import { memoryDb } from '../../test/db.js';
+import { Redactor } from '@vibem/shared';
 
 const STALL =
   'clone failed (workspace): git clone stalled: no progress for 120 s while receiving the pack (stage: pack); killed';
@@ -36,9 +34,18 @@ beforeEach(() => {
   for (const n of ['A', 'B', 'C']) vault.put({ name: `TOKEN_${n}`, value: `sk-ant-oat01-abcdef${n}` }); // secret-scan: allow (fake)
   accounts = new AccountService({ db: mdb, repos: mdb.repos, vault, events });
   // The installation's first choice is claude-main; the variant is to be drawn on claude-design.
-  accounts.create({ provider: 'claude', name: 'claude-main', kind: 'subscription', secret: 'TOKEN_A', priority: 0 } as never, 'o');
-  accounts.create({ provider: 'claude', name: 'claude-design', kind: 'subscription', secret: 'TOKEN_B', priority: 9 } as never, 'o');
-  accounts.create({ provider: 'codex', name: 'codex-main', kind: 'api_key', secret: 'TOKEN_C', priority: 0 } as never, 'o');
+  accounts.create(
+    { provider: 'claude', name: 'claude-main', kind: 'subscription', secret: 'TOKEN_A', priority: 0 } as never,
+    'o',
+  );
+  accounts.create(
+    { provider: 'claude', name: 'claude-design', kind: 'subscription', secret: 'TOKEN_B', priority: 9 } as never,
+    'o',
+  );
+  accounts.create(
+    { provider: 'codex', name: 'codex-main', kind: 'api_key', secret: 'TOKEN_C', priority: 0 } as never,
+    'o',
+  );
   project = mdb.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
   mdb.repos.repos.create({
     provider_access: true,
@@ -92,7 +99,12 @@ const names = (r: Run) => ({
 
 /** Starts a run, its clone stalls on the first node, and the retry tick a minute later dispatches it again. */
 async function movedRun(opts: object, taskFields: object = {}) {
-  const t = mdb.repos.tasks.create({ project_id: project.id, title: 'Draw the page', type: 'design', ...taskFields } as never);
+  const t = mdb.repos.tasks.create({
+    project_id: project.id,
+    title: 'Draw the page',
+    type: 'design',
+    ...taskFields,
+  } as never);
   const run = await runs.start(project, { mode: 'dev', task: t.key }, 'scheduler', opts as never);
   const first = names(get(run.id));
   dispatcher.onExit(run.node_id!, {

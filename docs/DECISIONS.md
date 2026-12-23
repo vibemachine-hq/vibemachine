@@ -6372,6 +6372,16 @@ error in the sync report; on a pull request merged or closed meanwhile they are 
 later pass reads it. GitHub's rate limit on the collaborator lookup (403) counts as such a failure, not as "no
 collaborator".
 
+### 2026-12-23 — A run says that it draws a design variant (VM-2302)
+
+Since VM-1839 variant runs are dev runs, and nothing on them said otherwise: they filled the work slots, and the automatic
+retries lost the variant's model and accounts. The start now stamps `stamps.design_variant {name, accounts}`. Stamped runs
+are left out of the cluster cap, the project's active runs, the direct-mode phases and slice fairness; a node's
+`capacity.max_runs` still counts them. Retries take the provider, model and effort from the killed run, not from the
+config, which may have changed since. A run started by hand for a variant's task is stamped too, with no accounts of its
+own. Runs from before the update have no stamp: they count as work until they end, but their retries and kept sessions
+look the accounts up in the config.
+
 ### 2026-12-23 — Pipeline windows and `replace` apply when a run starts (VM-2263)
 
 Both were decided when a run was created: a run that had to wait for approval or its window stopped a running deploy, and
