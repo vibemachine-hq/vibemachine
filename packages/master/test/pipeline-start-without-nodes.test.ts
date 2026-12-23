@@ -1,23 +1,21 @@
-// VM-2222 (core bug hunt 2026-12-22): the pipeline jobs start in the master's onReady, before any node can have
-// reconnected. Every pipeline run that waits in the queue, or that VM-1025 put back there (`resume_after_restart`),
-// starts at once and its node step fails: "no connected node can run pipeline node steps". Expected (SPEC §17.45.5,
-// VM-1025): the interrupted run "continues on the restarted master"; a queued run gets its turn after the restart.
-// Worst case: the resumed step is a health check with `on_failure: rollback`; the restart rolls back a good deploy.
+// Pipeline runs start in the master's onReady, before any node can have reconnected (VM-2261): a queued run, or one that
+// `resume_after_restart` put back in the queue, waits for its node instead of failing (SPEC §17.45.5). A restart during
+// a health check with `on_failure: rollback` must not roll a good deploy back.
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { NodeScriptRunMessage, PipelineRun } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { NodeAgent, joinMaster, nodeHello } from '../../../../packages/node/src/index.js';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { createLogger } from '../../../../packages/master/src/logger.js';
-import { Redactor } from '../../../../packages/master/src/redact.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { listenOnTestPort } from '../../../../packages/master/test/ports.js';
+import { NodeAgent, joinMaster, nodeHello } from '../../node/src/index.js';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { createLogger } from '../src/logger.js';
+import { Redactor } from '../src/redact.js';
+import { SecretVault } from '../src/secrets/index.js';
+import { memoryDb } from './db.js';
+import { listenOnTestPort } from './ports.js';
 
 const until = async (what: () => boolean, ms = 8000) => {
   const end = Date.now() + ms;

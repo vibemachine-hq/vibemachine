@@ -8888,6 +8888,10 @@ behind other master jobs; at most `pipelines.max_parallel` (2) run at once on th
   really is (a self-update rollback restored the run's own backup, rewinding its record) names a
   `resume_after_restart` step to continue at and the outputs of the earlier steps, which are then marked `succeeded`
   with a note saying where their result came from.
+- **Nodes after a restart** (VM-2261): runs start before the nodes have reconnected. In the first 60 s after the
+  master's start, a step that finds no node for its script waits while a node that could take it (the named one, or any;
+  not cordoned or draining) has not connected again. The step's timeout starts after this wait. Later, or when every
+  such node is back, it fails at once.
 
 *Implemented (VM-988):* `packages/master/src/pipelines/executor.ts`. The pipelines' job queue is a second
 `JobService` that takes only `pipeline_run` jobs (`kinds.only`; the main queue leaves them out and hands their cancel

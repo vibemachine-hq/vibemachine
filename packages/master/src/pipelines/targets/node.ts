@@ -170,7 +170,7 @@ export class NodeTarget implements PipelineTargetRunner {
     // A step with its own ref gets its own checkout; the others share one per repo set and node.
     const key = t.ref || extra.scratch ? undefined : sharedWorkspaceKey(ctx.run.id, t.repos);
     const { res, node, shared } = await this.opts.scripts.dispatch(
-      { log: noted, progress: () => undefined, signal: ctx.signal },
+      { log: noted, progress: () => undefined, signal: ctx.signal, ...(ctx.untimed ? { untimed: ctx.untimed } : {}) },
       {
         id: (this.opts.newId ?? ulid)(),
         project_id: projectId,

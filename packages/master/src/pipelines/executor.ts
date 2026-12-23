@@ -1104,7 +1104,8 @@ export class PipelineRunService {
         const onRunAbort = () => ac.abort(ex.signal.reason);
         ex.signal.addEventListener('abort', onRunAbort, { once: true });
         if (ex.signal.aborted) ac.abort(ex.signal.reason);
-        const timer = setTimeout(() => ac.abort('timeout'), timeoutMs);
+        const startTimer = () => setTimeout(() => ac.abort('timeout'), timeoutMs);
+        let timer = startTimer();
         let graceTimer: NodeJS.Timeout | undefined;
         const gaveUp = new Promise<'gave_up'>((resolve) => {
           const arm = () => {
@@ -1125,6 +1126,14 @@ export class PipelineRunService {
               outputs,
               secret: (name) => this.reveal(ex.def, name, ex.redactor, ex.external),
               signal: ac.signal,
+              untimed: async (wait) => {
+                clearTimeout(timer);
+                try {
+                  return await wait();
+                } finally {
+                  if (!ac.signal.aborted) timer = startTimer();
+                }
+              },
               log: (chunk) => log.write(chunk),
               redact: (text) => ex.redactor.redact(text),
             }),

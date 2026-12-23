@@ -302,7 +302,7 @@ import { withNotifyRole } from './integrations/notify-role.js';
 import type { PushTransport } from './push/webpush.js';
 import { RunbookService } from './runbooks/service.js';
 import { SCHEDULE_TICK_MS, ScheduleService } from './schedules/service.js';
-import { NodeScripts } from './pipelines/node-scripts.js';
+import { NODE_RETURN_MS, NodeScripts } from './pipelines/node-scripts.js';
 import { registerSkillRoutes } from './api/skills.js';
 import { SkillService } from './skills/service.js';
 import { fixedProjectGit, GitProviderService, type ProjectGit } from './git/providers.js';
@@ -3837,6 +3837,8 @@ export async function buildApp({
     nodeScripts = new NodeScripts({
       repos: db.repos,
       nodes: nodeService,
+      // Pipeline runs start before the server listens: no node can be connected yet (VM-2261).
+      nodeReturnMs: NODE_RETURN_MS,
       // Tokens of the project's machine account through the run dispatcher's per-principal queue.
       git: {
         issue: (projectId, slug, repos, tokenName) =>

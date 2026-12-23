@@ -681,7 +681,7 @@
   "priority": "2",
   "where": "packages/master/src/app.ts:5358 (at start: pipelineJobs.start() and pipelineRuns.recover(), before the server listens); packages/master/src/pipelines/node-scripts.ts:155 (pickNode fails at once without a connected node); packages/master/src/pipelines/executor.ts:727 (recover) and :599 (dispatch)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/rst-queued-pipeline-run-fails-at-start.test.ts"
+   "packages/master/test/pipeline-start-without-nodes.test.ts"
   ],
   "fail": "Three tests fail, the control passes. A queued run and a run resumed in its node step: expected { status: 'running', error: null }, received { status: 'failed', error: 'step deploy failed: no connected node can run pipeline node steps (needs a ready node of protocol 17)' }. A health check on a node with on_failure: rollback, interrupted by a restart: expected calls [ '/deploy' ], received [ '/deploy', '/rollback' ].",
   "reach": "1. The owner updates or restarts the master. At that moment a pipeline run waits behind another one (one run at a time is the default), or a step marked 'resume after a restart' runs on a node. 2. The new master starts these runs before it accepts connections, so no node can be connected yet. 3. The first step that needs a node (node, docker, portainer, kubernetes, or any step via a node) fails at once. Without retries the run fails. If that step has on_failure: rollback, the rollback steps start.",
