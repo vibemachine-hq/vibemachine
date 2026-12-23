@@ -245,7 +245,8 @@ test('pipelines: create, run, logs', { tag: '@smoke' }, async ({ page }, info) =
     };
     const status = async (run: string) =>
       ((await (await page.request.get(`${base()}/api/v1/pipeline-runs/${run}`)).json()) as { status: string }).status;
-    await expect.poll(() => status(first.id), { timeout: loadMs(30_000) }).toMatch(/^(failed|succeeded|cancelled)$/);
+    // In the master's first 60 s a node step waits for its node to connect before it fails (VM-2261).
+    await expect.poll(() => status(first.id), { timeout: loadMs(90_000) }).toMatch(/^(failed|succeeded|cancelled)$/);
     const rerun = await page.request.post(`${base()}/api/v1/pipeline-runs/${first.id}/rerun`, { data: {} });
     expect(rerun.ok(), `rerun: ${rerun.status()} ${await rerun.text()}`).toBe(true);
     const second = (await rerun.json()) as { id: string };
