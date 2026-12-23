@@ -17,6 +17,7 @@ const att = (over: Partial<ComposerAttachments> = {}): ComposerAttachments =>
     add: async () => {},
     remove: () => {},
     clear: () => {},
+    ids: () => [],
     payload: () => [],
     onPaste: () => {},
     dragging: false,

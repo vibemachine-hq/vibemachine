@@ -301,6 +301,7 @@ describe('simple mode, rest of page B (VM-2214)', () => {
       filter: { ...NO_FILTER, cycle: 3 },
       set: () => {},
       clear: () => {},
+      ids: () => [],
       milestones: [{ id: 'M1ID', key: 'M1', title: 'Payments' }] as unknown as MilestoneView[],
       labels: ['payments'],
       cycles: [3],

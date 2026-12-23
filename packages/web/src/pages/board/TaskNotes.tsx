@@ -9,7 +9,7 @@ import type { Project, Task, TaskNote } from '@vibem/shared';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
-import { useDraft } from '../../ui/drafts.js';
+import { draftSent, useDraft } from '../../ui/drafts.js';
 import { entityHref } from '../../ui/EntityLink.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { ErrorLine, ModePill } from '../../ui/kit.js';
@@ -43,11 +43,14 @@ export function TaskNotes({
     queryFn: async () => (await api.ops.getTaskNotes({ params: { id: task.id } })).items,
   });
   // Each task keeps its own unsent note (VM-2622): it can never end up on the next task opened in the drawer.
-  const [text, setText] = useDraft(`task-note:${task.id}`);
+  const target = `task-note:${task.id}`;
+  const [text, setText] = useDraft(target);
   const add = useMutation({
-    mutationFn: () => api.ops.addTaskNote({ params: { id: task.id }, body: { text: text.trim() } }),
+    mutationFn: async () => {
+      await api.ops.addTaskNote({ params: { id: task.id }, body: { text: text.trim() } });
+      void draftSent(target, { text, files: [] });
+    },
     onSuccess: () => {
-      setText('');
       void qc.invalidateQueries({ queryKey: taskNotesKey(task.id) });
     },
   });

@@ -75,13 +75,13 @@ export function useRequestActions(request: ChatRequest) {
     void qc.invalidateQueries({ queryKey: inputsKey(request.run_id) });
   };
   const answer = useMutation({
-    mutationFn: (body: Record<string, unknown>) =>
-      api.ops.answerChatRequest({ params: { id: request.id }, body: answerBody(body, note) }),
-    onSuccess: () => {
+    mutationFn: async (body: Record<string, unknown>) => {
+      const answered = await api.ops.answerChatRequest({ params: { id: request.id }, body: answerBody(body, note) });
       dropRequestDraft(request.id);
       if (note) composer?.clear();
-      refresh();
+      return answered;
     },
+    onSuccess: refresh,
   });
   const dismiss = useMutation({
     mutationFn: () => api.ops.cancelChatRequest({ params: { id: request.id }, body: {} }),
