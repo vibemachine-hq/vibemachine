@@ -8,7 +8,7 @@ import { Check } from 'lucide-react';
 import { useState } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { Lightbox } from '../ui/Lightbox.js';
-import { isViewableImage, taskAttachmentsKey } from './board/TaskAttachments.js';
+import { isViewableImage, loadTaskArtifacts, taskAttachmentsKey } from './board/TaskAttachments.js';
 import { contentUrl } from './runs/RunArtifacts.js';
 import { useTaskRuns } from './board/TaskDrawer.js';
 import { usd } from '../ui/format.js';
@@ -29,8 +29,7 @@ export function DesignScreens({ taskId }: { taskId: string }) {
   const [viewing, setViewing] = useState<number | null>(null);
   const list = useQuery({
     queryKey: taskAttachmentsKey(taskId),
-    queryFn: async () =>
-      (await api.ops.listTaskAttachments({ params: { id: taskId }, query: { limit: 200 } })).items as Artifact[],
+    queryFn: () => loadTaskArtifacts(taskId),
   });
   const shots = designShots(list.data ?? []);
   if (list.error) return <ErrorLine className="text-[12px]">{errorMessage(list.error)}</ErrorLine>;
