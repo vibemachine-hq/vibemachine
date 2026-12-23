@@ -158,12 +158,24 @@ users: [{ name: u, user: { exec: { command: aws } } }]
     const noCa = make('kubernetes', { http: http(refusedConnection) });
     const r = await noCa.adapter.test(noCa.config);
     expect(r.not_tested).toBeUndefined();
-    expect(r.error).toMatch(/no CA certificate/);
+    expect(r.error).toBe(
+      'integration kubernetes-contract has a token but no CA certificate; or store a kubeconfig instead',
+    );
+    const tls = http({ kind: 'tls', message: 'self-signed certificate' });
+    const badCa = make('kubernetes', { http: tls }, kube);
+    expect((await badCa.adapter.test(badCa.config)).error).toMatch(
+      /give the cluster's CA certificate \(the CA certificate field, /,
+    );
   });
 
   it('docker: the engine version over SSH and TLS; a missing certificate or host is said before any login', async () => {
     const ssh = make('docker', { keyscan, sshBin: fakeSsh(0, '27.3.1') }, dockerSsh);
     expect(await ssh.adapter.test(ssh.config)).toMatchObject({ ok: true, version: '27.3.1' });
+    const silent = make('docker', { keyscan: () => Promise.resolve([]) }, dockerSsh);
+    expect(await silent.adapter.test(silent.config)).toMatchObject({
+      not_tested: true,
+      error: expect.stringMatching(/^not tested: the master got no SSH answer from the Docker host /) as string,
+    });
     const creds: unknown[] = [];
     const tls = make(
       'docker',

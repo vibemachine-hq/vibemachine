@@ -44,6 +44,8 @@ const NOT_CHECKED = /^not checked: /;
 /** The target answered and refused the credential itself (not a TLS or address problem). */
 const REFUSED = /\brefused the (?:API token|login of|.+ of integration )/;
 
+const FROM_A_NODE = 'pipeline steps connect from a node, which may reach it';
+
 const noNode = {
   runOnNode: () => Promise.reject(new Error('an integration test runs nothing on a node')),
 };
@@ -79,9 +81,13 @@ export class DeployIntegrationAdapter implements IntegrationAdapter {
     // Without a pin, a host key check only fails when no SSH connection came about: no credential was tried.
     const hostKey = checks.find((c) => c.check === 'host key' && c.status !== 'ok');
     const login = checks.find((c) => c.check === 'login');
-    const unreached = hostKey ?? (login && NOT_CHECKED.test(login.detail) ? login : undefined);
+    const unreached = hostKey
+      ? `the master got no SSH answer from the Docker host (${hostKey.detail}); ${FROM_A_NODE}`
+      : login && NOT_CHECKED.test(login.detail)
+        ? this.words(login.detail)
+        : null;
     if (unreached) {
-      return { ...none, reachable: false, not_tested: true, error: `not tested: ${this.words(unreached.detail)}` };
+      return { ...none, reachable: false, not_tested: true, error: `not tested: ${unreached}` };
     }
     const failed = login ?? checks.find((c) => c.status === 'error');
     if (!login || login.status === 'error') {
@@ -191,12 +197,11 @@ export class DeployIntegrationAdapter implements IntegrationAdapter {
   private words(detail: string): string {
     return detail
       .replace(NOT_CHECKED, '')
-      .replace(
-        /; the step (?:calls it|connects) from a node$/,
-        '; pipeline steps connect from a node, which may reach it',
-      )
+      .replace(/; the step (?:calls it|connects) from a node$/, `; ${FROM_A_NODE}`)
       .replace(/; environment .*$/, '')
       .replace(/; it may create .*$/, '')
+      .replace(' (auth.extra.ca); or store a kubeconfig as auth.secret', '; or store a kubeconfig instead')
+      .replace('(auth.extra.ca, or ', '(the CA certificate field, or ')
       .replace('ca_secret, cert_secret and key_secret', 'the CA, the client certificate and the client key')
       .replace(`store it as ${SECRET}`, 'store it in this integration')
       .replace(/store (a valid .+?) as <secret>/, 'store $1 in this integration')

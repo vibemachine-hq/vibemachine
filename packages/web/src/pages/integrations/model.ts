@@ -455,11 +455,11 @@ const OPTIONAL_URL = new Set(['kubernetes']);
 export const FILE_SECRET: Readonly<Record<string, { label: string; hint: string }>> = {
   docker: {
     label: 'Private key',
-    hint: 'The SSH private key for ssh://, or the TLS client key (PEM) for tcp://. Stored encrypted in the vault; only its name is kept here.',
+    hint: 'The SSH private key for ssh://, or the TLS client key (PEM) for tcp://.',
   },
   kubernetes: {
     label: 'Kubeconfig or token',
-    hint: 'A kubeconfig file, or a service-account token (then fill in the URL and the CA certificate). Stored encrypted in the vault; only its name is kept here.',
+    hint: 'A kubeconfig file, or a service-account token (then fill in the URL and the CA certificate).',
   },
 };
 /** Providers whose usual address is fixed. */
