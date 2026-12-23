@@ -12,7 +12,7 @@ import { validationIssues } from './validation-issues.js';
 import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { authorize, resolveTarget, scopeAllows, type AccessTarget } from '../auth/authorize.js';
+import { assertOneProject, authorize, resolveTargets, scopeAllows, type AccessTarget } from '../auth/authorize.js';
 import { ownerOnlyDetails, withOwnerOnlyCall } from '../auth/owner-only-call.js';
 import type { RefusedCall } from '../runs/owner-only-cards.js';
 import { withAskApproval } from '../auth/ask-context.js';
@@ -158,8 +158,9 @@ export function registerRoute<R extends RouteDef>(
       reply.headers(deprecationHeaders({ ...d, ...(successor ? { successor } : {}) }));
     }
     const raw = { params: request.params, query: request.query, body: request.body };
-    let target: AccessTarget | undefined;
-    const lazyTarget = () => (target ??= resolveTarget(route, raw, deps.repos));
+    let targets: ReturnType<typeof resolveTargets> | undefined;
+    const lazyTargets = () => (targets ??= resolveTargets(route, raw, deps.repos));
+    const lazyTarget = (): AccessTarget => lazyTargets()[0];
     const grant = request.principal?.grant ?? null;
     const allowAll = request.server.allowAll;
     const permissions = request.server.permissions;
@@ -180,7 +181,7 @@ export function registerRoute<R extends RouteDef>(
     let askEntry: PermissionEntry | undefined;
     // The explicit value of the route's capability for the caller, when it decided (VM-898).
     let decidedBy: PermissionEntry | undefined;
-    const viaDanger = authorize(grant, route, lazyTarget, {
+    const viaDanger = authorize(grant, route, lazyTargets, {
       invalidToken: request.invalidToken,
       ...(capability ? { capability } : {}),
       // The refused call (VM-1419): a session's CLI offers it to the owner as an owner_action chat request.
@@ -214,6 +215,7 @@ export function registerRoute<R extends RouteDef>(
           }
         : {}),
     });
+    if (grant) assertOneProject(route, raw, deps.repos);
     // A controller let past an owner-only scope by a danger preset's key (VM-1928): audited as `controller.allow_all`.
     const viaPreset =
       grant?.kind === 'controller' &&

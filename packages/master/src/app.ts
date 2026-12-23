@@ -359,6 +359,7 @@ import {
   mirrorScanConfig,
   MirrorTriggers,
   parseCredential,
+  repoCredential,
   reconcileBranchProtection,
   RemotePoller,
   gitLsRemote,
@@ -4435,12 +4436,10 @@ export async function buildApp({
         });
         // The credential an http(s) repo's access test uses (VM-2176): its own, else the provider's for hosted repos.
         const accessCredential = async (repo: Repo) => {
-          const cred =
-            repo.credential && secretVault?.get(repo.credential)
-              ? parseCredential(secretVault.reveal(repo.credential))
-              : repo.provider_access
-                ? ((await projectGit.forProject(repo.project_id).gitCredential?.()) ?? null)
-                : null;
+          const cred = await repoCredential(repo, {
+            reveal: (name) => (secretVault?.get(name) ? secretVault.reveal(name) : null),
+            provider: () => projectGit.forProject(repo.project_id).gitCredential?.(),
+          });
           return cred ?? { username: '', password: '' };
         };
         // No `cause`: the original message holds the credential this one masks.
@@ -6420,7 +6419,7 @@ export async function buildApp({
       if (db && nodeService) {
         registerFileRoutes(api, { repos: db.repos }, nodeService, {
           ...(lsRemote ? { lsRemote } : {}),
-          gitCredential: async (repo: Repo) => (await projectGit.forProject(repo.project_id).gitCredential?.()) ?? null,
+          gitFor: projectGit,
           ...(secretVault ? { vault: secretVault } : {}),
         });
       }

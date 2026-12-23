@@ -288,6 +288,36 @@ describe('project isolation beyond path params', () => {
     expect(res.statusCode).toBe(403);
   });
 
+  it.each(
+    routeList
+      .filter((r) => r.method !== 'GET' && !r.scopes.includes('public'))
+      .flatMap((r) => (['cA', 'runA'] as const).map((who) => [`${r.method} ${r.path} as ${who}`, r, who] as const))
+      .filter(([, r, who]) => expected(who, r) === 'allow'),
+  )('%s: every project the request names must be its own (VM-2228)', async (_n, route, who) => {
+    const send = (query: string, payload: object) =>
+      app.inject({
+        method: route.method,
+        url: `${url(route)}?project=${query}`,
+        headers: { authorization: `Bearer ${secrets[who]}` },
+        payload,
+      });
+    expect((await send('alpha', { project: 'beta' })).statusCode).toBe(403);
+    expect((await send('alpha', { project_id: 'beta' })).statusCode).toBe(403);
+    expect((await send('alpha', { project_id: 'alpha', project: 'beta' })).statusCode).toBe(403);
+    expect((await send('beta', { project: 'alpha' })).statusCode).toBe(403);
+    expect((await send('alpha', { project: 'alpha' })).statusCode).not.toBe(403);
+  });
+
+  it('an unconfined caller cannot name two projects in query and body (VM-2228)', async () => {
+    const body = { attrs: ['jq'], project: 'beta' };
+    for (const who of ['owner', 'cg'] as const) {
+      expect((await as(who, 'POST', '/packages?project=alpha', body)).statusCode).toBe(400);
+      expect((await as(who, 'POST', '/packages', body)).statusCode).toBe(200);
+      // An object in the path wins: the handler acts on it.
+      expect((await as(who, 'POST', `/pipelines/${ids.pipeline}/run?project=beta`, {})).statusCode).toBe(202);
+    }
+  });
+
   it('a confined token gets 404 for objects that do not exist, an owner reaches the handler', async () => {
     expect((await as('runA', 'GET', `/tasks/${ids.task!.split('-')[0]}-999`)).statusCode).toBe(404);
     expect((await as('owner', 'GET', `/tasks/${ids.task!.split('-')[0]}-999`)).statusCode).toBe(200);

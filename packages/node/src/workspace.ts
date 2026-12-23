@@ -1145,7 +1145,7 @@ export class WorkspaceManager {
     await assertPlainGitDir(gitDir, join(this.legacyMirrorDir(slug, repoName), 'objects'));
     const owner = await ownerOf(join(gitDir, 'objects'));
     await this.run(['-c', `safe.directory=${dir}`, '-C', dir, 'repack', '-a', '-d', '-q'], {
-      env: { GIT_CONFIG_NOSYSTEM: '1' },
+      env: { GIT_CONFIG_NOSYSTEM: '1', GIT_NO_LAZY_FETCH: '1' },
     });
     await rm(alternates, { force: true });
     const uid = this.opts.processUid ?? process.getuid?.() ?? -1;
@@ -1457,7 +1457,7 @@ export class WorkspaceManager {
         gitDir,
         `+refs/heads/${branch}:refs/heads/${branch}`,
       ],
-      { env: { GIT_CONFIG_NOSYSTEM: '1' } },
+      { env: { GIT_CONFIG_NOSYSTEM: '1', GIT_NO_LAZY_FETCH: '1' } },
     );
     return staging;
   }

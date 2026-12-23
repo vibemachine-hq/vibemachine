@@ -6244,6 +6244,21 @@ the salvage of VM-2274. A node can run for weeks, so waiting for its next start 
 closed: the node tries again after a minute, which also covers a container that died before the commit, and then every
 hour. The close still succeeds for the owner; the inbox item says what is not saved yet.
 
+### 2026-12-23 — The node reads session worktrees through its own git dir (VM-2255)
+
+The file browser and the prompt context run git on a session worktree with a temporary git dir the node writes: its own
+config, copies of HEAD, index and excludes, the session's refs and objects by path. Chosen over switching single
+settings off per call, because the list of settings grows with git and the run can change its config at any time.
+Consequences: changes inside a submodule do not mark it as modified in the file browser (a moved submodule commit
+does), and the node user's own git config does not apply to these reads.
+
+### 2026-12-23 — A request names one project (VM-2228)
+
+The route guard checks every project a request names (path, `?project=`, body `project_id`/`project`), not one of them.
+It does so for undeclared fields too, so a new route needs no list of its own. Query and body naming different projects
+is a 400 for every caller, the owner included: permissions, the trash freeze and the audit follow one project, which
+must be the one that changes. An object in the path still wins, as the handlers read it.
+
 ### 2026-12-23 — History reverts follow the rules of the entity's own route (VM-2230, VM-2345, VM-2346)
 
 `HistoryService` checks each restored entity before it writes: the capability of the entity's edit or delete route, the

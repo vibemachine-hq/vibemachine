@@ -5163,7 +5163,8 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    session prepared before VM-955 — and, task 220, no symlink or special file anywhere below `.git`, checked only
    after the run's container has exited), imports the session branch into the session's staging repo and pushes it to
    the remote URL from the master record — every node git call runs with `core.hooksPath=/dev/null` and
-   `core.fsmonitor=false`. Runs mount the session `ws` (rw) and `meta` (ro), each at its own path, as
+   `core.fsmonitor=false`. Reads of a session worktree (file browser, prompt context) go through a git dir of the
+   node's own (`node/src/worktree-git.ts`, VM-2255), not the session's git config. Runs mount the session `ws` (rw) and `meta` (ro), each at its own path, as
    `PreparedWorkspace.user` (the node uid).
 7. **Full version stamping.** A run records the exact versions of everything that shaped it: provider + CLI version,
    model, effort, image digest (or host toolchain fingerprint), prompt-builder block versions + options hash, skills

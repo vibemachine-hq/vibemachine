@@ -35,7 +35,7 @@ import {
   type ReceivePackRequest,
 } from './receive-pack.js';
 import type { PushAncestry } from './push-ancestry.js';
-import { parseCredential } from './remote-creds.js';
+import { repoCredential } from './remote-creds.js';
 import { GitProxyBusyError, type GitProxyLimiter, type GitProxySlot } from './proxy-limiter.js';
 import type { GitProxyOpTrace, GitProxyTracer } from './proxy-trace.js';
 import { portsOf, size as sizeText, TransferView, type Ports } from './proxy-view.js';
@@ -1292,15 +1292,12 @@ export function projectReadProxyUpstream(
         if (!key) return undefined;
         return { ssh: { remote: repo.remote, key, knownHosts: ssh.knownHosts(repo.remote) }, project: project.slug };
       }
-      let authorization: string | undefined;
-      if (repo.credential) {
-        if (!vault) return undefined;
-        authorization = basic(parseCredential(vault.reveal(repo.credential)));
-      } else if (repo.provider_access) {
-        const cred = await gitFor(project.id).gitCredential?.();
-        if (cred) authorization = basic(cred);
-      }
-      return { url: repo.remote, project: project.slug, ...(authorization ? { authorization } : {}) };
+      if (repo.credential && !vault) return undefined;
+      const cred = await repoCredential(repo, {
+        reveal: (name) => vault!.reveal(name),
+        provider: () => gitFor(project.id).gitCredential?.(),
+      });
+      return { url: repo.remote, project: project.slug, ...(cred ? { authorization: basic(cred) } : {}) };
     },
   };
 }
