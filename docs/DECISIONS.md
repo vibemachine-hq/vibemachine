@@ -6442,3 +6442,10 @@ when the message waits. It now follows the message by its `run.input` events, an
 message (`via`) wherever it waits: behind a turn, for the usage limit (stored) or while a fresh session starts for it.
 Approvals stay held from its arrival to the end of that turn; the 30 minutes count from when it goes in. When messages go
 in together, the reply is the text of their common turn.
+
+### 2026-12-23 — A waiting `/compact` is an input of its own (VM-2352)
+
+Claude Code reads everything after `/compact` as instructions for the summary, so joining the waiting messages (VM-1416)
+lost the ones behind the command and turned the command behind a message into plain text. The queue now goes in as up to
+three inputs, one per turn: the messages before the command, the command, the messages after it. When the messages move
+to a fresh session, the command is dropped: there is nothing to compact.

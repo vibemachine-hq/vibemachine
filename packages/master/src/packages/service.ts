@@ -13,6 +13,8 @@ import {
   isTestNode,
   NIX_ATTR,
   NIXPKGS_REVISION,
+  packageRequestAttrs,
+  packageRequestMarker,
   pinsOfKind,
   resolveConfig,
   type Config,
@@ -411,8 +413,6 @@ export function nixpkgsPreviewRunner(deps: {
 
 /** Gate of approval items for packages agents asked for (task 305). */
 export const PACKAGE_GATE = 'package_install';
-/** Machine-readable part of a package approval's context (an HTML comment, hidden in rendered Markdown). */
-const REQUEST_MARKER = /<!-- vibem:packages ([A-Za-z0-9_.+ -]+) -->/;
 
 /** Who asks for packages (the API's token grant, reduced to what matters here). */
 export type PackageRequester =
@@ -794,10 +794,10 @@ export class PackageService {
     if (item.gate !== PACKAGE_GATE || item.answer?.option !== 'approve' || typeof item.project_id !== 'string') return;
     // Only the owner approves (task 306; the inbox refuses other answerers, this is the second line of defence).
     if (item.answer.by !== 'owner') return;
-    const attrs = REQUEST_MARKER.exec(typeof item.context === 'string' ? item.context : '')?.[1]
-      ?.split(' ')
-      .filter((a) => NIX_ATTR.test(a));
-    if (!attrs?.length) return;
+    const attrs = packageRequestAttrs(typeof item.context === 'string' ? item.context : '').filter((a) =>
+      NIX_ATTR.test(a),
+    );
+    if (!attrs.length) return;
     const project = this.opts.repos.projects.get(item.project_id);
     if (!project || project.status === 'archived') return;
     this.addToProjectTools(project, attrs, 'owner');
@@ -868,7 +868,8 @@ export class PackageService {
         `(policy \`tools.agent_policy\`):\n\n${lines.join('\n')}\n\n` +
         (reason ? `Reason: ${reason.slice(0, 1000)}\n\n` : '') +
         `Approve adds them to the project tools (\`tools.project\`) of ${project.slug}; every node installs them. ` +
-        `<!-- vibem:packages ${attrs.join(' ')} -->`,
+        // Last, after every text of the requester: only the marker that ends the context is read back.
+        packageRequestMarker(attrs),
       options: [
         { key: 'approve', label: 'Approve (install)' },
         { key: 'reject', label: 'Reject' },
