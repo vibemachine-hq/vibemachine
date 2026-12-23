@@ -6518,3 +6518,12 @@ and `VIBEM_INSTALL_PREPARE=1`, which gets the files and images, then, after the 
 container still exists tells if the new version took its place; until then only `.env` and the compose files go back,
 from local copies. The rollback uses the same copies instead of the old release's install.sh, which may be gone (pruned
 nightlies). The installed version is the running container's image, not only `.env`.
+
+### 2026-12-23 — A kept run waits while its project is put away or its node is drained (VM-2331)
+
+A run kept on a usage limit resumed whatever had become of its project or node. Archive and done do not end it: both are
+undone with one click, and ending it would drop what the session had not committed. It waits, and ends after its 36 h as
+before. Deleting is refused like for a live run, so nothing in the trash can come back to life. The drain still does not
+wait for kept runs (that could take 36 h); the node just does not take them back until it is uncordoned. The owner's
+plain cordon keeps its meaning (VM-959): the node goes on with its own sessions. A message from the owner still wakes a
+sleeping chat of an archived or done project; only the master's own wake-ups stop.

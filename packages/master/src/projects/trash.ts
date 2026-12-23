@@ -33,6 +33,7 @@ import { providerRepoName, type GitProvider } from '../git/index.js';
 import type { ProjectGit } from '../git/providers.js';
 import { deployKeySecret } from '../git/ssh.js';
 import type { JobRunner, JobService } from '../jobs/index.js';
+import { isLimitKept } from '../runs/limit-resume.js';
 
 export const PROJECT_PURGE_JOB = 'project_purge';
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -187,10 +188,11 @@ export class ProjectTrash {
     };
   }
 
+  /** Runs that must end first: live ones and work runs kept on a usage limit, which would resume (VM-2331). */
   private liveRuns(projectId: string): number {
     return this.repos.runs
       .list({ project_id: projectId })
-      .filter((r) => (LIVE_RUN_STATUSES as readonly string[]).includes(r.status)).length;
+      .filter((r) => (LIVE_RUN_STATUSES as readonly string[]).includes(r.status) || isLimitKept(r)).length;
   }
 
   async plan(project: Project, keepNames: readonly string[] = []): Promise<DeletionPlan> {
