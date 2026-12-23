@@ -7,7 +7,6 @@ import type { InboxItem } from '@vibem/shared';
 import { AlertTriangle, ArrowUpRight, Check, ChevronDown, ChevronRight, Clock, Lightbulb, Server } from 'lucide-react';
 import { Link } from 'react-router';
 import type { ReactNode } from 'react';
-import { ago } from '../../ui/format.js';
 import { StatusPill, toneVar } from '../../ui/kit.js';
 import { useKitMode } from '../../ui/simple.js';
 import { inText, TO_ANSWER_HINT, type ProjectGroup, type TaskGroup } from './grouping.js';
@@ -85,7 +84,7 @@ export function ProjectGroupView({
   children,
 }: {
   group: ProjectGroup<InboxItem>;
-  /** Phones (VM-1631): no project head or card; each task group names the project on its one line. */
+  /** Phones (VM-1631): no card; the project's name is a heading that stays on top while its items scroll (VM-2760). */
   flat?: boolean;
   /**
    * A project's own inbox (VM-1260): the page already names the project and counts its items, so no head — just the
@@ -159,9 +158,17 @@ export function ProjectGroupView({
       data-group={group.key}
       className={flat ? 'min-w-0' : 'min-w-0 overflow-hidden rounded-lg border border-bd bg-s1 max-md:rounded-xl'}
     >
-      {flat ? (
-        // The head's counts for screen readers: each task line names the project.
-        <span className="sr-only">{counts}</span>
+      {flat && !bare ? (
+        <div
+          data-testid="project-heading"
+          className="sticky top-[calc(var(--vm-head,0px)-12px)] z-[5] flex min-h-9 min-w-0 items-center bg-bg px-1"
+        >
+          <h2 className="min-w-0 truncate text-[14px] font-semibold" title={name}>
+            {name}
+          </h2>
+          {/* The head's counts for screen readers. */}
+          <span className="sr-only">{counts}</span>
+        </div>
       ) : bare ? null : (
         <div className="flex min-w-0 items-center gap-2 bg-s2 pr-2 max-md:pr-1">
           {check ? <span className="-mr-2 pl-1">{check}</span> : null}
@@ -217,19 +224,24 @@ export function ProjectGroupView({
   );
 }
 
+/** A task with one item is that item's card (VM-2760): the card names the task, no row above it. */
+export function isLone(group: Pick<TaskGroup<unknown>, 'needs' | 'fyi'>): boolean {
+  return group.needs.length + group.fyi.length === 1;
+}
+
 export function TaskGroupView({
   group,
   platform,
   open,
   onToggle,
   check = null,
-  line = null,
+  flat = false,
   children,
 }: {
   group: TaskGroup<InboxItem>;
   platform: boolean;
-  /** Phones (VM-1631): the project's name — the head is one line "project · KEY title", the cards follow bare. */
-  line?: string | null;
+  /** Phones (VM-1631): the head is one line "KEY title" under the project's heading, the cards follow bare. */
+  flat?: boolean;
   open: boolean;
   onToggle: () => void;
   /** Selection mode (task VM-933): the head's checkbox. */
@@ -239,119 +251,73 @@ export function TaskGroupView({
   const count = group.needs.length + group.fyi.length;
   const bodyId = `inbox-task-${group.key}`;
   const task = group.task;
-  // Simple mode (VM-2202): no queue statistics ("n items · oldest x") and no "Not tied to a task / project" heading;
-  // the cards of such a group sit right under their project.
+  // Simple mode (VM-2202): no item count and no "Not tied to a task / project" heading; the cards of such a group sit
+  // right under their project.
   const simple = useKitMode() === 'simple';
-  if (line !== null) {
-    return (
-      <section
-        aria-label={task ? `Task ${task.key}` : platform ? 'Not tied to a project' : 'Not tied to a task'}
-        data-testid="inbox-task"
-        data-group={group.key}
-        className="min-w-0"
-      >
+  // One item needs no row above it (VM-2760).
+  const headless = isLone(group) || (simple && !task);
+  const none = platform ? 'Not tied to a project' : 'Not tied to a task';
+  return (
+    <section
+      aria-label={task ? `Task ${task.key}` : none}
+      data-testid="inbox-task"
+      data-group={group.key}
+      {...(headless ? { 'data-headless': '' } : {})}
+      className={`min-w-0 ${flat || headless ? '' : 'border-t border-bd [[data-headless]+&]:mt-3'}`}
+    >
+      {headless ? null : (
         <div className="flex min-w-0 items-center">
-          {check ? <span className="pl-1">{check}</span> : null}
+          {check ? <span className={flat ? '' : 'pl-1'}>{check}</span> : null}
           <button
             type="button"
             aria-expanded={open}
             aria-controls={bodyId}
             onClick={onToggle}
-            className="flex min-h-11 w-full min-w-0 items-center gap-1.5 px-1 text-start text-[12px] text-tx2"
+            className={`flex min-h-10 w-full min-w-0 items-center gap-2 text-start max-md:min-h-11 ${
+              flat ? 'px-1' : 'px-3 py-1.5 hover:bg-s2'
+            }`}
           >
-            <span className="min-w-0 flex-1 truncate">
-              <span className="font-semibold text-tx">{line}</span>
+            {flat ? null : <Chevron open={open} />}
+            <span className="flex min-w-0 flex-1 items-center gap-2">
               {task ? (
                 <>
-                  {' · '}
-                  <span className="font-mono">{task.key}</span> {task.title}
+                  <span className="shrink-0 font-mono text-[12px] text-tx2">{task.key}</span>
+                  <span className="min-w-0 truncate text-[13px] font-semibold" title={task.title}>
+                    {task.title}
+                  </span>
+                  {flat ? null : (
+                    <span className="shrink-0">
+                      <StatusPill status={task.status} />
+                    </span>
+                  )}
                 </>
-              ) : simple ? null : platform ? (
-                ' · Not tied to a project'
               ) : (
-                ' · Not tied to a task'
+                <span className="text-[13px] text-tx2 italic">{none}</span>
               )}
             </span>
             {simple ? null : (
               <span className="sr-only" data-testid="task-counts">
-                {`${count} ${count === 1 ? 'item' : 'items'} · oldest ${ago(group.oldest).replace(/ ago$/, '')}`}
+                {`${count} items`}
               </span>
             )}
-            {open ? null : <span className="shrink-0 font-mono text-tx3">{count}</span>}
-            <Chevron open={open} />
+            {/* The cards tell their number and age; a closed group says how many it hides. */}
+            {open ? null : (
+              <span aria-hidden className="shrink-0 font-mono text-[12px] text-tx3">
+                {count}
+              </span>
+            )}
+            {flat ? <Chevron open={open} /> : null}
           </button>
         </div>
-        {open ? (
-          <div id={bodyId} className="flex min-w-0 flex-col gap-2 pb-2">
-            {children}
-          </div>
-        ) : null}
-      </section>
-    );
-  }
-  if (simple && !task) {
-    return (
-      <section
-        aria-label={platform ? 'Not tied to a project' : 'Not tied to a task'}
-        data-testid="inbox-task"
-        data-group={group.key}
-        className="min-w-0 border-t border-bd"
-      >
-        <div id={bodyId} className="flex min-w-0 flex-col gap-2 px-3 py-3 max-md:px-2">
-          {children}
-        </div>
-      </section>
-    );
-  }
-  return (
-    <section
-      aria-label={task ? `Task ${task.key}` : platform ? 'Not tied to a project' : 'Not tied to a task'}
-      data-testid="inbox-task"
-      data-group={group.key}
-      className="min-w-0 border-t border-bd"
-    >
-      <div className="flex min-w-0 items-center">
-        {check ? <span className="pl-1">{check}</span> : null}
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-controls={bodyId}
-          onClick={onToggle}
-          className="flex min-h-10 w-full min-w-0 items-center gap-2 px-3 py-1.5 text-start hover:bg-s2 max-md:min-h-12 max-md:items-start max-md:py-2"
+      )}
+      {headless || open ? (
+        <div
+          id={bodyId}
+          // While selecting, the cards' boxes stand in one line with the group's.
+          className={`flex min-w-0 flex-col gap-2 ${
+            flat ? 'pb-1' : `${check ? 'pr-3 pl-1' : 'px-3'} ${headless ? 'pt-3' : 'pb-3'}`
+          } ${flat || !headless ? '' : '[[data-headless]:last-child>&]:pb-3'}`}
         >
-          <Chevron open={open} />
-          <span className="flex min-w-0 flex-1 items-center gap-2 max-md:flex-col max-md:items-start max-md:gap-0.5">
-            <span className="flex max-w-full min-w-0 items-center gap-2">
-              {task ? (
-                <>
-                  <span className="shrink-0 font-mono text-[12px] text-tx2">{task.key}</span>
-                  <span
-                    className="min-w-0 text-[13px] font-semibold break-words md:truncate max-md:line-clamp-2"
-                    title={task.title}
-                  >
-                    {task.title}
-                  </span>
-                  <span className="shrink-0">
-                    <StatusPill status={task.status} />
-                  </span>
-                </>
-              ) : (
-                <span className="text-[13px] text-tx2 italic">
-                  {platform ? 'Not tied to a project' : 'Not tied to a task'}
-                </span>
-              )}
-            </span>
-            {simple ? null : (
-              <span className="shrink-0 text-[12px] whitespace-nowrap text-tx3 md:ml-auto" data-testid="task-counts">
-                {`${count} ${count === 1 ? 'item' : 'items'}`}
-                <span className="font-mono">{` · oldest ${ago(group.oldest).replace(/ ago$/, '')}`}</span>
-              </span>
-            )}
-          </span>
-        </button>
-      </div>
-      {open ? (
-        <div id={bodyId} className="flex min-w-0 flex-col gap-2 px-3 pb-3 max-md:px-2">
           {children}
         </div>
       ) : null}

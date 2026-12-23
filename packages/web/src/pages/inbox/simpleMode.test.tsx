@@ -100,28 +100,27 @@ describe('Inbox card pills in both modes (VM-2202)', () => {
 });
 
 describe('Inbox groups in both modes (VM-2202)', () => {
-  const group = (task: TaskGroup<InboxItem>['task']): TaskGroup<InboxItem> => ({
+  const group = (task: TaskGroup<InboxItem>['task'], count = 2): TaskGroup<InboxItem> => ({
     key: task ? `p1:${task.id}` : 'p1:none',
     task,
-    needs: [item({})],
+    needs: Array.from({ length: count }, () => item({})),
     fyi: [],
     oldest: '2026-12-06T12:00:00.000Z',
   });
   const task = { id: 't1', key: 'SHO-1', title: 'Checkout', status: 'in_progress' } as TaskGroup<InboxItem>['task'];
-  const view = (g: TaskGroup<InboxItem>, line: string | null = null) =>
+  const view = (g: TaskGroup<InboxItem>, flat = false) =>
     renderBothModes(
-      <TaskGroupView group={g} platform={false} open onToggle={() => {}} line={line}>
+      <TaskGroupView group={g} platform={false} open onToggle={() => {}} flat={flat}>
         <p data-testid="card">card</p>
       </TaskGroupView>,
     );
 
-  it('a task group: the head stays, "n items · oldest x" is expert only', () => {
-    for (const line of [null, 'Shop']) {
-      const { simple, expert } = view(group(task), line);
+  it('a task group: the head stays, the item count (for screen readers) is expert only', () => {
+    for (const flat of [false, true]) {
+      const { simple, expert } = view(group(task), flat);
       expect(expert).toContain('data-testid="task-counts"');
-      expect(expert).toContain('oldest');
+      expect(expert).toContain('2 items');
       expect(simple).not.toContain('task-counts');
-      expect(simple).not.toContain('oldest');
       for (const html of [simple, expert]) {
         expect(html).toContain('SHO-1');
         expect(html).toContain('data-testid="card"');
@@ -129,9 +128,19 @@ describe('Inbox groups in both modes (VM-2202)', () => {
     }
   });
 
+  it('one item: no head in either mode, the card names its task (VM-2760)', () => {
+    for (const t of [task, null]) {
+      const { simple, expert } = view(group(t, 1));
+      for (const html of [simple, expert]) {
+        expect(html).not.toContain('<button');
+        expect(html).toContain('data-testid="card"');
+      }
+    }
+  });
+
   it('no task: the "Not tied to a task" heading is expert only, the cards stay', () => {
-    for (const line of [null, 'Shop']) {
-      const { simple, expert } = view(group(null), line);
+    for (const flat of [false, true]) {
+      const { simple, expert } = view(group(null), flat);
       expect(expert).toMatch(/Not tied to a task<\/span>/);
       expect(simple).not.toMatch(/Not tied to a task<\/span>/);
       expect(simple).toContain('data-testid="card"');

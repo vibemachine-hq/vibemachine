@@ -158,7 +158,7 @@ test('inbox: phone gestures and notification tap', { tag: '@both' }, async ({ pa
       const answered = page.locator(`#inbox-item-${question.id}`);
       await expect(answered).toHaveAttribute('data-testid', 'inbox-card-answered');
       await expect(answered).toContainText('Answered A · Vault secret per environment');
-      await expect(page.getByTestId('undo-toast')).toBeVisible();
+      await expect(answered.getByRole('button', { name: 'Undo' })).toBeVisible();
       await shot(page, info, 'vm935-phone-swiped-right');
       await expect
         .poll(async () => (await get(page, question.id)).answer?.option, { timeout: loadMs(20_000) })
@@ -240,9 +240,9 @@ test('inbox: phone gestures and notification tap', { tag: '@both' }, async ({ pa
     const expanded = page.getByTestId('inbox-expanded');
     await expect(expanded).toBeVisible();
     await expect(expanded).toContainText(`Refund to the card or as credit? (${tag})`);
-    // In its group: the project and task heads around it are open.
+    // In its group; a task's only item has no row above it (VM-2760).
     const group = page.locator('[data-testid="inbox-task"]').filter({ has: expanded });
-    await expect(group.getByRole('button', { name: new RegExp(task.key) })).toHaveAttribute('aria-expanded', 'true');
+    await expect(group).toHaveAttribute('aria-label', `Task ${task.key}`);
     await expect(expanded).toBeInViewport();
     await shot(page, info, 'vm935-notification-open');
   });
