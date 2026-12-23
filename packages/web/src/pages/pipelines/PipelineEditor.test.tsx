@@ -36,6 +36,14 @@ const text = (html: string) =>
     .replace(/&quot;/g, '"')
     .replace(/\s+/g, ' ');
 
+describe('pipeline editor triggers', () => {
+  it("says that 'verified' is for tasks with owner review only (VM-2603)", () => {
+    const at = (to: 'verified' | 'done') => text(render({ ...blankDraft(false), triggers: [{ type: 'task', to }] }));
+    expect(at('verified')).toContain('Only tasks with Owner review stop at verified');
+    expect(at('done')).not.toContain('Owner review');
+  });
+});
+
 describe('pipeline editor steps (VM-1192)', () => {
   it('starts with a command step; the agent check is offered apart, after the script targets', () => {
     const d = blankDraft(false);
