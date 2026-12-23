@@ -1060,6 +1060,11 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
     }
     await page.keyboard.press('Escape');
     await page.goto(`${base()}/projects/shop/board?new=1`);
+    // The Mode switcher sits under More fields (VM-2745).
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: /^More fields/ })
+      .click();
     await check(page, w, info, 'dialog-new-task', sw(1));
     await page.goto(`${base()}/projects/shop/board`);
     await settle(page);
