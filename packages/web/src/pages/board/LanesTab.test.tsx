@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { milestonesKey } from '../ProjectsPage.js';
 import { BoardPage } from './BoardPage.js';
 import { lanesKey } from './Lanes.js';
-import { ClosedLanes, LaneDrawer, LanesTab, settingsPatch } from './LanesTab.js';
+import { ClosedLanes, LaneDrawer, laneForm, LanesTab, rebaseForm, settingsPatch } from './LanesTab.js';
 import { boardKey } from './model.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -178,6 +178,28 @@ describe('closed lanes (VM-1458)', () => {
     expect(line).toContain('Y, X, W newest first');
     expect(line).toContain('aria-expanded="false"');
     expect(html([])).toBe('');
+  });
+});
+
+describe('rebaseForm: the lane changed elsewhere (VM-2614)', () => {
+  const before = { name: 'Web', owned_paths: ['a/**'], model: 'opus', node: null };
+  const now = { name: 'Web UI', owned_paths: ['a/**', 'b/**'], model: 'opus', node: 'pi' };
+  it('an untouched form takes the new values and has nothing to save', () => {
+    const r = rebaseForm(laneForm(before), before, now);
+    expect(r).toEqual({ form: laneForm(now), newer: {} });
+    expect(settingsPatch(now, r.form)).toBeNull();
+  });
+  it('one edited field is all that is sent', () => {
+    const r = rebaseForm({ ...laneForm(before), model: 'haiku' }, before, now);
+    expect(r.newer).toEqual({});
+    expect(settingsPatch(now, r.form)).toEqual({ model: 'haiku' });
+  });
+  it('a field changed on both sides keeps the edit and names the new value', () => {
+    const r = rebaseForm({ ...laneForm(before), name: 'Front' }, before, now);
+    expect(r.newer).toEqual({ name: 'Web UI' });
+    expect(settingsPatch(now, r.form)).toEqual({ name: 'Front' });
+    // The same edit on both sides is no difference.
+    expect(rebaseForm({ ...laneForm(before), name: 'Web UI' }, before, now).newer).toEqual({});
   });
 });
 
