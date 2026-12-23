@@ -274,7 +274,8 @@ one project.
   layout is kept: mounts are `BindPaths=`/`BindReadOnlyPaths=` in the unit's mount namespace, top-level targets
   missing on the host (`/vibem`, `/nix`) get a `TemporaryFileSystem=` first (only the empty top directory appears on
   the host), `files` are staged in the node state dir and bound read-only, `/tmp` is private, `HOME` is a tmpfs
-  `/home/vibem` owned by the run user. Secrets go through a 0600 `EnvironmentFile=` deleted once the unit runs.
+  `/home/vibem` owned by the run user. Secrets go through a 0600 `EnvironmentFile=` deleted once the unit runs; their
+  values arrive unchanged, line breaks included (VM-2416).
   Limits: `MemoryMax`+`MemorySwapMax=0`, `CPUQuota`, `TasksMax`, `IOWeight=50`, `LimitCORE=0` (no core dumps into the checkout, as `--ulimit core=0` in Docker runs, task VM-678); disk quotas are not enforced.
   `User=`/`Group=` from the run's `uid:gid`; non-root runs get `NoNewPrivileges` (no sudo/setuid). Network `none` →
   `PrivateNetwork`; restricted egress (allowlists) is refused — it needs Docker. `OOMPolicy=continue` (a killed
@@ -2269,7 +2270,8 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
 
 ### 6.2 Mode choice (per project, at run start)
 **Pause points** (task VM-95, opt-in; nothing pauses by itself without one): the owner — or a controller on the owner's
-word — sets a point per project: after given tasks reach review or done, or after a milestone's tasks are all done;
+word — sets a point per project: after given tasks reach review or done (a verified task that waits for the owner is past review and
+counts as such, not as done, VM-2411), or after a milestone's tasks are all done;
 one-shot unless recurring (a recurring point fires again only after its condition stopped holding and turned true
 again; a master restart or a project import is no new time, VM-2244). When it fires the project pauses (no run starts automatically; active runs and manual
 starts go on, task VM-939), and a question "Paused: … — check and resume" asks the owner
@@ -7731,7 +7733,8 @@ Packages, `external` = any OCI registry) or opt out (`none`).
 - **Cleanup and usage** (task VM-317, backend of VM-209): the master reads every project's effective registry over the
   OCI distribution API (`/v2/_catalog`, `/tags/list`, manifests, the config blob's `created`; bearer-token or Basic auth
   with the write token, which stays on the master) — registry-agnostic, as the built-in registry (VM-292) becomes the
-  default. A project owns the repositories `<ns>/<slug>-*` (the longest matching slug wins; `vibemachine`,
+  default. A project owns the repositories `<ns>/<slug>-*` (the longest matching slug wins among all
+  projects of that registry and namespace, also when one project is cleaned and with those in the trash; `vibemachine`,
   `vibemachine-run` and `vibem-registry-test` are the platform's and never touched). Tags are grouped into versions by
   digest and sorted newest first by `created` (an index — a multi-arch image, or any buildx push with provenance — has the
   date of its first platform image, VM-2262). The policy keeps current + previous per image. An image an index points to

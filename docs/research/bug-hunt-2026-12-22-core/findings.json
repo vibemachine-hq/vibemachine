@@ -4088,7 +4088,7 @@
   "priority": "2",
   "where": "packages/master/src/registry/cleanup.ts:146 (inventory: `const projects = only ? [only] : …`), used by the assignment at :182-189 (`bySlug.find(name.startsWith(slug + '-'))`); callers request() :345-360 (preview) and the job runner :418 (deletion)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/chan-project-cleanup-takes-other-projects-images.test.ts"
+   "packages/master/src/registry/cleanup.test.ts"
   ],
   "fail": "Two tests fail (the deletion job with keep 0, the preview of the 409 with keep 1), the control (usage over all projects assigns three versions to each) passes.\nAssertionError: expected { shop: [], shopApi: [] } to deeply equal { shop: [], shopApi: ['v1','v2','v3'] }",
   "reach": "1. Two projects share a registry and namespace (the normal global setting) and one slug is the start of the other: shop and shop-api. 2. The owner or a global controller runs `vibem registry cleanup --project shop --keep 0 --yes` or `--keep 1 --yes` (or POST /registry/cleanup with project). 3. The inventory holds only project shop, so `<ns>/shop-api-server` matches the prefix `shop-` and is cleaned with it. The web UI sends no project, so only the CLI, the API and MCP reach it.",
@@ -4400,7 +4400,7 @@
   "priority": "2",
   "where": "packages/node/src/host/runtime.ts, envFileLine() (about :288): a line break is written as backslash and n; used by start() for the unit's EnvironmentFile. packages/node/src/host/runtime.test.ts:130 asserts the wrong form.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-host-secret-newlines.test.ts"
+   "packages/node/src/host/runtime.test.ts"
   ],
   "fail": "a multi-line secret arrives with its line breaks: Expected \"-----BEGIN KEY-----⏎AAAA⏎BBBB…\", Received \"-----BEGIN KEY-----\\nAAAA\\nBBBB\\n…\" (one line with backslash-n)",
   "reach": "1. The vault holds a secret with several lines, for example an SSH key (a secret type of its own), and allows it to a project. 2. The project uses the host runtime on a Linux node. 3. The node writes the secrets of the run to a file that systemd reads (EnvironmentFile). It writes each line break as backslash and n. 4. Inside double quotes systemd turns only an escaped quote, backslash, backtick and dollar sign back; any other backslash stays. 5. The agent gets one long line with \"\\n\" in it.",
