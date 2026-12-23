@@ -318,6 +318,11 @@ export const RunStamps = named(
       })
       .optional(),
     /**
+     * The run ended with work its node could not push yet (VM-2283): the node keeps the session dir and may fetch git
+     * credentials to save it, as for a lost run. Removed once the node reports the work saved.
+     */
+    work_kept: z.object({ at: z.string() }).optional(),
+    /**
      * "Finish and stop" (VM-1713, SPEC §17.19): the owner (or a controller, or a node drain) asked the run at `at` to
      * finish its current task (`task_key`, null = none in progress), take no new one (409 `finish_requested`) and end;
      * a succeeded end says "finished on request". Past `until` (`modes.<mode>.finish_timeout_minutes`) it gets a soft

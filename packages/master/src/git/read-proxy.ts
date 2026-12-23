@@ -23,6 +23,7 @@ import { tmpdir } from 'node:os';
 import { dirname } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { salvageBranch } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import {
   boundaryCommits,
@@ -1228,7 +1229,12 @@ async function servePush(
     if (refused.size === 0) return fail(reply, 413, 'too_large', reason);
   } else {
     try {
-      const rules = { branch, maxBlobBytes: limits.maxBlobBytes, maxBytes: limits.maxBytes };
+      const rules = {
+        branch,
+        ...(node ? { salvage: salvageBranch(branch) } : {}),
+        maxBlobBytes: limits.maxBlobBytes,
+        maxBytes: limits.maxBytes,
+      };
       let parsed: Promise<ParsedPack> | undefined;
       const read = () => (parsed ??= readRequestPack(req, rules)); // unpacked once for all checks
       refused = await checkPush(req, rules, read);

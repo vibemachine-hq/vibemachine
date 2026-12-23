@@ -505,6 +505,8 @@ function findSecret(data: Buffer): string | undefined {
 export interface PushRules extends PackLimits {
   /** The only branch the push may update (`vibem/run-<id>`, chats `vibem/chat-<id>`). */
   branch: string;
+  /** Also this one: where the node saves a rewritten run branch (VM-2283, `salvageBranch`; never for the agent). */
+  salvage?: string;
   /**
    * Refs whose update the upstream confirmed as a fast-forward (VM-1999: the old commit is an ancestor of the pack's
    * boundary commits): the in-pack reach check is skipped for them, every other check still applies.
@@ -533,7 +535,7 @@ export async function checkPush(
   const refused = new Map<string, string>();
   const own = `refs/heads/${rules.branch}`;
   for (const c of req.commands) {
-    if (c.ref === own) continue;
+    if (c.ref === own || (rules.salvage && c.ref === `refs/heads/${rules.salvage}`)) continue;
     refused.set(
       c.ref,
       c.ref.startsWith('refs/tags/')

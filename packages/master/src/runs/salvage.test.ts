@@ -10,6 +10,7 @@ import { SessionSecrets } from '../secrets/session.js';
 import { SecretVault } from '../secrets/vault.js';
 import { reopenUnmergedReview } from '../tasks/release.js';
 import { TaskService } from '../tasks/service.js';
+import { unmergedReview } from '../tasks/test-scope.js';
 import { leftoverCommits, RunSalvage, SALVAGE_WINDOW_MS, salvageTokenName } from './salvage.js';
 
 let mdb: MasterDatabase;
@@ -131,10 +132,12 @@ describe('RunSalvage (VM-155)', () => {
     expect(salvage.adopt(running.id, node.id)).toBeUndefined();
     expect(salvage.adopt(succeeded.id, node.id)).toBeUndefined();
     expect(() => sessions.forRun(node.id, succeeded.id, { secure: true })).toThrow(/only delivered to active runs/);
-    // A lost run of this node: tokens under the salvage name, once.
-    await salvage.adopt(lost.id, node.id);
-    await salvage.adopt(lost.id, node.id);
+    // A lost run of this node: tokens under the salvage name, issued once for requests at the same time …
+    await Promise.all([salvage.adopt(lost.id, node.id), salvage.adopt(lost.id, node.id)]);
     expect(calls).toEqual([`issue alpha ${salvageTokenName(lost.id)} workspace`]);
+    // … and again for a later try: the first answer may be empty or expired (VM-2283).
+    await salvage.adopt(lost.id, node.id);
+    expect(calls).toHaveLength(2);
     const env = sessions.forRun(node.id, lost.id, { secure: true });
     expect(env).toEqual({
       VIBEM_GIT_USER: 'vibem-alpha',
@@ -149,6 +152,84 @@ describe('RunSalvage (VM-155)', () => {
     // Too long ago: no salvage.
     const old = mk('lost', new Date(T0 - SALVAGE_WINDOW_MS - 1000).toISOString());
     expect(salvage.adopt(old.id, node.id)).toBeUndefined();
+  });
+
+  describe('a run that ended with work its node could not push (VM-2283)', () => {
+    const kept = (run: Run) =>
+      mdb.repos.runs.update(run.id, { stamps: { work_kept: { at: new Date(T0).toISOString() } } } as never) as Run;
+    const report = (run: Run, commits = [{ sha: 'c'.repeat(40), message: 'feat: work' }]) => ({
+      type: 'run.salvaged' as const,
+      run_id: run.id,
+      at: new Date(T0).toISOString(),
+      pushed: commits.length ? [{ repo: 'workspace', branch: `vibem/run-${run.id}-salvaged`, commits }] : [],
+      errors: [],
+    });
+    const withTasks = () =>
+      (salvage = new RunSalvage({ repos: mdb.repos, events, now: () => clock, tasks: new TaskService({ db: mdb }) }));
+    const merges = (projectId: string) => mdb.repos.tasks.list(projectId).filter((t) => t.type === 'merge');
+
+    it('gets credentials until the node reports it saved; its review task waits for the merge task', async () => {
+      const { node, other, project, task, mk } = setup();
+      withTasks();
+      mdb.repos.tasks.update(task.id, { status: 'review' } as never);
+      const run = kept(mk('succeeded'));
+      expect(unmergedReview(mdb.repos, project.id, Date.parse(run.created_at)).get(task.id)).toContain(
+        'not pushed yet',
+      );
+      expect(salvage.adopt(run.id, other.id)).toBeUndefined();
+      await salvage.adopt(run.id, node.id);
+      expect(Object.keys(sessions.forRun(node.id, run.id, { secure: true }))).not.toContain('VIBEM_TOKEN');
+      salvage.onSalvaged(node.id, report(run));
+      const [merge] = merges(project.id);
+      expect(merge).toMatchObject({ status: 'ready', untrusted: false });
+      expect(merge!.title).toContain(`vibem/run-${run.id}-salvaged`);
+      expect(mdb.repos.tasks.get(task.id)!.depends_on).toContain(merge!.id);
+      const [item] = mdb.repos.inbox.list({ project_id: project.id });
+      expect(item!.title).not.toContain('lost');
+      expect(item!.context).toContain('ended (succeeded) before all its work was pushed');
+      expect(salvage.adopt(run.id, node.id)).toBeUndefined();
+    });
+
+    it('nothing left to push: no item and no task, the run is settled', () => {
+      const { node, project, mk } = setup();
+      withTasks();
+      const run = kept(mk('failed'));
+      salvage.onSalvaged(node.id, report(run, []));
+      expect((mdb.repos.runs.get(run.id) as Run).stamps?.work_kept).toBeUndefined();
+      expect(mdb.repos.inbox.list({ project_id: project.id })).toEqual([]);
+      expect(merges(project.id)).toEqual([]);
+    });
+
+    it('a failed run gets the handoff note but no merge task, as when its push works', () => {
+      const { node, project, task, mk } = setup();
+      withTasks();
+      const run = kept(mk('failed'));
+      salvage.onSalvaged(node.id, report(run));
+      expect(mdb.repos.tasks.get(task.id)!.handoff).toMatch(
+        new RegExp(`^Salvaged from run ${run.id} \\(failed\\) .*-salvaged`),
+      );
+      expect(merges(project.id)).toEqual([]);
+    });
+
+    it('research work gets no merge task: nobody checked its changed paths', () => {
+      const { node, project, task, mk } = setup();
+      withTasks();
+      mdb.repos.tasks.update(task.id, { type: 'research' } as never);
+      const run = mdb.repos.runs.update(kept(mk('succeeded')).id, { task_ids: [task.id] } as never) as Run;
+      salvage.onSalvaged(node.id, report(run));
+      expect(merges(project.id)).toEqual([]);
+    });
+
+    it('the merge task of a run on untrusted input waits in the backlog for the owner', () => {
+      const { node, project, task, mk } = setup();
+      withTasks();
+      mdb.repos.tasks.update(task.id, { untrusted: true } as never);
+      const run = kept(mk('succeeded'));
+      salvage.onSalvaged(node.id, report(run));
+      const [merge] = merges(project.id);
+      expect(merge).toMatchObject({ status: 'backlog', untrusted: true });
+      expect(merge!.description).toContain('untrusted input');
+    });
   });
 
   it('run.salvaged: revokes the tokens, notes the branch on open tasks, raises one inbox item, audits', async () => {
@@ -216,7 +297,7 @@ describe('RunSalvage (VM-155)', () => {
     expect(items()).toHaveLength(1);
     expect(items()[0]!.title).toMatch(/^Work of lost .* not saved yet$/);
     expect(items()[0]!.context).toContain(error);
-    expect(items()[0]!.context).toContain('7 days after the run was lost');
+    expect(items()[0]!.context).toContain('7 days after the run ended');
     expect(items()[0]!.context).not.toContain('merge');
     expect(mdb.repos.tasks.get(task.id)!.handoff).toMatch(/^Lost run .* left work that is not saved yet/);
     // The next node start may try again, and the same outcome is no second item or note.

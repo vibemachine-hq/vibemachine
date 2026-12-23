@@ -7,7 +7,8 @@
  * removes the session dir and reports `run.salvaged`; the master then revokes the tokens, puts a note on top of the
  * run's open tasks' handoffs (the branch to continue from) and raises one inbox item listing the saved work — all by
  * code, no LLM. When the uncommitted work could not be committed (`kept`, VM-2256) the node keeps the dir and tries
- * again on its next start; the item says so, also when nothing was pushed.
+ * again; the item says so, also when nothing was pushed. A run that ended otherwise is saved the same way when its node
+ * said it keeps work it could not push (`stamps.work_kept`, VM-2283).
  */
 import { createHash } from 'node:crypto';
 import { activeHolders, claimIds, superseded } from '../tasks/claims.js';
@@ -17,10 +18,11 @@ import type { EventBus } from '../events/index.js';
 import { reopenedNote } from '../tasks/release.js';
 import type { TaskService } from '../tasks/service.js';
 import { runGitTokenNames, runStartRepo } from './dispatch.js';
-import { mergeTaskTitle } from './merge.js';
-import { runLabel } from './service.js';
+import { MERGED_OUTCOMES, mergeTaskTitle, untrustedSources } from './merge.js';
+import { ENDED_RUN_STATUSES, runLabel } from './service.js';
+import { runSideRules } from './side-modes.js';
 
-/** How long after a run was lost its node may still salvage it. */
+/** How long after a run ended its node may still salvage it. */
 export const SALVAGE_WINDOW_MS = 7 * 24 * 60 * 60_000;
 
 const HANDOFF_MAX = 65_536;
@@ -58,6 +60,8 @@ interface Pending {
   slug: string;
   tokenName: string;
   env: Record<string, string>;
+  /** The tokens are being issued: a second request meanwhile waits for them. */
+  issuing?: Promise<void>;
 }
 
 /** The salvage token name of a run (beside its own read/push pair, which was revoked when it was lost). */
@@ -71,23 +75,25 @@ export class RunSalvage {
     this.now = opts.now ?? Date.now;
   }
 
-  /** Whether `nodeId` may salvage `runId` now: lost there, within the window. */
+  /** Whether `nodeId` may salvage `runId` now: lost there or ended with work the node keeps, within the window. */
   private salvageable(runId: string, nodeId: string): Run | null {
     const run = this.opts.repos.runs.get(runId) as Run | undefined;
-    if (!run || run.status !== 'lost' || run.node_id !== nodeId) return null;
+    if (!run || run.node_id !== nodeId || !hasUnsavedWork(run)) return null;
     const ended = Date.parse(run.ended_at ?? run.created_at);
     return Number.isFinite(ended) && this.now() - ended <= SALVAGE_WINDOW_MS ? run : null;
   }
 
   /**
-   * A `secrets.request` on a run id: when the run may be salvaged by this node, its git tokens are issued (once; a
-   * provider failure leaves an empty env, so public repos still push and private ones fail visibly on the node).
+   * A `secrets.request` on a run id: when the run may be salvaged by this node, its git tokens are issued, again
+   * for every try (VM-2283: the node tries every hour, an earlier answer may be empty or expired; the same names replace
+   * the old pair). A provider failure leaves an empty env, so public repos still push and private ones fail visibly.
    * Undefined when the request is not a salvage.
    */
   adopt(runId: string, nodeId: string): Promise<void> | undefined {
     const run = this.salvageable(runId, nodeId);
     if (!run) return undefined;
-    if (this.pending.has(runId)) return Promise.resolve();
+    const issuing = this.pending.get(runId)?.issuing;
+    if (issuing) return issuing;
     const project = this.opts.repos.projects.get(run.project_id);
     if (!project) return undefined;
     const tokenName = salvageTokenName(run.id);
@@ -101,17 +107,22 @@ export class RunSalvage {
     };
     this.pending.set(run.id, entry);
     const repos = this.opts.repos.repos.list(project.id).map(runStartRepo);
-    return (this.opts.git?.issue(project.id, project.slug, repos, tokenName) ?? Promise.resolve(null)).then(
-      (env) => {
-        entry.env = env ?? {};
-      },
-      (err: unknown) => {
-        this.opts.log?.('salvage git credentials could not be issued', {
-          run_id: run.id,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      },
-    );
+    entry.issuing = (this.opts.git?.issue(project.id, project.slug, repos, tokenName) ?? Promise.resolve(null))
+      .then(
+        (env) => {
+          entry.env = env ?? {};
+        },
+        (err: unknown) => {
+          this.opts.log?.('salvage git credentials could not be issued', {
+            run_id: run.id,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        },
+      )
+      .finally(() => {
+        delete entry.issuing;
+      });
+    return entry.issuing;
   }
 
   /** A run being salvaged by its node (`secrets.request` delivers only its git env), or null. */
@@ -127,7 +138,7 @@ export class RunSalvage {
 
   /**
    * `run.salvaged` from the run's node: revokes the salvage tokens, notes the branch on the run's open tasks and raises
-   * the inbox item. Reports for other nodes' runs or runs that are not lost are ignored, and so is a `kept` report that
+   * the inbox item. Reports for other nodes' runs or runs without unsaved work are ignored, and so is a `kept` report that
    * repeats an earlier one (the node sends it on every start until the work is saved, VM-2256).
    */
   onSalvaged(nodeId: string, msg: NodeRunSalvagedMessage): void {
@@ -146,7 +157,9 @@ export class RunSalvage {
         }),
       );
     }
-    if (!run || run.node_id !== nodeId || run.status !== 'lost' || (msg.pushed.length === 0 && !msg.kept)) return;
+    if (!run || run.node_id !== nodeId || !hasUnsavedWork(run)) return;
+    if (!msg.kept && run.stamps?.work_kept) this.opts.repos.runs.update(run.id, { unstamp: ['work_kept'] });
+    if (msg.pushed.length === 0 && !msg.kept) return;
     const keptKey = msg.kept ? keptReportKey(msg) : null;
     if (keptKey && this.opts.repos.inbox.list({ project_id: run.project_id }).some((i) => i.dedup_key === keptKey))
       return;
@@ -155,14 +168,16 @@ export class RunSalvage {
       (p) => `${p.repo} → ${p.branch} (${p.commits.length} commit${p.commits.length === 1 ? '' : 's'})`,
     );
     const at = new Date(this.now()).toISOString();
-    const keptNote =
-      'Its uncommitted changes could not be committed: they are still on the node, which tries again on its next start.';
+    const lost = run.status === 'lost';
+    const name = lost ? `lost run ${run.id}` : `run ${run.id} (${run.status})`;
+    const wip = msg.pushed.some((p) => p.commits.some((c) => c.message.startsWith('WIP from lost run')));
+    const keptNote = 'Its uncommitted changes could not be committed: they are still on the node, which tries again.';
     const note = saved.length
-      ? `Salvaged from lost run ${run.id} at ${at}: its committed work ` +
-        `${msg.kept ? '' : '(uncommitted changes as a "WIP from lost run" commit) '}is on ${saved.join(', ')}. ` +
+      ? `Salvaged from ${name} at ${at}: its committed work ` +
+        `${wip ? '(uncommitted changes as a "WIP from lost run" commit) ' : ''}is on ${saved.join(', ')}. ` +
         'Continue from that branch (fetch it and merge it into your run branch) instead of redoing the work.' +
         (msg.kept ? ` ${keptNote}` : '')
-      : `Lost run ${run.id} left work that is not saved yet (${at}). ${keptNote}`;
+      : `${lost ? 'Lost run' : 'Run'} ${run.id} left work that is not saved yet (${at}). ${keptNote}`;
     // Tasks the run had moved to review, put back to ready when it was lost (VM-632): with a merge task for the salvaged
     // branch they can wait in review again (decided before the salvage note goes on top of their handoff).
     const reopened = new Set(
@@ -183,8 +198,8 @@ export class RunSalvage {
     const merges = this.mergeTasks(run, msg, tasks, reopened);
     const lines = [
       saved.length
-        ? `Run ${run.id} (${run.mode}) was lost when its node restarted; the node saved its ${msg.kept ? 'committed ' : ''}work and pushed it:`
-        : `Run ${run.id} (${run.mode}) was lost when its node restarted; the node could not save its uncommitted work and had no commits to push.`,
+        ? `Run ${run.id} (${run.mode}) ${endedHow(run)}; the node saved its ${msg.kept ? 'committed ' : ''}work and pushed it:`
+        : `Run ${run.id} (${run.mode}) ${endedHow(run)}; the node could not save its uncommitted work and had no commits to push.`,
       ...msg.pushed.flatMap((p) => [
         `- ${p.repo}: branch ${p.branch}`,
         ...p.commits.slice(0, 20).map((c) => `  - ${c.sha.slice(0, 12)} ${c.message.split('\n')[0]!.slice(0, 160)}`),
@@ -197,15 +212,15 @@ export class RunSalvage {
       ...(msg.errors.length ? ['Not saved:', ...msg.errors.map((e) => `- ${e}`)] : []),
       ...(msg.kept
         ? [
-            `The session dir with the uncommitted changes stays on the node. It tries again on its next start; ` +
-              `${SALVAGE_WINDOW_MS / 86_400_000} days after the run was lost the dir is removed.`,
+            `The session dir with the uncommitted changes stays on the node, which tries again; ` +
+              `${SALVAGE_WINDOW_MS / 86_400_000} days after the run ended the dir is removed.`,
           ]
         : []),
     ];
     const title = (
       saved.length
-        ? `${msg.kept ? 'Only committed work' : 'Work'} of lost ${runLabel(run)} saved on ${msg.pushed[0]!.branch}`
-        : `Work of lost ${runLabel(run)} not saved yet`
+        ? `${msg.kept ? 'Only committed work' : 'Work'} of ${lost ? 'lost ' : ''}${runLabel(run)} saved on ${msg.pushed[0]!.branch}`
+        : `Work of ${lost ? 'lost ' : ''}${runLabel(run)} not saved yet`
     ).slice(0, 200);
     const item = this.opts.repos.inbox.create({
       project_id: run.project_id,
@@ -229,7 +244,7 @@ export class RunSalvage {
       project_id: run.project_id,
       run_id: run.id,
       node_id: nodeId,
-      summary: `${runLabel(run)}: ${saved.length ? `${msg.kept ? 'only committed ' : ''}work saved after a node restart: ${saved.join(', ')}` : 'uncommitted work not saved yet after a node restart'}${project ? ` (${project.slug})` : ''}`,
+      summary: `${runLabel(run)}: ${saved.length ? `${msg.kept ? 'only committed ' : ''}work saved by its node: ${saved.join(', ')}` : 'uncommitted work not saved yet'}${project ? ` (${project.slug})` : ''}`,
       data: {
         pushed: msg.pushed,
         errors: msg.errors,
@@ -243,10 +258,10 @@ export class RunSalvage {
   /** The inbox item's line about how the salvaged branches get merged. */
   private mergeLine(run: Run, msg: NodeRunSalvagedMessage, merges: readonly { key: string }[]): string {
     return merges.length
-      ? `Merge task${merges.length === 1 ? '' : 's'} ${merges.map((m) => m.key).join(', ')} merge${merges.length === 1 ? 's' : ''} the salvaged branch (a merge run, like a conflict); the run's tasks in review wait for ${merges.length === 1 ? 'it' : 'them'} before a test run verifies them.${run.mode === 'merge' ? " The branch holds the lost merge run's resolution: the next merge run merges it instead of resolving the conflicts again." : ''}`
+      ? `Merge task${merges.length === 1 ? '' : 's'} ${merges.map((m) => m.key).join(', ')} merge${merges.length === 1 ? 's' : ''} the salvaged branch (a merge run, like a conflict); the run's tasks in review wait for ${merges.length === 1 ? 'it' : 'them'} before a test run verifies them.${run.mode === 'merge' ? " The branch holds the merge run's resolution: the next merge run merges it instead of resolving the conflicts again." : ''}`
       : msg.pushed.every((p) => this.unmerged(run, p).commits.length === 0)
         ? "Its tasks' reviews merged this work already (per-task merge): nothing is left to merge."
-        : 'The branch is not merged automatically (a lost run was not finished): the next run on the task merges it, or merge it by hand.';
+        : `The branch is not merged automatically (${run.status === 'succeeded' ? 'its work needs a look first' : 'the run was not finished'}): the next run on the task merges it, or merge it by hand.`;
   }
 
   private heldByActiveRun(projectId: string, taskId: string): boolean {
@@ -276,6 +291,10 @@ export class RunSalvage {
    * Same title as a conflict's merge task (one open task per branch; the conflict-branch cleanup settles it once
    * `merge_to` contains the branch). The run's tasks in `review` get a dependency on it, so a test run verifies them
    * only after the merge (dependencies in `review` or `done` count).
+   *
+   * What a normal end does not merge gets no merge task here either (VM-2283): a failed run's branch, and research or
+   * design work, whose changed paths nobody checked. The task of a run that worked on untrusted input is untrusted
+   * itself and waits in the backlog for the owner, like a held merge (VM-856).
    */
   private mergeTasks(
     run: Run,
@@ -309,6 +328,8 @@ export class RunSalvage {
     }
     const create = this.opts.tasks?.create.bind(this.opts.tasks);
     if (!create) return [];
+    if (run.status !== 'lost' && (!MERGED_OUTCOMES.has(run.status) || runSideRules(repos, run))) return [];
+    const untrusted = untrustedSources(repos, run);
     for (const pushed of msg.pushed) {
       const repo = repos.repos.list(run.project_id).find((r) => r.name === pushed.repo);
       if (!repo || repo.readonly || repo.role === 'reference') continue;
@@ -330,10 +351,15 @@ export class RunSalvage {
               title,
               type: 'merge',
               priority: 0,
+              ...(untrusted.length ? { status: 'backlog' as const, untrusted: true } : {}),
               description:
-                `Run ${run.id} (${run.mode}${keys.length ? `, ${keys.join(', ')}` : ''}) was lost when its node ` +
-                `restarted; the node salvaged its work to \`${p.branch}\` in repo \`${repo.name}\` ` +
-                `(${p.commits.length} commit${p.commits.length === 1 ? '' : 's'}, ${msg.kept ? 'uncommitted changes could not be saved yet' : 'uncommitted changes as a "WIP from lost run" commit'}). ` +
+                (untrusted.length
+                  ? '**The run worked on untrusted input**: look at the branch before you make this task ready.\n' +
+                    `${untrusted.map((s) => `- ${s}`).join('\n')}\n\n`
+                  : '') +
+                `Run ${run.id} (${run.mode}${keys.length ? `, ${keys.join(', ')}` : ''}) ${endedHow(run)}; ` +
+                `the node salvaged its work to \`${p.branch}\` in repo \`${repo.name}\` ` +
+                `(${p.commits.length} commit${p.commits.length === 1 ? '' : 's'}, ${msg.kept ? 'uncommitted changes could not be saved yet' : 'uncommitted changes, if it left any, as a "WIP from lost run" commit'}). ` +
                 `It is not in \`${repo.merge_to}\` yet, so its tasks in review cannot be verified.\n\n` +
                 `Commits:\n` +
                 p.commits
@@ -349,7 +375,7 @@ export class RunSalvage {
                 `\`${p.branch}\` is merged into the run branch (conflicts resolved, nothing half-done left broken)`,
                 'the tests covering the merged changes pass',
               ],
-              labels: ['merge', 'salvage'],
+              labels: ['merge', 'salvage', ...(untrusted.length ? ['untrusted'] : [])],
             },
             { kind: 'controller', actor: 'system' },
           );
@@ -400,6 +426,15 @@ export class RunSalvage {
     return out;
   }
 }
+
+/** Whether the run's node may still hold work of it that is nowhere else: lost, or it said so at the end (VM-2283). */
+const hasUnsavedWork = (run: Run) =>
+  run.status === 'lost' || (ENDED_RUN_STATUSES.has(run.status) && !!run.stamps?.work_kept);
+
+const endedHow = (run: Run) =>
+  run.status === 'lost'
+    ? 'was lost when its node restarted or was cut off'
+    : `ended (${run.status}) before all its work was pushed`;
 
 /** `dedup_key` of the inbox item of a `kept` report (VM-2256): the same run and pushed commits. Not the errors: their text may name a container. */
 function keptReportKey(msg: NodeRunSalvagedMessage): string {

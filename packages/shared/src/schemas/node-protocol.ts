@@ -1677,6 +1677,11 @@ export const NodeRunStopMessage = z.object({
    * and keeps its session dir, so the provider session resumes interactively in the same worktree.
    */
   keep: z.boolean().optional(),
+  /**
+   * The master had already given the run up and withdrew its git tokens (VM-2283): the node keeps the session dir and
+   * saves the work like a lost run's, with fresh credentials. Older nodes drop the field.
+   */
+  salvage: z.boolean().optional(),
 });
 export type NodeRunStopMessage = z.infer<typeof NodeRunStopMessage>;
 
@@ -1855,12 +1860,16 @@ export const RUN_STEP_PROTOCOL = 24;
 /** First protocol with `run.salvaged` (salvage of a lost run's work, task VM-155). */
 export const RUN_SALVAGE_PROTOCOL = 28;
 
+/** Where a node saves a run branch that the agent rewrote after it was pushed: pushes are never forced (VM-2283). */
+export const salvageBranch = (branch: string) => `${branch}-salvaged`;
+
 /**
  * Node → master (protocol 28, task VM-155): a restarted node saved the work of a run that died with its previous
  * process — uncommitted changes committed as `WIP from lost run <id>`, the run branch pushed with fresh git credentials
  * (`secrets.request` on the lost run) — and removed its session dir. Per repo: the branch and the run's commits on it.
  * Sent when something was pushed, and with `kept` when the uncommitted work could not be committed (VM-2256): `errors`
- * says why, `pushed` may be empty, and the node keeps the session dir and tries again on its next start.
+ * says why, `pushed` may be empty, and the node keeps the session dir and tries again. A run that ended with
+ * `run.exit.work_kept` (VM-2283) is reported the same way once its work is pushed, also when nothing was left to push.
  */
 export const NodeRunSalvagedMessage = z.object({
   type: z.literal('run.salvaged'),
@@ -1938,6 +1947,11 @@ export const NodeRunExitMessage = z.object({
    * resumes it (`resume_session`) instead of ending the run. Absent from older nodes.
    */
   session_kept: z.literal(true).optional(),
+  /**
+   * Work of the run is not pushed yet (VM-2283): the node kept its session dir, asks for fresh git credentials and
+   * reports `run.salvaged`. Older masters drop the field and refuse the credentials.
+   */
+  work_kept: z.literal(true).optional(),
 });
 export type NodeRunExitMessage = z.infer<typeof NodeRunExitMessage>;
 

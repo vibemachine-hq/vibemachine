@@ -91,6 +91,12 @@ describe('checkPush (VM-806)', () => {
     expect([...(await checkPush(thin, rules)).values()][0]).toMatch(
       /^refused by the push checks: the pack has 1 thin delta .*git push --no-thin/,
     );
+    // Only the node may save a rewritten branch beside it (VM-2283).
+    const aside = parseReceivePack(
+      body([`${ZERO_SHA} ${two} refs/heads/vibem/run-1-salvaged`], 'report-status', packOf(two)),
+    );
+    expect([...(await checkPush(aside, rules)).values()][0]).toMatch(/platform merge/);
+    expect((await checkPush(aside, { ...rules, salvage: 'vibem/run-1-salvaged' })).size).toBe(0);
     const reverse = parseReceivePack(body([`${two} ${one} refs/heads/vibem/run-1`], 'report-status', packOf(one)));
     expect([...(await checkPush(reverse, rules)).values()][0]).toMatch(/non-fast-forward/);
     const del = parseReceivePack(body([`${two} ${ZERO_SHA} refs/heads/vibem/run-1`], 'report-status delete-refs'));

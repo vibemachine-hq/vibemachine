@@ -1,6 +1,5 @@
-// VM-2222: shared helpers of the node-*.test.ts repros (not a test): an executor with a recording channel, Docker-like
-// containers that outlive the node process and a fake systemd. Adapted from packages/node/src/runs.test.ts and
-// packages/node/src/host/runtime.test.ts of this repo.
+// Shared helpers for tests of node runs (from the bug hunt VM-2222): an executor with a recording channel, Docker-like
+// containers that outlive the node process and a fake systemd.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { closeSync, existsSync, openSync, readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -16,16 +15,11 @@ import type {
   RuntimeHandle,
   RuntimeInstance,
 } from '@vibem/shared';
-import { ClaudeCodeAdapter, CodexAdapter } from '../../../../packages/agent-adapters/src/index.js';
-import { AccountLocks, NodeDataDir } from '../../../../packages/node/src/data-dir.js';
-import {
-  RunExecutor,
-  type RunChannel,
-  type RunExecutorOptions,
-  type RunStart,
-} from '../../../../packages/node/src/runs.js';
-import { HOST_IO_DIR, parseSystemdVersion, type HostCommands } from '../../../../packages/node/src/host/runtime.js';
-import type { PreparedWorkspace } from '../../../../packages/node/src/workspace.js';
+import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
+import { AccountLocks, NodeDataDir } from '../src/data-dir.js';
+import { RunExecutor, type RunChannel, type RunExecutorOptions, type RunStart } from '../src/runs.js';
+import { HOST_IO_DIR, parseSystemdVersion, type HostCommands } from '../src/host/runtime.js';
+import type { PreparedWorkspace } from '../src/workspace.js';
 
 export const RUN = '01M8A0000000000000000000R1';
 export const PROJECT = '01M8A0000000000000000000P1';
@@ -345,9 +339,7 @@ export class Containers implements Runtime {
 /** The node process dies hard: no more output reaches it and it writes no more state. */
 export function die(ex: RunExecutor, boxes: Containers): void {
   boxes.detachAll();
-  for (const e of (
-    ex as unknown as { active: Map<string, { track?: { timer?: NodeJS.Timeout } }> }
-  ).active.values()) {
+  for (const e of (ex as unknown as { active: Map<string, { track?: { timer?: NodeJS.Timeout } }> }).active.values()) {
     clearInterval(e.track?.timer);
     e.track = undefined;
   }
@@ -459,10 +451,7 @@ export function fakeSystemd(
       if (argv[1] === '--version') return { code: 0, stdout: version, stderr: '' };
       if (argv[1] === 'kill') {
         const sig = (argv.find((a) => a.startsWith('--signal=')) ?? '--signal=SIGTERM').slice('--signal='.length);
-        killUnit(
-          argv.at(-1)!.replace(/\.service$/, ''),
-          (sig.startsWith('SIG') ? sig : `SIG${sig}`) as NodeJS.Signals,
-        );
+        killUnit(argv.at(-1)!.replace(/\.service$/, ''), (sig.startsWith('SIG') ? sig : `SIG${sig}`) as NodeJS.Signals);
         return { code: 0, stdout: '', stderr: '' };
       }
       const unit = argv[2]?.replace(/\.service$/, '') ?? '';

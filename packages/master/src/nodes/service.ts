@@ -1539,7 +1539,14 @@ export class NodeService {
   }
 
   /** `run.stop` on the run's node; false when the node is not connected or does not know the run. */
-  async stopRun(nodeId: string, runId: string, reason: string, kill = false, keep = false): Promise<boolean> {
+  async stopRun(
+    nodeId: string,
+    runId: string,
+    reason: string,
+    kill = false,
+    keep = false,
+    salvage = false,
+  ): Promise<boolean> {
     const res = await this.request<NodeCommandResultMessage>(
       nodeId,
       keep ? TAKEOVER_PROTOCOL : RUNS_PROTOCOL,
@@ -1553,6 +1560,7 @@ export class NodeService {
         reason,
         ...(kill ? { kill: true } : {}),
         ...(keep ? { keep: true } : {}),
+        ...(salvage ? { salvage: true } : {}),
       }),
     );
     return res.ok;
