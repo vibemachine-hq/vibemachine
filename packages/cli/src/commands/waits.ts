@@ -1,9 +1,10 @@
 // Wait commands (task VM-809): `vibem run|node|provision|job|artifact wait` replace controllers' sleep loops. They poll
 // the API with the IO's clock (1 s, growing ×1.5 to 10 s), print each new state to stderr and the final state line to
-// stdout. Exit 0 when reached, 1 on timeout or when it can no longer be reached (a run waited for `running` ended).
+// stdout. A master that is away (a restart) counts as "not yet" until the timeout (VM-2381). Exit 0 when reached, 1 on timeout or when it can no longer be reached (a run waited for `running` ended).
 import { RUN_WAIT_STEPS, waitFor, waitSpecProblems, type WaitResult, type WaitSpec } from '@vibem/shared/light';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
+import { outlast } from '../outlast.js';
 import { follow } from './ops.js';
 
 export const DEFAULT_WAIT_S = 600;
@@ -18,11 +19,13 @@ export async function wait(ctx: Context, spec: WaitSpec): Promise<number> {
   const problems = waitSpecProblems(spec);
   if (problems.length > 0) throw new UsageError(problems.join('; '), ctx.command);
   const timeoutS = ctx.int('timeout', { min: 0 }) ?? DEFAULT_WAIT_S;
+  const now = ctx.io.now ?? Date.now;
+  const patient = outlast(ctx.io, now() + timeoutS * 1000);
   let first = true;
   const result: WaitResult = await waitFor(spec, {
-    fetch: (operationId, input) => ctx.call(operationId as never, input as never),
+    fetch: (operationId, input) => patient(() => ctx.call(operationId as never, input as never)),
     sleep: ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))),
-    now: ctx.io.now ?? Date.now,
+    now,
     timeoutMs: timeoutS * 1000,
     // The first state is the starting point; later ones are progress (stderr keeps stdout to the final line).
     onState: (state) => {
@@ -110,8 +113,10 @@ export const waitCommands: Command[] = [
     args: [{ name: 'id', required: true }],
     options: { timeout: { ...timeout, description: `give up after s seconds (default ${DEFAULT_WAIT_S})` } },
     async run(ctx) {
-      const job = await ctx.call('getJob', { params: { id: ctx.arg('id')! } });
-      return follow(ctx, job, { timeoutS: DEFAULT_WAIT_S });
+      const timeoutS = ctx.int('timeout', { min: 1 }) ?? DEFAULT_WAIT_S;
+      const deadline = (ctx.io.now ?? Date.now)() + timeoutS * 1000;
+      const job = await outlast(ctx.io, deadline)(() => ctx.call('getJob', { params: { id: ctx.arg('id')! } }));
+      return follow(ctx, job, { timeoutS, deadline });
     },
   },
   {

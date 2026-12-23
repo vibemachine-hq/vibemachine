@@ -5,6 +5,7 @@ import localPath, { basename, posix } from 'node:path';
 import { ApiError } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
+import { outlast } from '../outlast.js';
 import { line, oneLine } from '../output.js';
 import { raw } from '../raw.js';
 import { shellLine } from './nodes.js';
@@ -152,16 +153,19 @@ async function follow(ctx: Context, runId: string, tm: string, jobId: string, ti
   const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = ctx.io.now ?? Date.now;
   const deadline = now() + timeoutS * 1000;
+  const patient = outlast(ctx.io, deadline);
   let after = 0;
   let backoff = 1000;
   for (;;) {
     let page: TestMachineExecLog;
     const asked = now();
     do {
-      const wait = Math.max(0, Math.min(EXEC_WAIT_S, Math.floor((deadline - now()) / 1000)));
-      page = await ctx.call('getTestMachineExec', {
-        params: { id: runId, tm, job: jobId },
-        query: { after, wait_s: wait } as never,
+      page = await patient(() => {
+        const wait = Math.max(0, Math.min(EXEC_WAIT_S, Math.floor((deadline - now()) / 1000)));
+        return ctx.call('getTestMachineExec', {
+          params: { id: runId, tm, job: jobId },
+          query: { after, wait_s: wait } as never,
+        });
       });
       for (const l of page.lines) {
         after = Math.max(after, l.seq);

@@ -33,6 +33,7 @@ const ROLES: Record<string, boolean> = {
   deploy: false,
 };
 const METHODS = ['token', 'basic', 'ssh_key', 'app', 'device_login', 'none'];
+const CREDENTIAL_FREE = new Set(['none', 'device_login']);
 
 /** `--preset <id>` (VM-829): the preset an adapter of this master offers (`GET /integration-providers`). */
 async function presetOf(
@@ -62,7 +63,7 @@ const options = {
   auth: {
     type: 'string',
     value: '<method>',
-    description: `auth method: ${METHODS.join(', ')} (default token with a token)`,
+    description: `auth method: ${METHODS.join(', ')} (default: add = token with a token, set = unchanged)`,
   },
   username: { type: 'string', value: '<user>', description: 'login for basic/registry auth' },
   token: {
@@ -181,7 +182,8 @@ async function extraInput(ctx: Context): Promise<Record<string, SecretInput> | u
 
 /**
  * auth from --auth/--token/--token-secret/--username/--extra-secret; undefined when none is given. `current` (edits)
- * keeps the method and the other extras when only --extra-secret is given (the API replaces extras as a whole).
+ * keeps the method unless --auth names one (a rotated password stays `basic`, VM-2382; a first credential makes a login
+ * without one `token`) and the other extras with --extra-secret (the API replaces extras as a whole).
  */
 async function authInput(
   ctx: Context,
@@ -190,14 +192,18 @@ async function authInput(
 ) {
   const secret = await tokenInput(ctx);
   const given = await extraInput(ctx);
-  const base = given && current ? await current() : undefined;
-  const extra = given ? { ...(base?.extra ?? {}), ...given } : undefined;
-  const method = ctx.str('auth') ?? (secret ? 'token' : (base?.method ?? (required || given ? 'none' : undefined)));
   const username = ctx.str('username');
-  if (method === undefined) {
-    if (username !== undefined) throw new UsageError('--username needs --auth (and the credential)', ctx.command);
-    return undefined;
+  const chosen = ctx.str('auth');
+  const needed = given || (chosen === undefined && (secret || username !== undefined));
+  const base = needed && current ? await current() : undefined;
+  const extra = given ? { ...(base?.extra ?? {}), ...given } : undefined;
+  // `none` and `device_login` hold no credential to rotate: a new one is a token.
+  const kept = base && !(secret && CREDENTIAL_FREE.has(base.method)) ? base.method : undefined;
+  const method = chosen ?? kept ?? (secret ? 'token' : required || given ? 'none' : undefined);
+  if (username !== undefined && !chosen && !secret && !given && (method === undefined || method === 'none')) {
+    throw new UsageError('--username needs --auth (and the credential)', ctx.command);
   }
+  if (method === undefined) return undefined;
   if (!METHODS.includes(method)) throw new UsageError(`--auth must be one of ${METHODS.join(', ')}`, ctx.command);
   return {
     method: method as (typeof METHODS)[number],
@@ -395,7 +401,7 @@ export const integrationCommands: Command[] = [
   {
     path: ['integration', 'set'],
     summary:
-      'change an integration: --name (rename), --kinds, --url, --token - (a new value rotates its secret and re-tests), --token-secret, --auth, --setting (replaces settings), --projects, --run-modes (ai), --enable/--disable',
+      'change an integration: --name (rename), --kinds, --url, --token - (a new value rotates its secret and re-tests), --token-secret, --auth (the method; kept without it), --setting (replaces settings), --projects, --run-modes (ai), --enable/--disable',
     args: [{ name: 'integration', required: true }],
     write: true,
     options: {

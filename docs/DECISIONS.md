@@ -6482,3 +6482,11 @@ VM-1278 left the master's own cordons (`protocol_mismatch`, node updates) out of
 flap. That also kept the runs of such a node `running` until it was back. The status still stays `cordoned`, but the runs
 are lost 10 minutes after the last heartbeat, as on any silent node. A refused node that updates itself (VM-2320) within
 that time keeps its sessions; one that takes longer has them stopped when it is back.
+
+### 2026-12-23 — The CLI's waits outlast a master that is away (VM-2381)
+
+A poll without an answer (no connection, a gateway's 502–504) counts as "not yet" until the wait's own deadline, also the
+first one: a wait is often started again during the restart that ended the last one. A wrong address therefore ends a
+wait only at its timeout, but the note on stderr names the error at once. A 502 for which the master gives a
+`details.reason` (an integration that failed) is an answer and ends the wait as before. Single calls keep their two
+retries.
