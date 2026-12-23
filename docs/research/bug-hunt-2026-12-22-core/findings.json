@@ -5223,8 +5223,8 @@
   "verification": "\n1. Read the store, its HTTP layer, the cleanup job, SPEC 17.40 and VM-292/VM-317. Nothing else removes an untagged manifest: no sweep, no other job, and deleting the index does not touch its images. No document says that untagged manifests are kept on purpose. The repro pushes over the real `/v2/` routes and runs the real job; the control (one tag per image) is freed, both other cases are not. I corrected the reach (the SPEC's own build recipe is not affected) and the impact (the Usage page does show the store's total). VM-2262 (which version is deleted) is another cause.\n2. Read the store and all upload and blob routes: nothing renews the state file or the link, and the cleanup job does not wait for running pushes. Docker sends a layer in one request, so the state file keeps the start time during the whole upload, as in the test. Both cases fail with the claimed errors, the control (50 minutes) passes. I checked in the code that a second push works, because the registry then says the layer is missing, and lowered the impact accordingly. No duplicate.",
   "dup_check": "\n1. bugs-dec.txt for registry, cleanup, untagged, garbage; findings.json: VM-2262 (cleanup deletes the newest index image) and VM-2403 (cleanup of another project) are about which version is chosen, not about freed disk. The prov notes had it as an unproven lead.\n2. bugs-dec.txt and findings.json for upload, registry, cleanup: nothing on this. The prov notes had case 1 as an unproven lead.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/gitx-registry-cleanup-frees-nothing.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/gitx-registry-cleanup-breaks-long-push.test.ts"
+   "packages/master/test/builtin-registry.test.ts",
+   "packages/master/src/registry/builtin/store.test.ts"
   ],
   "paths": [
    "packages/master/src/registry/builtin/store.ts",
