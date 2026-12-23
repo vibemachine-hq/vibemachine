@@ -4,10 +4,11 @@ import type { Account, SetupTokenPrompt } from '@vibem/shared';
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { ApiError } from '../lib/api.js';
+import { ApiError, conflictVersion } from '../lib/api.js';
 import {
   AddAccountDialog,
   CredentialDialog,
+  accountError,
   DEFAULT_METHOD,
   METHODS,
   loginTarget,
@@ -221,5 +222,18 @@ describe('Log in here: node failures in plain words (VM-1853)', () => {
     expect(p.details).toBe('weird: EIO');
     expect(view(new ApiError(409, 'conflict', 'something plain'))).not.toContain('<details');
     expect(cleanNodeError('a | vibem: oom-kill: x | b')).toBe('a | b');
+  });
+});
+
+describe('an account that changed meanwhile (VM-2571)', () => {
+  it('the conflict gives the version for the next Save and says to try again', () => {
+    const stale = new ApiError(409, 'version_conflict', 'stale version: expected 15, current is 19', {
+      current: { version: 19 },
+    });
+    expect(conflictVersion(stale)).toBe(19);
+    expect(accountError(stale)).toBe('The account changed meanwhile — reloaded, try again.');
+    const taken = new ApiError(409, 'exists', 'name taken', { current: { version: 19 } });
+    expect(conflictVersion(taken)).toBeNull();
+    expect(accountError(taken)).toBe('Name taken.');
   });
 });

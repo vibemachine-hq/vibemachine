@@ -36,6 +36,7 @@ import {
   saveBody,
   stepSummary,
   targetKind,
+  newTrigger,
   triggerText,
   viewOf,
   withTargetKind,
@@ -211,6 +212,8 @@ describe('pipelines page model (VM-990)', () => {
   });
 
   it('summarises triggers and steps in one line', () => {
+    // A new task trigger fires for every finished task, not only those with owner review (VM-2603).
+    expect(newTrigger('task')).toEqual({ type: 'task', to: 'done' });
     expect(triggerText({ type: 'merge', repo: 'web' })).toBe('merge into web');
     expect(triggerText({ type: 'task', to: 'verified', labels: ['deploy'] })).toBe('task verified [deploy]');
     expect(triggerText({ type: 'tag', pattern: 'v*' })).toBe('tag v*');

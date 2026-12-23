@@ -35,13 +35,13 @@ import { ArrowDown, ArrowUp, KeyRound, Plus } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { EntityLink } from '../ui/EntityLink.js';
 import { holdInView } from '../ui/scroll.js';
-import { ApiError, api, errorMessage } from '../lib/api.js';
+import { ApiError, api, conflictVersion, errorMessage } from '../lib/api.js';
 import { AccountColorPicker, AccountLabel, accountColor } from '../ui/accountColors.js';
 import { tokens } from '../ui/format.js';
 import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, RefreshError, type Tone } from '../ui/kit.js';
 import { useProjectMap } from '../ui/projects.js';
 import { AccountLegend, accountKey, accountSeries } from '../ui/usageAccounts.js';
-import { AddAccountDialog, CredentialDialog } from './AccountAdd.js';
+import { AddAccountDialog, CredentialDialog, accountError } from './AccountAdd.js';
 import { DeviceLoginDialog, loginCheckOutcome, LoginsMatrix } from './AccountLogins.js';
 import { markedInvalid, MarkWorkingDialog } from './MarkWorkingDialog.js';
 import { AccountHealth, AccountTestResult, useAccountTest } from './integrations/AccountIntegration.js';
@@ -679,27 +679,35 @@ const offCls = (a: Account) => (a.enabled === false ? 'opacity-55' : '');
 
 /**
  * The owner's on/off switch of an account (VM-739): off = placement skips it, sessions already using it finish. The
- * answer carries the stored account, so the list updates without a refetch.
+ * answer carries the stored account, so the list updates without a refetch. No `If-Match` (VM-2571): on or off is what
+ * the owner chose, whatever else changed on the account since the list was loaded.
  */
 function EnabledSwitch({ a }: { a: Account }) {
   const qc = useQueryClient();
   const set = useMutation({
     mutationFn: (enabled: boolean) =>
-      api.ops.updateAccount({ params: { id: a.id }, body: { enabled } }, { ifVersion: a.version }) as Promise<Account>,
+      api.ops.updateAccount({ params: { id: a.id }, body: { enabled } }) as Promise<Account>,
     onSuccess: (updated) =>
       qc.setQueryData<Account[]>(ACCOUNTS_KEYS.list, (list) => list?.map((x) => (x.id === updated.id ? updated : x))),
     onError: () => void qc.invalidateQueries({ queryKey: ACCOUNTS_KEYS.list }),
   });
   const on = a.enabled !== false;
   return (
-    <span title={on ? 'On: runs may use it' : 'Off: no new run uses it'} className="inline-flex">
-      <Toggle
-        on={on}
-        label={`${a.name} ${on ? 'on' : 'off'}`}
-        disabled={set.isPending}
-        onChange={(on) => set.mutate(on)}
-      />
-    </span>
+    <>
+      <span title={on ? 'On: runs may use it' : 'Off: no new run uses it'} className="inline-flex">
+        <Toggle
+          on={on}
+          label={`${a.name} ${on ? 'on' : 'off'}`}
+          disabled={set.isPending}
+          onChange={(on) => set.mutate(on)}
+        />
+      </span>
+      {set.error ? (
+        <ErrorLine className="order-last basis-full text-[12px] [overflow-wrap:anywhere]">
+          {`Not switched ${set.variables ? 'on' : 'off'}: ${accountError(set.error)}`}
+        </ErrorLine>
+      ) : null}
+    </>
   );
 }
 
@@ -1354,6 +1362,8 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
   const [priority, setPriority] = useState(String(account.priority));
   const prio = /^-?\d+$/.test(priority.trim()) ? Number(priority.trim()) : null;
   const next = name.trim();
+  // Changed meanwhile (VM-2571): the next Save goes to the account as it is now; only the fields edited here are sent.
+  const [version, setVersion] = useState(account.version);
   const save = useMutation({
     mutationFn: () =>
       api.ops.updateAccount(
@@ -1366,8 +1376,12 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
             ...(prio !== null && prio !== account.priority ? { priority: prio } : {}),
           },
         },
-        { ifVersion: account.version },
+        { ifVersion: version },
       ),
+    onError: (err) => {
+      setVersion((v) => conflictVersion(err) ?? v);
+      void qc.invalidateQueries({ queryKey: ['accounts'] });
+    },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['accounts'] });
       void qc.invalidateQueries({ queryKey: ['config'] });
@@ -1395,6 +1409,10 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
       onClose={onClose}
       actions={
         <>
+          {/* By the buttons: the form scrolls, its end is out of sight. */}
+          {save.error ? (
+            <ErrorLine className="basis-full pt-2 text-[13px]">{accountError(save.error)}</ErrorLine>
+          ) : null}
           <Button onClick={onClose}>Cancel</Button>
           <Button kind="primary" disabled={!ok || save.isPending} onClick={() => submit()}>
             Save
@@ -1463,7 +1481,6 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
             same priority share the work, the one with the most headroom first.
           </span>
         </label>
-        {save.error ? <ErrorLine className="text-[13px]">{errorMessage(save.error)}</ErrorLine> : null}
         <button type="submit" hidden />
       </form>
     </Dialog>

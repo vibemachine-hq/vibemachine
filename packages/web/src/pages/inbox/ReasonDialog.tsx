@@ -7,10 +7,11 @@
 import { useQuery } from '@tanstack/react-query';
 import type { InboxItem, MessageAttachment } from '@vibem/shared';
 import { useEffect, useId, useRef, useState } from 'react';
-import { useModal } from '../../ui/useModal.js';
+import { isTopModal, useModal } from '../../ui/useModal.js';
 import { X } from 'lucide-react';
 import { api } from '../../lib/api.js';
 import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
+import { useDiscardGuard } from '../DiscardGuard.js';
 import { REASON_SHORT, reasonAction, reasonCount, whereItGoes, withChip } from './reasons.js';
 
 export interface ReasonSend {
@@ -53,6 +54,11 @@ export function ReasonDialog({
     staleTime: 30_000,
     retry: false,
   });
+  const { requestClose, question } = useDiscardGuard({
+    dirty: text.trim() !== initialText.trim() || att.drafts.length > 0,
+    what: 'the reason',
+    onClose: onCancel,
+  });
   const count = reasonCount(text);
   const short = tried && !count.ok;
   const where = whereItGoes(item, option, run.data ?? null, action.attach ? att.drafts.length : 0);
@@ -64,14 +70,14 @@ export function ReasonDialog({
   }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && isTopModal(modalRoot.current)) {
         e.preventDefault();
-        onCancel();
+        requestClose();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onCancel]);
+  }, [requestClose]);
 
   const send = () => {
     if (busy || att.busy || att.problem) return;
@@ -99,7 +105,7 @@ export function ReasonDialog({
         aria-label="Close"
         tabIndex={-1}
         className="absolute inset-0 cursor-default"
-        onClick={onCancel}
+        onClick={requestClose}
       />
       <div
         role="dialog"
@@ -121,7 +127,7 @@ export function ReasonDialog({
           <button
             type="button"
             aria-label="Cancel"
-            onClick={onCancel}
+            onClick={requestClose}
             className="grid size-8 shrink-0 place-items-center rounded-md text-tx3 hover:bg-s2 hover:text-tx max-md:size-11"
           >
             <X size={16} aria-hidden />
@@ -209,7 +215,7 @@ export function ReasonDialog({
           </span>
           <button
             type="button"
-            onClick={onCancel}
+            onClick={requestClose}
             className="inline-flex h-8 items-center rounded-md border border-bd px-3 text-[13px] text-tx2 hover:bg-s2 max-md:h-11 max-md:flex-1 max-md:justify-center"
           >
             Cancel
@@ -227,6 +233,7 @@ export function ReasonDialog({
           </button>
         </footer>
       </div>
+      {question}
     </div>
   );
 }

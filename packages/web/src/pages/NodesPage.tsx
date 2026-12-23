@@ -1566,6 +1566,7 @@ function RemoveNode({ node: n }: { node: Node }) {
                 <input
                   value={typed}
                   onChange={(e) => setTyped(e.target.value)}
+                  data-discard-ok
                   aria-label="Node name to confirm"
                   autoComplete="off"
                   className="h-8 rounded-md border border-bd bg-bg px-2.5 font-mono text-[13px] max-md:h-11"

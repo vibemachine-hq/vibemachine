@@ -6,7 +6,7 @@
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument } from '@vibem/shared';
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiError, errorMessage } from '../lib/api.js';
 import { Button } from '../pages/controls.js';
@@ -24,6 +24,8 @@ import {
   draftToJson,
   invalidEdits,
   invalidEditsMessage,
+  rebaseLists,
+  rowsOf,
   showValue,
   stageModeDefault,
   undoModeEdit,
@@ -499,8 +501,10 @@ export function useConfigEditing(
   draftScope?: string,
 ): ConfigEditing {
   const qc = useQueryClient();
-  const [pending, setPending] = useState<Map<string, PendingEdit>>(() => draftFromJson(readTabDraft(draftScope)));
-  useTabDraft(draftScope, draftToJson(pending), pending.size > 0);
+  const [staged, setPending] = useState<Map<string, PendingEdit>>(() => draftFromJson(readTabDraft(draftScope)));
+  // Lists others write to follow the stored list until the save (VM-2591); everything else is as staged.
+  const pending = useMemo(() => rebaseLists(staged, rowsOf(doc)), [staged, doc]);
+  useTabDraft(draftScope, draftToJson(staged), staged.size > 0);
   const [selected, setSelected] = useState<string | null>(null);
   const save = useMutation({
     mutationFn: (v: {
@@ -547,11 +551,11 @@ export function useConfigEditing(
       setPending(new Map());
     },
     submit: () => {
-      if (doc && !blocked) save.mutate({ body: buildPatch(pending), version: doc.version, sent: pending });
+      if (doc && !blocked) save.mutate({ body: buildPatch(pending), version: doc.version, sent: staged });
     },
     submitForce:
       save.error instanceof ApiError && save.error.code === 'no_node_fits' && doc && !blocked
-        ? () => save.mutate({ body: buildPatch(pending), version: doc.version, force: true, sent: pending })
+        ? () => save.mutate({ body: buildPatch(pending), version: doc.version, force: true, sent: staged })
         : undefined,
     saving: save.isPending,
     error: invalidEditsMessage(invalid) ?? (save.error ? saveError(save.error) : null),

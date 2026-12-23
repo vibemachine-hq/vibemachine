@@ -726,8 +726,12 @@ test('inbox: negative answers with reason', { tag: ['@smoke', '@both'] }, async 
       );
       await expect(dialog.getByTestId('reason-count')).toHaveText('10 / 20 min');
       await shot(page, info, 'vm931-reason-short');
-      // Esc cancels: still open, nothing sent.
+      // Esc asks before it drops the typed reason (VM-2585); discarded: still open, nothing sent.
       await page.keyboard.press('Escape');
+      await page
+        .getByRole('dialog', { name: 'Discard the reason?' })
+        .getByRole('button', { name: 'Discard', exact: true })
+        .click();
       await expect(dialog).toHaveCount(0);
       expect((await get(page, `/inbox/${check.id}`)).status).toBe('open');
 

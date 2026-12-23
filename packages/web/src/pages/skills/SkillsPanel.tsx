@@ -18,7 +18,7 @@ import { DiffBlocks } from '../../transcript/Transcript.js';
 import { rowsOf } from '../../ui/config.js';
 import { rebase } from '../../ui/rebase.js';
 import { Chip, EmptyState, LoadError, Note, Pill } from '../../ui/kit.js';
-import { Button } from '../controls.js';
+import { Button, DiscardQuestion } from '../controls.js';
 import {
   contentProblem,
   frontmatterOf,
@@ -80,6 +80,10 @@ export function SkillsPanel({
   const skills = useMemo(() => list.data ?? [], [list.data]);
   const [filter, setFilter] = useState<KindFilter>('all');
   const [selected, setSelected] = useState<string | 'new' | null>(null);
+  // Another skill replaces the editor: unsaved text is asked about first (VM-2585).
+  const [unsaved, setUnsaved] = useState(false);
+  const [leaving, setLeaving] = useState<(() => void) | null>(null);
+  const leave = (go: () => void) => (unsaved ? setLeaving(() => go) : go());
   const shown = skills.filter((s) => filter === 'all' || skillKind(s) === filter);
   const current = selected === 'new' ? null : (skills.find((s) => s.id === selected) ?? shown[0] ?? null);
   const rows = rowsOf(doc);
@@ -112,7 +116,7 @@ export function SkillsPanel({
             ? `The skills ${project.name} gets (project > global > built-in). Overrides and custom skills made here apply to this project only.`
             : 'Built-in and global skills. Runs and controllers get the skills enabled for their mode; each costs its description in every session and its body when used.'}
         </p>
-        <Button kind="primary" onClick={() => setSelected('new')}>
+        <Button kind="primary" onClick={() => selected !== 'new' && leave(() => setSelected('new'))}>
           <Plus size={14} aria-hidden="true" />
           New skill
         </Button>
@@ -122,7 +126,7 @@ export function SkillsPanel({
           <Chip
             key={f.key}
             active={filter === f.key}
-            onClick={() => setFilter(f.key)}
+            onClick={() => (selected === null ? leave(() => setFilter(f.key)) : setFilter(f.key))}
             count={
               !list.data
                 ? undefined
@@ -185,7 +189,7 @@ export function SkillsPanel({
                       <button
                         type="button"
                         aria-current={on ? 'true' : undefined}
-                        onClick={() => setSelected(s.id)}
+                        onClick={() => !on && leave(() => setSelected(s.id))}
                         className={`flex w-full min-w-0 flex-col gap-0.5 rounded-lg border px-2.5 py-2 text-start max-md:min-h-11 ${
                           on ? 'border-bd bg-s2' : 'border-transparent hover:bg-s2'
                         }`}
@@ -224,6 +228,7 @@ export function SkillsPanel({
               onModes={(mode, names) => setModes.mutate({ mode, names })}
               modesBusy={setModes.isPending || !doc}
               onSelect={setSelected}
+              onUnsaved={setUnsaved}
             />
           ) : current ? (
             <SkillEditor
@@ -236,11 +241,22 @@ export function SkillsPanel({
               onModes={(mode, names) => setModes.mutate({ mode, names })}
               modesBusy={setModes.isPending || !doc}
               onSelect={setSelected}
+              onUnsaved={setUnsaved}
             />
           ) : null}
         </div>
       )}
       {setModes.error ? <Note tone="red">{errorMessage(setModes.error)}</Note> : null}
+      {leaving ? (
+        <DiscardQuestion
+          what={selected === 'new' ? 'the new skill' : `changes to ${current?.name ?? 'the skill'}`}
+          onKeep={() => setLeaving(null)}
+          onDiscard={() => {
+            setLeaving(null);
+            leaving();
+          }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -283,6 +299,7 @@ function SkillEditor({
   onModes,
   modesBusy,
   onSelect,
+  onUnsaved,
   overridesGlobal = false,
 }: {
   skill: SkillRow | null;
@@ -292,6 +309,8 @@ function SkillEditor({
   onModes: (mode: SkillMode, names: string[]) => void;
   modesBusy: boolean;
   onSelect: (id: string | 'new' | null) => void;
+  /** Whether the editor holds text that is not saved. */
+  onUnsaved: (unsaved: boolean) => void;
   /** A project skill whose name a global skill has too (task 451): it overrides that one. */
   overridesGlobal?: boolean;
 }) {
@@ -325,6 +344,11 @@ function SkillEditor({
   const fm = frontmatterOf(content);
   const tokens = tokensOf(content);
   const dirty = !skill || content !== skill.content || JSON.stringify(files) !== JSON.stringify(skill.files);
+  const unsaved = skill ? dirty : content !== NEW_SKILL || Object.keys(files).length > 0;
+  useEffect(() => {
+    onUnsaved(unsaved);
+    return () => onUnsaved(false);
+  }, [unsaved, onUnsaved]);
   const problem = editable ? contentProblem(content) : null;
   const rename = editable ? renameOf(content, skill?.name) : null;
   useEffect(() => setDiff(false), [skill?.id]);

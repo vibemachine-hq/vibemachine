@@ -649,6 +649,29 @@ describe('AccountService on/off switch (VM-739)', () => {
   });
 });
 
+describe('telemetry of an account in use keeps its version (VM-2571)', () => {
+  it('usage, ended runs, provider windows and accepted logins do not bump it; a limit and an edit do', () => {
+    const acc = vaultAccount('claude-v');
+    const version = svc.load(acc.id).version;
+    const usage = { input: 10, output: 5, cache_read: 0, cache_write: 0, cost_usd: 0.01 };
+    svc.recordUsage(acc.id, '2026-11-25T12:00:00.000Z', usage);
+    svc.countRun({ account_id: acc.id, started_at: '2026-11-25T12:00:00.000Z' });
+    expect(svc.load(acc.id).usage_windows.five_hour).toMatchObject({ input: 10, output: 5, runs: 1 });
+    svc.recordProviderLimits(acc.id, [{ name: 'five_hour', utilization: 0.2, status: 'allowed' }]);
+    svc.markChecked(acc.id);
+    svc.recordLoginCheck(acc.id, 'n1', { status: 'ok' } as never);
+    const used = svc.load(acc.id);
+    expect(used.provider_limits!.windows).toHaveLength(1);
+    expect(used.checked_at).not.toBeNull();
+    expect(used.node_states['n1']).toMatchObject({ state: 'ok' });
+    expect(used.version).toBe(version);
+    svc.observe(runOf(acc.id), { kind: 'limit', message: 'x', reason: 'usage', resetAt: '2026-11-25T15:00:00.000Z' });
+    const limited = svc.load(acc.id);
+    expect(limited.version).toBeGreaterThan(version);
+    expect(svc.update(limited, { name: 'claude-w' }, 'owner').version).toBe(limited.version + 1);
+  });
+});
+
 describe('AccountService provider-reported full windows (VM-738)', () => {
   const weekly = '2026-11-29T09:00:00.000Z';
   const q = () => ({ provider: 'claude' as const, projectId: project.id, nodeId: 'n1' });

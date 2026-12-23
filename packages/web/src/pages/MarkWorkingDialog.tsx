@@ -6,7 +6,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { Account } from '@vibem/shared';
 import { useState } from 'react';
 import { useMe } from '../auth/AuthGate.js';
-import { api, errorMessage } from '../lib/api.js';
+import { api } from '../lib/api.js';
+import { accountError } from './AccountAdd.js';
 import { ErrorLine } from '../ui/kit.js';
 import { Button, Dialog } from './controls.js';
 
@@ -104,7 +105,7 @@ export function MarkWorkingDialog({
           check fails and marks it invalid again. Then log in again instead.
         </p>
         {refused ? <p className="text-[12px] text-tx3">{refused}</p> : null}
-        {save.error ? <ErrorLine>{errorMessage(save.error)}</ErrorLine> : null}
+        {save.error ? <ErrorLine>{accountError(save.error)}</ErrorLine> : null}
       </div>
     </Dialog>
   );
