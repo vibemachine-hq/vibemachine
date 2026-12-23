@@ -2817,6 +2817,9 @@ dev|test|merge] [--global]`.
   "Server is temporarily limiting requests (not your usage limit)", "Request rejected (429)", Codex "Rate limit reached
   … try again in 11.054s") is a limit too, with a reset minutes away, so the run is kept and resumed the same way; one
   of at most 15 min raises neither the `ask` question nor the usage-limit wait item.
+- **The last result decides (VM-2332):** a session that met a usage limit and then ended a turn well is not `limited`:
+  a chat or controller goes `idle` and can be woken, a work run that exits 0 `succeeded` and is merged. Only a session
+  whose last turn failed on the limit ends `limited`. The account's state comes from the limit event itself.
 - **Kept sessions on a limit (VM-1677):** a work run (not a controller/chat session) that hits a usage limit after
   working at least 5 min (`run.start.limit_keep.after_s`, 300; a resumed segment always) keeps its worktree and provider
   session on its node like an idle session: the node pushes what it committed and reports `run.exit` `limited` with
