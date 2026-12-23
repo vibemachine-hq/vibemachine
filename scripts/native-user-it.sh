@@ -5,7 +5,8 @@
 #   1. a new install runs as the system user vibemachine (useradd / BusyBox adduser), in the docker group when the
 #      machine has one, owning its data; no VIBEM_HOST_RUNTIME line;
 #   2. an upgrade without --user keeps the user;
-#   3. --user root: VIBEM_HOST_RUNTIME=off in the settings and a note; an upgrade with --allow-root-runs lifts it;
+#   3. --user root: VIBEM_HOST_RUNTIME=off in the settings and a note; an upgrade with --allow-root-runs lifts it
+#      and makes the host-run user vibem, which --purge removes (VM-2711);
 #   4. an upgrade with --user vibemachine moves a root install: data chowned, units User=vibemachine;
 #   5. --uninstall --purge removes the user it created;
 #      and what its programs left in its home (<data>), not the other files there; with the app and the data moved it
@@ -106,6 +107,22 @@ for image in "${images[@]}"; do
   inst "--allow-root-runs" >/dev/null
   run_in "! grep -q VIBEM_HOST_RUNTIME /etc/vibemachine/vibemachine.env" || fail "$image" "--allow-root-runs kept the off line"
   run_in "grep -qx VIBEM_INSTALL_ALLOW_ROOT_RUNS=1 /etc/vibemachine/install.conf" || fail "$image" "allow not recorded"
+
+  # Host runs of root services with an in-process node (VM-2711): the run user vibem, removed by --purge.
+  inst "--uninstall --purge" >/dev/null
+  out="$(run_in "/tmp/bundle/install.sh --no-start --user root --allow-root-runs")"
+  if run_in "command -v useradd >/dev/null"; then
+    case "$out" in *"created system user vibem (host runs"*) ;; *) fail "$image" "no host-run user: $out" ;; esac
+    case "$out" in *"only runs with runtime host start"*) ;; *) fail "$image" "no note about host runs: $out" ;; esac
+    run_in "/tmp/bundle/install.sh --no-start >/dev/null && grep -qx VIBEM_INSTALL_RUN_USER_CREATED=vibem /etc/vibemachine/install.conf" ||
+      fail "$image" "an upgrade forgot the host-run user"
+    inst "--uninstall --purge" >/dev/null
+    run_in "! id vibem >/dev/null 2>&1 && test ! -e /home/vibem" || fail "$image" "--purge kept the host-run user"
+  else
+    case "$out" in *"create the system user vibem"*) ;; *) fail "$image" "no note about the host-run user: $out" ;; esac
+    inst "--uninstall --purge" >/dev/null
+  fi
+  inst "--user root --allow-root-runs" >/dev/null
 
   # 4. Moving a root install to the system user: data chowned, units switched.
   run_in "touch /var/lib/vibemachine/master/root-file /var/lib/vibemachine/node/root-file"

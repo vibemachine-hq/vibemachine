@@ -592,6 +592,19 @@ describe('HostRuntime', () => {
     expect(fake.calls.filter((c) => c[0] === 'chown')).toEqual([]);
   });
 
+  it('a workspace below the data dir only root may enter gets a way in for the run user (VM-2711)', () => {
+    const ws = '/var/lib/vibemachine/node/workspaces/shop/sessions/1/ws';
+    const tmpfs = (user: string, target: string) =>
+      hostUnitArgs(
+        { ...base, user, cwd: target, mounts: [{ source: target, target, readonly: false }] },
+        { files: [], envFile: null },
+        { exists: () => true, closedDir: '/var/lib/vibemachine/node' },
+      ).filter((a) => a.startsWith('TemporaryFileSystem=/var'));
+    expect(tmpfs('997:997', ws)).toEqual(['TemporaryFileSystem=/var/lib/vibemachine/node:ro']);
+    expect(tmpfs('0:0', ws)).toEqual([]);
+    expect(tmpfs('997:997', '/var/lib/vibemachine/node-other/ws')).toEqual([]);
+  });
+
   it('node mounts (task VM-135): BindPaths/BindReadOnlyPaths, and an owner rw path is never chowned', async () => {
     const args = hostUnitArgs(
       {
