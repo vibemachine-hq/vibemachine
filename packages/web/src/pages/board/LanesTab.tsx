@@ -11,7 +11,7 @@ import type { LanePatch, LaneView, MilestoneView, Node, Project, Run, Task } fro
 import { useEffect, useState, type FormEvent } from 'react';
 import { ChevronDown, ChevronRight, X } from 'lucide-react';
 import { Link } from 'react-router';
-import { api, errorMessage } from '../../lib/api.js';
+import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { entityHref } from '../../ui/EntityLink.js';
 import { ago } from '../../ui/format.js';
 import { Note, Pill } from '../../ui/kit.js';
@@ -44,11 +44,39 @@ const input =
 const area =
   'w-full min-w-0 rounded-md border border-bd bg-s1 px-2 py-1.5 font-mono text-[12px] text-tx placeholder:text-tx3 hover:border-tx3';
 
+type LaneFields = Pick<LaneView, 'name' | 'owned_paths' | 'model' | 'node'>;
+export type LaneForm = { name: string; paths: string; model: string; node: string };
+
+export const laneForm = (lane: LaneFields): LaneForm => ({
+  name: lane.name,
+  paths: lane.owned_paths.join('\n'),
+  model: lane.model ?? '',
+  node: lane.node ?? '',
+});
+
+/**
+ * The form after the lane changed elsewhere (VM-2614): a field the owner did not touch takes the new value, an edited one
+ * stays. `newer` = the new values of edited fields that changed too, to show under them.
+ */
+export function rebaseForm(
+  form: LaneForm,
+  before: LaneFields,
+  now: LaneFields,
+): { form: LaneForm; newer: Partial<LaneForm> } {
+  const was = laneForm(before);
+  const is = laneForm(now);
+  const next = { ...is };
+  const newer: Partial<LaneForm> = {};
+  for (const k of Object.keys(is) as (keyof LaneForm)[]) {
+    if (form[k] === was[k]) continue;
+    next[k] = form[k];
+    if (is[k] !== was[k] && is[k] !== form[k]) newer[k] = is[k];
+  }
+  return { form: next, newer };
+}
+
 /** What changed in the settings form, as a lane patch; null when nothing did. */
-export function settingsPatch(
-  lane: Pick<LaneView, 'name' | 'owned_paths' | 'model' | 'node'>,
-  form: { name: string; paths: string; model: string; node: string },
-): LanePatch | null {
+export function settingsPatch(lane: LaneFields, form: LaneForm): LanePatch | null {
   const patch: LanePatch = {};
   const name = form.name.trim();
   if (name && name !== lane.name) patch.name = name;
@@ -264,6 +292,8 @@ export function LaneDrawer({ project, laneKey, onClose }: { project: Project; la
   );
 }
 
+const isConflict = (err: unknown) => err instanceof ApiError && err.code === 'version_conflict';
+
 function LaneSettings({
   project,
   lane,
@@ -283,33 +313,39 @@ function LaneSettings({
   onClose: () => void;
 }) {
   const client = useQueryClient();
-  const initial = () => ({
-    name: lane.name,
-    paths: lane.owned_paths.join('\n'),
-    model: lane.model ?? '',
-    node: lane.node ?? '',
-  });
-  const [form, setForm] = useState(initial);
-  // A newer lane version (another tab, the controller) resets the form unless the owner is editing it.
-  const [seen, setSeen] = useState(lane.version);
-  const patch = settingsPatch(lane, form);
-  if (seen !== lane.version) {
-    setSeen(lane.version);
-    if (!patch) setForm(initial());
+  const [form, setForm] = useState(() => laneForm(lane));
+  // A newer lane version (another tab, the controller) fills every field the owner is not editing.
+  const [base, setBase] = useState(lane);
+  const [newer, setNewer] = useState<Partial<LaneForm>>({});
+  if (base.version !== lane.version) {
+    const next = rebaseForm(form, base, lane);
+    setBase(lane);
+    setForm(next.form);
+    setNewer((n) => ({ ...n, ...next.newer }));
   }
+  const patch = settingsPatch(lane, form);
   const save = useMutation({
     mutationFn: (body: LanePatch) =>
       api.ops.updateLane({ params: { id: project.id, lane: lane.key }, body }, { ifVersion: lane.version }),
     onSuccess: (next) => {
       const v = next as LaneView;
-      setForm({ name: v.name, paths: v.owned_paths.join('\n'), model: v.model ?? '', node: v.node ?? '' });
+      setForm(laneForm(v));
+      setNewer({});
       return laneSaved(client, project.id, v);
     },
+    // Changed elsewhere and not loaded here yet: load it, so the form shows what changed and Save works again.
+    onError: (err) => (isConflict(err) ? client.invalidateQueries({ queryKey: lanesKey(project.id) }) : undefined),
   });
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     if (patch) save.mutate(patch);
   };
+  const newerNote = (k: keyof LaneForm) =>
+    newer[k] !== undefined && newer[k] !== form[k] ? (
+      <span role="status" className="text-[12px] [overflow-wrap:anywhere] whitespace-pre-line text-yellow">
+        {`Changed elsewhere to: ${newer[k] || '(empty)'}`}
+      </span>
+    ) : null;
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) =>
     setForm((f) => ({ ...f, [k]: e.target.value }));
   const nodeList = `lane-nodes-${lane.key}`;
@@ -368,6 +404,7 @@ function LaneSettings({
         <label className="flex flex-col gap-1">
           <span className="text-[12px] text-tx3">Name</span>
           <input className={input} value={form.name} onChange={set('name')} aria-label={`Lane ${lane.key} name`} />
+          {newerNote('name')}
         </label>
         <div className="grid grid-cols-2 gap-2">
           <label className="flex min-w-0 flex-col gap-1">
@@ -379,6 +416,7 @@ function LaneSettings({
               placeholder="project default"
               aria-label={`Lane ${lane.key} preferred model`}
             />
+            {newerNote('model')}
           </label>
           <label className="flex min-w-0 flex-col gap-1">
             <span className="text-[12px] text-tx3">Preferred node</span>
@@ -390,6 +428,7 @@ function LaneSettings({
               placeholder="any node"
               aria-label={`Lane ${lane.key} preferred node`}
             />
+            {newerNote('node')}
             <datalist id={nodeList}>
               {nodes.map((n) => (
                 <option key={n.id} value={n.name} />
@@ -406,19 +445,28 @@ function LaneSettings({
             onChange={set('paths')}
             aria-label={`Lane ${lane.key} owned paths`}
           />
+          {newerNote('paths')}
         </label>
         <div className="col-span-full flex flex-wrap items-center gap-2">
           <Button kind="primary" onClick={() => submit()} disabled={!patch || save.isPending}>
             {save.isPending ? 'Saving…' : 'Save'}
           </Button>
           {patch ? (
-            <Button onClick={() => setForm(initial())} disabled={save.isPending}>
+            <Button
+              onClick={() => {
+                setForm(laneForm(lane));
+                setNewer({});
+              }}
+              disabled={save.isPending}
+            >
               Discard
             </Button>
           ) : null}
           {save.error ? (
             <span role="alert" className="min-w-0 text-[12px] break-words text-red">
-              {errorMessage(save.error)}
+              {isConflict(save.error)
+                ? 'Not saved: the lane was changed elsewhere. Check the values and save again.'
+                : errorMessage(save.error)}
             </span>
           ) : null}
         </div>
