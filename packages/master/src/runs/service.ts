@@ -2178,6 +2178,11 @@ export class RunService {
         { reason: 'not_interactive' },
       );
     }
+    // The master wakes no sleeping session (scheduled wake-ups, follow-ups) of a project put away meanwhile (VM-2331).
+    if (run.status === 'idle' && (actor === 'system' || automaticSession(actor))) {
+      const closed = this.projectClosed(run);
+      if (closed) throw HttpError.conflict(`${closed}; its sessions stay asleep`, { reason: 'resume_blocked' });
+    }
     const dispatcher = this.dispatcher;
     // A sleeping session whose node or account is gone (VM-959) continues in a fresh session instead. Asked before the
     // node is needed: removing a node leaves its sessions without one (VM-2330).
@@ -3667,6 +3672,9 @@ export class RunService {
     const now = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
     if (now.status !== 'idle') throw HttpError.conflict(`run ${run.id} is ${now.status}; only kept sessions resume`);
     if (!now.session_ref) throw HttpError.conflict(`run ${run.id} has no provider session to resume`);
+    // Nothing starts in a project put away meanwhile, nor on a drained node (VM-2331).
+    const closed = this.projectClosed(now) ?? this.nodeEmptied(now);
+    if (closed) throw HttpError.conflict(closed, { reason: 'resume_blocked' });
     // A held project spends nothing (VM-2029): the kept session waits like a start would be refused (409).
     const hold = this.budgetHoldOf(now);
     if (hold) throw HttpError.conflict(hold, { reason: 'budget_exceeded' });
@@ -3712,14 +3720,38 @@ export class RunService {
   }
 
   /**
-   * Why a kept session may not resume now, or null: its project's daily budget hold (task 55, VM-2029), or no free
-   * slot — `cluster.max_parallel_runs` or its node's `capacity.max_runs` reached by active work runs (VM-2035; a kept
+   * Why a kept session may not resume now, or null: its project was archived, finished or deleted, or its node is
+   * drained or held for an update (VM-2331); its project's daily budget hold (task 55, VM-2029); or no free slot — `cluster.max_parallel_runs` or its node's `capacity.max_runs` reached by active work runs (VM-2035; a kept
    * run holds no slot while it waits, so the scheduler may have filled its own).
    */
   resumeHold(
     run: Pick<Run, 'project_id' | 'node_id'> & Partial<Pick<Run, 'id' | 'mode' | 'stamps' | 'lane_id'>>,
   ): string | null {
-    return this.budgetHoldOf(run) ?? this.resumeRoom(run) ?? this.projectBusy(run);
+    return (
+      this.projectClosed(run) ??
+      this.nodeEmptied(run) ??
+      this.budgetHoldOf(run) ??
+      this.resumeRoom(run) ??
+      this.projectBusy(run)
+    );
+  }
+
+  /** Why the run's project starts nothing (SPEC §4.1: archived, done or in the trash; paused is no reason), or null. */
+  private projectClosed(run: Pick<Run, 'project_id'>): string | null {
+    const project = this.opts.repos.projects.get(run.project_id) as Project | undefined;
+    if (!project || project.status === 'active' || project.status === 'paused') return null;
+    return `project ${project.slug} is ${project.status}`;
+  }
+
+  /**
+   * Why the run's node takes no kept run back (VM-2331), or null: it is draining, or cordoned by a drain, an update or
+   * a protocol mismatch. The owner's own cordon lets the node go on with its own sessions (VM-959).
+   */
+  private nodeEmptied(run: Pick<Run, 'node_id'>): string | null {
+    const node = run.node_id ? this.opts.repos.nodes.get(run.node_id) : undefined;
+    if (node?.status === 'draining') return `node ${node.name} is draining`;
+    if (node?.status !== 'cordoned' || !node.cordon_reason || node.cordon_reason === 'owner') return null;
+    return `node ${node.name} is cordoned (${node.cordon_reason})`;
   }
 
   /**
@@ -3951,7 +3983,8 @@ export class RunService {
   /**
    * Why a sleeping session cannot wake where it slept (VM-959), or null: its node was removed, is unreachable,
    * draining or not connected; its account was removed, switched off, is at its limit or its login on that node was
-   * refused. A cordoned node still resumes its own sessions (no new work, existing work continues).
+   * refused. A cordoned node still resumes its own sessions (no new work, existing work continues), a drained one does
+   * not: it stays empty until uncordoned (VM-2331).
    */
   wakeBlocker(run: Run): string | null {
     const { repos } = this.opts;
@@ -3963,6 +3996,7 @@ export class RunService {
       const node = repos.nodes.get(run.node_id);
       if (!node) return 'its node was removed';
       if (node.status === 'unreachable' || node.status === 'draining') return `its node ${node.name} is ${node.status}`;
+      if (node.status === 'cordoned' && node.cordon_reason === 'drain') return `its node ${node.name} is drained`;
       const connected = this.opts.connectedNodes?.();
       if (connected && !connected.some((n) => n.id === node.id)) return `its node ${node.name} is not connected`;
     }
