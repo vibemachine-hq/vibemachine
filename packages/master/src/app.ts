@@ -4443,6 +4443,11 @@ export async function buildApp({
         };
         const repoService = new RepoService({
           db,
+          // A remote change drops the old repository's links; tasks waiting for its pull requests go back (VM-2312).
+          tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
+          ...(integrationService
+            ? { trackerFor: (projectId: string) => integrationService.trackerFor(projectId) }
+            : {}),
           git: gitProvider,
           gitFor: projectGit,
           identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,

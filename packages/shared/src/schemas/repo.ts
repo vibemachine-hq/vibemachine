@@ -185,13 +185,15 @@ export const Repo = named(
      * the first run starts without history and its merge creates the branch) or `branch_missing` (the default or merge
      * branch does not exist there). Never stored. `credential_dropped` (VM-1380): the change moved the remote to
      * another host (scheme, host or port) and removed the old host's `credential` (a call that sets one keeps it).
+     * `links_dropped` (VM-2312): the remote is another repository now, so the pull request and issue links of the old
+     * one were removed and the tasks waiting for its pull requests went back to ready.
      * `ssh_key_missing` (VM-2176): an ssh remote without its own key: the project deploy key is used, which the remote
      * must know (for a controller the message says how to ask the owner for a key).
      */
     warnings: z
       .array(
         z.object({
-          code: z.enum(['remote_empty', 'branch_missing', 'credential_dropped', 'ssh_key_missing']),
+          code: z.enum(['remote_empty', 'branch_missing', 'credential_dropped', 'links_dropped', 'ssh_key_missing']),
           message: z.string(),
         }),
       )

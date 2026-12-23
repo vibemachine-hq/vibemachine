@@ -654,6 +654,13 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   `credential` unless the same change sets one (VM-1380): the old host's secret would otherwise be sent to the new
   host and shadow the provider's access there. The answer carries the warning `credential_dropped`; `vibem repo set`
   prints it.
+- A remote change to another repository removes the repo's pull request and issue links in the same transaction
+  (VM-2312): their numbers name other objects there. A task waiting for one of its open pull requests goes back to
+  `ready` with a note, open intake cards of its issues are resolved, and the answer carries the warning
+  `links_dropped`. The links stay when the provider says it is the same repository (another spelling, or renamed: it
+  leads the old name to the new one); a provider that cannot be reached refuses the change (503). Issue links of a
+  tracker (§17.13) stay while the tracker's scope for the repo is the same. As a second guard the sync, and a run
+  opening a pull request, drop links whose URL names another repository before they look a number up.
 - `provider_access` (task 414): the project's runs get git-provider access to the repo (scoped-token grants, provider
   merges with the master's identity, branch protection, the read proxy's and mirror fetch's provider credential) only
   when the provider provisioned it for the project or the owner set its remote **and the provider hosts that remote**
@@ -5229,8 +5236,10 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    earlier one). The master adds it at once to `run.usage` (with a price-table cost), the buckets and the account
    windows, and keeps the provisional part in `run.usage.live {input, output, cache_read, cache_write, cost_usd,
    requests}`. The turn's `usage` at its result takes the provisional part back and records the exact figures, so the
-   end totals are the provider's; a new provider session (`session` event) settles a turn that never got a result (its
-   provisional usage stays). Clients mark a cost with `≈` while `live` is set; the transcript bar sums the same
+   end totals are the provider's; a new provider process settles a turn that never got a result (its provisional
+   usage stays): the node marks the first `session` event of each CLI process with `newProcess` (VM-2329). Claude reports
+   its session at every turn; an unmarked one settles nothing, because the next result covers what background subagents
+   spent since the last one. Clients mark a cost with `≈` while `live` is set; the transcript bar sums the same
    `usage_live` events. Codex's per-call figures come from its rollout (VM-1984, §6.4).
    **Running totals** (VM-2252): Codex's `turn.completed` reports the total of the whole thread, over every process that
    resumed it (adapter capability `usageTotals`). The master keeps what it counted of the thread in `run.usage.thread

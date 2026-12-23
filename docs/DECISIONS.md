@@ -6373,6 +6373,18 @@ error in the sync report; on a pull request merged or closed meanwhile they are 
 later pass reads it. GitHub's rate limit on the collaborator lookup (403) counts as such a failure, not as "no
 collaborator".
 
+### 2026-12-23 — Links go with the repository a repo pointed at (VM-2312)
+
+Pull request and issue links are found by number, and every repository counts from 1, so after a remote change old links
+finished tasks through somebody else's pull request and closed foreign issues. A remote change now deletes the links in
+the same transaction. Closing them is not enough: a repo holds each number once. Tasks that wait for a dropped pull
+request go back to `ready`, like after one closed without a merge, because nobody follows it any more. The provider
+decides whether it is the same repository: the new optional `GitProvider.resolveRepo` follows its redirect of a renamed
+repo, within the API's origin only, since a token must not leave it. When the provider gives no such answer the links go:
+an issue taken in twice is a smaller error than a wrong task finished. A transfer to another owner counts as another
+repository, because a provider here has one owner. Links that an older version kept are recognised by the repository name
+in their URL and dropped by the next sync pass.
+
 ### 2026-12-23 — A run says that it draws a design variant (VM-2302)
 
 Since VM-1839 variant runs are dev runs, and nothing on them said otherwise: they filled the work slots, and the automatic
@@ -6393,6 +6405,15 @@ skip`; in a pipeline with `approval` it waits, like an approval given after the 
 running one starts even if the window closes while the old one stops, and a run interrupted by a restart continues
 outside the window: a half-done deploy is worse than a late one. A rerun of an old version follows the pipeline's
 current rules.
+
+### 2026-12-23 — Provisional usage becomes final at a new CLI process, not at a session line (VM-2329)
+
+Claude Code prints its `system init` line at the start of every turn. The master took each for a new session and made the
+provisional usage final, so what a background subagent spent between two turns counted again in the next result. The node
+knows when it starts a process, so it marks the first `session` event of each one (`newProcess`), and only that settles
+Claude's provisional usage; Codex starts a process per turn and settles as before. While a node is older than its master
+nothing is marked: a killed turn's provisional usage is then replaced by the next result instead of kept. Figures recorded
+before the update are not corrected.
 
 ### 2026-12-23 — Nodes refused for their protocol follow the master too (VM-2320)
 
