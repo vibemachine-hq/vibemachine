@@ -21,7 +21,7 @@ os.chdir(os.path.join(HERE, '../../..'))  # screenshot paths are relative to the
 ARTS = os.path.join(HERE, 'artifacts.json')
 FILED = os.path.join(HERE, 'filed.json')
 ORDER = ['simple', 'connect', 'repos', 'nodes', 'links', 'errors', 'settings', 'work', 'flows', 'lead']
-BUILD = '31aabd603'
+BUILD = 'e18e2686d'
 MILESTONE = 'M33'
 
 args = [a for a in sys.argv[1:] if not a.startswith('--')]

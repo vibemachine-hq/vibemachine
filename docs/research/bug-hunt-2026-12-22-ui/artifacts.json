@@ -418,5 +418,13 @@
  ".playwright-mcp/hunt/shots/p18-delete-live-phone.png": "01MAG2HCVGTF8R3WWR4SKEVCWQ",
  ".playwright-mcp/hunt/shots/p18-nodocker-run-desktop.png": "01MAG2JFKMGF04BTK5TTNC1X1W",
  ".playwright-mcp/hunt/shots/p18-nodocker-run-phone.png": "01MAG2JFQFQYB1WZQ4SZZ7SYPS",
- ".playwright-mcp/hunt/shots/p18-ready-desktop.png": "01MAG2JFVMRN2GMGC5DPP6QM7A"
+ ".playwright-mcp/hunt/shots/p18-ready-desktop.png": "01MAG2JFVMRN2GMGC5DPP6QM7A",
+ ".playwright-mcp/hunt/shots/composer-open-wk.png": "01MAG3N2XY63X3RDP5907SEVWF",
+ ".playwright-mcp/hunt/shots/composer-tapped-wk.png": "01MAG3N31Y6GZW1G2R612YG6C0",
+ ".playwright-mcp/hunt/shots/att-after-a.png": "01MAG3N364DDVVQVH762BYA1XR",
+ ".playwright-mcp/hunt/shots/ws-menu-a.png": "01MAG3N4GA7SQC1TWXMVG6JYYX",
+ ".playwright-mcp/hunt/shots/ws-menu2-b.png": "01MAG3N4M144S1PX54H1Z1ED07",
+ ".playwright-mcp/hunt/shots/chip-1-a.png": "01MAG458PG7JREAA3DFQNTRJN6",
+ ".playwright-mcp/hunt/shots/chip-2-a.png": "01MAG458T9KGEBDR61GXSVYN11",
+ ".playwright-mcp/hunt/shots/chip-2-b.png": "01MAG458Y4WVTM6HBNM4TD77VZ"
 }

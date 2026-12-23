@@ -654,6 +654,35 @@
    ],
    "mode": "expert",
    "repro": 2
+  },
+  {
+   "id": "SE24",
+   "severity": "P3",
+   "title": "Settings, list fields ('Add to Allowed hosts' ...): a typed entry that was not added with Enter or Add is dropped by Save without a word, though it still stands in the field",
+   "screen": "Settings > General > Advanced, every list setting with its own Add button",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Settings > General, all settings. 2. Type registry.example.com into 'Add to Allowed hosts (default)' and do not press Enter. 3. Change another setting, for example a run length, and press Save. 4. Open another section and come back.",
+   "expected": "The typed entry is added when the field is left or by Save, or Save says that it was not added.",
+   "actual": "Save sends only the other setting (seen in the request). The typed host stays in the field, so it looks saved; after coming back it is gone and not in the config. When nothing else was changed there is no Save bar at all and leaving the page asks nothing.",
+   "cause": "packages/web/src/ui/SettingField.tsx:799 ChipsInput and the list above it (CheckList, 'Add a custom value to ...') keep the typed text in a local draft that only Enter and the Add button hand over; there is no onBlur, and the draft is not known to the Save bar or to the question on leaving.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/chip-1-a.png",
+    ".playwright-mcp/hunt/shots/chip-2-a.png",
+    ".playwright-mcp/hunt/shots/chip-2-b.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/SettingField.tsx"
+   ],
+   "repro": 2,
+   "dup": "VM-2587 is the same kind of loss in the MCP server drawer (another form and file)."
   }
  ],
  "suspicions": [

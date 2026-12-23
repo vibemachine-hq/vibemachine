@@ -1906,6 +1906,60 @@
    ],
    "mode": "expert",
    "repro": 2
+  },
+  {
+   "id": "FL67",
+   "severity": "P2",
+   "title": "iPhone (Safari): 'Attach files' and 'Attach a photo' in an empty chat box do nothing, the buttons vanish under the finger, so a picture can only be attached after typing something",
+   "screen": "Every chat box on a phone: project controller chat, Global controller, run page (Steer), project Chats",
+   "viewports": [
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "both",
+   "steps": "1. Open a chat on an iPhone (390 px). The box is one line: + · text · send. 2. Tap +: the box opens and shows Attach files and Attach a photo. 3. Without typing, tap either of them.",
+   "expected": "The file or photo picker opens, as in Chrome.",
+   "actual": "No picker opens. The box folds back to one line and the tapped button is gone before the tap is finished. Seen with both buttons on four chat pages, in WebKit 27.2 (dark) and in Chromium (light), each with Safari's focus rule added by a script; in Chromium without that rule the picker opens. After a letter is typed the box stays open and attaching works. Not tried on a real iPhone.",
+   "cause": "packages/web/src/ui/Composer.tsx:226: onBlur sets focused to false when relatedTarget is outside the form, and compact (line 217) then removes AttachButtons (line 283). Safari does not focus a button on click: WebKit's HTMLFormControlElement::isMouseFocusable() is false outside its Linux ports, and EventHandler.cpp takes the focus away from the text field on mousedown ('Remove focus from the currently focused element when a link or button is clicked'), so relatedTarget is null and the box folds before the click. The + button of the same box already prevents this with onMouseDown preventDefault. The other buttons of the opened bar (the slot 'right') have the same problem; only read.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/composer-open-wk.png",
+    ".playwright-mcp/hunt/shots/composer-tapped-wk.png",
+    ".playwright-mcp/hunt/shots/att-after-a.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/Composer.tsx",
+    "packages/web/src/ui/Attachments.tsx"
+   ],
+   "repro": 2
+  },
+  {
+   "id": "FL68",
+   "severity": "P3",
+   "title": "Workshop, simple mode: the 'More actions' menu does not close on a click beside it and even stays open when another tab of the project is opened",
+   "screen": "Workshop project, header (/projects/<workshop>), simple mode",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "simple",
+   "steps": "1. Simple mode, open a workshop. 2. Click ⋯ (More actions). 3. Click anywhere beside the menu. 4. Open the tab Memory or Chats.",
+   "expected": "The menu closes on a click beside it, as every other menu does, and when the page changes.",
+   "actual": "The menu stays over the page after the click and is still open on the other tab. After the click Escape does not close it either; only ⋯ itself or its one entry does. Escape works while the focus is still in the menu.",
+   "cause": "packages/web/src/pages/ProjectPage.tsx:1142 (PromoteButton with menu): only the ⋯ button has an onBlur handler. When the menu opens, ui/ariaKeys.ts focusOpened moves the focus to the first entry, which has none, so leaving the entry closes nothing; there is no listener for a click outside.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/ws-menu-a.png",
+    ".playwright-mcp/hunt/shots/ws-menu2-b.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/ProjectPage.tsx"
+   ],
+   "repro": 2
   }
  ],
  "suspicions": [

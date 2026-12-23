@@ -1,7 +1,7 @@
 // UI bug hunt VM-2223: shared Playwright helpers for the hunt scripts. Research tooling, not product code.
 // Chromium: the run's cached headless shell (HUNT_CHROME overrides). Screenshots go to HUNT_SHOTS (the git-ignored .playwright-mcp/hunt/shots).
 /* global document, window, getComputedStyle -- browser code in page.evaluate callbacks */
-import { chromium } from '@playwright/test';
+import { chromium, firefox, webkit } from '@playwright/test';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
 export const PASSWORD = 'hunt-owner-password';
@@ -79,8 +79,12 @@ async function slot() {
   return null;
 }
 
-/** Chromium in a slot of its own (freed when it closes). Long sweeps open a fresh page every 10 screens. */
+/** Chromium in a slot of its own (freed when it closes). Long sweeps open a fresh page every 10 screens.
+ *  HUNT_ENGINE=firefox|webkit takes that engine from a Playwright server (engines.sh) instead; it reaches the masters
+ *  on this container's loopback through the connection. */
 export async function launch() {
+  const engine = { firefox, webkit }[process.env.HUNT_ENGINE];
+  if (engine) return engine.connect(process.env.HUNT_PW_WS, { exposeNetwork: '<loopback>' });
   const f = await slot();
   const b = await chromium.launch({ executablePath: EXE, headless: true, args: ['--renderer-process-limit=3', '--disk-cache-size=1'] });
   b.on('disconnected', () => {
@@ -104,10 +108,26 @@ const TRACKER = `(() => {
   }
 })();`;
 
+/** Safari's focus rule (macOS and iOS): a click on a button, link, checkbox or radio without a tabindex does not focus it but
+ *  takes the focus away from the field that had it. WebKit's Linux ports leave the rule out (HTMLFormControlElement and
+ *  HTMLAnchorElement::isMouseFocusable), so HUNT_SAFARI_FOCUS=1 adds it, in any engine. */
+const SAFARI_FOCUS = `addEventListener('mousedown', (e) => {
+  if (e.defaultPrevented || !(e.target instanceof Element)) return;
+  const text = 'textarea, select, [contenteditable="true"], input:not([type=button],[type=submit],[type=checkbox],[type=radio],[type=reset],[type=file],[type=range])';
+  if (e.target.closest(text)) return;
+  let el = e.target;
+  while (el && !(el.hasAttribute('tabindex') && !el.disabled)) el = el.parentElement;
+  e.preventDefault();
+  if (el) el.focus({ preventScroll: true });
+  else if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+})`;
+
 /** A browser context at a view (desktop 1280 / phone 390) and theme (light / dark), logged in when cookies are given. */
 export async function context(browser, base, { view = 'desktop', theme = 'light', cookies } = {}) {
+  const { isMobile, ...rest } = VIEWS[view];
   const ctx = await browser.newContext({
-    ...VIEWS[view],
+    ...rest,
+    ...(isMobile && process.env.HUNT_ENGINE !== 'firefox' ? { isMobile } : {}), // Firefox has no mobile emulation
     colorScheme: theme,
     locale: 'en-GB',
     timezoneId: 'UTC',
@@ -116,6 +136,7 @@ export async function context(browser, base, { view = 'desktop', theme = 'light'
   });
   if (cookies) await ctx.addCookies(cookies);
   await ctx.addInitScript(TRACKER);
+  if (process.env.HUNT_SAFARI_FOCUS) await ctx.addInitScript(SAFARI_FOCUS);
   return ctx;
 }
 
