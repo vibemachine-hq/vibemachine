@@ -2094,7 +2094,10 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
    commit ids in `<root>/<slug>/tracked-heads.json`) and writes `state.json` (`cloned: true`). Attachments, worktree
    context (repo map, code search), the project image's `.vibemachine/` and host setup scripts then read the clone as
    before. A **kept session** (an interactive turn, a resume, a takeover of it) has `state.json` and keeps its clone:
-   no plan, nothing cloned or fetched; only a new session clones. SSH repos clone in the run through the proxy too
+   no plan, nothing cloned or fetched; only a new session clones. It goes on with the repos it has (VM-2474): one added
+   to the project since its first start is left out with a workspace note (`vibem repo clone` reads it), one whose folder
+   changed in the project stays where the session cloned it (`state.json` keeps each repo's `path`), and a renamed one
+   keeps its clone. SSH repos clone in the run through the proxy too
    (task VM-961, §4.2 read proxy).
    *Stalled clones (task VM-1560):* the script runs every git command with `--progress` under a no-progress watchdog:
    `VIBEM_CLONE_STALL_S` (default 120) seconds without a byte from git kill git with its process group and fail the

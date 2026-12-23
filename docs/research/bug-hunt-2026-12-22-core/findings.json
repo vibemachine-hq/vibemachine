@@ -6067,7 +6067,7 @@
   "priority": "2",
   "where": "packages/node/src/workspace.ts prepareInRun() (`if (state) continue` skips the clone of the new repo), writeSessionConfig() (`git -C <missing folder> config remote.origin.pushurl`), prepareSession() (a repo cloned at a resume is not written to state.json, so the next resume runs `git remote add origin` in it again); packages/master/src/runs/dispatch.ts resume() sends the project's repos of today",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/salv-resume-after-repo-added.test.ts"
+   "packages/node/src/workspace-kept-repos.test.ts"
   ],
   "fail": "a session whose run cloned the repos resumes after a repo was added to the project\nAssertionError: expected 'git config failed: fatal: cannot change to .../sessions/CHAT1/ws/api: No such file or directory' to be null\na session whose repos the node cloned resumes twice after a repo was added to the project\nAssertionError: expected [ null, 'git remote failed: error: remote origin already exists.' ] to deeply equal [ null, null ]",
   "reach": "1. A chat, a controller or a run kept on a limit sleeps. 2. Somebody adds a code repo to the project (Project > Repos, `vibem repo add`, a controller creating one for a new service). 3. The next message wakes the session: the master sends all repos of today, the node finds a session state without the new one. Runs clone their repos in their own container by default, so the first wake-up fails; where the node clones them, the second.",

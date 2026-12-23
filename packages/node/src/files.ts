@@ -197,21 +197,24 @@ export class FileBrowser {
     }
     const session = req.source.session;
     if (!SAFE_NAME.test(session)) throw new FilesError('invalid', 'invalid session id');
-    const rel = repo.path.split('/').filter((x) => x && x !== '.');
-    if (rel.includes('..')) throw new FilesError('invalid', 'invalid repo path');
     const sessionDir = join(project, 'sessions', session);
+    const state = await readFile(join(sessionDir, 'state.json'), 'utf8')
+      .then((s) => JSON.parse(s) as { repos?: { name: string; base: string; path?: string }[] })
+      .catch(() => null);
+    const kept = state?.repos?.find((r) => r.name === repo.name);
+    // Where the session cloned it, also after the repo's folder changed in the project (VM-2474).
+    const path = kept?.path ?? repo.path;
+    const rel = path.split('/').filter((x) => x && x !== '.');
+    if (rel.includes('..')) throw new FilesError('invalid', 'invalid repo path');
     const dir = join(sessionDir, 'ws', ...rel);
     if (!(await stat(join(dir, '.git')).catch(() => null))) {
       throw new FilesError('not_found', 'the session worktree is gone (the run ended and its workspace was released)');
     }
     // The run owns everything below ws: a repo path it turned into a symlink would lead elsewhere on the node.
     if ((await realpath(dir)) !== join(await realpath(join(sessionDir, 'ws')), ...rel)) {
-      throw new FilesError('forbidden', `${repo.path} points outside the session workspace`);
+      throw new FilesError('forbidden', `${path} points outside the session workspace`);
     }
-    const state = await readFile(join(sessionDir, 'state.json'), 'utf8')
-      .then((s) => JSON.parse(s) as { repos?: { name: string; base: string }[] })
-      .catch(() => null);
-    return { dir, commit: null, sessionBase: state?.repos?.find((r) => r.name === repo.name)?.base ?? null };
+    return { dir, commit: null, sessionBase: kept?.base ?? null };
   }
 
   /**
