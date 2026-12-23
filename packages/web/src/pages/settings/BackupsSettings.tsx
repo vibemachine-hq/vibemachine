@@ -22,6 +22,7 @@ import { ago, fullTime, plural } from '../../ui/format.js';
 import { Card, CardHeader, Pill, StatusPill } from '../../ui/kit.js';
 import { bytes } from '../containers/model.js';
 import { Button, Dialog } from '../controls.js';
+import { MoveMasterCard } from './MoveMasterCard.js';
 
 export const BACKUPS_KEY = ['backups'] as const;
 
@@ -191,6 +192,7 @@ export function BackupsSettings({ rows, editing }: { rows: readonly ConfigRow[];
         </Card>
       ) : null}
       {!forbidden && data?.dir ? <RestoreCard path={data.items[0]?.path ?? null} dir={data.dir} /> : null}
+      <MoveMasterCard refused={forbidden ? 'Only the owner exports and imports the settings.' : null} />
       {choosing ? (
         <BackUpDialog
           busy={start.isPending}

@@ -903,9 +903,9 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   goes `backlog` → `ready` (note "Follow-up fired: …"), while a `controller` one stays in the backlog with that note
   and the project controller gets a message (held for its usage limit like any) to do it and close the task (only
   while the task is still in the backlog). Nobody sends that message again, so when the controller cannot take it
-  now — its session is queued or starting, or a fresh one is refused (no node) — it is held the same way and goes in
-  once a controller session runs (`run.started`) or at the queue's next retry (VM-2018; also a chat follow-up's
-  instruction, VM-1002). A follow-up that can no longer be acted on is `cancelled` (VM-1792/1793,
+  now — its session is queued or starting, asleep on a node that is away (VM-2226), or a fresh one is refused (no
+  node) — it is held the same way and goes in once a controller session runs (`run.started`), a node connects or at the
+  queue's next retry (VM-2018; also a chat follow-up's instruction, VM-1002, and a progress card's outcome). A follow-up that can no longer be acted on is `cancelled` (VM-1792/1793,
   event `followup.cancelled {followup, task, note}`): its own task was cancelled, done or deleted, or its trigger can
   never hold — the trigger task was cancelled or deleted, the inbox item is gone or closed without an answer (then its
   task stays in the backlog with a note "Follow-up cancelled: …"). Unknown
@@ -3825,7 +3825,8 @@ event's `data.placement`.
   while the master was down or the session slept still fires. When the condition holds the master answers the request
   `{fired_at, met: true, note}` — stored first — and delivers `[follow-up <id> fired] <title> → <what happened>`, the
   instruction and how to report back, through the input path: a sleeping session wakes, a refreshed controller's
-  current session gets it. A condition that can no longer hold (the task cancelled, the run ended without a push, the
+  current session gets it. A controller that cannot take it now gets it from its queue (§4.3); a chat has no queue, so
+  what did not reach an open chat is sent again every 30 s until it does (`delivered_to` set, VM-2226). A condition that can no longer hold (the task cancelled, the run ended without a push, the
   run, item or job gone) fires with `met: false` (`cannot happen`). Nobody answers one (409 `not_answerable`); it
   expires after 7 days by default, or an hour after its time (at most 30 days), and an expired one tells the session
   (`[follow-up <id> expired] …`). The session records what it did with `vibem chat follow-up result <id> "<line>"
@@ -5626,9 +5627,18 @@ the settings again; one restricted to projects not here yet is created **disable
 global prompt with another body gets a new version; rows of a name that exists stay; pipelines arrive disabled; node
 settings apply to a joined node of that name (else `skipped`: join it, import again). The config merges into this
 master's (the archive wins per key) and is applied last, after the integrations it may name (notification
-channels); a refused config is a note, the rest stays imported. The dry run reports the same (config
-changes as `path: before → after`). Order on a fresh master: secrets → settings → projects → settings again (for
-restrictions and nodes). References to projects or nodes by id inside automations or schedules are kept as they are.
+channels); a refused config is a note (`config` is then empty), the rest stays imported. The dry run reports the same (config
+changes as `path: before → after`). Order on a fresh master: projects → secrets → settings (secrets find their
+projects by slug, integrations restricted to projects need them), then the settings again once the nodes joined;
+projects on an external git provider wait for its integration (INSTALL "Moving to a new install"). References to projects or nodes by id inside automations or schedules are kept as they are.
+
+Web UI (task VM-2823): Settings › Updates & backups › **Move to another master** (expert mode) names the three files of
+a move in that order, with links to the projects and the secrets, **Export settings** (one file, secret names only) and
+**Import settings…**: the picked file (`.json` or `.json.gz`) is dry-run at once and the plan shown — config keys before
+and after, items to create, to update and skipped with the reason, what stays, missing secrets with **Add** for each
+(the plan is then made again) — and nothing changes before **Import**. A project archive, a secrets file, any other file
+and a newer format are refused in the browser with the reason. `/settings/updates?import=settings` opens the import in
+both modes; the setup wizard's AI account step links to it.
 
 ### 17.17 Context providers
 Context assembly (§6.3) asks registered `ContextProvider`s for task-relevant snippets within the token budget:

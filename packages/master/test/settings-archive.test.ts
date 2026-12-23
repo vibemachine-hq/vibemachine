@@ -165,6 +165,17 @@ describe('master settings export / import (VM-1543)', () => {
     expect(again.body.config).toEqual([]);
   });
 
+  it('a refused config is a note and not listed as imported; the rest is imported (VM-2823)', async () => {
+    const archive = (await src.call<SettingsArchive>('GET', '/settings/export')).body;
+    archive.config = { workflow: { max_dev_runs: 'many' } };
+    archive.entities.prompts = [{ name: 'house-rules', body: 'Be brief.\n' }];
+    const done = await dst.call<SettingsImportResult>('POST', '/settings/import', { archive });
+    expect(done.body.config).toEqual([]);
+    expect(done.body.notes).toContainEqual(expect.stringMatching(/^the config was not imported: /));
+    expect(done.body.items).toContainEqual({ entity: 'prompts', name: 'house-rules', action: 'created' });
+    expect(dst.db.repos.config.get()?.data ?? {}).not.toHaveProperty('workflow');
+  });
+
   it('never carries danger switches and is owner only', async () => {
     src.db.repos.config.put({ permissions_presets: { allow_all: '2099-01-01T00:00:00Z' } } as never);
     const archive = (await src.call<SettingsArchive>('GET', '/settings/export')).body;

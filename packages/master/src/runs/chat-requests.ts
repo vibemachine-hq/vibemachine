@@ -148,6 +148,8 @@ export class ChatRequests {
   private readonly resolving = new Set<string>();
   /** Follow-ups being fired or expired right now (one at a time per request). */
   private readonly firing = new Set<string>();
+  /** Resolved requests whose message is on its way to the session, so a retry does not send it twice. */
+  private readonly delivering = new Set<string>();
   private sweepTimer: ReturnType<typeof setInterval> | undefined;
   private sweepMs = 30_000;
   /** Timers of follow-ups whose time comes before the next sweep, by request id. */
@@ -903,15 +905,7 @@ export class ChatRequests {
       });
       if (!done) return;
       this.publish(done, run, 'system', `finished: ${done.summary}`);
-      const to = await this.deps.deliver(
-        run,
-        this.project(run),
-        this.carried(chatRequestMessage(req, value), req, run),
-        'system',
-        undefined,
-        linkOf(req),
-      );
-      this.deps.repos.chatRequests.delivered(req.id, to.id);
+      await this.deliverResolved(done, run);
     } catch (err) {
       this.deps.log?.('progress card not finished', {
         request_id: id,
@@ -957,9 +951,39 @@ export class ChatRequests {
     this.dueTimers.set(req.id, timer);
   }
 
-  /** Checks every waiting follow-up once. */
+  /** Delivers the outcome of a request the master resolved itself to its session, and records where it went. */
+  private async deliverResolved(req: ChatRequest, run: Run): Promise<void> {
+    if (this.delivering.has(req.id)) return;
+    this.delivering.add(req.id);
+    try {
+      const text =
+        req.state === 'expired'
+          ? followUpExpiredMessage(req)
+          : this.carried(chatRequestMessage(req, req.answer ?? {}), req, run);
+      const to = await this.deps.deliver(run, this.project(run), text, 'system', undefined, linkOf(req));
+      this.deps.repos.chatRequests.delivered(req.id, to.id);
+    } finally {
+      this.delivering.delete(req.id);
+    }
+  }
+
+  /**
+   * Chats have no queue for messages they cannot take now (a controller's are held in `controller_pending`): what did
+   * not reach an open chat, e.g. asleep on a node that is away, is sent again until it does (VM-2226).
+   */
+  private async retryUndelivered(): Promise<void> {
+    for (const req of this.deps.repos.chatRequests.listUndelivered()) {
+      const run = this.deps.repos.runs.get(req.run_id) as Run | undefined;
+      if (!run || run.mode !== 'chat' || TERMINAL_RUN_STATUSES.has(run.status)) continue;
+      // The first failure was logged; this one is tried again with the next sweep.
+      await this.deliverResolved(req, run).catch(() => undefined);
+    }
+  }
+
+  /** Checks every waiting follow-up once, and sends again what a chat could not take before. */
   async sweepFollowUps(): Promise<void> {
     if (!this.deps.followUps) return;
+    await this.retryUndelivered();
     for (const req of this.deps.repos.chatRequests.listPending('follow_up')) {
       await this.checkFollowUp(req.id);
       this.armFollowUp(req);
@@ -998,15 +1022,7 @@ export class ChatRequests {
       });
       if (!done) return;
       this.publish(done, run, 'system', `fired: ${value.note}`);
-      const to = await this.deps.deliver(
-        run,
-        this.project(run),
-        this.carried(chatRequestMessage(req, value), req, run),
-        'system',
-        undefined,
-        linkOf(req),
-      );
-      this.deps.repos.chatRequests.delivered(req.id, to.id);
+      await this.deliverResolved(done, run);
     } catch (err) {
       this.deps.log?.('follow-up not fired', {
         request_id: id,
@@ -1143,15 +1159,12 @@ export class ChatRequests {
     this.publish(done, run, 'system', summary);
     // A follow-up that expired tells its session (VM-1002): it waited for something that did not happen.
     if (done.kind === 'follow_up' && state === 'expired') {
-      void this.deps
-        .deliver(run, this.project(run), followUpExpiredMessage(done), 'system', undefined, linkOf(done))
-        .then((to) => this.deps.repos.chatRequests.delivered(done.id, to.id))
-        .catch((err: unknown) =>
-          this.deps.log?.('follow-up expiry not delivered', {
-            request_id: done.id,
-            error: err instanceof Error ? err.message : String(err),
-          }),
-        );
+      void this.deliverResolved(done, run).catch((err: unknown) =>
+        this.deps.log?.('follow-up expiry not delivered', {
+          request_id: done.id,
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
     }
     return done;
   }

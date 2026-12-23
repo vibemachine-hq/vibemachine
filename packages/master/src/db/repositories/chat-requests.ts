@@ -1,6 +1,6 @@
 /** Chat requests of controller and chat sessions (task VM-994). */
 import type { ChatRequest, ChatRequestKind, ChatRequestState } from '@vibem/shared';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { chatRequests } from '../schema.js';
 import type { RepoContext } from './context.js';
 
@@ -69,6 +69,29 @@ export function chatRequestsRepository({ db, newId, now }: RepoContext) {
         .from(chatRequests)
         .where(and(eq(chatRequests.state, 'pending'), eq(chatRequests.kind, kind)))
         .orderBy(asc(chatRequests.created_at), asc(chatRequests.id))
+        .all()
+        .map(row);
+    },
+
+    /**
+     * What the master resolved itself (a fired or expired follow-up, a finished progress card) and could not deliver
+     * to its session, oldest first (VM-2226).
+     */
+    listUndelivered(): ChatRequest[] {
+      return db
+        .select()
+        .from(chatRequests)
+        .where(
+          and(
+            isNull(chatRequests.delivered_to),
+            eq(chatRequests.resolved_by, 'system'),
+            or(
+              and(eq(chatRequests.kind, 'follow_up'), inArray(chatRequests.state, ['answered', 'expired'])),
+              and(eq(chatRequests.kind, 'progress'), eq(chatRequests.state, 'answered')),
+            ),
+          ),
+        )
+        .orderBy(asc(chatRequests.resolved_at), asc(chatRequests.id))
         .all()
         .map(row);
     },

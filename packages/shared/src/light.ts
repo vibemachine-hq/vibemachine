@@ -13,7 +13,14 @@ export * from './suggest.js';
 export * from './wait.js';
 export * from './api/call-context.js';
 export { ROUTE_MANIFEST, type RouteMeta } from './api/manifest.js';
-export { PROJECT_ARCHIVE_PARTS, SETTINGS_ARCHIVE_FORMAT, parseArchiveParts } from './schemas/archive-parts.js';
+export {
+  PROJECT_ARCHIVE_PARTS,
+  SETTINGS_ARCHIVE_FORMAT,
+  SETTINGS_ARCHIVE_MAX_BYTES,
+  SETTINGS_ARCHIVE_VERSION,
+  SETTINGS_CONFIG_REFUSED,
+  parseArchiveParts,
+} from './schemas/archive-parts.js';
 export { TASK_ACTIONS } from './schemas/task-actions.js';
 export * from './schemas/run-profile-core.js';
 export {

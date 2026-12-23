@@ -448,6 +448,8 @@ export class RunService {
   /** The controller queue's delivery timer (task VM-645); only armed once {@link startPendingDelivery} ran. */
   private pendingTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingArmed = false;
+  /** The running delivery pass ({@link deliverPending}); the next one waits for it. */
+  private delivering: Promise<unknown> = Promise.resolve();
   /** Stops listening for accounts that become usable (VM-1418), set while the delivery is armed. */
   private pendingUnsubscribe: (() => void) | null = null;
   private startedUnsubscribe: (() => void) | null = null;
@@ -2676,13 +2678,15 @@ export class RunService {
    * A message to a session by its run (`POST /runs/:id/input`, live answers): for a controller session whose account
    * is at its usage limit it goes through {@link controllerSend} — held and delivered after the reset, with the
    * inbox item it answers (task VM-659) — instead of a turn that fails and loses it. Everything else is {@link input}.
+   * `hold_if_unavailable` (VM-2226): a message nobody sends again that the controller session cannot take now (asleep
+   * on a node that is away, still starting) is held in the same queue instead of refused; see {@link controllerSend}.
    */
   async controllerInput(
     run: Run,
     text: string,
     actor: string,
     attachments: AttachmentInput[] = [],
-    opts: { item_id?: string | null; meta?: JsonObject } = {},
+    opts: { item_id?: string | null; meta?: JsonObject; hold_if_unavailable?: boolean } = {},
   ): Promise<Run> {
     const limited =
       run.mode === 'controller' &&
@@ -2690,9 +2694,25 @@ export class RunService {
       !!this.opts.repos.controllerPending &&
       !!run.account_id &&
       accountLimit(this.opts.repos.accounts?.get(run.account_id), this.now()) !== null;
-    if (!limited) return this.input(run, text, actor, attachments, undefined, opts.meta);
     const project = this.projectOf(run);
     const chat = run.chat_id ?? null;
+    if (!limited) {
+      try {
+        return await this.input(run, text, actor, attachments, undefined, opts.meta);
+      } catch (err) {
+        const why = opts.hold_if_unavailable && run.mode === 'controller' && !run.takeover ? unavailable(err) : null;
+        if (!why || !this.opts.repos.controllerPending) throw err;
+        const message: TurnMessage = {
+          text: withDroppedFiles(text, attachments),
+          actor,
+          item_id: opts.item_id ?? null,
+          created_at: new Date(this.now()).toISOString(),
+        };
+        const current = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
+        this.holdUnavailable(project, [message], why, current, chat);
+        return current;
+      }
+    }
     // Only the project's current controller session: an older one is not where held messages go.
     if (this.controllerOf(project, chat)?.id !== run.id) {
       return this.input(run, text, actor, attachments, undefined, opts.meta);
@@ -3073,6 +3093,11 @@ export class RunService {
     this.armPending();
   }
 
+  /** A node connected (VM-2226): messages held because no session could take them are tried again now. */
+  nodeConnected(): void {
+    if (this.opts.repos.controllerPending?.list().some((m) => !m.limited_until)) this.armPending(0);
+  }
+
   stopPendingDelivery(): void {
     this.pendingArmed = false;
     this.pendingUnsubscribe?.();
@@ -3102,9 +3127,16 @@ export class RunService {
 
   /**
    * Delivers what is held for each controller whose limit is over (task VM-645): one message per controller, oldest
-   * first, into its session (resumed) or a fresh one. Returns how many messages went out.
+   * first, into its session (resumed) or a fresh one. Returns how many messages went out. One pass at a time: a node or
+   * session that comes up during a pass must not send the same messages again (VM-2226).
    */
-  async deliverPending(): Promise<number> {
+  deliverPending(): Promise<number> {
+    const pass = this.delivering.then(() => this.deliverHeldPass());
+    this.delivering = pass.catch(() => undefined);
+    return pass;
+  }
+
+  private async deliverHeldPass(): Promise<number> {
     const store = this.opts.repos.controllerPending;
     if (!store) return 0;
     let sent = 0;
