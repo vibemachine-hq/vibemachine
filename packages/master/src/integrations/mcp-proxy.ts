@@ -4,7 +4,8 @@
  * `${VIBEM_API}/api/v1/integrations/<id>/mcp` with their own session token; the master forwards each JSON-RPC message
  * to the remote server (Streamable HTTP) with the integration's credential added, so the token never enters a run
  * container. Tools are filtered by the toggle's allowlist and, unless `write_tools` is on and the caller's permissions
- * allow writes, to tools the server annotates read-only; every tool call is rate-limited and audited like an op.
+ * allow writes, to tools the server annotates read-only; every tool call is rate-limited and audited like an op, and
+ * so is every other message that can bring the server's text (resources, prompts, …; only without a tool allowlist).
  *
  * A stdio server (task VM-1058) runs in a memory-capped sidecar container on a node instead, outside every run
  * container, with the credential in its env: the proxy forwards each message over the node channel (`mcp.sidecar`) to
@@ -38,6 +39,32 @@ const UPSTREAM_TIMEOUT_MS = 60_000;
 const ANSWER_MAX = 4 * 1024 * 1024;
 /** JSON-RPC "invalid params": a tool the caller may not use. */
 const TOOL_REFUSED = -32602;
+/**
+ * Messages every client sends to connect and to see what a server has: forwarded without a rate check or a record.
+ * Everything else but a notification counts as a call, methods this list does not know included.
+ */
+const HOUSEKEEPING: ReadonlySet<string> = new Set([
+  'initialize',
+  'ping',
+  'logging/setLevel',
+  'tools/list',
+  'resources/list',
+  'resources/templates/list',
+  'prompts/list',
+]);
+/** Lists of what only a server without a tool allowlist serves, with the field that holds the entries. */
+const UNLISTED: Readonly<Record<string, string>> = {
+  'resources/list': 'resources',
+  'resources/templates/list': 'resourceTemplates',
+  'prompts/list': 'prompts',
+};
+/** Caller-given text for an audit entry: one line (merge cards are read back by line), bounded. */
+const auditText = (v: unknown, max: number): string =>
+  (typeof v === 'string' ? v : '')
+    .replace(/[\s\p{Cc}]+/gu, ' ')
+    .trim()
+    .slice(0, max);
+
 /** A stdio sidecar without messages for this long is stopped on its node (the next message starts it again). */
 export const MCP_SIDECAR_IDLE_S = 600;
 
@@ -271,21 +298,35 @@ export class IntegrationMcpProxy {
     headers: { session?: string | undefined; protocol?: string | undefined },
     projectId: string | null,
   ): Promise<Answer> {
-    if (msg.method !== 'tools/call') return this.forward(row, msg, headers, writes);
+    const method = msg.method;
+    // Without a method it is the client's answer to the server.
+    if (method === undefined || method === null) return this.forward(row, msg, headers, writes);
+    if (typeof method !== 'string') return this.refuse(msg, 'the method must be a string');
+    if (HOUSEKEEPING.has(method) || method.startsWith('notifications/')) {
+      return this.forward(row, msg, headers, writes);
+    }
+    const isTool = method === 'tools/call';
     const tool = typeof msg.params?.name === 'string' ? msg.params.name : '';
     // A third-party server's answer is text from outside unless the owner trusts it (VM-1306): recorded per call,
     // so a run that read it has its merge held (VM-856).
     const entry = {
       integration: row.name,
       integration_id: row.id,
-      op: `mcp:${tool}`,
-      target: null,
+      op: `mcp:${isTool ? tool : auditText(method, 100)}`,
+      target: isTool ? null : auditText(msg.params?.uri ?? msg.params?.name, 300) || null,
       untrusted: !toggleOf(row).trusted_answers,
     };
     const started = Date.now();
-    if (!this.toolAllowed(row, tool, writes)) {
+    // A tool allowlist names all a caller may use: nothing else of the server is served then.
+    const allowed = isTool ? this.toolAllowed(row, tool, writes) : toggleOf(row).tool_allowlist.length === 0;
+    if (!allowed) {
       this.deps.ops.audit(caller, actor, entry, projectId, 'refused', 0);
-      return this.refuse(msg, `tool ${tool} is not available through integration ${row.name}`);
+      return this.refuse(
+        msg,
+        isTool
+          ? `tool ${tool} is not available through integration ${row.name}`
+          : `integration ${row.name} serves only the tools of its allowlist, not ${auditText(method, 100)}`,
+      );
     }
     try {
       this.deps.ops.rateCheck(caller);
@@ -334,6 +375,10 @@ export class IntegrationMcpProxy {
     let answer = JSON.parse(scrub(JSON.stringify(sent.raw))) as { result?: { tools?: unknown[] } } | null;
     if (msg.method === 'tools/list' && answer?.result && Array.isArray(answer.result.tools)) {
       answer = { ...answer, result: { ...answer.result, tools: this.filterTools(row, answer.result.tools, writes) } };
+    }
+    const unlisted = msg.method ? UNLISTED[msg.method] : undefined;
+    if (unlisted && answer?.result && toggleOf(row).tool_allowlist.length > 0) {
+      answer = { ...answer, result: { ...answer.result, [unlisted]: [] } };
     }
     return { status: 200, body: answer, session: sent.session };
   }

@@ -948,7 +948,8 @@ enough left. Polled pushes are `repo.pushed` events with `data.via: "poll"`.
 "MCP for agents" (task VM-821): `PATCH /integrations/:ref {mcp {enabled, server?, modes?, tool_allowlist?, write_tools?, trusted_answers?}}`
 (owner; also on create) — `server` is required to enable (400), `modes` default `dev, test, controller, chat` (session modes only: a `research` or `design` given or stored stands for `dev`, VM-1903),
 `write_tools` default false; `trusted_answers` (default false, owner only even where permissions open the toggle: 403
-otherwise; VM-1306): off, every proxied tool call is audited with `untrusted: true` and a run that got an answer (`ok`,
+otherwise; VM-1306): off, every proxied tool call (and every other call that brings the server's text, such as `resources/read` and
+`prompts/get`; a set `tool_allowlist` refuses those) is audited with `untrusted: true` and a run that got an answer (`ok`,
 `tool_error` or `error`) has its merge held for the owner (VM-856); a migrated row whose toggle maps the built-in `gitea` catalog entry keeps working without a
 server. Enabled, the integration's allowed projects get a generated MCP entry `integration-<name>` (`source:
 integration:<name>`, http, url `${VIBEM_API}/api/v1/integrations/<id>/mcp` — the node puts the run's master URL there —
