@@ -6684,3 +6684,11 @@ After reporting a finished task the sync recorded its issue as closed without lo
 to Done, the next pass took the open issue for reopened and brought the task back. The sync now reads the issue after the
 report (one request per finished task) and keeps the link open when the issue is. It does not walk the workflow through
 the steps between: each may notify people or need fields, so the task asks the owner to close the issue by hand.
+
+### 2026-12-23 — The clean-up at node start does not depend on Docker (VM-2494)
+
+One failed Docker call skipped all of it until the node's next start. Each runtime now has its own part, and only that
+part waits. Docker is asked every 5 s for 10 min: Docker Desktop needs minutes after a login, and a machine without
+Docker should not be asked for ever. Lost host runs do not wait, since their task may start again meanwhile. Their
+uncommitted work still needs a container, so it is tried once more as soon as Docker answers. Where a runtime never
+answers, leftover session dirs stay: one may belong to a session the node cannot see.

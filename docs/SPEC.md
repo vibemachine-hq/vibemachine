@@ -476,7 +476,11 @@ one project.
   the runtime (task 36/39). Docker runs and host runs outlive their node process (re-adopted at the next start, VM-1661,
   VM-1673, §6.1 step 4): at start a node removes its other orphan run/job containers and units, the session dirs of runs without a running
   container and treats spooled transcripts of earlier runs as closed (replayed, then deleted once acknowledged; task
-  274). **Lost runs' work is salvaged first (task VM-155,
+  274). **A runtime that does not answer at the start (VM-2494)** — Docker comes up after a native node, or the machine
+  has none — holds up only its own part: idle sessions are kept, host units reaped and lost host runs salvaged at once.
+  The rest (re-adoption, containers, lost Docker runs and terminals) is tried every 5 s until the runtime answers, for
+  10 min; then lost runs and terminals are salvaged without it (commits are pushed, uncommitted work waits for the usual
+  retries). Leftover session dirs are removed only once every runtime has told what still runs. **Lost runs' work is salvaged first (task VM-155,
   owner 2026-11-30):** while a run's session lives the node keeps its bookkeeping (`<data>/terminals/runs/<id>.json`:
   the run's repos and prepared checkout, never secrets). At the next start the node first asks the master for git credentials with
   `secrets.request` on the run: the master answers only for a run `lost` on that node within 7 days, with fresh

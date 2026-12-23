@@ -404,6 +404,8 @@ export interface RunExecutorOptions {
   salvageRetryMs?: readonly number[];
   /** When a kept terminal or run is tried again: after its first failure, then after each later one (default 1 min, 1 h). */
   keptTerminalRetryMs?: readonly [number, number];
+  /** How often and how many times the clean-up at start asks a runtime that does not answer (VM-2494; tests). */
+  cleanUpRetry?: { every: number; tries: number };
   /** How long a run waits for its node-login account (default 60 s). */
   accountWaitMs?: number;
   /** How often a running Codex session's rollout is read for usage and account windows (VM-1984; default 30 s). */
@@ -651,6 +653,16 @@ export class RunExecutor {
   private readonly runSalvages = new Map<string, { resumed: AbortController; done: Promise<void> }>();
   /** The next try of runs whose work is not saved yet (VM-2283). */
   private readonly salvageTimers = new Map<string, NodeJS.Timeout>();
+  /**
+   * Sessions this process works on. Live, not a snapshot (VM-1299): the clean-up at start takes a while and the node is
+   * already connected, so a run the master dispatches meanwhile is active — still cloning, no container yet — and its
+   * session dir must stay.
+   */
+  private readonly live = new LiveIds(() => [...this.active.keys(), ...this.scripts, ...this.sharedScripts.keys()]);
+  /** Runtimes that did not answer {@link adoptRuns} (VM-2494): asked again before their orphans are removed. */
+  private readonly unlisted = new Set<Runtime>();
+  /** The next pass of the clean-up after the previous node process (VM-2494). */
+  private cleanUpTimer: NodeJS.Timeout | undefined;
   /** Gets what a salvaged terminal pushed (the terminal manager reports it to the master, task 498). */
   private terminalEnded: ((end: SalvagedTerminal) => void) | undefined;
   private readonly now: () => number;
@@ -867,83 +879,167 @@ export class RunExecutor {
   }
 
   /**
-   * Removes managed run containers without a live session here (after a node restart nothing is live, so every
-   * leftover `vibem-run-*` goes; task 269), then leftover session dirs (task 274). Runtimes without the capability
-   * keep their containers. Returns the run ids of the removed containers.
+   * Cleans up after the previous node process: removes managed run containers and host units without a live session
+   * here (after a node restart nothing is live, so every leftover `vibem-run-*` goes; task 269), keeps its idle
+   * sessions, salvages its lost runs and terminals, then removes leftover session dirs (task 274). Runtimes without
+   * the capability keep their containers. A runtime that does not answer (VM-2494: Docker starts after the node, or
+   * there is none) holds up only its own part, which is tried again in the background for a while. Returns the run ids
+   * of the containers and units removed by the first pass.
    */
   async reapOrphans(): Promise<string[]> {
-    type Reaping = Runtime & {
-      reapOrphans?: (active: ReadonlySet<string>, nodeId?: string) => Promise<{ runId: string | null }[]>;
+    clearTimeout(this.cleanUpTimer);
+    const since = Date.now();
+    // What the previous process left is read before anything else: what this process adds later is not a leftover.
+    const terminals = (await this.loadTerminalStates()).filter(
+      (t) => !this.live.has(t.spec.id) && !this.salvaging.has(t.spec.id),
+    );
+    const runs = new Set((await this.loadRunStates()).map((s) => s.run.id).filter((id) => this.leftBehind(id)));
+    const host = this.opts.hostRuntime;
+    const work: StartCleanUp = {
+      since,
+      tries: 0,
+      parts: [
+        { runtime: this.opts.runtime, host: false, done: false, running: null },
+        ...(host ? [{ runtime: host, host: true, done: false, running: null }] : []),
+      ],
+      terminals,
+      runs,
+      early: new Set(),
     };
-    const runtime = this.opts.runtime as Reaping;
-    const host = this.opts.hostRuntime as Reaping | undefined;
-    // Live, not a snapshot (VM-1299): the reaping takes a while (containers removed one by one, states read) and the
-    // node is already connected, so a run the master dispatches meanwhile is active — still cloning, no container yet
-    // — and its session dir must stay.
-    const active = new LiveIds(() => [...this.active.keys(), ...this.scripts, ...this.sharedScripts.keys()]);
-    // Workspace terminals the previous node process left open (task 498): their checkouts stay until their work is
-    // committed and pushed; their old containers go with the other orphans.
-    const leftovers = (await this.loadTerminalStates()).filter(
-      (t) => !active.has(t.spec.id) && !this.salvaging.has(t.spec.id),
-    );
-    const reaped = runtime.reapOrphans ? await runtime.reapOrphans(active, this.opts.nodeId) : [];
-    if (host?.reapOrphans) {
-      const units = await host.reapOrphans(active, this.opts.nodeId).catch((err: Error) => {
-        this.opts.log?.(`reaping host run units failed: ${err.message}`);
-        return [];
-      });
-      reaped.push(...units);
+    // Idle sessions need no runtime. One with run state too waits: its run may have died during a resumed turn.
+    await this.keepIdleSessions((id) => !runs.has(id));
+    return this.cleanUp(work);
+  }
+
+  /** One pass of {@link reapOrphans}: the parts whose runtime has not answered yet, then what they held up. */
+  private async cleanUp(work: StartCleanUp): Promise<string[]> {
+    const { every, tries } = this.opts.cleanUpRetry ?? CLEAN_UP_RETRY;
+    const reaped = (await Promise.all(work.parts.filter((p) => !p.done).map((p) => this.reapRuntime(p, work)))).flat();
+    for (const id of reaped) this.opts.log?.(`removed orphan run container of ${id}`);
+    if (this.closing.signal.aborted) return reaped;
+    const waiting = work.parts.filter((p) => !p.done);
+    const last = waiting.length === 0 || work.tries >= tries;
+    if (!last) {
+      if (work.tries === 0)
+        for (const p of waiting)
+          this.opts.log?.(`clean-up after the previous node process: ${p.error}; trying again for a while`);
+      work.tries++;
+      this.cleanUpTimer = setTimeout(() => {
+        void this.cleanUp(work).catch((err: Error) => this.opts.log?.(`orphan reaping failed: ${err.message}`));
+      }, every);
+      this.cleanUpTimer.unref?.();
+    } else {
+      for (const p of waiting)
+        this.opts.log?.(`clean-up after the previous node process: ${p.error}; going on without it`);
     }
-    for (const r of reaped) this.opts.log?.(`removed orphan run container of ${r.runId ?? '?'}`);
-    // Then the workspaces of runs that died with the previous node process (task 274). A session whose run still has a
-    // running container (another node process sharing this data dir and daemon) is kept.
-    const running = await Promise.all([runtime.list(), host ? host.list() : Promise.resolve([])]).then(
-      ([a, b]) => [...a, ...b].filter((c) => c.state === 'running' && c.runId).map((c) => c.runId!),
-      () => null,
+    const settled = (host: boolean) => last || work.parts.every((p) => p.host !== host || p.done);
+    const running = work.parts.flatMap((p) => p.running ?? []);
+    // Runs that died with the previous node process (task VM-155): their work is salvaged before the dir goes. A
+    // session whose run still has a running container (another node process sharing this data dir and daemon) is kept.
+    const states = await this.loadRunStates();
+    const lost = states.filter(
+      ({ run }) =>
+        work.runs.has(run.id) &&
+        this.leftBehind(run.id) &&
+        !running.includes(run.id) &&
+        // State files of older nodes do not say where the run ran: every runtime has to answer.
+        (run.host === undefined ? settled(false) && settled(true) : settled(run.host)),
     );
-    // Runs that died with the previous node process (task VM-155): their work is salvaged before the dir goes.
-    const lostRuns = running
-      ? (await this.loadRunStates()).filter(
-          (s) => !active.has(s.run.id) && !running.includes(s.run.id) && !this.salvaging.has(s.run.id),
+    for (const s of lost) {
+      work.runs.delete(s.run.id);
+      if (!settled(false)) work.early.add(s.run.id);
+    }
+    const terminals = settled(false) ? work.terminals.splice(0) : [];
+    // Host runs salvaged before Docker was there: the container for their uncommitted work can start now.
+    const again = settled(false)
+      ? states.filter(({ run: { id } }) => work.early.has(id) && this.salvageTimers.has(id) && !this.salvaging.has(id))
+      : [];
+    if (last) {
+      const left = new Set(work.runs);
+      for (const s of lost) left.delete(s.run.id);
+      await this.keepIdleSessions((id) => left.has(id) && this.leftBehind(id));
+    }
+    // Only when every runtime told what still runs: a dir may be the checkout of a session nobody could see.
+    if (last && work.parts.every((p) => p.running)) {
+      const keptTerminals = (await this.loadTerminalStates()).map((t) => t.spec.id);
+      const sessions = await this.opts.workspace
+        .reapSessions?.(
+          new LiveIds(() => [
+            ...this.live,
+            ...running,
+            ...terminals.map((t) => t.spec.id),
+            ...keptTerminals,
+            ...lost.map((s) => s.run.id),
+            ...this.kept.keys(),
+            ...this.salvaging,
+            ...this.salvageTimers.keys(),
+          ]),
         )
-      : [];
-    // Idle sessions of the previous node process (task VM-288): kept, so their next message resumes the same worktree
-    // and CLI conversation. A run with run state too died during a resumed turn: its salvage decides.
-    const lost = new Set(lostRuns.map((s) => s.run.id));
-    for (const k of await this.loadKeptStates()) {
-      if (active.has(k.id) || lost.has(k.id) || this.kept.has(k.id)) continue;
-      this.kept.set(k.id, k.kept);
-      this.opts.log?.(`run ${k.id}: idle session kept from the previous node process`);
-    }
-    const sessions = running
-      ? await this.opts.workspace
-          .reapSessions?.(
-            new LiveIds(() => [
-              ...active,
-              ...running,
-              ...leftovers.map((t) => t.spec.id),
-              ...lost,
-              ...this.kept.keys(),
-              ...this.salvaging,
-            ]),
-          )
-          .catch((err: Error) => {
-            this.opts.log?.(`removing leftover session dirs failed: ${err.message}`);
-            return [];
-          })
-      : [];
-    if (sessions?.length) this.opts.log?.(`removed ${sessions.length} leftover session dir(s): ${sessions.join(', ')}`);
-    // Old shared repo mirrors (before VM-955): gone once no kept session borrows from them.
-    if (running) {
+        .catch((err: Error) => {
+          this.opts.log?.(`removing leftover session dirs failed: ${err.message}`);
+          return [];
+        });
+      if (sessions?.length)
+        this.opts.log?.(`removed ${sessions.length} leftover session dir(s): ${sessions.join(', ')}`);
+      // Old shared repo mirrors (before VM-955): gone once no kept session borrows from them.
       const mirrors = await this.opts.workspace.removeLegacyMirrors?.().catch((err: Error) => {
         this.opts.log?.(`removing old repo mirrors failed: ${err.message}`);
         return [];
       });
       if (mirrors?.length) this.opts.log?.(`removed ${mirrors.length} old repo mirror dir(s): ${mirrors.join(', ')}`);
     }
-    for (const t of leftovers) void this.salvageTerminal(t);
-    for (const s of lostRuns) void this.salvageRun(s);
-    return reaped.map((r) => r.runId ?? '?');
+    for (const t of terminals) void this.salvageTerminal(t);
+    for (const s of [...lost, ...again]) void this.salvageRun(s);
+    return reaped;
+  }
+
+  /** The part of one runtime: its orphans go, then it tells which sessions still run. Not done when it fails. */
+  private async reapRuntime(part: CleanUpPart, work: StartCleanUp): Promise<string[]> {
+    const runtime = part.runtime as Runtime & {
+      reapOrphans?: (
+        active: ReadonlySet<string>,
+        nodeId?: string,
+        before?: number,
+      ) => Promise<{ runId: string | null }[]>;
+    };
+    try {
+      // It did not answer when its runs were to be re-adopted: that comes first, or they would go as orphans.
+      if (this.unlisted.has(runtime)) {
+        await runtime.list();
+        await this.adoptRuns(runtime);
+      }
+      // A later pass leaves alone what this process started meanwhile.
+      const reaped =
+        (await runtime.reapOrphans?.(this.live, this.opts.nodeId, ...(work.tries > 0 ? [work.since] : []))) ?? [];
+      part.running = await this.runningIn(runtime);
+      part.done = true;
+      return reaped.map((r) => r.runId ?? '?');
+    } catch (err) {
+      part.error = `${runtime.name}: ${(err as Error).message}`;
+      part.running = await this.runningIn(runtime).catch(() => null);
+      return [];
+    }
+  }
+
+  private async runningIn(runtime: Runtime): Promise<string[]> {
+    return (await runtime.list()).filter((c) => c.state === 'running' && c.runId).map((c) => c.runId!);
+  }
+
+  /** Whether nothing in this process deals with a run that the previous one left. */
+  private leftBehind(id: string): boolean {
+    return !this.live.has(id) && !this.salvaging.has(id) && !this.salvageTimers.has(id);
+  }
+
+  /**
+   * Idle sessions of the previous node process (task VM-288): kept, so their next message resumes the same worktree
+   * and CLI conversation.
+   */
+  private async keepIdleSessions(which: (id: string) => boolean): Promise<void> {
+    for (const k of await this.loadKeptStates()) {
+      if (this.live.has(k.id) || this.kept.has(k.id) || !which(k.id)) continue;
+      this.kept.set(k.id, k.kept);
+      this.opts.log?.(`run ${k.id}: idle session kept from the previous node process`);
+    }
   }
 
   /**
@@ -951,14 +1047,20 @@ export class RunExecutor {
    * says it could be adopted and whose labelled container of this node is still there (running, or exited while no
    * node watched it) becomes active again before the agent connects — `hello` lists it, so the master keeps it — and
    * goes on once the master hands its env ({@link adoptRun}). Everything else stays for {@link reapOrphans}: reaped and
-   * salvaged as before. Returns the adopted run ids.
+   * salvaged as before. Returns the adopted run ids. `only`: the runs of this runtime, which did not answer before
+   * (VM-2494).
    */
-  async adoptRuns(): Promise<string[]> {
+  async adoptRuns(only?: Runtime): Promise<string[]> {
     const channel = this.channel;
     if (!channel) return [];
     const states = (await this.loadRunStates()).filter(
-      (s) => s.adopt && !this.active.has(s.run.id) && typeof this.adoptRuntime(s.adopt)?.adopt === 'function',
+      (s) =>
+        s.adopt &&
+        this.leftBehind(s.run.id) &&
+        typeof this.adoptRuntime(s.adopt)?.adopt === 'function' &&
+        (!only || this.adoptRuntime(s.adopt) === only),
     );
+    if (only) this.unlisted.delete(only);
     if (states.length === 0) return [];
     const listed = new Map<Runtime, RuntimeInstance[] | null>();
     const adopted: string[] = [];
@@ -971,6 +1073,7 @@ export class RunExecutor {
           runtime,
           await runtime.list().catch((err: Error) => {
             this.opts.log?.(`listing ${runtime.name} runs for re-adoption failed: ${err.message}`);
+            this.unlisted.add(runtime);
             return null;
           }),
         );
@@ -1272,6 +1375,7 @@ export class RunExecutor {
         memory_mb: run.resources.mem_limit_mb,
         provider: run.provider,
         network: run.network,
+        host: run.runtime === 'host',
         ...(run.git_identity ? { git_identity: run.git_identity } : {}),
       },
       ws,
@@ -2759,6 +2863,7 @@ export class RunExecutor {
    * still wait for their account lease are abandoned, so none takes a lock after the node stopped (task 471).
    */
   async drain(timeoutMs = 5000): Promise<void> {
+    clearTimeout(this.cleanUpTimer);
     // Where each session's output stands (VM-1661): the next node process re-adopts it from exactly there.
     await Promise.all([...this.active.values()].map((e) => this.saveAdopt(e)));
     this.closing.abort();
@@ -5277,6 +5382,8 @@ interface TerminalState {
 interface RunState {
   run: Pick<RunStart, 'id' | 'project_id' | 'project_slug' | 'branch' | 'repos' | 'git_identity'> & {
     memory_mb: number;
+    /** Whether it is a host run (VM-2494); state files of older nodes do not say. */
+    host?: boolean;
   } & Partial<Pick<RunStart, 'provider' | 'network'>>;
   ws: PreparedWorkspace;
   /** Set while the run's Docker container runs and could be re-adopted by a later node process (VM-1661). */
@@ -5384,6 +5491,34 @@ export const LOST_RUN_WIP_SUBJECT = 'WIP from lost run';
 export interface SalvagedTerminal extends WorkspaceShellEnd {
   id: string;
   project_id: string;
+}
+
+/** A runtime that does not answer at the node's start (VM-2494) is asked every 5 s for 10 min: Docker Desktop is slow. */
+const CLEAN_UP_RETRY = { every: 5_000, tries: 120 };
+
+/** One runtime's part of the clean-up at start (VM-2494). */
+interface CleanUpPart {
+  runtime: Runtime;
+  host: boolean;
+  /** It answered: its orphans are gone and `running` is known. */
+  done: boolean;
+  /** Runs with a running session there; null when it could not be listed. */
+  running: string[] | null;
+  error?: string;
+}
+
+/** What the previous node process left (VM-2494), until every runtime answered or the tries ended. */
+interface StartCleanUp {
+  /** When it began (ms): sessions started later belong to this process. */
+  since: number;
+  tries: number;
+  parts: CleanUpPart[];
+  /** Its open workspace terminals (task 498): their work is committed and pushed. */
+  terminals: TerminalState[];
+  /** Runs with a state file nobody has looked at yet. */
+  runs: Set<string>;
+  /** Host runs salvaged while Docker did not answer. */
+  early: Set<string>;
 }
 
 /** How long a terminal whose salvage fails is kept (VM-2274), as long as the master lets a lost run be salvaged. */

@@ -29,6 +29,8 @@ export interface ContainerSummary {
   Names: string[];
   State: string;
   Labels: Record<string, string> | null;
+  /** When it was created (seconds since the epoch). */
+  Created?: number;
 }
 
 export class DockerEngine {
