@@ -36,6 +36,7 @@ import {
   type GitProvider,
   type GitProviderStatus,
   type WorkflowRunInfo,
+  type WorkflowRunsQuery,
   type CiRunInfo,
   type CheckAnnotation,
   type CiJobInfo,
@@ -798,32 +799,19 @@ export class GitHubProvider implements GitProvider {
   }
 
   /**
-   * Completed GitHub Actions workflow runs (VM-1421: `ci:<workflow>` follow-ups without a webhook), newest first, at
-   * most 30: on `branch` when given, created at or after a day before `since` and completed at or after it; failing
-   * ones with their failed jobs (one more call each).
+   * Completed GitHub Actions workflow runs (VM-1421: `ci:<workflow>` follow-ups without a webhook), newest first: on
+   * `branch` when given, created at or after a day before `since` and completed at or after it; failing ones with their
+   * failed jobs (one more call each). GitHub sorts by creation, so a long run ends behind younger ones: all pages of the
+   * time window are read (VM-2394), of one workflow when its file is named. `run` reads that run alone.
    */
-  async workflowRuns(name: string, opts: { branch?: string; since?: string } = {}): Promise<WorkflowRunInfo[]> {
+  async workflowRuns(name: string, opts: WorkflowRunsQuery = {}): Promise<WorkflowRunInfo[]> {
     const repo = await this.repoPath(name);
-    const q = new URLSearchParams({ status: 'completed', per_page: '30' });
-    if (opts.branch) q.set('branch', opts.branch);
-    // A nightly that started before `since` and finished after it still counts: look a day further back.
-    if (opts.since) q.set('created', `>=${new Date(Date.parse(opts.since) - 86_400_000).toISOString()}`);
-    const res = await this.request<{ workflow_runs?: GhWorkflowRun[] }>('GET', `${repo}/actions/runs?${q}`, {
-      allow: [403, 404],
-    });
-    if (res.status === 403) {
-      throw new GitProviderError(
-        'unauthorized',
-        'GitHub refused to list the Actions runs: the token needs Actions read access',
-        403,
-      );
-    }
-    const since = opts.since ? Date.parse(opts.since) : -Infinity;
+    const since = opts.since && !opts.run ? Date.parse(opts.since) : -Infinity;
     const out: WorkflowRunInfo[] = [];
-    for (const r of res.body?.workflow_runs ?? []) {
+    for (const r of opts.run ? await this.runById(repo, opts.run) : await this.completedRuns(repo, opts)) {
       const completed = r.updated_at ?? r.run_started_at ?? r.created_at ?? '';
       if (!r.conclusion || !completed || Date.parse(completed) < since) continue;
-      out.push({
+      const run = {
         id: String(r.id),
         event: r.event ?? '',
         ...workflowOrigin(
@@ -837,10 +825,53 @@ export class GitHubProvider implements GitProvider {
         conclusion: r.conclusion,
         url: r.html_url ?? '',
         completed_at: completed,
-        failed_jobs: r.conclusion === 'failure' ? await this.failedJobs(repo, String(r.id)) : [],
-      });
+      };
+      if (opts.wanted && !opts.wanted(run)) continue;
+      out.push({ ...run, failed_jobs: r.conclusion === 'failure' ? await this.failedJobs(repo, run.id) : [] });
     }
     return out;
+  }
+
+  private async runById(repo: string, id: string): Promise<GhWorkflowRun[]> {
+    const res = await this.request<GhWorkflowRun>('GET', `${repo}/actions/runs/${enc(id)}`, { allow: [403, 404] });
+    if (res.status === 403) throw actionsDenied('read the Actions run', 'read');
+    return res.status === 404 || !res.body ? [] : [res.body];
+  }
+
+  /** The completed runs of the time window, all pages up to {@link WORKFLOW_RUN_PAGES}, each run once. */
+  private async completedRuns(repo: string, opts: WorkflowRunsQuery): Promise<GhWorkflowRun[]> {
+    const q = new URLSearchParams({ status: 'completed', per_page: '100' });
+    if (opts.branch) q.set('branch', opts.branch);
+    // A nightly that started before `since` and finished after it still counts: look a day further back.
+    if (opts.since) q.set('created', `>=${new Date(Date.parse(opts.since) - 86_400_000).toISOString()}`);
+    let base = opts.workflow
+      ? `${repo}/actions/workflows/${enc(workflowFile(opts.workflow))}/runs`
+      : `${repo}/actions/runs`;
+    // By id: a run that completes while the pages are read moves others to the next page.
+    const runs = new Map<number, GhWorkflowRun>();
+    for (let page = 1; page <= WORKFLOW_RUN_PAGES; page++) {
+      if (page > 1) q.set('page', String(page));
+      const read = () =>
+        this.request<{ workflow_runs?: GhWorkflowRun[] }>('GET', `${base}?${q}`, { allow: [403, 404] });
+      let res = await read();
+      if (res.status === 404 && opts.workflow && page === 1) {
+        // Not a file of this repo as written (another case, a workflow whose name looks like a file): all runs.
+        base = `${repo}/actions/runs`;
+        res = await read();
+      }
+      if (res.status === 403) {
+        throw new GitProviderError(
+          'unauthorized',
+          'GitHub refused to list the Actions runs: the token needs Actions read access',
+          403,
+        );
+      }
+      const list = res.body?.workflow_runs ?? [];
+      for (const r of list) runs.set(r.id, r);
+      // Without a time window the newest page is enough.
+      if (list.length < 100 || !opts.since) break;
+    }
+    return [...runs.values()];
   }
 
   /** CI runs in any state (VM-1470: `vibem ci ls`), newest first; of one workflow and branch when given. */
@@ -1325,6 +1356,9 @@ function rateLimited(res: JsonResponse<unknown>): boolean {
     /rate limit/i.test(serverMessage(res.body))
   );
 }
+
+/** Pages of 100 runs read at most: GitHub lists no more than 1000 runs of a filtered list (VM-2394). */
+const WORKFLOW_RUN_PAGES = 10;
 
 /** A GitHub Actions workflow run as `GET /repos/:o/:r/actions/runs` lists it (the fields VM-1421 reads). */
 interface GhWorkflowRun {

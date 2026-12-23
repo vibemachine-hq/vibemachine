@@ -4220,7 +4220,7 @@
   "priority": "2",
   "where": "packages/node/src/workspace.ts:1712-1756 (assertPlainGitDir() / assertNoLinks(): any link below `.git` rejects the repo), called by importBranch() :1462 for commits(), push() and changedPaths()",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-hook-symlink-refuses-work.test.ts"
+   "packages/node/test/workspace-isolation.test.ts"
   ],
   "fail": "a linked hook does not keep the work of the run from being pushed: Expected \"pushed 1: the work of the run\", Received \"session repo /nodes/demo/sessions/RUN1/ws/.git rejected: hooks/pre-commit is not a regular file or directory\"",
   "reach": "1. The agent runs the project's setup (`make setup`, an npm `prepare` or `postinstall` script, `scripts/install-hooks.sh`) and that links the hooks from the repo into `.git/hooks`. 2. The agent commits and ends. 3. RunExecutor.postRun() calls commits(), importBranch() checks the session's `.git` and throws. 4. The branch is neither listed nor pushed; the run ends with only a git error, and the session folder is removed (VM-2283). `vibem run push` and the push of `vibem task review` go through the same check. The sibling refusal of an `[include]` in `.git/config` hits projects that tell developers to run `git config --local include.path ../.gitconfig`; that one was decided in task 338, but it costs the run its work in the same way.",

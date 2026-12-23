@@ -2588,8 +2588,16 @@ export class NodeService {
     return { id: node.id, name: node.name, removed: true, wiped: !!wipe, ...(wipe ? { wipe } : {}), notes };
   }
 
-  /** Attaches the WS of an authenticated node (`node:<id>` token). */
-  attach(nodeId: string, socket: NodeSocket, channel: NodeChannelInfo = { secure: false }): void {
+  /**
+   * Attaches the WS of an authenticated node (`node:<id>` token). `allowed` says before each message whether that token
+   * still counts; its owner closes the socket and calls {@link detach} when it does not.
+   */
+  attach(
+    nodeId: string,
+    socket: NodeSocket,
+    channel: NodeChannelInfo = { secure: false },
+    allowed: () => boolean = () => true,
+  ): void {
     const previous = this.connections.get(nodeId);
     if (previous) {
       this.connections.delete(nodeId);
@@ -2613,6 +2621,7 @@ export class NodeService {
     this.connections.set(nodeId, conn);
     socket.on('message', (data) => {
       try {
+        if (!allowed()) return;
         this.onMessage(nodeId, conn, data);
       } catch (err) {
         this.opts.onError?.(err);
@@ -2621,6 +2630,12 @@ export class NodeService {
       }
     });
     socket.on('close', () => this.dropConnection(nodeId, conn));
+  }
+
+  /** Forgets this socket's connection at once, without waiting for the node to answer the close. */
+  detach(nodeId: string, socket: NodeSocket): void {
+    const conn = this.connections.get(nodeId);
+    if (conn?.socket === socket) this.dropConnection(nodeId, conn);
   }
 
   /** Forgets a connection: pending requests fail as disconnected, tunnel streams end (socket closed or given up). */

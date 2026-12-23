@@ -6543,3 +6543,11 @@ now counts as a scheduled one only when it holds every part a scheduled one woul
 again, apart. So up to twice `keep` directories may lie there. A guard keeps the newest backup of a part that no other
 kept one has: it covers a part that just appeared or a changed `backups.parts`, where older full backups count as
 partial. Parts switched off (transcripts, registry) are not guarded, or their large old copies would never go.
+
+### 2026-12-23 — The CI poll reads as far back as a run can have started (VM-2394)
+
+GitHub lists workflow runs by creation, so a long nightly ends behind the younger runs and never was among the 30 the poll
+read. It now reads all pages of the time window (at most 1000 runs, GitHub's own limit), only the workflow's own runs when
+it is named by its file, and a pinned run by its id. To keep the calls few it records only runs something waits for and
+asks for the failed jobs of those alone; before, other runs of the page were recorded too. Naming the file is the cheaper
+form on a busy repo.

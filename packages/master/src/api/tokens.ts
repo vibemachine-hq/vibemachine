@@ -1,5 +1,6 @@
 import { filtersOf, routes, type ApiToken } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
+import type { LiveLogins } from '../auth/live-logins.js';
 import type { TokenService } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
@@ -23,6 +24,8 @@ export function registerTokenRoutes(
   deps: RegisterDeps & { repos: Pick<Repositories, 'apiTokens'> },
   tokens: TokenService,
   events?: EventBus,
+  /** Open sockets, checked again after a deletion. */
+  logins?: Pick<LiveLogins, 'recheck'>,
 ): void {
   registerRoute(api, routes.listTokens, deps, ({ query, principal }) =>
     pageList(tokens.list(), query, principal, {
@@ -63,8 +66,8 @@ export function registerTokenRoutes(
       return renamed;
     }),
   );
-  registerRoute(api, routes.deleteToken, deps, ({ params, principal, expectVersion }) =>
-    atomic(() => {
+  registerRoute(api, routes.deleteToken, deps, ({ params, principal, expectVersion }) => {
+    const deleted = atomic(() => {
       const token = deps.repos.apiTokens.get(params.id);
       if (token) expectVersion(token);
       if (!token || !tokens.delete(params.id)) throw HttpError.notFound('token not found');
@@ -76,6 +79,8 @@ export function registerTokenRoutes(
         data: { id: token.id, name: token.name, scope: token.scope },
       });
       return { ok: true as const };
-    }),
-  );
+    });
+    logins?.recheck();
+    return deleted;
+  });
 }

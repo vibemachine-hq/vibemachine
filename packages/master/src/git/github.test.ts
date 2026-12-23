@@ -744,7 +744,7 @@ describe('GitHubProvider (VM-16)', () => {
     const q = new URL(list.url).searchParams;
     expect(Object.fromEntries(q)).toEqual({
       status: 'completed',
-      per_page: '30',
+      per_page: '100',
       branch: 'develop',
       created: '>=2026-12-08T02:00:00.000Z',
     });
