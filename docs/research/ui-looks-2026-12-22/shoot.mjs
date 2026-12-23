@@ -29,6 +29,12 @@ if (args.includes('--bulk')) {
     list.push(S(`bulk-${t.replace(/[^a-zA-Z0-9]+/g, '-')}`, `/projects/bulk/${t}`));
   list.push(S('bulk-usage-task', '/usage?project=bulk&by=task'), S('bulk-inbox', '/inbox?project=bulk'), S('bulk-needs', '/needs-me?project=bulk'), S('bulk-search', '/search?q=voucher'));
 }
+const rows = async (path) => ((b) => (Array.isArray(b) ? b : (b?.items ?? [])))((await call('GET', path)).body);
+const slugs = new Map((await rows('/projects')).map((p) => [p.id, p.slug]));
+for (const p of (await rows('/pipelines')).filter((x) => slugs.has(x.project_id))) {
+  const at = `/projects/${slugs.get(p.project_id)}/automation/pipelines/${encodeURIComponent(p.name)}`;
+  list.push({ name: `ppipe-${p.name}`, path: at }, { name: `ppipe-${p.name}-runs`, path: `${at}/runs` });
+}
 if (only) list = list.filter((s) => only.test(s.name));
 if (skip) list = list.filter((s) => !skip.test(s.name));
 const [sh, of] = opt('--shard', '0/1').split('/').map(Number);
@@ -141,13 +147,22 @@ for (const w of widths.split(',').map(Number)) {
   mkdirSync(`${dir}-tall`, { recursive: true });
   await Promise.all(
     [...Array(tabs).keys()].map(async (n) => {
-      const ctx = await lib.context(browser, base, { view: w < 768 ? 'phone' : 'desktop', theme, cookies });
-      const page = await ctx.newPage();
+      let ctx;
+      let page;
+      let used = 0;
       const size = { width: w, height: w < 768 ? 844 : w === 1920 ? 1080 : w === 768 ? 1024 : 860 };
-      await page.setViewportSize(size);
+      const fresh = async () => {
+        await ctx?.close().catch(() => {});
+        ctx = await lib.context(browser, base, { view: w < 768 ? 'phone' : 'desktop', theme, cookies });
+        page = await ctx.newPage();
+        await page.setViewportSize(size);
+        used = 0;
+      };
       for (let i = n; i < list.length; i += tabs) {
         const s = list[i];
         try {
+          if (!page || used++ >= 6) await fresh(); // a page kept over many screens grows until the container kills it
+          await page.setViewportSize(size);
           await lib.go(page, s.path, 3000);
           await page.waitForFunction(() => !/Loading|^…$|^connecting$/m.test(document.body.innerText), null, { timeout: 4000 }).catch(() => {});
           for (const f of await measure(page, w < 768)) {
@@ -165,10 +180,11 @@ for (const w of widths.split(',').map(Number)) {
             await page.setViewportSize(size);
           }
         } catch (err) {
-          console.log(`FAIL ${w} ${s.name}: ${String(err.message).slice(0, 120)}`);
+          console.log(`FAIL ${w} ${s.name}: ${String(err.message).split('\n')[0].slice(0, 120)}`);
+          page = undefined;
         }
       }
-      await ctx.close();
+      await ctx?.close().catch(() => {});
     }),
   );
 }

@@ -1,0 +1,174 @@
+{
+ "findings": [
+  {
+   "id": "LEAD-01",
+   "checked": true,
+   "severity": "P2",
+   "title": "Tables: column headers stand centred, or at the wrong side, over their cells on almost every page",
+   "screen": "Nodes, Project runs, AI accounts (Account pool, Logins per node), Settings › Permissions, Jobs, Notifications, Secrets, Sessions, API tokens, About, Usage",
+   "path": "/nodes, /projects/shop/runs, /settings?section=permissions, /activity/jobs, /usage",
+   "widths": "768 to 1920",
+   "themes": "any",
+   "mode": "any",
+   "wrong": [
+    "1. In 19 tables the headers are centred over left-aligned cells: 'Node', 'Role' and 'State' on Nodes, 'Run', 'Status' and 'Model' on Runs, 'Job' and 'Scope' on Jobs. Only the number columns are right.",
+    "2. Settings › Permissions: the row names are headers too, so 'Read tasks of the project' stands left, its key tasks.read stands centred below it, and names of two lines are centred and ragged. The group rows ('tasks') are centred as well.",
+    "3. Usage: in all four tables the headers of the number columns (Runs, Succeeded, Tokens, Cost, Avg time) stand at the left edge of their column and the numbers at the right edge."
+   ],
+   "propose": "Every header stands on the same side as its cells: left for text, right for numbers, centred only over centred controls. One base rule for `th` (text-align: start) in styles.css instead of a class per table, and the TH constants without `text-start`. Row headers in Permissions are left-aligned with the key directly under the name.",
+   "cause": "Commit 13aa2f93e (VM-2064) replaced `text-left` with `text-start`. 1 and 2: the browser's own rule for `th` centres the text when the parent's text-align is `start`, so `text-start` on the table or the head row centres every header. 3: the TH constants (UsagePage.tsx:892, usage/SpendSection.tsx:608, usage/EfficiencySection.tsx:614) hold `text-start`, which wins over the `text-right` added per column. Tables: grep for `<table` and `<tr` with `text-start` in packages/web/src/pages, and ui/sort.tsx:121.",
+   "paths": [
+    "packages/web/src/styles.css",
+    "packages/web/src/ui/sort.tsx",
+    "packages/web/src/pages/UsagePage.tsx",
+    "packages/web/src/pages/usage/**",
+    "packages/web/src/pages/settings/PermissionsSettings.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/lead/th-1.png",
+    ".playwright-mcp/looks-crops/lead/th-2.png"
+   ],
+   "dup": "searched the tasks for header, th, centred, align, text-start: only VM-2064, which introduced it",
+   "regression_of": null
+  },
+  {
+   "id": "LEAD-02",
+   "checked": true,
+   "severity": "P3",
+   "title": "When a page cannot load its data, the error looks different on every page: often one bare line without what failed and without Retry",
+   "screen": "Nodes, Integrations (AI, Git), Jobs, Activity, History, Project runs, Usage, Dashboard, Projects",
+   "path": "/nodes, /integrations/git, /activity/jobs, /usage, /",
+   "widths": "any",
+   "themes": "any",
+   "mode": "any",
+   "wrong": [
+    "Seen with every read of the page answered by 500 ('database is locked'), after the client's own retries.",
+    "1. Four looks for one state. Needs me, Inbox, Pipelines, Board and Search: 'Could not load the inbox: Database is locked. Retry'. Settings: the same sentence with a boxed Retry button. Activity and History: the sentence without Retry. Nodes, Jobs, Project runs, Integrations and the cards of Dashboard and Usage: only 'Database is locked.' in red, so nothing says what is missing or what to do.",
+    "2. The bare line is repeated: twice under each other on Integrations › AI and Git, six times on Dashboard, five times on Usage.",
+    "3. Projects shows invented facts while it loads and after an error: 'no milestone', 'no runs yet' and 0 in the Today column for every project, although the reads have not answered. The current task column does it right with '…' while loading."
+   ],
+   "propose": [
+    "1. One look everywhere, the shared LoadError of ui/kit.tsx: 'Could not load the nodes: Database is locked. Retry'. The Retry link reads the failed data again.",
+    "2. When all reads of a page fail, one line at the top of the page instead of one per card; a single failed card shows LoadError inside the card.",
+    "3. Projects: '…' in Milestone, Last run and Today until the read has answered, and a dash with the reason in the title after an error."
+   ],
+   "cause": "ui/kit.tsx:406 LoadError is used in only 8 files. The other pages draw their own red Note with errorMessage(error): for example DashboardPage.tsx:485 (its own Loading helper) and UsagePage.tsx:490, 566. ProjectsPage.tsx:459, 472 test only for missing data, not for a pending or failed read (task.isPending is tested at 453).",
+   "paths": [
+    "packages/web/src/ui/kit.tsx",
+    "packages/web/src/pages/DashboardPage.tsx",
+    "packages/web/src/pages/UsagePage.tsx",
+    "packages/web/src/pages/NodesPage.tsx",
+    "packages/web/src/pages/JobsPage.tsx",
+    "packages/web/src/pages/ActivityPage.tsx",
+    "packages/web/src/pages/HistoryPage.tsx",
+    "packages/web/src/pages/ProjectsPage.tsx",
+    "packages/web/src/pages/runs/RunsPage.tsx",
+    "packages/web/src/pages/integrations/**"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/lead/errors-1.png",
+    ".playwright-mcp/looks-crops/lead/errors-2.png"
+   ],
+   "dup": "VM-2087 (done) introduced LoadError for some lists; VM-2628 (open) is about five reads whose failure is hidden, VM-2547 (open) about 'Load older'. None covers the look or the Projects rows.",
+   "regression_of": null
+  },
+  {
+   "id": "LEAD-03",
+   "checked": true,
+   "severity": "P3",
+   "title": "Dashboard on a phone jumps while it loads: cards grow from one line to many and push everything below down by up to 480 px",
+   "screen": "Dashboard",
+   "path": "/",
+   "widths": "390",
+   "themes": "any",
+   "mode": "any",
+   "wrong": [
+    "While loading, every card is one line high ('Loading…'), so all five cards fit on the first screen. Then each answer makes its card grow, and the Status card and the scheduler strip appear above cards that are already there. Measured with answers that arrive 150 to 900 ms apart, as on a slow mobile link: the browser's layout shift score is 0.71 (0.1 is good, over 0.25 is poor), and the Nodes card moves from y 306 to 791 after it was already readable. A finger that aims at 'Needs you' hits another card.",
+    "The other 40 page views measured at 1280 and 390 px stay at 0.11 or lower, so this is the only page with the problem."
+   ],
+   "propose": "The first screen keeps its place while the rest loads. The cards appear together once the first screen's reads (status, inbox, runs) have answered, or each card keeps about its later height from the start (grey rows, or the height remembered from the last visit). The Status card and the scheduler strip get their place before the cards below are drawn.",
+   "cause": "DashboardPage.tsx:484: the Loading helper of the cards draws one 'Loading…' line; each card has its own query and grows when it answers. On the phone the cards stand in one column, so each growth moves all later ones.",
+   "paths": [
+    "packages/web/src/pages/DashboardPage.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/lead/jump-dashboard-390.png"
+   ],
+   "dup": "searched for jump, layout shift, loading, dashboard: VM-2701 (open) is the Usage page falling back to Loading once a minute",
+   "regression_of": null
+  },
+  {
+   "id": "LEAD-04",
+   "checked": true,
+   "severity": "P2",
+   "title": "Sidebar in expert mode on a laptop screen: six rarely used rows at the bottom push the pinned and recent projects, and even Settings, out of sight",
+   "screen": "Sidebar, every page",
+   "path": "/",
+   "widths": "768 and wider, window lower than about 860 px",
+   "themes": "any",
+   "mode": "expert",
+   "wrong": [
+    "Activity · Jobs · History, About, Expert mode, System theme, Sign out and Collapse always stand at the bottom and take 230 px. The ten entries above and the project list share what is left and scroll without a scrollbar.",
+    "Window height 640 px (a 768 px laptop screen minus the browser's bars): the list needs 546 px and has 351. No project is visible, and Settings is half covered by the fade and the 'more below' button.",
+    "720 px: no project is fully visible. 800 px: two. Only from 860 px does everything fit.",
+    "So the thing used all day, switching between projects, needs a scroll in a list whose scrollbar is hidden, while Sign out and About are always there."
+   ],
+   "propose": [
+    "One row at the bottom instead of six: a menu button (for example 'VibeMachine 0.5.4' with a chevron) that opens a small menu with About, Install app, Expert mode, Theme and Sign out. Collapse becomes an icon button at the right end of the same row.",
+    "Activity · Jobs · History moves up into the normal list, below Usage.",
+    "Result at 640 px: all entries and at least three projects are visible without scrolling. The collapsed rail gets the same menu behind one icon."
+   ],
+   "cause": "shell/Shell.tsx:379: the footer block is shrink-0 with six rows of 34 px, the list above it takes the rest (min-h-0 flex-1). DESIGN.md section 2 puts the theme control into the sidebar footer: change that sentence with it.",
+   "paths": [
+    "packages/web/src/shell/Shell.tsx",
+    "docs/DESIGN.md"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/lead/sidebar-short.png"
+   ],
+   "dup": "VM-1944 (done) saw the same on the collapsed rail and added the 'more below' button; folding the rows was named there as another option and not done. VM-2155 and VM-2198 (done) are about the project list and its marks.",
+   "regression_of": null
+  },
+  {
+   "id": "LEAD-05",
+   "checked": true,
+   "severity": "P3",
+   "title": "Forms and dialogs look different from place to place: in some an ordinary field is grey like a disabled one, and titles, close buttons and widths differ",
+   "screen": "New task, Edit task, New memory entry, New milestone, New workshop, Add account, Add secret, New project, MCP server and tool drawers",
+   "path": "/projects/shop/board?new=1, /projects?new=1, /projects/shop/memory, /integrations/mcp",
+   "widths": "any",
+   "themes": "any",
+   "mode": "any",
+   "wrong": [
+    "1. Two fills for the same field. New task (16 fields), New memory entry, New milestone, New workshop and the account wizard draw editable fields grey (#F5F6F8), all other forms draw them white. The disabled fields of the MCP drawer have the same grey, so an empty New task form looks locked. New project mixes both: the name is white, the git provider below it grey.",
+    "2. Three field heights at one width (32, 36 and 40 px), for example 36 and 40 px in New project.",
+    "3. Dialog titles are 14 px in the shared dialog, 15 px in the inbox dialogs, 16 px in New task and New project; drawer titles are 13 or 15 px in code font (MCP server, tool) or 14 px (lane).",
+    "4. The close button is a bare 16 px icon in the shared dialog, a 32 px button elsewhere and one with a border in the tool drawer. New project has no line below its title, all others have one.",
+    "5. On a phone some dialogs are cards in the middle, some fill the screen and some slide in from below."
+   ],
+   "propose": [
+    "One set of field classes in one shared file: white fill (s1), 36 px high in forms and 32 px in toolbars (44 px on phones); grey only for disabled fields.",
+    "One dialog frame and one drawer frame that all dialogs use: title 16/650, 32 px close button (44 px on phones), a line below the title, body that scrolls, buttons that stay visible. Three widths: 420, 600 and 860 px.",
+    "On phones: questions of one or two fields slide in from below, long forms fill the screen."
+   ],
+   "cause": "About 20 files define their own field constant. `bg-bg` instead of `bg-s1`: board/TaskForm.tsx:44, milestones/MilestonesPage.tsx:579, workbench/FilesPane.tsx:37, workshop/NewWorkshop.tsx:67, AccountAdd.tsx:164. The shared ones are INPUT (controls.tsx:177) and Dialog (controls.tsx:226); own frames: ProjectsPage.tsx:685, board/TaskForm.tsx:237, inbox/BulkBar.tsx:404, inbox/ReasonDialog.tsx:105, mcp/McpDrawer.tsx:198, tools/ToolDrawer.tsx:120, board/LanesTab.tsx:219. DESIGN.md section 2 says inputs use s1.",
+   "paths": [
+    "packages/web/src/pages/controls.tsx",
+    "packages/web/src/pages/board/TaskForm.tsx",
+    "packages/web/src/pages/board/LanesTab.tsx",
+    "packages/web/src/pages/milestones/MilestonesPage.tsx",
+    "packages/web/src/pages/workshop/NewWorkshop.tsx",
+    "packages/web/src/pages/AccountAdd.tsx",
+    "packages/web/src/pages/ProjectsPage.tsx",
+    "packages/web/src/pages/inbox/**",
+    "packages/web/src/pages/mcp/McpDrawer.tsx",
+    "packages/web/src/pages/tools/ToolDrawer.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/lead/dialogs-fields.png"
+   ],
+   "dup": "searched for dialog, drawer, field, input, grey: only bugs of single dialogs, none about their look",
+   "regression_of": null
+  }
+ ]
+}
