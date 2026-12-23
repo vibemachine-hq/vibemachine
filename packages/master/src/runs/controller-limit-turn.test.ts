@@ -1,35 +1,48 @@
 /**
- * VM-2222: a message that reaches a controller session through `RunService.controllerInput` (the owner's answer to a chat
- * request, a live inbox answer, a fired follow-up, `POST /runs/:id/input`) is lost when the turn it starts fails on the
- * account's usage limit: only messages sent through `controllerSend` are remembered for the queue.
- * Expected: SPEC §16 "Controllers at their usage limit" (VM-645): "a message to a project or the global controller is
- * never lost to a usage limit … when the controller's turn fails on the limit, what the turn got and what waited in the
- * session's queue go back into it (marked "again")".
+ * VM-2354 (bug hunt VM-2222): what a controller's turn got goes back into the queue when the turn fails on the usage limit
+ * (SPEC §16 "Controllers at their usage limit"), whatever way it came in — the controller route, the session itself (live
+ * answers, chat requests, follow-ups, wake-ups), an edited message, a fresh session after a lost one — and also when the
+ * master restarted during the turn.
  */
 import { randomBytes } from 'node:crypto';
 import type { Node, Project, Run } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { AccountService } from '../../../../packages/master/src/accounts/index.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { ChatForms } from '../../../../packages/master/src/runs/chat-forms.js';
-import { ChatRequests, sessionOpen } from '../../../../packages/master/src/runs/chat-requests.js';
-import { RunService, type RunDispatcher } from '../../../../packages/master/src/runs/service.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/vault.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { AccountService } from '../accounts/index.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { ChatForms } from './chat-forms.js';
+import { ChatRequests, sessionOpen } from './chat-requests.js';
+import { RunService, type RunDispatcher } from './service.js';
+import { SecretVault } from '../secrets/vault.js';
+import { memoryDb } from '../../test/db.js';
 
 const RESET = '2026-12-22T17:00:00.000Z';
 let nowMs: number;
 let mdb: MasterDatabase;
 let accounts: AccountService;
+let events: EventBus;
 let svc: RunService;
 let shop: Project;
 let sent: { kind: string; run: string; text: string }[];
 
+/** A master process on the database: a second one is the master after a restart. */
+function service(): RunService {
+  const made = new RunService({ db: mdb, repos: mdb.repos, accounts, events, now: () => nowMs });
+  made.setDispatcher({
+    start: async (r: Run, opts?: { message?: string }) =>
+      void sent.push({ kind: 'start', run: r.id, text: opts?.message ?? '' }),
+    stop: async () => true,
+    input: async (r: Run, text: string) => void sent.push({ kind: 'input', run: r.id, text }),
+    takeover: async () => true,
+    resume: async (r: Run, text: string) => void sent.push({ kind: 'resume', run: r.id, text }),
+  } as unknown as RunDispatcher);
+  return made;
+}
+
 beforeEach(() => {
   nowMs = Date.parse('2026-12-22T16:25:00.000Z');
   mdb = memoryDb();
-  const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+  events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
   const vault = new SecretVault({ repos: mdb.repos, key: randomBytes(32) });
   vault.put({ name: 'CLAUDE_A', value: 'sk-ant-oat01-abcdef' }); // secret-scan: allow (fake)
   accounts = new AccountService({ db: mdb, repos: mdb.repos, vault, events, now: () => nowMs });
@@ -39,15 +52,7 @@ beforeEach(() => {
   mdb.repos.nodes.update(n.id, { status: 'ready' } as never);
   shop = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
   sent = [];
-  svc = new RunService({ db: mdb, repos: mdb.repos, accounts, events, now: () => nowMs });
-  svc.setDispatcher({
-    start: async (r: Run, opts?: { message?: string }) =>
-      void sent.push({ kind: 'start', run: r.id, text: opts?.message ?? '' }),
-    stop: async () => true,
-    input: async (r: Run, text: string) => void sent.push({ kind: 'input', run: r.id, text }),
-    takeover: async () => true,
-    resume: async (r: Run, text: string) => void sent.push({ kind: 'resume', run: r.id, text }),
-  } as unknown as RunDispatcher);
+  svc = service();
 });
 afterEach(() => {
   svc.stopPendingDelivery();
@@ -55,6 +60,7 @@ afterEach(() => {
 });
 
 const settle = () => new Promise((r) => setTimeout(r, 20));
+const held = () => mdb.repos.controllerPending.list(shop.id).map((m) => m.text);
 const stored = (id: string) => mdb.repos.runs.get(id) as Run;
 
 /** A controller session whose first turn ended well: it runs and waits for the next message. */
@@ -145,7 +151,10 @@ describe('a turn that fails on the usage limit', () => {
       run.id,
       {
         kind: 'questions',
-        spec: { title: 'Deploy setup', questions: [{ id: 'port', question: 'Which port?', options: ['3118', '3117'] }] },
+        spec: {
+          title: 'Deploy setup',
+          questions: [{ id: 'port', question: 'Which port?', options: ['3118', '3117'] }],
+        },
       } as never,
       { kind: 'owner' } as never,
       `controller:${shop.id}`,
@@ -156,5 +165,67 @@ describe('a turn that fails on the usage limit', () => {
     expect(answer).toContain('3118');
     await limitTurn(run);
     expect(mdb.repos.controllerPending.list(shop.id).map((m) => m.text)).toEqual([answer]);
+  });
+
+  it('the master restarted during the turn: the message is held all the same, with its inbox item', async () => {
+    const run = await session();
+    await svc.controllerInput(stored(run.id), 'update the master', 'system', [], { item_id: 'ITEM' });
+    svc = service();
+    await limitTurn(run);
+    expect(mdb.repos.controllerPending.list(shop.id)).toMatchObject([
+      { text: 'update the master', actor: 'system', inbox_item_id: 'ITEM', redelivery: true },
+    ]);
+  });
+
+  it('a turn that ended well is not sent again', async () => {
+    const run = await session();
+    await svc.controllerInput(stored(run.id), 'done already', 'owner');
+    svc.onRunEvents(run.id, [{ kind: 'text' }, { kind: 'result', ok: true }]);
+    await svc.controllerInput(stored(run.id), 'this one fails', 'owner');
+    await limitTurn(run);
+    expect(held()).toEqual(['this one fails']);
+  });
+
+  it('messages queued behind a turn: those of the failed turn and those still waiting, each once, as last edited', async () => {
+    const run = await session();
+    await svc.controllerInput(stored(run.id), 'first', 'owner');
+    await svc.controllerSend(shop, 'second', 'owner', [], { item_id: 'ITEM' });
+    const second = svc.inputs(stored(run.id)).items.at(-1)!;
+    svc.editInput(stored(run.id), second.id, 'second, edited', 'owner', true);
+    svc.onRunEvents(run.id, [{ kind: 'text' }, { kind: 'result', ok: true }]);
+    await settle();
+    expect(sent.at(-1)).toMatchObject({ kind: 'input', text: 'second, edited' });
+    await svc.controllerInput(stored(run.id), 'third', 'owner');
+    await limitTurn(run);
+    expect(mdb.repos.controllerPending.list(shop.id).map((m) => [m.text, m.inbox_item_id])).toEqual([
+      ['second, edited', 'ITEM'],
+      ['third', null],
+    ]);
+  });
+
+  it('a message that resumed a sleeping session', async () => {
+    const run = await session();
+    await svc.controllerInput(stored(run.id), 'first', 'owner');
+    await svc.controllerInput(stored(run.id), 'wake up', 'owner');
+    svc.idle(stored(run.id), 'idle', 'node:pi');
+    await settle();
+    expect(sent.at(-1)).toMatchObject({ kind: 'resume', text: 'wake up' });
+    mdb.repos.runs.update(run.id, { status: 'running' });
+    await limitTurn(run);
+    expect(held()).toContain('wake up');
+  });
+
+  it('a message carried into a fresh session after the provider lost the old one', async () => {
+    const run = await session();
+    svc.idle(stored(run.id), 'idle', 'node:pi');
+    await svc.controllerInput(stored(run.id), 'deploy it', 'owner');
+    svc.onRunEvents(run.id, [{ kind: 'error', reason: 'resume_not_found' }]);
+    svc.end(stored(run.id), 'failed', 'No conversation found', 'node:pi');
+    await settle();
+    const fresh = svc.controllerOf(shop)!;
+    expect(fresh.id).not.toBe(run.id);
+    mdb.repos.runs.update(fresh.id, { status: 'running', session_ref: 'S2' } as never);
+    await limitTurn(fresh);
+    expect(held()).toEqual(['deploy it']);
   });
 });

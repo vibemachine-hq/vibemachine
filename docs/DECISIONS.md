@@ -6449,3 +6449,10 @@ Claude Code reads everything after `/compact` as instructions for the summary, s
 lost the ones behind the command and turned the command behind a message into plain text. The queue now goes in as up to
 three inputs, one per turn: the messages before the command, the command, the messages after it. When the messages move
 to a fresh session, the command is dropped: there is nothing to compact.
+
+### 2026-12-23 — What a controller's turn got is stored until the turn ends well (VM-2354)
+
+Only messages sent through the controller route were remembered for a turn that fails on the usage limit, and only in
+memory. The run service now records every message where it goes into a controller session, in the table
+`controller_turn_inputs`. The activity log was not enough as a source: it does not know which turn ended well, and it
+holds messages joined and without their inbox item. Messages still waiting behind a turn stay in memory, as before.
