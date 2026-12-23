@@ -523,7 +523,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
           run: (runId) => runs.hostShellOf(runId),
         },
       });
-      runs.onTerminalSalvaged((end) => t.reportEnded(end));
+      runs.onTerminalSalvaged((end) => void t.reportEnded(end));
       return t;
     })();
   return {

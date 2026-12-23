@@ -6702,3 +6702,13 @@ The report is now recorded first. Which closes are still open is kept in memory,
 restart the link looks like one whose issue somebody reopened, which the sync must not close, and the task's note
 already asks for a close by hand. One issue's failure no longer ends the pass for the others; an unreachable host or a
 rate limit still does, or each issue would wait for its own timeout.
+
+### 2026-12-23 — A workspace terminal ends by a result, not by its absence (VM-2479)
+
+The master took a terminal missing from the node's list for ended, but the node takes it off the list before it commits
+and pushes; and the node told each end once, to whoever asked first. So a page reload, a run that ended, a slow push or a
+restart left pushed branches unmerged. Now every end is a report with an id that the node repeats until the master
+confirms it. The confirmation is an optional field of `terminal.list`, so the protocol version stays: an older node
+ignores it, and an older master gets each report once as before. A terminal nobody reports keeps its git tokens for 15
+minutes instead of none: revoking them early is what broke pushes, and a late report is merged from the audit trail
+anyway. With an older node, a close that times out is still not reported.

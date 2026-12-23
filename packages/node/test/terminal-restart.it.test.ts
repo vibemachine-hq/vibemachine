@@ -164,7 +164,7 @@ describe.skipIf(!enabled)('workspace terminals across a node restart (task 498)'
     work(container, dir, `${process.getuid!()}:${process.getgid!()}`);
     await closeTerminals(tm, () => undefined, 60_000);
     const next = new TerminalManager({ engine: new DockerEngine(), reapEveryMs: 0, endedFile });
-    expect(next.drainEnded()).toEqual([
+    expect(next.takeReports().ended).toEqual([
       expect.objectContaining({ id, pushed: [{ repo: 'workspace', branch: s.branch, commits: 1 }], errors: [] }),
     ]);
     const files = branchFiles(s.branch);

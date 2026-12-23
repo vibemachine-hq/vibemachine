@@ -384,6 +384,8 @@ export const BROWSER_PROTOCOL = 15;
 /** Opening may install the playwright tool (Chromium) first. */
 export const BROWSER_OPEN_TIMEOUT_MS = 10 * 60_000;
 export const FILES_TIMEOUT_MS = 60_000;
+/** A closed workspace terminal commits (up to 60 s per repo) and pushes before it answers (VM-2479). */
+const TERMINAL_CLOSE_TIMEOUT_MS = 180_000;
 /** Terminals (task 480): TTY execs in containers, `terminal.attach` streams. */
 export const TERMINAL_PROTOCOL = 21;
 /** Limits refresh (task 541): one cheap provider call with an account. */
@@ -1766,14 +1768,18 @@ export class NodeService {
       | { type: 'terminal.open'; terminal: NodeTerminalOpenMessage['terminal'] }
       | { type: 'terminal.close'; id: string }
       | { type: 'terminal.history'; id: string }
-      | { type: 'terminal.list' },
+      | { type: 'terminal.list'; ack?: string[] },
   ): Promise<Record<string, unknown>> {
     const res = await this.request<NodeCommandResultMessage>(
       nodeId,
       TERMINAL_PROTOCOL,
       'terminals',
       // A workspace terminal clones the repos and starts a container first.
-      msg.type === 'terminal.open' && msg.terminal.workspace ? BROWSER_OPEN_TIMEOUT_MS : 30_000,
+      msg.type === 'terminal.open' && msg.terminal.workspace
+        ? BROWSER_OPEN_TIMEOUT_MS
+        : msg.type === 'terminal.close'
+          ? TERMINAL_CLOSE_TIMEOUT_MS
+          : 30_000,
       (request_id) => ({ ...msg, request_id }) as MasterToNodeMessage,
     );
     if (!res.ok) {
