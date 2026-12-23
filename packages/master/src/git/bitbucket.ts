@@ -13,7 +13,7 @@
  * project's secret (`X-Hub-Signature`, VM-1162).
  */
 import type { FetchLike } from './fetch.js';
-import { fetchFailure } from './fetch.js';
+import { fetchFailure, followSameOrigin } from './fetch.js';
 import {
   blobSha,
   DEFAULT_AUTHOR,
@@ -162,6 +162,8 @@ interface Page<T> {
 interface Opts {
   body?: unknown;
   allow?: number[];
+  /** Follow the redirect of a renamed repo within the API's origin. */
+  follow?: boolean;
 }
 
 export class BitbucketProvider implements GitProvider {
@@ -256,6 +258,11 @@ export class BitbucketProvider implements GitProvider {
     const res = await this.request<BbRepo>('GET', this.repoPath(name), { allow: [404] });
     if (res.status === 404 || !res.body) return null;
     return toRemote(res.body, await this.isEmpty(name));
+  }
+
+  async resolveRepo(name: string): Promise<RemoteRepo | null> {
+    const res = await this.request<BbRepo>('GET', this.repoPath(name), { allow: [404], follow: true });
+    return res.status === 404 || !res.body ? null : toRemote(res.body, false);
   }
 
   async deleteRepo(name: string): Promise<boolean> {
@@ -774,7 +781,7 @@ export class BitbucketProvider implements GitProvider {
     }
     return jsonRequest<T>({
       label: 'Bitbucket',
-      fetch: this.fetchFn,
+      fetch: opts.follow ? followSameOrigin(this.fetchFn) : this.fetchFn,
       timeoutMs: this.timeoutMs,
       url: `${BITBUCKET_API}${path}`,
       method,

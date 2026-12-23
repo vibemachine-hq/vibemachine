@@ -25,7 +25,7 @@ import { sendJoinTokenToInbox, viaOwnerInbox } from './token-inbox.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 import { TOOLS_PROTOCOL } from '../nodes/service.js';
-import { autoUpdateState, withUpdateJob, type MasterBuild } from '../nodes/auto-update.js';
+import { autoUpdateState, refusedForProtocol, withUpdateJob, type MasterBuild } from '../nodes/auto-update.js';
 import type { NodeUpdates } from '../nodes/node-update.js';
 import { packagesUpdateJob } from '../nodes/packages-update.js';
 import { ENDED_RUN_STATUSES } from '../runs/service.js';
@@ -240,6 +240,7 @@ export function registerNodeRoutes(
                 ...autoUpdateState({
                   node,
                   live,
+                  refused: refusedForProtocol(node, nodes.mismatchOf(node.id)),
                   master: build(),
                 }),
                 in_progress: autoUpdatePending?.(node.id) ?? null,

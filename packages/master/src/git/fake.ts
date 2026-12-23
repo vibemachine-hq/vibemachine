@@ -144,6 +144,13 @@ export class FakeGitProvider implements GitProvider {
     return { ...repo };
   }
 
+  /** Renamed repos: old name → new name (VM-2312). */
+  readonly renamed = new Map<string, string>();
+
+  resolveRepo(name: string): Promise<RemoteRepo | null> {
+    return this.getRepo(this.renamed.get(name) ?? name);
+  }
+
   async getRepo(name: string): Promise<RemoteRepo | null> {
     this.guard(`getRepo:${name}`);
     const repo = this.repos.get(name);
