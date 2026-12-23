@@ -130,13 +130,15 @@ export const curl: Reads = (args) => {
     if ((name === 'X' || name === 'request') && !READ_METHOD.test(v)) return false;
     // With -G the data becomes the query string.
     if ((name === 'd' || name.startsWith('data')) && !get) return false;
-    if ((name === 'H' || name === 'header') && /^\s*x-(http-)?method/i.test(v)) return false;
+    if ((name === 'H' || name === 'header') && /^\s*(x-(http-)?method|\$)/i.test(v)) return false;
     // `%output{file}` writes a file; `@file` is a format the guard cannot see.
     if ((name === 'w' || name === 'write-out') && /^@|%output/.test(v)) return false;
     // Only to drop the body (`-o /dev/null -w '%{http_code}'`).
     if ((name === 'o' || name === 'output') && v !== '/dev/null' && v !== '-') return false;
     if (name === 'url') urls.push(value!);
   }
+  // A scheme the shell fills in (`$s://host`) may be one that sends commands (dict, gopher).
+  if (urls.some((u) => u.dynamic && /^[^/]*\$[^/]*:\/\//.test(u.value))) return false;
   return urls.every((u) => !/^[a-z][\w+.-]*:\/\//i.test(u.value) || /^(https?|ftps?|file):/i.test(u.value));
 };
 

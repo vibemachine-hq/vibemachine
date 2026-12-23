@@ -100,6 +100,31 @@ describe('a close the master got no answer to', () => {
   });
 });
 
+describe('commits made outside the terminal branch (VM-2891)', () => {
+  const aside = { repo: 'workspace', branch: `${BRANCH}-salvaged-0123abcd`, commits: 1 };
+  const end = async (saved: typeof pushed) => {
+    const w = terminalWorld(db, async () => ({ pushed: saved, errors: [] }));
+    await w.service.open(workspace, 'owner');
+    await w.service.close(TERM, 'owner');
+    return { merged: w.merged, event: closedEvents(w)[0] as { summary?: string; data?: object } };
+  };
+
+  it('are named in the audit trail; only the terminal branch merges', async () => {
+    const { merged, event } = await end([...pushed, aside]);
+    expect(merged).toEqual(once);
+    expect(event.data).toMatchObject({ pushed: [...pushed, aside], merge: 'auto' });
+    expect(event.summary).toContain(
+      `${aside.branch} of workspace (1 commit made outside the terminal branch, not merged)`,
+    );
+  });
+
+  it('alone they start no merge', async () => {
+    const { merged, event } = await end([aside]);
+    expect(merged).toEqual([]);
+    expect(event.data).toMatchObject({ pushed: [aside], merge: 'manual' });
+  });
+});
+
 describe('a terminal that ended by itself', () => {
   async function exited(kept = false) {
     const w = terminalWorld(db, async () => ({

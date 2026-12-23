@@ -1909,7 +1909,10 @@ export class RunExecutor {
     this.terminalEnded?.({ id: spec.id, project_id: spec.project_id, pushed, errors });
   }
 
-  /** Pushes the terminal branch of every writable repo that got commits (close and salvage, tasks 481/498). */
+  /**
+   * Pushes the terminal branch of every writable repo that got commits (close and salvage, tasks 481/498), and beside it
+   * what the owner committed outside it (VM-2891, {@link strayCommits}).
+   */
   private async pushTerminal(
     spec: WorkspaceShellSpec,
     prepared: PreparedWorkspace,
@@ -1918,25 +1921,37 @@ export class RunExecutor {
     ssh: SshCredentials | undefined,
   ): Promise<WorkspaceShellEnd> {
     const end: WorkspaceShellEnd = { pushed: [], errors: [] };
-    const { commits, push } = this.opts.workspace;
+    const { workspace } = this.opts;
+    const { commits, push } = workspace;
     for (const p of prepared.repos) {
       const repo = spec.repos.find((r) => r.name === p.name);
       if (!repo || !p.branch || p.readonly || repo.role === 'reference' || !commits || !push) continue;
-      try {
-        const found = await commits.call(this.opts.workspace, spec.project_slug, spec.id, repo, p.branch, p.base);
-        if (found.length === 0) continue;
-        await push.call(
-          this.opts.workspace,
-          spec.project_slug,
-          spec.id,
-          repo,
-          p.branch,
-          remoteCreds[repo.name] ?? credentials,
-          ssh,
-        );
-        end.pushed.push({ repo: repo.name, branch: p.branch, commits: found.length });
-      } catch (err) {
-        end.errors.push(`${repo.name}: ${(err as Error).message}`.slice(0, 2000));
+      const own = p.branch;
+      const access = remoteCreds[repo.name] ?? credentials;
+      // One failure does not hold back the rest; any error keeps the checkout for another try.
+      const attempt = async (work: () => Promise<void>) => {
+        try {
+          await work();
+        } catch (err) {
+          end.errors.push(`${repo.name}: ${(err as Error).message}`.slice(0, 2000));
+        }
+      };
+      let strays: StrayCommits[] = [];
+      // First: commits that continue the terminal branch elsewhere become the terminal branch.
+      await attempt(async () => {
+        strays = await this.strayCommits(spec, repo, own, p.base);
+      });
+      await attempt(async () => {
+        const found = await commits.call(workspace, spec.project_slug, spec.id, repo, own, p.base);
+        if (found.length === 0) return;
+        await push.call(workspace, spec.project_slug, spec.id, repo, own, access, ssh);
+        end.pushed.push({ repo: repo.name, branch: own, commits: found.length });
+      });
+      for (const s of strays) {
+        await attempt(async () => {
+          await push.call(workspace, spec.project_slug, spec.id, repo, s.branch, access, ssh, { imported: true });
+          end.pushed.push({ repo: repo.name, branch: s.branch, commits: s.commits.length });
+        });
       }
     }
     return end;
@@ -5139,8 +5154,8 @@ export class RunExecutor {
   }
 
   /**
-   * Commits the run made outside its run branch (VM-2422): it starts no earlier than its ULID was made (by the master's
-   * clock, which may be ahead of this node's).
+   * Commits a run or workspace terminal (VM-2891) made outside its branch (VM-2422): it starts no earlier than its ULID
+   * was made (by the master's clock, which may be ahead of this node's).
    */
   private async strayCommits(
     run: { id: string; project_slug: string },
@@ -5378,6 +5393,7 @@ interface KeptState {
 const KEPT_SESSION_TTL_MS = 14 * 24 * 3600_000;
 
 export interface WorkspaceShellEnd {
+  /** The terminal branch, and a `strayBranch` for commits made outside it (VM-2891; the master does not merge those). */
   pushed: { repo: string; branch: string; commits: number }[];
   errors: string[];
   /** Not over: the commit or a push failed, the checkout is kept for another try (VM-2274, VM-2300). */

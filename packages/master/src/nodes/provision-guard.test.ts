@@ -553,3 +553,73 @@ describe('VM-2439: only reading forms are inspection', () => {
     },
   );
 });
+
+// VM-2900: a word the shell completes at run time may be an option the guard never sees.
+describe('VM-2900: options that arrive through a variable, a substitution or braces', () => {
+  it.each([
+    'for o in -o; do sort $o /etc/x /etc/hosts; done',
+    'for o in -r -o; do sort "$o" /etc/x /etc/hosts; done',
+    'for o in a; do sort $o /etc/x; o=$(echo -o); done',
+    'sort $(echo -o) /etc/x /etc/hosts',
+    'sort "$(echo -o)" /etc/x /etc/hosts',
+    'sort `echo -o` /etc/x /etc/hosts',
+    'sort -$(echo o) /etc/x /etc/hosts',
+    'c=o; sort -$c /etc/x /etc/hosts',
+    'c=out; sort --${c}put=/etc/x /etc/hosts',
+    'sort data$(echo " -o /etc/x") /etc/hosts',
+    'o=$(echo -o); sort $o /etc/x /etc/hosts',
+    'o=$(echo -o); p=$o; sort $p /etc/x /etc/hosts',
+    'read -r o <<< -o; sort $o /etc/x /etc/hosts',
+    'echo -o | while read o; do sort $o /etc/x /etc/hosts; done',
+    'export o=-o; sort $o /etc/x /etc/hosts',
+    ': ${o:=-o}; sort $o /etc/x /etc/hosts',
+    'o=a; : ${o:=-o}; sort $o /etc/x /etc/hosts',
+    'set -- -o /etc/x; sort "$@" /etc/hosts',
+    "sh -c 'sort $1 /etc/x /etc/hosts' _ -o",
+    'sort {-o,/etc/x} /etc/hosts',
+    'sort --{output=/etc/x,reverse} /etc/hosts',
+    'for o in -o; do sort {$o,/etc/x} /etc/hosts; done',
+    "sort $'\\x2do' /etc/x /etc/hosts",
+    "sort $'-\\x6f' /etc/x /etc/hosts",
+    'echo $(sort $(echo -o) /etc/x /etc/hosts)',
+    'sudo sort $(echo -o) /etc/x /etc/hosts',
+    'curl $(echo -XPOST) http://192.0.2.1/x',
+    'for m in -XPOST; do curl "$m" http://192.0.2.1/x; done',
+    'curl http://192.0.2.1/x$(echo " -XPOST")',
+    'curl "$(echo dict)://192.0.2.1/x"',
+    'for h in X-HTTP-Method-Override:DELETE; do curl -H "$h" http://192.0.2.1/x; done',
+    'find $(echo "/srv -delete")',
+    'for a in -delete; do find /srv $a; done',
+    'uniq $(echo a /etc/x)',
+    'for k in vm.swappiness=10; do sysctl $k; done',
+    'journalctl $(echo --rotate)',
+    'sudo -u $(echo "root -s") cat /etc/hosts',
+    'timeout $(echo 5 rm) cat /etc/x',
+    `awk -v x=$(echo "1 BEGIN{f()}") '{print}' /etc/hosts`,
+    'nft list ruleset "x$(echo "; flush ruleset")"',
+  ])('a change: %s', (cmd) => {
+    expect(mutatesMachine(sh(cmd))).toBe(true);
+  });
+
+  it.each([
+    'for d in sda sdb; do smartctl -a /dev/$d; done',
+    'for d in $(lsblk -dno NAME); do smartctl -H /dev/$d; done',
+    'for i in eth0 eth1; do ethtool $i; ip -br addr show dev "$i"; done',
+    'for f in /etc/*.conf; do sed -n 1,3p $f; done',
+    'D="/etc/hosts"; sort $D; echo $(sort "$D")',
+    'for s in ssh docker; do journalctl -u $s -n 5 --no-pager; systemctl status $s; done',
+    'U=http://192.0.2.1/x?a=b; curl -fsS "$U"; curl -s "http://$(hostname)/x"',
+    'docker inspect $(docker ps -q); docker logs --tail 5 "$(docker ps -lq)"',
+    'cat $(which docker); grep x $(find /etc -name "*.conf")',
+    'find /etc -type f | while read -r f; do sort -- "$f"; stat "$f"; done',
+    'printf "%s\\n" "$(uname -r)" $HOME',
+    `awk '{print $1}' "$(ls /etc/os-release)"`,
+    'export V=$(uname -r); echo $V',
+    "sh -c 'echo $0' $(uname -r)",
+    'for i in {1..3}; do nvme smart-log /dev/nvme$i; done',
+    "ls | xargs -d $'\\n' grep -l x",
+  ])('inspection: %s', (cmd) => {
+    expect(mutatesMachine(sh(cmd))).toBe(false);
+    expect(commandDangers(sh(cmd))).toEqual([]);
+  });
+});
