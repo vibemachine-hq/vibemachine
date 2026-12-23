@@ -4,7 +4,7 @@ import type { RepoAccessResult } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { remoteTestBody, type FirstProjectForm } from '../FirstProjectFields.js';
-import { accessFix, accessPasses, RemoteCheckView } from './RemoteCheck.js';
+import { accessFix, accessPasses, CurrentTest, RemoteCheckView } from './RemoteCheck.js';
 
 const form = (over: Partial<FirstProjectForm>): FirstProjectForm => ({
   source: 'existing',
@@ -53,6 +53,45 @@ describe('remoteTestBody', () => {
     expect(remoteTestBody(form({ source: 'new' }))).toBeNull();
     expect(remoteTestBody(form({ url: '  ' }))).toBeNull();
     expect(remoteTestBody(form({ url: 'gitea:me/app' }))).toBeNull();
+  });
+});
+
+describe('CurrentTest (VM-2552)', () => {
+  const opened = (key: string) => {
+    const c = new CurrentTest();
+    c.mount();
+    c.hold(key);
+    return c;
+  };
+
+  it('counts while the form is open with the tested URL and credential', () => {
+    expect(opened('a').start('a').counts()).toBe(true);
+  });
+
+  it('closing the form drops the answer', () => {
+    const c = opened('a');
+    const t = c.start('a');
+    c.unmount();
+    expect(t.counts()).toBe(false);
+  });
+
+  it('an edit makes the answer stale until the new target is tested', () => {
+    const c = opened('a');
+    const first = c.start('a');
+    c.hold('b');
+    expect(first.counts()).toBe(false);
+    const second = c.start('b');
+    expect(first.newest()).toBe(false);
+    expect(second.counts()).toBe(true);
+  });
+
+  it('two tests of the same target create once', () => {
+    const c = opened('a');
+    const first = c.start('a');
+    c.hold('b');
+    c.hold('a');
+    const second = c.start('a');
+    expect([first.counts(), second.counts()]).toEqual([false, true]);
   });
 });
 
