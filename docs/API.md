@@ -766,7 +766,8 @@ sending for a missing file or one over the hard ceilings (files over 2 MB are st
   entry that supersedes the current one, so earlier states stay listed with `include_superseded`; `GET` returns
   `{body, updated_at}` of the current one (`{"", null}` before the first). The cap and the "runs only read the state"
   rule hold for every path: `POST …/memory` with `kind: state` from a run token is 403, a longer body (also via
-  `PATCH /memory/:id` of a state entry) is 400.
+  `PATCH /memory/:id` of a state entry) is 400. Only a new state replaces the state: `supersedes`,
+  `POST /memory/:id/supersede` and `superseded_by` with an entry of another kind answer 400 for everybody (VM-2340).
 
 ## Nodes, devices, accounts
 | Method | Path | Scopes | CLI |
