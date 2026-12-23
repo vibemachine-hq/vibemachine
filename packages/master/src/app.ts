@@ -3395,6 +3395,8 @@ export async function buildApp({
   }
   // Scheduler (SPEC §7, task 48): only when enabled (server.ts, VIBEM_SCHEDULER) — test masters never start runs alone.
   let scheduler: Scheduler | undefined;
+  // Built below; the scheduler's pass gives its kept runs their turn for a slot (VM-2357).
+  let limitedSessions: LimitedSessions | undefined;
   let schedulerStatus: (() => SchedulerStatus) | undefined;
   const notRunning = { enabled: false, reason: 'this master runs without a scheduler (a test or tooling instance)' };
   // Built whenever runs can start so `GET /scheduler` can explain why runs start or not (task 530); it only ticks when
@@ -3431,6 +3433,10 @@ export async function buildApp({
       },
       // `vibem next`'s work cycle gate (VM-1873): no dev run starts that would get `cycle_full` and end empty.
       cycleFull: (project) => cycleFullReason(db.repos, project, now()),
+      kept: {
+        due: () => limitedSessions?.due() ?? [],
+        resume: (run) => limitedSessions?.resume(run) ?? Promise.resolve(false),
+      },
       // Device tasks (VM-2) and GPU tasks (VM-435) get a run of their own on a node with their devices / GPUs.
       deviceTask: (project, lane, mode) =>
         deviceTaskFor(new TaskService({ db, laneScope, ...pacingOpt }), project.id, lane, mode),
@@ -4223,7 +4229,7 @@ export async function buildApp({
       nodeId: run.node_id ?? '',
       mode: run.mode as AccountMode,
     });
-    const limited = new LimitedSessions({
+    const limited = (limitedSessions = new LimitedSessions({
       idle: () => db.repos.runs.list({ status: 'idle' }) as Run[],
       account: (id) => db.repos.accounts.get(id),
       usable: (account, run) => accounts.usable(account, query(run)),
@@ -4253,7 +4259,7 @@ export async function buildApp({
       },
       now,
       log: (msg, data) => app.log.warn(data, msg),
-    });
+    }));
     let limitTimer: NodeJS.Timeout | undefined;
     app.addHook('onReady', async () => {
       limitTimer = setInterval(

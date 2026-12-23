@@ -215,7 +215,8 @@ export class PausePointService {
     const trigger = point.trigger;
     if (trigger.kind === 'cycle') return this.drainWaits(point).length === 0;
     if (trigger.kind === 'tasks') {
-      const ok = trigger.on === 'review' ? ['review', 'done'] : ['done'];
+      // Verified (waits for the owner's approval) is past review (VM-2411).
+      const ok = trigger.on === 'review' ? ['review', 'verified', 'done'] : ['done'];
       return trigger.task_ids.every((id) => {
         const t = repos.tasks.get(id);
         return !t || t.status === 'cancelled' || ok.includes(t.status);

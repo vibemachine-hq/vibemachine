@@ -12,6 +12,7 @@ import {
   HOST_IO_DIR,
   HOST_WRAPPER,
   HostRuntime,
+  hostCommands,
   envFileLine,
   literalCommand,
   parseSystemdVersion,
@@ -20,6 +21,7 @@ import {
   sudoersDropIn,
   type HostCommands,
 } from './runtime.js';
+import { fakeSystemd as killableSystemd } from '../../test/run-harness.js';
 
 let dir: string;
 beforeEach(async () => {
@@ -134,9 +136,40 @@ describe('hostUnitArgs', () => {
   it('unit names and env file quoting', () => {
     expect(hostUnitName('01RUN0000000000000000000AB')).toBe('vibem-run-01run0000000000000000000ab');
     expect(hostUnitName('job_x.y')).toBe('vibem-run-job-x-y');
-    expect(envFileLine('T', 'a"b\\c$d\ne')).toBe('T="a\\"b\\\\c\\$d\\ne"');
+    expect(envFileLine('T', 'a"b\\c$d\ne')).toBe('T="a\\"b\\\\c\\$d\ne"');
+  });
+
+  it.each([
+    ['a key with line breaks', '-----BEGIN KEY-----\nAAAA\n\nBBBB\n-----END KEY-----\n'], // secret-scan: allow (fake)
+    ['CRLF line breaks', 'a\r\nb\r\n'],
+    ['JSON with escaped line breaks', '{\n  "key": "a\\nb\\\\"\n}\n'],
+    ['quotes, dollars, backslashes and backticks', 'a"b\\c$d`e\'f\\'],
+    ['a backslash before a line break, comment signs and outer spaces', ' a\\\n# b\n; c '],
+  ])('systemd reads the secret back unchanged: %s (VM-2416)', (_what, value) => {
+    expect(systemdValue(envFileLine('T', value))).toBe(value);
   });
 });
+
+/**
+ * The value systemd reads from a double-quoted env file line: parse_env_file_internal() in its src/basic/env-file.c
+ * unescapes only `"`, `\`, `` ` `` and `$`, joins a line ending in `\` and keeps any other backslash.
+ */
+function systemdValue(line: string): string {
+  const body = line.slice(line.indexOf('="') + 2);
+  let out = '';
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i]!;
+    if (c === '"') return out;
+    if (c !== '\\') {
+      out += c;
+      continue;
+    }
+    const next = body[++i]!;
+    if ('"\\`$'.includes(next)) out += next;
+    else if (next !== '\n') out += `\\${next}`;
+  }
+  throw new Error('unterminated value');
+}
 
 /**
  * A fake systemd: `systemd-run` starts `/bin/sh -c WRAPPER vibem-run argv…` locally with the -E env, its stdout and
@@ -409,20 +442,8 @@ describe('HostRuntime', () => {
 
     const slow = await rt.start({ ...base, runId: 'R3', argv: ['sh', '-c', 'sleep 0.3'] });
     const exit = await slow.stop(50);
-    expect(fake.calls).toContainEqual([
-      'systemctl',
-      'kill',
-      '--kill-whom=all',
-      '--signal=SIGINT',
-      `${slow.id}.service`,
-    ]);
-    expect(fake.calls).toContainEqual([
-      'systemctl',
-      'kill',
-      '--kill-whom=all',
-      '--signal=SIGKILL',
-      `${slow.id}.service`,
-    ]);
+    expect(fake.calls).toContainEqual(['systemctl', 'kill', '--signal=SIGINT', `${slow.id}.service`]);
+    expect(fake.calls).toContainEqual(['systemctl', 'kill', '--signal=SIGKILL', `${slow.id}.service`]);
     expect(exit).toMatchObject({ killed: true, signal: 'SIGKILL' });
   });
 
@@ -674,5 +695,147 @@ describe('HostRuntime', () => {
     await expect(rt.start({ ...base, runId: 'BAD', user: '1000:1000', fullAccess: true })).rejects.toThrow(
       /rejected by visudo: syntax error/,
     );
+  });
+});
+
+// A systemctl call that failed says nothing about the unit: systemd re-executes itself in a package update, answers too
+// late, or no process could be started. The harness's fake systemd really signals its units.
+describe('HostRuntime and failed systemctl calls (VM-2418)', () => {
+  let systemd: ReturnType<typeof killableSystemd>;
+  afterEach(() => systemd.killAll());
+
+  /** Commands whose next `n` calls of a systemctl verb fail as they do while systemd is away. */
+  function flaky(version = '') {
+    systemd = killableSystemd(() => ({}), version);
+    const left: Record<string, number> = {};
+    const failed: string[] = [];
+    const commands: HostCommands = {
+      spawn: (argv) => systemd.commands.spawn(argv),
+      run: (argv) => {
+        const verb = argv[1]!;
+        if (argv[0] === 'systemctl' && (left[verb] ?? 0) > 0) {
+          left[verb]!--;
+          failed.push(verb);
+          return Promise.resolve({ code: 1, stdout: '', stderr: 'Failed to connect to bus: Connection refused\n' });
+        }
+        // `--kill-whom` exists since systemd 252 (`--kill-who` before).
+        if (verb === 'kill' && (parseSystemdVersion(version) ?? 999) < 252 && argv.some((a) => /^--kill-whom/.test(a)))
+          return Promise.resolve({ code: 1, stdout: '', stderr: "systemctl: unrecognized option '--kill-whom=all'\n" });
+        return systemd.commands.run(argv);
+      },
+    };
+    return { commands, left, failed };
+  }
+  const alive = () => [...systemd.units.values()].filter((u) => !u.exit).length;
+  /** A session that works until it is stopped; started = its command runs (a signal before that hits the wrapper only). */
+  const working = async (rt: HostRuntime, runId = base.runId) => {
+    const h = await rt.start({ ...base, runId, argv: ['sh', '-c', 'echo ready; exec sleep 60'] });
+    expect((await h.output()[Symbol.asyncIterator]().next()).value).toBe('ready');
+    return h;
+  };
+  const stateFile = (id: string) => join(dir, 'units', `${id}.json`);
+
+  it('failed status calls do not end the run; it ends with its own exit code and is logged once', async () => {
+    const { commands, left, failed } = flaky();
+    const log: string[] = [];
+    const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands, log: (m) => log.push(m) });
+    const gate = join(dir, 'go');
+    const h = await rt.start({ ...base, argv: ['sh', '-c', `until [ -e ${gate} ]; do sleep 0.02; done; exit 3`] });
+    let ended = false;
+    void h.wait().then(() => (ended = true));
+    left.show = 3;
+    const answered = () => systemd.calls.filter((c) => c[1] === 'show').length;
+    await until(() => failed.length === 3);
+    const before = answered();
+    await until(() => ended || answered() >= before + 2);
+    expect({ ended, alive: alive(), stateKept: existsSync(stateFile(h.id)) }).toEqual({
+      ended: false,
+      alive: 1,
+      stateKept: true,
+    });
+    await writeFile(gate, '');
+    expect((await h.wait()).exitCode).toBe(3);
+    expect(log.filter((l) => l.includes('no status of'))).toEqual([
+      expect.stringContaining('exit code 1: Failed to connect to bus: Connection refused'),
+    ]);
+  });
+
+  it('a unit systemd cannot read back after a daemon-reload (LoadState error) runs on until it ends', async () => {
+    let shows = 0;
+    systemd = killableSystemd(() => (++shows > 2 ? { LoadState: 'error' } : {}));
+    const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands: systemd.commands });
+    const gate = join(dir, 'go');
+    const h = await rt.start({ ...base, argv: ['sh', '-c', `until [ -e ${gate} ]; do sleep 0.02; done; exit 3`] });
+    let ended = false;
+    void h.wait().then(() => (ended = true));
+    await until(() => ended || shows > 5);
+    expect({ ended, alive: alive() }).toEqual({ ended: false, alive: 1 });
+    expect((await rt.list()).map((u) => u.state)).toEqual(['running']);
+    await writeFile(gate, '');
+    expect((await h.wait()).exitCode).toBe(3);
+  });
+
+  it('a start keeps the secrets file until systemd says that the unit runs', async () => {
+    const { commands, left } = flaky();
+    const secrets = join(dir, 'runs', hostUnitName(base.runId), 'secrets.env');
+    const kept: boolean[] = [];
+    const run = commands.run;
+    commands.run = async (argv) => {
+      if (argv[1] === 'show') kept.push(existsSync(secrets));
+      return run(argv);
+    };
+    const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands });
+    left.show = 2;
+    const h = await rt.start({ ...base, argv: ['sleep', '60'], secretEnv: { TOKEN: 's3cret' } });
+    expect(kept.slice(0, 3)).toEqual([true, true, true]);
+    expect(existsSync(secrets)).toBe(false);
+    await h.stop(0);
+  });
+
+  it.each([249, 252])('systemd %i: a stop interrupts the run', async (version) => {
+    const { commands } = flaky(`systemd ${version} (${version}.11)\n`);
+    const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands });
+    const h = await working(rt);
+    expect(await h.stop(5_000)).toMatchObject({ killed: false, signal: 'SIGINT' });
+    expect(alive()).toBe(0);
+  });
+
+  it('a failed signal is sent again: SIGINT within the grace, SIGKILL until the unit is gone', async () => {
+    const { commands, left, failed } = flaky();
+    const rt = new HostRuntime({ stateDir: dir, pollMs: 10, commands });
+    const soft = await working(rt);
+    left.kill = 2;
+    expect(await soft.stop(5_000)).toMatchObject({ killed: false, signal: 'SIGINT' });
+    expect(failed).toEqual(['kill', 'kill']);
+    const hard = await working(rt, 'R2');
+    left.kill = 12;
+    expect(await hard.stop(20)).toMatchObject({ killed: true, signal: 'SIGKILL' });
+    expect(alive()).toBe(0);
+  });
+
+  it('a restarted node takes a unit without an answer for running; one that cannot be stopped keeps its state', async () => {
+    const { commands, left } = flaky();
+    const old = gone(commands);
+    const first = new HostRuntime({ stateDir: dir, pollMs: 10, commands: old.commands });
+    const h = await first.start({ ...base, argv: ['sleep', '60'] });
+    old.die();
+    const second = new HostRuntime({ stateDir: dir, pollMs: 1, commands });
+    left.show = 3;
+    expect((await second.list()).map((u) => u.state)).toEqual(['running']);
+    left.show = Infinity;
+    expect((await second.list()).map((u) => u.state)).toEqual(['running']);
+    await expect(second.exitOf(h.id)).rejects.toThrow(/no status/);
+    left.stop = Infinity;
+    expect(await second.reapOrphans(new Set())).toEqual([]);
+    expect(existsSync(stateFile(h.id))).toBe(true);
+    left.show = 0;
+    left.stop = 2;
+    expect((await second.reapOrphans(new Set())).map((u) => u.id)).toEqual([h.id]);
+    expect(existsSync(stateFile(h.id))).toBe(false);
+  });
+
+  it('a command that cannot be started is a failed call', async () => {
+    const r = await hostCommands().run(['/nonexistent/systemctl', 'show']);
+    expect(r).toMatchObject({ code: 127, stdout: '' });
   });
 });

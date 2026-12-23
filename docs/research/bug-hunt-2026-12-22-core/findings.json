@@ -4400,7 +4400,7 @@
   "priority": "2",
   "where": "packages/node/src/host/runtime.ts, envFileLine() (about :288): a line break is written as backslash and n; used by start() for the unit's EnvironmentFile. packages/node/src/host/runtime.test.ts:130 asserts the wrong form.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-host-secret-newlines.test.ts"
+   "packages/node/src/host/runtime.test.ts"
   ],
   "fail": "a multi-line secret arrives with its line breaks: Expected \"-----BEGIN KEY-----⏎AAAA⏎BBBB…\", Received \"-----BEGIN KEY-----\\nAAAA\\nBBBB\\n…\" (one line with backslash-n)",
   "reach": "1. The vault holds a secret with several lines, for example an SSH key (a secret type of its own), and allows it to a project. 2. The project uses the host runtime on a Linux node. 3. The node writes the secrets of the run to a file that systemd reads (EnvironmentFile). It writes each line break as backslash and n. 4. Inside double quotes systemd turns only an escaped quote, backslash, backtick and dollar sign back; any other backslash stays. 5. The agent gets one long line with \"\\n\" in it.",
@@ -4465,9 +4465,8 @@
   "verification": "\n1. I read start(), adopt(), attach() and the code of the node that finishes a run, and looked for a second check: there is none, one empty answer is enough, and exit code 0 without any result of the agent counts as success. I added a second test with the real run executor: one failed call gives \"succeeded: agent finished\", a push of the branch and the release of the folder; after that a stop finds no run and the agent lives on. The master merges the branch of every succeeded run (MERGED_OUTCOMES in runs/merge.ts). That such calls fail is backed: the installed systemctl 252 prints nothing and exits with 1 when it cannot reach systemd, exactly what the test returns; Debian's package scripts for systemd and libc6 re-execute systemd on an update; and the source of systemctl says that a re-execution drops the connection. A live hit could not be tried here (no booted systemd)..\n2. The source of systemctl 249 lists only `--kill-who`, and the manual page of Ubuntu 22.04 has only that name and says \"If omitted, defaults to all\". An unknown option ends the installed systemctl with \"unrecognized option\", as the test assumes. I looked for a guard: the runtime check asks for no version, and the result of the call is dropped. The two calls in stop() are the only places with this option. The native install does not run on such systems, so priority 3 stays. Same function and same missing check as the failed status call, so both go into one task.",
   "dup_check": "\n1. vibem task similar --all, grep systemctl/host in bugs-dec.txt, findings.json. Closest: VM-2285 (a reboot makes the unit really disappear; its fix would still leave the agent running and delete its folder here).\n2. grep systemd/Ubuntu in bugs-dec.txt; vibem task similar --all. Closest: VM-714 (the start on the same systemd versions; the stop was not looked at). Was lead 9 of node-notes.md.",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-host-failed-status-call-ends-run.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-host-failed-status-call-ends-run-node.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-host-stop-ignored-old-systemd.test.ts"
+   "packages/node/src/host/runtime.test.ts",
+   "packages/node/src/run-status-call-host.test.ts"
   ],
   "paths": [
    "packages/node/src/host/runtime.ts",
