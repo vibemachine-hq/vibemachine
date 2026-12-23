@@ -115,6 +115,8 @@ describe('Docker socket proxies: request body field names (VM-2254)', () => {
     Runtime: 'other',
     Sysctls: { 'net.ipv4.ip_forward': '1' },
     SecurityOpt: ['seccomp=unconfined'],
+    MaskedPaths: [],
+    ReadonlyPaths: [],
     Binds: ['/:/host:rw'],
     Mounts: [{ Type: 'bind', Source: '/', Target: '/host' }],
     NetworkMode: 'host',
@@ -183,7 +185,14 @@ describe('Docker socket proxies: request body field names (VM-2254)', () => {
 
   it('forwards the checked spelling, other fields and data keys as given', async () => {
     const env = { Image: 'x', Env: ['A=1'], Labels: { Team: 'a', team: 'b' } };
-    const hc = { memory: 64 * MB, capadd: null, binds: [], portbindings: { '80/tcp': [{ hostport: '80' }] } };
+    const hc = {
+      memory: 64 * MB,
+      capadd: null,
+      MaskedPaths: null,
+      ReadonlyPaths: null,
+      binds: [],
+      portbindings: { '80/tcp': [{ hostport: '80' }] },
+    };
     expect(await post(run.socketPath, '/containers/create', { ...env, hostConfig: hc })).toBe(201);
     const body = posted[0]!.body;
     expect(body).toMatchObject(env);
