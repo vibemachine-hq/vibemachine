@@ -6684,3 +6684,21 @@ After reporting a finished task the sync recorded its issue as closed without lo
 to Done, the next pass took the open issue for reopened and brought the task back. The sync now reads the issue after the
 report (one request per finished task) and keeps the link open when the issue is. It does not walk the workflow through
 the steps between: each may notify people or need fields, so the task asks the owner to close the issue by hand.
+
+### 2026-12-23 — The disk cleanup removes images of earlier releases, the previous one late (VM-2483)
+
+The node knew VibeMachine's images by a tag starting with `vibemachine`; published ones start with `ghcr.io/…` or have
+only a digest, so they counted as 0 MB and stayed for good. They are recognised by their title label now. Projects'
+images inherit that label, so only an image whose every name is VibeMachine's own counts as a release. The previous
+release is kept for going back, but not at any price: it goes after the caches and before workspaces, because an image
+can be pulled again and unpushed work cannot. It uses the step `old_run_image`, so an older master understands the
+result. A node's reported disk use rises by these images with the update; one over 90 % of its budget cleans up then.
+
+### 2026-12-23 — A refused close is tried again without a second report (VM-2427)
+
+The sync posted a finished task's report and closed its issue in one step, and recorded both only when both worked. A
+host that refuses the close got the report again on every pass; with webhooks the comment itself asked for the next one.
+The report is now recorded first. Which closes are still open is kept in memory, not in the database: after a master
+restart the link looks like one whose issue somebody reopened, which the sync must not close, and the task's note
+already asks for a close by hand. One issue's failure no longer ends the pass for the others; an unreachable host or a
+rate limit still does, or each issue would wait for its own timeout.

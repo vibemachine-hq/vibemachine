@@ -1530,14 +1530,20 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   `SizeRw`) every heartbeat; exceeding the run's `disk_gb` → warning at 90 %, stop at 100 % (reason `disk_quota`).
   Hard quotas (`--storage-opt size=`) are used where the storage driver supports it (overlay2 on xfs+pquota),
   otherwise the measured soft quota applies. Node-level `disk_gb` covers images, caches and workspaces; over 90 %
-  the node GCs in order: dangling `vibem-` images → old run images → caches of inactive projects → workspaces of
-  archived projects; if still over, the node stops accepting runs and raises a `node` inbox item. Free disk on the
+  the node GCs in order: dangling `vibem-` images → old run images (of projects, and VibeMachine's own images of earlier
+  releases) → caches of inactive projects → VibeMachine's own images of the previous release → workspaces of archived
+  projects; if still over, the node stops accepting runs and raises a `node` inbox item. Free disk on the
   host below a floor (default 10 %) also blocks new runs.
 - Implemented (task 132, node protocol 6): the node measures its VibeMachine disk usage in the background at most once a
   minute (`du -skx` of `<data>/cache` and `<data>/workspaces` — the workspace root of the node — plus the sizes of
   `vibem` images and of run containers' writable layers) and reports it in the heartbeat as `disk_usage {images_mb,
   caches_mb, workspaces_mb, total_mb}` and `run_disk_mb {<run id>: MB}` (session directory + writable layer). Image
-  sizes count shared layers per image, so usage is over- rather than under-estimated. `effective_resources.disk`
+  sizes count shared layers per image, so usage is over- rather than under-estimated. `vibem` images are those with a
+  `vibem.*` label, a `vibem-`/`vibemachine` tag or the title label of VibeMachine's own images
+  (`org.opencontainers.image.title` `vibemachine` / `vibemachine-run`: published ones have a registry in their name, or
+  only a digest; VM-2483). Of its own images the GC always keeps what a container uses, the run image the node uses and
+  the newest of each kind; the release before the current one goes only when the steps before it were not enough. An
+  image an owner built on the run image inherits the title: it counts, but is never removed under its own name. `effective_resources.disk`
   shows `used_mb`, `budget_mb` (= `allocatable.disk_gb`), `host_free_pct`, `pressure` (> 90 % of the budget),
   `below_floor` (host < 10 % free) and `accepting_runs` (neither). The master starts a node GC (`disk.gc`) above 90 %,
   at most every 10 min, down to 80 % of the budget; projects are `active` (status active with a run in the last 7
@@ -5522,7 +5528,11 @@ synced task that is done or cancelled is reported once on its issue with a comme
 the issue unless `close_on_done` is off (`git.issue_synced` `{action: task_created | issue_ignored | issue_pending |
 issue_declined | issue_merged | issue_closed | issue_reopened | task_closed | task_reported}`; the link's `reported`
 remembers the status reported, so an issue the owner reopens is not closed again). Issues closed before the sync saw
-them are not imported.
+them are not imported. The report is recorded once its comment is posted and the close is a step of its own (VM-2427):
+when the host or tracker refuses it (Gitea: open dependencies; Jira: a transition that needs a field), the task gets one
+note, the link stays `open` and the next passes try the close again without a second comment, until it works, somebody
+moves the issue or the master restarts. Each issue of a pass fails alone (`errors`), the others go on; only a host that
+answers nobody (unreachable, rate limit) ends the repo's issues for that pass.
 **Issue intake rules** (task VM-843; config and decision engine VM-1225, provider trust VM-1226, applied by the sync
 VM-1227): `integrations.issue_intake` (owner-only) decides what a new issue becomes. `rules` are tried in order, the
 first match decides, no match = ignored: `{trust: owner | collaborator | contributor | anyone, min_merged_prs?,
@@ -5642,7 +5652,7 @@ no secret → 404, otherwise 202 at once. GitLab deliveries are classified by `o
 issue_comment, `merge_request` → pull_request) and name the repo by the last part of `project.path_with_namespace`;
 Gitea and GitHub by `repository.name`. GitHub's `ping` (sent once on creation) and every other event are acknowledged
 and ignored. Issue/comment/PR/review events start a sync pass after 2 s
-(deliveries in that window share it). CI failures — `status` with state failure/error (Gitea sends no branch: the
+(deliveries in that window share it); a comment carrying VibeMachine's own mark starts none (VM-2427). CI failures — `status` with state failure/error (Gitea sends no branch: the
 branch is the watched one whose head is the sha — open pull-request heads, `merge_to`, the default branch) or
 `workflow_job`/`workflow_run` completed with conclusion failure, or a GitLab `pipeline` with status failed on a
 branch (not a tag; check `pipeline` or the pipeline's name, the failed jobs not allowed to fail in the description) — on

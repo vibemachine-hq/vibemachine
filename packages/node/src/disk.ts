@@ -1,14 +1,16 @@
 /**
  * Node disk accounting and GC (SPEC §4.7.1 "Disk", task 132). The node measures what VibeMachine uses on its disk —
- * project/run images, per-project caches (`<data>/cache/<project id>`) and workspaces (`<workspaces>/<slug>/`,
- * sessions in `<slug>/sessions/<run id>`) — plus every run's own usage (its session directory and its container's
+ * its own images (master/node and run image), project/run images,
+ * per-project caches (`<data>/cache/<project id>`) and workspaces (`<workspaces>/<slug>/`, sessions in `<slug>/sessions/<run id>`) — plus every run's own usage (its session directory and its container's
  * writable layer, Docker `SizeRw`). When the node budget (`allocatable.disk_gb`) is over 90 %, the GC frees space in
  * the SPEC order until usage is at or below the target:
  *
  *   1. dangling `vibem-` images (project images that lost their tag)
- *   2. old run images (project images other than the newest of their project)
+ *   2. old run images (project images other than the newest of their project; VibeMachine's own images of earlier
+ *      releases, except the one before the current, VM-2483)
  *   3. caches of inactive projects (no run in the master's activity window, archived or unknown projects)
- *   4. workspaces of archived projects (and of projects the master no longer knows)
+ *   4. VibeMachine's own images of the release before the current one (kept for going back while there is another way)
+ *   5. workspaces of archived projects (and of projects the master no longer knows)
  *
  * Images used by a container and workspaces with an active session are never removed. Every OS/Docker access goes
  * through {@link DiskFs} / {@link DiskDocker}, so the logic is unit-tested with fakes.
@@ -34,6 +36,8 @@ export interface DiskFs {
 export interface DiskImage {
   id: string;
   tags: string[];
+  /** `repo@sha256:…` references (Docker `RepoDigests`); the only names of an image pulled by its digest. */
+  digests?: string[];
   /** Bytes (Docker `Size`; layers shared between images are counted once per image, so this over-estimates). */
   size: number;
   /** Unix seconds. */
@@ -53,7 +57,8 @@ export interface DiskDocker {
   images(): Promise<DiskImage[]>;
   /** All containers (running or not) with their writable-layer size. */
   containers(): Promise<DiskContainer[]>;
-  removeImage(id: string): Promise<void>;
+  /** Removes the image with all its names; Docker refuses one that a container uses. */
+  removeImage(image: DiskImage): Promise<void>;
 }
 
 export interface DiskLayout {
@@ -65,6 +70,8 @@ export interface DiskLayout {
   nix?: string;
   /** Collects unreferenced Nix store paths (NixManager.gc); the GC's first step when given. */
   nixGc?: () => Promise<{ freed_mb: number }>;
+  /** Run images this node starts containers on, preferred first: the first one it has is never removed. */
+  runImages?: () => string[];
 }
 
 /** What the node reports in its heartbeat (`disk_usage`, `run_disk_mb`). */
@@ -81,13 +88,78 @@ export interface DiskReport {
   runs: Record<string, number>;
 }
 
-/** Project images and anything else VibeMachine built (`vibem.project` label or a `vibem-` / `vibemachine` tag). */
+/** `org.opencontainers.image.title` of VibeMachine's own images (their Dockerfiles in `images/`). */
+const OWN_TITLES = new Set(['vibemachine', 'vibemachine-run']);
+const titleOf = (img: DiskImage) => img.labels['org.opencontainers.image.title'] ?? '';
+
+/** The repository of a reference, without tag and digest (`host:5000/a/b:1@sha256:…` → `host:5000/a/b`). */
+function repoOf(ref: string): string {
+  const named = ref.split('@')[0]!;
+  const at = named.lastIndexOf(':');
+  return at > named.lastIndexOf('/') ? named.slice(0, at) : named;
+}
+/** Built by VibeMachine for a project, a run or a job. */
+const labelled = (img: DiskImage) =>
+  Boolean(img.labels[VIBEM_LABELS.project]) || img.labels[VIBEM_LABELS.managed] === 'true';
+const tagsOf = (img: DiskImage) => img.tags.filter((t) => t !== '<none>:<none>');
+const refsOf = (img: DiskImage) => [...tagsOf(img), ...(img.digests ?? [])];
+
+/**
+ * Everything VibeMachine built or pulled for itself: a `vibem.*` label, a `vibem-` / `vibemachine` tag, or the title
+ * label of its published images (`ghcr.io/vibemachine-hq/vibemachine-run:<version>`, or pulled by digest without a tag).
+ */
 export function isVibemImage(img: DiskImage): boolean {
-  if (img.labels[VIBEM_LABELS.project] || img.labels[VIBEM_LABELS.managed] === 'true') return true;
-  return img.tags.some((t) => /^vibem(?:-|achine)/.test(t));
+  if (labelled(img)) return true;
+  return OWN_TITLES.has(titleOf(img)) || img.tags.some((t) => /^vibem(?:-|achine)/.test(t));
 }
 
-const dangling = (img: DiskImage) => img.tags.length === 0 || img.tags.every((t) => t === '<none>:<none>');
+/**
+ * `vibemachine` / `vibemachine-run` when `img` is a release of that image, else null. Images built on top of it inherit
+ * its title label, so every name of the image must be VibeMachine's too: an owner's `my-run:1` is not a release.
+ */
+function releaseOf(img: DiskImage): string | null {
+  const title = titleOf(img);
+  if (!OWN_TITLES.has(title)) return null;
+  if (labelled(img)) return null;
+  const refs = refsOf(img);
+  return refs.length > 0 && refs.every((r) => repoOf(r).split('/').pop() === title) ? title : null;
+}
+
+/** Lost its name. VibeMachine's own image pulled by its digest has no tag either, but may be the current one. */
+const dangling = (img: DiskImage) => (labelled(img) ? tagsOf(img) : refsOf(img)).length === 0;
+
+/** Whether `img` is what `ref` names; a digest in the reference decides over its tag. */
+function named(img: DiskImage, ref: string): boolean {
+  const digest = ref.split('@')[1];
+  if (digest) return (img.digests ?? []).includes(`${repoOf(ref)}@${digest}`);
+  return img.tags.includes(ref) || img.tags.includes(`${ref}:latest`);
+}
+
+/**
+ * VibeMachine's own images of earlier releases, oldest first. The newest of each kind stays (an update pulls it before
+ * anything runs on it), and so does the current one: the run image the node uses, else the newest a container uses.
+ * `previous` = the release right before the current one.
+ */
+function earlierReleases(
+  images: readonly DiskImage[],
+  used: ReadonlySet<string>,
+  runImages: readonly string[],
+): { old: DiskImage[]; previous: DiskImage[] } {
+  const out = { old: [] as DiskImage[], previous: [] as DiskImage[] };
+  const inUse = runImages.map((ref) => images.find((i) => named(i, ref))).find((i) => i !== undefined);
+  for (const title of OWN_TITLES) {
+    const all = images.filter((i) => releaseOf(i) === title).sort((a, b) => b.created - a.created);
+    const current = all.find((i) => i.id === inUse?.id) ?? all.find((i) => used.has(i.id)) ?? all[0];
+    if (!current) continue;
+    const previous = all[all.indexOf(current) + 1];
+    for (const i of all) {
+      if (i === all[0] || i === current || used.has(i.id)) continue;
+      (i === previous ? out.previous : out.old).push(i);
+    }
+  }
+  out.old.sort((a, b) => a.created - b.created);
+  return out;
+}
 
 export async function measureDisk(
   layout: DiskLayout,
@@ -185,9 +257,12 @@ async function candidates(layout: DiskLayout, fs: DiskFs, docker: DiskDocker, in
   const image = (step: GcStep, i: DiskImage): Candidate => ({
     step,
     target: i.id,
-    label: i.tags[0] ?? i.id.replace(/^sha256:/, '').slice(0, 12),
+    label:
+      tagsOf(i)[0] ??
+      i.digests?.[0]?.slice(0, i.digests[0].indexOf('@') + 20) ??
+      i.id.replace(/^sha256:/, '').slice(0, 12),
     bytes: i.size,
-    remove: () => docker.removeImage(i.id),
+    remove: () => docker.removeImage(i),
   });
   for (const i of free) if (dangling(i)) out.push(image('dangling_image', i));
   // Newest image per project stays (the next run reuses it); untagged ones were handled above.
@@ -202,6 +277,8 @@ async function candidates(layout: DiskLayout, fs: DiskFs, docker: DiskDocker, in
     const p = i.labels[VIBEM_LABELS.project];
     if (p && !dangling(i) && newest.get(p)?.id !== i.id) out.push(image('old_run_image', i));
   }
+  const releases = earlierReleases(images, used, layout.runImages?.() ?? []);
+  for (const i of releases.old) out.push(image('old_run_image', i));
 
   const byId = new Map(input.projects.map((p) => [p.id, p]));
   const bySlug = new Map(input.projects.map((p) => [p.slug, p]));
@@ -214,6 +291,11 @@ async function candidates(layout: DiskLayout, fs: DiskFs, docker: DiskDocker, in
   };
   const caches = (await fs.list(layout.cache)).filter((id) => id !== 'shared' && byId.get(id)?.state !== 'active');
   await dirs('inactive_cache', layout.cache, caches, (id) => byId.get(id)?.slug ?? id);
+  // After the caches, but before workspaces: an image can be pulled again, unpushed work in a workspace is lost.
+  for (const i of releases.previous) {
+    const c = image('old_run_image', i);
+    out.push({ ...c, label: `${c.label} (previous release)` });
+  }
   const active = new Set(input.active_runs);
   const workspaces: string[] = [];
   for (const slug of await fs.list(layout.workspaces)) {
@@ -291,6 +373,7 @@ export function hostDiskFs(timeoutMs = 120_000): DiskFs {
 interface ApiImage {
   Id: string;
   RepoTags?: string[] | null;
+  RepoDigests?: string[] | null;
   Size?: number;
   Created?: number;
   Labels?: Record<string, string> | null;
@@ -309,6 +392,7 @@ export function engineDiskDocker(engine: Pick<DockerEngine, 'json'>): DiskDocker
       ((await engine.json<ApiImage[]>('GET', '/images/json?all=false')) ?? []).map((i) => ({
         id: i.Id,
         tags: (i.RepoTags ?? []).filter((t) => t !== '<none>:<none>'),
+        digests: (i.RepoDigests ?? []).filter((d) => !d.startsWith('<none>')),
         size: i.Size ?? 0,
         created: i.Created ?? 0,
         labels: i.Labels ?? {},
@@ -320,8 +404,23 @@ export function engineDiskDocker(engine: Pick<DockerEngine, 'json'>): DiskDocker
         labels: c.Labels ?? {},
         size_rw: c.SizeRw ?? 0,
       })),
-    removeImage: async (id) => {
-      await engine.json('DELETE', `/images/${encodeURIComponent(id)}?force=false&noprune=false`);
+    removeImage: async (image) => {
+      const rm = (ref: string) => engine.json('DELETE', `/images/${encodeURIComponent(ref)}?force=false&noprune=false`);
+      const refs = refsOf(image);
+      // By id Docker removes only an image with one tag in one repository; others go name by name, the last name
+      // takes the image with it (a run image pulled from the registry has the master's name too).
+      if (tagsOf(image).length <= 1 && new Set(refs.map(repoOf)).size <= 1) {
+        await rm(image.id);
+        return;
+      }
+      for (const [n, ref] of refs.entries()) {
+        try {
+          await rm(ref);
+        } catch (err) {
+          // Removing a repository's last tag removes its digest names as well.
+          if (n === 0 || (err as { status?: number }).status !== 404) throw err;
+        }
+      }
     },
   };
 }
