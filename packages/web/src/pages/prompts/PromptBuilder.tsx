@@ -11,7 +11,7 @@
 import { STICKY_SAVE_BAR } from '../../ui/phoneBars.js';
 import { keepPreviousData, useIsFetching, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, ConfigLayer, HistoryEntry, Project, PromptPreview } from '@vibem/shared';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { rowsOf, type ConfigRow } from '../../ui/config.js';
@@ -33,6 +33,7 @@ import {
   mergePatch,
   hasOwnOptions,
   OPTION_GROUPS,
+  rebaseDraft,
   reflow,
   RUNTIME_FORBIDS,
   show,
@@ -67,7 +68,12 @@ export function PromptBuilder({
     return pb && typeof pb === 'object' ? clone(pb as Draft) : {};
   }, [doc]);
   const [draft, setDraft] = useState<Draft>(saved);
-  useEffect(() => setDraft(saved), [saved]);
+  const prevSaved = useRef(saved);
+  useEffect(() => {
+    const prev = prevSaved.current;
+    prevSaved.current = saved;
+    setDraft((d) => rebaseDraft(d, prev, saved));
+  }, [saved]);
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
   const rows = useMemo(() => new Map(rowsOf(doc).map((r) => [r.path, r])), [doc]);
   const explain = useMemo(() => new Map([...rows].map(([p, r]) => [p, r.source as ConfigLayer])), [rows]);

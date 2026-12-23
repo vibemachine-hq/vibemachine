@@ -11,6 +11,7 @@ import {
   diffBuilder,
   draftValue,
   mergePatch,
+  rebaseDraft,
   sourceOf,
   withValue,
   timingsLine,
@@ -162,5 +163,32 @@ describe('timingsLine (VM-1601)', () => {
     expect(timingsLine({ max_run_minutes: 3, min_minutes_for_new_task: 0, warn_before_minutes: 0 })).toBe(
       'Run length 3 min: new tasks until the end, no time-left warning (derived from the run length).',
     );
+  });
+});
+
+describe('rebaseDraft (VM-2589)', () => {
+  const prev = { dev: { ui_checks: 'off', subagents: 2 }, test: { may_write_tests: true } };
+
+  it('keeps edited options when the document changes, elsewhere or in other options', () => {
+    const draft = withValue(prev, 'dev', 'ui_checks', 'changed_pages');
+    expect(rebaseDraft(draft, prev, structuredClone(prev))).toEqual(draft);
+    const saved = { dev: { ui_checks: 'off', subagents: 4 }, merge: { max_tasks: 3 } };
+    expect(rebaseDraft(draft, prev, saved)).toEqual({
+      dev: { ui_checks: 'changed_pages', subagents: 4 },
+      merge: { max_tasks: 3 },
+    });
+  });
+
+  it('keeps an option set back to the lower layer and one set to null', () => {
+    const reset = withValue(prev, 'test', 'may_write_tests', undefined);
+    const draft = withValue(reset, 'dev', 'subagents', null);
+    expect(diffBuilder(prev, rebaseDraft(draft, prev, prev))).toEqual(diffBuilder(prev, draft));
+  });
+
+  it('follows the saved options without edits of its own, and is clean after its own save', () => {
+    const saved = { dev: { subagents: 5 } };
+    expect(rebaseDraft(prev, prev, saved)).toEqual(saved);
+    const draft = withValue(prev, 'dev', 'subagents', 5);
+    expect(JSON.stringify(rebaseDraft(draft, prev, draft))).toBe(JSON.stringify(draft));
   });
 });

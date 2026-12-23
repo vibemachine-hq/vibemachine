@@ -9,13 +9,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { GLOBAL_CONTROLLER_SKILLS, type ConfigDocument, type Project, type Skill } from '@vibem/shared';
 import { Plus, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { lineDiff } from '../../transcript/diff.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { DiffBlocks } from '../../transcript/Transcript.js';
 import { rowsOf } from '../../ui/config.js';
+import { rebase } from '../../ui/rebase.js';
 import { Chip, EmptyState, LoadError, Note, Pill } from '../../ui/kit.js';
 import { Button, DiscardQuestion } from '../controls.js';
 import {
@@ -231,7 +232,7 @@ export function SkillsPanel({
             />
           ) : current ? (
             <SkillEditor
-              key={`${current.id}@${current.version}`}
+              key={current.id}
               skill={current}
               overridesGlobal={current.scope === 'project' && (current.shadows ?? []).includes('global')}
               project={project}
@@ -285,6 +286,11 @@ function RawView({ text }: { text: string }) {
   );
 }
 
+const SKILL_FILE = 'SKILL.md';
+
+/** A skill's texts by file name, SKILL.md first. */
+const skillFields = (s: SkillRow | null): Record<string, string> => (s ? { [SKILL_FILE]: s.content, ...s.files } : {});
+
 function SkillEditor({
   skill,
   project,
@@ -314,9 +320,27 @@ function SkillEditor({
   const editable = !skill || (skill.scope !== 'builtin' && (project ? skill.scope === 'project' : true));
   const [content, setContent] = useState(skill?.content ?? NEW_SKILL);
   const [files, setFiles] = useState<Record<string, string>>({ ...(skill?.files ?? {}) });
-  const [tab, setTab] = useState<string>('SKILL.md');
+  const [tab, setTab] = useState<string>(SKILL_FILE);
   const [newFile, setNewFile] = useState<string | null>(null);
   const [diff, setDiff] = useState(false);
+  // A new version of the skill (saved elsewhere, or here) keeps the unsaved edits of this editor (VM-2589).
+  const base = useRef(skillFields(skill));
+  const [replaces, setReplaces] = useState<string[]>([]);
+  const show = ({ [SKILL_FILE]: text, ...rest }: Record<string, string>) => {
+    setContent(text ?? '');
+    setFiles(rest);
+    setTab((t) => (t in rest ? t : SKILL_FILE));
+  };
+  useEffect(() => {
+    if (!skill) return;
+    const saved = skillFields(skill);
+    const { next, clashes } = rebase({ [SKILL_FILE]: content, ...files }, base.current, saved);
+    base.current = saved;
+    show(next);
+    setReplaces((r) => [...new Set([...r, ...clashes])].filter((f) => next[f] !== saved[f]));
+  }, [skill]);
+  /** The skill being edited stays open, also when the list around it changes. */
+  const touched = () => skill && onSelect(skill.id);
   const fm = frontmatterOf(content);
   const tokens = tokensOf(content);
   const dirty = !skill || content !== skill.content || JSON.stringify(files) !== JSON.stringify(skill.files);
@@ -344,9 +368,15 @@ function SkillEditor({
     onSuccess: (s) => done(s),
   });
   const save = useMutation({
-    mutationFn: () =>
-      api.ops.patchSkill({ params: { id: skill!.id }, body: { content, files } }, { ifVersion: skill!.version }),
-    onSuccess: () => done(),
+    mutationFn: (body: { content: string; files: Record<string, string> }) =>
+      api.ops.patchSkill({ params: { id: skill!.id }, body }, { ifVersion: skill!.version }),
+    onSuccess: (_s, sent) => {
+      base.current = { [SKILL_FILE]: sent.content, ...sent.files }; // the coming version is this editor's own
+      setReplaces([]);
+      done();
+    },
+    // Changed elsewhere (409): load that version; the edits stay.
+    onError: () => void qc.invalidateQueries({ queryKey: ['skills'] }),
   });
   const remove = useMutation({
     mutationFn: () => api.ops.deleteSkill({ params: { id: skill!.id } }),
@@ -413,7 +443,11 @@ function SkillEditor({
             </Button>
           ) : null}
           {skill && editable ? (
-            <Button kind="primary" disabled={busy || !dirty || !!problem} onClick={() => save.mutate()}>
+            <Button
+              kind="primary"
+              disabled={busy || !dirty || !!problem}
+              onClick={() => save.mutate({ content, files })}
+            >
               {`Save v${skill.version + 1}`}
             </Button>
           ) : null}
@@ -429,6 +463,27 @@ function SkillEditor({
           ) : null}
         </span>
       </div>
+      {/* Beside Save: it says what saving replaces (VM-2589). */}
+      {skill && dirty && replaces.length > 0 ? (
+        <div role="status" className="border-b border-bd">
+          <Note tone="yellow">
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="min-w-0 flex-1 basis-60">
+                {`${replaces.join(', ')} changed elsewhere (now v${skill.version}). Your unsaved text is kept; saving it replaces that change.`}
+              </span>
+              <Button
+                disabled={busy}
+                onClick={() => {
+                  setReplaces([]);
+                  show(skillFields(skill));
+                }}
+              >
+                {`Discard mine, show v${skill.version}`}
+              </Button>
+            </span>
+          </Note>
+        </div>
+      ) : null}
       {/* "Enabled for" sits above the raw/preview split, so it stays in view however long the skill is (VM-735: at
           1280 the halves stack and it landed ~1500 px down). */}
       {skill ? (
@@ -485,6 +540,7 @@ function SkillEditor({
                 aria-label={`Remove ${f}`}
                 onClick={() => {
                   const { [f]: _gone, ...rest } = files;
+                  touched();
                   setFiles(rest);
                   setTab('SKILL.md');
                 }}
@@ -511,6 +567,7 @@ function SkillEditor({
                 e.preventDefault();
                 const path = newFile.trim();
                 if (!path || path === 'SKILL.md' || path in files) return;
+                touched();
                 setFiles({ ...files, [path]: '' });
                 setTab(path);
                 setNewFile(null);
@@ -574,7 +631,10 @@ function SkillEditor({
                 spellCheck={false}
                 autoCorrect="off"
                 autoCapitalize="off"
-                onChange={(e) => setFiles({ ...files, [tab]: e.target.value })}
+                onChange={(e) => {
+                  touched();
+                  setFiles({ ...files, [tab]: e.target.value });
+                }}
                 className={area}
               />
             ) : editable ? (
@@ -585,7 +645,10 @@ function SkillEditor({
                 spellCheck={false}
                 autoCorrect="off"
                 autoCapitalize="off"
-                onChange={(e) => setContent(e.target.value)}
+                onChange={(e) => {
+                  touched();
+                  setContent(e.target.value);
+                }}
                 className={area}
               />
             ) : (

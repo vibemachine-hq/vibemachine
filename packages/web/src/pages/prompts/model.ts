@@ -10,6 +10,7 @@ import {
   type PromptPreview,
   type ScheduledMode,
 } from '@vibem/shared';
+import { rebase } from '../../ui/rebase.js';
 
 /**
  * Every unattended mode has a harness: the work modes and the research/design harnesses (VM-262); only the work modes
@@ -181,6 +182,23 @@ export function withValue(d: Draft, mode: BuilderMode | null, key: string, value
   if (Object.keys(m).length) next[mode] = m;
   else delete next[mode];
   return next;
+}
+
+/**
+ * The draft after the saved options changed from `prev` to `saved` (VM-2589): any config change gives a new document,
+ * so options edited here stay as edited and only the others follow it.
+ */
+export function rebaseDraft(draft: Draft, prev: Draft, saved: Draft): Draft {
+  const next = rebase(draft, prev, saved).next;
+  for (const m of new Set([...Object.keys(prev), ...Object.keys(draft), ...Object.keys(saved)])) {
+    const layers = [draft[m], prev[m], saved[m]];
+    if (!layers.every((v) => v === undefined || isObj(v))) continue;
+    const [d, p, s] = layers.map((v) => (v ?? {}) as Draft) as [Draft, Draft, Draft];
+    const mode = rebase(d, p, s).next;
+    if (Object.keys(mode).length || saved[m] !== undefined) next[m] = mode;
+    else delete next[m];
+  }
+  return clone(next);
 }
 
 /** JSON Merge Patch turning `from` into `to` (removed keys → null). */
