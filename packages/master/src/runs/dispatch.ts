@@ -67,6 +67,7 @@ import {
   dependencySatisfied,
   TEST_DEPENDENCY_MET,
 } from '../tasks/design-review.js';
+import { recordDocChange } from '../tasks/document-review.js';
 import { devGate } from '../tasks/review-gate.js';
 
 import { stampHash } from './stamps.js';
@@ -803,6 +804,7 @@ export class NodeRunDispatcher implements RunDispatcher {
       });
     }
     if (msg.work_kept) this.keepWork(run);
+    this.docChanges(run, msg);
     const git = [
       ...(msg.git_errors?.length ? [`git: ${msg.git_errors.join('; ')}`] : []),
       ...(msg.work_kept ? ['the node keeps the work and tries to push it again'] : []),
@@ -905,6 +907,23 @@ export class NodeRunDispatcher implements RunDispatcher {
       data: { mode: run.mode, kind, write_paths: paths, outside: outside.slice(0, 200), unlisted },
     });
     return reason;
+  }
+
+  /**
+   * Whether the run changed anything but documents (`stamps.doc_changes`, VM-2736): what its session's exit says. A
+   * push that failed, commits without a branch or a repo without a path list leave it unknown.
+   */
+  private docChanges(run: Run, msg: NodeRunExitMessage): void {
+    if (run.mode === 'test' || run.task_ids.length === 0) return;
+    const branches = Object.keys(msg.branches ?? {});
+    const listed = msg.changed_paths ?? {};
+    const repos = new Set([...branches, ...Object.keys(listed), ...(msg.commits ?? []).map((c) => c.repo)]);
+    recordDocChange(this.opts.repos, run.id, {
+      at: new Date(this.now()).toISOString(),
+      changed: Object.fromEntries([...repos].map((r) => [r, listed[r] ?? null])),
+      unknown: !!msg.git_errors?.length || msg.work_kept === true,
+      final: true,
+    });
   }
 
   /**

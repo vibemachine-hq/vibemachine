@@ -385,6 +385,8 @@ export const tasks = sqliteTable(
     pre_gate: json<TaskPreGate>('pre_gate'),
     /** Extra checks on top of the standard verification (VM-1746): what runs must also do and report; null = none. */
     verification: text('verification'),
+    /** A test run for document-only work (VM-2736): false = none, true = always; null = by the task's type. */
+    test_verification: bool('test_verification'),
     /** The work cycle the task belongs to (task VM-1607): `cycles.seq` of its project; null = in none. */
     cycle_seq: integer('cycle_seq'),
     /** Repo-relative globs the task will change (VM-1643, its footprint for automatic parallelism); [] = not given. */

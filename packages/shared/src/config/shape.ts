@@ -136,7 +136,8 @@ export const CONFIG_SHAPE: ConfigShape = {
         "prompt_edits": true,
         "memory_entries": true,
         "self_raise_max": true
-      }
+      },
+      "test_verification": true
     },
     "design": {
       "write_paths": true,

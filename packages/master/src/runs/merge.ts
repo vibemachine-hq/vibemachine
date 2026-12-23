@@ -47,6 +47,7 @@ import { reviewMoves } from '../git/ref-events.js';
 import type { ProjectGit } from '../git/providers.js';
 import type { PromptService } from '../prompts/index.js';
 import { claimIds, superseded } from '../tasks/claims.js';
+import { recordDocChange } from '../tasks/document-review.js';
 import type { TaskActor, TaskService } from '../tasks/service.js';
 import type { RunLogService } from './run-log.js';
 import { HealthItems } from '../inbox/health.js';
@@ -226,7 +227,7 @@ export interface RepoMerge {
 }
 
 export interface MergeServiceOptions {
-  repos: Pick<Repositories, 'runs' | 'repos' | 'tasks' | 'projects'> &
+  repos: Pick<Repositories, 'config' | 'runs' | 'repos' | 'tasks' | 'projects'> &
     Partial<Pick<Repositories, 'gitLinks' | 'artifacts' | 'memory' | 'events' | 'inbox'>>;
   /** The run's system log (task VM-54): one `merge` entry per repo. */
   runLog?: Pick<RunLogService, 'record'>;
@@ -283,6 +284,8 @@ export interface MergeServiceOptions {
   branchPaths?: (repo: Repo, branch: string) => Promise<string[] | null>;
   /** The project's `merge.pre_gate` (task VM-1696, read per merge); absent or without commands = no gate. */
   preGate?: (projectId: string) => PreGateConfig | null;
+  /** A run's queued merge ran, whatever came out (VM-2736): its tasks in review may close without a test run. */
+  onSettled?: (runId: string) => void;
   now?: () => number;
 }
 
@@ -392,6 +395,11 @@ export class MergeService {
       runId,
       rest.length ? { stamps: { merge_pending: rest } } : { unstamp: ['merge_pending'] },
     );
+    try {
+      this.opts.onSettled?.(runId);
+    } catch (err) {
+      this.opts.log?.('after-merge work failed', { run_id: runId, error: String(err) });
+    }
   }
 
   /**
@@ -606,6 +614,7 @@ export class MergeService {
       }
     }
     if (held.length) out.push(...(await this.hold(fresh, held, sources, gate)));
+    this.markLanded(fresh, out);
     this.publishIntegrated(fresh, out, again ? [] : this.mergedOnReview(fresh));
     const ok = (m: RepoMerge) => ['fast_forward', 'merged', 'up_to_date'].includes(m.result.status);
     if (out.length > 0 && out.every(ok) && !this.terminals.has(run.id)) {
@@ -619,6 +628,16 @@ export class MergeService {
       }
     }
     return out;
+  }
+
+  /** Records the repos whose run-end merge reached the merge branch (`stamps.landed_repos`, VM-2736). */
+  private markLanded(run: Run, merges: readonly RepoMerge[]): void {
+    const landed = merges
+      .filter((m) => ['fast_forward', 'merged', 'up_to_date'].includes(m.result.status))
+      .map((m) => m.repo);
+    if (!landed.length || this.terminals.has(run.id)) return;
+    const before = (this.opts.repos.runs.get(run.id) as Run | undefined)?.stamps?.landed_repos ?? [];
+    this.opts.repos.runs.update(run.id, { stamps: { landed_repos: [...new Set([...before, ...landed])] } });
   }
 
   /**
@@ -1141,7 +1160,8 @@ export class MergeService {
         continue;
       }
       if (verdict?.note) log(repo.name, branch, 'ok', verdict.note);
-      const paths = (await this.opts.changedPaths?.(repo, branch, item.sha).catch(() => null)) ?? [];
+      const listed = (await this.opts.changedPaths?.(repo, branch, item.sha).catch(() => null)) ?? null;
+      const paths = listed ?? [];
       // The pre-merge gate (VM-1702): a change to a shared area is not merged on review; the run-end merge holds it.
       const gateCfg = this.preGateOf(run.project_id);
       const gate = gateCfg ? preGateDecision(gateCfg, { paths, tasks: 1 }).reasons : [];
@@ -1209,6 +1229,7 @@ export class MergeService {
       const at = new Date(this.opts.now?.() ?? Date.now()).toISOString();
       const record: TaskMerge = { sha: item.sha, at, run_id: run.id, base: repo.merge_to, paths: paths.slice(0, 500) };
       merged = { ...merged, [repo.name]: record };
+      recordDocChange(repos, run.id, { at, changed: { [repo.name]: listed } });
       landed.push({
         ...record,
         repo: repo.name,

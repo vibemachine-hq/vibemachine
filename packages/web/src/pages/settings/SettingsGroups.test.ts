@@ -124,6 +124,7 @@ describe('How agents work: the Task types block (VM-1841)', () => {
     expect(of('task_types')).toEqual([
       'task_types.research.write_paths',
       'task_types.research.max_tasks',
+      'task_types.research.test_verification',
       'task_types.design.write_paths',
       'task_types.design.max_tasks',
       'task_types.design.approval',
