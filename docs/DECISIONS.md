@@ -2028,7 +2028,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   names `vibem node update <node>`; `POST /nodes/:id/update` and `vibem node update --step …` already apply OS update
   plans (VM-196). The image update is `POST /nodes/:id/image-update`, and `vibem node update <node>` runs it unless
   `--reason/--downtime/--step` are given (then the OS plan, as before). The update offer is sent only when the owner
-  started an update of that node (never to every refused node) and rides on the existing `protocol_mismatch` error,
+  started an update of that node (never to every refused node; since VM-2320 also for the automatic update of a node
+  that follows the master) and rides on the existing `protocol_mismatch` error,
   read by nodes from the raw JSON so later protocol changes cannot break it. Images are built inline in the update
   job (master jobs run one at a time, so waiting on a separate `node.image_build` job would deadlock); the job result
   records them and later updates count them as present. Nodes of protocols before this change have no offer
@@ -6404,3 +6405,11 @@ skip`; in a pipeline with `approval` it waits, like an approval given after the 
 running one starts even if the window closes while the old one stops, and a run interrupted by a restart continues
 outside the window: a half-done deploy is worse than a late one. A rerun of an old version follows the pipeline's
 current rules.
+
+### 2026-12-23 — Nodes refused for their protocol follow the master too (VM-2320)
+
+The automatic update looked only at connected nodes in service, so a release that raised the protocol by two or more left
+out exactly the nodes that need it. VM-448 (2026-12-02) sent an update to a refused node only when the owner started
+one; the owner's later request that nodes update themselves (VM-1593, 2026-12-11) covers these nodes as well, so the
+`follow_master` channel now starts the same `node.update` job for them. A cordon of the owner stays, and `latest` and
+`stable` still need a connection: they update inside a window, over the live channel.
