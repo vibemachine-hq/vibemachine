@@ -1621,6 +1621,8 @@ export const pipelineRuns = sqliteTable(
     project_id: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
     trigger: json<PipelineRunTrigger>('trigger').notNull(),
     vars: json<Record<string, string>>('vars').notNull(),
+    /** Commits by repo the node steps check out (VM-2476); null in runs from before it. */
+    commits: json<Record<string, string>>('commits'),
     status: text('status').$type<PipelineRunStatus>().notNull(),
     steps: json<PipelineRunStep[]>('steps').notNull(),
     rerun_of: text('rerun_of'),

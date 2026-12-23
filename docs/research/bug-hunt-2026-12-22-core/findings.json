@@ -6128,7 +6128,7 @@
   "priority": "2",
   "where": "packages/master/src/pipelines/targets/node.ts:91-92 `commits`: the commits the first node step checked out live in memory only, keyed by the pipeline run's id (read in runOnNode, written after a step, deleted in cleanup()). packages/master/src/pipelines/executor.ts:628-680 rerun() copies trigger, vars and steps, no commits; the run record has no field for them; :817-835 the resume after a restart has none either",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/gitx-pipeline-rerun-other-commits.test.ts"
+   "packages/master/test/pipeline-rerun-commits.test.ts"
   ],
   "fail": "2 failed, 1 passed (control: the branch moves during a run, its later step stays on the first step's commit)\nrerun: expected [build aaaa, deploy aaaa, deploy aaaa], received [build aaaa, deploy aaaa, deploy bbbb]\nresumed after a restart: expected [2 checks, build aaaa, deploy aaaa], received [2 checks, build aaaa, deploy bbbb]",
   "reach": "1. A pipeline has node steps such as build, test, deploy, and its trigger does not name a commit for the repo: started by hand or by a schedule, or a project with several repos (a merge names the commit of one repo only). 2. build and test pass on commit A; deploy fails, for example because the target is down. 3. Meanwhile runs merge B into the branch. 4. The owner presses Rerun, which starts at the failed step by default. Or: the master restarts during a step marked `resume_after_restart`, and a later step runs on another node than the build (on the same node the kept checkout is still A).",

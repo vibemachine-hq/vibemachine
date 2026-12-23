@@ -18,7 +18,7 @@
  * - **Closed project** (VM-2423): a project that is archived, done or in the trash starts nothing. Its runs that did not
  *   start are cancelled, a running one goes on to its end, and a manual run or a rerun is refused.
  * - **Cancel** stops the current step and runs nothing else (no rollback). **Rerun** starts a new run of the same
- *   version with the same trigger and vars from a step, copying earlier steps' outputs.
+ *   version with the same trigger, commits and vars from a step, copying earlier steps' outputs.
  * - **Results**: events `pipeline.started|succeeded|failed|cancelled`; a failed run keeps one open, non-blocking inbox
  *   item per pipeline (updated by later failures, resolved by the next success).
  * - A run interrupted by a master shutdown or restart fails and is never repeated on its own (a deploy must not run
@@ -76,7 +76,7 @@ const LOG_FLUSH_MS = 1000;
 const PENDING_LINE_MAX = 64 * 1024;
 
 export interface PipelineRunServiceDeps {
-  repos: Pick<Repositories, 'pipelines' | 'pipelineRuns' | 'history' | 'jobs' | 'inbox' | 'projects'>;
+  repos: Pick<Repositories, 'pipelines' | 'pipelineRuns' | 'history' | 'jobs' | 'inbox' | 'projects' | 'repos'>;
   pipelines: PipelineService;
   /** The pipelines' own job queue (`kinds.only: ['pipeline_run']`). */
   jobs: JobService;
@@ -459,6 +459,8 @@ export class PipelineRunService {
       copied: PipelineRunStep[];
       actor: string;
       rerun_of?: string;
+      /** A rerun: the commits of the old run (null: it did not record them). */
+      commits?: PipelineRun['commits'];
       /** The run waits for the owner's approval card first. */
       approval?: boolean;
     },
@@ -475,6 +477,7 @@ export class PipelineRunService {
       project_id: def.project_id,
       trigger: input.trigger,
       vars: input.vars,
+      commits: input.commits === undefined ? {} : input.commits,
       steps,
       rerun_of: input.rerun_of ?? null,
       from_step: input.from > 0 ? def.steps[input.from]!.name : null,
@@ -742,7 +745,7 @@ export class PipelineRunService {
     return true;
   }
 
-  /** `POST /pipeline-runs/:id/rerun`: same version, trigger and vars, from a step (default: the first failed one). */
+  /** `POST /pipeline-runs/:id/rerun`: same version, trigger, commits and vars, from a step (default: the first failed one). */
   rerun(id: string, fromStep: string | number | undefined, caller: PipelineCaller): PipelineRun {
     const old = this.get(id, caller);
     const pipeline = this.deps.repos.pipelines.get(old.pipeline_id);
@@ -783,8 +786,16 @@ export class PipelineRunService {
       copied: old.steps,
       actor: caller.actor,
       rerun_of: old.id,
+      commits: this.commitsFor(old),
       approval: pipeline.approval && caller.kind !== 'owner',
     });
+  }
+
+  /** The commits a rerun of `old` checks out: the old run's, without repos the project no longer has. */
+  private commitsFor(old: PipelineRun): PipelineRun['commits'] {
+    if (!old.commits || !old.project_id) return old.commits;
+    const names = new Set(this.deps.repos.repos.list(old.project_id).map((r) => r.name));
+    return Object.fromEntries(Object.entries(old.commits).filter(([name]) => names.has(name)));
   }
 
   // ── cancelling ─────────────────────────────────────────────────────────────
@@ -1246,6 +1257,10 @@ export class PipelineRunService {
               attempt,
               env,
               outputs,
+              recordCommits: (commits) => {
+                ex.run = { ...ex.run, commits: { ...commits, ...ex.run.commits } };
+                this.runs.update(ex.run.id, { commits: ex.run.commits });
+              },
               secret: (name) => this.reveal(ex.def, name, ex.redactor, ex.external),
               signal: ac.signal,
               untimed: async (wait) => {

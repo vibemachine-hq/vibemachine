@@ -31,6 +31,7 @@ export function stepContext(
     project_id: '01JPROJ0000000000000000000',
     trigger: { type: 'manual', event_seq: null, ref: null, sha: null, data: {} },
     vars: {},
+    commits: {},
     status: 'running',
     steps: [],
     rerun_of: null,
@@ -61,6 +62,7 @@ export function stepContext(
     attempt: 1,
     env: opts.env ?? {},
     outputs: opts.outputs ?? {},
+    recordCommits: (commits) => void (run.commits = { ...commits, ...run.commits }),
     secret: (name) => {
       asked.push(name);
       const v = opts.secrets?.[name];

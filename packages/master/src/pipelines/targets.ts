@@ -23,6 +23,11 @@ export interface PipelineStepContext {
   env: Readonly<Record<string, string>>;
   /** Outputs of earlier steps by step name (HTTP placeholders `{{steps.s.outputs.k}}`). */
   outputs: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  /**
+   * Records the commits a checkout of this run got (`run.commits`, VM-2476): the first one of a repo counts, every
+   * later node step, a resume after a restart and a rerun check out the same.
+   */
+  recordCommits(commits: Readonly<Record<string, string>>): void;
   /** Plain value of a vault secret the pipeline may use (`key_secret`, header `{secret}`); registered for redaction. */
   secret(name: string): string;
   /** Aborted on the step's timeout (`reason` 'timeout'), on cancel ('cancel') and master shutdown ('shutdown'). */

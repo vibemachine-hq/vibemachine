@@ -8890,7 +8890,8 @@ node's merge of stdout and stderr puts them; the log shows them only for an OOM 
 step's env reaches the container as session env (fetched by the node like a run's secrets, never in a message or the
 container config) and it is **isolated**: no other project vault secret. The command travels the same way
 (`VIBEM_STEP_COMMAND`, unset before it runs). The first node step of a run records the commits it checked out and
-later node steps check out the same ones. *VM-1152 (node protocol 42):* the steps of a run without their own `ref`
+later node steps check out the same ones. They are kept on the run (`commits`, VM-2476), so a run resumed after a master
+restart and a rerun check them out too. *VM-1152 (node protocol 42):* the steps of a run without their own `ref`
 that check out the same repos on the same node share **one checkout** (`script.run.workspace_key` =
 `pipe-<run id>-<digest of the repo set>`): the first one checks out, later ones run in the same directory (files a
 step leaves, e.g. a build's output, are there for the next; a later step's own checkout is ignored there). The run's
@@ -9055,7 +9056,7 @@ matcher; waiting runs are moved on by the same 30 s tick. The approval card is a
 
 #### 17.45.5 Runs
 `pipeline_run {id, pipeline_id, pipeline_version, trigger {type, event_seq?, data}, vars, status queued |
-waiting_window | waiting_approval | running | succeeded | failed | cancelled | rejected | skipped, steps [{name,
+waiting_window | waiting_approval | running | succeeded | failed | cancelled | rejected | skipped, commits {repo: sha} | null, steps [{name,
 status pending|running|succeeded|failed|skipped|cancelled, attempts, exit_code, started_at, ended_at, outputs}],
 rerun_of, from_step, error}`. Each run is a job (`pipeline_run`, §17.20) in a queue of its own, so it does not wait
 behind other master jobs; at most `pipelines.max_parallel` (2) run at once on the master.
@@ -9065,7 +9066,10 @@ behind other master jobs; at most `pipelines.max_parallel` (2) run at once on th
 - **Logs**: per step, output tail 256 KiB (job log), secret values and everything the redactor knows replaced before
   anything is stored or streamed; logs never hold credentials.
 - **Cancel** stops the current step and runs nothing else (no rollback). **Rerun from a step** starts a new run of the
-  same pipeline version with the same trigger, commits and vars, copying earlier steps' outputs.
+  same pipeline version with the same trigger, commits and vars, copying earlier steps' outputs. From whichever step it
+  starts, it takes the commits the old run checked out (VM-2476), not the branch as it is now: that is a new run. A
+  commit of a repo the project no longer has is left out; a run from before the commits were recorded takes the branch
+  and says so in the step's log.
 - **Dry-run** (`vibem pipeline test <name> [--event <seq>|--var k=v]`, the editor's Test): resolves the trigger
   (a sample or a given event), conditions, windows, approval, targets (integration exists and is healthy, a node with
   the deploy target is ready, an SSH host's key compared to the pin by a key-exchange-only connection), secrets (by

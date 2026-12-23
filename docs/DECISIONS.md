@@ -6642,3 +6642,10 @@ A refused list of check runs read as "no checks", which counts as green, so a me
 Either list refused (check runs or commit statuses) now fails the step, also with `check: <name>`: a red status of that
 name could be in the refused list. An App without `Commit statuses: Read` that passed so far has to be given it; the
 error names it. The CI poll still takes the one list it can read, because it only files the failures it sees.
+
+### 2026-12-23 — A pipeline rerun takes the commits of the old run, from any step (VM-2476)
+
+The commits were kept in memory by run id, so a rerun of a failed deploy and a run resumed after a restart deployed the
+branch as it was by then, with outputs built from older code. They are stored on the run now. A rerun from the first step
+could take the new head without mixing anything, but SPEC §17.45.5 says "same commits", and a button that repeats a run
+should not depend on the step it starts at. To run the new head, start the pipeline again.
