@@ -1,12 +1,12 @@
 # Web UI bug hunt, 22 December 2026 · VM-2223
 
 <!-- BEGIN summary -->
-**214 bug tasks filed** in the backlog of M33 (labels `ui`, `bug-hunt`) for 219 confirmed findings: 0 P1, 62 P2, 152 P3. 30 unconfirmed suspicions are listed apart and not filed.
+**221 bug tasks filed** in the backlog of M33 (labels `ui`, `bug-hunt`) for 226 confirmed findings: 0 P1, 65 P2, 156 P3. 30 unconfirmed suspicions are listed apart and not filed.
 <!-- END summary -->
 
-**This hunt is not finished.** Nineteen runs worked on it so far (`01MAFDTB`, `01MAFEXD`, `01MAFG6G`, `01MAFGVP`, `01MAFHFX`,
+**This hunt is not finished.** Twenty runs worked on it so far (`01MAFDTB`, `01MAFEXD`, `01MAFG6G`, `01MAFGVP`, `01MAFHFX`,
 `01MAFJYF`, `01MAFM6S`, `01MAFNWN`, `01MAFQ81`, `01MAFRS5`, `01MAFT5E`, `01MAFVMR`, `01MAFWJB`, `01MAFXCX`, `01MAFY7X`, `01MAFZC0`,
-`01MAG0MH`, `01MAG1MR`, `01MAG2R7`, builds `28f1b59ed` to `e18e2686d`, the same product code);
+`01MAG0MH`, `01MAG1MR`, `01MAG2R7`, `01MAG4TS`, builds `28f1b59ed` to `30c03249e`, the same product code);
 all stopped early on their context limit. The section "Not covered yet" says what a next run has to
 do. Every task is in the backlog: the owner reviews the list before any of them becomes ready (decision of 2026-12-22).
 This report contains no product changes.
@@ -93,6 +93,12 @@ Two more findings are described only in their tasks: VM-2567 (P2, second run) an
   node setting (`setscan.mjs`) found only SE24. The rest: the phone's Back button (FL69), an archived project (FL70), files shared into the app (FL71), Markdown
   (FL72), a menu (FL68). Each was seen on both masters: FL67, FL69 and FL71 only at 390 px, FL68 only at 1280 px, the others at 1280 light and 390 dark. No iPhone,
   Mac or Android phone was used.
+- **Twentieth run.** No helpers, four masters (1280 light and 390 dark), two of them with a scripted node and a run that stays alive. Three patterns in the
+  code gave most of it: dialogs that close before the master answered (FL74), a dialog inside a card that disappears (NO20), forms that submit again on a
+  second Enter (FL76). The rest: fixed row limits (FL73, SE25), a live view that stops asking after one failure (ER20), and drag and drop, the
+  terminal and the file viewer in Chromium, Firefox and WebKit (FL75, the same in all three; nothing differed between the engines). All seven were seen on
+  two masters; FL75 only at 1280 px. Test causes: 230 and 520 screenshots written into the test database (FL73), an aborted request and a priority change through the API (FL74),
+  made-up monitor answers, one of them aborted (ER20), 216 secrets through the API (SE25), an answer that took 0.4 s (FL76). The machines of NO20 were offline.
 - **Each finding** has its steps, its cause in the code (file and line) and screenshots in its task. Findings of the
   earlier rounds (VM-1222, VM-1722, VM-1959, VM-1994) and of the core hunt VM-2222 were excluded with
   `vibem task similar --all`.
@@ -233,8 +239,9 @@ In this order. The areas' own lists at the end of this report have the details.
    masters run with the scheduler off, so this says nothing yet).
 2. **Settings** (`settings`): project settings: Prompts (read only) and presets; the rest was used in the browser. The radio groups of the settings round trip.
 3. **Errors** (`errors`): slow saves: leaving a page while a save runs was tried in the chats (FL33) and the
-   settings (SE14); the editors of pipelines, prompts and rules are open. The scan for one failed read covered about 100 of 150 screens; open: provisioning pages,
-   302 reads of the project settings in simple mode.
+   settings (SE14); the editors of pipelines, prompts and skills lose what is typed during a save or on leaving in any case (VM-2597, VM-2589, VM-2685). The scan for one failed read
+   covered about 100 of 150 screens; in simple mode the 143 different reads of the project settings were tried in the twentieth run (seeded project `shop`);
+   the provisioning page was only read (a failed refresh replaces it, the pattern of VM-2575).
 4. **Nodes and connections**: MCP install, macOS card (its facts come from another read than `GET /nodes`, so the try of the eighteenth run
    did not show it). The edit forms of
    schedules, rules, runbooks, repos, accounts and integrations keep the version they were opened with (read), so a change made elsewhere is
@@ -249,18 +256,20 @@ In this order. The areas' own lists at the end of this report have the details.
 
 9. **Source files**: the list of unopened files is done after the fourteenth run. What was only read there and looks wrong is among the
    suspicions below.
-10. **Fixed row limits** (new): `limit: 50` to `limit: 500` without `next_cursor` in the web code. FL61, RE20 and FL65 came from there. Not tried:
-   100 nodes or accounts in pickers, 200 secrets, 500 open inbox items on the board, 500 log lines of a
-   node update.
+10. **Fixed row limits** (new): `limit: 50` to `limit: 500` without `next_cursor` in the web code. FL61, RE20 and FL65 came from there. The twentieth
+   run tried attachments (FL73), secrets (SE25) and long job logs (VM-2536, known). Not tried: 100 nodes or accounts in pickers, 500 open inbox items on the board.
 11. **Round trips**: the forms of schedules, repos, accounts and milestones were read in the sixteenth run (what is wrong there is
-   VM-2577 and VM-2555); not tried in the browser. Notification taps (`sw.js`, read: a tap routes the open page away, also with typed text) need a browser
+   VM-2577 and VM-2555) and again in the twentieth (only the milestone form's criteria, a note on VM-2687); not tried in the browser. Notification taps (`sw.js`, read: a tap routes the open page away, also with typed text) need a browser
    that grants the permission.
 12. **Pages left open** (new): WO28 and WO29 came from watching pages against the clock. The eighteenth
    run did this for every screen with a moved clock; the master's clock stood still, so what the master ends itself (a limit, a danger switch, midnight) was
    not seen. Not tried: a laptop that wakes from sleep.
-13. **Other engines** (new, gave FL67 and three notes quickly): simple mode, dialogs and drawers, run and task pages, drag and drop, the terminal and the file viewer in
-   Firefox and WebKit; `typescan.mjs` and `dialogscan.mjs` there.
-14. **Overlays and Back** (new): what Back does in the drawers of jobs, tools and MCP servers and in the wizard.
+13. **Other engines**: the twentieth run compared about 10 screens in simple mode and the run, task and drawer pages, and used drag and drop, the node terminal and the
+   file viewer in Firefox and WebKit: no difference that matters. `typescan.mjs` and `dialogscan.mjs` ran there on about 20 screens, several of them cut by the time limit
+   (in expert mode inbox, memory, controller and New task are open).
+14. **Overlays and Back**: tools, tasks, jobs, milestones and inbox items have an address and close on Back (jobs and milestones only read); the MCP server drawer does not
+   (note on VM-2715). The setup wizard was only read: Back leaves the app, its step is kept for the tab, typed text is not.
+15. **Enter twice** (new, gave FL76): the forms named in its task (Open a lane, join tokens), Change password, the inbox answer and the chat request cards were only read.
 
 ## Findings
 
@@ -330,6 +339,7 @@ In this order. The areas' own lists at the end of this report have the details.
 | NO17 | VM-2640 | P3 | Project > Workbench > Containers > Logs (/projects/<slug>/workbench/c… | 1280, 390 | light, dark | expert | Containers > Logs > Follow: reading older lines is not possible, every new line throws the view to the end; when the container stops, Follow stays on without a word | `01MAFSMP12QK5CM775WNGYGE2G`, `01MAFSMP4V1D9V0R289MZY9026` |
 | NO18 | VM-2641 | P3 | Project > Workbench > Containers > Clean up… (/projects/<slug>/workbe… | 1280, 390 | light, dark | expert | Containers > Clean up: after 'Nothing to clean up.' the options stay locked, so trying volumes or another age needs Cancel and a new dialog | `01MAFSMPPM4QNG7WYBHAS5Y8XA`, `01MAFSMPTCS8W6EYQZKTE617AD` |
 | NO19 | VM-2711 | P2 | Dashboard, Needs me, run page, node page > Tools | 1280, 390 | light, dark | both | Linux machine without Docker (documented native install, host runtime): claude, codex and all other tools are installed only through Docker, so every run fails with 'installing claude failed' | `01MAG2JFKMGF04BTK5TTNC1X1W`, `01MAG2JFQFQYB1WZQ4SZZ7SYPS`, `01MAG2JFVMRN2GMGC5DPP6QM7A` |
+| NO20 | VM-2719 | P2 | Nodes > Machines being added > Remove | 1280, 390 | light, dark | expert | Nodes, 'Machines being added': removing the only machine closes the result at once, so failed rollbacks and 'The probe could not be uninstalled: remove vibem-probe.service by hand' are never seen | `01MAG58EVJ9JMHCGHEXDEPQDV8`, `01MAG58EZXHKV1VY9ZSPZZKXYE`, `01MAG58F3K2YNH1478G7604NN3` |
 | LI1 | VM-2517 | P2 | Board > Lanes (/projects/sync-music/board?view=lanes) | 1280, 390 | light | expert | Board > Lanes: the link to a lane's run ('dev - running 33 min') opens 'Page not found', because /runs/<id> is not a route | `01MAFERF8AHXE642TV5ZQHAAEB`, `01MAFERFC3670W6W14XGWDJBY3`, `01MAFERFFSCSCPJ8XX69KKY9R8` |
 | LI2 | VM-2518 | P3 | Settings > About (/settings/about), target /settings?setting=history.… | 1280, 390 | light | expert | Settings > About: the link 'history.retention_days' in the database table opens Settings with 'There is no setting history.retention_days - it may have been renamed or removed' | `01MAFERGH4H662NBXCEB8SJFDA`, `01MAFERGMZF18NW18MC9SHMZHT` |
 | LI3 | VM-2519 | P3 | Project settings > General (/projects/shop/settings?section=general) | 1280 | light | expert | Project settings > General: the 'Overridden here' link 'integrations.roles.repo_host = Built-in' seems to do nothing, its explanation appears below the visible page | `01MAFERJ6ZSVS1TYPGXDSY08HD` |
@@ -352,6 +362,7 @@ In this order. The areas' own lists at the end of this report have the details.
 | ER17 | VM-2628 | P3 | Board > Lanes, Project settings > Integrations, Settings > Automation… | 1280, 390 | light, dark | expert | One failed read of a page is shown as a fact, without an error: 'lanes off (owner-set)', 'No notify integration is available', rules 'not triggered', 'Start provisioning' (5 places) | `01MAFR5A2AHAKVWF6JR0WR18YE`, `01MAFR5A6GBYD94QZ0XXB4GKJ7`, `01MAFR5ABBQ3DN6DH7HCJRF0WT` |
 | ER18 | VM-2645 | P3 | Activity > History, card Undo by actor / time range (/activity/histor… | 1280, 390 | light, dark | expert | History > Undo by actor: the actor list holds only who is in the newest 200 events, so on a busy master a run of an hour ago cannot be chosen, whatever the range says | `01MAFT1X5ARRTVQ8H956EDDFEA`, `01MAFT1X91YV5Z4ZGNJJ9RHE9M` |
 | ER19 | VM-2681 | P3 | Every page, when it is opened offline (the installed app on a phone) | 1280, 390 | light, dark | expert | App opened without a connection: 'Cannot reach the master' stays after the connection is back, until Retry is pressed or the tab is left | `01MAFYV12HQSAX8G6FMMFXF2VN`, `01MAFYV16QFJ9KT521H03ADMM9` |
+| ER20 | VM-2722 | P3 | Run page, tab Live; dashboard card of a running run | 1280, 390 | light, dark | expert | Run page > Live: after one failed request the live numbers (CPU, RAM, processes) stand still for the rest of the run and the page keeps saying 'The master is not reachable', although it answers again | `01MAG5KE171PYBQGNZPJYDC584`, `01MAG5KE5J1CBMPDCSQTDNX0M7`, `01MAG5KE9EEP9DAZGRA778XKB8` |
 | SE1 | VM-2530 | P2 | Settings > General > Advanced (/settings?advanced=1) and project Sett… | 1280, 390 | light | expert | Settings: changing a '(default)' row also overwrites the exceptions listed under it, although the page shows them unchanged until Save (a project loses 'test runs: no network') | `01MAFERK8GYXHGX9R2ZHBYS168`, `01MAFERKC9JB3J9QAP4H0TNPYP`, `01MAFERKG6JT5SA4DM4A756E6V` |
 | SE2 | VM-2520 | P3 | Settings > General > Advanced > Schedule > Inbox (/settings?advanced=… | 1280, 390 | light | expert | Settings: 'Auto-resolve default (urgent)' shows 0 min although the value is 'never', and no default row of the auto-resolve times can be set to 'never' | `01MAFERKQV8EC5GSTX5Y9Z58DW`, `01MAFERKVMSFMAPW20BK3VVGJ1` |
 | SE3 | VM-2521 | P3 | Settings > General > Advanced > Schedule > Work windows (/settings?se… | 1280 | light, dark | expert | Settings > Work windows: typing a time loses the focus after the first number, so '05:30 PM' becomes 05:00 PM and the rest of the typing goes nowhere | `01MAFERMSKQD2P4RCFGWSVVWB6` |
@@ -376,6 +387,7 @@ In this order. The areas' own lists at the end of this report have the details.
 | SE22 | VM-2697 | P3 | Project header (Pause, Resume, Run now), Node > Tools, and the places… | 1280, 390 | light, dark | expert | Project header and node Tools: the red error of a refused action stays after another action worked, also on the other tabs of the project | `01MAG0FRPQCMME1RNMCBE0TRM2`, `01MAG0FRTGM92PGTETP4EE8STN`, `01MAG0FRYA61ATXAYEBGYA8BJK` |
 | SE23 | VM-2709 | P3 | Settings > Tools, tool drawer, node page > Tools | 1280, 390 | light, dark | expert | Settings > Tools and the node's Tools tab: a tool or MCP server whose install failed is shown as 'installing' for ever, and 'Problems' counts 0 | `01MAG2HBR6W7587K7HK7XCEN2T`, `01MAG2HBW0XYVGFVWXQA7J689R`, `01MAG2HBZVRF0JV9QH7VZ51VC8` |
 | SE24 | VM-2714 | P3 | Settings > General > Advanced, every list setting with its own Add bu… | 1280, 390 | light, dark | expert | Settings, list fields ('Add to Allowed hosts' ...): a typed entry that was not added with Enter or Add is dropped by Save without a word, though it still stands in the field | `01MAG458PG7JREAA3DFQNTRJN6`, `01MAG458T9KGEBDR61GXSVYN11`, `01MAG458Y4WVTM6HBNM4TD77VZ` |
+| SE25 | VM-2724 | P3 | Settings > Secrets; every field that refers to a secret (MCP servers,… | 1280, 390 | light, dark | expert | With more than 200 secrets the later ones (by name) are missing in Settings > Secrets, count as 'missing from the vault', and 'Add secret' replaces such a secret's value without its warning | `01MAG5STN8BSB0XT94TV988SQ1`, `01MAG5STS8ZVMTEYYFDZ3BE8JN`, `01MAG5STXJPT0Q04SVB0ETN22Q` |
 | WO1 | VM-2524 | P3 | Setup wizard, step 4 First task | 1280, 390 | light, dark | simple | Setup wizard: a page reload on the First task step loses the suggested task title and, without saying so, the project description the first task should carry | — |
 | WO2 | VM-2525 | P3 | Setup wizard, steps 3 to 5 | 1280 | light | simple | Setup wizard: Skip marks a project or task that was already created as skipped | — |
 | WO3 | VM-2526 | P3 | Projects (/projects) | 1280 | light | simple | Projects page: with an archived project the summary line says '5 projects' while the All chip next to it says 4 | `01MAFERTT44JHM51G906RP1CM2` |
@@ -477,6 +489,10 @@ In this order. The areas' own lists at the end of this report have the details.
 | FL70 | VM-2716 | P3 | Project header, Automation tab and Controller chat of an archived pro… | 1280, 390 | light, dark | expert | Archived project: its page still announces work ('Dev phase · 1 h 3 min of 4 h: more dev work', schedules 'next Wed 23 Dec, 03:00' and switched on), although nothing starts there | `01MAG4K4FRN11HXZYQ50GW8Z1P`, `01MAG4K4KK5MDBYJPJQZE9C27B`, `01MAG4K4QD7T1JDZQNQZHVB4JY` |
 | FL71 | VM-2717 | P3 | Share page (/share) after sharing files from another app | 390 | light, dark | both | Share to VibeMachine (installed app on a phone): of more than 10 shared photos only the first 10 arrive, and nothing says that the rest is missing | `01MAG4MJF6EFM05N6X3KZMXKC3`, `01MAG4MJK1MFYQ8QCYE1ZW58WN` |
 | FL72 | VM-2718 | P3 | Every place that renders Markdown: task description and handoff, chat… | 1280, 390 | light, dark | both | Texts of agents (task, chat, inbox): path globs lose their stars, 'src/** and docs/**' reads 'src/ and docs/'; ***bold italic*** leaves loose stars, an image shows as '!' and a link | `01MAG4PVWP12P3YCTMFZSDQVZ1`, `01MAG4PW0FGAKS2ETFZS133SHW`, `01MAG4PW491MEMA0B0H9DTZACJ` |
+| FL73 | VM-2720 | P2 | Task drawer and page (Attachments, before/after shots), board cards | 1280, 390 | light, dark | both | Task with more than 200 files: the oldest ones are missing, first of all the owner's own attachment; the header says 'Attachments 200', and the board card loses its attachment marker | `01MAG58GYXPA7N24YS560TY809`, `01MAG58H2VQ6ECAZ7ZWS41XH7S`, `01MAG58H6XW8AP7KXYH87APHVS` |
+| FL74 | VM-2721 | P2 | Task drawer and task page (Block, Reject), board (drop on Blocked) | 1280, 390 | light, dark | expert | Board and task: Block or Reject with a typed note closes the dialog before the master answered; when the task changed meanwhile ('Stale version') or the connection failed, the note is gone | `01MAG5DA6QYXH87E887NCWR86V`, `01MAG5DAAMERW0XQ3VKQKDJXZF`, `01MAG5DAEJB3M4542AT0T4WZWC` |
+| FL75 | VM-2723 | P3 | Board, Kanban view | 1280 | light, dark | expert | Board: a card dropped on the free space of a column jumps back without a word; only the small 'Drop here' box or the cards at the top take it | `01MAG5Q3KF9GPT80RFBEZAMQBJ`, `01MAG5Q3QE9VTHSMZPZ96PBP8X`, `01MAG5Q3VQZD7H5WYEFXA08A4C` |
+| FL76 | VM-2725 | P3 | Board > Milestones > New milestone | 1280, 390 | light, dark | expert | New milestone: Enter pressed twice creates the milestone twice, because the form does not look whether a save is already running | `01MAG5V4GZX52W1E8WB0ZV4QSA`, `01MAG5V4N8CP2VFAMAQ8KTSKJW` |
 | LE1 | VM-2527 | P2 | Controller with several chats (/controller, /controller?chat=<id>) | 1280, 390 | light | both | Controller chats: after 'Make main chat' the unsent text of the two chats changes places, so a message typed for one conversation is sent to the other | `01MAFERWDC06TAFS8R0VDJ8CB5`, `01MAFERWH64WHPRZH7K5A9Y5HP`, `01MAFERWMYWPRBSYSQF04EKTW6` |
 | LE2 | VM-2531 | P3 | Integrations > AI, 'When an account hits its limit' (/integrations/ai) | 1280 | light | both | Keyboard: picking an option with the arrow keys in a choice that saves at once (for example 'When an account hits its limit') throws the focus back to the top of the page | `01MAFERXMP8G4TV0AQ0VWQ4T81` |
 | LE3 | VM-2528 | P3 | Project controller and Controller side chat without a session (/proje… | 1280 | light, dark | simple | Simple mode: a controller chat without a session shows the internal name 'controller:<project>' or 'controller:global' in its header | `01MAFERXWMNA6ETBPKD6ZYRYM9`, `01MAFERY0M1FB4FTX1YJ7C4HRR` |

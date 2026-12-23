@@ -452,5 +452,10 @@
  ".playwright-mcp/hunt/shots/mon-later-phone.png": "01MAG5KE9EEP9DAZGRA778XKB8",
  ".playwright-mcp/hunt/shots/dndb-chrome.png": "01MAG5Q3KF9GPT80RFBEZAMQBJ",
  ".playwright-mcp/hunt/shots/dndc-chrome.png": "01MAG5Q3QE9VTHSMZPZ96PBP8X",
- ".playwright-mcp/hunt/shots/dndb-webkit.png": "01MAG5Q3VQZD7H5WYEFXA08A4C"
+ ".playwright-mcp/hunt/shots/dndb-webkit.png": "01MAG5Q3VQZD7H5WYEFXA08A4C",
+ ".playwright-mcp/hunt/shots/vault-desktop.png": "01MAG5STN8BSB0XT94TV988SQ1",
+ ".playwright-mcp/hunt/shots/mcp-vault-desktop.png": "01MAG5STS8ZVMTEYYFDZ3BE8JN",
+ ".playwright-mcp/hunt/shots/vault-add-ZULU-phone.png": "01MAG5STXJPT0Q04SVB0ETN22Q",
+ ".playwright-mcp/hunt/shots/dbl-milestone-desktop.png": "01MAG5V4GZX52W1E8WB0ZV4QSA",
+ ".playwright-mcp/hunt/shots/dbl-milestone-phone.png": "01MAG5V4N8CP2VFAMAQ8KTSKJW"
 }

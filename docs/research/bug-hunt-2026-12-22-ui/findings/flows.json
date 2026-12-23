@@ -2169,6 +2169,36 @@
    ],
    "repro": 3,
    "dup": ""
+  },
+  {
+   "id": "FL76",
+   "severity": "P3",
+   "title": "New milestone: Enter pressed twice creates the milestone twice, because the form does not look whether a save is already running",
+   "screen": "Board > Milestones > New milestone",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Board, Milestones, New milestone. 2. Type a title. 3. Press Enter twice in quick succession (0.12 s apart in the test, with an answer that took 0.4 s).",
+   "expected": "One milestone. The button of the same dialog is disabled while it saves; Enter follows the same rule.",
+   "actual": "Two requests are sent and two milestones with the same title exist (0 before, 2 after, on both masters). There is no message.",
+   "cause": "packages/web/src/pages/milestones/MilestonesPage.tsx:628: submit() calls save.mutate() without a check of save.isPending; only the button has it, and the form also submits on Enter. The same is only read, not tried, in packages/web/src/pages/board/Lanes.tsx:730 (Open a lane) and packages/web/src/pages/provisions/AddNodeDialog.tsx:264 and :428 (join tokens). Other forms check it, for example AccountsPage.tsx and settings/VaultSettings.tsx.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/dbl-milestone-desktop.png",
+    ".playwright-mcp/hunt/shots/dbl-milestone-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/milestones/MilestonesPage.tsx",
+    "packages/web/src/pages/board/Lanes.tsx",
+    "packages/web/src/pages/provisions/AddNodeDialog.tsx"
+   ],
+   "repro": 2,
+   "dup": ""
   }
  ],
  "suspicions": [

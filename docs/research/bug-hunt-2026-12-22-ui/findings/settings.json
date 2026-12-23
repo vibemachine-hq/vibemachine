@@ -683,6 +683,37 @@
    ],
    "repro": 2,
    "dup": "VM-2587 is the same kind of loss in the MCP server drawer (another form and file)."
+  },
+  {
+   "id": "SE25",
+   "severity": "P3",
+   "title": "With more than 200 secrets the later ones (by name) are missing in Settings > Secrets, count as 'missing from the vault', and 'Add secret' replaces such a secret's value without its warning",
+   "screen": "Settings > Secrets; every field that refers to a secret (MCP servers, repos, accounts, integrations, pipelines)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. A vault with more than 200 secrets (216 in the test; deploy keys and account keys count too), one of them ZULU_TOKEN. 2. Settings > Secrets. 3. Integrations > MCP > Add server, Environment: API_TOKEN={{secret:ZULU_TOKEN}}. 4. Settings > Secrets > Add, name ZULU_TOKEN, a value, Save secret.",
+   "expected": "All secrets are listed, or the list says that it is cut and can be searched. A secret that exists is not called missing. 'Add secret' says 'Replaces the stored value of ZULU_TOKEN.' and its button reads Replace, as for every listed secret.",
+   "actual": "The page says 'Secrets 200' and ends at BULK_SECRET_199: ZULU_TOKEN cannot be renamed, replaced or deleted there. The MCP form says in red 'Not in the vault: ZULU_TOKEN'. Add secret shows no warning, its button reads 'Save secret', and saving replaces the stored value.",
+   "cause": "packages/web/src/ui/SecretField.tsx:33 and packages/web/src/pages/settings/VaultSettings.tsx:93 read one page of 200 and ignore next_cursor; StoredIn (SecretField.tsx), McpDrawer.tsx:174 and SecretDialog's `current` (VaultSettings.tsx) take that page for the whole vault. The same read is in ui/SettingField.tsx:976, settings/GitSettings.tsx:756, pipelines/PipelineEditor.tsx:93, AccountAdd.tsx:192 and ProjectSecretNeeds.tsx:51.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/vault-desktop.png",
+    ".playwright-mcp/hunt/shots/mcp-vault-desktop.png",
+    ".playwright-mcp/hunt/shots/vault-add-ZULU-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/SecretField.tsx",
+    "packages/web/src/pages/settings/VaultSettings.tsx",
+    "packages/web/src/pages/mcp/McpDrawer.tsx"
+   ],
+   "repro": 2,
+   "dup": "VM-2537 and VM-2707 are the same mistake in other lists."
   }
  ],
  "suspicions": [
