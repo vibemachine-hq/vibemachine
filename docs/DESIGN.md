@@ -380,8 +380,11 @@ palette still jumps to Activity, Jobs and History by name.
   VM-1648: per-task merges show as `Merge` rows naming the task ("VM-12: <branch> (workspace) merged into develop"),
   and the Branches card (and, for phones, the Details tab's Tasks card) lists "Merged per task": key, repo → merge
   branch, short sha (green), changed files · when.
+- **Project · Runs** (`RunsPage.tsx`, VM-2757): filter row (All · Live · Succeeded · Failed · Stopped, mode, count), the
+  runs, then the statistics cards. A row starts with the task's title in normal text; mode, lane and run id stand in
+  grey under it. Below 1024 px cards; a table narrower than 950 px leaves out Model, Tasks and Tokens.
 - **Project · Runs · Work cycle** (`CycleMetrics.tsx`, VM-1649, proposal VM-1592 §7/§8; no Insights page exists, so
-  it sits at the top of the Runs tab, not for workshops): one card "Work cycle · last 7 days", collapsed to a summary
+  it sits below the list on the Runs tab, not for workshops): one card "Work cycle · last 7 days", collapsed to a summary
   line (per-task merge conflict rate — run-end before per-task merges —, review → verified median, cycle time) with a
   chevron; open, a label | value list (one column on phones) of run-end and per-task merges, fallback merge tasks,
   review → verified, cycle time, dev runs, gate sessions, hot files and footprint precision/recall. Measures not

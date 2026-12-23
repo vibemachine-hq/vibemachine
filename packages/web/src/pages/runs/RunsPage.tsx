@@ -1,7 +1,7 @@
 /**
  * Runs list of a project (task 66, DESIGN `ProjectTabs` · Runs): read-only, newest first, status-group and mode
  * filters in the URL, cursor paging ("Load more"). Desktop: a table (status, mode, run, node, account, model,
- * started, duration, tokens, cost); phones: cards. Live through the `runs` event domain.
+ * started, duration, tokens, cost); below 1024 px: cards. Live through the `runs` event domain.
  */
 import { CycleMetricsCard } from './CycleMetrics.js';
 import { FlakyTestsCard } from './FlakyTests.js';
@@ -19,7 +19,6 @@ import { HeldItems, useLiveList } from '../../ui/liveList.js';
 import {
   Card,
   EmptyState,
-  ModePill,
   Note,
   Pill,
   QueryRefreshError,
@@ -62,9 +61,9 @@ import {
 } from './model.js';
 import { boardKey, loadBoard } from '../board/model.js';
 import { useSimple } from '../../ui/uiMode.js';
-import { useKitMode } from '../../ui/simple.js';
+import { useKitMode, usePlain } from '../../ui/simple.js';
 import { nodeDownText, runNodeDown } from '../../ui/nodeDown.js';
-import { LaneBadge, useLanesById } from '../board/Lanes.js';
+import { useLanesById } from '../board/Lanes.js';
 import { AccountDot } from '../../ui/accountColors.js';
 import { EntityLink, type EntityRef } from '../../ui/EntityLink.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
@@ -227,15 +226,6 @@ export function RunsPage({ project }: { project: Project }) {
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      {/* Work cycle measures (VM-1649); a workshop has no work cycle. Phones show it below the list (VM-1652): the
-          first run stays high on the screen; CSS order, so the card keeps its state across the breakpoint. */}
-      {project.kind === 'workshop' ? null : (
-        <div className="flex min-w-0 flex-col gap-3 empty:hidden max-md:order-last">
-          {parts.cycle ? <CycleMetricsCard projectId={project.id} /> : null}
-          {parts.models ? <ModelScorecardCard projectId={project.id} /> : null}
-          {parts.flaky ? <FlakyTestsCard projectId={project.id} /> : null}
-        </div>
-      )}
       {phone ? (
         <RunsPhoneBar
           group={filter.group}
@@ -343,8 +333,8 @@ export function RunsPage({ project }: { project: Project }) {
       ) : (
         <div className="relative flex min-w-0 flex-col gap-3" {...live.hoverProps}>
           <HeldItems count={live.held} onShow={live.release} noun={live.held === 1 ? 'new run' : 'new runs'} />
-          <Card className="max-md:hidden">
-            <div className="overflow-x-auto">
+          <Card className="max-lg:hidden">
+            <div className="@container overflow-x-auto">
               <table className="w-full text-[13px]">
                 <thead className="text-[12px] text-tx3">
                   <tr className="border-b border-bd">
@@ -373,7 +363,7 @@ export function RunsPage({ project }: { project: Project }) {
               </table>
             </div>
           </Card>
-          <ul className="flex flex-col gap-2 md:hidden">
+          <ul className="flex flex-col gap-2 lg:hidden">
             {runs.map((r) => (
               <RunCard
                 key={r.id}
@@ -398,25 +388,37 @@ export function RunsPage({ project }: { project: Project }) {
           ) : null}
         </div>
       )}
+      {/* Work cycle, models and flaky tests (VM-1649) stand below the list at every width (VM-2757): the runs come
+          first. A workshop has no work cycle. */}
+      {project.kind === 'workshop' ? null : (
+        <div className="flex min-w-0 flex-col gap-3 empty:hidden">
+          {parts.cycle ? <CycleMetricsCard projectId={project.id} /> : null}
+          {parts.models ? <ModelScorecardCard projectId={project.id} /> : null}
+          {parts.flaky ? <FlakyTestsCard projectId={project.id} /> : null}
+        </div>
+      )}
     </div>
   );
 }
+
+/** Model, Tasks and Tokens leave the table before it gets wider than its card (VM-2757); the run page has them. */
+const WIDE_ONLY = '@max-[950px]:hidden';
 
 /** The header cell of each runs table column (VM-2200: the columns come from `runListColumns(mode)`). */
 const RUN_TH: Record<RunListColumn, { className: string; label: string; title?: string; right?: boolean }> = {
   run: { className: 'px-4 py-2 font-normal', label: 'Run' },
   status: { className: 'px-2 py-2 font-normal', label: 'Status' },
   node: { className: 'px-2 py-2 font-normal', label: 'Node · account' },
-  model: { className: 'px-2 py-2 font-normal', label: 'Model' },
+  model: { className: `px-2 py-2 font-normal ${WIDE_ONLY}`, label: 'Model' },
   time: { className: 'px-2 py-2 font-normal', label: 'Started' },
   tasks: {
-    className: 'px-2 py-2 text-right font-normal',
+    className: `px-2 py-2 text-right font-normal ${WIDE_ONLY}`,
     label: 'Tasks',
     title: 'Tasks the run worked on',
     right: true,
   },
   duration: { className: 'px-2 py-2 text-right font-normal', label: 'Duration', right: true },
-  tokens: { className: 'px-2 py-2 text-right font-normal', label: 'Tokens', right: true },
+  tokens: { className: `px-2 py-2 text-right font-normal ${WIDE_ONLY}`, label: 'Tokens', right: true },
   cost: { className: 'px-4 py-2 text-right font-normal', label: 'Cost', right: true },
 };
 
@@ -437,7 +439,7 @@ function RunTaskLine({
 }) {
   if (!task) return null;
   return (
-    <span className={`flex min-w-0 items-baseline gap-1.5 text-[12px] ${className}`} data-testid="run-task">
+    <span className={`flex min-w-0 items-baseline gap-1.5 text-[13px] text-tx ${className}`} data-testid="run-task">
       <EntityLink
         to={{ kind: 'task', project: slug, key: task.key }}
         className={wrap ? 'line-clamp-2 min-w-0 [overflow-wrap:anywhere]' : 'min-w-0 truncate'}
@@ -447,6 +449,51 @@ function RunTaskLine({
       </EntityLink>
       {task.more > 0 ? <span className="shrink-0 text-[11px] text-tx3">{`+${task.more} more`}</span> : null}
     </span>
+  );
+}
+
+/**
+ * What a run is, in grey under its task's title (VM-2757): mode, lane and run id as the link to the run; the first line
+ * of a run without a task.
+ */
+function RunIdLink({
+  run,
+  href,
+  lane,
+  title,
+  commits = false,
+}: {
+  run: Run;
+  href: string;
+  lane: LaneView | undefined;
+  title: string;
+  /** Adds the commit count ("3c"). */
+  commits?: boolean;
+}) {
+  const plain = usePlain();
+  const dot = <span aria-hidden="true">·</span>;
+  return (
+    <RowLink
+      to={href}
+      className="flex min-w-0 items-center gap-1 text-[12px] whitespace-nowrap text-tx3 hover:underline"
+      title={title}
+    >
+      <span>{plain(run.mode)}</span>
+      {dot}
+      {lane ? (
+        <>
+          <span>{`lane ${lane.key}`}</span>
+          {dot}
+        </>
+      ) : null}
+      <span className="font-mono">{shortRun(run.id)}</span>
+      {commits && run.commits.length ? (
+        <>
+          {dot}
+          <span className="font-mono text-[11px]">{`${run.commits.length}c`}</span>
+        </>
+      ) : null}
+    </RowLink>
   );
 }
 
@@ -481,10 +528,7 @@ function RunsPhoneBar({
           label="Status"
           value={group}
           options={options}
-          labels={{
-            ...Object.fromEntries(STATUS_GROUPS.map((s) => [s.key, s.label])),
-            active: 'Live',
-          }}
+          labels={Object.fromEntries(STATUS_GROUPS.map((s) => [s.key, s.label]))}
           onChange={(v) => set('status', v)}
         />
       </div>
@@ -538,15 +582,8 @@ function RunRow({
     <>
       <tr {...rowProps()} className={`${ROW} ${fresh ? 'vm-fade-in' : ''}`} data-run-id={run.id}>
         <td className="px-4 py-2">
-          <RowLink to={href} className="flex items-center gap-2 hover:underline" title={linkTitle}>
-            <ModePill mode={run.mode} />
-            {lane ? <LaneBadge lane={lane} /> : null}
-            <span className="font-mono text-[12px] whitespace-nowrap">{shortRun(run.id)}</span>
-            {parts.commits && run.commits.length ? (
-              <span className="font-mono text-[11px] text-tx3">{`${run.commits.length}c`}</span>
-            ) : null}
-          </RowLink>
-          <RunTaskLine task={task} slug={slug} className="mt-0.5 max-w-[420px]" wrap />
+          <RunTaskLine task={task} slug={slug} className="mb-0.5 max-w-[420px]" wrap />
+          <RunIdLink run={run} href={href} lane={lane} title={linkTitle} commits={parts.commits} />
         </td>
         <td className="px-2 py-2">
           {/* The waiting chip (VM-242) goes under the status when the table is tight, never over the next column. */}
@@ -596,7 +633,10 @@ function RunRow({
           </td>
         ) : null}
         {has('model') ? (
-          <td className="max-w-[170px] px-2 py-2 font-mono text-[12px] text-tx2" title={`${run.model} · ${run.effort}`}>
+          <td
+            className={`max-w-[170px] px-2 py-2 font-mono text-[12px] text-tx2 ${WIDE_ONLY}`}
+            title={`${run.model} · ${run.effort}`}
+          >
             <span className="block truncate">{run.model}</span>
             <span className="block truncate text-[11px] text-tx3">{run.effort}</span>
           </td>
@@ -605,7 +645,10 @@ function RunRow({
           {startText(run)}
         </td>
         {has('tasks') ? (
-          <td className="px-2 py-2 text-right font-mono text-[12px] text-tx2" title={taskCountLabel(run)}>
+          <td
+            className={`px-2 py-2 text-right font-mono text-[12px] text-tx2 ${WIDE_ONLY}`}
+            title={taskCountLabel(run)}
+          >
             {run.task_ids.length || '–'}
           </td>
         ) : null}
@@ -613,7 +656,7 @@ function RunRow({
           {runDuration(run) ?? '–'}
         </td>
         {has('tokens') ? (
-          <td className="px-2 py-2 text-right font-mono text-[12px] whitespace-nowrap text-tx2">
+          <td className={`px-2 py-2 text-right font-mono text-[12px] whitespace-nowrap text-tx2 ${WIDE_ONLY}`}>
             {noUsage(run) ? '–' : `${tokens(run.usage.input)} / ${tokens(run.usage.output)}`}
           </td>
         ) : null}
@@ -704,31 +747,47 @@ function RunCard({
   slug?: string;
 }) {
   const dur = runDuration(run);
+  const idLink = (
+    <RunIdLink
+      run={run}
+      href={href}
+      lane={lane}
+      title={parts.machineLine ? run.id : runHoverText(run, names.node(run.node_id), names.account(run.account_id))}
+    />
+  );
+  const pills = (
+    <>
+      <RunStatusPill status={run.status} />
+      <NodeDownPill node={names.nodeDown(run)} />
+      <FinishingPill run={run} />
+      <RunPlacePills run={run} />
+      <OomRetryPills run={run} retry={retry} />
+      <RunWaiting run={run} />
+    </>
+  );
+  const started = <span className="ml-auto shrink-0 text-[12px] text-tx3">{startText(run)}</span>;
   return (
     <li className={`overflow-hidden rounded-lg border border-bd bg-s1 ${fresh ? 'vm-fade-in' : ''}`}>
       {/* The whole card opens the run (task 534's row pattern), so the node and account inside can be links (VM-2156). */}
       <div {...rowProps()} className={`${ROW} flex flex-col gap-1 px-3 py-2`}>
-        <span className="flex flex-wrap items-center gap-2">
-          <RowLink
-            to={href}
-            className="flex items-center gap-2"
-            title={
-              parts.machineLine ? run.id : runHoverText(run, names.node(run.node_id), names.account(run.account_id))
-            }
-          >
-            <ModePill mode={run.mode} />
-            {lane ? <LaneBadge lane={lane} /> : null}
-            <span className="font-mono text-[12px]">{shortRun(run.id)}</span>
-          </RowLink>
-          <RunStatusPill status={run.status} />
-          <NodeDownPill node={names.nodeDown(run)} />
-          <FinishingPill run={run} />
-          <RunPlacePills run={run} />
-          <OomRetryPills run={run} retry={retry} />
-          <RunWaiting run={run} />
-          <span className="ml-auto text-[12px] text-tx3">{startText(run)}</span>
-        </span>
-        <RunTaskLine task={task} slug={slug} />
+        {task ? (
+          <>
+            <span className="flex min-w-0 items-baseline gap-2">
+              <RunTaskLine task={task} slug={slug} className="flex-1" wrap />
+              {started}
+            </span>
+            <span className="flex flex-wrap items-center gap-2">
+              {idLink}
+              {pills}
+            </span>
+          </>
+        ) : (
+          <span className="flex flex-wrap items-center gap-2">
+            {idLink}
+            {pills}
+            {started}
+          </span>
+        )}
         {parts.machineLine ? (
           <span className="flex min-w-0 items-center gap-1 font-mono text-[11px] text-tx3">
             <span className="min-w-0 shrink truncate">
