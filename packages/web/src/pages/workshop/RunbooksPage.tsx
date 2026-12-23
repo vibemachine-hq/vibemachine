@@ -250,15 +250,12 @@ export function RunbookLastRun({ project, runbook: rb }: { project: Project; run
 export function RunbookRunNow({
   project,
   runbook: rb,
-  small = false,
   row = false,
   onError,
 }: {
   project: Project;
   runbook: Runbook;
-  /** The side column's compact button (VM-712). */
-  small?: boolean;
-  /** An Automation row's secondary Run button (VM-1445). */
+  /** An Automation row's Run button (VM-1445): the icon alone on a phone. Else Run now in words. */
   row?: boolean;
   /** Keeps a row action's error below the row instead of inside its grid cell. */
   onError?: (message: string | null) => void;
@@ -297,19 +294,10 @@ export function RunbookRunNow({
           <Play size={12} aria-hidden="true" />
           <span className="max-md:sr-only">Run</span>
         </button>
-      ) : small ? (
-        <button
-          type="button"
-          disabled={run.isPending}
-          onClick={start}
-          aria-label={`Run ${rb.name} now`}
-          className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md bg-ac px-2 text-[11px] font-semibold text-ac-tx hover:bg-ac2 disabled:opacity-50 max-md:h-9 max-md:px-3 max-md:text-[12px]"
-        >
-          <Play size={11} aria-hidden="true" /> Run now
-        </button>
       ) : (
-        <Button kind="primary" disabled={run.isPending} onClick={start}>
-          <Play size={13} aria-hidden="true" /> Run now
+        // A normal button everywhere: a view's main action is not a runbook (VM-2763).
+        <Button disabled={run.isPending} onClick={start} label={`Run ${rb.name} now`}>
+          <Play size={12} aria-hidden="true" /> Run now
         </Button>
       )}
       {run.error && !running && !row ? (

@@ -2,17 +2,18 @@
  * Project › Chats (SPEC §10, task 80): manual chats — free interactive sessions with Claude or Codex in the project.
  * Left the chat list (title = the first message, provider · model · age, state), right the chosen chat in the
  * controller chat component (messages, End chat, the `vibem/chat-<id>` branch). "New chat" opens with provider,
- * model, effort, node and the first message; what a chat commits merges like a run when it ends.
+ * model, effort, node and the first message (a workshop: the message box of its start page); what a chat commits merges like a run when it ends.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Node, Project, Provider, Run, RunListQuery } from '@vibem/shared';
+import type { ChatStart, Node, Project, Provider, Run, RunListQuery } from '@vibem/shared';
 import { PROVIDER_NAMES, chatRightsNote } from '@vibem/shared';
-import { Bot, ChevronLeft, GitBranch, Plus } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Bot, ChevronDown, ChevronLeft, GitBranch, Plus } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { isRunStream, useEventListener } from '../../lib/events.js';
 import { DRAFT_DOT_CLASS, dropDraft, newChatDraft, useDraft, useHasDraft } from '../../ui/drafts.js';
+import { Composer } from '../../ui/Composer.js';
 import { usePhoneFrame } from '../../ui/media.js';
 import { useKitMode } from '../../ui/simple.js';
 import { ago } from '../../ui/format.js';
@@ -23,7 +24,7 @@ import { ControllerChat } from '../controller/ControllerChat.js';
 import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { forceableOf, StartAnyway } from '../../ui/StartAnyway.js';
-import { WorkshopSide } from '../workshop/WorkshopSide.js';
+import { SummariesSection, WorkshopSide } from '../workshop/WorkshopSide.js';
 import { useSectionExtra } from '../sectionExtra.js';
 import { SHEET_ROW, SHEET_ROW_ON } from '../../ui/Sheet.js';
 
@@ -88,20 +89,29 @@ function useChats(project: Project) {
   };
 }
 
-/** A workshop's Chat tab (VM-712); a product project's chats live in its Controller tab (`ControllerChats`). */
+/** Router state of the start page: put the caret into its message box (New chat in an open chat). */
+const FOCUS_START = { focusStart: true };
+
+/**
+ * A workshop's Chat tab (VM-712, VM-2763); a product project's chats live in its Controller tab (`ControllerChats`).
+ * No chat open: the message box that starts one, the chat list and the last summaries, beside them the runbooks and
+ * attached repos. A chat open: the chat, beside it all of these. Below 1024 px one column; an open chat stands alone.
+ */
 export function ChatsPage({ project, chatId }: { project: Project; chatId: string | undefined }) {
   const { rows, loading, error } = useChats(project);
-  const [creating, setCreating] = useState<{ text: string; draftKey?: string } | null>(null);
-  // The composer loads its draft again when Options… closes: files may have been added or removed there.
-  const [closed, setClosed] = useState(0);
+  const navigate = useNavigate();
+  const box = useRef<HTMLTextAreaElement>(null);
   const href = (id?: string) => chatHref(project, id);
   const selected = rows.find((r) => r.run.id === chatId);
   const list = (
-    <>
-      <div className="flex items-center gap-2 border-b border-bd px-4 py-2.5">
+    <Card className="flex min-w-0 flex-col">
+      <div className="flex items-center gap-2 border-b border-bd px-3.5 py-2">
         <h2 className="text-[13px] font-semibold">Chats</h2>
         <span className="ml-auto" />
-        <Button kind="primary" onClick={() => setCreating({ text: '' })} label="New chat">
+        <Button
+          onClick={() => (chatId ? void navigate(href(), { state: FOCUS_START }) : box.current?.focus())}
+          label="New chat"
+        >
           <Plus size={14} aria-hidden="true" />
           <span>New chat</span>
         </Button>
@@ -111,58 +121,41 @@ export function ChatsPage({ project, chatId }: { project: Project; chatId: strin
       ) : loading ? (
         <Note>Loading…</Note>
       ) : rows.length === 0 ? (
-        <p className="px-4 py-5 text-[13px] text-tx3">
+        <p className="px-3.5 py-3 text-[12px] text-tx3">
           No chats yet. Write what you want done in the message box — the first message starts a chat.
         </p>
       ) : (
-        <ul className="flex max-h-[40vh] flex-col overflow-y-auto py-1 md:max-h-72">
-          <ChatItems project={project} rows={rows} chatId={chatId} />
+        <ul className={`flex flex-col overflow-y-auto py-1 ${chatId ? 'max-h-72' : 'max-h-[50vh]'}`}>
+          <ChatItems project={project} rows={rows} {...(chatId ? { chatId } : {})} />
         </ul>
       )}
-    </>
+    </Card>
   );
-  const pane = chatId ? (
-    <>
-      {/* The project tabs' back link (VM-709): chevron 16 px, 40 px tall, as on Memory. */}
-      <Link to={href()} className="mb-2 hidden h-10 items-center gap-1 text-[13px] text-tx2 max-md:inline-flex">
-        <ChevronLeft size={16} aria-hidden="true" />
-        Chats
-      </Link>
-      <ChatView key={chatId} project={project} chatId={chatId} title={selected?.title} />
-    </>
-  ) : (
-    <WorkshopStart
-      key={`${project.id}:${closed}`}
-      project={project}
-      href={href}
-      onOptions={(text) => setCreating({ text, draftKey: newChatDraft(project.id) })}
-    />
-  );
-  const dialog = creating ? (
-    <NewChatDialog
-      project={project}
-      onClose={() => {
-        setCreating(null);
-        setClosed((n) => n + 1);
-      }}
-      href={href}
-      initialText={creating.text}
-      draftKey={creating.draftKey}
-    />
-  ) : null;
-  // A workshop is chat-first (VM-712, DESIGN `Workshop`): the chat — or a composer that starts one — in the main
-  // column, a right column with the chat list, runbooks, attached repos and chat summaries. Phones: the composer,
-  // then the column; an open chat alone.
   return (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_300px] items-start gap-3 max-lg:grid-cols-[minmax(0,1fr)_260px] max-md:grid-cols-1">
-      <div className="min-w-0">{pane}</div>
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_300px] items-start gap-3 max-lg:grid-cols-1">
+      {chatId ? (
+        <div className="min-w-0">
+          {/* The project tabs' back link (VM-709): chevron 16 px, 40 px tall, as on Memory. */}
+          <Link to={href()} className="mb-2 hidden h-10 items-center gap-1 text-[13px] text-tx2 max-lg:inline-flex">
+            <ChevronLeft size={16} aria-hidden="true" />
+            Chats
+          </Link>
+          <ChatView key={chatId} project={project} chatId={chatId} title={selected?.title} />
+        </div>
+      ) : (
+        <div className="flex min-w-0 flex-col gap-3">
+          <WorkshopStart key={project.id} project={project} href={href} box={box} />
+          {list}
+          <SummariesSection project={project} />
+        </div>
+      )}
       <div
-        className={`flex min-w-0 flex-col gap-3 md:sticky md:top-[var(--vm-head,0px)] md:max-h-[calc(100dvh-var(--vm-head,0px)-1rem)] md:overflow-y-auto ${chatId ? 'max-md:hidden' : ''}`}
+        className={`flex min-w-0 flex-col gap-3 lg:sticky lg:top-[var(--vm-head,0px)] lg:max-h-[calc(100dvh-var(--vm-head,0px)-1rem)] lg:overflow-y-auto ${chatId ? 'max-lg:hidden' : ''}`}
       >
-        <Card className="flex min-w-0 flex-col">{list}</Card>
+        {chatId ? list : null}
         <WorkshopSide project={project} />
+        {chatId ? <SummariesSection project={project} /> : null}
       </div>
-      {dialog}
     </div>
   );
 }
@@ -340,33 +333,68 @@ export function ControllerChats({
           project={project}
           onClose={() => setCreating(false)}
           href={(id?: string) => chatHref(project, id)}
-          initialText=""
         />
       ) : null}
     </div>
   );
 }
 
+/** What a new chat runs with; '' = the project's default. */
+export interface ChatOptions {
+  provider: Provider | '';
+  model: string;
+  effort: EffortChoice;
+  node: string;
+}
+
+const DEFAULT_OPTIONS: ChatOptions = { provider: '', model: '', effort: 'default', node: '' };
+
+/** The options as `POST /projects/:id/chats` takes them; a default is left out. */
+export function chatOptionsBody(o: ChatOptions): Partial<Pick<ChatStart, 'provider' | 'model' | 'effort' | 'node'>> {
+  return {
+    ...(o.provider ? { provider: o.provider } : {}),
+    ...(o.model.trim() ? { model: o.model.trim() } : {}),
+    ...(o.effort !== 'default' ? { effort: o.effort } : {}),
+    ...(o.node ? { node: o.node } : {}),
+  };
+}
+
+/** The chip in the start box: "Default model", "Codex · high · steamdeck". */
+export function chatOptionsLabel(o: ChatOptions): string {
+  return [
+    o.model.trim() || (o.provider ? PROVIDER_NAMES[o.provider] : 'Default model'),
+    ...(o.effort !== 'default' ? [o.effort] : []),
+    ...(o.node ? [o.node] : []),
+  ].join(' · ');
+}
+
 /**
- * A workshop's composer with no chat open (VM-712, DESIGN `Workshop`): the first message starts a chat with the
- * project's defaults; Options… opens New chat (provider, model, effort, node) with the message. What is typed is a
- * draft; New workshop leaves its request here when the first chat could not start (VM-2593).
+ * A workshop's message box with no chat open (VM-712, VM-2763): the first message starts a chat with the project's
+ * defaults, or with what the chip in the box says (model, effort, node). What is typed is a draft; New workshop leaves
+ * its request here when the first chat could not start (VM-2593).
  */
 function WorkshopStart({
   project,
   href,
-  onOptions,
+  box,
 }: {
   project: Project;
   href: (id?: string) => string;
-  onOptions: (text: string) => void;
+  /** The message box, focused by New chat. */
+  box: RefObject<HTMLTextAreaElement | null>;
 }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const location = useLocation();
   const target = newChatDraft(project.id);
   const [text, setText] = useDraft(target);
   const att = useComposerAttachments(target);
-  const ready = (text.trim() !== '' || att.drafts.length > 0) && !att.busy && !att.problem;
+  const [options, setOptions] = useState<ChatOptions>(DEFAULT_OPTIONS);
+  const [choosing, setChoosing] = useState(false);
+  const focus = (location.state as Partial<typeof FOCUS_START> | null)?.focusStart === true;
+  useEffect(() => {
+    if (focus) box.current?.focus();
+  }, [focus, box]);
   // Simple mode (VM-2204): the git wording goes; what happens on Send is the button's tooltip.
   const simple = useKitMode() === 'simple';
   const start = useMutation({
@@ -376,6 +404,7 @@ function WorkshopStart({
         body: {
           text: text.trim(),
           ...(att.drafts.length ? { attachments: att.payload() } : {}),
+          ...chatOptionsBody(options),
           ...(force ? { force: true } : {}),
         },
       })) as Run,
@@ -386,75 +415,150 @@ function WorkshopStart({
       void navigate(href(run.id));
     },
   });
-  const send = () => {
-    if (ready && !start.isPending) start.mutate(false);
-  };
+  const label = chatOptionsLabel(options);
   return (
-    <Card className="min-w-0">
-      <form
-        aria-label="Start a chat"
-        className="relative flex min-w-0 flex-col gap-2 p-3"
-        {...att.dropProps}
-        onSubmit={(e) => {
-          e.preventDefault();
-          send();
-        }}
-      >
-        <DropOverlay att={att} />
-        <label className="flex flex-col gap-1 text-[12px] text-tx2">
-          <span className="font-semibold text-tx">
-            {project.dormant_since ? 'Pick up where you left off' : 'What should we do?'}
-          </span>
-          <textarea
-            value={text}
-            rows={3}
-            maxLength={20_000}
-            onChange={(e) => setText(e.target.value)}
-            onPaste={att.onPaste}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                e.preventDefault();
-                send();
-              }
-            }}
-            placeholder="Message"
-            className="min-h-[72px] w-full resize-y rounded-md border border-ac bg-s1 px-3 py-2 text-[13px] text-tx placeholder:text-tx3"
+    <section aria-label="Start a chat" className="flex min-w-0 flex-col gap-2">
+      <h2 className="text-[13px] font-semibold">
+        {project.dormant_since ? 'Pick up where you left off' : 'What should we do?'}
+      </h2>
+      <Composer
+        value={text}
+        onChange={setText}
+        onSend={() => start.mutate(false)}
+        att={att}
+        areaRef={box}
+        busy={start.isPending}
+        placeholder="Message"
+        rows={3}
+        keysHint={!simple}
+        note={
+          simple
+            ? undefined
+            : `${project.dormant_since ? 'Wakes the workshop · ' : ''}files auto-committed after each turn`
+        }
+        sendTitle={
+          simple
+            ? `${project.dormant_since ? 'Wakes the workshop. ' : ''}Your files are saved after every reply.`
+            : undefined
+        }
+        right={
+          <button
+            type="button"
+            aria-label={`Model and node: ${label}`}
+            title="Model, effort and node of the new chat"
+            aria-haspopup="dialog"
+            onClick={() => setChoosing(true)}
+            className="inline-flex h-8 min-w-0 items-center gap-1 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx2 hover:bg-s3 max-md:h-11"
+          >
+            <span className="truncate">{label}</span>
+            <ChevronDown size={12} className="shrink-0" aria-hidden="true" />
+          </button>
+        }
+        error={start.error ? errorMessage(start.error) : null}
+      />
+      {forceableOf(start.error) ? (
+        <StartAnyway
+          forceable={forceableOf(start.error)!}
+          pending={start.isPending}
+          onForce={() => start.mutate(true)}
+        />
+      ) : null}
+      {choosing ? (
+        <Dialog
+          title="Model and node of the new chat"
+          onClose={() => setChoosing(false)}
+          actions={
+            <>
+              <Button onClick={() => setOptions(DEFAULT_OPTIONS)}>Use the defaults</Button>
+              <Button kind="primary" onClick={() => setChoosing(false)}>
+                Done
+              </Button>
+            </>
+          }
+        >
+          <div className="flex flex-col gap-3 text-[12px] text-tx2">
+            <ChatOptionFields value={options} onChange={setOptions} withDefault />
+            <p className="text-tx3">{chatRightsNote(project.internal === true)}</p>
+          </div>
+        </Dialog>
+      ) : null}
+    </section>
+  );
+}
+
+const FIELD = 'h-10 w-full rounded-md border border-bd bg-s1 px-3 text-[13px] text-tx placeholder:text-tx3';
+
+/** Provider, model, effort and node of a new chat: the New chat dialog and the workshop's start box. */
+function ChatOptionFields({
+  value,
+  onChange,
+  withDefault = false,
+}: {
+  value: ChatOptions;
+  onChange: (o: ChatOptions) => void;
+  /** Offers the project's own provider and model too. */
+  withDefault?: boolean;
+}) {
+  const nodes = useQuery({
+    queryKey: ['nodes', 'list'],
+    queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } })).items as Node[],
+    staleTime: 30_000,
+  });
+  const set = (o: Partial<ChatOptions>) => onChange({ ...value, ...o });
+  // One control style in the dialog (VM-709, DESIGN §2 inputs on s1): the model picker is mono (ids), so are the
+  // selects beside it.
+  const selectClass = `${FIELD} font-mono`;
+  return (
+    <>
+      <Segmented
+        label="Provider"
+        value={value.provider || 'default'}
+        options={withDefault ? (['default', 'claude', 'codex'] as const) : (['claude', 'codex'] as const)}
+        labels={{ default: 'Default', ...PROVIDER_NAMES }}
+        // A model belongs to its provider: the project's default brings its own.
+        onChange={(p) => (p === 'default' ? set({ provider: '', model: '' }) : set({ provider: p }))}
+      />
+      {value.provider ? (
+        <label className="flex flex-col gap-1">
+          Model
+          <ModelPicker
+            value={value.model}
+            onChange={(model) => set({ model })}
+            provider={value.provider}
+            label="Model"
+            placeholder="default of the project"
+            inputClassName={FIELD}
           />
         </label>
-        <AttachmentTray att={att} />
-        <div className="flex flex-wrap items-center gap-2">
-          <AttachButtons att={att} disabled={start.isPending} />
-          {simple ? (
-            <span className="min-w-0 flex-1" />
-          ) : (
-            <span className="min-w-0 flex-1 text-[12px] text-tx3 max-md:order-first max-md:basis-full">
-              {project.dormant_since ? 'Wakes the workshop · ' : ''}files auto-committed after each turn
-            </span>
-          )}
-          <Button onClick={() => onOptions(text)}>Options…</Button>
-          <Button
-            kind="primary"
-            type="submit"
-            disabled={!ready || start.isPending}
-            {...(simple
-              ? {
-                  title: `${project.dormant_since ? 'Wakes the workshop. ' : ''}Your files are saved after every reply.`,
-                }
-              : {})}
+      ) : null}
+      <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
+        <label className="flex flex-col gap-1">
+          Effort
+          <select
+            value={value.effort}
+            onChange={(e) => set({ effort: e.target.value as EffortChoice })}
+            className={selectClass}
           >
-            Send
-          </Button>
-        </div>
-        {start.error ? <ErrorLine className="text-[12px]">{errorMessage(start.error)}</ErrorLine> : null}
-        {forceableOf(start.error) ? (
-          <StartAnyway
-            forceable={forceableOf(start.error)!}
-            pending={start.isPending}
-            onForce={() => start.mutate(true)}
-          />
-        ) : null}
-      </form>
-    </Card>
+            {EFFORT_CHOICES.map((e) => (
+              <option key={e} value={e}>
+                {e}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1">
+          Node
+          <select value={value.node} onChange={(e) => set({ node: e.target.value })} className={selectClass}>
+            <option value="">auto</option>
+            {(nodes.data ?? []).map((n) => (
+              <option key={n.id} value={n.name}>
+                {n.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+    </>
   );
 }
 
@@ -547,29 +651,16 @@ function NewChatDialog({
   project,
   onClose,
   href,
-  initialText = '',
-  draftKey,
 }: {
   project: Project;
   onClose: () => void;
   href: (id?: string) => string;
-  initialText?: string;
-  /** The composer whose message this is: its attachments come along, and its draft goes when the chat starts. */
-  draftKey?: string | undefined;
 }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const [provider, setProvider] = useState<Provider>('claude');
-  const [model, setModel] = useState('');
-  const [effort, setEffort] = useState<EffortChoice>('default');
-  const [node, setNode] = useState('');
-  const [text, setText] = useState(initialText);
-  const att = useComposerAttachments(draftKey ?? null);
-  const nodes = useQuery({
-    queryKey: ['nodes', 'list'],
-    queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } })).items as Node[],
-    staleTime: 30_000,
-  });
+  const [options, setOptions] = useState<ChatOptions>({ ...DEFAULT_OPTIONS, provider: 'claude' });
+  const [text, setText] = useState('');
+  const att = useComposerAttachments(null);
   const liveRun = useQuery({
     queryKey: ['projects', project.id, 'live-runs'],
     queryFn: async () => (await api.ops.listRuns({ query: liveRunsQuery(project.id) })).items as Run[],
@@ -582,24 +673,16 @@ function NewChatDialog({
         body: {
           text: text.trim(),
           ...(att.drafts.length ? { attachments: att.payload() } : {}),
-          provider,
-          ...(model.trim() ? { model: model.trim() } : {}),
-          ...(effort !== 'default' ? { effort } : {}),
-          ...(node ? { node } : {}),
+          ...chatOptionsBody(options),
           ...(force ? { force: true } : {}),
         },
       })) as Run,
     onSuccess: (run) => {
-      if (draftKey) void dropDraft(draftKey);
       void qc.invalidateQueries({ queryKey: chatsKey(project.id) });
       onClose();
       void navigate(href(run.id));
     },
   });
-  // One control style in the dialog (VM-709, DESIGN §2 inputs on s1): the model picker is mono (ids), so are the
-  // selects beside it.
-  const inputClass = 'h-10 w-full rounded-md border border-bd bg-s1 px-3 text-[13px] text-tx placeholder:text-tx3';
-  const selectClass = `${inputClass} font-mono`;
   return (
     <Dialog
       title="New chat"
@@ -618,47 +701,7 @@ function NewChatDialog({
       }
     >
       <div className="flex flex-col gap-3 text-[12px] text-tx2">
-        <Segmented
-          label="Provider"
-          value={provider}
-          options={['claude', 'codex'] as const}
-          labels={PROVIDER_NAMES}
-          onChange={setProvider}
-        />
-        <label className="flex flex-col gap-1">
-          Model
-          <ModelPicker
-            value={model}
-            onChange={setModel}
-            provider={provider}
-            label="Model"
-            placeholder="default of the project"
-            inputClassName={inputClass}
-          />
-        </label>
-        <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
-          <label className="flex flex-col gap-1">
-            Effort
-            <select value={effort} onChange={(e) => setEffort(e.target.value as EffortChoice)} className={selectClass}>
-              {EFFORT_CHOICES.map((e) => (
-                <option key={e} value={e}>
-                  {e === 'default' ? 'default' : e}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="flex flex-col gap-1">
-            Node
-            <select value={node} onChange={(e) => setNode(e.target.value)} className={selectClass}>
-              <option value="">auto</option>
-              {(nodes.data ?? []).map((n) => (
-                <option key={n.id} value={n.name}>
-                  {n.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
+        <ChatOptionFields value={options} onChange={setOptions} />
         <div className="relative flex flex-col gap-1" {...att.dropProps}>
           <DropOverlay att={att} />
           <label className="flex flex-col gap-1">

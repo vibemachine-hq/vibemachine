@@ -978,7 +978,7 @@ test('workshop: automations and schedules', async ({ page }, info) => {
       const side = page.getByRole('complementary', { name: 'Workshop' });
       const repo = side.getByLabel('Repo uad');
       const reconnect = side.getByRole('listitem', { name: 'Runbook Check ads after reconnect' });
-      const summaries = side.getByRole('region', { name: 'Memory · chat summaries' });
+      const summaries = page.getByRole('region', { name: 'Memory · chat summaries' });
       const SUMMARY = 'the ads are back after the update';
       try {
         for (const [width, height] of [
@@ -1031,7 +1031,9 @@ test('workshop: automations and schedules', async ({ page }, info) => {
               await expect(repo).toContainText('github.com/');
               await expect(repo.getByTestId('repo-fetch')).toBeVisible();
               await expect(reconnect.getByRole('radiogroup')).toBeVisible();
-              await expect(side.getByRole('listitem', { name: /^Runbook / }).first()).toContainText('last run');
+              // No last run line until it ran; Send is the only main button (VM-2763).
+              await expect(side).not.toContainText('last run');
+              await expect(side.getByRole('button', { name: 'Run Firmware check now' })).not.toHaveClass(/bg-ac/);
               await expect(page.locator('#main')).toContainText('files auto-committed after each turn');
               await expect(summaries.getByText(SUMMARY)).toBeVisible();
               await expect(summaries.locator('details[data-on-demand]')).toHaveCount(0);

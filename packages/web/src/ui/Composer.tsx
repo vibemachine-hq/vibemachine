@@ -17,6 +17,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
+  type RefObject,
 } from 'react';
 import { AttachButtons, AttachmentTray, DropOverlay, type ComposerAttachments } from './Attachments.js';
 import { useComposerKeys } from './composerKeys.js';
@@ -35,6 +36,10 @@ export interface ComposerProps {
   label?: string;
   /** Accessible name of the send button. */
   sendLabel?: string;
+  /** What sending does, in the send button's tooltip instead of its key. */
+  sendTitle?: string | undefined;
+  /** The textarea, for a button elsewhere on the page that puts the caret into it. */
+  areaRef?: RefObject<HTMLTextAreaElement | null> | undefined;
   maxLength?: number;
   rows?: number;
   /** Ended (a closed chat): no input, no pickers, no hint. */
@@ -147,6 +152,8 @@ export function Composer({
   placeholder,
   label = 'Message',
   sendLabel = 'Send',
+  sendTitle,
+  areaRef,
   maxLength = 20_000,
   rows = 2,
   closed = false,
@@ -165,7 +172,8 @@ export function Composer({
   commands,
   onCommand,
 }: ComposerProps) {
-  const area = useRef<HTMLTextAreaElement>(null);
+  const ownArea = useRef<HTMLTextAreaElement>(null);
+  const area = areaRef ?? ownArea;
   const ready = composerReady({ text: value, att, busy, closed });
   // One send per message (task VM-299): Enter + click or a double click arrive before the parent re-renders with
   // `busy` or a cleared text, so `ready` is stale for the second one. The lock clears when the text or `busy` changes
@@ -320,7 +328,9 @@ export function Composer({
           <button
             type="submit"
             aria-label={sendLabel}
-            title={closed ? undefined : `${sendLabel} (${keys.mode === 'enter' ? 'Enter' : 'Ctrl+Enter'})`}
+            title={
+              closed ? undefined : (sendTitle ?? `${sendLabel} (${keys.mode === 'enter' ? 'Enter' : 'Ctrl+Enter'})`)
+            }
             disabled={!ready}
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-ac text-ac-tx hover:bg-ac2 disabled:cursor-not-allowed disabled:opacity-40 max-md:h-11 max-md:w-11"
           >

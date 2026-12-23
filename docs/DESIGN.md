@@ -187,7 +187,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `RevisionChip` | bordered mono chip "nixpkgs <channel> · <commit> · <date>" next to Update… |
 | `NodeStatusDots` | 9 px dots per node with short node name: green converged, blue installing, red failed |
 | `VersionMatrix` | tool × node versions; outdated yellow, missing "—", policy select per row, pin source |
-| `RunbookCard` | title, Run now (primary), schedule / trigger in mono, policy segmented ask/auto (only when scheduled, VM-429), last run line; cards size to their content |
+| `RunbookCard` | title, Run now (secondary: in the Workshop Send is the only main button, VM-2763), schedule / trigger in words, policy segmented ask/auto (only when scheduled, VM-429), last run line once it ran; cards size to their content |
 | `SummaryStrip` | s2 box above a chat: "Where we left off" label + summary of the last session |
 | `LaneBadge` | micro caps badge "lane A" in the lane colour (blue, teal; lanes C, D: a deeper tone of the same hues with an outlined badge; gray = main stream only) |
 | `LaneCard` | 3 px top border in lane colour, badge, name, live run pill, owned-path chips (`PathChip`, mono outlined), justification, Close lane |
@@ -760,9 +760,13 @@ platform settings** (`/settings?q=<query>`, whose box starts with it). The **Ctr
   memory chat summaries. *As built (VM-712):* the product tabs a workshop still has (Controller, Board, Runs, Repos,
   Automations, Containers) sit behind a **More** toggle after Settings that opens a second row of pill links (open
   while one of them is current); Terminal is the workbench terminal pane without sub-tabs (Files keeps Browser ·
-  Files); the right column starts with the chat list; with no chat open the main column is a composer (first message
-  starts a chat, Options… = New chat) under the strip; an attached repo's fetch line is the newest chat's start
-  (no per-repo fetch time). Phones: composer, then the column; an open chat alone.
+  Files); the right column starts with the chat list; an attached repo's fetch line is the newest chat's start
+  (no per-repo fetch time). *VM-2763:* **Send is the only main (orange) button**; New chat and Run now are secondary.
+  With no chat open the main column has the shared `Composer` (the first message starts a chat; a chip in the box opens
+  provider, model, effort and node), under it the chat list and the last summaries, at the side runbooks and repos; New
+  chat puts the caret into the box (from an open chat it goes there first), there is no New chat dialog. With a chat open
+  the right column has list, runbooks, repos and summaries. All headings are 13 px semibold. Below 1024 px one column; an
+  open chat stands alone with a back link.
 - **Board › Lanes** (VM-1442, design VM-1426 artboards 03/04; the Lanes tab is gone, `/lanes` redirects here): the
   lane controls on top (`Lane controls`: the "N of M parallel lanes (owner-set)" limit, where to change
   `workflow.max_dev_runs`, + Lane / Allow lanes…), then one **Swimlane** per open lane (VM-1458): a compact header in the

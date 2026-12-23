@@ -6864,3 +6864,10 @@ Owner: the name with pencil and pin leaves the project header, which repeated it
 the part of VM-2056 that kept it there as an h2; the top bar's h1 stays. The header is one row with one status line:
 blocked, node unreachable, account limited, else what runs; the other lines open on a click and close with the section,
 so every page starts with its full height. Slug, priority and repos are read in Settings › General.
+
+### 2026-12-23 — In a workshop Send is the only main button (VM-2763)
+
+Owner: one orange button in the Workshop, Send. Run now on runbook cards is a normal button everywhere, which replaces
+"Run now (primary)" of DESIGN `RunbookCard`; New chat is a normal button too and puts the caret into the message box
+instead of opening a second way to write the same message. This replaces the Options… button of VM-712: model, effort
+and node are a chip in the box.
