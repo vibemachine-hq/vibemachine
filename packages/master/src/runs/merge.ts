@@ -42,6 +42,7 @@ import type {
 import { preGateDecision, preGateLine, type PreGateConfig } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
+import { dropLinks, foreignLinks } from '../git/links.js';
 import { reviewMoves } from '../git/ref-events.js';
 import type { ProjectGit } from '../git/providers.js';
 import type { PromptService } from '../prompts/index.js';
@@ -1509,7 +1510,7 @@ export class MergeService {
    * run is superseded (closed with a comment). The run's finished tasks wait for the pull request.
    */
   private async openPullRequest(
-    git: Pick<GitProvider, 'openPullRequest' | 'commentIssue'>,
+    git: Pick<GitProvider, 'openPullRequest' | 'commentIssue'> & Partial<Pick<GitProvider, 'getRepo' | 'resolveRepo'>>,
     run: Run,
     repo: Repo,
     remote: string,
@@ -1539,6 +1540,7 @@ export class MergeService {
     const links = repos.gitLinks;
     let linkId = '';
     if (links) {
+      const known = await this.dropForeignLinks(git, repo, remote);
       const existing = links.find(repo.id, 'pull_request', pr.number);
       const link = existing
         ? (links.update(existing.id, { url: pr.url, title: pr.title, run_id: run.id, task_ids: run.task_ids }) ??
@@ -1556,7 +1558,7 @@ export class MergeService {
             base: repo.merge_to,
           });
       linkId = link.id;
-      await this.supersede(git, repo, remote, link.id, pr, run.task_ids);
+      if (known) await this.supersede(git, repo, remote, link.id, pr, run.task_ids);
     }
     for (const t of tasks) {
       try {
@@ -1571,6 +1573,34 @@ export class MergeService {
       }
     }
     return { ...base, result: { status: 'pr_opened', number: pr.number, url: pr.url, link: linkId } };
+  }
+
+  /**
+   * Pull request links of another repository the repo pointed at before (VM-2312) go before a number is looked up: a new
+   * pull request would take over such a link, and superseding one would close somebody else's. False = the provider could
+   * not say, nothing is closed.
+   */
+  private async dropForeignLinks(
+    git: Partial<Pick<GitProvider, 'getRepo' | 'resolveRepo'>>,
+    repo: Repo,
+    remote: string,
+  ): Promise<boolean> {
+    const { gitLinks } = this.opts.repos;
+    if (!gitLinks || !('getRepo' in git)) return true;
+    try {
+      const links = gitLinks.list({ repo_id: repo.id, kind: 'pull_request' });
+      const foreign = await foreignLinks(git as Pick<GitProvider, 'getRepo' | 'resolveRepo'>, remote, links);
+      const drop = () => dropLinks(this.opts, repo, foreign);
+      if (foreign.length && this.opts.events) this.opts.events.atomic(drop);
+      else drop();
+      return true;
+    } catch (err) {
+      this.opts.log?.('checking the pull request links of a repo failed', {
+        repo: repo.name,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return false;
+    }
   }
 
   /** Closes the open pull requests of the same tasks in this repo from earlier runs (a newer run reworked them). */

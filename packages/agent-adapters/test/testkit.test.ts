@@ -280,7 +280,8 @@ describe('mock claude: conformance with the Claude fixtures', () => {
     });
     expect(r.code).toBe(0);
     expect(ofKind(r.events, 'result')).toHaveLength(2);
-    expect(ofKind(r.events, 'session')).toHaveLength(1);
+    // One per turn, like the CLI (VM-2329).
+    expect(ofKind(r.events, 'session')).toHaveLength(2);
     expect(ofKind(r.events, 'text').at(-1)!.text).toBe('Understood, changing course: steer: use tabs');
   });
 
@@ -319,7 +320,8 @@ describe('mock claude: conformance with the Claude fixtures', () => {
     expect(boundary).toMatchObject({ kind: 'compaction', trigger: 'manual' });
     expect(boundary!.preTokens).toBeGreaterThan(0);
     // The same session continues after it.
-    expect(ofKind(r.events, 'session')).toHaveLength(1);
+    // One per turn, like the CLI (VM-2329).
+    expect(ofKind(r.events, 'session')).toHaveLength(2);
     expect(ofKind(r.events, 'text').at(-1)!.text).toBe('Understood, changing course: steer: use tabs');
   });
 

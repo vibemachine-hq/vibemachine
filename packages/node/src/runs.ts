@@ -4179,6 +4179,8 @@ export class RunExecutor {
       let ended: RuntimeExit;
       let continuations = 0;
       let interruptResumes = 0;
+      // Whether this CLI process reported its session (VM-2329); a re-adopted one did so to the node process before.
+      let sessionReported = !!adoption;
       // The session goes on in a new process of the same spec, `stdin` as its first input and live input open again.
       const resumeSession = async (
         { runtime, spec, commandSpec }: NonNullable<typeof launched>,
@@ -4193,7 +4195,9 @@ export class RunExecutor {
         });
         // The ended process's relay dir still says that its input is over: the new one gets a fresh dir (VM-2251).
         if (spec.stdinRelay) await prepareStdinDir(spec.stdinRelay.dir);
-        return runtime.start({ ...spec, argv, stdin, stdinOpen: true });
+        const started = await runtime.start({ ...spec, argv, stdin, stdinOpen: true });
+        sessionReported = false;
+        return started;
       };
       // The container's own clone step (VM-951): its markers become the run's workspace step, not transcript lines.
       const cloneStep = new CloneStepTracker((state, extra) => report('workspace', state, extra));
@@ -4205,6 +4209,14 @@ export class RunExecutor {
             continue;
           }
           const events = adapter.parse(line);
+          if (!sessionReported) {
+            const at = events.findIndex((e) => e.kind === 'session');
+            const ev = events[at];
+            if (ev?.kind === 'session') {
+              events[at] = { ...ev, newProcess: true };
+              sessionReported = true;
+            }
+          }
           // The turn's exact usage replaces its live figures (VM-1984): the rollout up to here counts no more.
           if (rollout && events.some((e) => e.kind === 'usage')) await rollout.tail.settle();
           await channel.runEvent(run.id, line, events);
