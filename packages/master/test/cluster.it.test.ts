@@ -268,6 +268,9 @@ interface NodeRow {
   last_heartbeat?: unknown;
 }
 
+/** The self-test may report at any time that these nodes have no Docker. */
+const selfTest = (i: { title: string }) => i.title.startsWith('Self-test: ');
+
 describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', () => {
   // The master runs one job at a time: a scenario's node.update that is still waiting (up to 30 min for
   // an offer and the reconnect) would hold the queue and fail every later scenario that needs a job (VM-976).
@@ -1379,7 +1382,7 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
   );
 
   it(
-    'node update: an old-protocol node is cordoned; vibem node update reaches it through the update offer, it comes back and the smoke passes (VM-466)',
+    'node update: an old-protocol node is cordoned; the automatic update reaches it through the update offer, it comes back and the smoke passes (VM-466, VM-2320)',
     { timeout: 400_000 },
     async () => {
       const created = await api<Created>('POST', '/nodes/tokens', { name: 'it-old' });
@@ -1387,6 +1390,7 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       // An "old" node: protocol 30 in its hello (test knob) and a fake container swap that records what it pulled.
       const container = startNode('old', { token: created.body.secret, ca: created.body.ca_fingerprint! }, undefined, [
         'VIBEM_TEST_PROTOCOL=30',
+        `VIBEM_TEST_BUILD_COMMIT=${'0'.repeat(40)}`,
         'VIBEM_TEST_FAKE_SELF_UPDATE=1',
         'VIBEM_NODE_DATA=/data/node',
       ]);
@@ -1407,11 +1411,22 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
         },
         () => logs(container),
       );
-      expect(refused.update).toMatchObject({ available: true, protocol_mismatch: { proto: 30 } });
-      expect(refused.update!.reason).toMatch(/^cordoned: protocol 30 ≠ \d+$/);
+      expect(refused.update).toMatchObject({ protocol_mismatch: { proto: 30 } });
       expect(logs(container)).toMatch(/master refused the node/);
 
-      const accepted = JSON.parse(vibem('node', 'update', 'it-old', '--json')) as { job_id: string };
+      // The default channel follows the master (VM-2320): the next tick queues the job, nobody starts it.
+      const auto = await until(
+        async () =>
+          (
+            await api<{ items: { id: string; kind: string; node_id: string | null; params: object }[] }>(
+              'GET',
+              '/jobs?limit=100',
+            )
+          ).body.items.find((j) => j.kind === 'node.update' && j.node_id === refused.id),
+        async () => `${JSON.stringify(await nodeRow())}\n${await jobQueue()}`,
+      );
+      expect(auto.params).toMatchObject({ auto: true, force: false });
+      const accepted = { job_id: auto.id };
       const jobLines = async () =>
         (await api<{ items: { line: string }[] }>('GET', `/jobs/${accepted.job_id}/logs?limit=200`)).body.items
           .map((l) => l.line)
@@ -1467,9 +1482,16 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       const back = await nodeRow();
       expect(back?.status).toBe('ready');
       expect(back?.update).toMatchObject({ available: false, protocol_mismatch: null });
-      const inbox = await api<{ items: { title: string }[] }>('GET', '/inbox?limit=50');
-      expect(inbox.body.items.map((i) => i.title)).toContainEqual(
-        expect.stringMatching(/^it-old updated 30 → \d+, smoke ok$/),
+      // An automatic success is a line of the updates digest, not an item to look at.
+      const inbox = await api<{ items: { title: string; context: string; status: string }[] }>(
+        'GET',
+        '/inbox?limit=50',
+      );
+      expect(inbox.body.items.map((i) => i.context)).toContainEqual(
+        expect.stringMatching(/\(follows the master\) on (.+, )?it-old(,|$)/m),
+      );
+      expect(inbox.body.items.filter((i) => i.status === 'open' && i.title.includes('it-old') && !selfTest(i))).toEqual(
+        [],
       );
     },
   );
@@ -1709,7 +1731,8 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
           240_000,
         );
       const openItems = async () =>
-        (await api<{ items: { title: string; status: string }[] }>('GET', '/inbox?limit=100')).body.items;
+        (await api<{ items: { title: string; context: string; status: string }[] }>('GET', '/inbox?limit=100')).body
+          .items;
 
       // 1. Idle: joined behind the master, the default channel queues the update job at once; no item on success.
       const t1 = await api<Created>('POST', '/nodes/tokens', { name: 'it-follow' });
@@ -1733,9 +1756,13 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       const done1 = await ended(job1.id, c);
       expect(done1.status, `${done1.error ?? ''}\n${await jobLines(job1.id)}`).toBe('succeeded');
       // A success is a line of the updates digest (an item resolved from the start), no open item.
-      const items1 = (await openItems()).filter((i) => i.title.includes('it-follow'));
-      expect(items1.filter((i) => i.status === 'open')).toEqual([]);
-      expect(items1.map((i) => i.title)).toContainEqual(expect.stringMatching(/\(follows the master\) on it-follow$/));
+      const all1 = await openItems();
+      const items1 = all1.filter((i) => i.title.includes('it-follow'));
+      expect(items1.filter((i) => i.status === 'open' && !selfTest(i))).toEqual([]);
+      // The day's summary may name other nodes too (its title is cut): the line is in the text.
+      expect(all1.map((i) => i.context)).toContainEqual(
+        expect.stringMatching(/\(follows the master\) on (.+, )?it-follow$/m),
+      );
       const after1 = await row('it-follow');
       expect(after1?.status).toBe('ready');
       expect(after1?.auto_update).toMatchObject({ channel: 'follow_master', update_available: false });
