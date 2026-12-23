@@ -7446,7 +7446,11 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   line (409 `no_probe` says so); VibeMachine installs no standing root helper. The node is cordoned while the plan runs
   (no new runs); with runs active the call waits up to `drain_wait_s` (≤ 1800) for them, else 409 `runs_active`
   (status restored, the approval stays usable); sleeping sessions and runs kept on a usage limit are not active, as for a
-  drain (VM-2358). The steps run in a probe session of their own, stopping at the first
+  drain (VM-2358). The controller session that made the call is not waited for either (VM-2890), also when the approval
+  comes in a later turn of it; other sessions, other controller chats included, are. A step that restarts Docker or the
+  machine ends the calling session's container like that of any other run; an approved plan runs in the master and goes
+  on, and its result is on the confirmation card and in the controller's context with the owner's next message. Only a
+  master on that same machine is stopped by such a step itself: the plan then ends there. The steps run in a probe session of their own, stopping at the first
   failure; then the node's read-only update script is re-run through the probe (`updates_after`), the probe uninstalls
   itself and its record is deleted (its secret stops working) whatever happened, and the node gets its status back.
   Each command, its exit and the end of its output are node activity (`node.update.step`, `node.update.cordoned`,

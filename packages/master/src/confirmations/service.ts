@@ -82,6 +82,8 @@ export interface CallFacts {
   method: string;
   url: string;
   tokenId: string | null;
+  /** The session run that made the call (`sessionRunId`). */
+  runId?: string | undefined;
 }
 
 /** JSON with sorted object keys (equal requests fingerprint equally regardless of key order). */
@@ -332,6 +334,7 @@ export class ConfirmationService {
           query: raw.query ?? null,
           body: raw.body ?? null,
           token_id: facts.tokenId,
+          ...(facts.runId ? { run_id: facts.runId } : {}),
           expires_at: expiresAt,
         }
       : null;
@@ -639,7 +642,8 @@ export class ConfirmationService {
     const token: ApiToken = known ?? {
       id: tokenId ?? row.inbox_item_id,
       version: 1,
-      name: `confirmed call ${row.inbox_item_id}`,
+      // Named like the session's own token, so the call still knows the session that made it (`sessionRunId`, VM-2890).
+      name: row.request?.run_id ? `run ${row.request.run_id}` : `confirmed call ${row.inbox_item_id}`,
       scope: row.actor,
       expires_at: null,
       created_at: row.created_at,

@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defaultWebSocketFactory, ProbeClient, type ProbeRunFn } from '@vibem/node';
-import type { InboxItem, Node, NodeUpdatePlanResult, Probe, ProbeExecResult } from '@vibem/shared';
+import type { Confirmation, InboxItem, Node, NodeUpdatePlanResult, Probe, ProbeExecResult } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -24,13 +24,14 @@ let app: FastifyInstance;
 let port: number;
 let owner: string;
 let ctl: string;
+let tokens: TokenService;
 let node: Node;
 let probeClient: ProbeClient | undefined;
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'vibem-node-update-'));
   mdb = memoryDb();
-  const tokens = new TokenService({ repos: mdb.repos });
+  tokens = new TokenService({ repos: mdb.repos });
   owner = tokens.create({ scope: 'owner' }).secret;
   ctl = tokens.create({ scope: 'controller:global' }).secret;
   app = await buildApp({
@@ -266,6 +267,93 @@ describe("node updates on the owner's approval (task VM-196)", () => {
     expect(res.body.updates_after?.count).toBe(1);
     expect(res.body.probe_removed).toBe(true);
     expect(ran.some((c) => c.includes('--only-upgrade'))).toBe(false);
+    expect(mdb.repos.nodes.get(node.id)!.status).toBe('ready');
+  });
+});
+
+describe('a plan called by a controller session at work on the same node (VM-2890)', () => {
+  let ran: string[];
+  /** What a step does to the machine besides succeeding. */
+  let onStep: () => void;
+
+  beforeEach(async () => {
+    ran = [];
+    onStep = () => {};
+    await connectProbe((command) => {
+      if ('argv' in command) {
+        ran.push(command.argv.join(' '));
+        onStep();
+      }
+      return Promise.resolve(result('script' in command && command.script.includes('@manager apt') ? APT_AFTER : ''));
+    });
+  });
+
+  /** A session at work on the node. */
+  const session = (mode: 'controller' | 'dev') => {
+    const project = mdb.repos.projects.getBySlug('p') ?? mdb.repos.projects.create({ slug: 'p', name: 'P' } as never);
+    return mdb.repos.runs.create({
+      project_id: project.id,
+      mode,
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+      node_id: node.id,
+    } as never).id;
+  };
+  /** The token of one turn, as dispatch creates it. */
+  const turnToken = (run: string) => tokens.create({ scope: 'controller:global', name: `run ${run}` }).secret;
+  const ask = async (token: string) => {
+    const asked = await api('POST', '/nodes/gpu-box/update', plan, token);
+    expect(asked.body.error?.code).toBe('confirmation_required');
+    return asked.body.error!.details!.inbox_item_id as string;
+  };
+  /** The owner approves; the master runs the stored call. */
+  const approve = async (id: string) => {
+    expect((await api('POST', `/inbox/${id}/answer`, { option: 'approve' })).status).toBe(200);
+    return (await api<Confirmation>('GET', `/confirmations/${id}?wait=10`)).body;
+  };
+  const STEPS = ['apt-get update', 'apt-get install -y --only-upgrade openssl'];
+
+  it('runs with only the caller at work', async () => {
+    const id = await ask(turnToken(session('controller')));
+    expect(await approve(id)).toMatchObject({ state: 'done', result: { status: 200, body: { ok: true } } });
+    expect(ran).toEqual(STEPS);
+  });
+
+  it('runs when the approval comes in a later turn of the caller', async () => {
+    const caller = session('controller');
+    const id = await ask(turnToken(caller));
+    tokens.revokeRunTokens(caller);
+    turnToken(caller);
+    expect(await approve(id)).toMatchObject({ state: 'done', result: { status: 200 } });
+    expect(ran).toEqual(STEPS);
+  });
+
+  it.each(['controller', 'dev'] as const)('is refused while another %s session is at work', async (mode) => {
+    const token = turnToken(session('controller'));
+    const other = session(mode);
+    const id = await ask(token);
+    expect(await approve(id)).toMatchObject({
+      state: 'failed',
+      result: { status: 409, body: { error: { details: { reason: 'runs_active', runs: [other] } } } },
+    });
+    expect(ran).toEqual([]);
+    // It ended: the caller's own repeat runs the plan.
+    mdb.repos.runs.update(other, { status: 'succeeded' } as never);
+    expect((await api('POST', '/nodes/gpu-box/update', plan, token, id)).status).toBe(200);
+    expect(ran).toEqual(STEPS);
+  });
+
+  it('goes on when a step ends the caller (a Docker restart); the result stays on the confirmation', async () => {
+    const caller = session('controller');
+    onStep = () => {
+      mdb.repos.runs.update(caller, { status: 'lost' } as never);
+      tokens.revokeRunTokens(caller);
+    };
+    const id = await ask(turnToken(caller));
+    expect(await approve(id)).toMatchObject({ state: 'done', result: { status: 200, body: { ok: true } } });
+    expect(ran).toEqual(STEPS);
     expect(mdb.repos.nodes.get(node.id)!.status).toBe('ready');
   });
 });

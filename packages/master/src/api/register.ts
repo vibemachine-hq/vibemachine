@@ -19,6 +19,7 @@ import { withAskApproval } from '../auth/ask-context.js';
 import { routeCapability } from '../auth/permission-routes.js';
 import { AskRequired, permissionDenied } from '../auth/permissions.js';
 import type { Principal } from '../auth/routes.js';
+import { sessionRunId } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
 import type { CallFacts } from '../confirmations/service.js';
 import { isSecretMarker, SECRET_NOT_STORED } from '../db/repositories/idempotency.js';
@@ -393,7 +394,12 @@ function ownerOnlyCard(caught: unknown, route: RouteDef, request: FastifyRequest
 /** The request a confirmation stores to execute it on approval (task VM-1035). */
 function callFacts(request: FastifyRequest): CallFacts {
   const p = request.principal;
-  return { method: request.method, url: request.url, tokenId: p?.via === 'token' ? p.token.id : null };
+  return {
+    method: request.method,
+    url: request.url,
+    tokenId: p?.via === 'token' ? p.token.id : null,
+    runId: sessionRunId(p),
+  };
 }
 
 function isList(value: unknown): value is { items: unknown[] } {

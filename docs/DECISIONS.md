@@ -6729,3 +6729,12 @@ part waits. Docker is asked every 5 s for 10 min: Docker Desktop needs minutes a
 Docker should not be asked for ever. Lost host runs do not wait, since their task may start again meanwhile. Their
 uncommitted work still needs a container, so it is tried once more as soon as Docker answers. Where a runtime never
 answers, leftover session dirs stay: one may belong to a session the node cannot see.
+
+### 2026-12-23 — An update plan does not wait for the session that asked for it (VM-2890)
+
+With one node the controller always works on the machine it wants to update, so its own turn refused every plan. Only the
+calling session is left out of the wait; another controller chat may be in the middle of something and still counts. The
+stored call keeps the session's run id, because its token is replaced with every turn and the approval may come later.
+Starting the plan only after the caller's turn was the alternative, but the CLI waits for the approval within that turn.
+A step that restarts Docker therefore may end the caller's turn. That is accepted: the owner approved the commands and
+the downtime, and the master, not the session, runs the plan and keeps its result.

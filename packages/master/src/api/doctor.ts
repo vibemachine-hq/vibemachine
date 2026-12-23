@@ -2,6 +2,7 @@ import type { NodeUpdatePlans } from '../nodes/update-plan.js';
 import { routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { DiagnosticsService, DoctorService } from '../doctor/index.js';
+import { sessionRunId } from '../auth/tokens.js';
 import { actorOf } from './actor.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
@@ -32,7 +33,7 @@ export function registerNodeUpdateRoute(api: FastifyInstance, deps: RegisterDeps
     api,
     routes.updateNode,
     deps,
-    ({ params, body, principal }) => plans.apply(params.id, body, actorOf(principal)),
+    ({ params, body, principal }) => plans.apply(params.id, body, actorOf(principal), sessionRunId(principal)),
     { validate: ({ params, body }) => plans.check(params.id, body) },
   );
 }

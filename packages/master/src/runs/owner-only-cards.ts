@@ -20,7 +20,7 @@ import {
   type JsonObject,
 } from '@vibem/shared';
 import type { Principal } from '../auth/routes.js';
-import { TERMINAL_RUN_STATUSES } from '../auth/tokens.js';
+import { sessionRunId, TERMINAL_RUN_STATUSES } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
 import type { ChatRequests } from './chat-requests.js';
 
@@ -40,15 +40,6 @@ export interface RefusedCall {
 export interface OwnerOnlyCardsDeps {
   repos: Pick<Repositories, 'runs' | 'chatRequests' | 'config' | 'projects'>;
   requests: Pick<ChatRequests, 'create'>;
-}
-
-/** The session run a token belongs to: a run token's run, a session controller token's (`name: run <id>`). */
-function sessionRunId(principal: Principal | null): string | undefined {
-  if (!principal || principal.via !== 'token') return undefined;
-  const grant = principal.grant;
-  if (grant.kind === 'run') return grant.run;
-  if (grant.kind === 'controller') return /^run (\S+)$/.exec(principal.token.name)?.[1];
-  return undefined;
 }
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);

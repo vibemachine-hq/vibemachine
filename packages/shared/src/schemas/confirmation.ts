@@ -36,6 +36,8 @@ export interface ConfirmationRequest {
   body: unknown;
   /** The caller's API token when the call was made (audit; the call runs as the caller's role, not this token). */
   token_id: string | null;
+  /** The session run that made the call (its token is replaced with every turn); absent for a token of no run. */
+  run_id?: string;
   /** Not executed after this (made + TTL, by the master's clock). */
   expires_at: string;
 }
