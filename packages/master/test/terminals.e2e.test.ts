@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { DockerApiError, NodeAgent, TerminalManager, joinMaster, nodeHello } from '../../node/src/index.js';
 import { buildApp } from '../src/app.js';
+import { hashSecret } from '../src/auth/service.js';
 import { TokenService } from '../src/auth/tokens.js';
 import { loadEnv } from '../src/env.js';
 import { FakeGitProvider } from '../src/git/index.js';
@@ -136,9 +137,9 @@ async function setup(opts: { sessions?: ConstructorParameters<typeof TerminalMan
     return { status: res.status, body: (await res.json()) as T };
   };
   /** Attaches like the UI; `out` collects the output text, `closed` the close code. */
-  const attach = async (t: Pick<Terminal, 'attach_path'>, token = owner) => {
+  const attach = async (t: Pick<Terminal, 'attach_path'>, token = owner, headers?: Record<string, string>) => {
     const ws = new WebSocket(`${url.replace('http', 'ws')}${t.attach_path}`, {
-      headers: { authorization: `Bearer ${token}` },
+      headers: headers ?? { authorization: `Bearer ${token}` },
     });
     const state = { out: '', bytes: 0, closed: null as number | null, error: null as string | null };
     ws.on('message', (data: Buffer, binary) => {
@@ -262,6 +263,46 @@ describe('terminals (task 480)', () => {
       ['terminal.closed', 'owner'],
     ]);
   });
+
+  it.each(['deleted token', 'logout', 'sign-out of the others'])(
+    'an attached terminal ends with its login (VM-2229): %s',
+    async (how) => {
+      const t = await setup();
+      const opened = await t.api<Terminal>('POST', '/terminals', {
+        kind: 'container',
+        node: 'pi',
+        container: 'vibem-env-demo-db',
+      });
+      const bySession = how !== 'deleted token';
+      const expires_at = new Date(Date.now() + 3_600_000).toISOString();
+      const login = t.tokens.create({ scope: 'owner', expires_at });
+      const cookie = { cookie: `vibem_session=${login.secret}` };
+      if (bySession) t.db.repos.sessions.create({ hash: hashSecret(login.secret), expires_at });
+      const lost = await t.attach(opened.body, login.secret, bySession ? cookie : undefined);
+      const other = await t.attach(opened.body);
+      const typed = () => t.fake.shells[0]!.typed.join('');
+      lost.send({ t: 'i', d: 'before\r' });
+      await until(() => typed().includes('before'));
+
+      if (how === 'deleted token') {
+        expect((await t.api('DELETE', `/tokens/${login.token.id}`)).status).toBe(200);
+      } else if (how === 'logout') {
+        expect((await fetch(`${t.url}/api/v1/auth/logout`, { method: 'POST', headers: cookie })).status).toBe(200);
+      } else {
+        expect((await t.api('POST', '/auth/sessions/sign-out-others')).status).toBe(200);
+      }
+      // A sign-out closes an idle socket at once; a deleted token at its next frame.
+      if (!bySession) lost.send({ t: 'i', d: 'after\r' });
+      await until(() => lost.state.closed !== null);
+      expect(lost.state.closed).toBe(4401);
+      // The shell and the other login's socket stay; nothing of the ended login arrives.
+      t.fake.shells[0]!.print('still here');
+      other.send({ t: 'i', d: 'mine\r' });
+      await until(() => typed().includes('mine') && other.state.out.includes('still here'));
+      expect(typed()).not.toContain('after');
+      expect(lost.state.out).not.toContain('still here');
+    },
+  );
 
   it('container terminals: managed ones writable, unmanaged refused; owner only; unknown ids; shell exit ends the stream', async () => {
     const t = await setup();

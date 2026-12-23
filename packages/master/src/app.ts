@@ -307,7 +307,7 @@ import { registerSkillRoutes } from './api/skills.js';
 import { SkillService } from './skills/service.js';
 import { fixedProjectGit, GitProviderService, type ProjectGit } from './git/providers.js';
 import { registerTokenRoutes } from './api/tokens.js';
-import { AuthService, BrowserGuard, registerAuth, TokenService } from './auth/index.js';
+import { AuthService, BrowserGuard, LiveLogins, registerAuth, TokenService } from './auth/index.js';
 import type { MasterDatabase, Repositories } from './db/index.js';
 import { EventBus, OutboxDispatcher, registerEventsWs } from './events/index.js';
 import type { MasterEnv } from './env.js';
@@ -861,6 +861,9 @@ export async function buildApp({
     } else app.log.warn('first-run setup pending: use the setup code from VIBEM_SETUP_CODE');
   }
   const tokenService = tokens ?? (db ? new TokenService({ repos: db.repos, now }) : undefined);
+  // Open WebSockets (events, terminals, previews, browsers) end with the login that opened them (VM-2229).
+  const logins = authService && tokenService ? new LiveLogins({ auth: authService, tokens: tokenService }) : undefined;
+  if (logins) app.addHook('onClose', async () => logins.stop());
   const bus =
     events ?? (db ? new EventBus({ repos: db.repos, now, redactor, transaction: db.transaction }) : undefined);
   // The master update check (task VM-1334): a newer release of the master itself, shown in Settings and the digest.
@@ -4002,7 +4005,6 @@ export async function buildApp({
   app.decorate('nodes', nodeService);
   // Per-run preview origins (tasks 253, 271): routes on the root instance for `<run>-<port>.<suffix>`; the suffix is
   // config preview.host, VIBEM_PREVIEW_HOST or `<master ip>.sslip.io`, read per request.
-  const previewSessions = new PreviewSessions(now);
   const masterIp = detectMasterIp({
     publicHosts: env.publicHosts,
     runMasterUrl: process.env.VIBEM_RUN_MASTER_URL?.trim() || undefined,
@@ -4015,8 +4017,10 @@ export async function buildApp({
         ...(previewResolver ? { resolver: previewResolver } : {}),
       })
     : undefined;
-  if (db && nodeService && previewHost) {
-    await registerPreviewHosts(app, { repos: db.repos }, nodeService, () => previewHost.suffix(), previewSessions);
+  const previewSessions = logins ? new PreviewSessions(logins, now) : undefined;
+  if (db && nodeService && previewHost && logins && previewSessions) {
+    const deps = { repos: db.repos, logins };
+    await registerPreviewHosts(app, deps, nodeService, () => previewHost.suffix(), previewSessions);
   }
   // Project templates (SPEC §17.14, task VM-777): built-ins + custom; entities applied once their services exist.
   const templateService = db
@@ -6161,10 +6165,10 @@ export async function buildApp({
           app.addHook('onClose', async () => void off());
         }
       }
-      if (db && nodeService) {
-        await registerPreviewRoutes(api, { repos: db.repos }, nodeService, {
+      if (db && nodeService && logins) {
+        await registerPreviewRoutes(api, { repos: db.repos, logins }, nodeService, {
           ...(previewHost ? { hostSuffix: () => previewHost.suffix() } : {}),
-          sessions: previewSessions,
+          ...(previewSessions ? { sessions: previewSessions } : {}),
         });
         // Built-in browser sessions on nodes (task 165).
         await registerBrowserRoutes(
@@ -6172,6 +6176,7 @@ export async function buildApp({
           { repos: db.repos },
           new BrowserService({ repos: db.repos, nodes: nodeService, newId }),
           nodeService,
+          logins,
         );
         // Terminals on nodes (task 480).
         await registerTerminalRoutes(
@@ -6219,6 +6224,7 @@ export async function buildApp({
               : {}),
             log: (msg, data) => app.log.warn(data ?? {}, msg),
           })),
+          logins,
         );
         // Ended workspace terminals are reported by their node with the next list (task 498).
         terminalService.startSweeper();
@@ -6450,13 +6456,12 @@ export async function buildApp({
           uploadStore ? { store: uploadStore, limits: attachmentLimits } : undefined,
         );
       }
-      if (db && authService && tokenService && bus)
+      if (db && logins && bus)
         registerEventsWs(api, {
           bus,
           repos: db.repos,
           permissions: permissionService,
-          auth: authService,
-          tokens: tokenService,
+          logins,
         });
       if (db) {
         registerNativeBundleRoutes(

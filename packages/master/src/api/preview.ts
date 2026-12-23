@@ -27,7 +27,7 @@ import { randomBytes } from 'node:crypto';
 import cookie from '@fastify/cookie';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { WebSocket } from 'ws';
-import { SESSION_COOKIE } from '../auth/index.js';
+import { SESSION_COOKIE, type LiveLogins, type Principal } from '../auth/index.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { NodeService } from '../nodes/index.js';
@@ -61,9 +61,11 @@ export interface PreviewTarget {
   tunnel: TunnelClient;
   /** Path mode (CSP sandbox); preview origins are served as they are. */
   sandbox: boolean;
+  /** The owner's login behind the request; a relayed WebSocket ends with it (VM-2229). */
+  login: Principal | null;
 }
 
-type PreviewDeps = { repos: Pick<Repositories, 'runs' | 'projects' | 'config'> };
+type PreviewDeps = { repos: Pick<Repositories, 'runs' | 'projects' | 'config'>; logins: LiveLogins };
 
 /** The owner grant of a request, else 401/403. */
 function owner(request: FastifyRequest) {
@@ -113,17 +115,31 @@ export const PREVIEW_COOKIE = 'vibem_preview';
 const TOKEN_TTL_MS = 60_000;
 const SESSION_TTL_MS = 12 * 3600_000;
 
-/** Single-use preview tokens and the preview-origin sessions they open (in memory; task 253). */
+interface PreviewGrant {
+  runId: string;
+  port: number;
+  exp: number;
+  /** The login that opened the preview. */
+  login: Principal | null;
+}
+
+/**
+ * Single-use preview tokens and the preview-origin sessions they open (in memory; task 253). Both end with the login
+ * that opened the preview (VM-2229).
+ */
 export class PreviewSessions {
-  private readonly tokens = new Map<string, { runId: string; port: number; exp: number }>();
-  private readonly sessions = new Map<string, { runId: string; port: number; exp: number }>();
+  private readonly tokens = new Map<string, PreviewGrant>();
+  private readonly sessions = new Map<string, PreviewGrant>();
 
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(
+    private readonly logins: Pick<LiveLogins, 'alive'>,
+    private readonly now: () => number = Date.now,
+  ) {}
 
-  mint(runId: string, port: number): string {
+  mint(runId: string, port: number, login: Principal | null): string {
     this.sweep();
     const token = randomBytes(32).toString('base64url');
-    this.tokens.set(token, { runId, port, exp: this.now() + TOKEN_TTL_MS });
+    this.tokens.set(token, { runId, port, login, exp: this.now() + TOKEN_TTL_MS });
     return token;
   }
 
@@ -132,14 +148,17 @@ export class PreviewSessions {
     const t = this.tokens.get(token);
     this.tokens.delete(token);
     if (!t || t.exp < this.now() || t.runId !== runId || t.port !== port) return undefined;
+    if (!this.logins.alive(t.login)) return undefined;
     const sid = randomBytes(32).toString('base64url');
-    this.sessions.set(sid, { runId, port, exp: this.now() + SESSION_TTL_MS });
+    this.sessions.set(sid, { runId, port, login: t.login, exp: this.now() + SESSION_TTL_MS });
     return sid;
   }
 
-  valid(sid: string | undefined, runId: string, port: number): boolean {
+  /** The live preview session of a cookie, if it is for this run and port. */
+  find(sid: string | undefined, runId: string, port: number): Pick<PreviewGrant, 'login'> | undefined {
     const s = sid ? this.sessions.get(sid) : undefined;
-    return s !== undefined && s.exp >= this.now() && s.runId === runId && s.port === port;
+    if (!s || s.exp < this.now() || s.runId !== runId || s.port !== port) return undefined;
+    return this.logins.alive(s.login) ? s : undefined;
   }
 
   private sweep(): void {
@@ -170,7 +189,7 @@ export function parsePreviewHost(
 }
 
 /** The proxy half shared by path previews and preview origins: target per request, HTTP and WebSocket relays. */
-export function previewProxy() {
+export function previewProxy(logins: LiveLogins) {
   const targets = new WeakMap<FastifyRequest, PreviewTarget>();
   const http = async (request: FastifyRequest, reply: FastifyReply) => {
     const t = targets.get(request)!;
@@ -193,9 +212,11 @@ export function previewProxy() {
 
   const ws = (socket: WebSocket, request: FastifyRequest) => {
     const t = targets.get(request)!;
+    const live = logins.watch(socket, t.login);
     const queued: { data: Buffer; binary: boolean }[] = [];
     let tunnelSocket: Awaited<ReturnType<TunnelClient['ws']>> | undefined;
     socket.on('message', (data: Buffer, isBinary: boolean) => {
+      if (!live()) return;
       if (tunnelSocket) tunnelSocket.send(Buffer.from(data), isBinary);
       else queued.push({ data: Buffer.from(data), binary: isBinary });
     });
@@ -213,8 +234,11 @@ export function previewProxy() {
       .then(
         (ts) => {
           tunnelSocket = ts;
-          ts.onMessage = (data, binary) => socket.send(binary ? data : data.toString('utf8'));
+          ts.onMessage = (data, binary) => {
+            if (live()) socket.send(binary ? data : data.toString('utf8'));
+          };
           ts.onClose = (code) => socket.close(code !== undefined && code !== 1005 && code !== 1006 ? code : 1000);
+          if (!live()) return ts.close(1000);
           for (const q of queued.splice(0)) ts.send(q.data, q.binary);
         },
         (err: unknown) => socket.close(1011, (err as Error).message.slice(0, 120)),
@@ -230,8 +254,8 @@ export async function registerPreviewRoutes(
   nodes: NodeService,
   origins: PreviewOriginOptions = {},
 ): Promise<void> {
-  const { targets, http, ws } = previewProxy();
-  const sessions = origins.sessions ?? new PreviewSessions();
+  const { targets, http, ws } = previewProxy(deps.logins);
+  const sessions = origins.sessions ?? new PreviewSessions(deps.logins);
 
   // Opens a preview: on its own origin when configured, else the sandboxed path (task 253).
   api.get('/preview-open/:run/:port', async (request, reply) => {
@@ -240,7 +264,7 @@ export async function registerPreviewRoutes(
     const { run, port } = resolve(deps, runId, rawPort);
     const suffix = origins.hostSuffix?.();
     if (!suffix) return reply.redirect(`${API_PREFIX}/preview/${run.id}/${port}/`, 302);
-    const token = sessions.mint(run.id, port);
+    const token = sessions.mint(run.id, port, request.principal);
     const masterPort = /:(\d+)$/.exec(request.host)?.[1];
     const host = `${run.id.toLowerCase()}-${port}.${suffix}${masterPort ? `:${masterPort}` : ''}`;
     return reply.redirect(`${request.protocol}://${host}/__vibem_preview?token=${encodeURIComponent(token)}`, 302);
@@ -261,6 +285,7 @@ export async function registerPreviewRoutes(
       path: rest.startsWith('/') ? rest : `/${rest}`,
       tunnel: nodes.tunnel(run.node_id!),
       sandbox: true,
+      login: request.principal,
     });
   };
 
@@ -291,7 +316,7 @@ export async function registerPreviewHosts(
   suffixOf: () => string | null | undefined,
   sessions: PreviewSessions,
 ): Promise<void> {
-  const { targets, http, ws } = previewProxy();
+  const { targets, http, ws } = previewProxy(deps.logins);
   // Any `<run>-<port>.<something>` host reaches the preview routes; the suffix is checked per request (it can change
   // with config `preview.host`, task 271).
   const hostRe = /^[0-9a-zA-Z]{26}-\d{1,5}\..+$/i;
@@ -326,11 +351,11 @@ export async function registerPreviewHosts(
       });
       return reply.redirect('/', 302);
     }
-    if (!sessions.valid(request.cookies?.[PREVIEW_COOKIE], parsed.runId, hostPort)) {
-      throw new HttpError(401, 'unauthorized', PREVIEW_UNAUTHORIZED);
-    }
+    const session = sessions.find(request.cookies?.[PREVIEW_COOKIE], parsed.runId, hostPort);
+    if (!session) throw new HttpError(401, 'unauthorized', PREVIEW_UNAUTHORIZED);
     const { run, port } = resolve(deps, parsed.runId, parsed.port);
-    targets.set(request, { runId: run.id, port, prefix: '', path, tunnel: nodes.tunnel(run.node_id!), sandbox: false });
+    const tunnel = nodes.tunnel(run.node_id!);
+    targets.set(request, { runId: run.id, port, prefix: '', path, tunnel, sandbox: false, login: session.login });
     return undefined;
   };
   await root.register(async (scope) => {

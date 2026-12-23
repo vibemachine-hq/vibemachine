@@ -1065,6 +1065,13 @@
       "when": 1797879027503,
       "tag": "0151_account_checked_at",
       "breakpoints": true
+    },
+    {
+      "idx": 152,
+      "version": "6",
+      "when": 1797995952228,
+      "tag": "0152_repo_remote_trusted",
+      "breakpoints": true
     }
   ]
 }

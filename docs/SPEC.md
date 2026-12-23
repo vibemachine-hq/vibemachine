@@ -665,6 +665,9 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   provider without repos), with a `repo.updated` event (actor `system`, fields `[provider_access]`) and one low-urgency
   `notice` per project (dedup `provider-access:<project id>`) naming the repos; setting the remote to the provider's
   clone URL or a provider ref gives the access back.
+- `remote_trusted` (bool, read-only, VM-2270): the owner set the remote or the provider provisioned it. Integration calls,
+  pipeline `git` steps and per-run tokens act only on such repos (§17.44.6). A remote a controller added has it false
+  until the owner sets it again (the same URL is enough: `vibem repo set <repo> --remote <url>`).
 - `remote` (task 235): http(s)/ssh URL without a password, `user@host:path` or a provider ref; never a local path,
   `file://` or a git remote helper (`ext::` would run commands on the node). Nodes use only http(s) for remotes and
   give the git credentials only to the provider origin (`GitCredentials.origin`). A provider ref
@@ -5202,11 +5205,13 @@ existing endpoints are brought in line by the foundation tasks (149–158).
     `/api/v1/preview/<run>/<port>/` for the owner, for ports in config `preview.ports`, with a sandbox CSP (opaque
     origin), owner credentials stripped and app cookies confined to the preview path (SECURITY.md T5, G14).
     Terminals/takeover reuse the WebSocket stream kind with their tasks.
+    Terminal, preview and browser WebSockets end with the login that opened them, like the event stream (point 3): no
+    frame passes in either direction once it is signed out, revoked or expired (VM-2229).
     Preview origins (task 253): with `VIBEM_PREVIEW_HOST=<suffix>` (a wildcard DNS name pointing at the master, e.g.
     `*.preview.vibem.lan`) every run port is served at the root of its own host `<run>-<port>.<suffix>` (same port
     as the master), without the sandbox, so SPAs can call their own backend with their own cookies. The UI/CLI link
     is `GET /api/v1/preview-open/<run>/<port>` (owner): a single-use one-minute token, traded on the preview host for
-    a host-only `vibem_preview` cookie (12 h, bound to run and port). Preview hosts serve nothing but the proxy.
+    a host-only `vibem_preview` cookie (12 h, bound to run and port, ends with the login that opened it, VM-2229). Preview hosts serve nothing but the proxy.
     Without the setting `preview-open` redirects to the sandboxed path.
     Suffix (decision 47, task 271): global config `preview.host` (an own wildcard domain, or `off` = sandboxed path
     mode only) › `VIBEM_PREVIEW_HOST` › the zero-setup default `<master IPv4 with dashes>.sslip.io` (public wildcard
@@ -8253,6 +8258,8 @@ kept only in the master's memory; a row without the App refuses the form; the ad
   the project's own resources (its repos, its registry namespace, its issue sources), and only ops
   its run type's permissions allow (`permissions.<role>` capabilities `integrations.read` / `integrations.write`,
   VM-803 and the permissions decision of 2026-12-06). Controllers follow their scope; the owner may call anything.
+  A repo is the project's own on an integration when the integration hosts its remote (same host, owner and name) and
+  the owner stands behind it: `provider_access` on the project's git provider, `remote_trusted` on any other (VM-2270).
   Every call is audited (`integration.called {integration, op, actor, run_id, target, status, ms}`, no bodies) and
   rate-limited per run (§17.19).
 - **MCP for agents** (`mcp {enabled, server, modes[], tool_allowlist[], write_tools}`): attaches a third-party MCP

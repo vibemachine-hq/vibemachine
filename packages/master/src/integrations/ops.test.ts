@@ -137,6 +137,30 @@ describe('git ops through a migrated git integration (VM-821)', () => {
     await expect(ops.gitTarget(shop, {})).rejects.toThrow(/names no integration/);
   });
 
+  it('hostedName (VM-2270): host, owner and name must match, and the owner must stand behind the remote', async () => {
+    const shop = mdb.repos.projects.list().find((p) => p.slug === 'shop')!.id;
+    const home = mdb.repos.integrations.byName('home')!;
+    const { cloneUrl: remote } = await git.createRepo({ name: 'shop-app' });
+    const own = { ...mdb.repos.repos.list(shop).find((r) => r.name === 'app')!, remote };
+    const name = (over: Partial<typeof own>, row = home) => ops.hostedName(row, shop, { ...own, ...over });
+    // The project's own git provider: `provider_access` decides, with or without an address in the record.
+    for (const row of [home, { ...home, url: null }]) {
+      expect(await name({ provider_access: true }, row)).toBe('shop-app');
+      expect(await name({ provider_access: false, remote_trusted: true }, row)).toBeNull();
+    }
+    // Any other integration: a trusted remote that its provider hosts.
+    projectGit = 'other';
+    for (const row of [home, { ...home, url: null }]) {
+      expect(await name({ remote_trusted: true }, row)).toBe('shop-app');
+      expect(await name({ remote_trusted: false }, row)).toBeNull();
+      const { protocol, host, pathname } = new URL(own.remote);
+      const upstream = `${protocol}//${host}/upstream/${pathname.split('/').pop()}`;
+      expect(await name({ remote_trusted: true, remote: upstream }, row)).toBeNull();
+      const elsewhere = `https://git.example.org${pathname}`;
+      expect(await name({ remote_trusted: true, remote: elsewhere }, row)).toBeNull();
+    }
+  });
+
   it('rate-limits a run', async () => {
     rate = 1;
     await ops.call('home', 'issue.list', { args: { repo: 'app' } }, { grant: run }, 'run');

@@ -204,6 +204,11 @@ export const repos = sqliteTable(
      * set when the provider provisioned it for the project or the owner set its remote; never by controllers.
      */
     provider_access: bool('provider_access').notNull().default(false),
+    /**
+     * The owner stands behind the remote (VM-2270): the provider provisioned it or a trusted actor set it. Integration
+     * calls and pipeline git steps act only on such repos.
+     */
+    remote_trusted: bool('remote_trusted').notNull().default(false),
     /** `direct` or `pull_request` (SPEC §17.13, task VM-21). */
     integration: text('integration').$type<RepoIntegration>().notNull().default('direct'),
     /** Issues of the repo on the git provider become tasks (task VM-21). */

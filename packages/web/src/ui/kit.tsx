@@ -191,8 +191,12 @@ export function ModePill({ mode }: { mode: string }) {
   );
 }
 
-export function Card({ children, className = '' }: { children: ReactNode; className?: string }) {
-  return <section className={`min-w-0 rounded-lg border border-bd bg-s1 ${className}`}>{children}</section>;
+export function Card({ children, className = '', id }: { children: ReactNode; className?: string; id?: string }) {
+  return (
+    <section id={id} className={`min-w-0 rounded-lg border border-bd bg-s1 ${className}`}>
+      {children}
+    </section>
+  );
 }
 
 /** Card header: title, optional right side (links, counters). */
