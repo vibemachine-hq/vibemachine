@@ -1,23 +1,19 @@
-// VM-2222: a start that no node takes ends the project's turn in the scheduler's pass (scheduler/service.ts workPass: the
-// `break` after noteWait, "placement does not depend on the lane"). It does depend on the start: a lane may name its node,
-// and nodes allow or cap modes. So one lane whose node is away, or a due test run no node takes, keeps every other lane
-// and the main stream of the project from starting for as long as it lasts, while their nodes and slots are free.
-// Expected: SPEC §17.35 "a dev run for every unpaused lane without an active run that has a dev task, then one for the
-// main stream"; SPEC §6.2 (VM-1786, parallel) "merge, test and dev runs run at once, each as soon as its work is ready".
+// One refused start does not end the project's turn in the scheduler's pass (VM-2301): lanes name their node and nodes
+// allow or cap modes, so the other lanes, the main stream and the other modes still start; a refused dev start's slot goes
+// to the next stream. Real RunService placement, LaneService and scheduler over node records.
 import { randomBytes } from 'node:crypto';
-import type { ConfigOverrides, Project } from '@vibem/shared';
+import { resolveConfig, type ConfigOverrides, type Project } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { AccountService } from '../../../../packages/master/src/accounts/index.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { LaneService } from '../../../../packages/master/src/lanes/index.js';
-import { selectMode } from '../../../../packages/master/src/runs/mode.js';
-import { RunService } from '../../../../packages/master/src/runs/service.js';
-import { Scheduler, type SchedulerOptions } from '../../../../packages/master/src/scheduler/service.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/vault.js';
-import { TaskService } from '../../../../packages/master/src/tasks/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { resolveConfig } from '../../../../packages/shared/src/index.js';
+import { AccountService } from '../accounts/index.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { LaneService } from '../lanes/index.js';
+import { selectMode } from '../runs/mode.js';
+import { RunService } from '../runs/service.js';
+import { Scheduler, type SchedulerOptions } from './service.js';
+import { SecretVault } from '../secrets/vault.js';
+import { TaskService } from '../tasks/index.js';
+import { memoryDb } from '../../test/db.js';
 
 let mdb: MasterDatabase;
 let runs: RunService;
@@ -83,7 +79,13 @@ const task = (p: Project, title: string, over: object = {}) =>
 const openLane = (p: Project, name: string, taskId: string, over: object = {}) =>
   lanes.open(
     p,
-    { name, tasks: [taskId], owned_paths: [`packages/${name.toLowerCase()}/**`], justification: 'disjoint files', ...over },
+    {
+      name,
+      tasks: [taskId],
+      owned_paths: [`packages/${name.toLowerCase()}/**`],
+      justification: 'disjoint files',
+      ...over,
+    },
     { actor: 'owner', kind: 'owner' },
   );
 /** What the first passes of the next hour started. */
@@ -108,9 +110,10 @@ it.each(['direct', 'parallel'] as const)(
     const a = openLane(p, 'Model', train.id, { node: gpu.name });
     const b = openLane(p, 'Web', web.id);
     const got = await hour(scheduler());
-    expect(got.map((r) => r.lane_id).sort(), `lane ${a.key} waits for gpu-box; ${main.key} and lane ${b.key} do not`).toEqual(
-      [b.id, null].sort(),
-    );
+    expect(
+      got.map((r) => r.lane_id).sort(),
+      `lane ${a.key} waits for gpu-box; ${main.key} and lane ${b.key} do not`,
+    ).toEqual([b.id, null].sort());
   },
 );
 
@@ -156,4 +159,76 @@ it('control: without a node of its own for the lane every stream starts', async 
   const b = openLane(p, 'Web', web.id);
   const got = await hour(scheduler());
   expect(got.map((r) => r.lane_id).sort()).toEqual([a.id, b.id, null].sort());
+});
+
+it.each(['direct', 'parallel'] as const)(
+  'the slot of a refused lane goes to the next stream, one at a time (%s)',
+  async (mode) => {
+    node('pi');
+    const gpu = node('gpu-box', { status: 'cordoned' });
+    const p = project({ mode, max_dev_runs: 4 });
+    const train = task(p, 'train the model');
+    const tune = task(p, 'tune the model');
+    const web = task(p, 'web page');
+    task(p, 'main work');
+    openLane(p, 'Model', train.id, { node: gpu.name });
+    openLane(p, 'Tune', tune.id, { node: gpu.name });
+    const c = openLane(p, 'Web', web.id);
+    mdb.repos.projects.update(p.id, { config_overrides: { workflow: { mode, max_dev_runs: 1 } } } as never);
+    const pass = await scheduler().tick();
+    expect(pass.started.map((x) => mdb.repos.runs.get(x.run)!.lane_id)).toEqual([c.id]);
+    expect(pass.refused.map((x) => x.reason)).toEqual([expect.stringMatching(/gpu-box: cordoned/)]);
+  },
+);
+
+it("equal starts are tried once; the owner's item of a refused lane stays while other runs start", async () => {
+  node('pi');
+  const gpu = node('gpu-box', { capacity: { max_runs: 0 } });
+  const p = project({ mode: 'parallel', max_dev_runs: 4 });
+  const train = task(p, 'train the model');
+  const tune = task(p, 'tune the model');
+  const main = task(p, 'main work');
+  openLane(p, 'Model', train.id, { node: gpu.name });
+  openLane(p, 'Tune', tune.id, { node: gpu.name });
+  const tried: unknown[] = [];
+  const spy = Object.create(runs) as RunService;
+  spy.start = (...args: Parameters<RunService['start']>) => {
+    tried.push(args[3]?.lane?.key ?? null);
+    return runs.start(...args);
+  };
+  const raised: string[] = [];
+  let resolved = 0;
+  const logged: string[] = [];
+  const s = scheduler({
+    runs: spy,
+    stuck: { raise: (_p, reason) => raised.push(reason), resolve: () => (resolved += 1) },
+    log: (m) => logged.push(m),
+  });
+  const first = await s.tick();
+  expect(first.started).toHaveLength(1);
+  expect(tried).toEqual(['A', null]);
+  mdb.repos.tasks.update(main.id, { status: 'done' } as never);
+  runs.end(mdb.repos.runs.get(first.started[0]!.run) as never, 'succeeded', 'done', 'test');
+  // Another main run starts in the pass that is past the delay: the lanes still wait for the owner.
+  task(p, 'more main work');
+  now += 11 * MIN;
+  expect((await s.tick()).started).toHaveLength(1);
+  expect(raised).toEqual([expect.stringMatching(/gpu-box: at its run limit \(capacity\.max_runs 0\)/)]);
+  expect(resolved).toBe(0);
+  expect(logged.filter((m) => m === 'scheduler could not start a run')).toHaveLength(1);
+});
+
+it('a run that fails at its start ends the turn of the project', async () => {
+  node('pi');
+  const p = project({ mode: 'direct', max_dev_runs: 4 });
+  openLane(p, 'Web', task(p, 'web page').id, { node: 'pi' });
+  task(p, 'main work');
+  let calls = 0;
+  const s = scheduler({
+    runs: {
+      start: () => (calls++, Promise.resolve({ id: 'r', mode: 'dev', status: 'failed', reason: 'dispatch failed' })),
+    } as never,
+  });
+  expect((await s.tick()).refused.map((x) => x.reason)).toEqual(['dispatch failed']);
+  expect(calls).toBe(1);
 });

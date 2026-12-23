@@ -7012,7 +7012,10 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   says why (e.g. "cannot start: pi: at its run limit (capacity.max_runs 1)", from the last pass); the project header
   line (every project tab) shows the streams that are not running, `vibem run scheduler` one line per stream. A lane
   stream refused for a node's run limit (`capacity.max_runs`, `max_runs_per_mode`) counts as owner-fixable: after
-  the stuck delay it raises the "runs cannot start" inbox item (task VM-117).
+  the stuck delay it raises the "runs cannot start" inbox item (task VM-117), which stays while other streams start.
+  A refused start holds back only the starts that would be refused alike — same mode, node (a lane's `node`), task,
+  model and run profile (VM-2301): the pass goes on with the others, and the slot of a refused dev start
+  (`workflow.max_dev_runs`) goes to the next stream with work. Only a run that fails at its start ends the project's turn.
   `parallel.*` stays owner-only even with the `allow_security_changes` preset on; only the `allow_all` preset (owner,
   time-limited, VM-264) opens it to controllers. Workshops have no lanes.
 - **Ordered lanes** (owner 2026-12-06, task VM-863): a lane may be `ordered` — its explicit task list (`task_ids`) is
