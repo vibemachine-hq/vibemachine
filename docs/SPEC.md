@@ -7583,7 +7583,10 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   (open health items of the same check family, the `dedup_key` before its first `:`, e.g. every `guard:*`) or `POST
   /inbox/acknowledge {ids}` (all or nothing); CLI `vibem inbox ack <id…>`. A check whose condition still holds does
   not nag: the acknowledged item keeps its key quiet (`muted_until`) until the condition clears — the helper's
-  `resolve(key)` lifts it, so the next failure is a new episode — and at most 24 h; an owner's longer mute stays.
+  `resolve(key)` lifts it, so the next failure is a new episode — and at most 24 h; a mute the owner set stays. Callers
+  that look for the item first ask for the episode's (open or acknowledged, `HealthItems.episode`), so every recovery
+  ends the quiet time (VM-2372); the usage-limit wait keeps its list of waiting projects in the acknowledged item, and
+  `master-down`, over when it appears, raises again for an outage the acknowledged item does not name.
   One-shot items with no recovery condition (a run a guard stopped: `HealthRaise.oneShot`) auto-resolve after 7 days as
   resolved with `answer.option expired` by `auto` (pill "expired"); everything else waits for recovery, Got it or a
   mute.

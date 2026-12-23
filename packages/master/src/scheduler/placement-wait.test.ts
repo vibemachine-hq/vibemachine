@@ -54,7 +54,7 @@ const waitHooks: NonNullable<SchedulerOptions['placementWait']> = {
     }),
   resolve: (p, stream, why) => void health().resolve(placementWaitKey(p.id, stream), why),
   sweep: (live) => {
-    for (const i of health().openWith(PLACEMENT_WAIT_PREFIX)) {
+    for (const i of health().episodesWith(PLACEMENT_WAIT_PREFIX)) {
       if (!live.has(i.dedup_key!)) health().resolve(i.dedup_key!, 'the work no longer waits for a node');
     }
   },

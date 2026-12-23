@@ -199,7 +199,8 @@ export class HealthEvents {
       .some((i) => i.context.includes(`vibem-limit:${run.provider}:`));
     if (asked) return null;
     const key = limitWaitKey(run.provider);
-    const open = this.health.open(key);
+    // Also the one the owner acknowledged: who still waits decides when its quiet time ends (VM-2372).
+    const open = this.health.episode(key);
     const waiting = waitingOf(open);
     if (open && waiting.includes(p)) return open;
     const context = this.limitWaitContext(run.provider, [...waiting, p], run.id);
@@ -221,7 +222,7 @@ export class HealthEvents {
     const note = `a ${run.provider} run got through`;
     const legacy = this.health.resolve(legacyLimitWaitKey(p, run.provider), note);
     const key = limitWaitKey(run.provider);
-    const waiting = waitingOf(this.health.open(key));
+    const waiting = waitingOf(this.health.episode(key));
     if (!waiting.includes(p)) return legacy;
     const left = waiting.filter((x) => x !== p);
     if (!left.length) return this.health.resolve(key, note) ?? legacy;
