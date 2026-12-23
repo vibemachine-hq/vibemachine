@@ -361,6 +361,9 @@ interface HeldInput {
   turn: TurnMessage[];
 }
 
+/** Why a message was dropped with its session (`run.input.dropped`). */
+const SESSION_ENDED = 'session ended';
+
 /** A session whose wake-up failed before its agent started is woken again after this long, doubling (VM-2477). */
 const WAKE_RETRY_MS = 5 * 60_000;
 const WAKE_RETRY_MAX_MS = 60 * 60_000;
@@ -2276,6 +2279,13 @@ export class RunService {
           this.turnGot(run, id, turn);
         } catch (err) {
           if (!(err instanceof HttpError && RESUMABLE_REFUSAL.test(err.message))) throw err;
+          // It ended while its node was asked (VM-2631): nothing would take a queued message any more.
+          const now = this.opts.repos.runs.get(run.id) as Run | undefined;
+          if (now && ENDED_RUN_STATUSES.has(now.status)) {
+            throw HttpError.conflict(`run ${run.id} is ${now.status}; only running or idle sessions take input`, {
+              reason: 'not_running',
+            });
+          }
           queued = true;
           refused = true;
         }
@@ -2331,8 +2341,8 @@ export class RunService {
         }
       } catch (err) {
         this.wokenWith.delete(run.id);
-        // Back in front of anything that came in meanwhile: the next resume takes them.
-        if (held.length) this.queuedInput.set(run.id, [...held, ...(this.queuedInput.get(run.id) ?? [])]);
+        // The next resume takes them.
+        this.putBack(run, held);
         // The node was not reachable: the session stays resumable. A node already running it (a resume from
         // elsewhere) keeps it: the run is not idle (VM-1296).
         if (!ALREADY_ACTIVE.test(err instanceof Error ? err.message : String(err))) {
@@ -2460,8 +2470,8 @@ export class RunService {
       this.delivered(run, list);
     } catch (err) {
       this.busy.delete(run.id);
-      // Back in front of anything that came in meanwhile; the idle resume takes them.
-      this.queuedInput.set(run.id, [...list, ...(this.queuedInput.get(run.id) ?? [])]);
+      // The idle resume takes them.
+      this.putBack(run, list);
       if (!(err instanceof HttpError && RESUMABLE_REFUSAL.test(err.message))) {
         this.opts.log?.('delivering queued messages failed', {
           run_id: run.id,
@@ -4019,6 +4029,18 @@ export class RunService {
     return list;
   }
 
+  /**
+   * Puts messages the session refused back in front of anything that came in meanwhile. The session may have ended
+   * while its node was asked (VM-2631): its queue is gone then, nothing would take them, so they are dropped like the
+   * others it never got.
+   */
+  private putBack(run: Run, list: readonly HeldInput[]): void {
+    if (!list.length) return;
+    const now = this.opts.repos.runs.get(run.id) as Run | undefined;
+    if (now && ENDED_RUN_STATUSES.has(now.status)) return this.dropped(run, list, SESSION_ENDED, 'system');
+    this.queuedInput.set(run.id, [...list, ...(this.queuedInput.get(run.id) ?? [])]);
+  }
+
   /** Takes the held messages that go in as the session's next input; what follows a `/compact` stays (VM-2352). */
   private takeNextInput(run: Run): HeldInput[] {
     const list = this.takeHeld(run.id);
@@ -4052,7 +4074,7 @@ export class RunService {
       (err: unknown) => {
         this.wokenWith.delete(run.id);
         // Still resumable: the messages stay queued for the next try (task VM-172).
-        this.queuedInput.set(run.id, [...list, ...(this.queuedInput.get(run.id) ?? [])]);
+        this.putBack(run, list);
         this.opts.log?.('resuming a session with queued messages failed', {
           run_id: run.id,
           error: err instanceof Error ? err.message : String(err),
@@ -4499,7 +4521,7 @@ export class RunService {
     this.queuedInput.delete(run.id);
     this.busy.delete(run.id);
     this.opts.repos.controllerTurnInputs?.clear(run.id);
-    if (held?.length) this.dropped(run, held, 'session ended', 'system');
+    if (held?.length) this.dropped(run, held, SESSION_ENDED, 'system');
     return this.atomic(() => {
       const ended = this.opts.repos.runs.update(run.id, {
         status,

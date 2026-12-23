@@ -14,7 +14,17 @@ import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
 import { SortTh, statusRank, useTableSort } from '../../ui/sort.js';
-import { Card, CardHeader, Chip, EmptyState, ErrorLine, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
+import {
+  Card,
+  CardHeader,
+  Chip,
+  EmptyState,
+  ErrorLine,
+  Note,
+  Pill,
+  QueryRefreshError,
+  SCROLL_FADE,
+} from '../../ui/kit.js';
 import { Button, Dialog, Toggle } from '../controls.js';
 import { AddNodeDialog } from '../provisions/AddNodeDialog.js';
 import {
@@ -88,16 +98,30 @@ function silentText(n: SilentNode): string {
   return `${n.name} ${n.reason}${n.lastSeen ? ` (last seen ${ago(n.lastSeen)})` : ''} — its containers are unknown.`;
 }
 
-export function ContainersPanel(
-  props: ({ project: Project } | { nodeId: string }) & {
-    /**
-     * A card title (the node page's "Docker", VM-705): the summary, Clean up and the empty text sit in a card with this
-     * header like the cards around it; the object tables follow as their own cards.
-     */
-    card?: string;
-  },
-) {
-  const scope: Scope = 'project' in props ? { project: props.project } : { nodeId: props.nodeId };
+type PanelProps = ({ project: Project } | { nodeId: string }) & {
+  /**
+   * A card title (the node page's "Docker", VM-705): the summary, Clean up and the empty text sit in a card with this
+   * header like the cards around it; the object tables follow as their own cards.
+   */
+  card?: string;
+};
+
+const scopeOf = (props: PanelProps): Scope =>
+  'project' in props ? { project: props.project } : { nodeId: props.nodeId };
+
+/** The panel, and above it the line that its last refresh failed (VM-2575). */
+export function ContainersPanel(props: PanelProps) {
+  const q = useContainers(scopeOf(props));
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <QueryRefreshError what="the containers" q={q} />
+      <ContainersView {...props} />
+    </div>
+  );
+}
+
+function ContainersView(props: PanelProps) {
+  const scope = scopeOf(props);
   const card = props.card;
   const q = useContainers(scope);
   const nodeList = useProjectNodes(!!scope.project);
@@ -105,7 +129,7 @@ export function ContainersPanel(
   const [node, setNode] = useState<string | null>(null);
   const [pruning, setPruning] = useState(false);
   const [logs, setLogs] = useState<CContainer | null>(null);
-  if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  if (q.error && !q.data) return <Note tone="red">{errorMessage(q.error)}</Note>;
   if (!q.data || (scope.project && nodeList.isPending)) return <Note>Loading…</Note>;
   const all = q.data;
   const nodes = nodesOf(all);

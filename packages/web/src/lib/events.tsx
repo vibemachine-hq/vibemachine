@@ -56,7 +56,32 @@ const ROOT: Record<string, string> = {
   // Provisioning sessions and the probes they run on (task 512).
   provision: 'provisions',
   probe: 'provisions',
+  // Pages that said "live" but waited for a reload (VM-2550).
+  artifact: 'artifacts',
+  automation: 'automations',
+  backup: 'backups',
+  git_provider: 'git',
+  integration: 'integrations',
+  job: 'jobs',
+  known_host: 'git',
+  lane: 'lanes',
+  pipeline: 'pipelines',
+  prompt: 'prompts',
+  repo: 'repos',
+  // Runbooks are read per project (`['projects', <id>, 'runbooks']`).
+  runbook: 'projects',
+  schedule: 'schedules',
+  secret: 'secrets',
+  skill: 'skills',
+  template: 'templates',
+  token: 'tokens',
 };
+
+/**
+ * Events that only the activity feed shows: a job's progress ticks (its lists poll while it runs) and the use of an
+ * integration by runs, which change no list and can come every second (VM-2550).
+ */
+const FEED_ONLY: ReadonlySet<string> = new Set(['job.updated', 'integration.called', 'integration.token_minted']);
 
 /** Run events that change which runs are live (not the high-volume `run.event` / `run.log`). */
 const RUN_LIFECYCLE: ReadonlySet<string> = new Set(['run.queued', 'run.started', 'run.ended', 'run.released']);
@@ -75,19 +100,30 @@ export function domainsOf(type: string): string[] {
   if (isRunStream(type)) return [];
   // Live only, never in the activity log.
   if (type === 'node.heartbeat') return ['nodes'];
+  if (FEED_ONLY.has(type)) return ['activity'];
   const domain = type.split('.')[0] ?? type;
   const extra: Record<string, string[]> = {
     // Inbox answers move tasks; task and run changes show on the dashboard.
     inbox: ['tasks'],
     run: ['tasks'],
     budget: ['inbox'],
-    // Task changes move milestone progress; a deleted milestone detaches its tasks.
-    task: ['milestones'],
+    // Task changes move milestone and lane progress; a deleted milestone detaches its tasks.
+    task: ['milestones', 'lanes'],
     milestone: ['tasks'],
     // Archiving or trashing a project drops it from the pinned list (task 539).
     project: ['preferences', 'scheduler', 'next-mode'],
     // The scheduler line reads `GET /scheduler` (VM-2050: its own root, so a run event does not refetch all config).
     config: ['scheduler'],
+    // A lane decides which task runs next (VM-2550).
+    lane: ['tasks', 'scheduler'],
+    // A repo's mirror runs are jobs with a list of their own.
+    job: ['mirror-jobs'],
+    // The rules are prompts; the prompt preview shows both.
+    prompt: ['rules', 'harness'],
+    // A set or deleted secret changes what pipelines and projects still miss.
+    secret: ['pipelines', 'projects'],
+    // Runbook schedules name their runbook.
+    runbook: ['schedules'],
   };
   // The 'Needs me' queue (VM-1752) follows the inbox and the chat requests (not every run event).
   const needs = domain === 'inbox' || domain === 'budget' || type === 'run.chat_request' ? ['needs-me'] : [];
@@ -95,9 +131,12 @@ export function domainsOf(type: string): string[] {
   // (`usage`), the accounts' token counts (`accounts`) and the Runs model scorecard (`cycle`).
   const ended = type === 'run.ended' ? ['usage', 'accounts', 'cycle'] : [];
   // A run that is queued, starts or ends moves the project header's Running line (`scheduler`), its work cycle phase
-  // (`next-mode`) and cycle chip (`cycle`) at once instead of on their 15-30 s polls (VM-2050).
-  const lifecycle = RUN_LIFECYCLE.has(type) ? ['scheduler', 'next-mode', 'cycle'] : [];
-  return [...new Set([ROOT[domain] ?? domain, ...(extra[domain] ?? []), ...needs, ...ended, ...lifecycle, 'activity'])];
+  // (`next-mode`) and cycle chip (`cycle`) at once instead of on their 15-30 s polls (VM-2050), and why a lane idles.
+  const lifecycle = RUN_LIFECYCLE.has(type) ? ['scheduler', 'next-mode', 'cycle', 'lanes'] : [];
+  // A node that joined used up its join token (VM-2550).
+  const joined = type === 'node.status' ? ['tokens'] : [];
+  const more = [...(extra[domain] ?? []), ...needs, ...ended, ...lifecycle, ...joined];
+  return [...new Set([ROOT[domain] ?? domain, ...more, 'activity'])];
 }
 
 /**

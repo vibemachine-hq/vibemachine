@@ -18,7 +18,7 @@ import {
 } from '@vibem/shared';
 import { useQuery } from '@tanstack/react-query';
 import { FileText, SlidersHorizontal, X } from 'lucide-react';
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { AREA, Button, INPUT, Toggle } from '../pages/controls.js';
 import { DEFAULT_ATTACHMENT_LIMITS, formatSize, prepareFile, type AttachmentLimits } from '../ui/attachmentsModel.js';
@@ -26,6 +26,7 @@ import { useSecrets } from '../ui/SecretField.js';
 import { useGlobalEffectiveConfig } from '../ui/slots.js';
 import { ChatRequestDone, RequestShell, useRequestActions } from './chatRequestParts.js';
 import { Markdown } from './markdown.js';
+import { keepFiles, readFiles, useRequestDraft } from './requestDraft.js';
 
 /** A field's value in the window: text (text, number, select, pickers), picked options or a toggle. */
 export type FormFieldValue = string | string[] | boolean;
@@ -117,8 +118,32 @@ function AnsweredValues({ spec, answer }: { spec: ChatRequestFormSpec; answer: C
 
 function PendingForm({ request, spec }: { request: ChatRequest; spec: ChatRequestFormSpec }) {
   const { answer, dismiss, busy, error } = useRequestActions(request);
-  const [values, setValues] = useState(() => initialForm(spec));
+  // `fileFields`: the fields whose chosen file is kept too (apart from the text, see requestDraft.ts).
+  const [{ values, fileFields }, setDraft] = useRequestDraft(request.id, () => ({
+    values: initialForm(spec),
+    fileFields: [] as string[],
+  }));
   const [files, setFiles] = useState<Record<string, FormFile | undefined>>({});
+  // Kept files load first: a file chosen before them would replace the kept ones.
+  const [loading, setLoading] = useState(fileFields.length > 0);
+  useEffect(() => {
+    if (!loading) return;
+    let gone = false;
+    void readFiles(request.id).then((saved) => {
+      if (gone) return;
+      setFiles(saved);
+      setLoading(false);
+    });
+    return () => {
+      gone = true;
+    };
+  }, [request.id, loading]);
+  const setFile = (id: string, file: FormFile | undefined) => {
+    const next = { ...files, [id]: file };
+    setFiles(next);
+    setDraft((s) => ({ ...s, fileFields: Object.keys(next).filter((k) => next[k]) }));
+    void keepFiles(request.id, next);
+  };
   const missing = missingFields(spec, values, files);
   const submit = () => {
     if (!busy && missing.length === 0) answer.mutate(formAnswerBody(spec, values, files));
@@ -143,9 +168,9 @@ function PendingForm({ request, spec }: { request: ChatRequest; spec: ChatReques
             field={f}
             value={values[f.id]}
             file={files[f.id]}
-            disabled={busy}
-            onChange={(v) => setValues((s) => ({ ...s, [f.id]: v }))}
-            onFile={(file) => setFiles((s) => ({ ...s, [f.id]: file }))}
+            disabled={busy || (loading && f.type === 'file')}
+            onChange={(v) => setDraft((s) => ({ ...s, values: { ...s.values, [f.id]: v } }))}
+            onFile={(file) => setFile(f.id, file)}
           />
         ))}
         <div className="flex flex-wrap items-center gap-2">

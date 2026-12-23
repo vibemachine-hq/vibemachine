@@ -12,7 +12,7 @@ import { Link, useNavigate } from 'react-router';
 import { api, errorMessage, isNotFound } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { EntityLink, type EntityRef } from '../../ui/EntityLink.js';
-import { EmptyState, ErrorLine, Note, Pill } from '../../ui/kit.js';
+import { EmptyState, ErrorLine, Note, Pill, QueryRefreshError } from '../../ui/kit.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { Button, Dialog } from '../controls.js';
@@ -50,51 +50,60 @@ export function PipelineRunsList({ pipeline, base }: { pipeline: Pipeline; base:
   const runs = q.data ?? [];
   const projects = useProjectMap();
   const slug = pipeline.project_id ? projects.get(pipeline.project_id)?.slug : undefined;
-  if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  if (q.error && !q.data) return <Note tone="red">{errorMessage(q.error)}</Note>;
   if (q.isPending) return <Note>Loading…</Note>;
+  const failed = <QueryRefreshError what="the runs" q={q} />;
   if (runs.length === 0) {
-    return <EmptyState title="No runs yet">Press Run, or wait for a trigger.</EmptyState>;
+    return (
+      <>
+        {failed}
+        <EmptyState title="No runs yet">Press Run, or wait for a trigger.</EmptyState>
+      </>
+    );
   }
   return (
-    <ul aria-label="Runs" className="flex min-w-0 flex-col divide-y divide-bd rounded-lg border border-bd bg-s1">
-      {runs.map((r) => {
-        const task = runTriggerTask(r);
-        // The row pattern (task 534): the run id opens the run, a click on empty space follows it, and the trigger's
-        // task keeps its own link (VM-2162).
-        return (
-          <li
-            key={r.id}
-            {...rowProps()}
-            className={`${ROW} flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 max-md:px-3`}
-          >
-            <RunStatus status={r.status} />
-            <RowLink
-              to={`${base}/${pipeline.name}/runs/${r.id}`}
-              aria-label={`Run ${r.id.slice(-8).toLowerCase()}: ${statusLabel(r.status)}`}
-              className="inline-flex items-center font-mono text-[12px] text-blue hover:underline max-md:min-h-11"
+    <>
+      {failed}
+      <ul aria-label="Runs" className="flex min-w-0 flex-col divide-y divide-bd rounded-lg border border-bd bg-s1">
+        {runs.map((r) => {
+          const task = runTriggerTask(r);
+          // The row pattern (task 534): the run id opens the run, a click on empty space follows it, and the trigger's
+          // task keeps its own link (VM-2162).
+          return (
+            <li
+              key={r.id}
+              {...rowProps()}
+              className={`${ROW} flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 max-md:px-3`}
             >
-              {r.id.slice(-8).toLowerCase()}
-            </RowLink>
-            <span className="min-w-0 flex-1 truncate text-[12px] text-tx2">
-              {runTriggerText(r)}
-              {task ? (
-                <>
-                  {' · '}
-                  <EntityLink to={slug ? { kind: 'task', project: slug, key: task } : null} className="font-mono">
-                    {task}
-                  </EntityLink>
-                </>
-              ) : null}
-              {r.rerun_of ? ` · rerun from ${r.from_step ?? 'start'}` : ''}
-            </span>
-            <StepDots steps={r.steps} />
-            <span className="text-[12px] text-tx3" title={fullTime(r.created_at)}>
-              {ago(r.created_at)}
-            </span>
-          </li>
-        );
-      })}
-    </ul>
+              <RunStatus status={r.status} />
+              <RowLink
+                to={`${base}/${pipeline.name}/runs/${r.id}`}
+                aria-label={`Run ${r.id.slice(-8).toLowerCase()}: ${statusLabel(r.status)}`}
+                className="inline-flex items-center font-mono text-[12px] text-blue hover:underline max-md:min-h-11"
+              >
+                {r.id.slice(-8).toLowerCase()}
+              </RowLink>
+              <span className="min-w-0 flex-1 truncate text-[12px] text-tx2">
+                {runTriggerText(r)}
+                {task ? (
+                  <>
+                    {' · '}
+                    <EntityLink to={slug ? { kind: 'task', project: slug, key: task } : null} className="font-mono">
+                      {task}
+                    </EntityLink>
+                  </>
+                ) : null}
+                {r.rerun_of ? ` · rerun from ${r.from_step ?? 'start'}` : ''}
+              </span>
+              <StepDots steps={r.steps} />
+              <span className="text-[12px] text-tx3" title={fullTime(r.created_at)}>
+                {ago(r.created_at)}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </>
   );
 }
 
@@ -173,9 +182,9 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
       <ArrowLeft size={13} aria-hidden="true" /> {removed ? 'Pipelines' : name}
     </Link>
   );
-  if (q.error) {
+  if (q.error && (!q.data || isNotFound(q.error))) {
     return (
-      <EmptyState title="Run not found">
+      <EmptyState title={isNotFound(q.error) ? 'Run not found' : 'Run not loaded'}>
         {isNotFound(q.error) ? 'This pipeline run does not exist.' : errorMessage(q.error)} {back}
       </EmptyState>
     );
@@ -203,6 +212,7 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
   const runRef = (id: string): EntityRef => ({ kind: 'pipeline', project: owner?.slug, name, run: id });
   return (
     <section className="flex min-w-0 flex-col gap-3" aria-label={`Pipeline run ${run.id}`}>
+      <QueryRefreshError what="this run" q={q} />
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         {back}
         <h2 className="font-mono text-[15px] font-semibold">run {run.id.slice(-8).toLowerCase()}</h2>

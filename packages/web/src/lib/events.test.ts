@@ -1,6 +1,6 @@
 // Live updates (VM-2094): a refused events socket is told apart from a master that is down by a REST health probe.
 import { describe, expect, it } from 'vitest';
-import { masterReachable, notLiveMark, POLL_MS, PROBE_AFTER } from './events.js';
+import { domainsOf, domainTypeOf, masterReachable, notLiveMark, POLL_MS, PROBE_AFTER } from './events.js';
 
 describe('masterReachable (VM-2094)', () => {
   const answer = (status: number) => (async () => new Response('{}', { status })) as unknown as typeof fetch;
@@ -24,5 +24,41 @@ describe('notLiveMark (VM-2177)', () => {
     expect(notLiveMark('degraded')).toBe('polling');
     expect(notLiveMark('live')).toBeNull();
     expect(notLiveMark('connecting')).toBeNull();
+  });
+});
+
+describe('domainsOf: every page follows the events of what it lists (VM-2550)', () => {
+  // The master wraps types that are no WebSocket type of their own as `activity`.
+  const touched = (type: string) => domainsOf(domainTypeOf({ type: 'activity', data: { type } }));
+  it.each([
+    ['lane.closed', ['lanes', 'tasks', 'scheduler']],
+    ['task.updated', ['lanes']],
+    ['run.ended', ['lanes']],
+    ['pipeline.created', ['pipelines']],
+    ['pipeline.started', ['pipelines']],
+    ['secret.put', ['secrets', 'pipelines', 'projects']],
+    ['skill.created', ['skills']],
+    ['token.revoked', ['tokens']],
+    ['node.status', ['nodes', 'tokens']],
+    ['prompt.changed', ['prompts', 'rules', 'harness']],
+    ['integration.updated', ['integrations']],
+    ['repo.created', ['repos']],
+    ['automation.updated', ['automations']],
+    ['schedule.fired', ['schedules']],
+    ['runbook.created', ['projects', 'schedules']],
+    ['template.deleted', ['templates']],
+    ['backup.deleted', ['backups']],
+    ['artifact.created', ['artifacts']],
+    ['device.updated', ['nodes']],
+    ['git_provider.updated', ['git']],
+    ['known_host.pinned', ['git']],
+    ['job.finished', ['jobs', 'mirror-jobs']],
+  ])('%s refreshes %j', (type, roots) => {
+    expect(touched(type)).toEqual(expect.arrayContaining([...roots, 'activity']));
+  });
+  it('progress ticks and the use of an integration reload no list', () => {
+    for (const type of ['job.updated', 'integration.called', 'integration.token_minted']) {
+      expect(touched(type)).toEqual(['activity']);
+    }
   });
 });

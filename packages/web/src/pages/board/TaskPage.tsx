@@ -10,7 +10,7 @@ import { ArrowLeft, Pencil } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage, isNotFound } from '../../lib/api.js';
-import { EmptyState, Note, StatusPill } from '../../ui/kit.js';
+import { EmptyState, Note, QueryRefreshError, StatusPill } from '../../ui/kit.js';
 import { useBoardTasks, useMilestones } from './BoardPage.js';
 import { LaneContext, laneIndex, useLanes } from './Lanes.js';
 import { taskKey } from './model.js';
@@ -67,6 +67,7 @@ export function TaskPage({ project, taskRef }: { project: Project; taskRef: stri
             </button>
           ) : null}
         </header>
+        <QueryRefreshError what="this task" q={q} />
         {task ? (
           <DrawerBody
             task={task}

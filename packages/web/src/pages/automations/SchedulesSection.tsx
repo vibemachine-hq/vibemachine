@@ -17,7 +17,6 @@ import {
 import { CalendarClock, Play, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
-import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { ErrorLine, LoadError, Note, StatusPill } from '../../ui/kit.js';
 import { cronWeekdayNumbers } from '../../ui/SettingField.js';
@@ -113,7 +112,6 @@ const when = (iso: string, tz: string) =>
   });
 
 export function SchedulesSection({ project }: { project: Project | null }) {
-  const qc = useQueryClient();
   const tz = useOwnerTimeZone();
   const key = schedulesKey(project?.id ?? null);
   const list = useQuery({
@@ -124,9 +122,6 @@ export function SchedulesSection({ project }: { project: Project | null }) {
       ).items as Schedule[];
       return items.filter((s) => s.project_id === (project?.id ?? null));
     },
-  });
-  useEventListener((e) => {
-    if (e.type.startsWith('schedule.')) void qc.invalidateQueries({ queryKey: ['schedules'] });
   });
   const [editing, setEditing] = useState<Schedule | 'new' | null>(null);
   const items = list.data ?? [];

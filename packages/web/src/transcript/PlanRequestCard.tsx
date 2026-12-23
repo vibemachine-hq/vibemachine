@@ -20,6 +20,7 @@ import { AREA, Button, INPUT } from '../pages/controls.js';
 import { Pill } from '../ui/kit.js';
 import { ChatRequestDone, RequestShell, useRequestActions } from './chatRequestParts.js';
 import { Markdown } from './markdown.js';
+import { useRequestDraft } from './requestDraft.js';
 
 /** One item's state in the window. */
 export interface PlanItemState {
@@ -138,7 +139,7 @@ function resultText(r: PlanItemResult | undefined): string {
 
 function PendingPlan({ request, spec }: { request: ChatRequest; spec: ChatRequestPlanSpec }) {
   const { answer, dismiss, busy, error } = useRequestActions(request);
-  const [state, setState] = useState(() => initialPlan(spec));
+  const [state, setState] = useRequestDraft(request.id, () => initialPlan(spec));
   const selected = spec.items.filter((i) => state[i.id]?.checked).length;
   const invalid = invalidItems(spec, state);
   const set = (id: string, next: PlanItemState) => setState((s) => ({ ...s, [id]: next }));

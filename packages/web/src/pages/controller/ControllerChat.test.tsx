@@ -26,7 +26,14 @@ describe('controller chat (task 406)', () => {
     expect(sessionHint(null, null, true)).toBe('Your next message starts a new session.');
     expect(sessionHint(run({ status: 'starting' }))).toMatch(/starting/);
     expect(sessionHint(run({ status: 'running' }))).toMatch(/straight into the session/);
-    expect(sessionHint(run({ status: 'idle' }))).toMatch(/^Sleeping — it wakes on your next message/);
+    expect(sessionHint(run({ status: 'idle', session_ref: 'S1' }))).toMatch(
+      /^Sleeping — it wakes on your next message/,
+    );
+    // Nothing to resume (VM-2631): the master refuses a chat's next message; a controller starts over with it.
+    expect(sessionHint(run({ status: 'idle', session_ref: null, mode: 'chat' }))).toMatch(
+      /can't wake.*start a new chat/,
+    );
+    expect(sessionHint(run({ status: 'idle', session_ref: null, mode: 'controller' }))).toMatch(/starts a new one/);
     expect(sessionHint(run({ status: 'stopped' }))).toMatch(/starts a new one/);
     // Its node is unreachable (task 430): say so instead of promising delivery.
     expect(sessionHint(run({ status: 'running' }), 'pi')).toBe(
@@ -148,7 +155,7 @@ describe('controller chat (task 406)', () => {
     const empty = render(null);
     expect(empty).toContain('Describe a project');
     expect(empty).toContain('controller:global');
-    const idle = render(run({ status: 'idle' }));
+    const idle = render(run({ status: 'idle', session_ref: 'S1' }));
     expect(idle).toContain('wakes on your next message');
     // An idle session reads 'sleeping' and offers no Sleep; a running one does (task VM-957).
     expect(idle).toContain('>sleeping<');

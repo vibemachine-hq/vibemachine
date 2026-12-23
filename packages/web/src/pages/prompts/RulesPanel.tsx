@@ -9,6 +9,7 @@ import { RULE_MODES, rulesPromptName, type Project, type Prompt, type RuleMode }
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
+import { saveErrorText, useBaseVersion } from '../../lib/baseVersion.js';
 import { ProvenanceBadge } from '../../ui/ConfigEditor.js';
 import { readTabDraft, useTabDraft, writeTabDraft } from '../../ui/drafts.js';
 import { ago } from '../../ui/format.js';
@@ -141,6 +142,7 @@ function RuleCard({
     setDraft((d) => nextDraft(d, prev, saved));
   }, [saved]);
   const dirty = draft.trim() !== saved.trim();
+  const basedOn = useBaseVersion(own?.version, dirty);
   useTabDraft(draftScope, dirty ? draft : null);
   const [showHistory, setShowHistory] = useState(false);
   const [reverting, setReverting] = useState<number | null>(null);
@@ -163,15 +165,17 @@ function RuleCard({
   const save = useMutation({
     mutationFn: (text: string) => {
       const body = { body: text.trim() };
-      const opts = own ? { ifVersion: own.version } : undefined;
+      const opts = own ? { ifVersion: basedOn.version ?? own.version } : undefined;
       return project
         ? api.ops.putPrompt({ params: { id: project.id, name }, body }, opts)
         : api.ops.putGlobalPrompt({ params: { name }, body }, opts);
     },
     // The owner may have left the section meanwhile: what is saved is no draft any more.
-    onSuccess: (_saved, text) => {
+    onSuccess: (next, text) => {
+      basedOn.saved((next as Prompt).version);
       if (readTabDraft(draftScope) === text) writeTabDraft(draftScope, null);
     },
+    onError: basedOn.failed,
     onSettled: invalidate,
   });
   const revert = useMutation({
@@ -230,7 +234,7 @@ function RuleCard({
               className="w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 py-2 text-[13px] text-tx placeholder:text-tx3 max-md:text-[16px]"
             />
           </label>
-          {save.error ? <ErrorLine className="text-[12px]">{errorMessage(save.error)}</ErrorLine> : null}
+          {save.error ? <ErrorLine className="text-[12px]">{saveErrorText(save.error)}</ErrorLine> : null}
           <div className="flex flex-wrap items-center gap-2">
             {own ? (
               <Button onClick={() => setShowHistory((v) => !v)} label={`Versions of ${section.title}`}>
