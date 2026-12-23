@@ -215,7 +215,7 @@
   "size": "S",
   "where": "packages/master/src/tasks/service.ts:2104 (doDelete does not look at the parent); :2491 settleParent runs when the last subtask is finished, cancelled, detached or moved",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/sched-delete-last-open-subtask.test.ts"
+   "packages/master/test/parent-tasks.test.ts"
   ],
   "fail": "AssertionError: expected { parent: 'ready', dev_gets_parent: true } to deeply equal { parent: 'done', dev_gets_parent: false }. A single delete and a bulk delete both fail; the same test with the subtask cancelled or detached passes.",
   "reach": "1. A parent task has subtasks; all but one are done. 2. The owner or a controller deletes the last open one, for example a duplicate or a dropped idea: on the task page, with `vibem task rm`, in a bulk delete, or by undoing its creation. 3. The parent has no open subtask left, so it counts as ordinary work again. It is still ready, and the next dev run gets it.",

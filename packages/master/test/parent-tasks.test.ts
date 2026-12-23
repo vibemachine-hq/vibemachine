@@ -228,6 +228,55 @@ describe('parent tasks with open subtasks (task VM-108)', () => {
     expect(note).toBe(`All subtasks are settled (the last open one, ${moving.key}, moved under ${target.key}).`);
   });
 
+  it.each(['single', 'bulk'] as const)(
+    'deleting the last open subtask completes the parent (%s delete, VM-2242)',
+    async (how) => {
+      const top = await add({ title: 'Top' });
+      const parent = await add({ title: 'Parent', parent_id: top.key });
+      const done = await add({ title: 'Done part', parent_id: parent.key });
+      const early = await add({ title: 'Dropped early', parent_id: parent.key });
+      const last = await add({ title: 'Dropped last', parent_id: parent.key });
+      const remove = async (task: Task) => {
+        const res =
+          how === 'single'
+            ? await call('DELETE', `/tasks/${task.key}`)
+            : await call('POST', '/tasks/bulk', { ops: [{ op: 'delete', id: task.id }] });
+        expect(res.status, JSON.stringify(res.body)).toBe(200);
+        if (how === 'bulk') expect(res.body.results).toMatchObject([{ ok: true }]);
+      };
+      await finish(done.key);
+      await remove(early);
+      expect(status(parent.key)).toBe('ready'); // one is still open
+      await remove(last);
+      expect(status(parent.key)).toBe('done');
+      expect(status(top.key)).toBe('done');
+      expect(await next(runToken('dev'))).toBeNull();
+      const event = (mdb.repos.events.list({ type: 'task.updated', order: 'asc' }) as ActivityEvent[])
+        .filter((e) => e.task_id === parent.id)
+        .at(-1)!;
+      expect(event.actor).toBe('system');
+      expect((event.data as { note: string }).note).toBe(
+        `All subtasks are done (the last open one, ${last.key}, was deleted).`,
+      );
+    },
+  );
+
+  it('deleting a subtask leaves the parent alone when it was settled already or nothing live is left (VM-2242)', async () => {
+    const reopened = await add({ title: 'Reopened parent' });
+    const a = await add({ title: 'A', parent_id: reopened.key });
+    const b = await add({ title: 'B', parent_id: reopened.key });
+    await finish(a.key);
+    await finish(b.key);
+    expect(status(reopened.key)).toBe('done');
+    expect((await act(reopened.key, 'reopen', owner, 'more to do')).status).toBe(200);
+    expect((await call('DELETE', `/tasks/${b.key}`)).status).toBe(200);
+    expect(status(reopened.key)).toBe('ready');
+    const lone = await add({ title: 'Lone parent' });
+    const only = await add({ title: 'Only', parent_id: lone.key });
+    expect((await call('DELETE', `/tasks/${only.key}`)).status).toBe(200);
+    expect(status(lone.key)).toBe('ready');
+  });
+
   it('a parent with acceptance of its own goes to review; grandparents follow', async () => {
     const top = await add({ title: 'Top' });
     const mid = await add({ title: 'Mid', parent_id: top.key, acceptance: ['the parts fit together'] });
