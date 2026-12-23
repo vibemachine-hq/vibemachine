@@ -6551,3 +6551,11 @@ read. It now reads all pages of the time window (at most 1000 runs, GitHub's own
 it is named by its file, and a pinned run by its id. To keep the calls few it records only runs something waits for and
 asks for the failed jobs of those alone; before, other runs of the page were recorded too. Naming the file is the cheaper
 form on a busy repo.
+
+### 2026-12-23 — The node uploads a run's Git LFS files itself (VM-2410)
+
+Refusing every new pointer would have been enough to lose nothing, but would have stopped all work on projects with LFS.
+The node runs `git lfs push` from its staging repo instead of the repo's hooks, which the run could have changed. It
+ignores the address in `.lfsconfig`, which the run can write too: another server means a refusal, not an upload there.
+The image gets Debian's `git-lfs` without its system-wide filters; with them every checkout of the node would download
+LFS files. On a native node git-lfs stays the owner's choice: without it only runs that add LFS files are refused.

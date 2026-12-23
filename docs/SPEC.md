@@ -3242,6 +3242,14 @@ dev|test|merge] [--global]`.
   `git_errors` / reason and the push-on-demand result; the master raises one `health` item per run
   (`push-refused:<run>`, linked to the run's tasks) and appends the same lines to each of the run's task handoffs.
   The gate's `files` step (VM-678) catches the same earlier; this guard covers runs that commit without the gate.
+  **Git LFS (task VM-2410):** a commit holds only a pointer to a file kept in Git LFS, and the node never runs the hook
+  that uploads the contents. The import of the run branch therefore also takes the plain files of the session's
+  `.git/lfs/objects` into the staging repo, and before the branch is pushed the node uploads what the new commits point
+  to (`git lfs push`, to the repo's own server with the node's credentials). When it cannot, the push of that repo is
+  refused like above (`push refused: the contents of <files> (Git LFS) are not on the remote: <why>`): git-lfs is not
+  installed on the node (the image has it), the server takes no LFS files or lacks contents the session does not have
+  either, `.lfsconfig` names another server, or the repo is pushed through the master's git proxy (SSH remotes, GitHub
+  Apps), which serves no LFS. A pointer the remote's history already has is no reason to refuse.
 - Push to remotes not in `push_allow` is impossible from runs; publishing is a gated action: the agent files an
   approval, the owner approves, then a privileged master job performs it. Task 53: `vibem approve-request <gate>` (gate from
   config `gates`) waits for the answer — exit 0 only when approved; the agent performs gates without a hook itself
