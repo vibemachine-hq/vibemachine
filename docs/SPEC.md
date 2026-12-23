@@ -3913,7 +3913,9 @@ event's `data.placement`.
   They become `git.workflow_run` events `{trusted: true, repo_id, repo, workflow, workflow_file?,
   branch, sha, conclusion, url, completed_at, failed_jobs, host_run_id, source webhook|poll}`, once per host run: from the
   `workflow_run` webhook (GitHub hooks subscribe to it) and, while a `ci:` follow-up waits, from polling the Actions API
-  every 2.5 min (no webhook needed; the token needs Actions read). What it refers to must
+  every 2.5 min (no webhook needed; the token needs Actions read): a pinned run by its id, a workflow named by its file
+  in that workflow's runs, one named otherwise in the runs of all workflows, all pages created since a day before the
+  follow-up (GitHub lists at most 1000; VM-2394). The poll records only runs something waits for. What it refers to must
   be of the session's project (the global controller: any), a time at most 30 days ahead (400 `invalid_spec`). The
   master checks the stored state on every event that can make one hold (run/task/inbox/job/pipeline/workflow-run events), at
   start and every 30 s, and a time before the next sweep gets a timer of its own; so a follow-up whose event happened

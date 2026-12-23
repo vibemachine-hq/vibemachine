@@ -1,17 +1,15 @@
-// VM-2222: the poll behind `ci:` follow-ups and pipeline `ci` triggers reads one page of the 30 last created workflow
-// runs of the repo (`GitHubProvider.workflowRuns`). A long run (a nightly) that 30 younger runs have overtaken is not
-// in it, so its end is never seen. Expected: SPEC §10 `ci:<workflow>` fires on the first run "that completed after it
-// was registered, also one that was queued or running then"; `:<run id>` "also when it completed before".
+// VM-2394: the poll behind `ci:` follow-ups and pipeline `ci` triggers on a busy repo. GitHub lists runs by creation, so
+// a long run (a nightly) ends behind many younger ones: it must be found there, and a pinned run is read by its id.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { Project, Run } from '../../../../packages/shared/src/index.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { CiWorkflowRuns } from '../../../../packages/master/src/git/ci-workflow-runs.js';
-import type { FetchLike } from '../../../../packages/master/src/git/fetch.js';
-import { GitHubProvider } from '../../../../packages/master/src/git/github.js';
-import { ChatFollowUps } from '../../../../packages/master/src/runs/chat-follow-ups.js';
-import { ChatRequests } from '../../../../packages/master/src/runs/chat-requests.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import type { Project, Run } from '@vibem/shared';
+import type { MasterDatabase } from '../src/db/index.js';
+import { EventBus } from '../src/events/bus.js';
+import { CiWorkflowRuns } from '../src/git/ci-workflow-runs.js';
+import type { FetchLike } from '../src/git/fetch.js';
+import { GitHubProvider } from '../src/git/github.js';
+import { ChatFollowUps } from '../src/runs/chat-follow-ups.js';
+import { ChatRequests } from '../src/runs/chat-requests.js';
+import { memoryDb } from './db.js';
 
 const T0 = Date.parse('2026-12-09T02:00:00.000Z');
 const at = (min: number) => new Date(T0 + min * 60_000).toISOString();
@@ -20,11 +18,13 @@ interface HostRun {
   name: string;
   created: number;
   completed: number;
+  conclusion?: string;
 }
 
 let db: MasterDatabase;
 let clock: number;
 let hostRuns: HostRun[];
+let calls: string[];
 let delivered: string[];
 let ci: CiWorkflowRuns;
 let svc: ChatRequests;
@@ -33,6 +33,7 @@ let session: Run;
 /** GitHub's REST API for one repo: `actions/runs` newest created first, `per_page` (at most 100) and `page`. */
 const github: FetchLike = (url) => {
   const u = new URL(url);
+  calls.push(u.pathname);
   const json = (status: number, body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status }));
   const raw = (r: HostRun) => ({
     id: r.id,
@@ -40,7 +41,7 @@ const github: FetchLike = (url) => {
     path: `.github/workflows/${r.name.toLowerCase()}.yml`,
     event: 'push',
     status: 'completed',
-    conclusion: 'success',
+    conclusion: r.conclusion ?? 'success',
     head_branch: 'develop',
     head_sha: 'a'.repeat(40),
     html_url: `https://github.com/octo/code/actions/runs/${r.id}`,
@@ -55,7 +56,9 @@ const github: FetchLike = (url) => {
     const r = done.find((x) => String(x.id) === one[1]);
     return r ? json(200, raw(r)) : json(404, { message: 'Not Found' });
   }
+  if (u.pathname.endsWith('/jobs')) return json(200, { jobs: [{ name: 'gate', conclusion: 'failure' }] });
   const list = /\/actions\/(?:workflows\/([^/]+)\/)?runs$/.exec(u.pathname);
+  if (list?.[1] && !hostRuns.some((r) => `${r.name.toLowerCase()}.yml` === list[1])) return json(404, {});
   if (!list) return u.pathname === '/user' ? json(200, { login: 'octo' }) : json(404, { message: 'Not Found' });
   const from = Date.parse((u.searchParams.get('created') ?? '').replace(/^>=/, '')) || 0;
   const per = Math.min(Number(u.searchParams.get('per_page') ?? 30), 100);
@@ -70,6 +73,7 @@ beforeEach(() => {
   db = memoryDb(T0);
   clock = T0;
   hostRuns = [];
+  calls = [];
   delivered = [];
   const project = db.repos.projects.create({ name: 'Shop', slug: 'shop' } as never) as Project;
   db.repos.repos.create({
@@ -148,4 +152,50 @@ describe('polling for a workflow run on a busy repo', () => {
       expect(delivered.join('\n')).toContain('Nightly on develop finished: success');
     });
   }
+
+  // By its name, or a file name in another case (GitHub: 404), the runs of all workflows are read, page by page.
+  for (const workflow of ['Nightly', 'Nightly.YML']) {
+    it(`finds the run of ${workflow} behind 250 younger ones, without asking for the jobs of other failed runs`, async () => {
+      hostRuns = [
+        { id: 42, name: 'Nightly', created: -5, completed: 85, conclusion: 'failure' },
+        ...Array.from({ length: 250 }, (_, i) => ({
+          id: 1000 + i,
+          name: 'Lint',
+          created: i / 4,
+          completed: 1 + i / 4,
+          conclusion: 'failure',
+        })),
+      ];
+      follow({ on: 'ci_finished', workflow });
+      await twoHours();
+      expect(delivered.join('\n')).toContain('Nightly on develop finished: failure');
+      expect(delivered.join('\n')).toContain('failed jobs: gate');
+      expect(calls.filter((c) => c.endsWith('/jobs'))).toEqual(['/repos/octo/code/actions/runs/42/jobs']);
+    });
+  }
+
+  it('a run recorded before many others is not recorded again, and a follow-up pinned to it still fires', async () => {
+    const repo = db.repos.repos.list(session.project_id!)[0]!;
+    const run = (id: number, name: string) => ({
+      id: String(id),
+      event: 'push',
+      name,
+      file: `${name.toLowerCase()}.yml`,
+      branch: 'develop',
+      sha: 'a'.repeat(40),
+      conclusion: 'success',
+      url: '',
+      completed_at: at(4),
+      failed_jobs: [],
+    });
+    expect(ci.record(repo, run(42, 'Nightly'), 'webhook')).toBe(true);
+    for (let i = 0; i < 510; i++) ci.record(repo, run(1000 + i, 'Lint'), 'webhook');
+    hostRuns = [{ id: 42, name: 'Nightly', created: 1, completed: 4 }];
+    clock = T0 + 100 * 60_000;
+    follow({ on: 'ci_finished', workflow: 'nightly.yml', ci_run: '42' });
+    expect(await ci.poll()).toBe(0);
+    expect(ci.record(repo, run(42, 'Nightly'), 'poll')).toBe(false);
+    await svc.sweepFollowUps();
+    expect(delivered.join('\n')).toContain('Nightly on develop finished: success');
+  });
 });

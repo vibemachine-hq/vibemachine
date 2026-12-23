@@ -6,6 +6,7 @@ export {
   type BranchChecks,
   type BranchPushAccess,
   type WorkflowRunInfo,
+  type WorkflowRunsQuery,
   type CiRunInfo,
   type CheckAnnotation,
   type CiJobInfo,

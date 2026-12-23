@@ -101,6 +101,27 @@ export function workflowRunOf(payload: Record<string, unknown>): Omit<WorkflowRu
   };
 }
 
+type StoredRun = Partial<WorkflowRunEventData> | null;
+type WantedRun = Parameters<typeof matchesWorkflow>[1];
+
+/** One read of the host's runs per repo of the project, for everything that waits for a run it can hold. */
+interface HostRead {
+  projectId: string;
+  branch: string | undefined;
+  /** The workflow's file; unset: the runs of all workflows. */
+  file: string | undefined;
+  /** The pinned run. */
+  run: string | undefined;
+  since: string;
+  wants: WantedRun[];
+}
+
+/** Recorded already; without its workflow file it counts only until the host reports the file (VM-1791). */
+function isRecorded(stored: StoredRun[], run: Pick<WorkflowRunInfo, 'id' | 'file'>): boolean {
+  const same = stored.filter((d) => d?.host_run_id === run.id);
+  return same.length > 0 && (!run.file || same.some((d) => d?.workflow_file));
+}
+
 export class CiWorkflowRuns {
   private timer: ReturnType<typeof setInterval> | undefined;
   private polling = false;
@@ -124,11 +145,7 @@ export class CiWorkflowRuns {
   record(repo: Repo, run: WorkflowRunInfo, source: 'webhook' | 'poll'): boolean {
     // Both pipelines and chat follow-ups consume this event, including on replay (VM-2016).
     if (!ciRunTrust(run, protectedRefs(repo)).trusted) return false;
-    const stored = this.deps.repos.events
-      .list({ type: WORKFLOW_RUN_EVENT, project_id: repo.project_id, limit: 500 })
-      .map((e) => e.data as Partial<WorkflowRunEventData> | null)
-      .filter((d) => d?.host_run_id === run.id && d.repo_id === repo.id);
-    if (stored.length && (!run.file || stored.some((d) => d?.workflow_file))) return false;
+    if (isRecorded(this.stored(repo, { host_run_id: run.id }), run)) return false;
     const data: WorkflowRunEventData = {
       trusted: true,
       repo_id: repo.id,
@@ -154,6 +171,14 @@ export class CiWorkflowRuns {
     return true;
   }
 
+  /** The recorded runs of a repo: one run, or those recorded since a time. */
+  private stored(repo: Repo, filter: { host_run_id: string } | { since: string }): StoredRun[] {
+    return this.deps.repos.events
+      .list({ type: WORKFLOW_RUN_EVENT, project_id: repo.project_id, ...filter })
+      .map((e) => e.data as StoredRun)
+      .filter((d) => d?.repo_id === repo.id);
+  }
+
   /** A `workflow_run` webhook delivery (completed): recorded with the failed jobs asked of the host. */
   async fromWebhook(repo: Repo, payload: Record<string, unknown>): Promise<boolean> {
     const run = workflowRunOf(payload);
@@ -170,47 +195,63 @@ export class CiWorkflowRuns {
   }
 
   /**
-   * Polls the host for every waiting `ci:` follow-up (once per project, repo and branch): completed runs since the
-   * follow-up was set are recorded — also ones queued or running when it was set (VM-1710) — and, for a follow-up
-   * pinned to one run, since a day earlier; the follow-ups' own check then fires them. Also for every enabled project
-   * pipeline with a `ci` trigger (VM-1845): runs since its last change, at most {@link CI_TRIGGER_LOOKBACK_MS} ago; the
-   * pipelines' event consumer then starts them. Returns how many runs were recorded.
+   * Polls the host for every waiting `ci:` follow-up: completed runs since the follow-up was set are recorded — also
+   * ones queued or running when it was set (VM-1710) — and a run a follow-up is pinned to, whenever it completed; the
+   * follow-ups' own check then fires them. Also for every enabled project pipeline with a `ci` trigger (VM-1845): runs
+   * since its last change, at most {@link CI_TRIGGER_LOOKBACK_MS} ago; the pipelines' event consumer then starts them.
+   * One read per project, repo and branch for each pinned run and each workflow named by its file, and one for all
+   * workflows named otherwise (VM-2394). Returns how many runs were recorded.
    */
   async poll(): Promise<number> {
     if (this.polling) return 0;
     this.polling = true;
     let recorded = 0;
     try {
-      const wanted = new Map<string, { projectId: string; branch: string | undefined; since: string }>();
+      const reads = new Map<string, HostRead>();
+      const want = (projectId: string, w: WantedRun, since: string) => {
+        const file = !w.ci_run && /\.ya?ml$/i.test(w.workflow.trim()) ? w.workflow.trim() : undefined;
+        const key = JSON.stringify(w.ci_run ? [projectId, w.ci_run] : [projectId, w.branch ?? '', file ?? '']);
+        const read = reads.get(key) ?? { projectId, branch: w.branch, file, run: w.ci_run, since, wants: [] };
+        if (since < read.since) read.since = since;
+        read.wants.push(w);
+        reads.set(key, read);
+      };
       for (const req of this.deps.repos.chatRequests.listPending('follow_up')) {
         const w = (req.spec as ChatRequestFollowUpSpec).when;
         if (w.on !== 'ci_finished') continue;
         const projectId = w.project_id ?? this.deps.repos.runs.get(req.run_id)?.project_id;
-        if (!projectId) continue;
-        const key = `${projectId} ${w.branch ?? ''}`;
-        const prev = wanted.get(key);
-        const since = w.ci_run ? new Date(Date.parse(req.created_at) - 86_400_000).toISOString() : req.created_at;
-        if (!prev || since < prev.since) wanted.set(key, { projectId, branch: w.branch, since });
+        if (projectId) want(projectId, w, req.created_at);
       }
       const earliest = new Date((this.deps.now ?? Date.now)() - CI_TRIGGER_LOOKBACK_MS).toISOString();
       for (const p of this.deps.repos.pipelines?.list() ?? []) {
         if (!p.enabled || !p.project_id) continue;
         for (const t of p.triggers) {
-          if (t.type !== 'ci') continue;
-          const key = `${p.project_id} ${t.branch ?? ''}`;
-          const prev = wanted.get(key);
-          const since = p.updated_at > earliest ? p.updated_at : earliest;
-          if (!prev || since < prev.since) wanted.set(key, { projectId: p.project_id, branch: t.branch, since });
+          if (t.type === 'ci') want(p.project_id, t, p.updated_at > earliest ? p.updated_at : earliest);
         }
       }
-      for (const { projectId, branch, since } of wanted.values()) {
+      for (const { projectId, branch, file, run: pinned, since, wants } of reads.values()) {
         const git = this.deps.gitFor.forProject(projectId);
         if (!git.workflowRuns) continue;
         for (const repo of this.deps.repos.repos.list(projectId)) {
           const remote = remoteName(repo);
           if (!remote || !repo.provider_access) continue;
+          let stored: StoredRun[] | undefined;
+          const wanted = (run: Omit<WorkflowRunInfo, 'failed_jobs'>) =>
+            wants.some((w) =>
+              matchesWorkflow(
+                { workflow: run.name, workflow_file: run.file, branch: run.branch, host_run_id: run.id },
+                w,
+              ),
+            ) &&
+            ciRunTrust(run, protectedRefs(repo)).trusted &&
+            !isRecorded((stored ??= this.stored(repo, pinned ? { host_run_id: pinned } : { since })), run);
           try {
-            const runs = await git.workflowRuns(remote, { ...(branch ? { branch } : {}), since });
+            const runs = await git.workflowRuns(
+              remote,
+              pinned
+                ? { run: pinned, wanted }
+                : { ...(branch ? { branch } : {}), ...(file ? { workflow: file } : {}), since, wanted },
+            );
             for (const run of runs) if (this.record(repo, run, 'poll')) recorded++;
           } catch (err) {
             this.deps.log?.('CI workflow runs not polled', {
