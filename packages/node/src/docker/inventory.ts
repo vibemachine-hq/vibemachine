@@ -80,7 +80,8 @@ export function toContainer(c: DockerContainer): InventoryContainer {
     })),
     labels,
     ...ownership(labels),
-    run_id: labels[VIBEM_LABELS.run] ?? null,
+    // The run label of a shared session container (VM-2121) names the share, not a run.
+    run_id: labels[VIBEM_LABELS.share] ? null : (labels[VIBEM_LABELS.run] ?? null),
   };
 }
 
