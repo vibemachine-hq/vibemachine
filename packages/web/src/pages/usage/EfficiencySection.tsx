@@ -14,7 +14,7 @@ import { CsvButton, csvName } from '../../ui/csv.js';
 import { Card, CardHeader, Kpi, ModePill, Note } from '../../ui/kit.js';
 import { useKitMode } from '../../ui/simple.js';
 import { runHref, useProjectMap } from '../../ui/projects.js';
-import { Delta, windowQuery, type UsageWindow } from './period.js';
+import { Delta, movingWindow, windowQuery, type UsageWindow } from './period.js';
 import { shareLabel, type PeriodProps } from './SpendSection.js';
 
 export const efficiencyKey = (win: UsageWindow, project: string | null) =>
@@ -27,6 +27,7 @@ function useEfficiency(win: UsageWindow, project: string | null) {
       api.ops.getUsageEfficiency({
         query: { ...windowQuery(win), ...(project ? { project } : {}) },
       }) as Promise<UsageEfficiency>,
+    ...movingWindow(win, project),
   });
 }
 

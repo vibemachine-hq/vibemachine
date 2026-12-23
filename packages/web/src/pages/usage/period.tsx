@@ -25,6 +25,8 @@ export const MAX_CUSTOM_DAYS = 366;
 
 export interface UsagePeriod {
   key: UsagePeriodKey;
+  /** Names the period while its window moves with the clock (see {@link UsageWindow}). */
+  id: string;
   /** ISO start. */
   since: string;
   /** ISO end; null = open up to now (the presets and today: new usage keeps arriving). */
@@ -83,6 +85,7 @@ export function periodOf(params: URLSearchParams, nowMs = Date.now()): UsagePeri
   if (key === 'today') {
     return {
       key,
+      id: key,
       since: new Date(today).toISOString(),
       until: null,
       ms: Math.max(MINUTE, now - today),
@@ -98,6 +101,7 @@ export function periodOf(params: URLSearchParams, nowMs = Date.now()): UsagePeri
     const sameYear = new Date(c.from).getFullYear() === new Date(now).getFullYear();
     return {
       key,
+      id: `custom ${dayKey(c.from)} ${dayKey(c.to)}`,
       since: new Date(c.from).toISOString(),
       until: new Date(until).toISOString(),
       ms: until - c.from,
@@ -113,6 +117,7 @@ export function periodOf(params: URLSearchParams, nowMs = Date.now()): UsagePeri
   const ms = PRESET_MS[key];
   return {
     key,
+    id: key,
     since: new Date(now - ms).toISOString(),
     until: null,
     ms,
@@ -141,9 +146,13 @@ export function customDays(from: string | null, to: string | null, now: number):
 }
 
 /** The period of the same length right before it (always closed). */
-export function previousOf(p: Pick<UsagePeriod, 'since' | 'ms'>): { since: string; until: string } {
+export function previousOf(p: Pick<UsagePeriod, 'since' | 'ms'> & { id?: string }): UsageWindow & { until: string } {
   const start = Date.parse(p.since);
-  return { since: new Date(start - p.ms).toISOString(), until: p.since };
+  return {
+    since: new Date(start - p.ms).toISOString(),
+    until: p.since,
+    ...(p.id ? { id: `before ${p.id}` } : {}),
+  };
 }
 
 /** "the previous 7 days", "the same hours yesterday", "the previous 20 days", "the previous hour". */
@@ -224,6 +233,22 @@ export function Delta({
 export interface UsageWindow {
   since: string;
   until: string | null;
+  /** The same for every window of one period: 7 days starts a minute later each minute but stays "7d" (VM-2701). */
+  id?: string;
+}
+
+/**
+ * Query options that keep the numbers on screen when only the clock moved the window (VM-2701): its `since` is part of
+ * the query key, so every minute is a new query without data. `rest` is what else the query asks for; another period,
+ * project or grouping starts empty.
+ */
+export function movingWindow(win: UsageWindow, ...rest: unknown[]) {
+  const usageWindow = win.id ? JSON.stringify([win.id, ...rest]) : null;
+  return {
+    meta: { usageWindow },
+    placeholderData: <T,>(prev: T | undefined, prevQuery?: { meta?: Record<string, unknown> | undefined }) =>
+      usageWindow !== null && prevQuery?.meta?.usageWindow === usageWindow ? prev : undefined,
+  };
 }
 
 /** `since` and — when closed — `until` for a query. */

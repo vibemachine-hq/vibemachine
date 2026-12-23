@@ -36,6 +36,7 @@ import {
   deliveryKey,
   editableInput,
   inputsKey,
+  ownerInputsQuery,
   linkAnswers,
   mergeByTime,
   ownerBlocks,
@@ -1278,11 +1279,7 @@ function ChatTranscript({
   const live = LIVE_STATUSES.has(run.status);
   const ended = !live && run.status !== 'idle';
   const snap = useRunTranscript(run.id, live);
-  const inputs = useQuery({
-    queryKey: inputsKey(run.id),
-    queryFn: async () =>
-      (await api.ops.listActivity({ query: { run: run.id, type: 'run.input', limit: 200 } })).items as ActivityEvent[],
-  });
+  const inputs = useQuery(ownerInputsQuery(useQueryClient(), run.id));
   // Delivery state (task VM-173): queued messages wait in the Queued block, delivered ones sit where the agent got them.
   const delivery = useRunDelivery(run.id, !ended);
   // The wake step (VM-772): what fetching the session's other repos brought, as a system row of its own.

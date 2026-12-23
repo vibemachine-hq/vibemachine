@@ -1,3 +1,4 @@
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 import {
   change,
@@ -5,11 +6,13 @@ import {
   customDays,
   dayKey,
   historyQuery,
+  movingWindow,
   parseDay,
   periodOf,
   previousLabel,
   previousOf,
   windowQuery,
+  type UsageWindow,
 } from './period.js';
 
 const local = (y: number, m: number, d: number, h = 0, min = 0) => new Date(y, m - 1, d, h, min).getTime();
@@ -82,5 +85,43 @@ describe('Usage periods (VM-1012)', () => {
     expect(windowQuery({ since: 'a', until: 'b' })).toEqual({ since: 'a', until: 'b' });
     expect(historyQuery(p('range=30d'))).toEqual({ range: '30d' });
     expect(historyQuery(p('range=today'))).toEqual({ since: p('range=today').since });
+  });
+});
+
+describe('movingWindow (VM-2701)', () => {
+  const at = (q: string, minutes = 0) => periodOf(new URLSearchParams(q), NOW + minutes * 60_000);
+  const options = (win: UsageWindow, project: string | null = null) => ({
+    queryKey: ['x', win.since, win.until, project],
+    queryFn: () => new Promise<string>(() => {}),
+    ...movingWindow(win, project),
+  });
+  /** What the screen shows right after it goes from one query to another whose answer is still to come. */
+  const shown = (from: ReturnType<typeof options>, to: ReturnType<typeof options>) => {
+    const client = new QueryClient();
+    const observer = new QueryObserver<string>(client, from);
+    const stop = observer.subscribe(() => {});
+    client.setQueryData(from.queryKey, 'numbers');
+    observer.setOptions(to);
+    const { data } = observer.getCurrentResult();
+    stop();
+    client.clear();
+    return data;
+  };
+
+  it.each(['range=today', 'range=24h', 'range=7d', 'range=30d'])('%s keeps its numbers a minute later', (q) => {
+    // Today's own start stays; the period before it moves with the clock like the others.
+    expect(previousOf(at(q)).since).not.toBe(previousOf(at(q, 1)).since);
+    expect(shown(options(at(q)), options(at(q, 1)))).toBe('numbers');
+    expect(shown(options(previousOf(at(q))), options(previousOf(at(q, 1))))).toBe('numbers');
+  });
+
+  it('another period, other custom days, the period before or another project start empty', () => {
+    const week = options(at('range=7d'));
+    expect(shown(week, options(at('range=30d')))).toBeUndefined();
+    expect(shown(week, options(previousOf(at('range=7d'))))).toBeUndefined();
+    expect(shown(week, options(at('range=7d', 1), 'shop'))).toBeUndefined();
+    const custom = (from: string) => options(at(`range=custom&from=${from}&to=2026-12-05`));
+    expect(shown(custom('2026-12-01'), custom('2026-12-02'))).toBeUndefined();
+    expect(shown(options({ since: 'a', until: null }), options({ since: 'b', until: null }))).toBeUndefined();
   });
 });

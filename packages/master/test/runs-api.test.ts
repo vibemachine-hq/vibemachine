@@ -86,6 +86,27 @@ describe('/runs', () => {
     expect((await call('GET', `/runs/${b1.id}`, ctl)).status).toBe(403);
   });
 
+  it('titles a chat by its first text message, however many follow (VM-2695)', async () => {
+    const chat = (project: Project) =>
+      mdb.repos.runs.create({ project_id: project.id, mode: 'chat', provider: 'claude', model: 'm', effort: 'low' });
+    const say = (run_id: string, text: string) =>
+      mdb.repos.events.append({ type: 'run.input', actor: 'owner', project_id: alpha.id, run_id, data: { text } });
+    const [long, empty, dev] = [chat(alpha), chat(alpha), mkRun(alpha)];
+    say(long.id, '  \n');
+    say(long.id, `\n Why does\n  checkout reload? ${'x'.repeat(300)}`);
+    mdb.repos.events.append({ type: 'run.input.updated', actor: 'owner', run_id: empty.id, data: { text: 'edit' } });
+    for (let i = 0; i < 600; i++) say(i % 2 ? long.id : dev.id, `later ${i}`);
+    const { items } = (await call<{ items: Run[] }>('GET', '/runs?project=alpha')).body;
+    const title = (id: string) => items.find((r) => r.id === id)!.title;
+    expect(title(long.id)).toMatch(/^Why does checkout reload\? x+$/);
+    expect(title(long.id)!.length).toBeLessThanOrEqual(200);
+    expect(title(empty.id)).toBeNull();
+    expect(items.find((r) => r.id === dev.id)).not.toHaveProperty('title');
+    expect((await call('GET', `/runs/${long.id}`)).body.title).toBe(title(long.id));
+    const picked = await call<{ items: Partial<Run>[] }>('GET', `/runs?mode=chat&fields=id`);
+    expect(picked.body.items.map((r) => Object.keys(r))).toEqual([['id'], ['id']]);
+  });
+
   it('stops a queued run and refuses an ended one; start without nodes is 409 no_placement', async () => {
     const q = mkRun(alpha, 'queued');
     const stopped = await call('POST', `/runs/${q.id}/stop`);

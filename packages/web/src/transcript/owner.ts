@@ -3,7 +3,7 @@
  * blocks, merged by time with the provider's blocks. Used by the controller/chat view and the Run page (Transcript and
  * Live tabs, e.g. after a takeover).
  */
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useRef } from 'react';
 import {
   CHAT_REQUEST_KINDS,
@@ -283,17 +283,57 @@ export function mergeByTime(blocks: readonly Block[], owner: readonly Block[]): 
   return out;
 }
 
+/** One page of a session's `run.input*` events, newest first (injected in tests). */
+export type FetchInputs = (q: {
+  limit: number;
+  cursor?: string;
+}) => Promise<{ items: ActivityEvent[]; next_cursor: string | null }>;
+
+/** Page sizes of {@link loadInputs}: a whole session, and what is new since the last read. */
+export const INPUTS_PAGE = 500;
+export const INPUTS_NEW_PAGE = 50;
+
+/**
+ * Every `run.input*` event of a session, newest first, page by page (VM-2695: the newest 200 alone dropped the owner's
+ * first messages of a long chat while the answers stayed). The log only grows, so with an earlier complete read
+ * (`known`) it stops at the first event of that one: a new message costs one small page, not the whole session.
+ */
+export async function loadInputs(fetch: FetchInputs, known: readonly ActivityEvent[] = []): Promise<ActivityEvent[]> {
+  const seen = new Set(known.map((e) => e.id));
+  const out: ActivityEvent[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await fetch({
+      limit: known.length && !cursor ? INPUTS_NEW_PAGE : INPUTS_PAGE,
+      ...(cursor ? { cursor } : {}),
+    });
+    const at = page.items.findIndex((e) => seen.has(e.id));
+    if (at >= 0) return [...out, ...page.items.slice(0, at), ...known];
+    out.push(...page.items);
+    cursor = page.next_cursor ?? undefined;
+  } while (cursor);
+  return out;
+}
+
+/** The query of a session's messages, shared by the chats and the Run page. */
+export function ownerInputsQuery(qc: QueryClient, runId: string) {
+  return {
+    queryKey: inputsKey(runId),
+    queryFn: () =>
+      loadInputs(
+        (q) => api.ops.listActivity({ query: { run: runId, type: 'run.input', ...q } }) as ReturnType<FetchInputs>,
+        qc.getQueryData<ActivityEvent[]>(inputsKey(runId)),
+      ),
+  };
+}
+
 /** `run.input` events of a run, refreshed when a new one arrives on the event stream. */
 export function useOwnerInputs(runId: string) {
   const qc = useQueryClient();
   useEventListener((e) => {
-    // The live event carries no run id at the top level: any owner message refreshes the (small) list, and so does what
+    // The live event carries no run id at the top level: any owner message refreshes the list, and so does what
     // became of it (dropped with its session, VM-2631).
     if (e.type.startsWith('run.input')) void qc.invalidateQueries({ queryKey: inputsKey(runId) });
   });
-  return useQuery({
-    queryKey: inputsKey(runId),
-    queryFn: async () =>
-      (await api.ops.listActivity({ query: { run: runId, type: 'run.input', limit: 200 } })).items as ActivityEvent[],
-  });
+  return useQuery(ownerInputsQuery(qc, runId));
 }
