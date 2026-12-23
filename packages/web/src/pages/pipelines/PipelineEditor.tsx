@@ -140,18 +140,21 @@ export function PipelineEditor({
   onChange,
   projectId,
   onInvalid,
+  initialYaml = null,
   invalid,
 }: {
   draft: Draft;
   onChange: (d: Draft) => void;
   projectId: string | null;
-  /** The YAML view holds text that does not parse (Save waits for it). */
-  onInvalid?: (invalid: boolean) => void;
+  /** The YAML view's text while it does not parse (Save waits for it), else null. */
+  onInvalid?: (text: string | null) => void;
+  /** Such text from a kept draft: the editor opens on it (VM-2685). */
+  initialYaml?: string | null;
   /** The fields the last failed save named (VM-1820): marked, and their steps opened. */
   invalid?: ReadonlySet<string>;
 }) {
-  const [view, setView] = useState<'form' | 'yaml'>('form');
-  const [yamlText, setYamlText] = useState<string | null>(null);
+  const [view, setView] = useState<'form' | 'yaml'>(initialYaml === null ? 'form' : 'yaml');
+  const [yamlText, setYamlText] = useState<string | null>(initialYaml);
   const [yamlError, setYamlError] = useState<string | null>(null);
   const pickers = usePickers();
   const secretList = usableSecrets(pickers.secrets, projectId);
@@ -159,13 +162,13 @@ export function PipelineEditor({
   const global = projectId === null;
   // The drafts the YAML text was written from or parsed to (each one: typing is faster than rendering). Any other draft
   // (Discard, a save, a newer version) writes the text again (VM-2581).
-  const yamlDrafts = useRef(new WeakSet<Draft>());
+  const yamlDrafts = useRef(new WeakSet<Draft>(initialYaml === null ? [] : [draft]));
   const showYaml = async (d: Draft) => {
     yamlDrafts.current.add(d);
     const { stringify } = await import('yaml');
     setYamlText(stringify(yamlDoc(d), { lineWidth: 0 }));
     setYamlError(null);
-    onInvalid?.(false);
+    onInvalid?.(null);
   };
   const refreshYaml = useEffectEvent((d: Draft) => {
     if (view === 'yaml' && !yamlDrafts.current.has(d)) void showYaml(d);
@@ -190,15 +193,20 @@ export function PipelineEditor({
       yamlDrafts.current.add(next);
       onChange(next);
       setYamlError(null);
-      onInvalid?.(false);
+      onInvalid?.(null);
       return true;
     } catch (e) {
       // The parser's own message: its code frame ends in a caret line (errorMessage would add a period to it).
       setYamlError(e instanceof Error ? e.message : errorMessage(e));
-      onInvalid?.(true);
+      onInvalid?.(text);
       return false;
     }
   };
+  // Text from a kept draft: parsed once for its message.
+  const checkKept = useEffectEvent(() => {
+    if (initialYaml !== null) void applyYaml(initialYaml);
+  });
+  useEffect(() => checkKept(), []);
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => onChange({ ...draft, [k]: v });
   const paths = invalid ?? NO_PATHS;
   return (

@@ -204,7 +204,8 @@ export function clearDrafts(kv: DraftKV | null = local(), store: DraftAttachment
 
 /**
  * Where unsaved settings edits wait (VM-2073): this tab's session storage. Scopes: `global`, `project:<id>` (the shared
- * save bar), `permissions:<layer>` and `rules:<layer>:<prompt>` (VM-2588).
+ * save bar), `permissions:<layer>` and `rules:<layer>:<prompt>` (VM-2588), `prompt-builder:<layer>`, `skill:<layer>`
+ * and `pipeline:<layer>:<id>` (VM-2685; `<layer>` = `global` or a project id there).
  */
 export const CONFIG_DRAFT_PREFIX = 'vm-config-draft:';
 
@@ -216,6 +217,23 @@ export function readTabDraft(scope: string | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+/** The kept edits of a scope that stores JSON; null when there are none or they cannot be read. */
+export function readTabJson<T>(scope: string, parse: (text: string) => unknown = JSON.parse): T | null {
+  const text = readTabDraft(scope);
+  if (!text) return null;
+  try {
+    const v = parse(text);
+    return v && typeof v === 'object' ? (v as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** After a save: what was sent is no draft any more, also when the page was left meanwhile; newer edits stay. */
+export function dropSentTabDraft(scope: string, sent: string | null): void {
+  if (sent !== null && readTabDraft(scope) === sent) writeTabDraft(scope, null);
 }
 
 /** Keeps the edits of a scope; null removes them. Never throws. */

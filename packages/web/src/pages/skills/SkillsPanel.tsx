@@ -35,7 +35,7 @@ import {
   type SkillRow,
 } from './model.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
-import { useHoldReload } from '../../lib/update.js';
+import { dropSentTabDraft, readTabJson, useTabDraft, writeTabDraft } from '../../ui/drafts.js';
 
 type KindFilter = 'all' | SkillKind;
 const FILTERS: { key: KindFilter; label: string }[] = [
@@ -80,7 +80,12 @@ export function SkillsPanel({
   const list = useSkills(project);
   const skills = useMemo(() => list.data ?? [], [list.data]);
   const [filter, setFilter] = useState<KindFilter>('all');
-  const [selected, setSelected] = useState<string | 'new' | null>(null);
+  // Unsaved text outlives the section (VM-2685): coming back opens its skill again.
+  const draftScope = skillDraftScope(project);
+  const [selected, setSelected] = useState<string | 'new' | null>(() => {
+    const kept = readTabJson<KeptSkill>(draftScope);
+    return kept ? (kept.id ?? 'new') : null;
+  });
   // Another skill replaces the editor: unsaved text is asked about first (VM-2585).
   const [unsaved, setUnsaved] = useState(false);
   const [leaving, setLeaving] = useState<(() => void) | null>(null);
@@ -254,6 +259,7 @@ export function SkillsPanel({
           onKeep={() => setLeaving(null)}
           onDiscard={() => {
             setLeaving(null);
+            writeTabDraft(draftScope, null);
             leaving();
           }}
         />
@@ -292,6 +298,18 @@ const SKILL_FILE = 'SKILL.md';
 /** A skill's texts by file name, SKILL.md first. */
 const skillFields = (s: SkillRow | null): Record<string, string> => (s ? { [SKILL_FILE]: s.content, ...s.files } : {});
 
+/** The unsaved text of the one skill being edited, as the tab keeps it (`id` null = a new skill). */
+interface KeptSkill {
+  id: string | null;
+  content: string;
+  files: Record<string, string>;
+  /** The saved texts it was edited on, and the files that changed elsewhere since. */
+  base: Record<string, string>;
+  replaces: string[];
+}
+
+const skillDraftScope = (project: Project | null) => `skill:${project?.id ?? 'global'}`;
+
 function SkillEditor({
   skill,
   project,
@@ -319,14 +337,19 @@ function SkillEditor({
   const kind = skill ? skillKind(skill) : 'custom';
   // A row of another scope (a built-in, or a global skill seen from a project) is read-only here: override it.
   const editable = !skill || (skill.scope !== 'builtin' && (project ? skill.scope === 'project' : true));
-  const [content, setContent] = useState(skill?.content ?? NEW_SKILL);
-  const [files, setFiles] = useState<Record<string, string>>({ ...(skill?.files ?? {}) });
+  const draftScope = skillDraftScope(project);
+  const [kept] = useState(() => {
+    const k = readTabJson<KeptSkill>(draftScope);
+    return k && k.id === (skill?.id ?? null) ? k : null;
+  });
+  const [content, setContent] = useState(kept?.content ?? skill?.content ?? NEW_SKILL);
+  const [files, setFiles] = useState<Record<string, string>>({ ...(kept?.files ?? skill?.files ?? {}) });
   const [tab, setTab] = useState<string>(SKILL_FILE);
   const [newFile, setNewFile] = useState<string | null>(null);
   const [diff, setDiff] = useState(false);
   // A new version of the skill (saved elsewhere, or here) keeps the unsaved edits of this editor (VM-2589).
-  const base = useRef(skillFields(skill));
-  const [replaces, setReplaces] = useState<string[]>([]);
+  const base = useRef(kept?.base ?? skillFields(skill));
+  const [replaces, setReplaces] = useState<string[]>(kept?.replaces ?? []);
   const show = ({ [SKILL_FILE]: text, ...rest }: Record<string, string>) => {
     setContent(text ?? '');
     setFiles(rest);
@@ -350,7 +373,10 @@ function SkillEditor({
     onUnsaved(unsaved);
     return () => onUnsaved(false);
   }, [unsaved, onUnsaved]);
-  useHoldReload(unsaved);
+  const keptText = unsaved
+    ? JSON.stringify({ id: skill?.id ?? null, content, files, base: skillFields(skill), replaces } satisfies KeptSkill)
+    : null;
+  useTabDraft(draftScope, keptText);
   const problem = editable ? contentProblem(content) : null;
   const rename = editable ? renameOf(content, skill?.name) : null;
   useEffect(() => setDiff(false), [skill?.id]);
@@ -367,12 +393,18 @@ function SkillEditor({
   const create = useMutation({
     mutationFn: (body: { content: string; files: Record<string, string> }) =>
       api.ops.createSkill({ body: { ...body, ...(project ? { project: project.id } : {}) } }) as Promise<Skill>,
-    onSuccess: (s) => done(s),
+    onMutate: () => keptText,
+    onSuccess: (s, _body, sent) => {
+      dropSentTabDraft(draftScope, sent);
+      done(s);
+    },
   });
   const save = useMutation({
     mutationFn: (body: { content: string; files: Record<string, string> }) =>
       api.ops.patchSkill({ params: { id: skill!.id }, body }, { ifVersion: skill!.version }),
-    onSuccess: (_s, sent) => {
+    onMutate: () => keptText,
+    onSuccess: (_s, sent, keptThen) => {
+      dropSentTabDraft(draftScope, keptThen);
       base.current = { [SKILL_FILE]: sent.content, ...sent.files }; // the coming version is this editor's own
       setReplaces([]);
       done();
@@ -383,6 +415,7 @@ function SkillEditor({
   const remove = useMutation({
     mutationFn: () => api.ops.deleteSkill({ params: { id: skill!.id } }),
     onSuccess: () => {
+      writeTabDraft(draftScope, null);
       done();
       onSelect(null);
     },
@@ -455,7 +488,13 @@ function SkillEditor({
           ) : null}
           {!skill ? (
             <>
-              <Button onClick={() => onSelect(null)} disabled={busy}>
+              <Button
+                onClick={() => {
+                  writeTabDraft(draftScope, null);
+                  onSelect(null);
+                }}
+                disabled={busy}
+              >
                 Cancel
               </Button>
               <Button kind="primary" disabled={busy || !!problem} onClick={() => create.mutate({ content, files })}>

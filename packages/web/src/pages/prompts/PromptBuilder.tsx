@@ -45,10 +45,16 @@ import {
   type OptionDef,
   timingsLine,
 } from './model.js';
-import { useHoldReload } from '../../lib/update.js';
+import { dropSentTabDraft, readTabDraft, readTabJson, useTabDraft } from '../../ui/drafts.js';
 
 // Inputs on --s1 like every form (VM-733, DESIGN §2).
 const field = 'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx disabled:opacity-60 max-md:h-11';
+
+/** What the tab keeps of unsaved options. */
+interface KeptDraft {
+  draft: Draft;
+  base: Draft;
+}
 
 export function PromptBuilder({
   project,
@@ -68,15 +74,20 @@ export function PromptBuilder({
     const pb = (doc?.data as Record<string, unknown> | undefined)?.['prompt_builder'];
     return pb && typeof pb === 'object' ? clone(pb as Draft) : {};
   }, [doc]);
-  const [draft, setDraft] = useState<Draft>(saved);
-  const prevSaved = useRef(saved);
+  // Unsaved options outlive the section (VM-2685), with the version they were edited on.
+  const draftScope = `prompt-builder:${project?.id ?? 'global'}`;
+  const [kept] = useState(() => readTabJson<KeptDraft>(draftScope));
+  const [draft, setDraft] = useState<Draft>(kept?.draft ?? saved);
+  const prevSaved = useRef(kept?.base ?? saved);
   useEffect(() => {
+    if (!doc) return;
     const prev = prevSaved.current;
     prevSaved.current = saved;
     setDraft((d) => rebaseDraft(d, prev, saved));
-  }, [saved]);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
-  useHoldReload(dirty);
+  }, [saved, doc]);
+  const dirty = !!doc && JSON.stringify(draft) !== JSON.stringify(saved);
+  const keptText = dirty ? JSON.stringify({ draft, base: saved } satisfies KeptDraft) : null;
+  useTabDraft(draftScope, doc ? keptText : readTabDraft(draftScope));
   const rows = useMemo(() => new Map(rowsOf(doc).map((r) => [r.path, r])), [doc]);
   const explain = useMemo(() => new Map([...rows].map(([p, r]) => [p, r.source as ConfigLayer])), [rows]);
 
@@ -122,6 +133,8 @@ export function PromptBuilder({
         ? api.ops.patchProjectConfig({ params: { id: project.id }, body: body as never }, { ifVersion: doc!.version })
         : api.ops.patchConfig({ body: body as never }, { ifVersion: doc!.version });
     },
+    onMutate: () => keptText,
+    onSuccess: (_doc, _target, sent) => dropSentTabDraft(draftScope, sent),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: configKey });
       void qc.invalidateQueries({ queryKey: ['config'] });

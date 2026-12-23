@@ -307,6 +307,25 @@ export function linesText<T extends object>(rec: T | undefined, format: (rec: T 
   return (rec && typed.get(rec)?.text) ?? format(rec);
 }
 
+/** A draft as JSON that also holds the lines as they were typed, unreadable ones too (VM-2685). */
+export function draftJson(v: unknown): string {
+  return JSON.stringify(v, (_k, x: unknown) => {
+    const lines = x && typeof x === 'object' ? typed.get(x) : undefined;
+    return lines ? { $lines: lines, $rec: { ...(x as object) } } : x;
+  });
+}
+
+/** Reads what {@link draftJson} wrote. */
+export function parseDraftJson(text: string): unknown {
+  return JSON.parse(text, (_k, x: unknown) => {
+    if (!x || typeof x !== 'object' || !('$rec' in x) || !('$lines' in x)) return x;
+    const { $rec: rec, $lines: lines } = x as { $rec: object; $lines: { text: string; problem: string | null } };
+    if (!rec || typeof rec !== 'object' || !lines || typeof lines !== 'object') return x;
+    typed.set(rec, lines);
+    return rec;
+  }) as unknown;
+}
+
 /** Every field of the draft with a line that cannot be read, named as in the form: Save waits for them. */
 export function lineProblems(d: Draft): string[] {
   const out: string[] = [];

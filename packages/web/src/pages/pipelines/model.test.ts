@@ -12,6 +12,7 @@ import {
   conditionsText,
   defaultRerunStep,
   draftFromDoc,
+  draftJson,
   draftOf,
   headersText,
   isActiveRun,
@@ -24,6 +25,7 @@ import {
   runTriggerTask,
   targetEntity,
   parseConditions,
+  parseDraftJson,
   parseHeaders,
   parseKv,
   pathLabel,
@@ -483,4 +485,20 @@ describe('entity values of a run and its steps (VM-2162)', () => {
     );
     expect(targetEntity(undefined, nodes, integrations)).toBeNull();
   });
+});
+
+it('a kept draft comes back with its lines as typed, unreadable ones too (VM-2685)', () => {
+  const draft: Draft = {
+    ...draftOf(pipeline),
+    vars: parseKv('A=1\n\nbroken line'),
+    rules: { if: parseConditions('data.branch = main') as Draft['rules']['if'] },
+  };
+  const { draft: back } = parseDraftJson(draftJson({ draft })) as { draft: Draft };
+  expect(back.vars).toEqual({ A: '1' });
+  expect(linesText(back.vars, kvText)).toBe('A=1\n\nbroken line');
+  expect(lineProblems(back)).toEqual(lineProblems(draft));
+  expect(lineProblems(back)).toHaveLength(1);
+  expect(saveBody(back)).toEqual(saveBody(draft));
+  const clean = draftOf(pipeline);
+  expect(sameDraft(parseDraftJson(draftJson(clean)) as Draft, clean)).toBe(true);
 });

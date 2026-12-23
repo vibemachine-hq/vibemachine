@@ -19,8 +19,9 @@ export function saveErrorText(err: unknown): string {
     : `Not saved: changed elsewhere to v${now} while you edited. Discard shows that version, Save again replaces it.`;
 }
 
-export function useBaseVersion(loaded: number | undefined, dirty: boolean) {
-  const [base, setBase] = useState(loaded);
+/** `kept`: the base of edits that come back from a draft (VM-2685). */
+export function useBaseVersion(loaded: number | undefined, dirty: boolean, kept?: number) {
+  const [base, setBase] = useState(kept ?? loaded);
   const version = nextBase(base, loaded, dirty);
   if (version !== base) setBase(version);
   return {

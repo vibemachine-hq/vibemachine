@@ -24,9 +24,11 @@ import { PipelineRunView, PipelineRunsList, RunStatus } from './PipelineRuns.js'
 import {
   NEW_SEGMENT,
   blankDraft,
+  draftJson,
   draftOf,
   lineProblems,
   linesProblem,
+  parseDraftJson,
   parseKv,
   pipelinesBase,
   problemList,
@@ -37,7 +39,7 @@ import {
   viewOf,
   type Draft,
 } from './model.js';
-import { useHoldReload } from '../../lib/update.js';
+import { dropSentTabDraft, readTabJson, useTabDraft } from '../../ui/drafts.js';
 
 export const pipelinesKey = (scope: string) => ['pipelines', 'list', scope] as const;
 export const pipelineKey = (scope: string, name: string) => ['pipelines', 'one', scope, name] as const;
@@ -292,7 +294,13 @@ function PipelineDetail({
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <QueryRefreshError what="this pipeline" q={q} />
-      <PipelineScreen key={q.data?.id ?? 'new'} project={project} base={base} pipeline={q.data ?? null} tab={tab} />
+      <PipelineScreen
+        key={`${project?.id ?? 'global'}:${q.data?.id ?? 'new'}`}
+        project={project}
+        base={base}
+        pipeline={q.data ?? null}
+        tab={tab}
+      />
     </div>
   );
 }
@@ -316,6 +324,15 @@ function ProjectPipelineRedirect({ pipeline, tab }: { pipeline: Pipeline; tab: '
   );
 }
 
+/** Unsaved edits of a pipeline as the tab keeps them (VM-2685). */
+interface KeptPipeline {
+  draft: Draft;
+  /** The version they were edited on. */
+  version?: number;
+  /** Text of the YAML view that does not parse. */
+  yaml: string | null;
+}
+
 function PipelineScreen({
   project,
   base,
@@ -331,8 +348,13 @@ function PipelineScreen({
   const navigate = useNavigate();
   const global = project === null;
   const saved = useMemo(() => (pipeline ? draftOf(pipeline) : blankDraft(global)), [pipeline, global]);
-  const [draft, setDraft] = useState<Draft>(saved);
-  const [yamlInvalid, setYamlInvalid] = useState(false);
+  // Unsaved edits outlive the page (VM-2685): coming back shows them again.
+  const draftScope = `pipeline:${project?.id ?? 'global'}:${pipeline?.id ?? 'new'}`;
+  const [kept] = useState(() => readTabJson<KeptPipeline>(draftScope, parseDraftJson));
+  const [draft, setDraft] = useState<Draft>(kept?.draft ?? saved);
+  const [badYaml, setBadYaml] = useState<string | null>(kept?.yaml ?? null);
+  const yamlInvalid = badYaml !== null;
+  const [created, setCreated] = useState(false);
   const [dialog, setDialog] = useState<'test' | 'run' | 'delete' | null>(null);
   // A newer version from elsewhere (an ssh host key pinned by a dry-run) is taken while nothing is edited here.
   const [base0, setBase0] = useState(saved);
@@ -344,14 +366,19 @@ function PipelineScreen({
   }, [saved, base0, draft, yamlInvalid]);
   // YAML that does not parse is an edit too: the draft does not have it, Discard drops it (VM-2581).
   const dirty = yamlInvalid || !sameDraft(draft, saved);
-  useHoldReload(dirty);
-  const basedOn = useBaseVersion(pipeline?.version, dirty);
+  const basedOn = useBaseVersion(pipeline?.version, dirty, kept?.version);
+  const keptText =
+    dirty && !created ? draftJson({ draft, version: basedOn.version, yaml: badYaml } satisfies KeptPipeline) : null;
+  useTabDraft(draftScope, keptText);
   // Lines the form cannot read (VM-2580): Save would drop them, so it waits; a closed step hides its own message.
   const unread = lineProblems(draft);
   // The last failed save's problems in words, the step names as they were then (VM-1820).
   const [problems, setProblems] = useState<Problem[] | null>(null);
   const save = useMutation({
-    onMutate: () => setProblems(null),
+    onMutate: () => {
+      setProblems(null);
+      return keptText;
+    },
     onError: (err) => {
       setProblems(problemList(err, draft));
       basedOn.failed(err);
@@ -368,7 +395,9 @@ function PipelineScreen({
         { ifVersion: basedOn.version ?? pipeline.version },
       )) as Pipeline;
     },
-    onSuccess: (p) => {
+    onSuccess: (p, _v, sent) => {
+      dropSentTabDraft(draftScope, sent);
+      if (!pipeline) setCreated(true);
       setDraft(draftOf(p));
       basedOn.saved(p.version);
       qc.setQueryData(pipelineKey(project?.id ?? 'global', p.name), p);
@@ -417,7 +446,7 @@ function PipelineScreen({
             <Play size={13} aria-hidden="true" /> Run
           </Button>
           {/* A copy: the YAML view writes its text again for a draft it did not make, also when only its text differs. */}
-          {(dirty && pipeline) || yamlInvalid ? <Button onClick={() => setDraft({ ...saved })}>Discard</Button> : null}
+          {dirty ? <Button onClick={() => setDraft({ ...saved })}>Discard</Button> : null}
           {pipeline ? (
             <Button square label={`Delete ${pipeline.name}`} onClick={() => setDialog('delete')}>
               <Trash2 size={13} aria-hidden="true" />
@@ -481,7 +510,8 @@ function PipelineScreen({
             draft={draft}
             onChange={setDraft}
             projectId={project?.id ?? null}
-            onInvalid={setYamlInvalid}
+            onInvalid={setBadYaml}
+            initialYaml={badYaml}
             invalid={invalid}
           />
         </div>
