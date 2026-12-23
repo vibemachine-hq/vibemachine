@@ -198,102 +198,106 @@ export function ProvisionsCard() {
   // A failed refresh keeps the last list, with its open dialog (VM-2568).
   if (probes.error && !probes.data) return <Note tone="red">{errorMessage(probes.error)}</Note>;
   const list = probes.data ?? [];
-  if (list.length === 0) return null;
   const latest = (probeId: string) => (sessions.data ?? []).find((s) => s.probe_id === probeId);
   const clearable = (sessions.data ?? []).filter((s) => s.status === 'cancelled' || s.status === 'failed').length;
   return (
-    <Card>
-      <CardHeader
-        title="Machines being added"
-        right={
-          <span className="flex items-center gap-3">
-            {clearable ? (
-              <button
-                type="button"
-                className="text-[12px] text-ac hover:underline disabled:opacity-50"
-                onClick={() => {
-                  clear.reset();
-                  setClearing(true);
-                }}
-                title="Delete the cancelled and failed provisioning sessions"
-              >
-                Clear {clearable} ended
-              </button>
-            ) : null}
-            <span className="font-mono">{list.length}</span>
-          </span>
-        }
-      />
-      {probes.error ? <Note tone="red">{`Could not refresh: ${errorMessage(probes.error)}`}</Note> : null}
-      {start.error ? <Note tone="red">{errorMessage(start.error)}</Note> : null}
-      {clearing ? (
-        <ConfirmDialog
-          title="Delete ended sessions?"
-          action="Delete"
-          pending={clear.isPending}
-          error={clear.error}
-          onConfirm={() => clear.mutate()}
-          onClose={() => setClearing(false)}
-        >
-          {`The records of ${clearable === 1 ? '1 cancelled or failed provisioning session' : `${clearable} cancelled and failed provisioning sessions`} are deleted for good, with their plans and reports.`}
-        </ConfirmDialog>
-      ) : null}
+    <>
+      {/* Outside the card: its answer says what was done on the machine, also when that was the last one (VM-2719). */}
       {removing ? <RemoveMachineDialog probe={removing} onClose={() => setRemoving(null)} /> : null}
-      <ul className="divide-y divide-bd">
-        {list.map((p) => {
-          const s = latest(p.id);
-          const active = s && !ENDED.has(s.status);
-          return (
-            <li
-              key={p.id}
-              {...(s ? rowProps() : {})}
-              className={`${s ? ROW : ''} flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 text-[13px]`}
-            >
-              {/* At least ~14rem for the name: on a phone the session link and button wrap below it (task 516); at
-                  most 24rem on wide screens so the pills stay next to the name, actions on the right (VM-703). */}
-              <div className="min-w-[min(100%,14rem)] flex-1 md:max-w-[24rem]">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="min-w-0 truncate font-[600]">{p.name}</span>
-                  <Pill tone={p.status === 'connected' ? 'green' : 'red'}>
-                    {p.status === 'connected' ? 'online' : 'offline'}
-                  </Pill>
-                </div>
-                <div className="truncate text-[12px] text-tx3">
-                  {p.inventory ? hardwareLine(p.inventory) : `${p.os} · ${p.arch}`} · {p.hostname}
-                </div>
-              </div>
-              {s ? (
-                <RowLink
-                  to={`/nodes/provisions/${s.id}`}
-                  className="flex items-center gap-2 text-[12px] text-tx2 hover:text-tx"
-                  aria-label={`Provisioning session of ${p.name}`}
-                >
-                  <Pill tone={provisionTone(s.status)}>{s.status.replace(/_/g, ' ')}</Pill>
-                  <AgentPill session={s} />
-                  {s.plan ? <span className="font-mono">{stepProgress(s.plan.steps)}</span> : null}
-                  <span className="text-blue">Open</span>
-                </RowLink>
-              ) : null}
-              <span className="ml-auto flex flex-wrap items-center gap-2">
-                {!active ? (
-                  <Button
-                    kind={s ? 'secondary' : 'primary'}
-                    disabled={start.isPending || p.status !== 'connected'}
-                    title={p.status !== 'connected' ? 'The probe is offline' : undefined}
-                    onClick={() => start.mutate(p.id)}
+      {list.length === 0 ? null : (
+        <Card>
+          <CardHeader
+            title="Machines being added"
+            right={
+              <span className="flex items-center gap-3">
+                {clearable ? (
+                  <button
+                    type="button"
+                    className="text-[12px] text-ac hover:underline disabled:opacity-50"
+                    onClick={() => {
+                      clear.reset();
+                      setClearing(true);
+                    }}
+                    title="Delete the cancelled and failed provisioning sessions"
                   >
-                    {s ? 'Provision again' : 'Start provisioning'}
-                  </Button>
+                    Clear {clearable} ended
+                  </button>
                 ) : null}
-                <Button onClick={() => setRemoving(p)} label={`Remove ${p.name}`}>
-                  Remove…
-                </Button>
+                <span className="font-mono">{list.length}</span>
               </span>
-            </li>
-          );
-        })}
-      </ul>
-    </Card>
+            }
+          />
+          {probes.error ? <Note tone="red">{`Could not refresh: ${errorMessage(probes.error)}`}</Note> : null}
+          {start.error ? <Note tone="red">{errorMessage(start.error)}</Note> : null}
+          {clearing ? (
+            <ConfirmDialog
+              title="Delete ended sessions?"
+              action="Delete"
+              pending={clear.isPending}
+              error={clear.error}
+              onConfirm={() => clear.mutate()}
+              onClose={() => setClearing(false)}
+            >
+              {`The records of ${clearable === 1 ? '1 cancelled or failed provisioning session' : `${clearable} cancelled and failed provisioning sessions`} are deleted for good, with their plans and reports.`}
+            </ConfirmDialog>
+          ) : null}
+          <ul className="divide-y divide-bd">
+            {list.map((p) => {
+              const s = latest(p.id);
+              const active = s && !ENDED.has(s.status);
+              return (
+                <li
+                  key={p.id}
+                  {...(s ? rowProps() : {})}
+                  className={`${s ? ROW : ''} flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 text-[13px]`}
+                >
+                  {/* At least ~14rem for the name: on a phone the session link and button wrap below it (task 516); at
+                  most 24rem on wide screens so the pills stay next to the name, actions on the right (VM-703). */}
+                  <div className="min-w-[min(100%,14rem)] flex-1 md:max-w-[24rem]">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="min-w-0 truncate font-[600]">{p.name}</span>
+                      <Pill tone={p.status === 'connected' ? 'green' : 'red'}>
+                        {p.status === 'connected' ? 'online' : 'offline'}
+                      </Pill>
+                    </div>
+                    <div className="truncate text-[12px] text-tx3">
+                      {p.inventory ? hardwareLine(p.inventory) : `${p.os} · ${p.arch}`} · {p.hostname}
+                    </div>
+                  </div>
+                  {s ? (
+                    <RowLink
+                      to={`/nodes/provisions/${s.id}`}
+                      className="flex items-center gap-2 text-[12px] text-tx2 hover:text-tx"
+                      aria-label={`Provisioning session of ${p.name}`}
+                    >
+                      <Pill tone={provisionTone(s.status)}>{s.status.replace(/_/g, ' ')}</Pill>
+                      <AgentPill session={s} />
+                      {s.plan ? <span className="font-mono">{stepProgress(s.plan.steps)}</span> : null}
+                      <span className="text-blue">Open</span>
+                    </RowLink>
+                  ) : null}
+                  <span className="ml-auto flex flex-wrap items-center gap-2">
+                    {!active ? (
+                      <Button
+                        kind={s ? 'secondary' : 'primary'}
+                        disabled={start.isPending || p.status !== 'connected'}
+                        title={p.status !== 'connected' ? 'The probe is offline' : undefined}
+                        onClick={() => start.mutate(p.id)}
+                      >
+                        {s ? 'Provision again' : 'Start provisioning'}
+                      </Button>
+                    ) : null}
+                    <Button onClick={() => setRemoving(p)} label={`Remove ${p.name}`}>
+                      Remove…
+                    </Button>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
+      )}
+    </>
   );
 }
 

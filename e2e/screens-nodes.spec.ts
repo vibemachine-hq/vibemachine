@@ -297,6 +297,12 @@ test('nodes: add a machine, provision it and remove one being added', { tag: '@s
         },
       });
       expect(reg.status()).toBe(201);
+      // The only machine on the list, the usual case: the answer stays when its removal empties the card (VM-2719).
+      await page.route('**/api/v1/probes?**', async (r) => {
+        const res = await r.fetch();
+        const body = (await res.json()) as { items: { name: string }[] };
+        await r.fulfill({ response: res, json: { ...body, items: body.items.filter((p) => p.name === name) } });
+      });
       await page.goto(`${base()}/nodes`);
       await settle(page);
       await page.getByRole('button', { name: `Remove ${name}` }).click();
@@ -309,9 +315,11 @@ test('nodes: add a machine, provision it and remove one being added', { tag: '@s
       await dialog.getByLabel('Machine name to confirm').fill(name);
       await check(page, w, info, 'remove-machine');
       await remove.click();
+      await expect(page.getByText('Machines being added', { exact: true })).toHaveCount(0);
       await expect(dialog.getByRole('status')).toContainText(`${name} removed: 0 provisioning sessions deleted.`);
       await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
       await expect(page.getByRole('button', { name: `Remove ${name}` })).toHaveCount(0);
+      await page.unroute('**/api/v1/probes?**');
       const probes = await api<{ items: { name: string }[] }>(page, '/probes');
       expect(probes.items.map((p) => p.name)).not.toContain(name);
     },
