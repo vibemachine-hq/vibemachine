@@ -3920,7 +3920,9 @@ event's `data.placement`.
   They become `git.workflow_run` events `{trusted: true, repo_id, repo, workflow, workflow_file?,
   branch, sha, conclusion, url, completed_at, failed_jobs, host_run_id, source webhook|poll}`, once per host run: from the
   `workflow_run` webhook (GitHub hooks subscribe to it) and, while a `ci:` follow-up waits, from polling the Actions API
-  every 2.5 min (no webhook needed; the token needs Actions read). What it refers to must
+  every 2.5 min (no webhook needed; the token needs Actions read): a pinned run by its id, a workflow named by its file
+  in that workflow's runs, one named otherwise in the runs of all workflows, all pages created since a day before the
+  follow-up (GitHub lists at most 1000; VM-2394). The poll records only runs something waits for. What it refers to must
   be of the session's project (the global controller: any), a time at most 30 days ahead (400 `invalid_spec`). The
   master checks the stored state on every event that can make one hold (run/task/inbox/job/pipeline/workflow-run events), at
   start and every 30 s, and a time before the next sweep gets a timer of its own; so a follow-up whose event happened
@@ -8113,7 +8115,8 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   (`pullOnly`) use `auth.extra.pull_secret` or go anonymous, never the write secret. Every registry use goes through the
   facet of its provider: `RegistryService.facet()` builds the config from the role's row (VM-1695; `registry.*` before)
   and its vault secrets (`builtin` → `vibemachine`, `gitea` → `gitea`, `external`
-  → the provider guessed from the host when it has an adapter, else `oci`), so run image pushes, node and join pulls,
+  → the row's own provider (`github` → GHCR; an `oci` row the one its host names) when it has an adapter, else `oci`,
+  VM-2393), so run image pushes, node and join pulls,
   `POST /registry/test` and the registry cleanup answer as before. The catalog caches auth per origin, scope **and
   credential** (two integrations on one registry never share a login). Registry contract suite
   (`packages/master/test/registry-contract.ts`, on top of the adapter contract): push a fixed tiny image with the
@@ -8142,10 +8145,11 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   built-in registry (`packages/master/test/fake-harbor.ts`) in the gate and live against a real Harbor when
   `VIBEM_IT_HARBOR_*` is set (wiring Harbor into the test kit: VM-1177).
 - **GHCR and Docker Hub (task VM-836)**: `ghcr` (github.com only; auth a **classic** GitHub token — fine-grained
-  tokens cannot use GitHub Packages and Test says so; setting `owner` = user or organisation, default the token's
-  login; capabilities from `X-OAuth-Scopes` on `/user`: `read:packages` → pull and catalog, `write:packages` → push
+  tokens cannot use GitHub Packages and Test says so; setting `owner` = user or organisation, default the
+  login name `auth.username`; the registry role needs one of the two; capabilities from `X-OAuth-Scopes` on `/user`: `read:packages` → pull and catalog, `write:packages` → push
   and pull, `delete:packages` → delete) — the `github` git adapter's registry facet is the same, so one GitHub
-  integration serves git and GHCR. ghcr.io has no `/v2/_catalog` and no manifest delete: the facet lists
+  integration serves git and GHCR (github.com only; not with a GitHub App: GHCR takes no installation tokens, so the
+  registry role refuses it, VM-2393). ghcr.io has no `/v2/_catalog` and no manifest delete: the facet lists
   `/orgs|users/<owner>/packages?package_type=container` and their versions (a version's `name` = the manifest
   digest, `metadata.container.tags`) and deletes a version there; manifests are read from ghcr.io. `dockerhub` (auth
   the Docker ID + an access token; setting `namespace`, default the Docker ID; images `docker.io/<ns>/…`, the
@@ -8379,7 +8383,8 @@ like `notifications.*`: a controller that could re-point a role could route code
   choice is in its Settings › Integrations. The issue intake (`integrations.issue_intake.*`) is on the Trackers tab and
   in the project's Integrations section. Neither is a row of the settings groups any more.
 - A role may name only an enabled integration of that kind allowed for the project (else 400 `not_allowed` /
-  `wrong_kind`); deleting or narrowing an integration that a role uses is refused (409 with the users), as git
+  `wrong_kind`), the `registry` role only one with all a registry needs (address, namespace, login; else 400
+  `incomplete` naming the setting, VM-2393); deleting or narrowing an integration that a role uses is refused (409 with the users), as git
   providers today.
 - A repo may override `repo_host` with `repo.host` (mixed projects, §17.33; not implemented yet: one provider per
   project); generic remotes keep `repo.credential`.

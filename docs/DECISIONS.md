@@ -6528,6 +6528,14 @@ wait for kept runs (that could take 36 h); the node just does not take them back
 plain cordon keeps its meaning (VM-959): the node goes on with its own sessions. A message from the owner still wakes a
 sleeping chat of an archived or done project; only the master's own wake-ups stop.
 
+### 2026-12-23 — A registry row is read by its own provider's rules (VM-2393)
+
+GHCR, Docker Hub and Harbor rows were read like a plain OCI registry (URL + `settings.namespace`) and could not be used.
+Host, namespace and login now follow the provider of the row; only `oci` rows are still guessed from the host. The
+`registry` role refuses a row that lacks one of them instead of failing at the first image. GHCR without `owner` and
+without a login name is refused too: asking GitHub for the token's login at every use would make the setting depend on
+the network. A GitHub App row is refused: GHCR takes no installation tokens, and its secret is the App's private key.
+
 ### 2026-12-23 — Backups of chosen parts have a retention of their own (VM-2384)
 
 `backups.keep` and the schedule counted every backup alike, so a daily copy of one part replaced the full ones. A backup
@@ -6535,3 +6543,11 @@ now counts as a scheduled one only when it holds every part a scheduled one woul
 again, apart. So up to twice `keep` directories may lie there. A guard keeps the newest backup of a part that no other
 kept one has: it covers a part that just appeared or a changed `backups.parts`, where older full backups count as
 partial. Parts switched off (transcripts, registry) are not guarded, or their large old copies would never go.
+
+### 2026-12-23 — The CI poll reads as far back as a run can have started (VM-2394)
+
+GitHub lists workflow runs by creation, so a long nightly ends behind the younger runs and never was among the 30 the poll
+read. It now reads all pages of the time window (at most 1000 runs, GitHub's own limit), only the workflow's own runs when
+it is named by its file, and a pinned run by its id. To keep the calls few it records only runs something waits for and
+asks for the failed jobs of those alone; before, other runs of the page were recorded too. Naming the file is the cheaper
+form on a busy repo.

@@ -225,6 +225,8 @@ export interface EventListFilter {
   task_id?: string;
   /** `seq > after_seq` (WS resume cursor). */
   after_seq?: number;
+  /** `data.host_run_id`: the events of one CI run (VM-2394). */
+  host_run_id?: string;
   limit?: number;
   /** Default `desc` (newest first); `asc` for replay. */
   order?: 'asc' | 'desc';
@@ -283,6 +285,9 @@ export function eventRepository({ db, newId, now }: RepoContext) {
               ? sql`(${events.actor} = ${filter.actor} OR ${prefixRange(events.actor, `${filter.actor}:`)})`
               : undefined,
             filter.after_seq !== undefined ? gt(events.seq, filter.after_seq) : undefined,
+            filter.host_run_id !== undefined
+              ? sql`json_extract(${events.data}, '$.host_run_id') = ${filter.host_run_id}`
+              : undefined,
             filter.without_progress
               ? sql`NOT (${events.type} = 'job.updated' AND coalesce(json_extract(${events.data}, '$.change'), '') = 'progress')`
               : undefined,

@@ -191,7 +191,7 @@ export class ChatFollowUps {
           .list({
             type: WORKFLOW_RUN_EVENT,
             project_id: w.project_id ?? projectId,
-            ...(w.ci_run ? {} : { since: createdAt }),
+            ...(w.ci_run ? { host_run_id: w.ci_run } : { since: createdAt }),
             order: w.ci_run ? 'desc' : 'asc',
             limit: 500,
           })
