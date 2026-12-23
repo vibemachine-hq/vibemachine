@@ -22,7 +22,9 @@ import {
   CONFIG_SYNC_PATH,
   ProjectYaml,
   changedConfigPaths,
+  migrateConfigLayer,
   resolveConfig,
+  storedAsPatch,
   validateConfigOverrides,
   type ConfigOverrides,
   type ConfigSyncStatus,
@@ -617,11 +619,13 @@ export class ConfigSync {
       const settings = this.settings(current);
       const before = this.dbDocument(current, settings.milestones);
       const changed: string[] = [];
-      // Config: a merge patch from the current overrides (config_sync stays) to the file's.
-      const patch = mergePatchBetween(before.config, doc.config);
+      // Config: a merge patch from the current overrides (config_sync stays) to the file's, retired keys (and nulls
+      // stored under them) read as their current form.
+      const config = migrateConfigLayer(doc.config).doc as Doc['config'];
+      const patch = mergePatchBetween(before.config, config);
       if (Object.keys(patch).length) {
         this.deps.config.patchProject(current, patch, rights.actor, undefined, {}, { owner: rights.owner });
-        changed.push(`config (${changedConfigPaths(before.config, doc.config).slice(0, 10).join(', ')})`);
+        changed.push(`config (${changedConfigPaths(before.config, config).slice(0, 10).join(', ')})`);
       }
       if (canonical(before.automations) !== canonical(doc.automations)) {
         if (!rights.owner) throw new HttpError(403, 'forbidden', 'automations change only with the owner’s approval');
@@ -830,7 +834,7 @@ export class ConfigSync {
 /** A sync problem shown in the status (not logged as a failure). */
 class SyncError extends Error {}
 
-/** RFC 7386 merge patch turning `from` into `to`. */
+/** Merge patch turning `from` into `to`: a removed key is null, a null of `to` is stored as such (VM-2246). */
 export function mergePatchBetween(from: Record<string, unknown>, to: Record<string, unknown>): JsonObject {
   const out: Record<string, unknown> = {};
   const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -841,7 +845,7 @@ export function mergePatchBetween(from: Record<string, unknown>, to: Record<stri
       const sub = mergePatchBetween(was, value);
       if (Object.keys(sub).length) out[key] = sub;
     } else if (canonical(was) !== canonical(value)) {
-      out[key] = value;
+      out[key] = storedAsPatch(value);
     }
   }
   return out as JsonObject;

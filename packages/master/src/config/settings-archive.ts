@@ -21,6 +21,7 @@ import {
   VERSION,
   migrateConfigLayer,
   parseExternalSecretRef,
+  storedAsPatch,
   type Integration,
   type IntegrationCreate,
   type JsonObject,
@@ -378,7 +379,7 @@ function withoutDanger(data: Row): Row {
   return withoutDangerKeys(data as JsonObject).doc as Row;
 }
 
-/** The JSON merge patch that turns `before` into `after` (only additions and changes: a merge never removes). */
+/** The JSON merge patch that turns `before` into `after` (only additions and changes: a merge never removes; nulls are kept). */
 function mergePatch(before: Row, after: Row): Row {
   const out: Row = {};
   for (const [k, v] of Object.entries(after)) {
@@ -386,7 +387,7 @@ function mergePatch(before: Row, after: Row): Row {
     if (isPlain(b) && isPlain(v)) {
       const sub = mergePatch(b, v);
       if (Object.keys(sub).length) out[k] = sub;
-    } else if (JSON.stringify(b) !== JSON.stringify(v)) out[k] = v;
+    } else if (JSON.stringify(b) !== JSON.stringify(v)) out[k] = storedAsPatch(v);
   }
   return out;
 }

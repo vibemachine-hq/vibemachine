@@ -222,6 +222,28 @@ describe('project templates', () => {
     expect(again.body.bundle).toEqual(saved.body.bundle);
   });
 
+  it('keeps settings the source project switched off (VM-2246)', async () => {
+    expect((await call('PATCH', '/config', { budget: { daily_usd: 5 } })).status).toBe(200);
+    const own = { budget: { daily_usd: { $null: true } }, workflow: { max_dev_runs: 4 } };
+    expect((await call('PATCH', '/projects/seed/config', own)).status).toBe(200);
+    expect((await call('POST', '/projects/seed/template', { name: 'base' })).status).toBe(201);
+    const made = await call<Project>('POST', '/projects', { name: 'Second', template: 'base' });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    expect(await config('second')).toMatchObject({ budget: { daily_usd: null }, workflow: { max_dev_runs: 4 } });
+    // Skills this master lacks: the config is applied again without them, the null still kept. A retired null
+    // (`tools.agent_policy`, VM-1732) is dropped and does not refuse the rest.
+    const bundle = { config: { ...own, budget: { daily_usd: null }, tools: { agent_policy: null } } };
+    const lacking = { config: { ...bundle.config, skills: { dev: ['not-here'] } } };
+    for (const [name, b] of Object.entries({ bundle, lacking })) {
+      const saved = await call('POST', '/templates', { name, bundle: b });
+      expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+      expect((await call('POST', '/projects', { name: `From ${name}`, template: name })).status).toBe(201);
+      const got = await config(`from-${name}`);
+      expect(got).toMatchObject({ budget: { daily_usd: null }, workflow: { max_dev_runs: 4 } });
+      expect(got.tools?.agent_policy).toBeUndefined();
+    }
+  });
+
   it('custom templates: create from a bundle, validation, no secret values, delete', async () => {
     const created = await call<ProjectTemplate>('POST', '/templates', {
       name: 'tiny',
