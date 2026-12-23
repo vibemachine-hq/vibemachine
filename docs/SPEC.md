@@ -1057,7 +1057,9 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
 - **Stale items** (task VM-934): an open item nobody needs any more is marked by the inbox sweep (`stale_reason`,
   `stale_at`): every linked task is done or cancelled; no linked task and the run that asked ended (not idle
   controller/chat sessions, not controller requests, not approvals whose gate has a `gate_hooks` entry: approving
-  them still calls the hook, VM-1807); or a question/decision repeats one answered in the project.
+  them still calls the hook, VM-1807); or a question/decision repeats one answered in the project (not a controller
+  request, nor one the master asks itself: runbooks that ask first, pause points, changed host keys, config sync). The
+  question of a pause point stays until it is answered or the project resumes, also with its tasks done (VM-2487).
   The mark goes away with the reason (a task reopened). `inbox.stale: auto` (default) resolves them with a note
   `inbox.stale_resolve_minutes` (default 60) after the mark, `mark` keeps them; the inbox header shows "N stale ·
   Clear" (`POST /inbox/stale/clear`), cards are dashed with the reason. System items never go stale.

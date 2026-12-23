@@ -6702,3 +6702,11 @@ The report is now recorded first. Which closes are still open is kept in memory,
 restart the link looks like one whose issue somebody reopened, which the sync must not close, and the task's note
 already asks for a close by hand. One issue's failure no longer ends the pass for the others; an unreachable host or a
 rate limit still does, or each issue would wait for its own timeout.
+
+### 2026-12-23 — The master's own questions are never repeats (VM-2487)
+
+The stale rules (VM-934) look at titles and linked tasks. A runbook that asks first asks the same question every week, and
+a pause point's question names tasks that are done by design, so both were closed after an hour with nobody told. The
+repeat rule now skips what the master files itself (`system`, `schedule:`, `runbook:`) and controller requests. The rule
+on closed tasks stays for the master's other items: one about a task is unneeded once the task is closed. Only the pause
+question is exempt from it; answering it or resuming the project ends it.
