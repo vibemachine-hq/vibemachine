@@ -2523,7 +2523,7 @@
   "priority": "1",
   "where": "packages/master/src/nodes/orphans.ts:92 (OrphanTracker.reason(): a run label without a run row means `run_unknown`; only terminals and scripts are excepted) and packages/node/src/docker/runtime.ts:902 (createHolder(): the shared container gets the run label `shared-controller-<project id>`)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/nsvc-shared-container-stopped-as-orphan.test.ts"
+   "packages/node/test/shared-container-orphan.test.ts"
   ],
   "fail": "AssertionError: expected { …(2) } to deeply equal { stopped: [], reasons: [ null ] }: the sweep stopped the shared container with reason `run_unknown`.\nControl: two sessions with a container each are left alone.",
   "reach": "1. The global controller runs on a Docker node, the default; Docker-in-run is off, also the default (with it each chat has its own container). 2. The first message starts the shared container. Its run label names the share, not a run. 3. The node reports its containers; the master finds no run with that id, notes the container as left behind and stops it ten minutes after it first saw it. 4. `docker stop` ends all sessions in it, idle or in the middle of a turn. A session stays open for 30 minutes after the last message by default, so every conversation of more than about ten minutes reaches this.",

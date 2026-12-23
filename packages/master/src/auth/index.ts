@@ -5,7 +5,7 @@ export { LoginRateLimiter, type LoginRateLimitOptions, type RateLimitDecision } 
 export {
   authorize,
   projectRestriction,
-  resolveTarget,
+  resolveTargets,
   scopeAllows,
   type AccessTarget,
   type RequestParts,

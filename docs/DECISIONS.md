@@ -6244,6 +6244,13 @@ the salvage of VM-2274. A node can run for weeks, so waiting for its next start 
 closed: the node tries again after a minute, which also covers a container that died before the commit, and then every
 hour. The close still succeeds for the owner; the inbox item says what is not saved yet.
 
+### 2026-12-23 — A request names one project (VM-2228)
+
+The route guard checks every project a request names (path, `?project=`, body `project_id`/`project`), not one of them.
+It does so for undeclared fields too, so a new route needs no list of its own. Query and body naming different projects
+is a 400 for every caller, the owner included: permissions, the trash freeze and the audit follow one project, which
+must be the one that changes. An object in the path still wins, as the handlers read it.
+
 ### 2026-12-23 — History reverts follow the rules of the entity's own route (VM-2230, VM-2345, VM-2346)
 
 `HistoryService` checks each restored entity before it writes: the capability of the entity's edit or delete route, the
