@@ -6730,6 +6730,12 @@ Docker should not be asked for ever. Lost host runs do not wait, since their tas
 uncommitted work still needs a container, so it is tried once more as soon as Docker answers. Where a runtime never
 answers, leftover session dirs stay: one may belong to a session the node cannot see.
 
+### 2026-12-23 — A chat that ends with an error commits its files too (VM-2499)
+
+Only sleep and a stop were covered; a Codex chat at its usage limit lost everything it had changed in that turn. Every
+end the owner did not ask for now commits first. A kill still gives the work up. Work runs that end `failed` or
+`limited` keep their rules: they are told to commit, and a run at a limit keeps its session.
+
 ### 2026-12-23 — An update plan does not wait for the session that asked for it (VM-2890)
 
 With one node the controller always works on the machine it wants to update, so its own turn refused every plan. Only the
