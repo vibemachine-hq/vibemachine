@@ -3,7 +3,7 @@
  * step named after it. Desktop only; the screen sweeps render every settings screen at both widths and themes.
  */
 import { expect, loadMs, test, type Page, type TestInfo } from './fixtures.js';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { accountAction, watch, settle, check, api, SHOTS, base, type Item, freshNode } from './helpers.js';
 
@@ -1025,6 +1025,49 @@ test('settings: about, updates and backups', async ({ page }, info) => {
       await page.reload();
       await expect(page.getByRole('alert').filter({ hasText: 'Only the owner sees and takes backups.' })).toBeVisible();
       await check(page, w, info, 'settings-backups-forbidden');
+    },
+  );
+
+  await step(
+    page,
+    'settings › updates & backups: export the settings, import the same file at 1280 and 390 px, nothing changes (VM-2823)',
+    async () => {
+      const w = watch(page);
+      const mode = (await api<{ ui_mode: string }>(page, '/preferences')).ui_mode;
+      await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode: 'expert' } });
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+        await page.goto(`${base()}/settings/updates`);
+        const card = page.getByTestId('move-master');
+        const exportButton = card.getByRole('button', { name: 'Export settings' });
+        const importButton = card.getByRole('button', { name: 'Import settings…' });
+        if (width === 390) {
+          for (const b of [exportButton, importButton])
+            expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        }
+        const downloading = page.waitForEvent('download');
+        await exportButton.click();
+        const file = await downloading;
+        expect(file.suggestedFilename()).toBe('vibemachine.vibem-settings.json');
+        await expect(card.getByRole('status')).toContainText('Secret values are not in it.');
+        await check(page, w, info, `settings-move-exported-${width}`);
+
+        await importButton.click();
+        const dialog = page.getByRole('dialog', { name: 'Import settings' });
+        await dialog.getByLabel('Settings file').setInputFiles({
+          name: file.suggestedFilename(),
+          mimeType: 'application/json',
+          buffer: readFileSync(await file.path()),
+        });
+        await expect(dialog.getByTestId('settings-plan')).toContainText('Nothing changes');
+        await expect(dialog.getByRole('button', { name: 'Import', exact: true })).toBeDisabled();
+        await check(page, w, info, `settings-move-plan-${width}`);
+        await dialog.getByRole('button', { name: 'Cancel' }).click();
+        await expect(dialog).toHaveCount(0);
+      }
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode: mode } });
+      expect(w.problems).toEqual([]);
     },
   );
 

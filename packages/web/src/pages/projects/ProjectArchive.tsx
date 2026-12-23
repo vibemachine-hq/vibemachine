@@ -57,16 +57,21 @@ export const PART_LABELS: Record<ProjectArchivePart, string> = {
 /** File name of a download: `<slug>.vibem-project.json`. */
 export const exportFileName = (slug: string) => `${slug}.vibem-project.json`;
 
-/** An archive file's bytes → the archive: gzip (the CLI's default `.json.gz`) is unpacked in the browser. */
-export async function readArchiveFile(bytes: Uint8Array): Promise<ProjectArchive> {
+/** A file's bytes → its JSON, unpacked first when it is gzip (the CLI's `.json.gz`); throws when it is neither. */
+export async function readJsonFile(bytes: Uint8Array): Promise<unknown> {
   let text: string;
   if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
     const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'));
     text = await new Response(stream).text();
   } else text = new TextDecoder().decode(bytes);
+  return JSON.parse(text) as unknown;
+}
+
+/** An archive file's bytes → the archive: gzip (the CLI's default `.json.gz`) is unpacked in the browser. */
+export async function readArchiveFile(bytes: Uint8Array): Promise<ProjectArchive> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text);
+    parsed = await readJsonFile(bytes);
   } catch {
     throw new Error('Not a project archive: neither JSON nor gzip-compressed JSON.');
   }
@@ -77,7 +82,8 @@ export async function readArchiveFile(bytes: Uint8Array): Promise<ProjectArchive
   return a as ProjectArchive;
 }
 
-function download(name: string, text: string) {
+/** Saves `text` as a file through the browser. */
+export function download(name: string, text: string) {
   const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
   const a = document.createElement('a');
   a.href = url;
