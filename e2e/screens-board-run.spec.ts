@@ -1118,7 +1118,12 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
     await dialog.getByLabel('Name').fill('claude-alt');
     await expect(dialog.getByRole('button', { name: 'Add account' })).toBeDisabled();
     await check(page, w, info, 'accounts-add-dialog');
+    // ✕ asks before it drops the typed name (VM-2585).
     await dialog.getByRole('button', { name: 'Close' }).last().click();
+    await page
+      .getByRole('dialog', { name: 'Discard what you typed?' })
+      .getByRole('button', { name: 'Discard', exact: true })
+      .click();
     await expect(dialog).toHaveCount(0);
   });
   await step(page, 'account plan: shown in place of "subscription", set in the Edit dialog (VM-970)', async () => {

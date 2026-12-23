@@ -155,6 +155,7 @@ function DeleteProjectDialog({ project, onClose }: { project: Project; onClose: 
                 Type <b className="font-mono text-tx">{project.slug}</b> to confirm
               </span>
               <input
+                data-discard-ok
                 aria-label="Project slug"
                 value={typed}
                 onChange={(e) => setTyped(e.target.value)}

@@ -9,13 +9,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { McpCheck, McpCheckList, McpServer, Secret, SecretInput } from '@vibem/shared';
 import { KeyRound, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { useModal } from '../../ui/useModal.js';
+import { isTopModal, useModal } from '../../ui/useModal.js';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
 import { ErrorLine, Note, Pill, toneVar } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
 import { useNodesQuery } from '../../ui/nodeDown.js';
 import { Button, Dialog, INPUT, Segmented } from '../controls.js';
+import { useDiscardGuard } from '../DiscardGuard.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { SecretField } from '../../ui/SecretField.js';
 import { fromError, fromMcpChecks, type ConnectionResult } from '../../ui/connectionTest.js';
@@ -82,23 +83,28 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
     queryFn: () => api.ops.getMcpChecks({ params: { name: server!.name } }) as Promise<McpCheckList>,
     enabled: !creating,
   });
-  const modalRoot = useRef<HTMLElement>(null);
-  // Focus in, Tab kept inside, the page behind inert, focus back on close (VM-2052).
-  useModal(modalRoot);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !removing && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, removing]);
-
-  const done = () => void qc.invalidateQueries({ queryKey: MCP_KEY });
-  const patch = server ? patchBody(form, server) : {};
-  // No node connected (VM-2098): the master would refuse the check (409), so the button says so up front instead.
-  const nodes = useNodesQuery();
-  const noNode = !!nodes.data && nodes.data.every((n) => n.connected_at === null);
   // The stored server is checked right after save (VM-2186, Test connection: test after save) instead of staying
   // "unchecked"; a failure stays in the drawer.
   const [afterSave, setAfterSave] = useState<{ name: string; result: ConnectionResult } | null>(null);
+  const modalRoot = useRef<HTMLElement>(null);
+  // Focus in, Tab kept inside, the page behind inert, focus back on close (VM-2052).
+  useModal(modalRoot);
+  const done = () => void qc.invalidateQueries({ queryKey: MCP_KEY });
+  const patch = server ? patchBody(form, server) : {};
+  // Saved, or saved with a failed check (`afterSave`): nothing is lost by closing (VM-2585).
+  const { requestClose, question } = useDiscardGuard({
+    dirty: !afterSave && (server ? Object.keys(patch).length > 0 : JSON.stringify(form) !== JSON.stringify(mcpForm())),
+    what: server ? `changes to ${server.name}` : 'the new MCP server',
+    onClose,
+  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && isTopModal(modalRoot.current) && requestClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [requestClose]);
+  // No node connected (VM-2098): the master would refuse the check (409), so the button says so up front instead.
+  const nodes = useNodesQuery();
+  const noNode = !!nodes.data && nodes.data.every((n) => n.connected_at === null);
   const save = useMutation({
     mutationFn: async () => {
       const saved = (
@@ -211,7 +217,7 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
         <button
           type="button"
           aria-label="Close"
-          onClick={onClose}
+          onClick={requestClose}
           className="flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
         >
           <X size={16} aria-hidden="true" />
@@ -503,7 +509,7 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
                   <span className="text-tx3">{problems[0]}</span>
                 ) : null}
               </span>
-              <Button onClick={onClose}>Cancel</Button>
+              <Button onClick={requestClose}>Cancel</Button>
               <Button type="submit" kind="primary" disabled={!dirty || problems.length > 0 || save.isPending}>
                 {save.isPending ? 'Saving…' : creating ? 'Add server' : 'Save'}
               </Button>
@@ -543,6 +549,7 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
           {del.error ? <ErrorLine className="mt-2">{errorMessage(del.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
+      {question}
     </aside>
   );
 }

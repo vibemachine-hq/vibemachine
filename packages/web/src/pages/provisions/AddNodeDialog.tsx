@@ -270,6 +270,7 @@ function Autonomous({ onClose }: { onClose: () => void }) {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Name (optional)"
+              data-discard-ok
               aria-label="Machine name"
               maxLength={100}
               className={nameInput}
@@ -434,6 +435,7 @@ function Manual() {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Token name (optional)"
+              data-discard-ok
               aria-label="Token name"
               maxLength={100}
               className={nameInput}
