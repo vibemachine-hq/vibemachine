@@ -2349,9 +2349,15 @@ test('shell: pins and sidebar order', { tag: '@smoke' }, async ({ page, browser 
         const saved = page.waitForResponse(
           (r) => r.url().endsWith('/api/v1/preferences') && r.request().method() === 'PATCH',
         );
-        await main().getByRole('switch', { name: 'Expert mode' }).click();
+        // VM-2740: the switch is in the menu at the bottom of the sidebar.
+        const menuButton = main().getByTestId('sidebar-menu-button');
+        const expertItem = main().getByRole('menuitemcheckbox', { name: 'Expert mode' });
+        await menuButton.click();
+        await expertItem.click();
         expect((await saved).ok()).toBe(true);
-        await expect(main().getByRole('switch', { name: 'Expert mode' })).toHaveAttribute('aria-checked', 'false');
+        if (!(await expertItem.isVisible())) await menuButton.click();
+        await expect(expertItem).toHaveAttribute('aria-checked', 'false');
+        await page.keyboard.press('Escape');
         for (const hidden of ['Pipelines', 'Nodes', 'Integrations', 'Inbox', 'Activity · Jobs · History']) {
           await expect(main().getByRole('link', { name: hidden, exact: true })).toHaveCount(0);
         }
