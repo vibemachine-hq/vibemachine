@@ -17,7 +17,7 @@ import type {
   Task,
 } from '@vibem/shared';
 import { useState } from 'react';
-import { api, errorMessage } from '../lib/api.js';
+import { ApiError, api, errorMessage } from '../lib/api.js';
 import { ago, fullTime } from '../ui/format.js';
 import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, type Tone } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
@@ -588,6 +588,27 @@ export function UndoTarget({ entity, id, label }: { entity: string; id: string; 
 
 const ACTION_TONE: Record<string, Tone> = { revert: 'blue', delete: 'red', skip: 'gray' };
 
+/** An undo plan on the page: the start of its range stays the one of the preview (VM-2543). */
+export type UndoPlan = HistoryUndoResult & { since: string; changed?: boolean };
+
+/** Previews what `actor` changed since `since`. */
+export async function previewUndo(actor: string, since: string): Promise<UndoPlan> {
+  const res = (await api.ops.undoHistory({ body: { actor, since, dry_run: true } })) as HistoryUndoResult;
+  return { ...res, since };
+}
+
+/** Undoes exactly the previewed plan; when it no longer holds, nothing is undone and the new plan comes back. */
+export async function applyUndo(actor: string, { since, plan }: UndoPlan): Promise<UndoPlan> {
+  try {
+    const res = (await api.ops.undoHistory({ body: { actor, since, plan, dry_run: false } })) as HistoryUndoResult;
+    return { ...res, since };
+  } catch (err) {
+    const reason = err instanceof ApiError ? (err.details as { reason?: string } | undefined)?.reason : undefined;
+    if (reason !== 'plan_changed') throw err;
+    return { ...(await previewUndo(actor, since)), changed: true };
+  }
+}
+
 function UndoCard() {
   const qc = useQueryClient();
   const activity = useQuery({
@@ -605,12 +626,11 @@ function UndoCard() {
   const actorName = (a: string) => actorLabel(a, automations.data ?? []);
   const [actor, setActor] = useState('owner');
   const [range, setRange] = useState<(typeof UNDO_RANGES)[number]['id']>('1h');
-  const [plan, setPlan] = useState<HistoryUndoResult | null>(null);
+  const [plan, setPlan] = useState<UndoPlan | null>(null);
   const [confirm, setConfirm] = useState(false);
   const since = () => new Date(Date.now() - UNDO_RANGES.find((r) => r.id === range)!.minutes * 60_000).toISOString();
   const run = useMutation({
-    mutationFn: (dry_run: boolean) =>
-      api.ops.undoHistory({ body: { actor, since: since(), dry_run } }) as Promise<HistoryUndoResult>,
+    mutationFn: (previewed: UndoPlan | null) => (previewed ? applyUndo(actor, previewed) : previewUndo(actor, since())),
     onSuccess: (res) => {
       setPlan(res);
       setConfirm(false);
@@ -669,13 +689,19 @@ function UndoCard() {
             ))}
           </select>
         </label>
-        <Button disabled={run.isPending} onClick={() => run.mutate(true)}>
+        <Button disabled={run.isPending} onClick={() => run.mutate(null)}>
           Preview
         </Button>
       </div>
       {run.error ? <ErrorLine className="px-4 pb-3 text-[12px]">{errorMessage(run.error)}</ErrorLine> : null}
       {plan ? (
         <div className="border-t border-bd">
+          {plan.changed ? (
+            <p role="status" className="px-4 pt-3 text-[12px] text-yellow">
+              The plan has changed since the preview, so nothing was undone. This is the new plan: check it before you
+              undo.
+            </p>
+          ) : null}
           <p className="px-4 pt-3 pb-1.5 text-[13px] font-semibold">
             {plan.dry_run
               ? `Preview · ${changes.length === 1 ? '1 change' : `${changes.length} changes`} will be reverted`
@@ -717,7 +743,7 @@ function UndoCard() {
           actions={
             <>
               <Button onClick={() => setConfirm(false)}>Cancel</Button>
-              <Button kind="danger" disabled={run.isPending} onClick={() => run.mutate(false)}>
+              <Button kind="danger" disabled={run.isPending} onClick={() => run.mutate(plan)}>
                 Undo
               </Button>
             </>

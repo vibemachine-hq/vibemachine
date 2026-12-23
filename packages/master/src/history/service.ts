@@ -2,6 +2,7 @@
  * Entity history, revert and undo (SPEC §17.18). Versions are recorded by the repositories; this service reads
  * them and applies old snapshots as new versions (never destructive) through one transaction with their events.
  */
+import { createHash } from 'node:crypto';
 import type {
   HistoryDiff,
   HistoryEntity,
@@ -463,7 +464,8 @@ export class HistoryService {
    * actor's first change in the range; entities the actor created are deleted (tasks, milestones). Entities changed
    * by someone else afterwards, or deleted since, are skipped, and so is what the caller may not change through the
    * entity's own route (config: also the per-key rules of `PATCH /config`, VM-2859).
-   * `dry_run` (default) only returns the plan.
+   * `dry_run` (default) only returns the plan. Applied with the `plan` of a preview (VM-2543), records written after
+   * the preview are left out, and nothing is undone (409) when an item would no longer do what the preview showed.
    */
   undo(input: HistoryUndo, grant: Grant | null, who: TaskActor): HistoryUndoResult {
     const dryRun = input.dry_run ?? true;
@@ -472,8 +474,10 @@ export class HistoryService {
     const revert = permissions?.override(permissions.subjectOf(grant), REVERT_CAPABILITY);
     if (revert?.entry.value === 'deny') throw permissionDenied(revert.entry);
     const own = grant ? projectRestriction(grant) : null;
+    const seen = input.plan ? Number(input.plan.split('.')[0]) : this.repos.history.lastSeq();
     const first = new Map<string, ReturnType<Repos['history']['byActor']>[number]>();
     for (const rec of this.repos.history.byActor(input.actor, input.since, input.until)) {
+      if (rec.seq > seen) continue;
       if (own !== null && rec.project_id !== own) continue;
       const key = `${rec.entity}\u0000${rec.entity_id}`;
       if (!first.has(key)) first.set(key, rec);
@@ -482,7 +486,7 @@ export class HistoryService {
       const recs = [...first.values()];
       // Judged before anything is written: what the undo itself changes (a parent that completes) is no later change.
       const laterOf = new Map(recs.map((rec) => [rec, this.repos.history.after(rec.entity, rec.entity_id, rec.seq)]));
-      const decide = (rec: (typeof recs)[number]): Undone => {
+      const decide = (rec: (typeof recs)[number], preview = dryRun): Undone => {
         const later = laterOf.get(rec)!;
         const label = historyLabel(rec.entity, (later.at(-1) ?? rec).data);
         const base = { entity: rec.entity, entity_id: rec.entity_id, ...(label ? { label } : {}), applied: false };
@@ -502,7 +506,7 @@ export class HistoryService {
           } catch (err) {
             // Only the owner can confirm a dangerous grant (`confirm_danger`); for anyone else it is a refusal.
             if (err instanceof AskRequired || (grant?.kind === 'owner' && isDangerousGrant(err))) {
-              if (!dryRun) throw err;
+              if (!preview) throw err;
               return { asks: err.message };
             }
             if (err instanceof HttpError) return { refused: err.message };
@@ -542,6 +546,20 @@ export class HistoryService {
           previous,
         };
       };
+      // What the plan does and on top of which version: a later change to one of its entities makes it another plan.
+      const steps = recs.flatMap((rec) => {
+        const { item } = decide(rec, true);
+        const last = laterOf.get(rec)!.at(-1) ?? rec;
+        return item.action === 'skip'
+          ? []
+          : [[item.entity, item.entity_id, item.action, item.to_version ?? null, last.seq]];
+      });
+      const plan = `${seen}.${createHash('sha256').update(JSON.stringify(steps)).digest('hex').slice(0, 32)}`;
+      if (input.plan && input.plan !== plan) {
+        throw HttpError.conflict('the plan has changed since the preview; nothing was undone', {
+          reason: 'plan_changed',
+        });
+      }
       // Tasks are decided first: a restored link is judged by the links the other tasks of this undo get back, not by
       // the ones they still have, so the order of the items does not matter.
       const tasks = new Map(recs.filter((rec) => rec.entity === 'task').map((rec) => [rec, decide(rec)]));
@@ -553,7 +571,7 @@ export class HistoryService {
           planned.set(rec.entity_id, { depends_on: depends_on ?? [], parent_id: parent_id ?? null });
         }
       }
-      return recs.map((rec) => {
+      const items = recs.map((rec) => {
         const { item, remove, previous } = tasks.get(rec) ?? decide(rec);
         if (dryRun) return item;
         planned.delete(rec.entity_id);
@@ -564,8 +582,9 @@ export class HistoryService {
         }
         return item;
       });
+      return { dry_run: dryRun, plan, items };
     };
-    return { dry_run: dryRun, items: dryRun ? run() : this.atomic(run) };
+    return dryRun ? run() : this.atomic(run);
   }
 
   private remove(entity: 'task' | 'milestone', id: string, who: TaskActor): void {

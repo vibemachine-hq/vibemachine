@@ -78,6 +78,16 @@ export function historyRepository({ db, now, actor }: RepoContext & { actor?: ()
         .get() as HistoryRecord | undefined;
     },
 
+    /** The newest record's `seq` (0 without records). */
+    lastSeq(): number {
+      return (
+        db
+          .select({ seq: max(entityHistory.seq) })
+          .from(entityHistory)
+          .get()?.seq ?? 0
+      );
+    },
+
     /** Records written by `actor` in [since, until], oldest first. */
     byActor(actorName: string, since: string, until?: string): HistoryRecord[] {
       return db

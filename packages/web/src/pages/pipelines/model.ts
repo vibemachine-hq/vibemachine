@@ -261,8 +261,9 @@ export function yamlDoc(d: Draft): Record<string, unknown> {
   return doc;
 }
 
-/** Whether two drafts send the same definition. */
+/** Whether two drafts save the same; one with a line that cannot be read (VM-2580) is an edit of its own. */
 export function sameDraft(a: Draft, b: Draft): boolean {
+  if (a !== b && (lineProblems(a).length || lineProblems(b).length)) return false;
   return JSON.stringify(saveBody(a)) === JSON.stringify(saveBody(b));
 }
 
@@ -278,16 +279,65 @@ export function moveItem<T>(items: readonly T[], from: number, to: number): T[] 
 
 // ── key=value text ───────────────────────────────────────────────────────────
 
-/** `KEY=value` lines → a record (blank lines and lines without `=` are skipped; the first `=` splits). */
-export function parseKv(text: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const line of text.split('\n')) {
-    const i = line.indexOf('=');
-    if (i <= 0) continue;
-    const k = line.slice(0, i).trim();
-    if (k) out[k] = line.slice(i + 1);
+/**
+ * The text a record was parsed from and its first line that cannot be read (VM-2580). Kept beside the record, so it
+ * goes where the draft carries the record (a step that is closed or moved, the Runs tab) and never into the saved body.
+ */
+const typed = new WeakMap<object, { text: string; problem: string | null }>();
+
+/** Parses each non-blank line with `read`, which stores it or returns what is wrong with it. */
+function parseLines<T extends object>(text: string, out: T, read: (line: string, out: T) => string | null): T {
+  let problem: string | null = null;
+  for (const [i, line] of text.split('\n').entries()) {
+    if (!line.trim()) continue;
+    const wrong = read(line, out);
+    if (wrong) problem ??= `Line ${i + 1}: ${wrong}`;
+  }
+  typed.set(out, { text, problem });
+  return out;
+}
+
+/** What is wrong with the text a record was typed as: `Line 1: write KEY=value`; null = every line was read. */
+export function linesProblem(rec: object | undefined): string | null {
+  return (rec && typed.get(rec)?.problem) ?? null;
+}
+
+/** The text of a record as it was typed, else as `format` writes it. */
+export function linesText<T extends object>(rec: T | undefined, format: (rec: T | undefined) => string): string {
+  return (rec && typed.get(rec)?.text) ?? format(rec);
+}
+
+/** Every field of the draft with a line that cannot be read, named as in the form: Save waits for them. */
+export function lineProblems(d: Draft): string[] {
+  const out: string[] = [];
+  const add = (field: string, rec: object | undefined) => {
+    const p = linesProblem(rec);
+    if (p) out.push(`${field}, ${p.charAt(0).toLowerCase()}${p.slice(1)}`);
+  };
+  add('Conditions', d.rules?.if);
+  add('Variables', d.vars);
+  for (const [kind, steps] of [
+    ['Step', d.steps],
+    ['Rollback step', d.rollback_steps],
+  ] as const) {
+    for (const [i, s] of steps.entries()) {
+      const name = `${kind} ${s.name || i + 1}`;
+      add(`${name}: Headers`, targetSettings(s.target).headers as object | undefined);
+      add(`${name}: Env`, s.env);
+    }
   }
   return out;
+}
+
+/** `KEY=value` lines → a record (the first `=` splits); a line without a key and `=` is its {@link linesProblem}. */
+export function parseKv(text: string): Record<string, string> {
+  return parseLines<Record<string, string>>(text, {}, (line, out) => {
+    const i = line.indexOf('=');
+    const k = line.slice(0, Math.max(0, i)).trim();
+    if (!k) return 'write KEY=value';
+    out[k] = line.slice(i + 1);
+    return null;
+  });
 }
 
 export function kvText(rec: Record<string, string> | undefined): string {
@@ -306,17 +356,15 @@ export function parseList(text: string): string[] {
 
 /** HTTP headers as `Name: value` lines; `secret:NAME` stands for a vault secret reference. */
 export function parseHeaders(text: string): Record<string, string | { secret: string }> {
-  const out: Record<string, string | { secret: string }> = {};
-  for (const line of text.split('\n')) {
+  return parseLines<Record<string, string | { secret: string }>>(text, {}, (line, out) => {
     const i = line.indexOf(':');
-    if (i <= 0) continue;
-    const k = line.slice(0, i).trim();
+    const k = line.slice(0, Math.max(0, i)).trim();
     const v = line.slice(i + 1).trim();
-    if (!k) continue;
+    if (!k) return 'write Name: value';
     const m = /^secret:([A-Za-z0-9_.-]+)$/.exec(v);
     out[k] = m ? { secret: m[1]! } : v;
-  }
-  return out;
+    return null;
+  });
 }
 
 export function headersText(h: Record<string, string | { secret: string }> | undefined): string {
@@ -327,19 +375,16 @@ export function headersText(h: Record<string, string | { secret: string }> | und
 
 /** Conditions (`if`) as `path = value` lines; `a, b` is a list of values; numbers, true/false and null typed. */
 export function parseConditions(text: string): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
   const scalar = (s: string): unknown =>
     s === 'true' ? true : s === 'false' ? false : s === 'null' ? null : /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : s;
-  for (const line of text.split('\n')) {
-    const i = line.indexOf('=');
-    if (i <= 0) continue;
-    const k = line.slice(0, i).trim();
-    const raw = line.slice(i + 1).trim();
-    if (!k) continue;
-    const parts = raw.split(',').map((s) => s.trim());
-    out[k] = parts.length > 1 ? parts.filter(Boolean).map(scalar) : scalar(raw);
-  }
-  return out;
+  return parseLines<Record<string, unknown>>(text, {}, (line, out) => {
+    const m = /^\s*([^\s=]+)\s*=(.*)$/.exec(line);
+    if (!m) return 'write path = value (e.g. data.branch = main)';
+    const parts = m[2]!.split(',').map((s) => s.trim());
+    if (parts.includes('')) return `${m[1]} needs a value (e.g. ${m[1]} = main)`;
+    out[m[1]!] = parts.length > 1 ? parts.map(scalar) : scalar(parts[0]!);
+    return null;
+  });
 }
 
 export function conditionsText(rec: Record<string, unknown> | undefined): string {

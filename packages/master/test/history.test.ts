@@ -146,6 +146,45 @@ describe('undo by actor and time range', () => {
     expect(plan[gone.id]).toMatchObject({ action: 'skip', reason: 'deleted', label: `${gone.key} · temp task` });
   });
 
+  describe('applying the plan of a preview (VM-2543)', () => {
+    const since = '2000-01-01T00:00:00.000Z';
+    const post = (path: string, body: object) => call<Task>('POST', path, body, ctl).then((r) => r.body);
+    const undo = (extra: object = {}) =>
+      call<HistoryUndoResult>('POST', '/history/undo', { actor: ctlActor, since, ...extra });
+    let edited: Task;
+    beforeEach(async () => {
+      edited = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'original' })).body;
+      await call('PATCH', `/tasks/${edited.key}`, { title: 'first edit' }, ctl);
+    });
+
+    it('leaves out what the actor did after the preview', async () => {
+      const { plan, items } = (await undo()).body;
+      const later = await post('/projects/sync-music/tasks', { title: 'after the preview' });
+      const done = await undo({ plan, dry_run: false });
+      expect(done.status).toBe(200);
+      expect(done.body.items).toEqual(items.map((i) => ({ ...i, applied: true })));
+      expect((await call<Task>('GET', `/tasks/${edited.key}`)).body.title).toBe('original');
+      expect((await call<Task>('GET', `/tasks/${later.key}`)).body.title).toBe('after the preview');
+    });
+
+    it.each(['the actor', 'someone else'])('undoes nothing when %s changed a previewed task since', async (by) => {
+      const created = await post('/projects/sync-music/tasks', { title: 'spam' });
+      const { plan } = (await undo()).body;
+      await call('PATCH', `/tasks/${edited.key}`, { title: 'second edit' }, by === 'the actor' ? ctl : owner);
+      const refused = await call('POST', '/history/undo', { actor: ctlActor, since, plan, dry_run: false });
+      expect(refused).toMatchObject({
+        status: 409,
+        body: { error: { code: 'conflict', details: { reason: 'plan_changed' } } },
+      });
+      expect((await call<Task>('GET', `/tasks/${edited.key}`)).body.title).toBe('second edit');
+      expect((await call('GET', `/tasks/${created.key}`)).status).toBe(200);
+      const next = (await undo()).body;
+      expect(next.plan).not.toBe(plan);
+      expect((await undo({ plan: next.plan, dry_run: false })).status).toBe(200);
+      expect((await call('GET', `/tasks/${created.key}`)).status).toBe(404);
+    });
+  });
+
   it('undo needs the owner or a global controller', async () => {
     const r = await call('POST', '/history/undo', { actor: 'owner', since: '2026-01-01T00:00:00.000Z' }, ctl);
     expect(r.status).toBe(403);

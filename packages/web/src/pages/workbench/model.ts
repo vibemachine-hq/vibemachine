@@ -65,6 +65,19 @@ export function sourceQuery(s: Pick<FilesState, 'repo' | 'run' | 'ref'>): Record
   return q;
 }
 
+/** The Source select's value for a typed ref (with its field). */
+export const OTHER_REF = 'other';
+
+/**
+ * What the Source select shows: a run, a listed branch, or {@link OTHER_REF} for any other ref. `typing` = the owner
+ * chose "Other ref…" and has not opened one yet; the files stay on the current source meanwhile (VM-2579).
+ */
+export function sourceValue(s: Pick<FilesState, 'run' | 'ref'>, branches: readonly string[], typing: boolean): string {
+  if (typing) return OTHER_REF;
+  if (s.run) return `run:${s.run}`;
+  return s.ref && !branches.includes(s.ref) ? OTHER_REF : (s.ref ?? '');
+}
+
 /** The repo the pane shows: the named one, else the workspace repo, else the first repo of any role (VM-694). */
 export function shownRepo<R extends Pick<Repo, 'name' | 'role'>>(repos: readonly R[], name: string | null): R | null {
   return repos.find((r) => r.name === name) ?? repos.find((r) => r.role === 'workspace') ?? repos[0] ?? null;

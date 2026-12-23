@@ -16,6 +16,9 @@ import {
   headersText,
   isActiveRun,
   kvText,
+  lineProblems,
+  linesProblem,
+  linesText,
   moveItem,
   newStep,
   runTriggerTask,
@@ -172,6 +175,39 @@ describe('pipelines page model (VM-990)', () => {
     const c = parseConditions('data.to = verified, done\ndata.n = 3\ndata.ok = true\ndata.x = null');
     expect(c).toEqual({ 'data.to': ['verified', 'done'], 'data.n': 3, 'data.ok': true, 'data.x': null });
     expect(conditionsText(c)).toBe('data.to = verified, done\ndata.n = 3\ndata.ok = true\ndata.x = null');
+  });
+
+  it('names the first line it cannot read and keeps the typed text (VM-2580)', () => {
+    expect(linesProblem(parseConditions('data.branch: main'))).toMatch(/^Line 1: write path = value/);
+    expect(linesProblem(parseConditions('data.to = done\n\ndata.n ='))).toMatch(/^Line 3: data.n needs a value/);
+    expect(linesProblem(parseConditions('data.to = a,'))).toMatch(/needs a value/);
+    expect(linesProblem(parseKv('A=1\nREGION eu-west-1'))).toBe('Line 2: write KEY=value');
+    expect(linesProblem(parseKv('=v'))).toBe('Line 1: write KEY=value');
+    expect(linesProblem(parseHeaders('Accept json'))).toBe('Line 1: write Name: value');
+    expect(linesProblem(parseKv('A=1\n\nB=\n'))).toBeNull();
+    expect(linesProblem({ A: '1' })).toBeNull();
+    expect(linesProblem(undefined)).toBeNull();
+    expect(linesText(parseKv('A=1\nREGION eu'), kvText)).toBe('A=1\nREGION eu');
+    expect(linesText({ A: '1' }, kvText)).toBe('A=1');
+  });
+
+  it('a draft lists its unreadable lines, also of steps, and counts as edited (VM-2580)', () => {
+    const d = draftOf(pipeline);
+    expect(lineProblems(d)).toEqual([]);
+    const bad = {
+      ...d,
+      vars: parseKv(`${kvText(d.vars)}\nREGION eu`),
+      rules: { ...d.rules, if: parseConditions('data.branch: main') as never },
+      steps: d.steps.map((s, i) => (i === 0 ? { ...s, env: parseKv('nope') } : s)),
+    };
+    expect(sameDraft(bad, d)).toBe(false);
+    expect(lineProblems(bad)).toEqual([
+      'Conditions, line 1: write path = value (e.g. data.branch = main)',
+      expect.stringMatching(/^Variables, line \d+: write KEY=value$/),
+      `Step ${d.steps[0]!.name}: Env, line 1: write KEY=value`,
+    ]);
+    // The problem moves with its step.
+    expect(lineProblems({ ...bad, steps: moveItem(bad.steps, 0, 1) })).toHaveLength(3);
   });
 
   it('summarises triggers and steps in one line', () => {
