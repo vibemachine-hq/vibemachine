@@ -345,7 +345,7 @@ export function RunsPage({ project }: { project: Project }) {
           <HeldItems count={live.held} onShow={live.release} noun={live.held === 1 ? 'new run' : 'new runs'} />
           <Card className="max-md:hidden">
             <div className="overflow-x-auto">
-              <table className="w-full text-start text-[13px]">
+              <table className="w-full text-[13px]">
                 <thead className="text-[12px] text-tx3">
                   <tr className="border-b border-bd">
                     {columns.map((k) => (

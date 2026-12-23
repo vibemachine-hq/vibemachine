@@ -93,6 +93,12 @@ body,
   input[type='range'] {
     accent-color: var(--ac);
   }
+
+  /* Headers stand on the side of their cells (VM-2737): browsers centre a th whose row or table is text-align: start.
+     Number columns add text-right, columns of centred controls text-center, on the th itself. */
+  th {
+    text-align: start;
+  }
 }
 
 body {

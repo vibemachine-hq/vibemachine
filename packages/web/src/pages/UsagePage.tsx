@@ -901,7 +901,7 @@ const BREAKDOWN_LABEL: Record<UsageBreakdown, string> = {
   task: 'Tasks',
 };
 
-const TH = 'px-3 py-2 text-start text-[12px] font-medium text-tx3';
+const TH = 'px-3 py-2 text-[12px] font-medium text-tx3';
 // Phones: 44 px rows, so each row's link keeps its whole VM-367 hit area (VM-1872).
 const TD = 'px-3 py-2 align-middle max-md:py-3.5';
 const NUM = 'text-right font-mono tabular-nums';
@@ -1050,7 +1050,7 @@ function Breakdown({
               <tr className="border-b border-bd">
                 <th className={`${TH} w-auto`}>{BREAKDOWN_LABEL[breakdown].slice(0, -1)}</th>
                 <th className={`${TH} w-[64px] text-right max-md:w-[48px] max-md:px-1.5`}>Runs</th>
-                {simple ? null : <th className={`${TH} w-[84px] text-right max-md:hidden`}>Succeeded</th>}
+                {simple ? null : <th className={`${TH} w-[92px] text-right max-md:hidden`}>Succeeded</th>}
                 {simple ? null : <th className={`${TH} w-[84px] text-right max-md:hidden`}>Tokens</th>}
                 <th className={`${TH} w-[84px] text-right max-md:w-[68px] max-md:px-1.5`}>Cost</th>
                 {simple ? null : (

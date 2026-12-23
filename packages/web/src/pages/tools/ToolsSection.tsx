@@ -624,7 +624,7 @@ function VersionMatrix({
     <div className="overflow-x-auto">
       <table className="w-full min-w-[560px] text-[13px]" aria-label="Versions by node">
         <thead>
-          <tr className="border-b border-bd text-start text-[11px] tracking-[.04em] text-tx3 uppercase">
+          <tr className="border-b border-bd text-[11px] tracking-[.04em] text-tx3 uppercase">
             <th className="px-4 py-2 font-semibold">Tool</th>
             {states.refs.map((n) => (
               <th key={n.id} className="px-2 py-2 font-mono font-semibold normal-case">

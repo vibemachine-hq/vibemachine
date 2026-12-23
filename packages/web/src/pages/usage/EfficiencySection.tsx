@@ -612,6 +612,6 @@ function RunEnds({ e }: { e: UsageEfficiency }) {
   );
 }
 
-const TH = 'px-2 py-1.5 text-start text-[12px] font-medium text-tx3';
+const TH = 'px-2 py-1.5 text-[12px] font-medium text-tx3';
 const TD = 'px-2 py-1.5 align-middle';
 const NUM = 'text-right font-mono tabular-nums';
