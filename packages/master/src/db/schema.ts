@@ -1124,6 +1124,28 @@ export const controllerPending = sqliteTable(
 );
 
 /**
+ * What a controller session's turn got and has not finished yet (VM-2354): kept until the turn ends well, so a turn that
+ * fails on the usage limit gives its messages back to `controller_pending`, after a master restart too.
+ */
+export const controllerTurnInputs = sqliteTable(
+  'controller_turn_inputs',
+  {
+    id: text('id').primaryKey(),
+    run_id: text('run_id')
+      .notNull()
+      .references(() => runs.id, { onDelete: 'cascade' }),
+    /** The `run.input` it went in as; messages delivered as one text share it. */
+    input_id: text('input_id'),
+    text: text('text').notNull(),
+    actor: text('actor').notNull(),
+    inbox_item_id: text('inbox_item_id'),
+    via: text('via'),
+    created_at: text('created_at').notNull(),
+  },
+  (t) => [index('controller_turn_inputs_run_idx').on(t.run_id)],
+);
+
+/**
  * The global controller's extra chats (VM-2120): up to `CONTROLLER_CHAT_LIMIT` open chats with the main chat (which has
  * no row: its runs have `chat_id` null). Each is its own chain of controller sessions; closing one ends its session.
  */

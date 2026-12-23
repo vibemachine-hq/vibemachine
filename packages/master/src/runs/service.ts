@@ -217,7 +217,12 @@ export interface RunDispatcher {
 export interface RunServiceOptions {
   db: Pick<MasterDatabase, 'transaction'>;
   repos: Pick<Repositories, 'runs' | 'projects' | 'tasks' | 'nodes' | 'config'> &
-    Partial<Pick<Repositories, 'repos' | 'devices' | 'events' | 'accounts' | 'controllerPending' | 'apiTokens'>>;
+    Partial<
+      Pick<
+        Repositories,
+        'repos' | 'devices' | 'events' | 'accounts' | 'controllerPending' | 'controllerTurnInputs' | 'apiTokens'
+      >
+    >;
   accounts?: Pick<AccountService, 'select'> & Partial<Pick<AccountService, 'explain' | 'choose' | 'providerFor'>>;
   events?: EventBus;
   /** Nodes with a live channel (default: every `ready` node). */
@@ -348,6 +353,8 @@ interface HeldInput {
   created_at: string;
   /** The channel it came through (VM-2339). */
   via?: string | null;
+  /** The messages in it, for the controller queue (VM-2354): several when held ones went in with a new one. */
+  turn: TurnMessage[];
 }
 
 /** What a session was woken with: goes to a fresh session when the old one cannot go on. */
@@ -356,6 +363,7 @@ interface WakeMessage {
   actor: string;
   attachments: AttachmentInput[];
   via?: string | null;
+  turn: TurnMessage[];
 }
 
 /**
@@ -365,6 +373,23 @@ interface WakeMessage {
 export const QUEUED_SEPARATOR = '\n\n---\n\n';
 export function joinQueued(texts: readonly string[]): string {
   return texts.join(QUEUED_SEPARATOR);
+}
+
+/**
+ * Whether the session's CLI runs this input as its compaction command (VM-2352): it takes everything after `/compact`
+ * as instructions for the summary, so the command never shares an input with a message.
+ */
+function isCompactInput(provider: string, text: string): boolean {
+  return COMPACT_PROVIDERS.has(provider) && /^\s*\/compact(?:\s|$)/.test(text);
+}
+
+/**
+ * How many of the waiting messages go in as the next input (VM-2352): all of them, unless a `/compact` waits — the
+ * messages before it, then the command alone, then the rest, each at the end of the turn before.
+ */
+function nextInputCount(provider: string, texts: readonly string[]): number {
+  const at = texts.findIndex((t) => isCompactInput(provider, t));
+  return at < 0 ? texts.length : Math.max(at, 1);
 }
 
 /** Held messages' stored files as message attachments for a fresh session (VM-1297). */
@@ -453,11 +478,6 @@ export class RunService {
   /** The latest delivered/dropped messages per run (task VM-172; in memory, bounded). */
   private readonly inputHistory = new Map<string, RunInputRecord[]>();
 
-  /**
-   * What each controller session got in its current turn (task VM-645): a turn that fails on a usage limit puts these
-   * back into the persisted controller queue; a turn that ends well forgets them.
-   */
-  private readonly turnInputs = new Map<string, TurnMessage[]>();
   /** The controller queue's delivery timer (task VM-645); only armed once {@link startPendingDelivery} ran. */
   private pendingTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingArmed = false;
@@ -688,6 +708,8 @@ export class RunService {
         preamble?: string;
         /** The global controller chat a controller session belongs to (VM-2120); null/absent = the main chat. */
         chat?: string | null;
+        /** The messages in `message` (VM-2354); absent = it is one. */
+        turn?: TurnMessage[];
       };
       /** The scheduler's lane for this dev run (null = the main stream); wins over `body.lane`. */
       lane?: Lane | null;
@@ -1195,6 +1217,13 @@ export class RunService {
         dropped_at: null,
         drop_reason: null,
       });
+      this.turnGot(
+        run,
+        inputId,
+        interactive.turn ?? [
+          this.turnMessage(interactive.message ?? '', actor, interactive.attachments, { meta: interactive.meta }),
+        ],
+      );
       this.opts.events?.publish({
         type: 'run.input',
         actor,
@@ -2136,6 +2165,8 @@ export class RunService {
     meta?: JsonObject,
     /** The message's id, given by the caller (an edited message, VM-1415); else a new one. */
     presetId?: string,
+    /** The messages in `text` (VM-2354); absent = it is one. */
+    turn: TurnMessage[] = [this.turnMessage(text, actor, attachments, { meta })],
   ): Promise<Run> {
     if (run.mode !== 'controller' && run.mode !== 'chat' && !run.takeover) {
       throw HttpError.conflict(
@@ -2158,7 +2189,7 @@ export class RunService {
     if (run.status === 'idle' && run.session_ref) {
       const blocker = this.wakeBlocker(run);
       if (blocker) {
-        const message = { text, actor, attachments: stored ? [] : attachments, via: viaOf(meta) };
+        const message = { text, actor, attachments: stored ? [] : attachments, via: viaOf(meta), turn };
         return this.wakeElsewhere(run, blocker, message);
       }
     }
@@ -2198,6 +2229,7 @@ export class RunService {
         try {
           await dispatcher.input(run, message, ...files);
           this.busy.add(run.id);
+          this.turnGot(run, id, turn);
         } catch (err) {
           if (!(err instanceof HttpError && RESUMABLE_REFUSAL.test(err.message))) throw err;
           queued = true;
@@ -2210,6 +2242,13 @@ export class RunService {
           reason: 'no_session',
         });
       }
+    }
+    // Messages still held from a resume that failed and this one do not fit one input (a `/compact` among them,
+    // VM-2352): it queues behind them, and the queue resumes the session below, one input per turn.
+    const waiting = stored ? [] : (this.queuedInput.get(run.id) ?? []).map((m) => m.text);
+    if (run.status === 'idle' && nextInputCount(run.provider, [...waiting, message]) <= waiting.length) {
+      queued = true;
+    } else if (run.status === 'idle') {
       this.opts.repos.runs.update(run.id, { status: 'starting', reason: null });
       // Messages still held from a resume that failed go in first, in order (VM-1297, VM-172).
       const held = stored ? [] : this.takeHeld(run.id);
@@ -2222,6 +2261,9 @@ export class RunService {
           ...(resumeFiles.length ? [resumeFiles] : []),
         );
         this.busy.add(run.id);
+        for (const m of held) this.turnGot(run, m.id, m.turn);
+        // Queued messages (`stored`) are recorded with their own ids by the caller.
+        if (!stored) this.turnGot(run, id, turn);
         // Kept until the session's next turn starts: a lost conversation continues in a fresh session (VM-252).
         // Queued messages (`stored`) were stored already; their text carries the notes about their files.
         this.resumedWith.set(run.id, {
@@ -2229,6 +2271,7 @@ export class RunService {
           actor,
           attachments: [...heldAsMessageAttachments(held), ...(stored ? [] : attachments)],
           via: viaOf(meta) ?? viaOf(viaMeta(held)),
+          turn: [...held.flatMap((m) => m.turn), ...turn],
         });
         this.resumeLost.delete(run.id);
         if (held.length) {
@@ -2259,7 +2302,7 @@ export class RunService {
     const at = new Date(this.now()).toISOString();
     if (queued) {
       const list = this.queuedInput.get(run.id) ?? [];
-      list.push({ id, text: message, actor, attachments: prepared.node, created_at: at, via: viaOf(meta) });
+      list.push({ id, text: message, actor, attachments: prepared.node, created_at: at, via: viaOf(meta), turn });
       this.queuedInput.set(run.id, list);
     } else {
       this.remember({
@@ -2331,11 +2374,8 @@ export class RunService {
       const run = this.opts.repos.runs.get(runId) as Run | undefined;
       if (run) this.onControllerLimit(run, limit);
     } else if (events.some((ev) => ev.kind === 'result' && ev.ok !== false)) {
-      // The turn ended well: what it got arrived; what still waits in the session's queue is kept.
-      const waiting = (this.queuedInput.get(runId) ?? []).map((h) => h.text);
-      const kept = (this.turnInputs.get(runId) ?? []).filter((t) => waiting.some((w) => w.includes(t.text)));
-      if (kept.length) this.turnInputs.set(runId, kept);
-      else this.turnInputs.delete(runId);
+      // The turn ended well: what it got arrived.
+      this.opts.repos.controllerTurnInputs?.clear(runId);
     }
     if (!ended || !this.queuedInput.get(runId)?.length) return;
     const run = this.opts.repos.runs.get(runId) as Run | undefined;
@@ -2349,16 +2389,18 @@ export class RunService {
 
   /**
    * The held messages into a running session with live input at a turn's end (task VM-172): together, in order, as one
-   * message. A refusal (it is letting go) keeps them for the resume.
+   * message; around a `/compact` one input per turn (VM-2352), the rest stays held. A refusal (it is letting go) keeps
+   * them for the resume.
    */
   private async deliverHeld(run: Run): Promise<void> {
-    const list = this.queuedInput.get(run.id);
-    if (!list?.length || !LIVE_INPUT_PROVIDERS.has(run.provider) || !this.dispatcher?.input) return;
-    this.queuedInput.delete(run.id);
+    if (!LIVE_INPUT_PROVIDERS.has(run.provider) || !this.dispatcher?.input) return;
+    const list = this.takeNextInput(run);
+    if (!list.length) return;
     this.busy.add(run.id);
     const files = list.flatMap((m) => m.attachments);
     try {
       await this.dispatcher.input(run, joinQueued(list.map((m) => m.text)), ...(files.length ? [files] : []));
+      for (const m of list) this.turnGot(run, m.id, m.turn);
       this.delivered(run, list);
     } catch (err) {
       this.busy.delete(run.id);
@@ -2473,6 +2515,7 @@ export class RunService {
     // earlier answer.
     m.text = editedMessageOf(m.text).edited ? editedMessage(editedMessageOf(text).text) : text;
     text = m.text;
+    m.turn = [{ ...m.turn[0]!, text, actor: m.actor }];
     this.opts.events?.publish({
       type: 'run.input.updated',
       actor,
@@ -2548,6 +2591,8 @@ export class RunService {
     }
     const stopping = run.status === 'running' && this.busy.has(run.id);
     if (stopping) await this.stopTurn(run, actor);
+    // The owner took the old text back: a usage limit must not send it again (VM-2354).
+    this.opts.repos.controllerTurnInputs?.clear(run.id, inputId);
     const id = newId();
     await this.input(
       (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run,
@@ -2722,19 +2767,13 @@ export class RunService {
       accountLimit(this.opts.repos.accounts?.get(run.account_id), this.now()) !== null;
     const project = this.projectOf(run);
     const chat = run.chat_id ?? null;
+    const message = this.turnMessage(text, actor, attachments, opts);
     if (!limited) {
       try {
-        return await this.input(run, text, actor, attachments, undefined, opts.meta);
+        return await this.input(run, text, actor, attachments, undefined, opts.meta, undefined, [message]);
       } catch (err) {
         const why = opts.hold_if_unavailable && run.mode === 'controller' && !run.takeover ? unavailable(err) : null;
         if (!why || !this.opts.repos.controllerPending) throw err;
-        const message: TurnMessage = {
-          text: withDroppedFiles(text, attachments),
-          actor,
-          item_id: opts.item_id ?? null,
-          created_at: new Date(this.now()).toISOString(),
-          via: viaOf(opts.meta),
-        };
         const current = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
         this.holdUnavailable(project, [message], why, current, chat);
         return current;
@@ -2742,10 +2781,31 @@ export class RunService {
     }
     // Only the project's current controller session: an older one is not where held messages go.
     if (this.controllerOf(project, chat)?.id !== run.id) {
-      return this.input(run, text, actor, attachments, undefined, opts.meta);
+      return this.input(run, text, actor, attachments, undefined, opts.meta, undefined, [message]);
     }
     const sent = await this.controllerSend(project, text, actor, attachments, { ...opts, chat });
     return sent.run ?? (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
+  }
+
+  /** A message as the controller queue keeps it (VM-645): its files only by name. */
+  private turnMessage(
+    text: string,
+    actor: string,
+    attachments: AttachmentInput[] = [],
+    opts: { item_id?: string | null; meta?: JsonObject | undefined } = {},
+  ): TurnMessage {
+    return {
+      text: withDroppedFiles(text, attachments),
+      actor,
+      item_id: opts.item_id ?? null,
+      created_at: new Date(this.now()).toISOString(),
+      via: viaOf(opts.meta),
+    };
+  }
+
+  /** Keeps what a controller's turn got until the turn ends well (VM-2354), on every way into the session. */
+  private turnGot(run: Run, inputId: string, messages: readonly TurnMessage[]): void {
+    if (run.mode === 'controller') this.opts.repos.controllerTurnInputs?.add(run.id, inputId, messages);
   }
 
   /** The project's newest controller session in any state, or null; `chat` as in {@link controllerOf}. */
@@ -2795,19 +2855,7 @@ export class RunService {
       if (text === null) return { run: null, queued: null };
       return { run: await this.controllerSayNow(project, text, actor, attachments, opts.meta, chat), queued: null };
     }
-    const at = new Date(this.now()).toISOString();
-    const fresh: TurnMessage[] =
-      text === null
-        ? []
-        : [
-            {
-              text: withDroppedFiles(text, attachments),
-              actor,
-              item_id: opts.item_id ?? null,
-              created_at: at,
-              via: viaOf(opts.meta),
-            },
-          ];
+    const fresh: TurnMessage[] = text === null ? [] : [this.turnMessage(text, actor, attachments, opts)];
     let current = this.controllerOf(project, chat);
     // A session whose refresh the node has not confirmed yet is over: the message starts the fresh one (VM-1418).
     if (current && refreshPending(current)) current = null;
@@ -2821,6 +2869,16 @@ export class RunService {
     const held = store.list(project.id, chat);
     if (limit) return this.holdForLimit(project, fresh, limit, current, false, chat);
     if (held.length === 0 && fresh.length === 0) return { run: null, queued: null };
+    const turn: TurnMessage[] = [
+      ...held.map((m) => ({
+        text: m.text,
+        actor: m.actor,
+        item_id: m.inbox_item_id,
+        created_at: m.created_at,
+        via: m.via,
+      })),
+      ...fresh,
+    ];
     const message = pendingMessage(held, text === null ? null : { text, actor });
     let run: Run;
     try {
@@ -2831,6 +2889,7 @@ export class RunService {
         attachments,
         held.length ? viaMeta([...held, ...fresh]) : opts.meta,
         chat,
+        turn,
       );
     } catch (err) {
       const refused = startLimit(err, this.opts.repos.accounts?.list() ?? [], project.id, this.now());
@@ -2848,17 +2907,6 @@ export class RunService {
       return this.holdForLimit(project, fresh, refused, current, false, chat);
     }
     if (held.length) this.pendingDelivered(project, held, run);
-    const turn: TurnMessage[] = [
-      ...held.map((m) => ({
-        text: m.text,
-        actor: m.actor,
-        item_id: m.inbox_item_id,
-        created_at: m.created_at,
-        via: m.via,
-      })),
-      ...fresh,
-    ];
-    this.turnInputs.set(run.id, [...(this.turnInputs.get(run.id) ?? []), ...turn]);
     return { run, queued: null };
   }
 
@@ -3040,14 +3088,11 @@ export class RunService {
     if (run.mode !== 'controller' || !this.opts.repos.controllerPending) return;
     const project = this.opts.repos.projects.get(run.project_id) as Project | undefined;
     if (!project) return;
-    const turn = this.turnInputs.get(run.id) ?? [];
-    this.turnInputs.delete(run.id);
+    const turn = this.opts.repos.controllerTurnInputs?.list(run.id) ?? [];
+    this.opts.repos.controllerTurnInputs?.clear(run.id);
     const waiting = this.queuedInput.get(run.id) ?? [];
     this.queuedInput.delete(run.id);
     if (waiting.length) this.dropped(run, waiting, 'held for the usage limit reset', 'system');
-    const extra = waiting
-      .filter((h) => !turn.some((t) => h.text.includes(t.text) || t.text.includes(h.text)))
-      .map((h) => ({ text: h.text, actor: h.actor, item_id: null, created_at: h.created_at, via: h.via ?? null }));
     const account = run.account_id ? this.opts.repos.accounts?.get(run.account_id) : undefined;
     const until =
       ev.reason === 'credits'
@@ -3057,7 +3102,10 @@ export class RunService {
           : (account?.limited_until ?? new Date(this.now() + 3_600_000).toISOString());
     const reason =
       typeof ev.message === 'string' && ev.message.trim() ? ev.message.trim().slice(0, 300) : 'usage limit';
-    const messages = [...turn, ...extra].sort((a, b) => a.created_at.localeCompare(b.created_at));
+    // A `/compact` is no message (VM-2352): joined with the others it would swallow them.
+    const messages = [...turn, ...waiting.flatMap((h) => h.turn)]
+      .filter((t) => !isCompactInput(run.provider, t.text))
+      .sort((a, b) => a.created_at.localeCompare(b.created_at));
     // Another usable account (VM-1418): the messages are persisted first (nothing is lost if the master stops now),
     // then the session moves there and gets them at once; only with no free account they wait for the reset.
     void this.moveOnLimit(project, run, messages, { until, reason });
@@ -3214,6 +3262,7 @@ export class RunService {
     attachments: AttachmentInput[] = [],
     meta?: JsonObject,
     chat: string | null = null,
+    turn: TurnMessage[] = [this.turnMessage(text, actor, attachments, { meta })],
   ): Promise<Run> {
     let current = this.controllerOf(project, chat);
     // A refreshed session whose stop the node has not confirmed yet (it may even report `idle` first) takes no more
@@ -3254,7 +3303,7 @@ export class RunService {
       }
     }
     if (current?.status === 'running' || current?.status === 'idle') {
-      return this.input(current, text, actor, attachments, undefined, meta);
+      return this.input(current, text, actor, attachments, undefined, meta, undefined, turn);
     }
     if (current) {
       throw HttpError.conflict(`the controller session is ${current.status}; send the message once it runs`, {
@@ -3267,6 +3316,7 @@ export class RunService {
         mode: 'controller' as const,
         message: text,
         attachments,
+        turn,
         ...(meta ? { meta } : {}),
         ...(chat ? { chat } : {}),
       },
@@ -3701,16 +3751,33 @@ export class RunService {
     return list;
   }
 
+  /** Takes the held messages that go in as the session's next input; what follows a `/compact` stays (VM-2352). */
+  private takeNextInput(run: Run): HeldInput[] {
+    const list = this.takeHeld(run.id);
+    const count = nextInputCount(
+      run.provider,
+      list.map((m) => m.text),
+    );
+    if (count < list.length) this.queuedInput.set(run.id, list.slice(count));
+    return list.slice(0, count);
+  }
+
   /** Resumes an idle session with the messages queued while it ran (task 450); a failure is logged, not thrown. */
   private resumeQueued(run: Run): void {
-    const list = this.queuedInput.get(run.id);
-    if (!list?.length) return;
-    this.queuedInput.delete(run.id);
+    const list = this.takeNextInput(run);
+    if (!list.length) return;
     const text = joinQueued(list.map((m) => m.text));
     // Already published and stored when they came in (task 537): resume with what was stored.
     const stored: PreparedAttachments = { refs: [], node: list.flatMap((m) => m.attachments) };
-    void this.input(run, text, list.at(-1)!.actor, [], stored, viaMeta(list)).then(
-      () => this.delivered(run, list),
+    const turn = list.flatMap((m) => m.turn);
+    void this.input(run, text, list.at(-1)!.actor, [], stored, viaMeta(list), undefined, turn).then(
+      (into) => {
+        // Not when it went to a fresh session (VM-959): that one's start recorded it.
+        if (into.id === run.id && !ENDED_RUN_STATUSES.has(into.status)) {
+          for (const m of list) this.turnGot(run, m.id, m.turn);
+        }
+        this.delivered(run, list);
+      },
       (err: unknown) => {
         // Still resumable: the messages stay queued for the next try (task VM-172).
         this.queuedInput.set(run.id, [...list, ...(this.queuedInput.get(run.id) ?? [])]);
@@ -3914,10 +3981,19 @@ export class RunService {
       .list({ run_id: run.id, types: ['run.input'], since: slept, limit: 50, order: 'asc' })
       .filter((e) => e.type === 'run.input' && typeof (e.data as { text?: unknown }).text === 'string');
     if (!inputs.length) return null;
-    const texts = inputs.map((e) => (e.data as { text: string }).text).filter((t) => t.trim());
-    if (!texts.length) return null;
+    const all = inputs.map((e) => (e.data as { text: string }).text).filter((t) => t.trim());
+    if (!all.length) return null;
+    // A `/compact` among them is not for the fresh session (VM-2352).
+    const messages = all.filter((t) => !isCompactInput(run.provider, t));
+    const texts = messages.length ? messages : all.slice(0, 1);
     const via = viaMeta(inputs.map((e) => ({ via: viaOf(e.data as JsonObject) })));
-    return { text: joinQueued(texts), actor: inputs.at(-1)!.actor, attachments: [], via: viaOf(via) };
+    const turn = inputs
+      .map((e) => ({
+        ...this.turnMessage((e.data as { text: string }).text, e.actor, [], { meta: e.data as JsonObject }),
+        created_at: e.ts,
+      }))
+      .filter((t) => texts.includes(t.text));
+    return { text: joinQueued(texts), actor: inputs.at(-1)!.actor, attachments: [], via: viaOf(via), turn };
   }
 
   private continueLost(
@@ -3932,13 +4008,21 @@ export class RunService {
     const why = cause.why;
     // Messages held while it resumed (VM-1297) go to the fresh session after the one it was resumed with, not dropped
     // with the old session (VM-252: nothing is lost).
-    const held = this.takeHeld(run.id);
+    // A `/compact` among them is dropped (VM-2352): a fresh session has nothing to compact, and as the start of its
+    // opening message the command would swallow the rest.
+    const waiting = this.takeHeld(run.id);
+    const [compacts, held] = [true, false].map((c) =>
+      waiting.filter((m) => isCompactInput(run.provider, m.text) === c),
+    ) as [HeldInput[], HeldInput[]];
+    if (compacts.length) this.dropped(run, compacts, 'a fresh session has nothing to compact', 'system');
     if (held.length) {
+      const first = isCompactInput(run.provider, pending.text) ? [] : [pending.text];
       pending = {
         ...pending,
-        text: joinQueued([pending.text, ...held.map((m) => m.text)]),
+        text: joinQueued([...first, ...held.map((m) => m.text)]),
         attachments: [...pending.attachments, ...heldAsMessageAttachments(held)],
         via: pending.via ?? viaOf(viaMeta(held)),
+        turn: [...(first.length ? pending.turn : []), ...held.flatMap((m) => m.turn)],
       };
     }
     // The old session's context for the fresh one (task VM-1771): read before its refresh summary supersedes the
@@ -3997,6 +4081,7 @@ export class RunService {
             interactive: {
               mode: 'controller',
               message,
+              turn: pending.turn,
               attachments: pending.attachments,
               ...resumed,
               ...(run.chat_id ? { chat: run.chat_id } : {}),
@@ -4133,7 +4218,7 @@ export class RunService {
     const held = this.queuedInput.get(run.id);
     this.queuedInput.delete(run.id);
     this.busy.delete(run.id);
-    this.turnInputs.delete(run.id);
+    this.opts.repos.controllerTurnInputs?.clear(run.id);
     if (held?.length) this.dropped(run, held, 'session ended', 'system');
     return this.atomic(() => {
       const ended = this.opts.repos.runs.update(run.id, {
