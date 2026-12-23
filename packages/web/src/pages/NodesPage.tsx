@@ -1380,7 +1380,8 @@ function RemoveNode({ node: n }: { node: Node }) {
   const navigate = useNavigate();
   // `?remove=1` (a self-test fix, VM-2820) opens the dialog; removing still needs the typed name.
   const [params, setParams] = useLiveSearchParams();
-  const [open, setOpen] = useState(() => params.get('remove') === '1');
+  const [asked, setOpen] = useState(false);
+  const open = asked || params.get('remove') === '1';
   const [typed, setTyped] = useState('');
   const [mode, setMode] = useState<'keep' | 'wipe'>('keep');
   // The node's queries stay off once removal starts (task VM-281); this page going away clears that.
