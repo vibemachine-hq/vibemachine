@@ -1,8 +1,9 @@
 /**
  * Transcript ingestion and reads (SPEC §3.3 `run.event`, API.md `GET /runs/:id/transcript`; task 39). The node sends
- * each run's output as entries with consecutive seqs; the master stores the next expected seqs only (duplicates from
- * replays are skipped, a gap stops the batch) and answers with the highest stored seq, which the node uses to trim
- * its spool. Entries are redacted before they are stored. The first `session` event sets the run's `session_ref`
+ * each run's output as entries with consecutive seqs, in order and from the first one not acknowledged; the master skips
+ * duplicates from replays and answers with the highest stored seq, which the node uses to trim its spool. Seqs missing
+ * before an entry are gone on both sides (a batch the master could not store, or lines a power loss took after their
+ * ack): one `error` entry stands in for them and the transcript goes on (VM-2430). Entries are redacted before they are stored. The first `session` event sets the run's `session_ref`
  * (provider session id for resume); every stored batch is published as an ephemeral `run.event` for live views.
  */
 import { boundedSet } from '../bounded-map.js';
@@ -221,7 +222,7 @@ export class TranscriptService {
     const fresh: TranscriptEntry[] = [];
     for (const e of entries) {
       if (e.seq <= last) continue; // replayed duplicate
-      if (e.seq !== last + 1) break; // gap: the node replays from the ack
+      if (e.seq !== last + 1) fresh.push(this.lost(run, last + 1, e));
       fresh.push(this.cleanSafe(runId, run, e));
       last = e.seq;
     }
@@ -385,32 +386,58 @@ export class TranscriptService {
       return this.clean(e);
     } catch (err) {
       const reason = (err as Error)?.message ?? String(err);
-      if (!this.dropped.has(runId)) {
-        this.dropped.add(runId);
-        this.opts.log?.('transcript entry dropped', { run_id: runId, seq: e.seq, error: reason });
-        try {
-          this.opts.health?.raise({
-            key: `transcript-entry-dropped:${runId}`,
-            title: `Run ${runId}: a transcript entry could not be stored`,
-            context:
-              `Entry ${e.seq} of run ${runId} could not be redacted (${reason}) and was stored as an error event ` +
-              'instead; the rest of the transcript is kept. Please report this as a bug.',
-            urgency: 'low',
-            project_id: run.project_id,
-            ...(run.node_id ? { node_id: run.node_id } : {}),
-            run_id: runId,
-            oneShot: true,
-          });
-        } catch {
-          // a health item problem must not break ingestion
-        }
-      }
+      this.reportDropped(
+        run,
+        { seq: e.seq, error: reason },
+        `Entry ${e.seq} of run ${runId} could not be redacted (${reason}) and was stored as an error event ` +
+          'instead; the rest of the transcript is kept. Please report this as a bug.',
+      );
       return {
         seq: e.seq,
         at: e.at,
         line: '',
         events: [{ kind: 'error', message: `transcript entry dropped: ${reason}` }] as TranscriptEntry['events'],
       };
+    }
+  }
+
+  /** The entry in place of those from seq `from` to the one before `next`, which neither side has any more (VM-2430). */
+  private lost(run: Run, from: number, next: TranscriptEntry): TranscriptEntry {
+    const to = next.seq - 1;
+    const which = from === to ? `entry ${from}` : `entries ${from} to ${to}`;
+    this.reportDropped(
+      run,
+      { seq: from, to },
+      `The master could not store ${which} of run ${run.id}, or lost them again: its disk was full, or its machine ` +
+        'lost power. What the agent said and used in them is missing; the rest of the transcript is kept. Check the ' +
+        "free space of the master's data directory.",
+    );
+    return {
+      seq: from,
+      at: next.at,
+      line: '',
+      events: [{ kind: 'error', message: `transcript ${which} lost: the master could not keep them` }],
+    };
+  }
+
+  /** Logs and reports a run's first dropped entry. */
+  private reportDropped(run: Run, detail: Record<string, unknown>, context: string): void {
+    if (this.dropped.has(run.id)) return;
+    this.dropped.add(run.id);
+    this.opts.log?.('transcript entry dropped', { run_id: run.id, ...detail });
+    try {
+      this.opts.health?.raise({
+        key: `transcript-entry-dropped:${run.id}`,
+        title: `Run ${run.id}: a transcript entry could not be stored`,
+        context,
+        urgency: 'low',
+        project_id: run.project_id,
+        ...(run.node_id ? { node_id: run.node_id } : {}),
+        run_id: run.id,
+        oneShot: true,
+      });
+    } catch {
+      // a health item problem must not break ingestion
     }
   }
 
