@@ -3,7 +3,8 @@
  * `localStorage` (per origin = per master) under `vm-draft:<target>` — targets like `controller:<project id>`,
  * `controller:global`, `chat:<project id>:<run id>`, `steer:<run id>`, `takeover:<run id>` — saved debounced (300 ms) and on
  * `pagehide`/hidden, removed when the text is empty (a successful send clears it; a failed one keeps it). Pending
- * attachments go to IndexedDB (`vibem-drafts`), already downscaled. Drafts older than 30 days are pruned on load;
+ * attachments go to IndexedDB (`vibem-drafts`), already downscaled. Two targets whose conversations change places swap
+ * their drafts (`swapDrafts`, VM-2527). Drafts older than 30 days are pruned on load;
  * signing out removes them all (shared machines).
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -78,6 +79,59 @@ export function hasDraft(target: string, kv: DraftKV | null = local()): boolean 
   return readDraft(target, kv).trim() !== '';
 }
 
+/** A mounted composer: saves what it has not written yet, or shows its target's stored draft again. */
+export interface DraftComposer {
+  flush(): void;
+  /** `part`: the texts swap at once, the attachments when IndexedDB is done. */
+  reload(targets: readonly string[], part: 'text' | 'attachments'): void;
+}
+
+const composers = new Set<DraftComposer>();
+
+/** Registers a mounted composer for `swapDrafts`; returns the unregister. */
+export function registerComposer(c: DraftComposer): () => void {
+  composers.add(c);
+  return () => void composers.delete(c);
+}
+
+/**
+ * Swaps the drafts of two targets, text and attachments (VM-2527: `Make main chat` swaps the conversations of two chat
+ * ids, and unsent text belongs to its conversation). Composers save their latest text first and then show their
+ * target's new draft, so none writes the old one back. The texts are swapped when this returns; the promise settles
+ * after the attachments and never rejects.
+ */
+export async function swapDrafts(
+  a: string,
+  b: string,
+  kv: DraftKV | null = local(),
+  store: DraftAttachmentStore | null = idbStore(),
+): Promise<void> {
+  if (a === b) return;
+  for (const c of composers) c.flush();
+  if (kv) {
+    const [keyA, keyB] = [DRAFT_PREFIX + a, DRAFT_PREFIX + b];
+    const [rawA, rawB] = [kv.getItem(keyA), kv.getItem(keyB)];
+    // Both removed first: the swap then never needs more room than the two drafts had.
+    kv.removeItem(keyA);
+    kv.removeItem(keyB);
+    try {
+      if (rawB !== null) kv.setItem(keyA, rawB);
+      if (rawA !== null) kv.setItem(keyB, rawA);
+    } catch {
+      // storage full: as in writeDraft, a draft that does not fit is not kept
+    }
+  }
+  for (const c of composers) c.reload([a, b], 'text');
+  announce();
+  if (!store) return;
+  try {
+    await store.swap(a, b);
+  } catch {
+    return; // IndexedDB failed: the attachments stay where they were
+  }
+  for (const c of composers) c.reload([a, b], 'attachments');
+}
+
 function draftKeys(kv: DraftKV): string[] {
   const out: string[] = [];
   for (let i = 0; i < kv.length; i++) {
@@ -131,6 +185,8 @@ export interface DraftAttachmentStore {
   get(target: string): Promise<AttachmentDraft[] | undefined>;
   put(target: string, drafts: AttachmentDraft[], now?: number): Promise<void>;
   delete(target: string): Promise<void>;
+  /** Exchanges the entries of two targets in one step. */
+  swap(a: string, b: string): Promise<void>;
   clear(): Promise<void>;
   /** Removes entries last changed before `before` (ms). */
   prune(before: number): Promise<void>;
@@ -175,6 +231,16 @@ export function idbStore(): DraftAttachmentStore | null {
     },
     async delete(target) {
       await request((await tx('readwrite')).delete(target));
+    },
+    async swap(a, b) {
+      // One transaction: a composer that opens now reads after it.
+      const store = await tx('readwrite');
+      const [atA, atB] = await Promise.all([request<unknown>(store.get(a)), request<unknown>(store.get(b))]);
+      const move = async (value: unknown, to: string): Promise<void> => {
+        if (value === undefined) await request(store.delete(to));
+        else await request(store.put(value, to));
+      };
+      await Promise.all([move(atB, a), move(atA, b)]);
     },
     async clear() {
       await request((await tx('readwrite')).clear());
@@ -235,6 +301,16 @@ export function useDraft(target: string | null): [string, (text: string) => void
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(flush, DRAFT_SAVE_MS);
     },
+    [target, flush],
+  );
+  useEffect(
+    () =>
+      registerComposer({
+        flush,
+        reload: (targets, part) => {
+          if (part === 'text' && target && targets.includes(target)) setState({ target, text: readDraft(target) });
+        },
+      }),
     [target, flush],
   );
   useEffect(() => {

@@ -25,9 +25,14 @@ import {
   invalidEdits,
   invalidEditsMessage,
   showValue,
+  stageModeDefault,
+  undoModeEdit,
+  unstageModeDefault,
   type ConfigRow,
   type FoldedDefault,
+  type FoldedMode,
   type PendingEdit,
+  type StagedEdits,
 } from './config.js';
 import { Card, CardHeader, SCROLL_FADE } from './kit.js';
 import { ProvenanceBadge, SettingField, type SettingContext } from './SettingField.js';
@@ -178,36 +183,53 @@ export function ConfigTable({
   // where a layer sets them (VM-1729: the level stands for the rest).
   const verification = verificationExceptionRows(rows, pending, reveal, allVerification);
   const levelFollowers = verificationExceptionRows(rows, pending, reveal).hidden;
-  const { rows: shown, folded } = foldModeRows(guardExceptionRows(verification.rows, pending, reveal), pending, reveal);
+  const { rows: shown, folded } = foldModeRows(
+    guardExceptionRows(verification.rows, pending, reveal),
+    pending,
+    reveal,
+    layer,
+  );
+  const modeOf = new Map<string, { key: string; folded: FoldedDefault; mode: FoldedMode }>();
+  for (const [key, f] of folded) for (const m of f.modes) modeOf.set(m.row.path, { key, folded: f, mode: m });
+  const stage = (edits: StagedEdits) => {
+    for (const [path, edit] of edits) {
+      if (edit) onEdit(path, edit);
+      else onUndo(path);
+    }
+  };
   const editRow = (path: string, edit: PendingEdit) => {
     const f = folded.get(path);
     onEdit(path, edit);
-    // The modes this layer sets to the old default follow the new one (the layer keeps only the differences).
-    if (f) for (const m of f.hidden) if (m.row.source === layer) onEdit(m.row.path, { kind: 'reset' });
+    if (f) stage(stageModeDefault(f, edit, pending, layer));
   };
   const undoRow = (path: string) => {
-    onUndo(path);
     const f = folded.get(path);
-    if (f) for (const m of f.hidden) if (pending.get(m.row.path)?.kind === 'reset') onUndo(m.row.path);
+    const m = modeOf.get(path);
+    const defaultEdit = m && pending.get(m.key);
+    if (defaultEdit) return stage([[path, undoModeEdit(m.mode, defaultEdit, layer)]]);
+    onUndo(path);
+    if (f) stage(unstageModeDefault(f, pending));
   };
-  const defaultOf = new Map<string, { key: string; value: unknown }>();
-  for (const [key, f] of folded) {
-    const value = shown.find((r) => r.path === key)?.value;
-    for (const m of f.modes) defaultOf.set(m.row.path, { key, value });
-  }
-  // A mode row folded into its default follows the default's (possibly staged) value.
-  const following = new Set([...folded.values()].flatMap((f) => f.hidden.map((m) => m.row.path)));
-  // So does a mode this layer resets while its default is staged (editRow): after the save it follows the default.
+  /** An exception staged with its saved value beside its default's edit (VM-2530): it stays, so it is no change. */
+  const kept = (path: string): boolean => {
+    const m = modeOf.get(path);
+    const p = pending.get(path);
+    return !!m?.mode.exception && pending.has(m.key) && p?.kind === 'set' && json(p.value) === json(m.mode.row.value);
+  };
+  const editOf = (path: string): PendingEdit | undefined => {
+    const p = pending.get(path);
+    const m = modeOf.get(path);
+    // Beside its default's edit a reset mode shows the value it gets, a kept exception its saved one.
+    return kept(path) || (p?.kind === 'reset' && m && pending.has(m.key)) ? undefined : p;
+  };
   const current = (path: string) => {
-    const d = defaultOf.get(path);
-    const follows =
-      following.has(path) || (pending.get(path)?.kind === 'reset' && d && pending.get(d.key)?.kind === 'set');
-    return follows ? d?.value : ctx.valueOf(path);
+    const m = modeOf.get(path);
+    return m ? m.mode.value : ctx.valueOf(path);
   };
   // VM-1738: an allow list that does nothing under the current policy says so.
   const inactiveNote = (r: ConfigRow): ReactNode => {
     const f = folded.get(r.path);
-    const modes = f?.modes.filter((m) => json(current(m.row.path)) === json(r.value)).map((m) => m.mode);
+    const modes = f?.modes.filter((m) => json(m.value) === json(f.value)).map((m) => m.mode);
     const note = inactiveAllowNote(r.path, current, modes);
     return note ? (
       <span className="block font-medium text-yellow" data-testid="allow-inactive">
@@ -251,20 +273,33 @@ export function ConfigTable({
   };
   const modeHint = (r: ConfigRow): ReactNode => {
     const f = folded.get(r.path);
-    if (f) return <AddException folded={f} onAdd={(row) => onEdit(row.path, { kind: 'set', value: row.value })} />;
-    const d = defaultOf.get(r.path);
-    if (!d) return undefined;
-    // An exception: back to the default (removed from this layer, or set to the default where a lower layer sets it).
+    if (f) {
+      const value = f.value;
+      return (
+        <AddException folded={f} onAdd={(row) => onEdit(row.path, { kind: 'set', value: structuredClone(value) })} />
+      );
+    }
+    const m = modeOf.get(r.path);
+    if (!m) return undefined;
+    const value = m.folded.value;
+    // A deep-linked mode that follows a staged default has nothing to go back to.
+    if (pending.has(m.key) && !pending.has(r.path) && json(m.mode.value) === json(value)) return undefined;
+    const useDefault = () => {
+      const named = m.mode.row.source === layer;
+      // Beside a staged default a mode this layer does not name follows it; else the layer drops its value where the
+      // one below is the default already, and names the default's value where it is not.
+      if (pending.get(m.key)?.kind === 'set') return stage([[r.path, named ? { kind: 'reset' } : null]]);
+      const lower = m.mode.row.overridden.at(-1);
+      const drops = named && lower && json(lower.value) === json(value);
+      onEdit(r.path, drops ? { kind: 'reset' } : { kind: 'set', value: structuredClone(value) });
+    };
     return (
-      <button
-        type="button"
-        className="text-[12px] text-blue hover:underline"
-        onClick={() =>
-          onEdit(r.path, r.source === layer ? { kind: 'reset' } : { kind: 'set', value: structuredClone(d.value) })
-        }
-      >
-        {`Use the default (${displayValue(r.path, d.value)})`}
-      </button>
+      <>
+        {kept(r.path) ? <span data-testid="exception-kept">Stays an exception when you save. </span> : null}
+        <button type="button" className="text-[12px] text-blue hover:underline" onClick={useDefault}>
+          {`Use the default (${displayValue(r.path, value)})`}
+        </button>
+      </>
     );
   };
   const ctx: SettingContext = {
@@ -283,7 +318,7 @@ export function ConfigTable({
           key={r.path}
           row={r}
           layer={layer}
-          edit={pending.get(r.path)}
+          edit={editOf(r.path)}
           serverError={pending.has(r.path) ? errors?.get(r.path) : undefined}
           selected={selected === r.path}
           onSelect={() => onSelect(selected === r.path ? null : r.path)}

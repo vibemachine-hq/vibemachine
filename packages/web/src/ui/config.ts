@@ -451,12 +451,25 @@ export function verificationExceptionRows(
   return { rows: kept, hidden: rows.length - kept.length };
 }
 
+/** One mode of a folded group, with the value it has once the pending edits are saved. */
+export interface FoldedMode {
+  mode: string;
+  /** The saved row. */
+  row: ConfigRow;
+  /** The value after a save of the pending edits (VM-2530). */
+  value: unknown;
+  /** The saved value differs from the one most modes have. */
+  exception: boolean;
+}
+
 /** A per-mode key folded into its default (VM-1682): the modes that equal it, offered as "+ exception". */
 export interface FoldedDefault {
+  /** The default's value with the pending edits. */
+  value: unknown;
   /** `<group>.<mode>[.<key>]` rows that equal the default and are not shown. */
-  hidden: { mode: string; row: ConfigRow }[];
+  hidden: FoldedMode[];
   /** Every mode's row, by mode (for following the default when it changes). */
-  modes: { mode: string; row: ConfigRow }[];
+  modes: FoldedMode[];
 }
 
 const json = (v: unknown) => JSON.stringify(v ?? null);
@@ -465,19 +478,27 @@ const json = (v: unknown) => JSON.stringify(v ?? null);
  * Settings v2 (VM-1682, design `docs/design/settings-v2.md`): each per-mode key of a group in `MODE_DEFAULT_GROUPS`
  * (`run_as.<mode>`, `network.<mode>.allow`, `guards.run.<mode>.api_calls`, …) shows as one `<group>.default[.<key>]`
  * row — the value most modes have — plus a row for each mode that differs or has a pending edit. A key is folded only
- * when every mode of its group has a row. `pending` values count as the mode's value. Returns the rows in place of
- * the mode rows and, per default path, the modes it stands for.
+ * when every mode of its group has a row. `pending` values count as the mode's value. While the default itself has a
+ * pending edit, every mode shows what the save makes of it (VM-2530): a layer's default stands for each mode that layer
+ * does not name, so a mode without an edit of its own follows it ({@link stageModeDefault} stages the exceptions).
+ * Returns the rows in place of the mode rows and, per default path, the modes it stands for.
  */
 export function foldModeRows(
   rows: readonly ConfigRow[],
   pending: ReadonlyMap<string, PendingEdit> = new Map(),
   /** A mode row that stays shown (a `?setting=` deep link to it). */
   reveal: string | null = null,
+  /** The layer the pending edits belong to. */
+  layer: 'global' | 'project' = 'global',
 ): { rows: ConfigRow[]; folded: Map<string, FoldedDefault> } {
   const valueOf = (r: ConfigRow) => {
     const p = pending.get(r.path);
-    return p?.kind === 'set' ? p.value : p?.kind === 'reset' ? (r.overridden.at(-1)?.value ?? r.value) : r.value;
+    if (p?.kind === 'set') return p.value;
+    // `null` is a value too (never, no limit).
+    return p?.kind === 'reset' && r.overridden.length > 0 ? r.overridden.at(-1)!.value : r.value;
   };
+  const sourceOf = (r: ConfigRow): ConfigLayer =>
+    pending.get(r.path)?.kind === 'reset' ? (r.overridden.at(-1)?.source ?? 'default') : r.source;
   // Every mode row of a group, keyed by `<group>.default[.<key>]`.
   const sets = new Map<string, { mode: string; row: ConfigRow }[]>();
   const keyOf = new Map<string, string>();
@@ -497,33 +518,61 @@ export function foldModeRows(
   }
   const folded = new Map<string, FoldedDefault>();
   const defaults = new Map<string, ConfigRow>();
-  const shown = new Set<string>();
+  /** The mode rows that stay, by path. */
+  const shown = new Map<string, ConfigRow>();
   for (const [key, list] of sets) {
     const g = MODE_DEFAULT_GROUPS.find((x) => key.startsWith(`${x.path}.${MODE_DEFAULT_KEY}`))!;
     if (list.length !== g.modes.length) {
-      for (const m of list) shown.add(m.row.path);
+      for (const m of list) shown.set(m.row.path, m.row);
       continue;
     }
-    // The default: the value most modes have (the first such mode wins a tie); a pending default edit wins.
-    const counts = new Map<string, number>();
-    for (const m of list) counts.set(json(valueOf(m.row)), (counts.get(json(valueOf(m.row))) ?? 0) + 1);
     const own = pending.get(key);
-    const top = list.reduce((best, m) =>
-      (counts.get(json(valueOf(m.row))) ?? 0) > (counts.get(json(valueOf(best.row))) ?? 0) ? m : best,
+    const staged = own?.kind === 'set';
+    const saved = mostCommon(list, (m) => m.row.value);
+    const top = mostCommon(list, (m) => valueOf(m.row));
+    const value = staged ? own.value : valueOf(top.row);
+    // Under a staged default a mode this layer does not name (or no longer names) gets the default's value.
+    const follows = (r: ConfigRow) => {
+      const p = pending.get(r.path);
+      return staged && (p ? p.kind === 'reset' : r.source !== layer);
+    };
+    const modes = list.map((m): FoldedMode => ({
+      ...m,
+      value: follows(m.row) ? value : valueOf(m.row),
+      exception: json(m.row.value) !== json(saved.row.value),
+    }));
+    const sources = new Set(modes.filter((m) => json(m.value) === json(value)).map((m) => sourceOf(m.row)));
+    const source = sources.size === 1 ? [...sources][0]! : sourceOf(top.row);
+    defaults.set(
+      key,
+      own?.kind === 'reset'
+        ? { path: key, value: saved.row.value, source: layer, overridden: [{ source, value }] }
+        : { path: key, value, source, overridden: [] },
     );
-    const value = own?.kind === 'set' ? own.value : valueOf(top.row);
-    const sources = new Set(list.filter((m) => json(valueOf(m.row)) === json(value)).map((m) => m.row.source));
-    defaults.set(key, {
-      path: key,
-      value,
-      source: sources.size === 1 ? [...sources][0]! : top.row.source,
-      overridden: [],
+    const hidden = modes.filter((m) => {
+      const p = pending.get(m.row.path);
+      return json(m.value) === json(value) && (!p || (own && p.kind === 'reset')) && m.row.path !== reveal;
     });
-    const hidden = list.filter(
-      (m) => json(valueOf(m.row)) === json(value) && !pending.has(m.row.path) && m.row.path !== reveal,
-    );
-    for (const m of list) if (!hidden.includes(m)) shown.add(m.row.path);
-    folded.set(key, { hidden, modes: list });
+    for (const m of modes) {
+      if (hidden.includes(m)) continue;
+      const inherits = own && pending.get(m.row.path)?.kind === 'reset';
+      shown.set(
+        m.row.path,
+        // Beside a staged default a row starts from what it has without an edit of its own: the default's value, or
+        // the lower layer's where the default is reset. An exception keeps its saved row.
+        inherits || follows(m.row)
+          ? {
+              ...m.row,
+              value: m.value,
+              source: sourceOf(m.row),
+              overridden: inherits ? m.row.overridden.slice(0, -1) : m.row.overridden,
+            }
+          : staged && !m.exception
+            ? { ...m.row, value }
+            : m.row,
+      );
+    }
+    folded.set(key, { value, hidden, modes });
   }
   const out: ConfigRow[] = [];
   const placed = new Set<string>();
@@ -533,9 +582,66 @@ export function foldModeRows(
       out.push(defaults.get(key)!);
       placed.add(key);
     }
-    if (!key || shown.has(r.path)) out.push(r);
+    if (!key) out.push(r);
+    else if (shown.has(r.path)) out.push(shown.get(r.path)!);
   }
   return { rows: out, folded };
+}
+
+/** The first entry with the value most entries have. */
+function mostCommon<T>(list: readonly T[], valueOf: (x: T) => unknown): T {
+  const counts = new Map<string, number>();
+  for (const x of list) counts.set(json(valueOf(x)), (counts.get(json(valueOf(x))) ?? 0) + 1);
+  const count = (x: T) => counts.get(json(valueOf(x))) ?? 0;
+  return list.reduce((best, x) => (count(x) > count(best) ? x : best));
+}
+
+/** Edits to stage, by path; `null` drops the pending edit. */
+export type StagedEdits = [path: string, edit: PendingEdit | null][];
+
+/**
+ * The edits that go with an edit of a group's default (VM-2530), so that only the modes shown as following it change:
+ * a mode this layer sets to the old default is reset (the layer keeps only the differences), and a listed exception is
+ * staged with its value — the layer's default would stand for it otherwise.
+ */
+export function stageModeDefault(
+  f: FoldedDefault,
+  edit: PendingEdit,
+  pending: ReadonlyMap<string, PendingEdit>,
+  layer: 'global' | 'project',
+): StagedEdits {
+  const out: StagedEdits = [];
+  for (const { row, value } of f.modes) {
+    const p = pending.get(row.path);
+    if (p?.kind === 'set') continue;
+    const named = row.source === layer && !p;
+    if (json(value) === json(f.value)) {
+      if (named) out.push([row.path, { kind: 'reset' }]);
+    } else if (named || edit.kind === 'set') {
+      out.push([row.path, { kind: 'set', value: structuredClone(value) }]);
+    }
+  }
+  return out;
+}
+
+/** The mode edits that go when the default's edit is undone: those {@link stageModeDefault} staged. */
+export function unstageModeDefault(f: FoldedDefault, pending: ReadonlyMap<string, PendingEdit>): StagedEdits {
+  return f.modes.flatMap(({ row }): StagedEdits => {
+    const p = pending.get(row.path);
+    return p && (p.kind === 'reset' || json(p.value) === json(row.value)) ? [[row.path, null]] : [];
+  });
+}
+
+/**
+ * Undo of a mode's edit beside a pending edit of its default: an exception gets its saved value back, any other mode
+ * follows the default again.
+ */
+export function undoModeEdit(m: FoldedMode, defaultEdit: PendingEdit, layer: 'global' | 'project'): PendingEdit | null {
+  const named = m.row.source === layer;
+  if (m.exception && (named || defaultEdit.kind === 'set')) {
+    return { kind: 'set', value: structuredClone(m.row.value) };
+  }
+  return named ? { kind: 'reset' } : null;
 }
 
 const ALLOW_ROW = /^network\.([^.]+)\.allow$/;
