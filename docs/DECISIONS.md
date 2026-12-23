@@ -6635,3 +6635,10 @@ A resume carries the project's repos of today. A repo added since the session's 
 workspace belongs to the run by then, so the node would write where an agent may have put a symlink, and SPEC §6.1 says
 that a kept session clones nothing. The agent hears that the repo is missing and how to read it; work on it needs a new
 session. A repo whose folder changed in the project stays in its old folder, because its open work is there.
+
+### 2026-12-23 — `check_ci` fails when GitHub does not show all checks (VM-2463)
+
+A refused list of check runs read as "no checks", which counts as green, so a merge or release could go out on red CI.
+Either list refused (check runs or commit statuses) now fails the step, also with `check: <name>`: a red status of that
+name could be in the refused list. An App without `Commit statuses: Read` that passed so far has to be given it; the
+error names it. The CI poll still takes the one list it can read, because it only files the failures it sees.

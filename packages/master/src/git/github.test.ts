@@ -1,6 +1,9 @@
 // GitHub provider (task VM-16) against a scripted REST API: no network, no real tokens.
 import { readFileSync } from 'node:fs';
+import type { PipelineStep } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
+import { stepContext } from '../../test/pipeline-step-context.js';
+import { GitTarget } from '../pipelines/targets/git.js';
 import type { FetchLike } from './fetch.js';
 import { associationTrust, GitHubProvider } from './github.js';
 import { blobSha } from './provider-http.js';
@@ -1317,6 +1320,78 @@ describe('GitHubProvider (VM-16)', () => {
       expect(checks?.sha).toBe(MAIN);
       expect(checks?.checks.filter((c) => c.state === 'failure').map((c) => c.name)).toEqual(['gate', 'ci/external']);
       expect(await gh.commitChecks('app', 'nope')).toBeNull();
+    });
+
+    describe('commitChecks answers every check or fails: none reported counts as green (VM-2463)', () => {
+      type Answer = [number, unknown];
+      const runsOf = (n: number, last = 'success') =>
+        Array.from({ length: n }, (_, i) => ({
+          id: i + 1,
+          name: `test (${i + 1})`,
+          status: 'completed',
+          conclusion: i + 1 === n ? last : 'success',
+        }));
+      const denied: Answer = [403, { message: 'Resource not accessible by personal access token' }];
+      const none: Answer = [200, { statuses: [], total_count: 0 }];
+      /** A list answered page by page. */
+      const paged = (key: string, all: unknown[]) => (page: number, per: number) =>
+        [200, { total_count: all.length, [key]: all.slice((page - 1) * per, page * per) }] as Answer;
+      const github = (
+        runs: (page: number, per: number) => Answer,
+        statuses: (page: number, per: number) => Answer = () => none,
+      ) => {
+        const git = provider(async (url) => {
+          const u = new URL(url);
+          const at = [Number(u.searchParams.get('page') ?? 1), Number(u.searchParams.get('per_page') ?? 30)] as const;
+          const [status, body] = u.pathname.endsWith('/check-runs')
+            ? runs(...at)
+            : u.pathname.endsWith('/status')
+              ? statuses(...at)
+              : u.pathname.endsWith('/commits/develop')
+                ? [200, { sha: MAIN }]
+                : [200, { login: 'octo', type: 'Organization' }];
+          return new Response(JSON.stringify(body), { status });
+        });
+        const target = new GitTarget({
+          resolve: async () => ({ integration: 'github', repo: 'app', label: 'workspace', git, scrub: (x) => x }),
+        });
+        const step = { name: 'ci', target: { git: { action: 'check_ci', ref: 'develop' } } } as unknown as PipelineStep;
+        return { git, checkCi: () => target.run(stepContext(step)) };
+      };
+
+      it('a refused list fails the pipeline step and names the permission', async () => {
+        const noRuns = github(() => denied);
+        expect(await noRuns.checkCi()).toMatchObject({
+          exit_code: 1,
+          error: expect.stringContaining("'Checks: Read'"),
+        });
+        const noStatuses = github(paged('check_runs', runsOf(1)), () => denied);
+        expect(await noStatuses.checkCi()).toMatchObject({
+          exit_code: 1,
+          error: expect.stringContaining("'Commit statuses: Read'"),
+        });
+        const limited = github(() => [403, { message: 'API rate limit exceeded' }]);
+        expect(await limited.checkCi()).toMatchObject({ exit_code: 1, error: expect.stringContaining('rate limit') });
+        // Who only wants the commit still gets it.
+        expect(await noRuns.git.commitChecks('app', 'develop', { partial: true })).toEqual({ sha: MAIN, checks: [] });
+      });
+
+      it('a failure after the first 100 check runs or statuses fails the step', async () => {
+        const runs = github(paged('check_runs', runsOf(101, 'failure')));
+        expect(await runs.checkCi()).toMatchObject({ exit_code: 1, error: expect.stringContaining('test (101)') });
+        const contexts = Array.from({ length: 101 }, (_, i) => ({
+          context: `ci/${i + 1}`,
+          state: i === 100 ? 'failure' : 'success',
+        }));
+        const statuses = github(paged('check_runs', runsOf(1)), paged('statuses', contexts));
+        expect(await statuses.checkCi()).toMatchObject({ exit_code: 1, error: expect.stringContaining('ci/101') });
+        expect(await github(paged('check_runs', runsOf(200))).checkCi()).toMatchObject({ exit_code: 0 });
+      });
+
+      it('more checks than are read fail the step', async () => {
+        const r = await github(paged('check_runs', runsOf(2001))).checkCi();
+        expect(r).toMatchObject({ exit_code: 1, error: expect.stringContaining('more than 2000 check runs') });
+      });
     });
   });
 });

@@ -5730,7 +5730,7 @@
   "priority": "2",
   "where": "packages/master/src/git/github.ts checksOf() (:1164): `check-runs?…&per_page=100` with `allow: [403, 404]`; an answer that is not 200 becomes an empty list, only both lists refused is an error, and there is no second page (`total_count` is not read). packages/master/src/pipelines/targets/git.ts:707 verdict(): no checks = green",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/gitx-check-ci-green-when-checks-unreadable.test.ts"
+   "packages/master/src/git/github.test.ts"
   ],
   "fail": "2 failed, 1 passed (control: a failed check run on the first page fails the step, a green one passes)\n- check runs answered with 403, no commit statuses: expected exit_code 1, received 0 (\"no checks reported\")\n- 100 green check runs and a failed 101st: expected exit_code 1, received 0 (\"100 checks green\")",
   "reach": "1. A pipeline checks CI with check_ci (without a check name) and then merges or tags, as the project's own release pipeline does. 2. The GitHub token or App may read commit statuses but not check runs. GitHub Actions reports only as check runs. 3. GitHub answers 403 for the check runs and an empty list for the statuses. The provider turns the 403 into 'no check runs' and says nothing. 4. 'No checks reported' counts as green, so the step passes. Second way: the commit has more than 100 check runs (a big test matrix; with `check` all reruns count too) and the failed one is not on the first page, the only one that is read.",

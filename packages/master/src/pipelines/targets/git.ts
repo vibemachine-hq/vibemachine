@@ -608,7 +608,7 @@ export class GitTarget implements PipelineTargetRunner {
   private async sha(g: GitProvider, repo: string, ref: string): Promise<string | null> {
     const head = g.branchHead ? await g.branchHead(repo, ref) : null;
     if (head) return head;
-    return g.commitChecks ? ((await g.commitChecks(repo, ref))?.sha ?? null) : null;
+    return g.commitChecks ? ((await g.commitChecks(repo, ref, { partial: true }))?.sha ?? null) : null;
   }
 }
 

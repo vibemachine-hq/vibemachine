@@ -687,9 +687,15 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
    * The CI checks of the commit `ref` names (a branch, tag or commit; task VM-1359, the pipeline `git` step's
    * `check_ci`); null when the ref does not exist. `history` (VM-1563): every run of each check, not only the newest
    * (GitHub: `filter=all`), so a completed run counts while a newer one of the same name still runs; hosts that keep
-   * one result per name ignore it.
+   * one result per name ignore it. The answer is complete: checks the token may not read, or too many to read, are an
+   * error, as no checks count as green (VM-2463). `partial` takes what can be read (GitHub), for a caller that only
+   * wants the commit.
    */
-  commitChecks?(repo: string, ref: string, opts?: { history?: boolean }): Promise<BranchChecks | null>;
+  commitChecks?(
+    repo: string,
+    ref: string,
+    opts?: { history?: boolean; partial?: boolean },
+  ): Promise<BranchChecks | null>;
   /**
    * The newest commits of a branch (VM-1405), newest first, at most `limit` (≤ 100): first parents where the host can
    * tell (built-in git), else its commit list. Null when the branch does not exist.
