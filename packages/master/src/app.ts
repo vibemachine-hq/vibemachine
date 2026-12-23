@@ -394,6 +394,7 @@ import {
   redactExceptSecretInputs,
   SECRET_INPUT_FIELDS,
   CREDENTIAL_BODY_ROUTES,
+  OWNER_SNIPPET_FIELDS,
   secretRenamedTo,
   SecretVault,
   SessionSecrets,
@@ -4359,9 +4360,13 @@ export async function buildApp({
         if (CREDENTIAL_BODY_ROUTES.includes(route)) return;
         // Fields that take a pasted secret (`{"value"}`, task VM-65) are the one exemption: they go to the vault.
         const secretInputs = SECRET_INPUT_FIELDS[route];
+        // A pasted snippet of the owner: its secrets go to the vault, the route cleans the rest (VM-2870).
+        const snippet = request.principal?.grant.kind === 'owner' ? OWNER_SNIPPET_FIELDS[route] : undefined;
+        const pasted = snippet ? (request.body as Record<string, unknown>)[snippet] : undefined;
         request.body = secretInputs
           ? redactExceptSecretInputs(request.body, secretInputs, (b) => redactor.redactValues(b))
           : redactor.redactValues(request.body);
+        if (snippet && typeof pasted === 'string') request.body = { ...(request.body as object), [snippet]: pasted };
       });
       if (authService) {
         const browser = new BrowserGuard({ publicHosts: env.publicHosts, allowedOrigins: env.allowedOrigins });
