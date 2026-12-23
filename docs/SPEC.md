@@ -8676,7 +8676,10 @@ that check out the same repos on the same node share **one checkout** (`script.r
 step leaves, e.g. a build's output, are there for the next; a later step's own checkout is ignored there). The run's
 end (`cleanup`) sends `script.release` to every node it used; a node removes a shared workspace nobody released after
 6 h without a script, and at its restart. A cancel (or master shutdown) sends `script.stop`: the node stops the
-step's container (grace, then kill) and its result says `stopped`. Older nodes: a fresh checkout per step, and the
+step's container (grace, then kill) and its result says `stopped`. The step's timeout runs on the master too, from
+before the checkout, so it usually ends the step first with the same `script.stop`; on a timeout or cancel the master
+waits up to 15 s for that result, logs its output and keeps the rollback point in it before the step ends and a
+rollback starts (VM-2259). Older nodes: a fresh checkout per step, and the
 container ends at the step's timeout. The node enforces the step's timeout (at most 2 h). A global pipeline has no
 node steps (no repos). Without `ref` a tag trigger checks out the tag, a merge with a known repo its commit there,
 else the trigger's branch, else the merge branch heads. **ssh**: OpenSSH from the master. The pin is the step's
