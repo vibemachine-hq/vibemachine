@@ -366,3 +366,139 @@ describe('task 520: danger paths as the shell resolves them', () => {
     expect(commandDangers(sh(cmd))).toEqual([]);
   });
 });
+
+// VM-2439: other spellings of a change (stdin, appended words, shortened options and verbs) are judged like the plain one.
+describe('VM-2439: only reading forms are inspection', () => {
+  it.each([
+    // Wrappers that leave a shell reading stdin, or write a file themselves.
+    "printf 'reboot' | sudo -s",
+    "printf 'rm -r /srv/data' | sudo -s",
+    'echo id | sudo -i',
+    'echo id | sudo -nu root -s',
+    'echo id | sudo --shell',
+    'echo id | doas -s',
+    'echo id | sudo',
+    "/usr/bin/time -f '* * * * * root id' -o /etc/cron.d/x ls",
+    'command sort -o x -v y',
+    // xargs appends or replaces words.
+    "echo 'data -delete' | xargs find",
+    "echo 'touch made' | xargs -I cat sh -c cat",
+    "echo '-o /etc/cron.d/x http://192.0.2.1/x' | xargs curl -s",
+    'echo reboot | xargs env',
+    'echo reboot | xargs timeout 5',
+    'echo x | xargs sort',
+    'find . -name x -exec sh -c {} \\;',
+    'find . -exec echo + -delete \\;  -delete',
+    // Shortened and bundled options.
+    'sort --outp=made data/keep.txt',
+    'sort -uomade data/keep.txt',
+    'ss -tK dst 192.0.2.1',
+    'dmesg -Tc',
+    'journalctl --vacuum-si=1M',
+    'journalctl --rot',
+    'sysctl -qp /tmp/x',
+    'O="-o /etc/x"; sort $O y',
+    // sed, awk, tar.
+    "sed -n '1~2w made' data/keep.txt",
+    "sed -n '/a/,+2w made' x",
+    "sed '1{p;w made\n}' x",
+    "sed 's/a/b/gw made' x",
+    "sed 's|a|b|;1e id' x",
+    "sed --expr='w made' x",
+    'sed --in-pl s/a/b/ x',
+    'sed -ni p x',
+    `awk 'BEGIN{print "a;b" > "/etc/x"}'`,
+    "gawk -e 'BEGIN{}' -e 'BEGIN{f()}'",
+    'tar -tf a.tar --to-com=id',
+    'tar -tf a.tar --checkpoint=1 --checkpoint-a=exec=id',
+    'tar -tf a.tar -T list',
+    // Requests that change something or write a file.
+    'curl -sX POST --unix-socket /var/run/docker.sock http://localhost/containers/web/stop',
+    'curl -XDELETE http://192.0.2.1/x',
+    'curl --request PUT http://192.0.2.1/x',
+    'curl -s -d a=b http://192.0.2.1/x',
+    'curl --json {} http://192.0.2.1/x',
+    'curl -F a=b http://192.0.2.1/x',
+    "curl -w '%output{/etc/x}hi' http://192.0.2.1/x",
+    'wget -O- -O /etc/cron.d/x http://192.0.2.1/x',
+    'wget -O- -o /etc/x http://192.0.2.1/x',
+    'wget -O- --save-cookies /etc/x http://192.0.2.1/x',
+    'wget -qO- --post-data=a=b http://192.0.2.1/x',
+    'docker compose config -o /etc/x',
+    'docker compose config --output=/etc/x',
+    'docker buildx inspect --bootstrap',
+    'nft list ruleset \\; flush ruleset',
+    'parted /dev/sda print mkl gpt',
+    'smartctl -l scterc,70,70 /dev/sda',
+  ])('a change: %s', (cmd) => {
+    expect(mutatesMachine(sh(cmd))).toBe(true);
+  });
+
+  it.each([
+    'ip link se eth0 down',
+    'ip l s eth0 down',
+    'ip route d default',
+    'ip r d default',
+    'ip -f inet r f all',
+    'ip a f dev eth0',
+    'ip -batch /tmp/x',
+    'nmcli d dis eth0',
+    'nmcli c d eth0',
+    'nmcli -w 5 con do eth0',
+    'nmcli n off',
+    'nmcli r wifi off',
+    'tc qdisc a dev eth0 root netem loss 100%',
+    'tc q r dev eth0 root netem',
+    'iw dev wlan0 disc',
+    'sudo -u root ip l se eth0 down',
+    'timeout 5 ip r d default',
+    "bash -c 'sleep 1; ip r d default'",
+    'if true; then ip r d default; fi',
+    'echo $(ip r d default)',
+    'echo eth0 | xargs ip l d',
+    'find /sys -name x -exec ip l d {} \\;',
+    'iptables --app INPUT -j DROP',
+  ])('a network danger: %s', (cmd) => {
+    expect(mutatesMachine(sh(cmd))).toBe(true);
+    expect(commandDangers(sh(cmd))).toEqual(['network']);
+  });
+
+  it.each([
+    'ls | xargs -n1 echo',
+    'docker ps -q | xargs -r docker inspect --format "{{.Name}}"',
+    'ls /etc/*.conf | xargs -d "\\n" grep -l x',
+    'sudo -n true; sudo -l; sudo -u root cat /etc/shadow',
+    'timeout 5 cat /proc/loadavg; nice -n 5 du -sh /var; env LC_ALL=C sort -k2,2n -t: /etc/passwd',
+    'command -v ip tc nmcli iw',
+    'exec 2>&1; time ls',
+    'ip a; ip a s; ip r; ip r s; ip l; ip l sh eth0; ip ru; ip n; ip -s -br link show up; ip -4 -o addr show dev eth0',
+    'ip -j route get 192.0.2.1; ip netns list; ip xfrm state; ip rule show',
+    'nmcli; nmcli d; nmcli d s; nmcli -t -f NAME,UUID con show --active; nmcli d w l; nmcli g; nmcli radio wifi',
+    'nmcli device show eth0; nmcli general status; nmcli networking connectivity',
+    'tc -s qdisc show dev eth0; tc q; tc filter ls dev eth0',
+    'iw dev; iw dev wlan0 link; iw reg get; iw list; iw dev wlan0 station dump',
+    'curl -sSI -m 5 -k https://192.0.2.1/x; curl -X GET -H "Accept: a/b" http://192.0.2.1/x',
+    'curl -s --unix-socket /var/run/docker.sock http://localhost/containers/json',
+    'curl -sG --data-urlencode "query=up" http://192.0.2.1/api/v1/query',
+    'wget -q -O - --timeout=5 http://192.0.2.1/x',
+    'docker compose -f a.yml config --services; docker compose -p x ps; docker system df',
+    'tar tzvf a.tgz; tar -tf a.tar; tar --list --file=a.tar',
+    "sed -n '/^a/,/^b/{s/x/y/gp;d}' x; sed -E 's|a(b)|\\1|g; $!N; 1~2d' x; sed -e p -e '$d' x; sed '/^#/d;/^$/d' x",
+    "sed ':a;N;$!ba;s/\\n/ /g' x",
+    `awk -F: '$3 >= 1000 {print $1}' /etc/passwd`,
+    'journalctl --since today --cursor x -b --file /var/log/journal/x; dmesg -T --level err; dmesg -fkern',
+    'ss -tlnp; sysctl -a; sort -u x | uniq -c; mdadm --detail /dev/md0; smartctl -a /dev/sda',
+    'find / -name ip -type f; grep -r ip /etc/hosts; sudo grep ip x; sudo -n grep ip /etc/hosts; echo "ip l d"',
+  ])('inspection: %s', (cmd) => {
+    expect(mutatesMachine(sh(cmd))).toBe(false);
+    expect(commandDangers(sh(cmd))).toEqual([]);
+  });
+
+  it.each(['sudo mkdir -p /srv/ip', 'ip tuntap add tap0 mode tap', 'cp ip /tmp/x'])(
+    'a change, no danger: %s',
+    (cmd) => {
+      expect(mutatesMachine(sh(cmd))).toBe(true);
+      expect(commandDangers(sh(cmd))).toEqual([]);
+    },
+  );
+});

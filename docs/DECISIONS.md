@@ -6619,3 +6619,12 @@ reach it. An image that a deployment pins by digest therefore needs a tag of its
 recipe does). It keeps an hour after losing its tag, so that a pull can end. A repository with an upload in progress is
 skipped until the next collection: a push longer than an hour has sent its other layers long before its manifest, and
 nothing tells which of them belong to it. That may delay the freed space by a day.
+
+### 2026-12-23 — The provisioning guard lists allowed forms, not refused ones (VM-2439)
+
+The inspection allowlist named tools, but for several of them it only refused known changing options and verbs. Tools
+accept shortened and bundled spellings, so every such list has gaps. For the tools whose options or verbs decide
+(requests, `tar`, `sed`, the network tools, wrappers) the guard now lists the reading forms, and the same check decides
+the `network` danger inside approved steps. The cost: an unusual but harmless option (`curl -o /dev/null`,
+`xargs -I{} cat {}`) needs the owner's approval; the agent can rephrase it. The guard stays best effort: inline
+interpreter code is still judged by patterns, and options that only exist at run time (`$(…)`) are not seen.
