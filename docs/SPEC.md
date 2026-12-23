@@ -4233,7 +4233,9 @@ routing stays in Settings.
   retired `notifications.<channel>` settings (data migration `VM-1693-notify-channels` moved them onto the rows once;
   a value still found under the old key is dropped with an owner notice that never echoes it). Its server is the
   row's `url`, its credential the row's `auth` (vault secrets, with the login method and user name Test uses; the
-  nodes' master-down alert too, VM-2398), its destination the row's `settings`; Settings ›
+  nodes' master-down alert too, VM-2398), its destination the row's `settings`; an external secret ref
+  (§17.44.4) is read when a notification is sent, so a backend that is down is a failed delivery with its error, never
+  a channel that counts as not set up (VM-2879; Slack without its app token still sends, without answer buttons); Settings ›
   Notifications keeps the notification table (routing and approvals per channel, VM-1734). Editing a row's
   url, settings or credential is owner-only (integrations API), so a controller still cannot redirect a channel.
   *Telegram (task 88):* the owner's own bot (integration `telegram`: auth `token` = the bot token, settings `chat_id`,
@@ -7617,7 +7619,8 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   `channels.ntfy/telegram` slots stay for older nodes; Discord, Slack, Matrix, email and webhook integrations are not
   handed out) — only over a TLS or loopback
   channel (or with `VIBEM_NODE_SECRETS_INSECURE=1`, like session secrets); otherwise they are withheld and the node
-  alerts in its log only. The node keeps them in `<data>/watchdog/` (0700, never mounted into sessions). When its
+  alerts in its log only. A built-in channel whose external secret ref is not read yet is left out and sent as soon as
+  the read succeeds (VM-2879). The node keeps them in `<data>/watchdog/` (0700, never mounted into sessions). When its
   channel stays down for `after_minutes` — the master process, the network, or the database (the handshake needs it,
   and a failing database closes the channel) — the node alerts once per outage on every channel it has, urgent, with
   no LLM and no provider, and always appends it to `<data>/watchdog/alerts.log` and its own log (the local fallback);

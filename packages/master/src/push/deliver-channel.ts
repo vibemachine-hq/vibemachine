@@ -8,11 +8,12 @@ import type { IntegrationAdapter, IntegrationConfig, InboxItem } from '@vibem/sh
 import type { Repositories } from '../db/index.js';
 import { notificationSettings } from './answer-links.js';
 import { channelSettings, type ChannelViews } from './channel-rows.js';
+import { ChannelSecrets, type ChannelVault, type SecretReader } from './channel-secrets.js';
 import type { PushUrgency } from './webpush.js';
 
 export interface DeliverChannelDeps {
   repos: Pick<Repositories, 'config' | 'integrations'>;
-  vault?: { get(name: string): unknown; reveal(name: string): string };
+  vault?: ChannelVault;
   adapter: IntegrationAdapter;
 }
 
@@ -22,7 +23,7 @@ export interface DeliverChannelSpec<C extends 'smtp' | 'webhook' = 'smtp' | 'web
   /** Human name for messages ("Email"). */
   label: string;
   /** The integration config of the channel's row, null while something is missing. `reveal` reads a vault secret. */
-  config(s: ChannelViews[C], reveal: (secret: string | null) => string | null): IntegrationConfig | null;
+  config(s: ChannelViews[C], reveal: SecretReader): IntegrationConfig | null;
   /** What the test answers while the channel is not set up. */
   notSetUp: string;
 }
@@ -35,33 +36,38 @@ const URGENCY: Record<PushUrgency, 'low' | 'normal' | 'high'> = {
 };
 
 export class DeliverChannel {
+  private readonly secrets: ChannelSecrets;
+
   constructor(
     private readonly deps: DeliverChannelDeps,
     readonly spec: DeliverChannelSpec,
-  ) {}
-
-  private reveal = (name: string | null): string | null => {
-    if (!name || !this.deps.vault?.get(name)) return null;
-    try {
-      return this.deps.vault.reveal(name);
-    } catch {
-      return null;
-    }
-  };
+  ) {
+    this.secrets = new ChannelSecrets(deps.vault);
+  }
 
   /** The integration config while the channel is set up, else null (the notification table picks its events). */
   configured(): { cfg: IntegrationConfig; uiUrl: string | null } | null {
-    const n = notificationSettings(this.deps.repos);
-    const cfg = this.spec.config(channelSettings(this.deps.repos, this.spec.name), this.reveal);
-    return cfg ? { cfg, uiUrl: n.ui_url?.replace(/\/+$/, '') ?? null } : null;
+    return this.build(this.secrets.value);
   }
+
+  /** Whether the channel is set up; an external secret ref (VM-852) counts without being read (VM-2879). */
+  setUp(): boolean {
+    return this.build(this.secrets.present) !== null;
+  }
+
+  private readonly build = (read: SecretReader): { cfg: IntegrationConfig; uiUrl: string | null } | null => {
+    const n = notificationSettings(this.deps.repos);
+    const cfg = this.spec.config(channelSettings(this.deps.repos, this.spec.name), read);
+    return cfg ? { cfg, uiUrl: n.ui_url?.replace(/\/+$/, '') ?? null } : null;
+  };
 
   /** Sends a notification; an inbox item lists its options and links to the item. Throws on delivery errors. */
   async send(
     n: { title: string; body: string; url: string; urgency: PushUrgency; tag?: string },
     item?: InboxItem,
   ): Promise<void> {
-    const c = this.configured();
+    const loaded = this.secrets.load(this.build);
+    const c = loaded instanceof Promise ? await loaded : loaded;
     if (!c) return;
     const open = item && item.status === 'open' && item.options.length > 0;
     await this.deps.adapter.facets!.notify!(c.cfg).send({
@@ -82,7 +88,7 @@ export class DeliverChannel {
 
   /** `POST /notifications/<channel>/test`. */
   async test(): Promise<{ ok: boolean; error: string | null }> {
-    if (!this.configured()) return { ok: false, error: this.spec.notSetUp };
+    if (!this.setUp()) return { ok: false, error: this.spec.notSetUp };
     try {
       await this.send({
         title: 'VibeMachine test notification',
