@@ -6243,3 +6243,13 @@ The normal end of a workspace terminal (close, shell exit, idle, node stop) lost
 the salvage of VM-2274. A node can run for weeks, so waiting for its next start is too long for work the owner just
 closed: the node tries again after a minute, which also covers a container that died before the commit, and then every
 hour. The close still succeeds for the owner; the inbox item says what is not saved yet.
+
+### 2026-12-23 — History reverts follow the rules of the entity's own route (VM-2230, VM-2345, VM-2346)
+
+`HistoryService` checks each restored entity before it writes: the capability of the entity's edit or delete route, the
+pipeline write rule and the trash. The capabilities are read from `ROUTE_CAPABILITIES`, so a remapped route also changes
+its revert. A project's status is no longer restored, because pause, archive, trash and restore each have their own
+rules. An undo skips what the caller may not change and applies the rest; a capability on `ask` asks the owner once for
+the whole call. `POST /history/undo` has no route capability on purpose: an explicit allow of `tasks.history_revert`
+would open it to project controllers, so the service only applies the deny. `POST /tasks/:id/revert` keeps
+`tasks.revert_own` as its only capability.

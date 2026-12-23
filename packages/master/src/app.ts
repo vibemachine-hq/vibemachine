@@ -5696,6 +5696,7 @@ export async function buildApp({
             tasks: taskService,
             config: configService,
             writer: (grant, projectId) => configWriter(api, grant ?? undefined, projectId),
+            ...(permissionService ? { permissions: permissionService } : {}),
             ...(bus ? { events: bus } : {}),
           });
           registerHistoryRoutes(api, { repos: db.repos }, history, taskService);

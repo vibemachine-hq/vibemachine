@@ -11,11 +11,14 @@ import type {
   JsonObject,
 } from '@vibem/shared';
 import { projectRestriction } from '../auth/authorize.js';
+import { routeCapability } from '../auth/permission-routes.js';
+import { AskRequired, permissionDenied, type PermissionService } from '../auth/permissions.js';
 import type { Grant } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import type { ConfigService, ConfigWriter } from '../config/service.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import { assertMayWritePipeline, pipelineCaller } from '../pipelines/service.js';
 import type { TaskActor, TaskService } from '../tasks/index.js';
 
 type TaskAction = Parameters<TaskService['act']>[1];
@@ -48,7 +51,25 @@ export interface HistoryServiceOptions {
   events?: EventBus;
   config: ConfigService;
   writer: (grant: Grant | null, projectId: string | null) => ConfigWriter;
+  /** `permissions.<role>` (VM-898): a restored entity needs what its own edit route needs. */
+  permissions?: PermissionService;
 }
+
+/** The route whose capability a revert of the entity needs, and the one an undone creation needs. */
+const EDIT_ROUTE: Record<HistoryEntity, string> = {
+  task: 'updateTask',
+  project: 'updateProject',
+  milestone: 'updateMilestone',
+  config: 'patchConfig',
+  skill: 'patchSkill',
+  pipeline: 'patchPipeline',
+};
+const DELETE_ROUTE = { task: 'deleteTask', milestone: 'deleteMilestone' } as const;
+/** Task fields with a capability of their own (`PATCH /tasks/:id` asks for it too). */
+const TASK_FIELD_CAPABILITY = { priority: 'tasks.priority', depends_on: 'tasks.depends_on' } as const;
+const REVERT_CAPABILITY = 'tasks.history_revert';
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /**
  * Fields a revert restores per entity (identity, keys, creation data and bookkeeping are kept). A task's status and
@@ -75,7 +96,9 @@ const RESTORED: Record<HistoryEntity, readonly string[]> = {
     'handoff',
     'assumptions',
   ],
-  project: ['name', 'description', 'status', 'priority', 'config_overrides', 'definition_of_done'],
+  // A project's status moves only through its own actions (pause, resume, archive, trash and restore), each with its
+  // own rules: never restored.
+  project: ['name', 'description', 'priority', 'config_overrides', 'definition_of_done'],
   // A milestone's status is derived from its tasks and acceptance check (task 21): never restored.
   milestone: ['title', 'acceptance', 'order'],
   config: ['data'],
@@ -181,11 +204,13 @@ export class HistoryService {
     ifMatch?: number[],
     confirmDanger = false,
   ): HistoryEntry {
-    const { id } = this.resolve(entity, ref, grant);
+    const found = this.resolve(entity, ref, grant);
+    const { id } = found;
     const target = this.version(entity, id, version);
     return this.atomic(() => {
       const current = this.current(entity, id);
       if (current) checkVersion(current, ifMatch);
+      this.assertAllowed(entity, id, found.project_id, target.data, grant, who);
       this.apply(entity, id, target.data, who, `reverted to version ${version}`, grant, confirmDanger);
       return this.repos.history.list(entity, id, 1)[0] as HistoryEntry;
     });
@@ -252,6 +277,44 @@ export class HistoryService {
       case 'pipeline':
         return this.repos.pipelines.get(id);
     }
+  }
+
+  /**
+   * The rules of the entity's own route, which a revert or an undo must not pass: nothing changes in a trashed project
+   * (409), an explicit deny of the capability is a 403 (`ask`: the owner's card), and pipelines keep their write rule.
+   * `data` is the version to restore, null when an undone creation deletes the entity.
+   */
+  private assertAllowed(
+    entity: HistoryEntity,
+    id: string,
+    projectId: string | null,
+    data: JsonObject | null,
+    grant: Grant | null,
+    who: TaskActor,
+  ): void {
+    if (projectId !== null && this.repos.projects.get(projectId)?.status === 'deleted') {
+      throw HttpError.conflict('the project is in the trash; restore it first', { reason: 'project_deleted' });
+    }
+    if (entity === 'pipeline') assertMayWritePipeline(pipelineCaller(grant, who.actor), projectId);
+    const permissions = this.opts.permissions;
+    if (!permissions || !grant) return;
+    const route = data === null ? DELETE_ROUTE[entity as keyof typeof DELETE_ROUTE] : EDIT_ROUTE[entity];
+    const needed = [REVERT_CAPABILITY, routeCapability(route)];
+    if (entity === 'task' && data !== null) {
+      const task = this.repos.tasks.get(id);
+      for (const [field, capability] of Object.entries(TASK_FIELD_CAPABILITY)) {
+        if (task && field in data && !same(task[field as 'priority'], data[field])) needed.push(capability);
+      }
+    }
+    const subject = permissions.subjectOf(grant);
+    for (const capability of needed) if (capability) permissions.overrideFor(subject, capability, projectId);
+  }
+
+  /** Whether restoring `data` would change nothing (a task's status may still move through its actions). */
+  private nothingToRestore(entity: HistoryEntity, id: string, data: JsonObject): boolean {
+    const current = this.current(entity, id) as Record<string, unknown> | undefined;
+    if (!current || entity === 'task') return false;
+    return RESTORED[entity].every((f) => !(f in data) || same(current[f], data[f]));
   }
 
   /** Writes a snapshot's restorable fields as a new version and announces it. */
@@ -380,10 +443,15 @@ export class HistoryService {
   /**
    * Undo everything `actor` changed in [since, until] (SPEC §17.18): per entity, back to the version before the
    * actor's first change in the range; entities the actor created are deleted (tasks, milestones). Entities changed
-   * by someone else afterwards, or deleted since, are skipped. `dry_run` (default) only returns the plan.
+   * by someone else afterwards, or deleted since, are skipped, and so is what the caller may not change through the
+   * entity's own route. `dry_run` (default) only returns the plan.
    */
   undo(input: HistoryUndo, grant: Grant | null, who: TaskActor): HistoryUndoResult {
     const dryRun = input.dry_run ?? true;
+    // The route has no capability of its own: mapping it would let an explicit allow open it to project controllers.
+    const permissions = this.opts.permissions;
+    const revert = permissions?.override(permissions.subjectOf(grant), REVERT_CAPABILITY);
+    if (revert?.entry.value === 'deny') throw permissionDenied(revert.entry);
     const own = grant ? projectRestriction(grant) : null;
     const first = new Map<string, ReturnType<Repos['history']['byActor']>[number]>();
     for (const rec of this.repos.history.byActor(input.actor, input.since, input.until)) {
@@ -400,16 +468,37 @@ export class HistoryService {
         if (other) return { ...base, action: 'skip' as const, reason: `changed by ${other.actor} afterwards` };
         const last = later.at(-1) ?? rec;
         if (last.op === 'delete') return { ...base, action: 'skip' as const, reason: 'deleted' };
+        /** Why the caller may not do it (skipped), or that the owner is asked first when it is applied. */
+        const check = (data: JsonObject | null): { refused?: string; asks?: string } => {
+          try {
+            this.assertAllowed(rec.entity, rec.entity_id, rec.project_id, data, grant, who);
+            return {};
+          } catch (err) {
+            if (err instanceof AskRequired) {
+              if (!dryRun) throw err;
+              return { asks: err.message };
+            }
+            if (err instanceof HttpError) return { refused: err.message };
+            throw err;
+          }
+        };
         if (rec.op === 'create') {
           if (rec.entity !== 'task' && rec.entity !== 'milestone') {
             return { ...base, action: 'skip' as const, reason: `created ${rec.entity}s are not deleted by undo` };
           }
+          const { refused, asks } = check(null);
+          if (refused) return { ...base, action: 'skip' as const, reason: refused };
           if (!dryRun) this.remove(rec.entity, rec.entity_id, who);
-          return { ...base, action: 'delete' as const, applied: !dryRun };
+          return { ...base, action: 'delete' as const, ...(asks ? { reason: asks } : {}), applied: !dryRun };
         }
         const previous = this.repos.history.get(rec.entity, rec.entity_id, rec.version - 1);
         if (!previous || previous.op === 'delete') {
           return { ...base, action: 'skip' as const, reason: 'no earlier version recorded' };
+        }
+        const { refused, asks } = check(previous.data);
+        if (refused) return { ...base, action: 'skip' as const, reason: refused };
+        if (this.nothingToRestore(rec.entity, rec.entity_id, previous.data)) {
+          return { ...base, action: 'skip' as const, reason: 'nothing a revert restores was changed' };
         }
         if (!dryRun) {
           this.apply(
@@ -422,7 +511,13 @@ export class HistoryService {
             input.confirm_danger,
           );
         }
-        return { ...base, action: 'revert' as const, to_version: previous.version, applied: !dryRun };
+        return {
+          ...base,
+          action: 'revert' as const,
+          to_version: previous.version,
+          ...(asks ? { reason: asks } : {}),
+          applied: !dryRun,
+        };
       });
     return { dry_run: dryRun, items: dryRun ? run() : this.atomic(run) };
   }
