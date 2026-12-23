@@ -362,7 +362,8 @@ test('nodes: list, join tokens, problems, node update and packages', async ({ pa
       const slots = Number(m![2]);
       expect(Number(m![1])).toBe(Math.min(running, slots));
       if (running > slots) await expect(summary).toContainText(` · ${running - slots} over the limit`);
-      const pair = `${m![1]}/${m![2]}`;
+      // The Dashboard words it "N of M slots" (VM-2748).
+      const pair = `${m![1]} of ${m![2]} slots`;
       await check(page, w, info, 'nodes-run-summary');
 
       await page.goto(`${base()}/`);
