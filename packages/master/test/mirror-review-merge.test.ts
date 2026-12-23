@@ -1,17 +1,14 @@
-// VM-2222: an `auto` mirror is never pushed for work that merged on review (per-task merge, VM-1603, the normal way of a
-// dev run). `MirrorTriggers` listens to `run.merged` with status merged/fast_forward only; a merge on review publishes
-// `task.merged`, and the run end finds nothing left to merge (`run.merged` with `up_to_date`), so the mirror stays behind
-// until some later run-end merge moves the branch. Sibling of VM-1998 (pipeline merge triggers, fixed there).
-// Expected (SPEC §17.33): "`auto` mirrors follow every merge into `merge_to`".
-import type { Run, Task } from '../../../../packages/shared/src/index.js';
+// Auto mirrors follow a task's merge on review (VM-2291, SPEC §17.33): the real merge service, event bus and mirror
+// triggers; the job queue is a stub.
+import type { Run, Task } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/index.js';
-import { FakeGitProvider } from '../../../../packages/master/src/git/fake.js';
-import { MirrorTriggers } from '../../../../packages/master/src/git/mirrors.js';
-import { MergeService } from '../../../../packages/master/src/runs/merge.js';
-import { TaskService } from '../../../../packages/master/src/tasks/service.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { EventBus } from '../src/events/index.js';
+import { FakeGitProvider } from '../src/git/fake.js';
+import { MirrorTriggers } from '../src/git/mirrors.js';
+import { MergeService } from '../src/runs/merge.js';
+import { TaskService } from '../src/tasks/service.js';
+import { memoryDb } from './db.js';
 
 const SHA = 'a'.repeat(40);
 let mdb: MasterDatabase;
@@ -93,7 +90,7 @@ it('an auto mirror gets the merge of a task merged on review', async () => {
   git.mergeOutcomes.set(`p-app:${run.branches!.app}`, { status: 'up_to_date' });
   await merges.afterRun(ended(run));
   expect(seen).toEqual(['task.merged:merged', 'run.merged:up_to_date']);
-  expect(queued).toContain('backup:main');
+  expect(queued).toEqual(['backup:main']);
 });
 
 it('control: the same work merged at the run end is pushed', async () => {

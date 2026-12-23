@@ -848,7 +848,8 @@ export class TaskService {
       for (const id of ordered.ids) {
         if (!inScope(id)) continue;
         const t = repos.tasks.get(id);
-        if (!t || ['done', 'cancelled', 'verified'].includes(t.status) || !routed(t)) continue;
+        // Merge tasks are merge runs', never the lane's dev work.
+        if (!t || ['done', 'cancelled', 'verified'].includes(t.status) || t.type === 'merge') continue;
         if (this.openSubtasks(t).length > 0) continue; // a container: its subtasks follow it in the order
         if (t.status === 'review') {
           const why = merging?.get(t.id);
@@ -866,8 +867,14 @@ export class TaskService {
           found = t;
           break;
         }
+        // A task of another kind than the run's (VM-1839) keeps its place in the order: the lane's next run takes it.
+        const otherKind = t.status === 'ready' && !routed(t);
         held.push(
-          candidateIds.has(t.id) ? (blockedBy(t) ?? `${t.key} cannot be taken now`) : `${t.key} is ${t.status}`,
+          otherKind
+            ? `${t.key} is ${kindOfType(routes, t.type) ?? 'dev'} work and this run does ${kind} work: another run of the lane takes it`
+            : candidateIds.has(t.id)
+              ? (blockedBy(t) ?? `${t.key} cannot be taken now`)
+              : `${t.key} is ${t.status}`,
         );
         if (ordered.policy === 'stop') break;
       }
