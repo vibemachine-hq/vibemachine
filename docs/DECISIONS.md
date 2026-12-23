@@ -6383,3 +6383,14 @@ repo, within the API's origin only, since a token must not leave it. When the pr
 an issue taken in twice is a smaller error than a wrong task finished. A transfer to another owner counts as another
 repository, because a provider here has one owner. Links that an older version kept are recognised by the repository name
 in their URL and dropped by the next sync pass.
+
+### 2026-12-23 — Pipeline windows and `replace` apply when a run starts (VM-2263)
+
+Both were decided when a run was created: a run that had to wait for approval or its window stopped a running deploy, and
+a queued run started after the window closed. They now apply when a run gets its turn. A new run cancels older ones that
+have not started at once, but one waiting for approval cancels only others waiting for approval: it may be declined, and
+an approved deploy must not be lost to it. A queued run outside the window waits, or is skipped with `window_policy:
+skip`; in a pipeline with `approval` it waits, like an approval given after the window closed. A run that stopped a
+running one starts even if the window closes while the old one stops, and a run interrupted by a restart continues
+outside the window: a half-done deploy is worse than a late one. A rerun of an old version follows the pipeline's
+current rules.

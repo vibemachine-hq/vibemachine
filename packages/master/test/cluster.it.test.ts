@@ -42,6 +42,9 @@ async function api<T>(method: string, path: string, body?: unknown): Promise<{ s
     method,
     headers: {
       authorization: `Bearer ${token}`,
+      // No keep-alive: `vibem()` blocks the event loop for seconds, so a pooled socket the master closed meanwhile
+      // would be reused unnoticed (`other side closed`).
+      connection: 'close',
       ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
     },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
