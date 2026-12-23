@@ -472,12 +472,22 @@ one project.
   hooks off (like workspace terminals, task 498); git locks (`index`, `HEAD`, the branch) the killed session left are
   removed first (**VM-2256**). The node pushes the run branch of every writable repo with
   commits (never forced) and only then removes the session dir and reports `run.salvaged {run_id, pushed[{repo,
-  branch, commits}], errors}` (protocol 28); a failed push keeps the dir and the bookkeeping and is retried on the next
-  start (bounded by disk GC). When the WIP commit fails or its container does not start (**VM-2256**), the dir and the
+  branch, commits}], errors}` (protocol 28); a failed push keeps the dir and the bookkeeping and is retried after a minute,
+  then every hour and on the next start (VM-2283; bounded by disk GC). When the WIP commit fails or its container does not start (**VM-2256**), the dir and the
   bookkeeping are kept the same way: what was committed is still pushed, the error is logged, and `run.salvaged` goes out
   with `kept: true` and the errors, also with nothing pushed; the master raises the inbox item and handoff note once per
   state of the pushed commits. A master that refuses (the run is not lost there, or too old) ends the salvage: the dir
-  is removed as before. An interactive session that was mid-turn is not lost (**VM-2220**): the master keeps it
+  is removed as before. **The end of a run (VM-2283):** a node also keeps the session dir of a run that ended there
+  with work that is not pushed, and saves it the same way: post-run git failed for a repo (only its commits are pushed
+  then; a normal end commits nothing), the node ended the run with an error before post-run git, for example on a full
+  disk or a broken Docker connection, or the master stops a run it had already given up (`run.stop` with
+  `salvage: true`; uncommitted changes are saved too in both cases). `run.exit` then carries `work_kept: true`; the
+  master notes it on the run (`stamps.work_kept`), answers `secrets.request` as for a lost run until the node reports
+  `run.salvaged` (also with nothing pushed), and test work on the run's tasks waits meanwhile. A branch the agent
+  rewrote after it was pushed goes to `<branch>-salvaged`, never forced; the git proxy lets only the node push that name.
+  Such a branch gets a merge task only where a normal end would merge: not for failed runs, not for research and design
+  work. The merge task of any salvaged run that worked on untrusted input is untrusted and waits in the backlog.
+  An interactive session that was mid-turn is not lost (**VM-2220**): the master keeps it
   `idle` and refuses with `run <id> is idle`, or already resumes it and answers with the run's whole env; the node then
   keeps the session dir like that of a session that went idle by itself (§10, VM-288). A `run.start` of a run whose
   salvage is still going stops the salvage, waits for it and takes the dir over. On `run.salvaged` the master revokes the salvage tokens, puts a note on top of the handoff of

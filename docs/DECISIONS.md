@@ -6371,3 +6371,15 @@ If a lookup fails (not "no such user", which is an answer), the comments of that
 error in the sync report; on a pull request merged or closed meanwhile they are noted as untrusted data, because no
 later pass reads it. GitHub's rate limit on the collaborator lookup (403) counts as such a failure, not as "no
 collaborator".
+
+### 2026-12-23 — A run's session dir goes only when its work is pushed (VM-2283)
+
+VM-155 kept the dir of a run that died with its node process, but the normal end of a run removed it whatever became of
+the last push. It now stays when a push failed, when the node ended the run with an error, and when the master stops a
+run it had given up; the salvage of VM-155 then pushes the work with fresh credentials. This replaces the assumption that
+post-run git pushes the work of a returning node: its tokens are withdrawn by then. The node tries again after a minute
+and then every hour, because it can run for weeks. The master hands credentials only for runs whose exit says
+`work_kept`, not for every ended run, and issues them anew for each try, since an earlier answer may be empty or expired.
+A rewritten branch goes to `<branch>-salvaged`: forcing it would drop commits, and the owner sees both. What a normal end
+would not merge is not merged this way either, and work on untrusted input still waits for the owner. The protocol number
+stays: the fields are optional, and with an older master the node removes the dir as before.
