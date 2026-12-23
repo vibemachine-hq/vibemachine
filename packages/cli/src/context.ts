@@ -271,6 +271,15 @@ export class Context {
   }
 
   /**
+   * `print` for an answer that may name failed items although the call itself worked (VM-2237), and the exit code to
+   * return: 1 when `failed`. The caller works it out from the answer, never inside `lines`: --json does not call it.
+   */
+  printOutcome(value: unknown, failed: boolean, lines: () => string[]): number {
+    this.print(value, lines);
+    return failed ? 1 : 0;
+  }
+
+  /**
    * Calls an operation: `--if-version` becomes If-Match on writes, writes (POST, PATCH, PUT, DELETE; VM-2004) carry an
    * Idempotency-Key unique per call of this invocation and reused for the retries (network failures, 502–504), so a
    * retry never runs twice.
