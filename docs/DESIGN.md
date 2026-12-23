@@ -234,7 +234,8 @@ No emoji in UI.
   Lanes · Milestones, search, **Filters ·N** (`FiltersButton`: a popover — a sheet above the tab bar on phones — with
   the milestone, cycle (VM-1647: "Cycle 14", `?cycle=14`, shown once a task belongs to a work cycle), source, mode,
   type and label selects and the chips "Blocked / waiting ·N" and "Cancelled", Clear
-  filters), the task count, **Board** settings popover, + Task; under it one chip row: the lanes as one "Lanes: N open
+  filters), the task count, **View** (board settings) popover, + Task; the search keeps at least 180 px (VM-2746): below
+  1280 px the count goes, below 900 px Filters and View are icon buttons, then the row wraps; under it one chip row: the lanes as one "Lanes: N open
   ▾" chip (below), the active filters as removable `FilterChips` ("Milestone: M5 ×", Clear filters) and the "N of M
   parallel lanes" limit. Phones: a full-width view switch, then search (count inside) with icon buttons Filters,
   Board, +; the column switch replaces the column headers; the first card at ~440 px with the scheduler banner.

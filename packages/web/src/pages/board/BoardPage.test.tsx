@@ -164,6 +164,8 @@ describe('task board (task 63)', () => {
     expect(html).toContain('aria-keyshortcuts="Enter Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown"');
     // Board settings.
     expect(html).toContain('title="Board settings"');
+    // Not "Board", the name of the tab right above it (VM-2746).
+    expect(html).toMatch(/title="Board settings"[^>]*>.*?>View<\/span><\/button>/);
     // VM-1913: a card with a run profile carries its badge; one without has none.
     expect(html).toContain('aria-label="Run profile: account any Codex, effort low, may fall back to another account"');
     expect(html).toContain('Codex · low');
