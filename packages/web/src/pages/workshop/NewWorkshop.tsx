@@ -2,7 +2,8 @@
  * New → Workshop (task 331, SPEC §17.34, DESIGN `NewWorkshop`): one sentence is enough — the name is derived from it,
  * the folder and its repo are created automatically and the first chat opens with the sentence. Existing repos (an
  * upstream tool) can be attached as read-only references, fetched fresh before every chat and runbook run. The first
- * message takes attachments like every chat composer (task 551: paste, drop or pick screenshots and files).
+ * message takes attachments like every chat composer (task 551: paste, drop or pick screenshots and files). When a step
+ * after the creation fails, "Try again" goes on from it and the message waits as a draft in the workshop (VM-2593).
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { Project, Run } from '@vibem/shared';
@@ -13,6 +14,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
+import { dropDraft, keepDraft, newChatDraft } from '../../ui/drafts.js';
 import { PROJECTS_KEY } from '../../ui/projects.js';
 import { Button, Dialog } from '../controls.js';
 import { ErrorLine } from '../../ui/kit.js';
@@ -50,7 +52,7 @@ export function workshopName(sentence: string): string {
   return name ? name[0]!.toUpperCase() + name.slice(1) : '';
 }
 
-type RepoRow = { url: string; path: string; ref: string };
+type RepoRow = { url: string; path: string; ref: string; attached?: boolean };
 
 /** The repo's name and default target path from its URL ("…/universal-android-debloater.git" → that name). */
 export function repoNameOf(url: string): string {
@@ -64,7 +66,14 @@ export function repoNameOf(url: string): string {
   return last.slice(0, 64) || 'repo';
 }
 
-const INPUT = 'h-10 w-full rounded-md border border-bd bg-bg px-3 text-[13px] text-tx placeholder:text-tx3';
+/** What the two ways on do after a failed step, naming the repos that are not attached. */
+export function afterFailure(missing: readonly string[]): string {
+  const repos = missing.length ? ` Not attached yet: ${missing.join(', ')}.` : '';
+  return `Try again goes on from the failed step. Open workshop keeps your message there as a draft.${repos}`;
+}
+
+const INPUT =
+  'h-10 w-full rounded-md border border-bd bg-bg px-3 text-[13px] text-tx placeholder:text-tx3 disabled:text-tx3';
 
 export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
@@ -74,14 +83,14 @@ export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState<string | null>(null);
   const [repos, setRepos] = useState<RepoRow[]>([]);
   const [step, setStep] = useState<string | null>(null);
-  // Created, but a later step failed: the button opens it instead of creating a second one.
+  // Created; when a later step fails, the next try goes on from that step instead of creating a second one.
   const [created, setCreated] = useState<Project | null>(null);
   const derived = workshopName(text);
-  const shownName = (name ?? derived).trim();
-  const filled = repos.filter((r) => r.url.trim());
+  const shownName = created?.name ?? (name ?? derived).trim();
+  const missing = repos.filter((r) => r.url.trim() && !r.attached);
   // After the project exists: attach the repos, then open the first chat with the sentence.
   const attachAndChat = async (projectId: string, doing: (what: string) => void): Promise<Run> => {
-    for (const r of filled) {
+    for (const r of missing) {
       doing(`attaching ${repoNameOf(r.url)}`);
       await api.ops.createRepo({
         params: { id: projectId },
@@ -93,6 +102,7 @@ export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
           ...(r.ref.trim() ? { default_branch: r.ref.trim() } : {}),
         },
       });
+      setRepos((rs) => rs.map((x) => (x === r ? { ...x, attached: true } : x)));
     }
     doing('starting the first chat');
     return (await api.ops.startChat({
@@ -102,9 +112,13 @@ export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
   };
   const create = useMutation({
     mutationFn: async () => {
-      setStep('Creating the workshop…');
-      const project = await api.ops.createProject({ body: { name: shownName, kind: 'workshop' } });
-      void qc.invalidateQueries({ queryKey: PROJECTS_KEY });
+      let project = created;
+      if (!project) {
+        setStep('Creating the workshop…');
+        project = await api.ops.createProject({ body: { name: shownName, kind: 'workshop' } });
+        setCreated(project);
+        void qc.invalidateQueries({ queryKey: PROJECTS_KEY });
+      }
       let current = '';
       const doing = (what: string) => {
         current = what;
@@ -113,17 +127,26 @@ export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
       try {
         return { project, chat: await attachAndChat(project.id, doing) };
       } catch (err) {
-        setCreated(project);
+        // Kept at once: also for a dialog closed meanwhile and a reload.
+        await keepDraft(newChatDraft(project.id), text, att.drafts);
         throw new Error(`“${project.name}” was created, but ${current} failed: ${errorMessage(err)}`, { cause: err });
       }
     },
     onSuccess: ({ project, chat }) => {
+      void dropDraft(newChatDraft(project.id));
       void qc.invalidateQueries({ queryKey: PROJECTS_KEY });
       onClose();
       void navigate(`/projects/${encodeURIComponent(project.slug)}/chats/${chat.id}`);
     },
     onError: () => setStep(null),
   });
+  const failed = created !== null && !create.isPending;
+  // Leaving after a failed step: the message goes along as it reads now.
+  const leave = async (open: boolean) => {
+    if (failed) await keepDraft(newChatDraft(created.id), text, att.drafts);
+    onClose();
+    if (open && created) void navigate(`/projects/${encodeURIComponent(created.slug)}`);
+  };
   const setRow = (i: number, patch: Partial<RepoRow>) =>
     setRepos((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const problem = !text.trim() ? null : !shownName ? 'Give the workshop a name.' : null;
@@ -131,22 +154,22 @@ export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
     <Dialog
       title="New workshop"
       wide
-      onClose={onClose}
+      onClose={() => void leave(false)}
       actions={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          {failed ? (
+            <Button disabled={att.busy} onClick={() => void leave(true)}>
+              Open workshop
+            </Button>
+          ) : (
+            <Button onClick={onClose}>Cancel</Button>
+          )}
           <Button
             kind="primary"
-            disabled={
-              !created && (!text.trim() || problem !== null || att.busy || Boolean(att.problem) || create.isPending)
-            }
-            onClick={() => {
-              if (!created) return create.mutate();
-              onClose();
-              void navigate(`/projects/${encodeURIComponent(created.slug)}`);
-            }}
+            disabled={!text.trim() || problem !== null || att.busy || Boolean(att.problem) || create.isPending}
+            onClick={() => create.mutate()}
           >
-            {created ? 'Open workshop' : create.isPending ? (step ?? 'Creating…') : 'Create & start chat'}
+            {create.isPending ? (step ?? 'Creating…') : created ? 'Try again' : 'Create & start chat'}
           </Button>
         </>
       }
@@ -177,14 +200,19 @@ export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
         <label className="flex flex-col gap-1">
           Name
           <input
-            value={name ?? derived}
+            value={created?.name ?? name ?? derived}
+            disabled={created !== null}
             maxLength={TEXT_LIMITS.name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Named after your sentence"
             className={INPUT}
           />
           <span className="text-tx3">
-            {shownName ? (
+            {created ? (
+              <>
+                Created in folder <span className="font-mono text-tx2">{created.slug}</span>
+              </>
+            ) : shownName ? (
               <>
                 Folder <span className="font-mono text-tx2">{slugify(shownName)}</span> and its repo are created
                 automatically · the first chat opens right away
@@ -194,7 +222,7 @@ export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
             )}
           </span>
         </label>
-        <fieldset className="flex min-w-0 flex-col gap-2">
+        <fieldset disabled={create.isPending} className="flex min-w-0 flex-col gap-2">
           <legend className="mb-1">Attach existing repos (optional) — fetched before every chat and runbook</legend>
           {repos.map((r, i) => (
             <div
@@ -203,6 +231,7 @@ export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
             >
               <input
                 value={r.url}
+                disabled={r.attached}
                 onChange={(e) => setRow(i, { url: e.target.value })}
                 placeholder="https://github.com/owner/tool.git"
                 aria-label={`Repo ${i + 1} URL`}
@@ -210,6 +239,7 @@ export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
               />
               <input
                 value={r.path}
+                disabled={r.attached}
                 onChange={(e) => setRow(i, { path: e.target.value })}
                 placeholder={r.url.trim() ? `tools/${repoNameOf(r.url)}` : 'target path'}
                 aria-label={`Repo ${i + 1} path`}
@@ -217,18 +247,23 @@ export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
               />
               <input
                 value={r.ref}
+                disabled={r.attached}
                 onChange={(e) => setRow(i, { ref: e.target.value })}
                 placeholder="main"
                 aria-label={`Repo ${i + 1} ref`}
                 className={`${INPUT} font-mono`}
               />
-              <Button
-                square
-                label={`Remove repo ${i + 1}`}
-                onClick={() => setRepos((rs) => rs.filter((_, j) => j !== i))}
-              >
-                <X size={13} aria-hidden="true" />
-              </Button>
+              {r.attached ? (
+                <span className="text-green">attached</span>
+              ) : (
+                <Button
+                  square
+                  label={`Remove repo ${i + 1}`}
+                  onClick={() => setRepos((rs) => rs.filter((_, j) => j !== i))}
+                >
+                  <X size={13} aria-hidden="true" />
+                </Button>
+              )}
             </div>
           ))}
           <span>
@@ -245,7 +280,12 @@ export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
         {problem ? (
           <p className="text-yellow">{problem}</p>
         ) : create.error ? (
-          <ErrorLine>{errorMessage(create.error)}</ErrorLine>
+          <ErrorLine className="break-words">{errorMessage(create.error)}</ErrorLine>
+        ) : null}
+        {failed && create.error ? (
+          <p role="status" className="break-words">
+            {afterFailure(missing.map((r) => repoNameOf(r.url)))}
+          </p>
         ) : null}
       </div>
     </Dialog>

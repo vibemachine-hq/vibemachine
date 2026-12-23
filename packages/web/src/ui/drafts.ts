@@ -268,6 +268,34 @@ function pruneOnce(): void {
     .catch(() => undefined);
 }
 
+/** The composer of a project's next chat (a workshop with no chat open, VM-2593); counts as one of its chats' drafts. */
+export const newChatDraft = (projectId: string): string => `chat:${projectId}:new`;
+
+/** Leaves a message for the composer of `target`, text and attachments, before it opens. Never rejects. */
+export async function keepDraft(
+  target: string,
+  text: string,
+  attachments: AttachmentDraft[],
+  kv: DraftKV | null = local(),
+  store: DraftAttachmentStore | null = idbStore(),
+): Promise<void> {
+  writeDraft(target, text, Date.now(), kv);
+  try {
+    await (attachments.length ? store?.put(target, attachments) : store?.delete(target));
+  } catch {
+    // IndexedDB failed: the text is kept
+  }
+}
+
+/** Removes the draft of `target`, text and attachments: its message was sent. */
+export function dropDraft(
+  target: string,
+  kv: DraftKV | null = local(),
+  store: DraftAttachmentStore | null = idbStore(),
+): Promise<void> {
+  return keepDraft(target, '', [], kv, store);
+}
+
 // ── Hooks ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**

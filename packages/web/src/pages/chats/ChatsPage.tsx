@@ -12,7 +12,7 @@ import { useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { isRunStream, useEventListener } from '../../lib/events.js';
-import { DRAFT_DOT_CLASS, useHasDraft } from '../../ui/drafts.js';
+import { DRAFT_DOT_CLASS, dropDraft, newChatDraft, useDraft, useHasDraft } from '../../ui/drafts.js';
 import { usePhoneFrame } from '../../ui/media.js';
 import { useKitMode } from '../../ui/simple.js';
 import { ago } from '../../ui/format.js';
@@ -104,7 +104,9 @@ function useChats(project: Project) {
 /** A workshop's Chat tab (VM-712); a product project's chats live in its Controller tab (`ControllerChats`). */
 export function ChatsPage({ project, chatId }: { project: Project; chatId: string | undefined }) {
   const { rows, loading, error } = useChats(project);
-  const [creating, setCreating] = useState<{ text: string } | null>(null);
+  const [creating, setCreating] = useState<{ text: string; draftKey?: string } | null>(null);
+  // The composer loads its draft again when Options… closes: files may have been added or removed there.
+  const [closed, setClosed] = useState(0);
   const href = (id?: string) => chatHref(project, id);
   const selected = rows.find((r) => r.run.id === chatId);
   const list = (
@@ -142,10 +144,24 @@ export function ChatsPage({ project, chatId }: { project: Project; chatId: strin
       <ChatView key={chatId} project={project} chatId={chatId} title={selected?.title} />
     </>
   ) : (
-    <WorkshopStart project={project} href={href} onOptions={(text) => setCreating({ text })} />
+    <WorkshopStart
+      key={`${project.id}:${closed}`}
+      project={project}
+      href={href}
+      onOptions={(text) => setCreating({ text, draftKey: newChatDraft(project.id) })}
+    />
   );
   const dialog = creating ? (
-    <NewChatDialog project={project} onClose={() => setCreating(null)} href={href} initialText={creating.text} />
+    <NewChatDialog
+      project={project}
+      onClose={() => {
+        setCreating(null);
+        setClosed((n) => n + 1);
+      }}
+      href={href}
+      initialText={creating.text}
+      draftKey={creating.draftKey}
+    />
   ) : null;
   // A workshop is chat-first (VM-712, DESIGN `Workshop`): the chat — or a composer that starts one — in the main
   // column, a right column with the chat list, runbooks, attached repos and chat summaries. Phones: the composer,
@@ -346,7 +362,8 @@ export function ControllerChats({
 
 /**
  * A workshop's composer with no chat open (VM-712, DESIGN `Workshop`): the first message starts a chat with the
- * project's defaults; Options… opens New chat (provider, model, effort, node, attachments) with the text.
+ * project's defaults; Options… opens New chat (provider, model, effort, node) with the message. What is typed is a
+ * draft; New workshop leaves its request here when the first chat could not start (VM-2593).
  */
 function WorkshopStart({
   project,
@@ -359,33 +376,44 @@ function WorkshopStart({
 }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const [text, setText] = useState('');
+  const target = newChatDraft(project.id);
+  const [text, setText] = useDraft(target);
+  const att = useComposerAttachments(target);
+  const ready = (text.trim() !== '' || att.drafts.length > 0) && !att.busy && !att.problem;
   // Simple mode (VM-2204): the git wording goes; what happens on Send is the button's tooltip.
   const simple = useKitMode() === 'simple';
   const start = useMutation({
     mutationFn: async (force: boolean = false) =>
       (await api.ops.startChat({
         params: { id: project.id },
-        body: { text: text.trim(), ...(force ? { force: true } : {}) },
+        body: {
+          text: text.trim(),
+          ...(att.drafts.length ? { attachments: att.payload() } : {}),
+          ...(force ? { force: true } : {}),
+        },
       })) as Run,
     onSuccess: (run) => {
+      setText('');
+      void dropDraft(target);
       void qc.invalidateQueries({ queryKey: chatsKey(project.id) });
       void navigate(href(run.id));
     },
   });
   const send = () => {
-    if (text.trim() && !start.isPending) start.mutate(false);
+    if (ready && !start.isPending) start.mutate(false);
   };
   return (
     <Card className="min-w-0">
       <form
         aria-label="Start a chat"
-        className="flex min-w-0 flex-col gap-2 p-3"
+        className="relative flex min-w-0 flex-col gap-2 p-3"
+        {...att.dropProps}
         onSubmit={(e) => {
           e.preventDefault();
           send();
         }}
       >
+        <DropOverlay att={att} />
         <label className="flex flex-col gap-1 text-[12px] text-tx2">
           <span className="font-semibold text-tx">
             {project.dormant_since ? 'Pick up where you left off' : 'What should we do?'}
@@ -395,6 +423,7 @@ function WorkshopStart({
             rows={3}
             maxLength={20_000}
             onChange={(e) => setText(e.target.value)}
+            onPaste={att.onPaste}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault();
@@ -405,11 +434,13 @@ function WorkshopStart({
             className="min-h-[72px] w-full resize-y rounded-md border border-ac bg-s1 px-3 py-2 text-[13px] text-tx placeholder:text-tx3"
           />
         </label>
+        <AttachmentTray att={att} />
         <div className="flex flex-wrap items-center gap-2">
+          <AttachButtons att={att} disabled={start.isPending} />
           {simple ? (
             <span className="min-w-0 flex-1" />
           ) : (
-            <span className="min-w-0 flex-1 text-[12px] text-tx3">
+            <span className="min-w-0 flex-1 text-[12px] text-tx3 max-md:order-first max-md:basis-full">
               {project.dormant_since ? 'Wakes the workshop · ' : ''}files auto-committed after each turn
             </span>
           )}
@@ -417,7 +448,7 @@ function WorkshopStart({
           <Button
             kind="primary"
             type="submit"
-            disabled={!text.trim() || start.isPending}
+            disabled={!ready || start.isPending}
             {...(simple
               ? {
                   title: `${project.dormant_since ? 'Wakes the workshop. ' : ''}Your files are saved after every reply.`,
@@ -528,11 +559,14 @@ function NewChatDialog({
   onClose,
   href,
   initialText = '',
+  draftKey,
 }: {
   project: Project;
   onClose: () => void;
   href: (id?: string) => string;
   initialText?: string;
+  /** The composer whose message this is: its attachments come along, and its draft goes when the chat starts. */
+  draftKey?: string | undefined;
 }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -541,7 +575,7 @@ function NewChatDialog({
   const [effort, setEffort] = useState<EffortChoice>('default');
   const [node, setNode] = useState('');
   const [text, setText] = useState(initialText);
-  const att = useComposerAttachments();
+  const att = useComposerAttachments(draftKey ?? null);
   const nodes = useQuery({
     queryKey: ['nodes', 'list'],
     queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } })).items as Node[],
@@ -567,6 +601,7 @@ function NewChatDialog({
         },
       })) as Run,
     onSuccess: (run) => {
+      if (draftKey) void dropDraft(draftKey);
       void qc.invalidateQueries({ queryKey: chatsKey(project.id) });
       onClose();
       void navigate(href(run.id));
