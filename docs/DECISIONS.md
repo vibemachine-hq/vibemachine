@@ -6821,7 +6821,7 @@ stay an error. The master stamps it, so older nodes need no update. An owner who
 says so with `runtime.allowed_runtimes: [host]`. A node whose Docker was already down when the master was updated reads
 as host only until Docker answers once.
 
-## Tools on a Linux machine without Docker (2026-12-23, VM-2711)
+### 2026-12-23 — Tools on a Linux machine without Docker (VM-2711)
 
 A Linux node with the host runtime whose Docker daemon is not there installs its tools natively into the common `tools/`,
 with npm from the native bundle. No tool set of its own as on macOS: the builds and the session paths are the same, so
