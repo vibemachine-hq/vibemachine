@@ -19,9 +19,9 @@ class FakeRegistry implements RegistryCatalog {
   removed: string[] = [];
   seen: CatalogTarget[] = [];
   canDelete = true;
-  add(repo: string, tag: string, digest: string, created: string | null, size = 100) {
+  add(repo: string, tag: string, digest: string, created: string | null, size = 100, manifests?: string[]) {
     const r = this.repos.get(repo) ?? new Map<string, ManifestInfo>();
-    r.set(tag, { digest, created, size_bytes: size });
+    r.set(tag, { digest, created, size_bytes: size, ...(manifests ? { manifests } : {}) });
     this.repos.set(repo, r);
   }
   repositories(t: CatalogTarget, prefix: string) {
@@ -109,33 +109,61 @@ describe('registry cleanup (task VM-317)', () => {
   it('keeps current + previous per image; platform images, other namespaces and longer slugs stay', async () => {
     const { ctx, logs } = ctxFor({ keep: 2, dry_run: false, project_id: null });
     const result = (await service().runner()(ctx)) as unknown as { deleted: { digest: string }[]; freed_bytes: number };
-    expect(fake.removed.sort()).toEqual([
-      'team/shop-api-run@sha256:b3',
-      'team/shop-run@sha256:a1',
-      'team/shop-run@sha256:a2',
-    ]);
-    expect(result.deleted.map((d) => d.digest).sort()).toEqual(['sha256:a1', 'sha256:a2', 'sha256:b3']);
-    expect(result.freed_bytes).toBe(300);
+    expect(fake.removed.sort()).toEqual(['team/shop-run@sha256:a1', 'team/shop-run@sha256:a2']);
+    expect(result.deleted.map((d) => d.digest).sort()).toEqual(['sha256:a1', 'sha256:a2']);
+    expect(result.freed_bytes).toBe(200);
     // Current (two tags on one digest) and previous stay.
     expect([...fake.repos.get('team/shop-run')!.keys()].sort()).toEqual(['k3', 'k4', 'latest']);
-    expect([...fake.repos.get('team/shop-api-run')!.keys()].sort()).toEqual(['k1', 'k2']);
+    expect([...fake.repos.get('team/shop-api-run')!.keys()].sort()).toEqual(['k1', 'k2', 'k3']);
     expect(fake.repos.get('team/vibemachine-run')!.size).toBe(3);
     expect(fake.repos.get('other/shop-run')!.size).toBe(1);
     expect(fake.repos.get('team/shop-web')!.size).toBe(1);
-    expect(logs[0]).toBe('3 version(s) beyond 2 per image; 5 kept');
+    expect(logs[0]).toBe('2 version(s) beyond 2 per image; 6 kept');
+    // Nothing says that k3 is old: it is named, never deleted (VM-2262).
+    expect(logs[1]).toBe('team/shop-api-run: 1 version(s) without a creation date are never deleted (k3)');
     // The credential reaches the registry client only.
     expect(fake.seen[0]).toEqual({ origin: 'https://registry.example.com', username: 'ci', password: 'reg-pass' });
     expect(logs.join('\n')).not.toContain('reg-pass');
     // A second run finds nothing more.
     const again = ctxFor({ keep: 2, dry_run: false, project_id: null });
     await service().runner()(again.ctx);
-    expect(fake.removed).toHaveLength(3);
+    expect(fake.removed).toHaveLength(2);
+  });
+
+  it('what a kept index points to stays and takes no place of its own; it goes with its last index (VM-2262)', async () => {
+    const release = (v: number) => {
+      const parts = [`sha256:${v}-amd`, `sha256:${v}-arm`];
+      fake.add('team/shop-multi', `1.${v}`, `sha256:${v}-index`, day(v), 100, parts);
+      fake.add('team/shop-multi', `1.${v}-amd64`, parts[0]!, day(v));
+      fake.add('team/shop-multi', `1.${v}-arm64`, parts[1]!, day(v));
+    };
+    for (const v of [1, 2, 3]) release(v);
+    // Pushed again for one platform since: newer than what is kept, so its old index does not take it along.
+    fake.add('team/shop-multi', 'edge', 'sha256:edge', day(9));
+    fake.add('team/shop-multi', '1.0', 'sha256:0-index', day(1), 100, ['sha256:edge']);
+    const { ctx } = ctxFor({ keep: 2, dry_run: false, project_id: shop.id });
+    const result = (await service().runner()(ctx)) as unknown as { deleted: object[] };
+    expect([...fake.repos.get('team/shop-multi')!.keys()].sort()).toEqual([
+      '1.2',
+      '1.2-amd64',
+      '1.2-arm64',
+      '1.3',
+      '1.3-amd64',
+      '1.3-arm64',
+      'edge',
+    ]);
+    // An index goes before the images it points to; the result shows versions as the API does.
+    const removed = fake.removed.filter((r) => r.startsWith('team/shop-multi@'));
+    expect(removed.indexOf('team/shop-multi@sha256:1-index')).toBeLessThan(
+      removed.indexOf('team/shop-multi@sha256:1-amd'),
+    );
+    expect(result.deleted.some((d) => 'manifests' in d)).toBe(false);
   });
 
   it('a dry run deletes nothing; one project only; an unsupported registry deletes nothing and says so', async () => {
     const dry = ctxFor({ keep: 1, dry_run: true, project_id: shopApi.id });
     const r = (await service().runner()(dry.ctx)) as unknown as { deleted: { repository: string }[] };
-    expect(r.deleted.map((d) => d.repository)).toEqual(['team/shop-api-run', 'team/shop-api-run']);
+    expect(r.deleted.map((d) => d.repository)).toEqual(['team/shop-api-run']);
     expect(fake.removed).toEqual([]);
     fake.canDelete = false;
     const real = ctxFor({ keep: 2, dry_run: false, project_id: null });
@@ -161,10 +189,10 @@ describe('registry cleanup (task VM-317)', () => {
     expect((err as HttpError).details).toMatchObject({
       reason: 'confirmation_required',
       keep: 1,
-      versions: 5,
-      bytes: 500,
+      versions: 4,
+      bytes: 400,
     });
-    expect(((err as HttpError).details as { preview: unknown[] }).preview).toHaveLength(5);
+    expect(((err as HttpError).details as { preview: unknown[] }).preview).toHaveLength(4);
     expect(queued).toEqual([]);
     await service().request(jobs, { keep: 1, confirm_prune: true }, 'owner');
     await service().request(jobs, { keep: 0, dry_run: true }, 'owner');
@@ -191,7 +219,7 @@ describe('registry cleanup (task VM-317)', () => {
         beyond_policy: 2,
         beyond_policy_bytes: 200,
       },
-      expect.objectContaining({ slug: 'shop-api', name: 'Магазин API', images: 1, versions: 3, beyond_policy: 1 }),
+      expect.objectContaining({ slug: 'shop-api', name: 'Магазин API', images: 1, versions: 3, beyond_policy: 0 }),
     ]);
     expect(u.total_bytes).toBe(1000);
     setRegistry(db, { kind: 'none' } as RegistryInput);

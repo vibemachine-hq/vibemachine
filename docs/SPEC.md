@@ -7583,7 +7583,10 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   with the write token, which stays on the master) — registry-agnostic, as the built-in registry (VM-292) becomes the
   default. A project owns the repositories `<ns>/<slug>-*` (the longest matching slug wins; `vibemachine`,
   `vibemachine-run` and `vibem-registry-test` are the platform's and never touched). Tags are grouped into versions by
-  digest and sorted newest first by `created`. The policy keeps current + previous per image: job `registry.cleanup`
+  digest and sorted newest first by `created` (an index — a multi-arch image, or any buildx push with provenance — has the
+  date of its first platform image, VM-2262). The policy keeps current + previous per image. An image an index points to
+  is part of that version: it takes no place of its own, stays with a kept index and goes after its last one. A version
+  whose date cannot be read is never deleted; the job log names it. Job `registry.cleanup`
   (daily at 03:30 owner time zone while a registry is configured; `POST /registry/cleanup`, `vibem registry cleanup`)
   deletes the rest by digest; a registry that cannot delete (GHCR) reports `unsupported`. A global cleanup also prunes
   the platform node image `<ns>/vibemachine` of the platform registry (VM-533): per architecture the build tags

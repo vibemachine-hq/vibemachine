@@ -709,7 +709,7 @@
   "priority": "2",
   "where": "packages/master/src/registry/catalog.ts:200-235 (manifest: the date comes from the image's config; a multi-arch index has none, so it is null) and packages/master/src/registry/cleanup.ts:129-139 (sortVersions puts versions without a date last, beyondPolicy deletes all after the first two)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/pipe-cleanup-deletes-newest-index-image.test.ts"
+   "packages/master/test/registry-cleanup-index.test.ts"
   ],
   "fail": "Two tests fail, the control (three single-architecture images keep the two newest) passes. AssertionError: expected [ 'v8', 'v9' ] to include 'v10' (v10 is the newest, a multi-arch image). AssertionError: expected [ 'v8', 'v9' ] to deeply equal [ 'v10', 'v9' ] (three multi-arch images: the text of the tag decides).",
   "reach": "1. A project's CI, or the owner, pushes its images as `<namespace>/<project>-<image>` for two architectures, or with `docker buildx build --push`, which by default adds a provenance record and so writes an index also for one platform. Images that runs build inside VibeMachine are plain ones and not affected. 2. The cleanup runs every day at 03:30 without being asked and keeps two versions per image. 3. It reads no date for such an image, sorts it behind every dated one and deletes it. If all versions are such images, the highest tag text wins, which for commit ids is chance.",
