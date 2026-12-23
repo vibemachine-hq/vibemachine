@@ -216,6 +216,8 @@ export function registerNodeRoutes(
     const live = nodes.liveBuild(node.id);
     const full: Node = {
       ...node,
+      // Not `ready` before its agent connected once (VM-2375).
+      status: nodes.shownStatus(node),
       runs_resources: withTaskKeys(
         { ...nodeRunResources(node, active), ...(memoryAccount ? { memory: memoryAccount(node, active) } : {}) },
         active,

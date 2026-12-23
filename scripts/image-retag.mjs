@@ -8,6 +8,9 @@
 // VIBEM_RETAG_USER / VIBEM_RETAG_TOKEN (images.yml: the actor and GITHUB_TOKEN). Fails with a clear message when the
 // source does not exist (the commit was never published by a main push), is no amd64 + arm64 index, or names
 // another commit (`--commit`, the index annotation org.opencontainers.image.revision). Prints one line per tag.
+// GHCR may answer a read right after the push with the tag's previous digest (v0.5.3: `latest` was still v0.5.2's,
+// VM-2219), so each tag is read back up to VERIFY_ATTEMPTS times, VERIFY_DELAY_MS apart; every read is logged (stderr)
+// with both digests and manifest types. The push itself is not repeated.
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +20,10 @@ const INDEX_TYPES = [
   'application/vnd.docker.distribution.manifest.list.v2+json',
 ];
 const PLATFORMS = ['amd64', 'arm64'];
+
+/** How often a pushed tag is read back before the copy counts as failed, and the pause between two reads (VM-2219). */
+export const VERIFY_ATTEMPTS = 6;
+export const VERIFY_DELAY_MS = 5000;
 
 /** `ghcr.io/vibemachine-hq/vibemachine` → {host, repo}. */
 export function parseImage(image) {
@@ -36,10 +43,20 @@ function bearerChallenge(header) {
 /**
  * Copies `<image>:<source>` to `<image>:<tag>` for every tag.
  * @param {{image: string, source: string, tags: string[], commit?: string, user?: string, token?: string,
- *   fetch?: typeof fetch}} opts
+ *   fetch?: typeof fetch, sleep?: (ms: number) => Promise<unknown>, log?: (line: string) => void}} opts
  * @returns {Promise<{digest: string, tags: string[]}>}
  */
-export async function retag({ image, source, tags, commit = '', user = '', token = '', fetch = globalThis.fetch }) {
+export async function retag({
+  image,
+  source,
+  tags,
+  commit = '',
+  user = '',
+  token = '',
+  fetch = globalThis.fetch,
+  sleep = (ms) => new Promise((done) => setTimeout(done, ms)),
+  log = console.error,
+}) {
   if (!source || tags.length === 0) throw new Error('usage: image-retag.mjs <image> <source tag> <tag…>');
   const { host, repo } = parseImage(image);
   // A registry on localhost (a throwaway test registry) speaks plain HTTP.
@@ -96,10 +113,16 @@ export async function retag({ image, source, tags, commit = '', user = '', token
     const put = await call(base + tag, { method: 'PUT', headers: { 'Content-Type': type }, body: bytes });
     if (!put.ok)
       throw new Error(`${image}:${tag}: push refused (HTTP ${put.status}): ${(await put.text()).slice(0, 300)}`);
-    const back = await call(base + tag, { method: 'HEAD', headers: { Accept: type } });
-    const now = back.headers.get('docker-content-digest');
-    if (!back.ok || now !== digest) {
-      throw new Error(`${image}:${tag} is ${now ?? `HTTP ${back.status}`} after the copy, not ${digest}`);
+    for (let attempt = 1; ; attempt++) {
+      const back = await call(base + tag, { method: 'HEAD', headers: { Accept: INDEX_TYPES.join(', ') } });
+      const now = back.ok ? (back.headers.get('docker-content-digest') ?? 'no digest') : `HTTP ${back.status}`;
+      const nowType = (back.headers.get('content-type') ?? '').split(';')[0].trim() || 'no type';
+      log(`${image}:${tag} read ${attempt}/${VERIFY_ATTEMPTS}: ${now} (${nowType}), expected ${digest} (${type})`);
+      if (now === digest) break;
+      if (attempt >= VERIFY_ATTEMPTS) {
+        throw new Error(`${image}:${tag} is ${now} after the copy, not ${digest} (${VERIFY_ATTEMPTS} reads)`);
+      }
+      await sleep(VERIFY_DELAY_MS);
     }
   }
   return { digest, tags };

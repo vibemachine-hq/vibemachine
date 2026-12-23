@@ -146,6 +146,11 @@ describe('session secrets in the spool (task 214)', () => {
     expect(disk).not.toContain(secret.slice(0, 5));
     expect(disk).toContain('token=[REDACTED]');
     expect(disk).toContain('"nested":["[REDACTED]"]');
+    // A JSON line holds a value escaped (VM-2280).
+    const quoted = 'pa"ss\\word-4711'; // secret-scan: allow (fake)
+    spool.setSecrets(runId, [quoted]);
+    const json = await spool.append(runId, JSON.stringify({ out: `<${quoted}>` }), []);
+    expect(JSON.parse(json.line)).toEqual({ out: '<[REDACTED]>' });
     // Another run is not affected; a closed run forgets its values.
     await spool.append('01JRUN00000000000000000001', 'plain sk-session', []);
     expect(await readFile(join(dir, '01JRUN00000000000000000001.jsonl'), 'utf8')).toContain('plain sk-session');

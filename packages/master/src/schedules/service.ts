@@ -284,7 +284,8 @@ export class ScheduleService {
     const actor = `schedule:${s.id}`;
     const at = new Date(this.now()).toISOString();
     const project = s.project_id ? this.repos.projects.get(s.project_id) : null;
-    if (s.project_id && (!project || project.status === 'deleted' || project.status === 'archived')) {
+    // A closed project starts nothing (VM-2819: a done one too, not only an archived or trashed one).
+    if (s.project_id && (!project || ['deleted', 'archived', 'done'].includes(project.status))) {
       this.repos.schedules.update(s.id, {
         last_run_at: at,
         last_status: 'skipped',

@@ -418,8 +418,84 @@ describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a rea
     await g('push', '-q', 'origin', 'origin/main~1:refs/heads/vibem/run-old');
     expect(await git.mergeBranch!(title('vibem/run-old'))).toEqual({ status: 'up_to_date' });
     expect((await git.mergeBranch!(title('vibem/run-nope'))).status).toBe('missing');
+
+    // Branch protection (VM-2250): refused with Gitea's text, at once; main and the run branch stay.
+    const protect = async (rule: Record<string, unknown>) => {
+      const res = await fetch(`${url}/api/v1/repos/${owner}/it-m-code/branch_protections`, {
+        method: 'POST',
+        headers: { authorization: `token ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ rule_name: 'main', ...rule }),
+      });
+      expect(res.status, await res.text()).toBe(201);
+    };
+    const unprotect = () =>
+      fetch(`${url}/api/v1/repos/${owner}/it-m-code/branch_protections/main`, {
+        method: 'DELETE',
+        headers: { authorization: `token ${token}` },
+      });
+    const rules: [string, Record<string, unknown>][] = [
+      ['approvals', { required_approvals: 1 }],
+      ['checks', { enable_status_check: true, status_check_contexts: ['ci/test'] }],
+      ['whitelist', { enable_merge_whitelist: true, merge_whitelist_usernames: [] }],
+    ];
+    for (const [name, rule] of rules) {
+      await branch(`vibem/run-${name}`, 'main', `${name}.txt`, name);
+      await protect(rule);
+      const tip = await mainSha();
+      const refused = await git.mergeBranch!(title(`vibem/run-${name}`));
+      expect(refused, name).toMatchObject({ status: 'refused', message: expect.stringContaining('(405): ') });
+      expect(await mainSha()).toBe(tip);
+      expect(await git.branchHead('it-m-code', `vibem/run-${name}`)).not.toBeNull();
+      await unprotect();
+    }
     await git.deleteRepo('it-m-code');
   }, 120_000);
+
+  it.skipIf(!userToken)(
+    'a pull request of another repo with the same branch names is never reused (VM-2413)',
+    async () => {
+      const call = async (auth: string, method: string, path: string, body?: unknown) => {
+        const r = await fetch(`${url}/api/v1${path}`, {
+          method,
+          headers: { authorization: `token ${auth}`, 'content-type': 'application/json' },
+          ...(body ? { body: JSON.stringify(body) } : {}),
+        });
+        if (!r.ok) throw new Error(`${method} ${path}: ${r.status} ${await r.text()}`);
+        return (r.status === 204 ? {} : await r.json().catch(() => ({}))) as { login: string; number: number };
+      };
+      const user = giteaViaAdapter({ url: baseUrl, token: () => userToken });
+      const me = (await call(userToken!, 'GET', '/user')).login;
+      const other = (await call(token!, 'GET', '/user')).login;
+      const repo = 'it-fork-code';
+      const commit = (p: typeof user, branch: string, path: string) =>
+        p.commitFiles({ repo, branch, files: [{ path, content: `${path}\n` }], message: path });
+      await user.createRepo({ name: repo });
+      await user.seedFiles({ repo, files: [{ path: 'a.txt', content: 'a\n' }], message: 'init' });
+      await call(userToken!, 'PATCH', `/repos/${me}/${repo}`, { private: false });
+      await call(userToken!, 'POST', `/repos/${me}/${repo}/branches`, { new_branch_name: 'develop' });
+      await commit(user, 'develop', 'ours.txt');
+      await call(token!, 'POST', `/repos/${me}/${repo}/forks`, {});
+      const fork = giteaViaAdapter({ url: baseUrl, owner: other, token: () => token });
+      await commit(fork, 'develop', 'theirs.txt');
+      const input = { repo, head: 'develop', base: 'main', title: 'Release', body: 'b' };
+      const own = await user.openPullRequest(input);
+      // Opened last, so it leads the list.
+      const foreign = await call(token!, 'POST', `/repos/${me}/${repo}/pulls`, {
+        head: `${other}:develop`,
+        base: 'main',
+        title: 'theirs',
+      });
+      expect(foreign.number).not.toBe(own.number);
+      expect((await user.openPullRequest({ ...input, title: 'Release 2' })).number).toBe(own.number);
+      expect((await user.mergeBranch(input)).status).toMatch(/fast_forward|merged/);
+      expect(await user.readFile({ repo, path: 'ours.txt', branch: 'main' })).not.toBeNull();
+      expect(await user.readFile({ repo, path: 'theirs.txt', branch: 'main' })).toBeNull();
+      expect(await user.getPullRequest(repo, foreign.number)).toMatchObject({ state: 'open', title: 'theirs' });
+      await fork.deleteRepo(repo);
+      await user.deleteRepo(repo);
+    },
+    60_000,
+  );
 
   it('pipeline git steps (VM-1359): a merge commit where a fast-forward would do, tags never moved, commit statuses', async () => {
     await git.createRepo({ name: 'it-rel' });

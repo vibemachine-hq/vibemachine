@@ -6,7 +6,8 @@
 # (all nightlies in between together; `release.mjs changes`, the Unreleased notes on top); a generated section is
 # then committed to develop's CHANGELOG.md (it reaches main with the next nightly-promote). A stable version is marked latest: install.sh resolves its default version from
 # releases/latest. Run it by hand (workflow_dispatch) for an existing tag; dry_run (the default there) prepares and
-# prints everything and publishes nothing. Actions are pinned by commit SHA (tag in the comment).
+# prints everything and publishes nothing; with dry_run off it finishes a release that failed (VM-2219, RELEASING.md
+# "Finish a failed release"), with the publish scripts of the branch it was started on. Actions are pinned by commit SHA (tag in the comment).
 name: Release
 
 on:
@@ -61,8 +62,17 @@ jobs:
       - name: Release files (tag = package.json version, notes, SHA256SUMS)
         run: node scripts/release.mjs assets --tag "$TAG" --out release --repo "$GITHUB_REPOSITORY"
 
+      # The publish scripts come from the ref the workflow runs on: the tag itself on a tag push, develop's when
+      # started by hand, so a fix made after the tag can finish its release (VM-2219).
+      - name: Checkout the publish scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: publish
+          persist-credentials: false
+
       - name: Wait for the images and publish the release
-        run: scripts/github-release.sh release
+        run: publish/scripts/github-release.sh release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

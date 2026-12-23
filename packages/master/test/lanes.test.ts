@@ -540,6 +540,44 @@ describe('ordered lanes (VM-863)', () => {
     );
   });
 
+  it.each([
+    ['research', 'dev', 'research'],
+    ['design', 'dev', 'design'],
+    ['feature', 'research', 'dev'],
+  ] as const)('a ready %s task keeps its place before a %s run of the lane (VM-2304)', async (type, kind, work) => {
+    const own = kind === 'dev' ? {} : { type: kind };
+    const first = await task({ title: 'first', ...own });
+    const other = await task({ title: 'other kind', type });
+    const last = await task({ title: 'last', ...own });
+    const lane = (
+      await call('POST', L, {
+        name: 'Mixed',
+        tasks: [first.key, other.key, last.key],
+        ordered: true,
+        owned_paths: ['o/**'],
+        justification: why,
+      })
+    ).body;
+    // The run did the lane's first task, which fixes its kind of work.
+    const { token } = runIn(lane.id, [first.id]);
+    setStatus(first, 'review');
+    const ask = async () =>
+      (await call<{ task: Task | null; reason?: string }>('GET', '/projects/demo/tasks/next', undefined, token)).body;
+    const stopped = await ask();
+    expect(stopped.task).toBeNull();
+    expect(stopped.reason).toBe(
+      `no actionable dev task in this ordered lane (policy stop: the lane waits for it): ${other.key} is ${work} work and this run does ${kind} work: another run of the lane takes it`,
+    );
+    // The lane's next run starts with it, so the lane is not stuck.
+    expect((await next(lane.id)).task?.key).toBe(other.key);
+    // Not ready, it says so as any other task does.
+    setStatus(other, 'blocked');
+    expect((await ask()).reason).toContain(`: ${other.key} is blocked`);
+    setStatus(other, 'ready');
+    await call('PATCH', `${L}/A`, { order_policy: 'skip' });
+    expect((await ask()).task?.key).toBe(last.key);
+  });
+
   it('a container takes its place through its subtasks; the main stream never sees ordered lane tasks', async () => {
     const parent = await task({ title: 'parent' });
     const tail = await task({ title: 'tail' });

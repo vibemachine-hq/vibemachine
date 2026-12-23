@@ -29,6 +29,8 @@ export interface RepoInput {
   mirrors?: RepoMirrorInput[];
   /** Git-provider access for the project's runs (task 414); default false. */
   provider_access?: boolean;
+  /** The owner (or provisioning) set the remote (VM-2270); default: as `provider_access`. */
+  remote_trusted?: boolean;
   /** Default `direct` (task VM-21). */
   integration?: RepoIntegration;
   issue_sync?: boolean;
@@ -77,6 +79,7 @@ export function repoRepository({ db, newId }: RepoContext) {
           credential: input.credential ?? null,
           mirrors: normalizeMirrors(input.mirrors ?? []),
           provider_access: input.provider_access ?? false,
+          remote_trusted: input.remote_trusted ?? input.provider_access ?? false,
           integration: input.integration ?? 'direct',
           issue_sync: input.issue_sync ?? false,
         })

@@ -34,6 +34,7 @@ import {
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
+import { isScriptExit } from '../jobs/script-exit.js';
 
 /** Repeats of a cause seen within this window join its diagnosis. */
 export const GROUP_WINDOW_MS = 24 * 3_600_000;
@@ -132,10 +133,11 @@ export class DiagnosisService {
    * A job that ended failed while the job of its kind and owner before it failed the same way (task VM-1122): one
    * failure is left to the job's own retries and the owner; a second in a row is a pattern. A success in between
    * resets it; cancelled jobs do not count. A project's job goes to its controller, any other (global, node, internal
-   * project) to the global controller under the internal project.
+   * project) to the global controller under the internal project. A test-machine script's own non-zero exit is an
+   * answer to its run, not a failure (VM-2336).
    */
   private jobFailure(job: Job | undefined): Failure | null {
-    if (!job || job.status !== 'failed') return null;
+    if (!job || job.status !== 'failed' || isScriptExit(job)) return null;
     const previous = this.repos.jobs.previousEnded(job);
     if (!previous || previous.status !== 'failed') return null;
     const reason = clip(job.error ?? 'no error recorded');

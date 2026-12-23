@@ -1,0 +1,1553 @@
+{
+ "api": {
+  "getHealth": [
+   "excluded",
+   "for scripts and health checks",
+   ""
+  ],
+  "waitFor": [
+   "excluded",
+   "for scripts and health checks",
+   ""
+  ],
+  "listNativeBundles": [
+   "excluded",
+   "node and machine protocol",
+   ""
+  ],
+  "getNativeBundle": [
+   "excluded",
+   "node and machine protocol",
+   ""
+  ],
+  "registerProbe": [
+   "excluded",
+   "node and machine protocol",
+   ""
+  ],
+  "getNodeCa": [
+   "excluded",
+   "node and machine protocol",
+   ""
+  ],
+  "joinNode": [
+   "excluded",
+   "node and machine protocol",
+   ""
+  ],
+  "authSetupGitTest": [
+   "excluded",
+   "setup test without a login; the wizard connects git through the integration calls",
+   ""
+  ],
+  "answerByLink": [
+   "excluded",
+   "the link in a notification opens it, not a page",
+   ""
+  ],
+  "getTemplate": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "getRepo": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "getIntegration": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "getMilestone": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "getLane": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "getMemory": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "getMcp": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "getTerminal": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "getAutomation": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "getRunbook": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "getSchedule": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "getArtifact": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "getNodeDevices": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "getChatRequest": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "getFilesRaw": [
+   "yes",
+   "called with a raw request or an action name; diffHistory: the History page builds the difference itself",
+   ""
+  ],
+  "uploadAttachment": [
+   "yes",
+   "called with a raw request or an action name; diffHistory: the History page builds the difference itself",
+   ""
+  ],
+  "uploadArtifact": [
+   "yes",
+   "called with a raw request or an action name; diffHistory: the History page builds the difference itself",
+   ""
+  ],
+  "getArtifactContent": [
+   "yes",
+   "called with a raw request or an action name; diffHistory: the History page builds the difference itself",
+   ""
+  ],
+  "cordonNode": [
+   "yes",
+   "called with a raw request or an action name; diffHistory: the History page builds the difference itself",
+   ""
+  ],
+  "uncordonNode": [
+   "yes",
+   "called with a raw request or an action name; diffHistory: the History page builds the difference itself",
+   ""
+  ],
+  "drainNode": [
+   "yes",
+   "called with a raw request or an action name; diffHistory: the History page builds the difference itself",
+   ""
+  ],
+  "removePackages": [
+   "yes",
+   "called with a raw request or an action name; diffHistory: the History page builds the difference itself",
+   ""
+  ],
+  "diffHistory": [
+   "yes",
+   "called with a raw request or an action name; diffHistory: the History page builds the difference itself",
+   ""
+  ],
+  "inspectContainer": [
+   "no",
+   "",
+   "U32"
+  ],
+  "getNextTask": [
+   "excluded",
+   "for agents inside runs; the page shows what they write",
+   ""
+  ],
+  "takeNextTask": [
+   "excluded",
+   "for agents inside runs; the page shows what they write",
+   ""
+  ],
+  "reportPreGate": [
+   "excluded",
+   "for agents inside runs; the page shows what they write",
+   ""
+  ],
+  "writeHandoff": [
+   "excluded",
+   "for agents inside runs; the page shows what they write",
+   ""
+  ],
+  "addAssumption": [
+   "excluded",
+   "for agents inside runs; the page shows what they write",
+   ""
+  ],
+  "createInboxItem": [
+   "excluded",
+   "for agents inside runs; the page shows what they write",
+   ""
+  ],
+  "addNotice": [
+   "excluded",
+   "for agents inside runs; the page shows what they write",
+   ""
+  ],
+  "requestController": [
+   "excluded",
+   "for agents inside runs; the page shows what they write",
+   ""
+  ],
+  "suggestInboxAnswer": [
+   "excluded",
+   "for agents inside runs; the page shows what they write",
+   ""
+  ],
+  "reportFlakyTest": [
+   "excluded",
+   "for agents inside runs; the page shows what they write",
+   ""
+  ],
+  "createChatRequest": [
+   "excluded",
+   "for agents inside runs; the page shows what they write",
+   ""
+  ],
+  "sendChatFiles": [
+   "excluded",
+   "for agents inside runs; the page shows what they write",
+   ""
+  ],
+  "reportChatRequestResults": [
+   "excluded",
+   "for agents inside runs; the page shows what they write",
+   ""
+  ],
+  "raiseRunGuard": [
+   "excluded",
+   "for agents inside runs; the page shows what they write",
+   ""
+  ],
+  "writeRunSummary": [
+   "excluded",
+   "for agents inside runs; the page shows what they write",
+   ""
+  ],
+  "writeRunVerdict": [
+   "excluded",
+   "for agents inside runs; the page shows what they write",
+   ""
+  ],
+  "requestTools": [
+   "excluded",
+   "for agents inside runs; the page shows what they write",
+   ""
+  ],
+  "requestPackages": [
+   "excluded",
+   "for agents inside runs; the page shows what they write",
+   ""
+  ],
+  "packageRequestState": [
+   "excluded",
+   "for agents inside runs; the page shows what they write",
+   ""
+  ],
+  "integrationMcp": [
+   "excluded",
+   "for agents inside runs; the page shows what they write",
+   ""
+  ],
+  "waitOwner": [
+   "excluded",
+   "for agents inside runs; the page shows what they write",
+   ""
+  ],
+  "getRunFollowUps": [
+   "excluded",
+   "for agents inside runs; the page shows what they write",
+   ""
+  ],
+  "createTestMachine": [
+   "excluded",
+   "for agents inside runs (test machines)",
+   ""
+  ],
+  "execTestMachine": [
+   "excluded",
+   "for agents inside runs (test machines)",
+   ""
+  ],
+  "copyIntoTestMachine": [
+   "excluded",
+   "for agents inside runs (test machines)",
+   ""
+  ],
+  "copyOutOfTestMachine": [
+   "excluded",
+   "for agents inside runs (test machines)",
+   ""
+  ],
+  "getTestMachineExec": [
+   "excluded",
+   "for agents inside runs (test machines)",
+   ""
+  ],
+  "bootstrapTestMachine": [
+   "excluded",
+   "for agents inside runs (test machines)",
+   ""
+  ],
+  "proposeProvisionPlan": [
+   "excluded",
+   "for the provisioning agent; the owner follows and approves on Nodes",
+   ""
+  ],
+  "updateProvisionStep": [
+   "excluded",
+   "for the provisioning agent; the owner follows and approves on Nodes",
+   ""
+  ],
+  "execProvision": [
+   "excluded",
+   "for the provisioning agent; the owner follows and approves on Nodes",
+   ""
+  ],
+  "finishProvision": [
+   "excluded",
+   "for the provisioning agent; the owner follows and approves on Nodes",
+   ""
+  ],
+  "createProvisionJoinToken": [
+   "excluded",
+   "for the provisioning agent; the owner follows and approves on Nodes",
+   ""
+  ],
+  "joinProvision": [
+   "excluded",
+   "for the provisioning agent; the owner follows and approves on Nodes",
+   ""
+  ],
+  "getTestMachines": [
+   "no",
+   "",
+   "U11"
+  ],
+  "removeTestMachine": [
+   "no",
+   "",
+   "U11"
+  ],
+  "pushRun": [
+   "no",
+   "",
+   "U11"
+  ],
+  "decideRunGuard": [
+   "partly",
+   "the Inbox card of the hold has both answers, the run page has none",
+   "U11"
+  ],
+  "updateProject": [
+   "partly",
+   "only the name",
+   "U1"
+  ],
+  "completeProject": [
+   "no",
+   "",
+   "U1"
+  ],
+  "createProject": [
+   "partly",
+   "no key prefix",
+   "U1"
+  ],
+  "moveProjectGitProvider": [
+   "no",
+   "",
+   "U14"
+  ],
+  "importProject": [
+   "partly",
+   "no provider and no address per repo",
+   "U14"
+  ],
+  "createRepoPushToken": [
+   "excluded",
+   "token for the push of the folder import; the upload of U15 needs none",
+   "U15"
+  ],
+  "deleteRepoPushToken": [
+   "excluded",
+   "token for the push of the folder import; the upload of U15 needs none",
+   "U15"
+  ],
+  "exportSettings": [
+   "no",
+   "",
+   "U5"
+  ],
+  "importSettings": [
+   "no",
+   "",
+   "U5"
+  ],
+  "createTemplate": [
+   "no",
+   "",
+   "U26"
+  ],
+  "getSystemLogs": [
+   "no",
+   "",
+   "U3"
+  ],
+  "nodeDiskGc": [
+   "no",
+   "",
+   "U4"
+  ],
+  "wipeNodeAccounts": [
+   "no",
+   "",
+   "U12"
+  ],
+  "createNodeJoinToken": [
+   "partly",
+   "no choice how long it is valid",
+   "U12"
+  ],
+  "createProvisionToken": [
+   "partly",
+   "no choice how long it is valid",
+   "U12"
+  ],
+  "updateNodeImage": [
+   "partly",
+   "no \"let running tasks finish first\"",
+   "U12"
+  ],
+  "bulkTasks": [
+   "no",
+   "",
+   "U7"
+  ],
+  "revertTask": [
+   "no",
+   "",
+   "U8"
+  ],
+  "createTask": [
+   "partly",
+   "no requirements, \"may file tasks\" and asking task",
+   "U8 U32"
+  ],
+  "updateTask": [
+   "partly",
+   "no requirements, \"may file tasks\" and asking task",
+   "U8 U32"
+  ],
+  "cancelTask": [
+   "partly",
+   "no \"duplicate of\"",
+   "U8"
+  ],
+  "verifyTask": [
+   "partly",
+   "no \"no browser check needed\"",
+   "U8"
+  ],
+  "addFollowup": [
+   "no",
+   "",
+   "U9"
+  ],
+  "createRequest": [
+   "no",
+   "",
+   "U9"
+  ],
+  "listDiagnoses": [
+   "no",
+   "",
+   "U10"
+  ],
+  "reportDiagnosis": [
+   "no",
+   "",
+   "U10"
+  ],
+  "pushRepoMirror": [
+   "partly",
+   "no reset of a diverged mirror",
+   "U13"
+  ],
+  "updateRepo": [
+   "partly",
+   "push rules and branch pattern are read-only",
+   "U13"
+  ],
+  "patchRepo": [
+   "partly",
+   "push rules and branch pattern are read-only",
+   "U13"
+  ],
+  "supersedeMemory": [
+   "no",
+   "",
+   "U19"
+  ],
+  "pruneMemory": [
+   "no",
+   "",
+   "U19"
+  ],
+  "createMemory": [
+   "partly",
+   "no lane and expiry",
+   "U19"
+  ],
+  "updateMemory": [
+   "partly",
+   "no lane and expiry",
+   "U19"
+  ],
+  "getIntegrationOps": [
+   "no",
+   "",
+   "U20 U21"
+  ],
+  "callIntegrationOp": [
+   "no",
+   "",
+   "U20 U21"
+  ],
+  "inspectMachine": [
+   "no",
+   "",
+   "U24"
+  ],
+  "applyFix": [
+   "no",
+   "",
+   "U24"
+  ],
+  "updateNode": [
+   "no",
+   "",
+   "U24"
+  ],
+  "execNode": [
+   "no",
+   "",
+   "U24"
+  ],
+  "getDbBackups": [
+   "no",
+   "",
+   "U17"
+  ],
+  "createDbBackup": [
+   "no",
+   "",
+   "U17"
+  ],
+  "getDbIntegrity": [
+   "no",
+   "",
+   "U17"
+  ],
+  "getDbMigrations": [
+   "no",
+   "",
+   "U17"
+  ],
+  "applyDbMigrations": [
+   "no",
+   "",
+   "U17"
+  ],
+  "setDbNodeStatus": [
+   "no",
+   "",
+   "U17"
+  ],
+  "scanDbSecrets": [
+   "no",
+   "",
+   "U17"
+  ],
+  "runDbSql": [
+   "no",
+   "",
+   "U25"
+  ],
+  "runGc": [
+   "no",
+   "",
+   "U18"
+  ],
+  "cleanupSecrets": [
+   "no",
+   "",
+   "U18"
+  ],
+  "addCatalogEntry": [
+   "no",
+   "",
+   "U27"
+  ],
+  "runIntegrationSmoke": [
+   "no",
+   "",
+   "U28"
+  ],
+  "getIntegrationSmoke": [
+   "no",
+   "",
+   "U28"
+  ],
+  "createIntegration": [
+   "partly",
+   "no run modes of an AI account",
+   "U28"
+  ],
+  "patchIntegration": [
+   "partly",
+   "no run modes of an AI account",
+   "U28"
+  ],
+  "testIntegrationDraft": [
+   "partly",
+   "no run modes of an AI account",
+   "U28"
+  ],
+  "createPausePoint": [
+   "partly",
+   "no allowed tasks and fix-ups for \"after cycle\"",
+   "U29"
+  ],
+  "createRunbook": [
+   "partly",
+   "no reserved memory, CPUs and processes",
+   "U29"
+  ],
+  "updateRunbook": [
+   "partly",
+   "no reserved memory, CPUs and processes",
+   "U29"
+  ],
+  "patchRunbook": [
+   "partly",
+   "no reserved memory, CPUs and processes",
+   "U29"
+  ],
+  "runRunbook": [
+   "partly",
+   "no choice of the node",
+   "U29"
+  ],
+  "undoHistory": [
+   "partly",
+   "no end time",
+   "U29"
+  ],
+  "updateAccount": [
+   "partly",
+   "a login cannot be set back to ok",
+   "U2"
+  ],
+  "getDoctor": [
+   "partly",
+   "fixes are printed commands",
+   "U2"
+  ],
+  "runDoctor": [
+   "partly",
+   "fixes are printed commands",
+   "U2"
+  ],
+  "patchProjectConfig": [
+   "partly",
+   "keys without a row; keys of the whole master are saved without effect",
+   "U22"
+  ]
+ },
+ "cli": {
+  "version": [
+   "excluded",
+   "for the command line itself (node image: removed)",
+   ""
+  ],
+  "completion": [
+   "excluded",
+   "for the command line itself (node image: removed)",
+   ""
+  ],
+  "login": [
+   "excluded",
+   "for the command line itself (node image: removed)",
+   ""
+  ],
+  "logout": [
+   "excluded",
+   "for the command line itself (node image: removed)",
+   ""
+  ],
+  "node image": [
+   "excluded",
+   "for the command line itself (node image: removed)",
+   ""
+  ],
+  "status": [
+   "yes",
+   "Dashboard, Settings › About",
+   ""
+  ],
+  "self-update": [
+   "excluded",
+   "runs on the machine of a standalone install, see \"What a web UI cannot do\"",
+   ""
+  ],
+  "next": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "handoff": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "summary": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "assume": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "verdict": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "ask": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "notice": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "propose": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "approve-request": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "controller request": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "guard raise": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "inbox suggest": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "inbox wait": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "task wait-owner": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "task pre-gate": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "test flaky": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "diagnosis done": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "artifact preview": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "repo clone": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "repo fetch": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "repo heads": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "repo cat": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "run scan": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "pkg request": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "integration mcp": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "chat request": [
+   "excluded",
+   "for agents inside runs; the chat shows the cards",
+   ""
+  ],
+  "chat progress": [
+   "excluded",
+   "for agents inside runs; the chat shows the cards",
+   ""
+  ],
+  "chat login": [
+   "excluded",
+   "for agents inside runs; the chat shows the cards",
+   ""
+  ],
+  "chat table": [
+   "excluded",
+   "for agents inside runs; the chat shows the cards",
+   ""
+  ],
+  "chat chart": [
+   "excluded",
+   "for agents inside runs; the chat shows the cards",
+   ""
+  ],
+  "chat file": [
+   "excluded",
+   "for agents inside runs; the chat shows the cards",
+   ""
+  ],
+  "chat follow-up": [
+   "excluded",
+   "for agents inside runs; the chat shows the cards",
+   ""
+  ],
+  "chat follow-up result": [
+   "excluded",
+   "for agents inside runs; the chat shows the cards",
+   ""
+  ],
+  "chat follow-up ls": [
+   "excluded",
+   "for agents inside runs; the chat shows the cards",
+   ""
+  ],
+  "chat follow-up rm": [
+   "excluded",
+   "for agents inside runs; the chat shows the cards",
+   ""
+  ],
+  "chat requests": [
+   "excluded",
+   "for agents inside runs; the chat shows the cards",
+   ""
+  ],
+  "chat result": [
+   "excluded",
+   "for agents inside runs; the chat shows the cards",
+   ""
+  ],
+  "chat answer": [
+   "excluded",
+   "for agents inside runs; the chat shows the cards",
+   ""
+  ],
+  "chat cancel": [
+   "excluded",
+   "for agents inside runs; the chat shows the cards",
+   ""
+  ],
+  "provision plan": [
+   "excluded",
+   "for the provisioning agent; the owner follows and approves on Nodes",
+   ""
+  ],
+  "provision exec": [
+   "excluded",
+   "for the provisioning agent; the owner follows and approves on Nodes",
+   ""
+  ],
+  "provision join": [
+   "excluded",
+   "for the provisioning agent; the owner follows and approves on Nodes",
+   ""
+  ],
+  "provision step": [
+   "excluded",
+   "for the provisioning agent; the owner follows and approves on Nodes",
+   ""
+  ],
+  "provision finish": [
+   "excluded",
+   "for the provisioning agent; the owner follows and approves on Nodes",
+   ""
+  ],
+  "provision join-token": [
+   "excluded",
+   "for the provisioning agent; the owner follows and approves on Nodes",
+   ""
+  ],
+  "test-machine create": [
+   "excluded",
+   "for agents inside runs (test machines)",
+   ""
+  ],
+  "test-machine exec": [
+   "excluded",
+   "for agents inside runs (test machines)",
+   ""
+  ],
+  "test-machine cp": [
+   "excluded",
+   "for agents inside runs (test machines)",
+   ""
+  ],
+  "test-machine bootstrap": [
+   "excluded",
+   "for agents inside runs (test machines)",
+   ""
+  ],
+  "test-machine ls": [
+   "no",
+   "",
+   "U11"
+  ],
+  "test-machine rm": [
+   "no",
+   "",
+   "U11"
+  ],
+  "run push": [
+   "no",
+   "",
+   "U11"
+  ],
+  "guard decide": [
+   "partly",
+   "Inbox card only",
+   "U11"
+  ],
+  "run wait": [
+   "excluded",
+   "for scripts; the pages update by themselves",
+   ""
+  ],
+  "node wait": [
+   "excluded",
+   "for scripts; the pages update by themselves",
+   ""
+  ],
+  "provision wait": [
+   "excluded",
+   "for scripts; the pages update by themselves",
+   ""
+  ],
+  "artifact wait": [
+   "excluded",
+   "for scripts; the pages update by themselves",
+   ""
+  ],
+  "pipeline wait": [
+   "excluded",
+   "for scripts; the pages update by themselves",
+   ""
+  ],
+  "job wait": [
+   "excluded",
+   "for scripts; the pages update by themselves",
+   ""
+  ],
+  "ci wait": [
+   "excluded",
+   "for scripts; the pages update by themselves",
+   ""
+  ],
+  "project set": [
+   "partly",
+   "only the name",
+   "U1"
+  ],
+  "project new": [
+   "partly",
+   "no key prefix",
+   "U1"
+  ],
+  "project done": [
+   "no",
+   "",
+   "U1"
+  ],
+  "project resume": [
+   "yes",
+   "project header and Danger zone",
+   ""
+  ],
+  "project archive": [
+   "yes",
+   "project header and Danger zone",
+   ""
+  ],
+  "project pause": [
+   "partly",
+   "no --fixups",
+   "U29"
+  ],
+  "project import-folder": [
+   "no",
+   "the New menu prints the command",
+   "U15 U16"
+  ],
+  "git provider *": [
+   "yes",
+   "Integrations › Git (the old commands work on the same data)",
+   ""
+  ],
+  "account add": [
+   "yes",
+   "Integrations › AI",
+   ""
+  ],
+  "account rm": [
+   "yes",
+   "Integrations › AI",
+   ""
+  ],
+  "account set": [
+   "partly",
+   "a login cannot be set back to ok",
+   "U2"
+  ],
+  "doctor": [
+   "partly",
+   "fixes are printed commands",
+   "U2"
+  ],
+  "repo show": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "repo mirror ls": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "template show": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "milestone show": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "memory show": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "mcp show": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "integration show": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "automation show": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "schedule show": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "lane show": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "runbook show": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "artifact show": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "artifact get": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "device ls": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "node logs": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "node cordon": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "node uncordon": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "node drain": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "history diff": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "run log": [
+   "yes",
+   "the list or the page of the parent shows the same data",
+   ""
+  ],
+  "run pause": [
+   "yes",
+   "run page › Live",
+   ""
+  ],
+  "run resume": [
+   "yes",
+   "run page › Live",
+   ""
+  ],
+  "run kill": [
+   "yes",
+   "run page › Live",
+   ""
+  ],
+  "run stop-container": [
+   "yes",
+   "run page › Live",
+   ""
+  ],
+  "run limit": [
+   "yes",
+   "run page › Live",
+   ""
+  ],
+  "run time": [
+   "yes",
+   "run page › Live",
+   ""
+  ],
+  "task start": [
+   "yes",
+   "task drawer and status menu",
+   ""
+  ],
+  "task review": [
+   "yes",
+   "task drawer and status menu",
+   ""
+  ],
+  "task done": [
+   "yes",
+   "task drawer and status menu",
+   ""
+  ],
+  "task reject": [
+   "yes",
+   "task drawer and status menu",
+   ""
+  ],
+  "task block": [
+   "yes",
+   "task drawer and status menu",
+   ""
+  ],
+  "task reopen": [
+   "yes",
+   "task drawer and status menu",
+   ""
+  ],
+  "task unready": [
+   "yes",
+   "task drawer and status menu",
+   ""
+  ],
+  "task release": [
+   "yes",
+   "task drawer and status menu",
+   ""
+  ],
+  "task verify": [
+   "partly",
+   "no --no-browser",
+   "U8"
+  ],
+  "task cancel": [
+   "partly",
+   "no --duplicate-of",
+   "U8"
+  ],
+  "task add": [
+   "partly",
+   "no --need, --allow-tasks, --for",
+   "U8 U32"
+  ],
+  "task set": [
+   "partly",
+   "no --need, --allow-tasks, --for",
+   "U8 U32"
+  ],
+  "template save": [
+   "partly",
+   "no own files",
+   "U26"
+  ],
+  "request": [
+   "no",
+   "",
+   "U9"
+  ],
+  "followup": [
+   "no",
+   "",
+   "U9"
+  ],
+  "integration ops": [
+   "excluded",
+   "raw calls for agents; pages: see pr, issue, ci",
+   "U20 U21"
+  ],
+  "integration call": [
+   "excluded",
+   "raw calls for agents; pages: see pr, issue, ci",
+   "U20 U21"
+  ],
+  "ci ls": [
+   "no",
+   "",
+   "U20"
+  ],
+  "ci run": [
+   "no",
+   "",
+   "U20"
+  ],
+  "ci logs": [
+   "no",
+   "",
+   "U20"
+  ],
+  "ci jobs": [
+   "no",
+   "",
+   "U20"
+  ],
+  "ci checks": [
+   "no",
+   "",
+   "U20"
+  ],
+  "pr ls": [
+   "no",
+   "the Reviews card shows only what VibeMachine opened or synced",
+   "U21"
+  ],
+  "pr show": [
+   "no",
+   "the Reviews card shows only what VibeMachine opened or synced",
+   "U21"
+  ],
+  "issue ls": [
+   "no",
+   "the Reviews card shows only what VibeMachine opened or synced",
+   "U21"
+  ],
+  "issue show": [
+   "no",
+   "the Reviews card shows only what VibeMachine opened or synced",
+   "U21"
+  ],
+  "issue comment": [
+   "no",
+   "the Reviews card shows only what VibeMachine opened or synced",
+   "U21"
+  ],
+  "repo rulesets": [
+   "no",
+   "the Reviews card shows only what VibeMachine opened or synced",
+   "U21"
+  ],
+  "container inspect": [
+   "no",
+   "",
+   "U32"
+  ],
+  "tool catalog add": [
+   "no",
+   "",
+   "U27"
+  ],
+  "repo set": [
+   "partly",
+   "push rules and branch pattern",
+   "U13"
+  ],
+  "repo push-mirror": [
+   "partly",
+   "no --reset",
+   "U13"
+  ],
+  "runbook add": [
+   "partly",
+   "no reserved resources",
+   "U29"
+  ],
+  "runbook set": [
+   "partly",
+   "no reserved resources",
+   "U29"
+  ],
+  "runbook run": [
+   "partly",
+   "no node",
+   "U29"
+  ],
+  "danger on": [
+   "partly",
+   "no --until-off: the page always sets an end (1 hour, 8 hours, 7 days); not filed, a safe limit the owner may want to keep",
+   ""
+  ],
+  "config danger on": [
+   "partly",
+   "no --until-off: the page always sets an end (1 hour, 8 hours, 7 days); not filed, a safe limit the owner may want to keep",
+   ""
+  ],
+  "task attach": [
+   "yes",
+   "",
+   ""
+  ],
+  "task similar": [
+   "excluded",
+   "duplicate check for agents; New task warns by itself",
+   ""
+  ],
+  "system logs": [
+   "no",
+   "",
+   "U3"
+  ],
+  "inbox mine": [
+   "excluded",
+   "for agents inside runs",
+   ""
+  ],
+  "repo mirror add": [
+   "yes",
+   "Project settings › Repos & Git › Mirrors",
+   ""
+  ],
+  "repo mirror set": [
+   "yes",
+   "Project settings › Repos & Git › Mirrors",
+   ""
+  ],
+  "repo mirror rm": [
+   "yes",
+   "Project settings › Repos & Git › Mirrors",
+   ""
+  ],
+  "permissions set": [
+   "yes",
+   "Settings › Permissions",
+   ""
+  ],
+  "skill enable": [
+   "yes",
+   "switches on the Skills pages",
+   ""
+  ],
+  "skill disable": [
+   "yes",
+   "switches on the Skills pages",
+   ""
+  ],
+  "integration use": [
+   "yes",
+   "Project settings › Integrations",
+   ""
+  ],
+  "project config-sync": [
+   "yes",
+   "Project settings › General › Config sync",
+   ""
+  ],
+  "node update": [
+   "partly",
+   "the image update has a button, without --drain; an update plan as root has none",
+   "U12 U24"
+  ]
+ },
+ "config": {
+  "tools.*": [
+   "yes",
+   "Settings › Tools and Project settings › Tools",
+   ""
+  ],
+  "tools.custom": [
+   "partly",
+   "shown, cannot be added",
+   "U27"
+  ],
+  "mcp.*": [
+   "yes",
+   "Integrations › MCP, switches per kind of session",
+   ""
+  ],
+  "skills.*": [
+   "yes",
+   "Settings › Skills, switches per kind of session",
+   ""
+  ],
+  "prompt_builder.dev.forbid": [
+   "yes",
+   "Settings › Prompt builder, \"Not allowed\"",
+   ""
+  ],
+  "prompt_builder.test.forbid": [
+   "yes",
+   "Settings › Prompt builder, \"Not allowed\"",
+   ""
+  ],
+  "prompt_builder.merge.forbid": [
+   "yes",
+   "Settings › Prompt builder, \"Not allowed\"",
+   ""
+  ],
+  "notifications.approvals.*": [
+   "yes",
+   "Integrations › Notifications, per channel once one is connected",
+   ""
+  ],
+  "integrations.roles.*": [
+   "yes",
+   "Project settings › Integrations",
+   ""
+  ],
+  "permissions.*": [
+   "yes",
+   "Settings › Permissions",
+   ""
+  ],
+  "permissions_until.*": [
+   "yes",
+   "Settings › Permissions, end of a preset",
+   ""
+  ],
+  "gate_hooks": [
+   "no",
+   "no row while it is empty",
+   "U6"
+  ],
+  "guards.run.*": [
+   "partly",
+   "a row only after a layer has set it or through a link to the key",
+   "U6"
+  ],
+  "guards.controller.*": [
+   "partly",
+   "a row only after a layer has set it or through a link to the key",
+   "U6"
+  ],
+  "context.dynamic_budget_tokens": [
+   "partly",
+   "works per project, no row in the project",
+   "U22"
+  ],
+  "context.repo_map_tokens": [
+   "partly",
+   "works per project, no row in the project",
+   "U22"
+  ],
+  "context.code_search_tokens": [
+   "partly",
+   "works per project, no row in the project",
+   "U22"
+  ],
+  "preview.ports": [
+   "partly",
+   "works per project, no row in the project",
+   "U22"
+  ]
+ }
+}

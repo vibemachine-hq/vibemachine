@@ -123,7 +123,9 @@ one project.
   (`install.sh` / `install.sh-source`), `VIBEM_INSTALL_DIR`, `VIBEM_INSTALL_VERSION`; lines below a marker are the
   user's and kept) into `--dir` (default `/opt/vibemachine`), pulls, hands the data volume to the uid, starts, waits for
   the image health check and prints the URL and the setup code (or that setup was done). The master receives
-  `VIBEM_INSTALL_METHOD`/`VIBEM_INSTALL_DIR` for the update feature. `--from-source` clones the tag and builds,
+  `VIBEM_INSTALL_METHOD`/`VIBEM_INSTALL_DIR` for the update feature. A re-run takes the port, address,
+  registry, run image, extra compose files and `--from-source` from `.env` unless given again (VM-2238; `--published`
+  leaves `--from-source`), and refuses a new port that is in use. `--from-source` clones the tag and builds,
   `--no-start`, `--uninstall [--purge]`, `--dry-run` (checks and the plan, writes nothing). `scripts/install-it.sh`
   checks it in a throwaway project. **macOS (VM-2165):** the same container install on Apple Silicon and Intel with
   Docker Desktop, OrbStack or Colima (detected from the docker context and daemon, never installed; missing or stopped:
@@ -158,7 +160,8 @@ one project.
   `ghcr.io/vibemachine-hq/vibemachine-run`: `sha-<8 hex>` on every push to main, `main` on main, `vX.Y.Z` + `latest`
   on a git tag `v<package.json version>` (pre-releases without `latest`; tags computed by `scripts/image-release.mjs`).
   A release tag builds nothing (VM-1589): the job *retag* copies the tagged commit's main build `sha-<8 hex>` of both
-  images to the release tags byte for byte (`scripts/image-retag.mjs`: the same digest and attestations; refused
+  images to the release tags byte for byte (`scripts/image-retag.mjs`: the same digest and attestations; each tag read back up to 6 times, 5 s apart, since GHCR
+  may answer with the previous digest right after a push, VM-2219; refused
   when the commit is not on main or has no such build). Its images keep their nightly stamp
   `X.Y.Z-nightly.YYYYMMDD+<sha>`; the master reports the release (version `X.Y.Z`, `release` true; `/version`, the
   update check, node auto-update `stable`) when `VIBEM_IMAGE` names the tag `vX.Y.Z[-rc.N]` of that nightly's
@@ -184,10 +187,12 @@ one project.
   `scripts/changelog-develop.sh` commits it to develop's CHANGELOG.md after the release, its Unreleased notes leave
   that section) and writes the notes (the section + install line + image refs) and the assets
   `install.sh`, `docker-compose.yml`, `docker-compose.release.yml`, `SHA256SUMS`; `scripts/github-release.sh` waits
-  for that tag's Images run (fails if it failed or takes over 120 min) and creates the GitHub Release (stable →
+  for that tag's Images run, from the push or started by hand on the tag (fails if none succeeded or it takes over
+  120 min) and creates the GitHub Release (stable →
   `--latest`, which install.sh's default version and the update check's notes read; `-rc.N` → pre-release; a rerun
   replaces notes and assets). `workflow_dispatch` with a tag and `dry_run` (default on) prints everything and
-  publishes nothing. Pushing a release tag is a public action: agents prepare it and ask the owner.
+  publishes nothing; with `dry_run` off it finishes a failed release without a new tag (VM-2219, RELEASING.md).
+  Pushing a release tag is a public action: agents prepare it and ask the owner.
 - **Native install without Docker** (owner 2026-11-25), §3.4: the same build ships as an installable bundle
   (Node app + systemd units); master and node run as services; runs use the `host` runtime when Docker is absent.
 - VibeMachine runs **next to** whatever else the host runs: own directory, own systemd unit / compose project, own
@@ -417,7 +422,10 @@ one project.
   first (10 s), the master answers `welcome` with the heartbeat interval; heartbeats update `last_heartbeat` (stamped
   with the master's clock, `at`) without bumping the node's concurrency `version`, and are published as the
   ephemeral `node.heartbeat` event. A sweep every 10 s marks `ready`/`draining` nodes `unreachable` (no heartbeat
-  for 60 s, or never connected); the next `hello`/heartbeat makes them `ready` again. Like heartbeats, the state
+  for 60 s, or never connected); the next `hello`/heartbeat makes them `ready` again. A node that joined but whose agent
+  has not connected yet (no heartbeat, no connection) is shown `unreachable` ("Never connected") by the join answer and
+  `GET /nodes(/:id)` until its first `hello`; the stored status stays `ready` until the sweep, so a join raises no
+  offline item (VM-2375). Like heartbeats, the state
   changes the master makes on its own keep `version` (task VM-729): the sweep, coming back, the hello's arch and
   version, the protocol cordon and its lift, update cordons and their lift and a drain that ends — an owner's open
   edit (`If-Match`) does not turn stale; owner actions (cordon, drain, uncordon, `PATCH`) bump it. The node reconnects with
@@ -456,16 +464,23 @@ one project.
   container and treats spooled transcripts of earlier runs as closed (replayed, then deleted once acknowledged; task
   274). **Lost runs' work is salvaged first (task VM-155,
   owner 2026-11-30):** while a run's session lives the node keeps its bookkeeping (`<data>/terminals/runs/<id>.json`:
-  the run's repos and prepared checkout, never secrets). At the next start such a run's uncommitted changes become a
-  `WIP from lost run <id>` commit per writable repo — in a fresh network-less run-image container on the kept checkout,
-  hooks off (like workspace terminals, task 498) — and the node asks the master for git credentials with
-  `secrets.request` on the lost run: the master answers only for a run `lost` on that node within 7 days, with fresh
+  the run's repos and prepared checkout, never secrets). At the next start the node first asks the master for git credentials with
+  `secrets.request` on the run: the master answers only for a run `lost` on that node within 7 days, with fresh
   read + push tokens of the project's machine account under a salvage name (plus generic-remote credentials and, for SSH repos, the node token of the master's git proxy, VM-963; never
-  the run token, vault secrets or account credentials). The node pushes the run branch of every writable repo with
+  the run token, vault secrets or account credentials). Then the run's uncommitted changes become a
+  `WIP from lost run <id>` commit per writable repo — in a fresh network-less run-image container on the kept checkout,
+  hooks off (like workspace terminals, task 498); git locks (`index`, `HEAD`, the branch) the killed session left are
+  removed first (**VM-2256**). The node pushes the run branch of every writable repo with
   commits (never forced) and only then removes the session dir and reports `run.salvaged {run_id, pushed[{repo,
   branch, commits}], errors}` (protocol 28); a failed push keeps the dir and the bookkeeping and is retried on the next
-  start (bounded by disk GC). A master that refuses (the run is not lost there, or too old) ends the salvage: the dir
-  is removed as before. On `run.salvaged` the master revokes the salvage tokens, puts a note on top of the handoff of
+  start (bounded by disk GC). When the WIP commit fails or its container does not start (**VM-2256**), the dir and the
+  bookkeeping are kept the same way: what was committed is still pushed, the error is logged, and `run.salvaged` goes out
+  with `kept: true` and the errors, also with nothing pushed; the master raises the inbox item and handoff note once per
+  state of the pushed commits. A master that refuses (the run is not lost there, or too old) ends the salvage: the dir
+  is removed as before. An interactive session that was mid-turn is not lost (**VM-2220**): the master keeps it
+  `idle` and refuses with `run <id> is idle`, or already resumes it and answers with the run's whole env; the node then
+  keeps the session dir like that of a session that went idle by itself (§10, VM-288). A `run.start` of a run whose
+  salvage is still going stops the salvage, waits for it and takes the dir over. On `run.salvaged` the master revokes the salvage tokens, puts a note on top of the handoff of
   the run's open tasks (the branch to continue from; the lost run already released them to `ready`, task VM-128),
   raises one `node` inbox item listing the run, tasks, repos, branch and commits (scripted, no LLM) and records event
   `run.salvaged`. The salvaged branch is not merged automatically: **VM-528** a salvaged branch with commits becomes a
@@ -610,7 +625,7 @@ Renaming changes `name` only (CLI session stores are keyed by path, so the slug/
   controllers start any mode by hand (UI Run now / Start run, `vibem run start`, merge runs), controller and chat
   sessions start and resume (task VM-160), and no task, inbox, memory or config call is refused for the pause. The
   scheduler line says "the project is paused: automatic runs stopped; manual runs and active runs continue".
-  Archived/done projects start nothing.
+  Archived/done projects start nothing; their schedules are skipped.
 - **Delete** (decision 65, task 452; owner only, API.md "Projects"): the owner types the slug or name and sees a plan
   first (repos VibeMachine created → deleted on the provider unless kept; external remotes → unlinked, never deleted;
   DB rows, project-only secrets, node data). The project goes to the **trash** (`deleted`: hidden, frozen, no runs)
@@ -652,6 +667,9 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   provider without repos), with a `repo.updated` event (actor `system`, fields `[provider_access]`) and one low-urgency
   `notice` per project (dedup `provider-access:<project id>`) naming the repos; setting the remote to the provider's
   clone URL or a provider ref gives the access back.
+- `remote_trusted` (bool, read-only, VM-2270): the owner set the remote or the provider provisioned it. Integration calls,
+  pipeline `git` steps and per-run tokens act only on such repos (§17.44.6). A remote a controller added has it false
+  until the owner sets it again (the same URL is enough: `vibem repo set <repo> --remote <url>`).
 - `remote` (task 235): http(s)/ssh URL without a password, `user@host:path` or a provider ref; never a local path,
   `file://` or a git remote helper (`ext::` would run commands on the node). Nodes use only http(s) for remotes and
   give the git credentials only to the provider origin (`GitCredentials.origin`). A provider ref
@@ -753,7 +771,9 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   `<data>/git-proxy-ancestry`, and accepts the push when the old commit is their ancestor, VM-1999), no blob over `git.push_max_blob_mb` (default 50 MiB) and none matching a distinctive secret shape
   (Anthropic/OpenAI/GitHub/VibeMachine tokens, private keys, JWTs, AWS access keys), each blob scanned whole: the
   proxy adds `no-thin` to the receive-pack advertisement so git sends full objects, and refuses a pack that still holds
-  thin deltas (VM-1271); a refusal names the file and the rule in git's own report (`remote: vibem: …`, `! [remote rejected]`). Both limits are owner-only config keys. Every
+  thin deltas (VM-1271); files are unpacked, scanned and dropped one at a time, one pack at a time, a file over the blob
+  limit is only hashed for its name, and a push that unpacks to more than 8 GiB, or whose commits, trees and delta bases
+  do not fit in what the pack leaves of `git.push_max_mb` (at least the blob limit or 32 MiB), is refused (VM-2278); a refusal names the file and the rule in git's own report (`remote: vibem: …`, `! [remote rejected]`). Both limits are owner-only config keys. Every
   push is audited (`run.agent_push` event and a master log line: run, repo, ref, old→new, bytes, result). Post-run git
   is unchanged: the node still pushes the branch (a no-op when the agent pushed it) and the commits counted from the
   session base are merged as before. Mirrors and the `push_public` gate are untouched: agents never reach a mirror.
@@ -761,10 +781,12 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   memory; pushes alone are held, as above). *Amended by VM-1716:* a fetch's pack answer (`POST …/git-upload-pack`) is
   first read from the upstream at full speed into a spool (the first 4 MiB in memory, the rest in a 0600 temp file
   under `<data>/tmp/git-proxy`, cleared at start and removed after each answer: VM-1917, concurrent clones held whole
-  packs in memory), at most `VIBEM_GIT_PROXY_SPOOL_MB` (96 MiB) and 60 s, and
+  packs in memory), at most `VIBEM_GIT_PROXY_SPOOL_MB` (512 MiB, and an eighth of the free disk: VM-2236) and 60 s, and
   sent again up to 3 times when the upstream cuts it short; a bigger or slower pack streams as before from that point.
   A cut of a streamed answer ends the client's answer at once (git fails instead of waiting); `VIBEM_GIT_PROXY_SPOOL_MB=0`
-  streams every pack. The tries and the spooling together end 60 s after the first try. A fetch's upstream that sends
+  streams every pack. Every stage (spool file, reading it back, the client's connection, streaming) moves up to 2 MiB per
+  event-loop turn (VM-2234; Node's default is 64 KiB), so a busy master slows a clone little.
+  The tries and the spooling together end 60 s after the first try. A fetch's upstream that sends
   nothing for `VIBEM_GIT_PROXY_IDLE_S` (30 s; before or during the answer) while the client takes every byte is
   stalled: tried again while spooling, else the client's answer ends with `upstream stalled: no bytes for … after …`,
   well before the node's clone watchdog (120 s without progress). A client that takes no bytes is not an upstream
@@ -835,7 +857,8 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
 - **Free edits by the owner and controllers** (task VM-344, owner 2026-12-02): besides the actions they may set any
   status directly (`PATCH /tasks/:id {status, reason}`, any transition, a reason of ≥ 10 characters) and every field,
   incl. `source` (`owner` for relayed owner requests), `attempts` and `max_attempts`. The status bookkeeping follows the
-  target (timestamps, `waiting_on`, `blocked`/`approval` inbox items, request waiters, parent settling); the change is
+  target (timestamps, `waiting_on`, `blocked`/`approval` inbox items, request waiters, parent settling, tasks held by a
+  cancelled merge task, the work cycle; VM-2241); the change is
   recorded in the task history and Activity as "controller set status X → Y: <reason>". A run holding the task is
   never orphaned: a running one is steered off it (or told to check it, when set to `in_progress`), one that has not
   started yet loses it from its `task_ids`. Their actions that move a task off `in_progress` or `ready` (cancel, block,
@@ -883,9 +906,9 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   goes `backlog` → `ready` (note "Follow-up fired: …"), while a `controller` one stays in the backlog with that note
   and the project controller gets a message (held for its usage limit like any) to do it and close the task (only
   while the task is still in the backlog). Nobody sends that message again, so when the controller cannot take it
-  now — its session is queued or starting, or a fresh one is refused (no node) — it is held the same way and goes in
-  once a controller session runs (`run.started`) or at the queue's next retry (VM-2018; also a chat follow-up's
-  instruction, VM-1002). A follow-up that can no longer be acted on is `cancelled` (VM-1792/1793,
+  now — its session is queued or starting, asleep on a node that is away (VM-2226), or a fresh one is refused (no
+  node) — it is held the same way and goes in once a controller session runs (`run.started`), a node connects or at the
+  queue's next retry (VM-2018; also a chat follow-up's instruction, VM-1002, and a progress card's outcome). A follow-up that can no longer be acted on is `cancelled` (VM-1792/1793,
   event `followup.cancelled {followup, task, note}`): its own task was cancelled, done or deleted, or its trigger can
   never hold — the trigger task was cancelled or deleted, the inbox item is gone or closed without an answer (then its
   task stays in the backlog with a note "Follow-up cancelled: …"). Unknown
@@ -915,7 +938,7 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   without counting an attempt. When its last live subtask settles, the master moves it (actor `system`, same
   transaction) to `done`, or to `review` when it has acceptance criteria of its own or parents complete on `review` —
   a test run then verifies it; grandparents follow. The same holds when its last open subtask leaves it — detached
-  (`parent_id: null`) or moved under another parent (VM-1312; the note names it). A parent whose subtasks are all
+  (`parent_id: null`), moved under another parent (VM-1312) or deleted (VM-2242; the note names it). A parent whose subtasks are all
   cancelled stays as it is.
   A parent in `review` or `verified` that gets an open subtask — one created or moved under it, or one reopened
   (e.g. a rejected subtask with `complete_parent_on: review`) — goes back to `ready` (actor `system`, event action
@@ -1215,7 +1238,11 @@ master (its heartbeat's `agent_memory.with_master`), `node` for every other node
 column beside the hardware line (arch · cores · RAM) under the name.
 *Cordon reasons (task VM-450):* `cordon_reason` says who cordoned a node and so who lifts it — `protocol_mismatch` (the
 master, on an incompatible hello; lifted by the next compatible hello), `owner` (`POST /nodes/:id/cordon`, `vibem node
-cordon`; survives reconnects and mismatches), `drain`, `auto_update`, `update_plan` and `image_update` (the manual node update, VM-448) (lifted by that update only);
+cordon`; survives reconnects and mismatches), `drain`, `auto_update`, `update_plan` and `image_update` (the `node.update` job, VM-448): lifted by
+that update when it ends, also when the node is offline then. An update cordon nothing owns any more is lifted by the
+master (VM-2260): at its start `update_plan`, and `image_update` without a queued or running job, the latter also with
+every auto-update tick. A `node.update` job that a master shutdown queued again keeps its cordon and waits up to 10 min
+for its node to reconnect;
 null when not cordoned (any other status clears it). `POST /nodes/:id/uncordon` (`vibem node uncordon`, the node page's
 Uncordon button; owner and global controller) lifts any cordon or drain; an incompatible node is cordoned again on its
 next hello. Cordons from before the reason existed count as `protocol_mismatch` (migration 0077).
@@ -1672,6 +1699,12 @@ that cannot be read) is shown in the dialog and nothing is added until the owner
 list and a session that authenticated set it too; a new credential clears it. An `ok` account nothing has proven yet
 (no `checked_at`, no completed node login, no provider-reported limits) shows `not checked` instead of `ok`, and its
 integration health stays `unknown`; placement still uses it.
+**Replaced credential** (VM-2249): a session keeps the vault credential it started with. When the owner stores a fresh
+one (or another secret, or sets a refused account back to ok: `credential_at`), a refused login, spent credits or a
+success of a session still on the old one changes nothing on the account, as with limits (VM-1796); so does a login
+check or a Test under way during the change. The master remembers which credential each session got; after a master
+restart a run that started before `credential_at` counts as on the old one. A session that got the new credential and is
+refused turns the account `invalid` as usual.
 
 ### 4.10 Memory
 `id, project_id, kind (decision|fact|run_summary|state|note), title, body, tags[], task_ids[], source (agent|owner|
@@ -2182,7 +2215,8 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
 ### 6.2 Mode choice (per project, at run start)
 **Pause points** (task VM-95, opt-in; nothing pauses by itself without one): the owner — or a controller on the owner's
 word — sets a point per project: after given tasks reach review or done, or after a milestone's tasks are all done;
-one-shot unless recurring. When it fires the project pauses (no run starts automatically; active runs and manual
+one-shot unless recurring (a recurring point fires again only after its condition stopped holding and turned true
+again; a master restart or a project import is no new time, VM-2244). When it fires the project pauses (no run starts automatically; active runs and manual
 starts go on, task VM-939), and a question "Paused: … — check and resume" asks the owner
 (Resume now resumes; resuming any other way resolves it). With `focus` the scheduler gives out only the trigger's
 tasks (and an allowlist) while the point is pending — the replacement for gate tasks every new task had to depend
@@ -2249,8 +2283,9 @@ not after 20 settled); run stats count the tasks per test run (`test_tasks`). On
 time, so no second test run is queued beside one. The run list (UI, `vibem run ls`) shows how many tasks each run
 worked on (`run.task_ids`). **Cycle gate (tasks VM-88, VM-1606; since VM-1786 the end of the direct-mode dev phase):** in `workflow.mode`
 direct, once the dev phase is `cycle.max_hours` old and a following phase has work (dev tasks in review, a ready merge
-task; not review tasks waiting for dev work — a ready, blocked or backlog dependency or subtask —, which no test run
-can take, VM-2037), a dev run asking for a task that is not its own — `tasks/next` (unless it returns the run's own unfinished task)
+task; not review tasks waiting for dev work or the owner — a dependency or subtask that is ready, blocked, in the backlog,
+waiting for an owner check or verified and waiting for the owner's approval, or a design waiting for its review item —,
+which no test run can take, VM-2037, VM-2243), a dev run asking for a task that is not its own — `tasks/next` (unless it returns the run's own unfinished task)
 and `tasks/:id/start` — gets 409 `cycle_full {hours, max_hours}` ("the dev phase is over") and its prompt tells it to
 finish the current task, hand it over and end the run, so the merge and test phases follow. Parallel mode has no gate
 (before VM-1786 a full cycle of `cycle.size` tasks gated both). While the gate is closed the scheduler starts no dev
@@ -2266,7 +2301,7 @@ has no switch (VM-1601; `alternation.review_gate`, VM-305, is gone).
 `workflow.max_review_tasks` (global and project, owner-only, default 15, 0 = off; `alternation.test_review_threshold`
 and `cycle.size` migrate to it) caps the dev tasks waiting in review, counted as the cycle counts them
 (`inputs.cycle.review`: not merge/design/research tasks, designs awaiting their review item, tasks behind an owner's
-merge hold or waiting for dev work — so the pause never waits for work only dev or the owner moves). At the limit dev
+merge hold or waiting for dev work or the owner as above — so the pause never waits for work only dev or the owner moves). At the limit dev
 is paused: a dev run asking for a task that is not its own (`tasks/next`, `tasks/:id/start`, the dispatch start of a
 queued run's first task) gets 409 `review_queue_full {review, limit}` and its prompt tells it to finish the current
 task, hand it over and end the run (its own tasks and those it filed stay allowed, as above); the scheduler starts no
@@ -2324,7 +2359,7 @@ project drains), active runs keep their own tasks and finish, their branches are
 test runs verify the cycle's tasks as usual. Fix-ups a test run sends back stay in ready (`fixups: leave`, default) or
 are the cycle's work (`include`: dev runs take only them). When no run of the project is active (chats and controllers
 aside), no merge of an ended run is in flight and none of the cycle's tasks waits for its merge or test (or, with
-`include`, a dev run; a review task waiting for dev work the drain does not move is left over, VM-2037), the point fires: the normal pause plus the question "Paused after the cycle — check and resume"
+`include`, a dev run; a review task waiting for the owner or for dev work the drain does not move is left over, VM-2037, VM-2243), the point fires: the normal pause plus the question "Paused after the cycle — check and resume"
 with the cycle's tasks done, merged, tested and left over. The header shows a `draining` pill and a line with what
 still runs and Cancel; resuming a draining project (`vibem project resume`, Cancel) removes the point. `pause.draining
 {id, since, fixups, waiting[]}` in `next-mode` / `GET /scheduler`, whose reason appends "draining (pause after cycle)".
@@ -2791,12 +2826,13 @@ dev|test|merge] [--global]`.
   model table's other column is the limit fallback. When every account of the provider is limited, runs wait or fall
   back per `limits.on_limit` (placement finds no account); the placement refusal names why: `no usable claude account
   (claude-b limited until …)`. Account `usage_windows` (`five_hour`, `weekly`) add every
-  usage event and count ended runs; a window restarts at the first usage after it elapsed — unless the provider reported that window (VM-969): then ours starts where the provider's started (`resets_at` minus its length, Codex `window_minutes`) and restarts with it, and a report showing a window that starts more than a minute from ours re-cuts ours: tokens and cost summed again from the usage buckets since the provider's start, runs from the account's runs ended since. A re-cut never loses counted usage (VM-1163): a window of ours that began before the provider's but runs into it is summed again (without the usage repository its counts are kept); only one that fully elapsed before the provider's began starts empty. The usage buckets are the source of truth: at the master's start, and per account at most every 10 minutes on a provider report, the windows are summed again from them and the account's ended runs (`resyncWindows`). **Capacity** per window (`windowCapacity`, shared) = our cost in the aligned window / the provider's utilization, from 10 % utilization on and while the reported window has not reset; the Accounts page shows it under each limit bar ("holds about $10") and `vibem account show` as `capacity: about $10 per 5 h, $60 per week`; the account choice divides a run's expected cost by it. **Plan** (VM-970): a subscription account's `plan` (`pro`, `max_5x`, `max_20x`, `plus`, …) is read by the node from the login it already checks (Claude `.credentials.json` `subscriptionType` + `rateLimitTier`, Codex `auth.json` id-token claim `chatgpt_plan_type`; only those fields, reported as heartbeat `account_plans`) (`plan_source: provider`), or set by the owner (`plan_source: owner`, wins; Edit dialog of the Accounts page, `vibem account set --plan <plan|auto>`; `auto`/null hands it back to the login). The Accounts page shows it in place of `subscription` (`claude · Max 20x`), `vibem account show` as `plan: Max 20x (from the login; 20× the base plan)`. These are **VibeMachine's
+  usage event and count ended runs; a window restarts at the first usage after it elapsed — unless the provider reported that window (VM-969): then ours starts where the provider's started (`resets_at` minus its length, Codex `window_minutes`) and restarts with it, and a report showing a window that starts more than a minute from ours re-cuts ours: tokens and cost summed again from the usage buckets since the provider's start, runs from the account's runs ended since. A re-cut never loses counted usage (VM-1163): a window of ours that began before the provider's but runs into it is summed again (without the usage repository its counts are kept); only one that fully elapsed before the provider's began starts empty. The usage buckets are the source of truth: at the master's start, and per account at most every 10 minutes on a provider report, the windows are summed again from them and the account's ended runs (`resyncWindows`). **Capacity** per window (`windowCapacity`, shared) = our cost in the aligned window / the provider's utilization, from 10 % utilization on and while the reported window has not reset; the Accounts page shows it in each limit bar's tooltip ("holds about $10") and `vibem account show` as `capacity: about $10 per 5 h, $60 per week`; the account choice divides a run's expected cost by it. **Plan** (VM-970): a subscription account's `plan` (`pro`, `max_5x`, `max_20x`, `plus`, …) is read by the node from the login it already checks (Claude `.credentials.json` `subscriptionType` + `rateLimitTier`, Codex `auth.json` id-token claim `chatgpt_plan_type`; only those fields, reported as heartbeat `account_plans`) (`plan_source: provider`), or set by the owner (`plan_source: owner`, wins; Edit dialog of the Accounts page, `vibem account set --plan <plan|auto>`; `auto`/null hands it back to the login). The Accounts page shows it in place of `subscription` (`claude · Max 20x`), `vibem account show` as `plan: Max 20x (from the login; 20× the base plan)`. These are **VibeMachine's
   share only**. The account-wide truth is `provider_limits` (task 528): the windows the provider reports on every
   session event (Claude stream-json `rate_limit_event.rate_limit_info.unifiedWindows.<name>` → `{name, utilization
   0–1, resets_at, status}`; the adapter emits a `rate_windows` event, the master stores the newest value per window
   with `updated_at`). The Accounts page and the Dashboard draw the limit bars from them (share, provider reset time,
-  "from provider · <age>"), VibeMachine's tokens as secondary text; an account without a report shows **unknown —
+  "from provider · <age>"), VibeMachine's tokens as secondary text (on the Accounts page the age, the tokens and the
+  capacity are the bar's tooltip and a fold on the cards, VM-2781); an account without a report shows **unknown —
   updates after the first use**, never 0 %; a reset time in the past means the window restarted since the report: its
   share reads **unknown** ("reset since report") until the next report — never the old figure (VM-1984; Accounts page,
   Dashboard, Usage page, the `account_limits` chat dataset and `vibem account show` `limit 5 h` / `limit week`).
@@ -2832,7 +2868,7 @@ dev|test|merge] [--global]`.
   refused on every node it has, warns while other nodes or a vault credential still work, and names when the login was
   last proven. Off on test masters (`VIBEM_TESTING=1`) unless `VIBEM_ACCOUNT_LOGIN_CHECK=1`;
   `VIBEM_ACCOUNT_LOGIN_CHECK=0` turns it off. The owner runs the same check of one account at any time (VM-2209):
-  **Check login** beside Refresh limits on the AI accounts page (simple mode: in the account's menu), `POST
+  **Check login** in the account's menu on the AI accounts page, `POST
   /accounts/:id/check-login` or `vibem account check <a>`; it also checks logins proven lately, answers each outcome
   and the stored account, and is refused (409, reason `busy`) while a check of the account runs. Available on every
   master, also where the periodic pass is off.
@@ -2893,7 +2929,9 @@ dev|test|merge] [--global]`.
   - Jobs (task VM-1122): a job that ends `failed` while the job of the same kind and owner (project, node) that ended
     before it also failed with the same cause (its error, normalized like a run's reason) is a diagnosis of kind
     `job_failed`. One failure is left to the job's own retries; a success in between resets it; cancelled jobs do not
-    count. Facts: `job {id, kind, exit_code (from `result.exit_code` or the error) | null, previous_id}`, the reason,
+    count. A run's own test-machine script (`test_machine.exec`) that ran and exited non-zero is an answer to that
+    run, not a failure (VM-2336); one that did not run or was cut short (machine gone, node offline, exec not started,
+    timeout) counts. Facts: `job {id, kind, exit_code (from `result.exit_code` or the error) | null, previous_id}`, the reason,
     the node and the job's last 8 log lines; the cause groups by job kind. A project's job goes to its controller; a
     global or node job (or one of the internal project) goes to the global controller under the internal project.
     Same grouping, rate limit and `failures.auto_diagnose`.
@@ -2960,7 +2998,8 @@ dev|test|merge] [--global]`.
   published as `task.merged`; then the task goes to `review`. A conflict (another task merged in between) changes
   nothing, files no merge task and answers 409 `merge_conflict {repo, files}`: the task stays `in_progress` and the run
   resolves it in its own branch and reviews again. Each repo merges on its own (repos merged already stay recorded);
-  a recorded or already contained sha answers `up_to_date`, so a repeated review is safe. The answer waits ≤ 2 min
+  a recorded or already contained sha answers `up_to_date`, so a repeated review is safe. A merge the server's rules
+  refuse answers `error` with the server's text, never a conflict (VM-2250); the run-end merge files the blocked task. The answer waits ≤ 2 min
   (else 503 `merge_pending`; the merge goes on and is recorded). Not merged per task, the review goes on and the work
   merges when the run ends, as before: untrusted runs (`held`, the hold below applies at the end), repos with
   `integration: pull_request` (one pull request per run), repos VibeMachine cannot merge itself, a blocking secret scan
@@ -2994,7 +3033,9 @@ dev|test|merge] [--global]`.
   only it pauses lanes (§17.35); a per-task 409 publishes `task.merge_conflict {task_id, key, run_id, repo, base,
   files}` and nothing else. A lost run's salvage (VM-528) files a merge task only for the commits after the newest
   one its reviews merged (the node lists them newest first; all of them when none is listed), and its tasks merged on
-  review neither wait for that task nor for the salvage: they are test work at once. Merge runs therefore see only
+  review neither wait for that task nor for the salvage: they are test work at once. A task that was rejected and that a
+  later run reworked and merged belongs to that run: a held, declined, refused or conflicting run-end merge of the
+  first one neither sends it back nor makes it wait (VM-2303). Merge runs therefore see only
   leftovers. Test, merge, research and design runs keep the run-end merge. The cycle measures count per-task merges
   (`task.merged` repos + `task.merge_conflict`, `waited_ms` request → result) and, beside them, fallback merge tasks
   (run-end conflicts of dev runs); both stay `null` in a window without per-task merges.
@@ -3060,7 +3101,9 @@ dev|test|merge] [--global]`.
   in `review` get a dependency on that merge task (VM-529): their work is not on `merge_to` until it is merged, so test
   runs wait for it (a merge task in `review` or `done` satisfies it). A merge the remote refuses (VM-2183,
   `mergeRefusedByRemote`: branch protection, rulesets, a pre-receive hook, a credential without push to `merge_to`;
-  not a moved `merge_to` or a network error) files the same merge task in `backlog` with label `merge-blocked` (the
+  not a moved `merge_to` or a network error; the providers' own merge APIs say it with the result `refused` and the
+  server's text, VM-2250: GitHub's 409 other than "Merge conflict", GitLab's missing approval or required pipeline,
+  Gitea's branch protection, Bitbucket's 400) files the same merge task in `backlog` with label `merge-blocked` (the
   remote's message and the fixes; no run starts it before the owner makes it ready), the run's review tasks depend on
   it and get a `merge blocked: <repo> — …` note on top of their handoff, and one `health` inbox item per repo (key
   `merge-refused:<project>:<repo>`) names `merge_to`, the message and the fixes: let the VibeMachine user push to
@@ -3802,7 +3845,8 @@ event's `data.placement`.
   while the master was down or the session slept still fires. When the condition holds the master answers the request
   `{fired_at, met: true, note}` — stored first — and delivers `[follow-up <id> fired] <title> → <what happened>`, the
   instruction and how to report back, through the input path: a sleeping session wakes, a refreshed controller's
-  current session gets it. A condition that can no longer hold (the task cancelled, the run ended without a push, the
+  current session gets it. A controller that cannot take it now gets it from its queue (§4.3); a chat has no queue, so
+  what did not reach an open chat is sent again every 30 s until it does (`delivered_to` set, VM-2226). A condition that can no longer hold (the task cancelled, the run ended without a push, the
   run, item or job gone) fires with `met: false` (`cannot happen`). Nobody answers one (409 `not_answerable`); it
   expires after 7 days by default, or an hour after its time (at most 30 days), and an expired one tells the session
   (`[follow-up <id> expired] …`). The session records what it did with `vibem chat follow-up result <id> "<line>"
@@ -3898,7 +3942,9 @@ event's `data.placement`.
   idle run's kept session is also on disk (`<data>/terminals/runs/kept/<id>.json`, never secrets); the next node
   process keeps its session dir — worktree and the CLI's conversation in `<provider>-config` — so the next message
   resumes it, and session shells work on it again. Such a state expires 14 days after the run went idle (the master
-  may have ended the run while the node was away; the dir is then reaped like other leftovers). Codex sessions take no live input: each message is one `codex exec` process, and when it answered (exit 0) the session goes `idle` with its session dir kept, so the next message resumes it (`exec resume`) instead of ending the controller or chat (task 450). A message for a running session that cannot take it live (a Codex session mid-turn, or any session letting go right now) is queued on the master and resumes the session as soon as it is idle (several queued messages go together); it is dropped if the session ends first. **Turns and held messages** (task VM-172): the master tracks whether an interactive session has a turn running — from a delivered message, a start or resume, and the session's run events (text, tool calls and `compacting` mean busy; `result` ends the turn; idle and end clear it). While it is busy every message is held on the master for every provider (Claude too, so it can still be changed), with an id and the state `queued`; at the turn's end the held messages go into the session together, in order, as one message, separated by a `---` rule line (task VM-1416; Claude: live input; Codex: when the idle session resumes); messages that went in together share a `group` (the first one's id) in their `RunInputRecord` and `run.input.delivered`. A session that is resuming (`starting`) holds them as well. The sender or the owner can edit or remove a queued message (`PATCH`/`DELETE /runs/:id/inputs/:input_id`; removed = `dropped`, `cancelled`); a session that ends first drops them (`session ended`). `run.input` carries `input_id` and `state` (`queued`/`delivered`), and `run.input.delivered` / `run.input.dropped` / `run.input.updated` follow; `GET /runs/:id/inputs` lists the queued messages after the latest delivered/dropped ones (in memory: a master restart forgets the history, and its held messages, like before). The controller chat and chats (task VM-173) show queued messages in a **Queued** block pinned above the composer — dimmed, a `queued` badge and the time sent, the sender when it is not the owner, Edit and Remove — and the composer a `N queued` chip; several queued messages are one group (one box, in order: they go in as one message). On delivery a message moves into the message list at its delivery time (after the agent output it never saw); messages delivered together are one owner bubble with their parts in order (task VM-1416). A message its sender cancelled while queued disappears from the chat; one dropped for another reason (`session ended`) stays at its place marked `not delivered · <reason>`. Without the in-memory records (after a master restart) the `run.input.*` events stand in: the latest edit, the delivery time and group, the cancellation. **Stop and edit** (task VM-1415): while a turn runs the composer shows **Stop** beside Send (`POST /runs/:id/turn/stop`): the node interrupts the agent and keeps the session (`idle`, like a takeover), what it wrote stays, a `Reply stopped` divider (`run.turn_stopped`) marks the place, and a message can be sent right away (held until the session is idle, then it resumes it). The owner's last sent message (also the one that started the session; nothing queued after it) has **Edit**: its text goes back into the composer with an "Editing your last message" line and Cancel; sending calls `POST /runs/:id/inputs/:input_id/rerun`, which stops a running reply and sends the edited text as a new message with a line asking the session to drop its earlier answer (stripped in the chat, which marks the message `edited`); `run.input.superseded` marks the old message `replaced by an edit` and collapses the answer between it and the edited one into one `Earlier answer · superseded by your edit` row that opens on a click. A message still queued is edited in the Queued block as before. Its container is gone after each answer, so a short-lived network-less run-image container on the kept worktree commits what the turn left (workshop: `Workshop chat turn <n>`, else `WIP from chat <id> <n>`; task 523) before post-run git pushes it.
+  may have ended the run while the node was away; the dir is then reaped like other leftovers). A session that was
+  mid-turn when the node process ended is kept the same way (VM-2220). Every start and resume creates the session's
+  meta dir again; a kept session without its worktree is recreated from the remotes with a warning. Codex sessions take no live input: each message is one `codex exec` process, and when it answered (exit 0) the session goes `idle` with its session dir kept, so the next message resumes it (`exec resume`) instead of ending the controller or chat (task 450). A message for a running session that cannot take it live (a Codex session mid-turn, or any session letting go right now) is queued on the master and resumes the session as soon as it is idle (several queued messages go together); it is dropped if the session ends first. **Turns and held messages** (task VM-172): the master tracks whether an interactive session has a turn running — from a delivered message, a start or resume, and the session's run events (text, tool calls and `compacting` mean busy; `result` ends the turn; idle and end clear it). While it is busy every message is held on the master for every provider (Claude too, so it can still be changed), with an id and the state `queued`; at the turn's end the held messages go into the session together, in order, as one message, separated by a `---` rule line (task VM-1416; Claude: live input; Codex: when the idle session resumes); messages that went in together share a `group` (the first one's id) in their `RunInputRecord` and `run.input.delivered`. A session that is resuming (`starting`) holds them as well. The sender or the owner can edit or remove a queued message (`PATCH`/`DELETE /runs/:id/inputs/:input_id`; removed = `dropped`, `cancelled`); a session that ends first drops them (`session ended`). `run.input` carries `input_id` and `state` (`queued`/`delivered`), and `run.input.delivered` / `run.input.dropped` / `run.input.updated` follow; `GET /runs/:id/inputs` lists the queued messages after the latest delivered/dropped ones (in memory: a master restart forgets the history, and its held messages, like before). The controller chat and chats (task VM-173) show queued messages in a **Queued** block pinned above the composer — dimmed, a `queued` badge and the time sent, the sender when it is not the owner, Edit and Remove — and the composer a `N queued` chip; several queued messages are one group (one box, in order: they go in as one message). On delivery a message moves into the message list at its delivery time (after the agent output it never saw); messages delivered together are one owner bubble with their parts in order (task VM-1416). A message its sender cancelled while queued disappears from the chat; one dropped for another reason (`session ended`) stays at its place marked `not delivered · <reason>`. Without the in-memory records (after a master restart) the `run.input.*` events stand in: the latest edit, the delivery time and group, the cancellation. **Stop and edit** (task VM-1415): while a turn runs the composer shows **Stop** beside Send (`POST /runs/:id/turn/stop`): the node interrupts the agent and keeps the session (`idle`, like a takeover), what it wrote stays, a `Reply stopped` divider (`run.turn_stopped`) marks the place, and a message can be sent right away (held until the session is idle, then it resumes it). The owner's last sent message (also the one that started the session; nothing queued after it) has **Edit**: its text goes back into the composer with an "Editing your last message" line and Cancel; sending calls `POST /runs/:id/inputs/:input_id/rerun`, which stops a running reply and sends the edited text as a new message with a line asking the session to drop its earlier answer (stripped in the chat, which marks the message `edited`); `run.input.superseded` marks the old message `replaced by an edit` and collapses the answer between it and the edited one into one `Earlier answer · superseded by your edit` row that opens on a click. A message still queued is edited in the Queued block as before. Its container is gone after each answer, so a short-lived network-less run-image container on the kept worktree commits what the turn left (workshop: `Workshop chat turn <n>`, else `WIP from chat <id> <n>`; task 523) before post-run git pushes it.
   The CLI keeps the conversation in its config dir: a node login's is persistent; for vault tokens/API keys an
   interactive session gets `CLAUDE_CONFIG_DIR`/`CODEX_HOME` in its kept session dir (`sessions/<id>/<provider>-config`,
   removed with the session), so a resume finds the history (task 404).
@@ -4755,6 +4801,10 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   process commits the leftovers in a fresh network-less run-image container on the kept checkout, asks the master for
   the terminal's git credentials (`secrets.request`; a master that restarted re-issues the terminal's tokens when the
   audit log shows it opened on that node and not closed) and pushes, retrying while the master is unreachable.
+  Stale git locks are removed before the commit. When the commit or a push fails, in a salvage (**VM-2274**) or when the
+  terminal ends (**VM-2300**), the checkout stays and the node tries again (a minute later, then hourly, and on its next
+  start) for 7 days from the first failure. The terminal is not reported as ended but as `kept` (in the answer to
+  `terminal.close`, else in `kept` of `terminal.list`), and the master raises one `node` inbox item with the errors.
   An optional provider account (task 496) makes
   `claude`/`codex` usable by hand: a node login is locked for the terminal like for a run (one session per account,
   §17.30; shared with the node's other sessions since task 486, 409 `account_busy` while a device login holds it) and mounted read-write, a vault-backed account's
@@ -4894,6 +4944,8 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   created for it in the node's account dir (`sessions.prune`, proto 31: Claude's `projects/<cwd>/<session>.jsonl`, its
   subagent dir and todos; Codex rollouts) — `session_ref` → null once the node confirmed, else asked again on the
   next pass (node offline or older). The run row, usage, run log, artifacts and events stay.
+  The first `gc` after an update to VM-2280 also applies the current redaction once to every stored transcript and its
+  search index (recorded in `data_migrations`; repeated on the next pass when a transcript could not be written).
 - **Metrics**: per run/task/project/account: tokens, cost, duration, success; per node: resource history.
   The **Usage** page (`/usage`, task VM-8/VM-309) shows them for 24 h / 7 d / 30 d and optionally one project: KPI
   tiles (cost, tokens, runs with success share, average run time), cost or tokens per hour/day (`GET /usage`; the
@@ -4976,7 +5028,10 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   `get_master_history` print them. The master's own log: the logger writes every line to stdout and to an in-memory
   ring of the last 1000 lines (lost on restart), redacted again when read; `GET /system/logs` (owner and global
   controller; `?tail&level&follow=true` like node logs; MCP `get_system_logs` never follows) and `vibem system logs
-  [-n] [--level] [-f]`. Open follows end when the master shuts down.
+  [-n] [--level] [-f]`. Open follows end when the master shuts down. Settings › Diagnostics shows it as the
+  "Master log" card (task VM-2821; the panel of a node's Logs tab): the last 200 lines, polled every 5 s, level filter,
+  Live, download of the shown lines; when the master stops answering the lines stay with a note of when the log
+  stopped, and it goes on by itself. A failing check of the master links to it.
 - **About** (tasks 371, VM-26): Settings › About shows `GET /version`, the data dir with its size and free space from
   the owner-only `GET /system/storage` (a capped walk — 500 000 entries or 20 s, then `truncated` and a lower bound —
   cached 10 minutes; symlinks not followed; the path is never on the public `/version`), and per node its version,
@@ -5082,6 +5137,11 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    with `4401` by the next ping (VM-2011); a browser session signed out by the owner (one revoked, the others signed
    out, a password change, a logout) closes at once (VM-2089). Durable consumers keep their
    cursor in `outbox_cursors` and are delivered at least once (handlers must be idempotent).
+   The web app refetches the shown queries an event touches, coalesced per query (VM-2234): at once after a quiet spell,
+   then at most every 2 s, or nine times the last load's duration up to 30 s; every 30 s in a hidden tab, which catches up
+   when shown; never two event-caused loads of a query at a time; the last event of a burst always gets a load that
+   starts after it. `run.event` and `run.log` refetch no list: transcripts and logs take them from the socket, the Stop
+   button follows the turn they start or end, and tokens and cost of live runs are polled (run page 10 s, lists 30 s).
 4. **Extension interfaces.** `ProviderAdapter`, `Runtime`, `GitProvider`, `NotificationChannel`, `TriggerSource`,
    `ArtifactStore`, `ContextProvider`, `IntegrationStrategy` are TypeScript interfaces in `packages/shared` with a
    registry (built-ins registered at startup; capability flags per implementation). Core code depends only on the
@@ -5135,7 +5195,8 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    session prepared before VM-955 — and, task 220, no symlink or special file anywhere below `.git`, checked only
    after the run's container has exited), imports the session branch into the session's staging repo and pushes it to
    the remote URL from the master record — every node git call runs with `core.hooksPath=/dev/null` and
-   `core.fsmonitor=false`. Runs mount the session `ws` (rw) and `meta` (ro), each at its own path, as
+   `core.fsmonitor=false`. Reads of a session worktree (file browser, prompt context) go through a git dir of the
+   node's own (`node/src/worktree-git.ts`, VM-2255), not the session's git config. Runs mount the session `ws` (rw) and `meta` (ro), each at its own path, as
    `PreparedWorkspace.user` (the node uid).
 7. **Full version stamping.** A run records the exact versions of everything that shaped it: provider + CLI version,
    model, effort, image digest (or host toolchain fingerprint), prompt-builder block versions + options hash, skills
@@ -5161,7 +5222,12 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    requests}`. The turn's `usage` at its result takes the provisional part back and records the exact figures, so the
    end totals are the provider's; a new provider session (`session` event) settles a turn that never got a result (its
    provisional usage stays). Clients mark a cost with `≈` while `live` is set; the transcript bar sums the same
-   `usage_live` events. Codex reports usage only per turn (`turn.completed`), so a Codex turn still counts at its end.
+   `usage_live` events. Codex's per-call figures come from its rollout (VM-1984, §6.4).
+   **Running totals** (VM-2252): Codex's `turn.completed` reports the total of the whole thread, over every process that
+   resumed it (adapter capability `usageTotals`). The master keeps what it counted of the thread in `run.usage.thread
+   {id, input, output, cache_read, cache_write, reasoning}` and adds only what a new total exceeds it by; usage of a
+   turn without a result counts as part of the thread. Another thread id starts at zero; a total below the counted
+   part adds nothing and becomes the new base.
 9. **Correlation and observability.** Every log line and event carries `run_id`, `task_id`, `project_id`,
    `node_id`, `request_id` where applicable; OpenTelemetry-compatible trace ids propagated master ⇄ node ⇄ CLI/MCP;
    Prometheus-format `/metrics` on master and nodes (runs, queue, usage, node resources, outbox lag).
@@ -5172,12 +5238,16 @@ existing endpoints are brought in line by the foundation tasks (149–158).
     window); the node connects to the run container's address (`dockerTunnelResolver`); previews are served at
     `/api/v1/preview/<run>/<port>/` for the owner, for ports in config `preview.ports`, with a sandbox CSP (opaque
     origin), owner credentials stripped and app cookies confined to the preview path (SECURITY.md T5, G14).
+    The answer is relayed as soon as it comes, also while the request body still arrives; the target has 60 s to
+    answer, counted from the last progress of the body (VM-2338).
     Terminals/takeover reuse the WebSocket stream kind with their tasks.
+    Terminal, preview and browser WebSockets end with the login that opened them, like the event stream (point 3): no
+    frame passes in either direction once it is signed out, revoked or expired (VM-2229).
     Preview origins (task 253): with `VIBEM_PREVIEW_HOST=<suffix>` (a wildcard DNS name pointing at the master, e.g.
     `*.preview.vibem.lan`) every run port is served at the root of its own host `<run>-<port>.<suffix>` (same port
     as the master), without the sandbox, so SPAs can call their own backend with their own cookies. The UI/CLI link
     is `GET /api/v1/preview-open/<run>/<port>` (owner): a single-use one-minute token, traded on the preview host for
-    a host-only `vibem_preview` cookie (12 h, bound to run and port). Preview hosts serve nothing but the proxy.
+    a host-only `vibem_preview` cookie (12 h, bound to run and port, ends with the login that opened it, VM-2229). Preview hosts serve nothing but the proxy.
     Without the setting `preview-open` redirects to the sandboxed path.
     Suffix (decision 47, task 271): global config `preview.host` (an own wildcard domain, or `off` = sandboxed path
     mode only) › `VIBEM_PREVIEW_HOST` › the zero-setup default `<master IPv4 with dashes>.sslip.io` (public wildcard
@@ -5270,7 +5340,7 @@ Implemented (task VM-21): repo fields `integration: direct | pull_request` (defa
 false); both need a provider with `pull_requests` (Gitea) and a repo on it (not a generic remote with its own
 credential), else 400; turning `issue_sync` on also needs a provider that lists issues (Bitbucket syncs pull requests
 only, so its issue authors are never asked for trust; VM-1230), else 400. **Pull requests**: the post-run merge of a `pull_request` repo opens a pull request of the run
-branch into `merge_to` instead of merging (an open one for the same branches is reused): title `<KEY>: <task title>`,
+branch into `merge_to` instead of merging (an open one for the same branches is reused when its source is the repo itself): title `<KEY>: <task title>`,
 body with a link to the run (`notifications.ui_url`), the run summary, each task's acceptance and handoff (how it was
 verified, test results) and links to the run's artifacts. Event `run.pr_opened` (run log step `merge`); the link is a
 `GitLink {kind: pull_request, number, url, state, run_id, task_ids, head, base, seen}`. The run's finished tasks go
@@ -5280,7 +5350,10 @@ terminals keep merging directly. **Sync** (`ProviderSync`, every `git.poll_minut
 webhooks, VM-14, will call the same pass): new conversation comments, reviews and inline review comments of open
 pull requests are appended to the tasks' handoffs as a `## Review comments on pull request #n` section (what the
 next run reads) and published as `git.comment` per task (the task's activity); comments VibeMachine wrote itself
-start with `<!-- vibemachine -->` and are skipped. A `REQUEST_CHANGES` review sends tasks waiting on the pull
+start with `<!-- vibemachine -->` and are skipped. Each is read once, by its id (`seen.ids`), not by the highest id
+read: a review submitted after another one may have the lower id. When the pull request or the rights of an author
+cannot be looked up, those comments wait for the next pass; notes, task moves and marks commit together (VM-2313).
+A `REQUEST_CHANGES` review sends tasks waiting on the pull
 request back to `ready` (a dev run reworks them; its pull request supersedes the old one); merged → the tasks are
 `done` (`git.pr_merged`, merge sha); closed unmerged → back to `ready` (`git.pr_closed`). No inbox item: the owner
 wrote the comments; the review view in the UI is VM-775. **Issue sync**: a new open issue goes through the intake
@@ -5309,7 +5382,8 @@ when its task is done or cancelled (off = the comment only). Defaults: `[{trust:
 backlog}, {trust: anyone, mode: confirm}]` — the owner and collaborators get a backlog task, everyone else a card.
 Applied by the sync (VM-1227): every new issue gets a `GitLink` at once with `author`, `intake` (`task` | `pending` |
 `ignored` | `declined` | `merged`) and `intake_reason` (the rule, the limit, the duplicate, the answer), so it is decided
-once; the daily limit counts the author's issue links of the project created in the last 24 h. Rules name a repo by
+once; the daily limit counts the author's issue links of the project created in the last 24 h (by login; for a
+tracker's issues by account id, `author_id`). Rules name a repo by
 its provider path (`acme/shop`), its provider name or its VibeMachine name. Ignored and declined issues are only
 recorded: never a task, their comments are not read. `confirm` raises an owner `approval` (gate `issue_intake`,
 internal: only the master raises it; actor `issue-intake`, dedup key `issue-intake:<link id>`) with the issue's author,
@@ -5368,8 +5442,9 @@ nothing maps to exactly moves the issue to a status of its category that no entr
 (`{Jira type: task type}`, default Bug → bug, Spike → research, else feature; given as the `type:` label, the priority
 as `priority:`). `SHOP-12` is number 12 of scope `SHOP`; an issue moved to another project leaves the scope.
 Descriptions and comments (Atlassian Document Format) are read as plain text; comments VibeMachine writes carry the
-comment property `vibemachine` instead of the HTML mark. Author trust: the integration's own account = owner, an
-account with `EDIT_ISSUES` on the project = collaborator, everyone else (service desk customers, apps) = anyone.
+comment property `vibemachine` instead of the HTML mark. Author trust (by account id, never by display
+name): the integration's own account = owner, an account with `EDIT_ISSUES` on the project = collaborator, everyone
+else (service desk customers, apps) = anyone.
 Statuses move by the issue's workflow transitions (none leading there = no move). Test/health: `serverInfo`, `myself`
 (401/403 = revoked), `mypermissions` on the project (browse, comment, transition). Ops `issue.list|get|comments|comment`
 (target `none`, optional `repo` picks its project) back `vibem issue` through the `issue_sources` role. Polled with the
@@ -5385,7 +5460,8 @@ closed). Plane has no workflow: a task status sets the issue to a state mapped t
 group that no entry maps elsewhere. Descriptions and comments (HTML) are read as plain text and written escaped;
 VibeMachine's comments carry `external_source: vibemachine`. Comment ids are UUIDs, so a comment's number is its
 creation time (ms). Plane priorities give `priority:` labels; labels named `bug`, `feature`, … give the task type as
-for git issues. Author trust: the API key's own user = owner, a project member or admin = collaborator, guests and
+for git issues. Author trust (by user id, never by display name): the API key's own user = owner, a project member
+or admin = collaborator, guests and
 everyone else = anyone. The project, its states, labels and members are read once a minute at most. Ops and polling as
 for Jira. Contract: `plane.contract.test.ts` on synthetic fixtures from the scripted instance `test/fake-plane.ts`; a
 self-hosted Plane (API, worker, Postgres, Redis, object storage) is too heavy for a light integration service.
@@ -5466,7 +5542,7 @@ creation by name optionally takes a template (controller picks one from the desc
 Implemented (task VM-777): `GET /templates` lists the built-ins (code, read-only) and custom templates (table
 `project_templates`, owner-only `POST /templates`, `DELETE /templates/:name`, save as template
 `POST /projects/:id/template`). A bundle holds workspace files, extra repos, config overrides and automations
-(the `.vibemachine/project.yaml` shapes of §17.25), starter milestones, project skills and prompts.
+(the `.vibemachine/project.yaml` shapes of §17.25, nulls included), starter milestones, project skills and prompts.
 `POST /projects {template}` (default `generic`; `default` stays its alias) seeds the workspace with the generic files
 overlaid by the template's, uses its repos when the request lists none, and then creates its skills, prompts, config,
 milestones and automations as the owner's (a template is the owner's own); a part that fails (e.g. an MCP
@@ -5515,7 +5591,16 @@ request/issue links of repos provisioned anew or given another remote. Travels a
 (on their task, signed as before), project pipelines with the names of their secrets (values never; they arrive
 **disabled** so a copy beside its source never deploys twice — the owner enables them, manual starts work meanwhile),
 `merged`/`deployed` follow-ups (rewritten to the new task keys) and the links of repos that stay on the same remote (else
-the issue intake would take their open issues again as new tasks).
+the issue intake would take their open issues again as new tasks). A repo's pull request mode and issue sync travel too
+(VM-2245): both stay on a repo that keeps its remote when the git provider here supports them, and for later when that
+provider is still missing; a repo given another remote keeps only the pull request mode. What cannot stay is named in a
+note, on a dry run too, because its finished work is then merged directly.
+Versions (VM-2248): the imported settings are a version of the project like any change (history entry, `config.changed`,
+the permission and full access audits), so a revert or an undo of a later edit brings them back and a page opened before
+the import gets 409. A new project continues after the archived versions; an existing project (and the internal one)
+keeps only its own, never the archived project's. A pipeline that arrives switched off gets a version for that. Settings
+this version cannot read refuse the import with 400 naming the paths, on a dry run too, before anything is created;
+names this master lacks do not.
 Repo history (task VM-774): `?repos` / `--repos` / the Export card's "Repo history" adds a `git bundle` (branches and
 tags, base64) of every repo import would provision anew; the master fetches it with the repo's credential or the
 provider's identity, at most 40 MiB of bundles per archive (the import body limit is 64 MiB; beyond, the owner pushes or
@@ -5580,10 +5665,19 @@ whose secret is not in the vault is `skipped` (the service refuses dangling name
 the settings again; one restricted to projects not here yet is created **disabled** with the projects that are; a
 global prompt with another body gets a new version; rows of a name that exists stay; pipelines arrive disabled; node
 settings apply to a joined node of that name (else `skipped`: join it, import again). The config merges into this
-master's (the archive wins per key) and is applied last, after the integrations it may name (notification
-channels); a refused config is a note, the rest stays imported. The dry run reports the same (config
-changes as `path: before → after`). Order on a fresh master: secrets → settings → projects → settings again (for
-restrictions and nodes). References to projects or nodes by id inside automations or schedules are kept as they are.
+master's (the archive wins per key; a stored null, "off" or "no limit", arrives as null, VM-2246) and is applied last, after the integrations it may name (notification
+channels); a refused config is a note (`config` is then empty), the rest stays imported. The dry run reports the same (config
+changes as `path: before → after`). Order on a fresh master: projects → secrets → settings (secrets find their
+projects by slug, integrations restricted to projects need them), then the settings again once the nodes joined;
+projects on an external git provider wait for its integration (INSTALL "Moving to a new install"). References to projects or nodes by id inside automations or schedules are kept as they are.
+
+Web UI (task VM-2823): Settings › Updates & backups › **Move to another master** (expert mode) names the three files of
+a move in that order, with links to the projects and the secrets, **Export settings** (one file, secret names only) and
+**Import settings…**: the picked file (`.json` or `.json.gz`) is dry-run at once and the plan shown — config keys before
+and after, items to create, to update and skipped with the reason, what stays, missing secrets with **Add** for each
+(the plan is then made again) — and nothing changes before **Import**. A project archive, a secrets file, any other file
+and a newer format are refused in the browser with the reason. `/settings/updates?import=settings` opens the import in
+both modes; the setup wizard's AI account step links to it.
 
 ### 17.17 Context providers
 Context assembly (§6.3) asks registered `ContextProvider`s for task-relevant snippets within the token budget:
@@ -5620,6 +5714,17 @@ and a revert never turns a danger switch on — not even the owner's (403: switc
 Revert and applied undo migrate legacy switches before checking the restored layer (VM-2025). Explicit permission
 denials apply. Restoring dangerous grants requires owner confirmation (`confirm_danger: true`). Restores emit the
 usual permission and full access audits and include `layer`, `paths` and `reverted: true` in config change events.
+A revert or undo of any entity follows the rules of the entity's own route (VM-2230, VM-2345, VM-2346): besides
+`tasks.history_revert` it needs the route's capability (`tasks.edit`, plus `tasks.priority` and `tasks.depends_on` when
+those fields change; `tasks.delete` or `milestones.edit` to undo a creation; `milestones.edit`, `skills.edit`,
+`pipelines.edit`, `config.write` for projects, `config.write_global`), and global pipelines stay the owner's
+(§17.45.6). A project's status is never restored: it moves only through the project's own actions. Nothing in a trashed
+project is reverted (409 `project_deleted`). An undo skips such items with the reason, in the preview too; an undo by a
+caller that is denied `tasks.history_revert` is refused (403).
+A restored task follows the rules of an edit (VM-2247): a link to a deleted task or milestone is left out, and so is one
+that would form a cycle (a task whose old parent does not fit keeps its present one; the event's summary names what was
+left out). The milestones and parents it leaves or joins are updated as after an edit. An undo of several tasks judges each link by what
+the others get back, and decides what to skip before it writes anything.
 Settings › Recent changes (VM-1751): the global and project Settings pages list the layer's per-key changes between
 consecutive versions (key, before → after, who, when, optional reason; newest first) with a Revert on each key's newest change, and
 a "Changed <when> by <who> · Revert" line under each changed field. That Revert sets one key back with an ordinary
@@ -5886,7 +5991,8 @@ milestones on, `milestones` (by key: `title`, `acceptance`, `order`; removing on
 next commit writes it back). The master keeps the last document both sides agreed on (`config_sync.base`, canonical
 JSON) and syncs every `git.poll_minutes`, a few seconds after a DB edit of these entities, after a run's merge and on
 `POST /projects/:id/config-sync`: only the file changed → validated (YAML, document schema, config validation) and
-applied in one transaction as new versions (config patch, entity changes; history and events with actor
+applied in one transaction as new versions (config patch: a key missing in the file is removed, a `null` in it is
+stored as "off" or "no limit", VM-2246; entity changes; history and events with actor
 `config-sync`, plus `config.synced`), then the normalised document is committed back if it differs; only the DB changed
 → committed; both changed → a `decision` inbox item (keep VibeMachine's / apply the file / leave it). Runs commit to the
 workspace repo, so a file edit carries a project controller's rights: changes to automations or owner-only
@@ -5990,7 +6096,9 @@ Goal: at any moment it is clear **what VibeMachine has running and stored, per p
   Implemented (task 234): the master's `OrphanTracker` sweeps the inventories every 60 s; reasons `run_ended`,
   `run_unknown` (label names a run this master does not know), `project_archived`, `project_unknown` — only for
   containers labelled `vibem.node=<the reporting node>`: containers of other nodes/masters on a shared Docker daemon,
-  or unlabelled ones of older versions, are never orphans (task 232). Views carry
+  or unlabelled ones of older versions, are never orphans (task 232). A shared session container (label `vibem.share`,
+  §10) belongs to no single run: it is an orphan (`run_ended`) only when its project has no live controller session on
+  that node (VM-2337). Views carry
   `container.orphan {reason, since, stop_at, stopped_at, stop_error}`; a running orphan is stopped once, 10 min after it
   was first seen (`docker.orphan_stopped` activity); a test stack left running by a run is reported once as
   `run.leftover` activity, and `leftovers(run)` feeds the run summary (M3). Sessions join when they exist.
@@ -6057,7 +6165,9 @@ The owner can see **everything a run has started right now** and control it by h
   job by its call id from the adapter's `background_task` events (started/running → pending; the
   `<task-notification>` completion, failure or kill, or a `KillShell`/`TaskStop` call naming it → done) and holds only
   while one is still pending: a job that finished before the result never holds; when the last one completes during a
-  hold the session gets the 30 s quiet time to start the notification turn, else stdin closes. A work run whose agent
+  hold the session gets the 30 s quiet time to start the notification turn, else stdin closes. While a background
+  subagent runs the hold goes on, 10 min at a time, whatever else is open (VM-1501, VM-2239; the run's time limit bounds
+  it); commands still open when the last one reports get their 10 min from then. A work run whose agent
   called `vibem summary` ends at its next result regardless (leftover jobs die with the container). A hold is a run-log
   `session` info step "holding for background job <task id> (<command>)…" (and "stopped waiting…" when the cap ends
   it), so the run page shows why it waits. A graceful stop of a waiting session first writes a wrap-up message
@@ -6080,7 +6190,8 @@ The owner can see **everything a run has started right now** and control it by h
   owner event adds "(queued: … delivered as its next input when it resumes)"). When the CLI exits with steers queued,
   no stop pending and a succeeded outcome, the node resumes the session instead of going to post-run: a new process
   in the same workspace and container spec with the provider's resume (Claude `--resume <session id>`) and the queued
-  messages as its stdin, live input open again (run-log `session` step "resuming the session for N steer message(s)…";
+  messages as its stdin, live input open again (with a stdin relay: a fresh io dir; a first message the relay does not
+  take fails the start, VM-2251) (run-log `session` step "resuming the session for N steer message(s)…";
   at most 10 per run). Steer is refused only once post-run started: 409 `post_run` "the session ended and post-run
   started (commit, push, merge)…". Steers still queued when the run ends otherwise (stopped, failed, limited) are
   reported: a run-log `session` warn step and an owner event `steer_not_delivered` per message. **VM-1774:** a work
@@ -6641,7 +6752,8 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   GitHub via `generic`), and a repo can have extra **mirror remotes** (push-only, gated like `push_public`).
   Implemented (task 335): `repo.mirrors[{name, url, credential, auto}]` (owner-only field, http(s)); pushes are
   `mirror_push` master jobs from a master-side fetch cache, never forced. The owner pushes directly (API/CLI);
-  `auto` mirrors follow every merge into `merge_to` through a `push_public` approval item when the gate is on.
+  `auto` mirrors follow every merge into `merge_to` (at a run's end or when a task goes to review, VM-2291) through a
+  `push_public` approval item when the gate is on.
   Refs pipelines write (VM-1389): a pipeline `git` step that moves a branch (`merge`, e.g. `nightly-promote`'s
   develop → `main`) or creates a tag (`tag`, a release `vX.Y.Z`) pushes that branch or tag to the repo's auto mirrors
   by the same rules (scan, `push_public` for public mirrors); the job's `branch` is then `refs/tags/<name>` for a tag,
@@ -6900,7 +7012,10 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   says why (e.g. "cannot start: pi: at its run limit (capacity.max_runs 1)", from the last pass); the project header
   line (every project tab) shows the streams that are not running, `vibem run scheduler` one line per stream. A lane
   stream refused for a node's run limit (`capacity.max_runs`, `max_runs_per_mode`) counts as owner-fixable: after
-  the stuck delay it raises the "runs cannot start" inbox item (task VM-117).
+  the stuck delay it raises the "runs cannot start" inbox item (task VM-117), which stays while other streams start.
+  A refused start holds back only the starts that would be refused alike — same mode, node (a lane's `node`), task,
+  model and run profile (VM-2301): the pass goes on with the others, and the slot of a refused dev start
+  (`workflow.max_dev_runs`) goes to the next stream with work. Only a run that fails at its start ends the project's turn.
   `parallel.*` stays owner-only even with the `allow_security_changes` preset on; only the `allow_all` preset (owner,
   time-limited, VM-264) opens it to controllers. Workshops have no lanes.
 - **Ordered lanes** (owner 2026-12-06, task VM-863): a lane may be `ordered` — its explicit task list (`task_ids`) is
@@ -6910,10 +7025,11 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   lane walks it and returns the **first task that is not done, cancelled, verified or in review** (review and test of a
   task never hold the next dev task) — unless the lane sets `wait_for_merge`: a task in review whose run's branch has
   not reached the merge branch yet (its run still active, or lost and not merged) then holds the lane whatever the
-  policy. When that first task cannot be taken (blocked, waiting, backlog, in progress elsewhere, or held by its
-  dependencies, devices or placement), `order_policy` decides: `stop` (default) — the lane waits and its `idle_reason`
-  names the task; `skip` — the next task of the order goes, and the lane comes back to the first one as soon as it can
-  be taken. A run's own unfinished task still comes first. Order edits (`PATCH`): `tasks` replaces the list (in order),
+  policy. When that first task cannot be taken (blocked, waiting, backlog, in progress elsewhere, held by its
+  dependencies, devices or placement, or of another kind of work than the asking run's, §6.2.1: with `stop` that run
+  gets no task and the lane's next run starts with it, VM-2304), `order_policy` decides: `stop` (default) — the lane
+  waits and its `idle_reason` names the task; `skip` — the next task of the order goes, and the lane comes back to the
+  first one as soon as it can be taken. A run's own unfinished task still comes first. Order edits (`PATCH`): `tasks` replaces the list (in order),
   `add_tasks {tasks, before?|after?}` inserts (at the end without a position; a task already in the list moves),
   `remove_tasks` drops, `move {task, before|after}` moves one task; positions name tasks of the list. Ordered lanes
   keep the independence rules and run in parallel like any lane (one dev run each, up to `workflow.max_dev_runs`). UI: the
@@ -7182,6 +7298,13 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   the stored report with newer readings in place (task VM-605): the health watch's last tick and each node's live
   connection and container runtime (heartbeat `docker_ok`), marked `checked_at`; the node page's Health tile also
   turns red on an error problem of the node, so it never says ok while the node page lists "Docker unavailable".
+  *Fixes as actions (task VM-2820):* a check whose fix is a `vibem` command carries `action {kind, params, text,
+  command}`; Settings → Diagnostics and the node page's Self-test card show it as a button that does it (Uncordon, Back
+  up now, Check login), opens its dialog (log in on that node, replace the credential, free disk space, add a node) or
+  links to its page, then run the self-test again. The command is a copyable second line in expert mode only. Rights
+  and confirmations are those of the routes. Fixes done on the machine itself or with `vibem-master` have no action.
+  Accounts › an account's menu and Logins per node: **Mark as working again** sets a login marked invalid back to ok, on
+  one node or everywhere, and warns that a broken login fails again.
   *CLI (task VM-122):* `vibem doctor [--last] [--node <name>] [--problems] [--json]` runs it (or shows the last report)
   and exits 1 when a check fails. `vibem-master doctor [--json]` (local admin, inside the master container) runs the
   checks that need no running master — disk, backups, permissions, the database opened read-only (integrity,
@@ -7250,7 +7373,8 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   reason `oom…` (a succeeded run with only a child killed for memory raises none, VM-313) → "<project>: a run was killed for using too much memory" with the `resources.limits.memory_mb` fix
   (`oom:<project>`), both resolved by the project's next succeeded work run; a **job crash loop** — 3 failed jobs of
   one kind and project (or global) in a row within 60 min (`job-loop:<kind>@<project|global>`, streak kept in memory),
-  resolved by the next succeeded job of that kind; a **usage-limit wait** — a work run ending `limited` → low-urgency
+  resolved by the next succeeded job of that kind (a test-machine script that ran and exited non-zero counts as
+  succeeded, VM-2336); a **usage-limit wait** — a work run ending `limited` → low-urgency
   (not pushed) "Runs wait for <provider> usage limits", one item per provider and episode (`limit-wait:<provider>`,
   VM-1672; one per project before: 22 items for a few limit episodes) listing each waiting project with the earliest
   reset of the accounts it may use (the list in a hidden `<!-- vibem-limit-wait … -->` marker); a project is not
@@ -7356,8 +7480,8 @@ update dependencies", "every Monday at 9 ask me for the weekly review".
   missed while it was down collapse into one catch-up fire — then moves `next_run_at` to the next time after now. The
   action runs as actor `schedule:<id>`; the outcome is kept on the schedule (`last_run_at`, `last_status`
   succeeded/failed/skipped, `last_error`). A failure publishes `schedule.failed` and keeps one open, non-blocking inbox
-  item per schedule ("Schedule x failed (n times)"), resolved by its next success. A project that is archived or in the
-  trash is skipped; "Run now" fires at once without moving the regular next fire.
+  item per schedule ("Schedule x failed (n times)"), resolved by its next success. A project that is done, archived
+  or in the trash is skipped (VM-2819); "Run now" fires at once without moving the regular next fire.
 - **Who**: the owner manages all schedules; a project controller manages its own project's (it may already create tasks,
   ask the owner and start runs); global schedules are owner-only. API `/schedules`, CLI `vibem schedule`, UI: the
   project's Automations tab and Settings › Automations.
@@ -7490,7 +7614,10 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   with the write token, which stays on the master) — registry-agnostic, as the built-in registry (VM-292) becomes the
   default. A project owns the repositories `<ns>/<slug>-*` (the longest matching slug wins; `vibemachine`,
   `vibemachine-run` and `vibem-registry-test` are the platform's and never touched). Tags are grouped into versions by
-  digest and sorted newest first by `created`. The policy keeps current + previous per image: job `registry.cleanup`
+  digest and sorted newest first by `created` (an index — a multi-arch image, or any buildx push with provenance — has the
+  date of its first platform image, VM-2262). The policy keeps current + previous per image. An image an index points to
+  is part of that version: it takes no place of its own, stays with a kept index and goes after its last one. A version
+  whose date cannot be read is never deleted; the job log names it. Job `registry.cleanup`
   (daily at 03:30 owner time zone while a registry is configured; `POST /registry/cleanup`, `vibem registry cleanup`)
   deletes the rest by digest; a registry that cannot delete (GHCR) reports `unsupported`. A global cleanup also prunes
   the platform node image `<ns>/vibemachine` of the platform registry (VM-533): per architecture the build tags
@@ -7539,8 +7666,14 @@ of VM-136 (root on joined nodes).
 - **`as: node`** (no switch): `sh -c` as the node's own service user in the node's own environment — the node
   container (user `node`) or, for a native install, the node service; a node running as root drops to its host run
   user (`VIBEM_HOST_RUN_USER`, default `vibem`; `nobody` without it). Never root. A clean environment (PATH, HOME, LANG,
-  USER — no node token, no `VIBEM_*`), its own process group, an address-space cap (`ulimit -v` = `memory_mb`; a shell
-  that cannot set it refuses with exit 125) and the time limit (TERM to the group, KILL 5 s later). It can read what the
+  USER — no node token, no `VIBEM_*`), its own process group, the memory limit and the time limit (TERM to the group,
+  KILL 5 s later). **Memory limit** (task VM-2235): the node adds up what the command's processes really use (anonymous,
+  shared and swapped memory of its session and all descendants, shared pages by share) every 100 ms and kills them all
+  past `memory_mb`; the job error is `stopped at its memory limit of N MB (it used M MB); raise it with --memory …`.
+  Between two looks a per-process data cap holds (`ulimit -d` = `memory_mb` + 1024 MB; a shell that cannot set it
+  refuses with exit 125); a command that fails after such a refused allocation gets an error naming `--memory` too.
+  Reserved address space is free, so Node.js, Go and WebAssembly work under the default. Processes still running in the
+  background after the command ended keep only the data cap. It can read what the
   node user reads (e.g. the node's data dir); output redaction keeps the node token out of the log.
 - **`as: host`** (root on the machine): only when the node's owner-only setting `runtime.allow_host_exec` is on
   (default off; a controller's `PATCH` of it → 403; the owner turns it off per node at any time, refused at once).
@@ -7548,8 +7681,8 @@ of VM-136 (root on joined nodes).
   for `as: host`: every controller call answers 409 `confirmation_required` and runs once with the owner's approval
   (API.md "Owner confirmation"); the owner's own calls run directly. On the node: a container node starts a short-lived
   privileged helper container of its own image (`vibem-node-exec-*`, labels `vibem.managed`/`vibem.kind=node-exec`)
-  that enters PID 1's namespaces (`nsenter -t 1 -m -u -i -n -p`), with a Docker memory limit (`memory_mb`, no swap),
-  512 pids, the time limit (kill) and removal afterwards; a native root node runs it itself; a native non-root node uses
+  that enters PID 1's namespaces (`nsenter -t 1 -m -u -i -n -p`), with a Docker memory limit (`memory_mb`, no swap;
+  an OOM kill is named in the job error like above), 512 pids, the time limit (kill) and removal afterwards; a native root node runs it itself; a native non-root node uses
   `sudo -n` in `VIBEM_HOST_RUNTIME=sudo` mode; otherwise the job fails (`no root on this node: …`). The machine's
   admin can refuse root commands on the node itself with `VIBEM_HOST_EXEC=off` (the job fails: `this machine refuses
   root commands`), whatever the master says.
@@ -7839,7 +7972,7 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   (`/user` uuid, added to an existing push rule's users); an access token has no account, so it gets no push rule
   (noted in `check()`); existing rules are kept, so it is idempotent. Server-side merges (VM-1161; `repository:write` +
   `pullrequest:write`): Bitbucket cannot move a branch over the API, so the master merges a pull request of `head`
-  into `base` (an open one is reused) — `fast_forward` when `merge-base` says `base` is an ancestor of `head`, else or
+  into `base` (an open one of the repo's own branch is reused) — `fast_forward` when `merge-base` says `base` is an ancestor of `head`, else or
   when that is refused a `merge_commit`; a merge Bitbucket finishes in the background (202) is polled; a missing
   `base` is created at `head`; a conflict declines the pull request the merge opened and changes nothing.
   `deleteMergedBranch` deletes only a branch that `merge-base` shows is contained in `base`. Webhooks (VM-1162;
@@ -8208,6 +8341,8 @@ kept only in the master's memory; a row without the App refuses the form; the ad
   the project's own resources (its repos, its registry namespace, its issue sources), and only ops
   its run type's permissions allow (`permissions.<role>` capabilities `integrations.read` / `integrations.write`,
   VM-803 and the permissions decision of 2026-12-06). Controllers follow their scope; the owner may call anything.
+  A repo is the project's own on an integration when the integration hosts its remote (same host, owner and name) and
+  the owner stands behind it: `provider_access` on the project's git provider, `remote_trusted` on any other (VM-2270).
   Every call is audited (`integration.called {integration, op, actor, run_id, target, status, ms}`, no bodies) and
   rate-limited per run (§17.19).
 - **MCP for agents** (`mcp {enabled, server, modes[], tool_allowlist[], write_tools}`): attaches a third-party MCP
@@ -8215,7 +8350,9 @@ kept only in the master's memory; a row without the App refuses the form; the ad
   credentials. Preferred form: a **master-side proxy** — the master connects to the server (a remote http server with
   the credential added by the master; a stdio server in a memory-capped sidecar container on a node, outside every run
   container) and exposes it to runs at `/integrations/:id/mcp` (Streamable HTTP, run-token auth), filtering tools by
-  the allowlist and the run's permissions and auditing each call like an op. The integration appears in the MCP
+  the allowlist and the run's permissions and auditing each call like an op. Every message that can bring the server's
+  text is such a call (`resources/read`, `prompts/get`, methods the proxy does not know; not connecting, pings,
+  notifications and lists); with a tool allowlist only its tools are served. The integration appears in the MCP
   catalog as a generated read-only entry (`source: integration:<name>`) that `mcp.<mode>` selects like any other;
   turning the toggle off removes it from new runs. **Exception**: a server that must run inside the container with the
   token gets a short-lived per-run token minted from the integration (GitHub App installation token, GitLab project
@@ -8566,8 +8703,10 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
 
 *Implemented (VM-848):* `packages/master/src/pipelines/targets/{node,ssh,http}.ts`; a target may add `validate`
 (problems at save, answered in the same 400) and `dryRun` (its checks in the plan). Command steps run in a small
-wrapper that gives the command `$VIBEM_OUTPUT` and prints the file after a random marker line, so the outputs come
-back over any transport that returns output. **node**: the node's `script.run` (`AutomationScripts.dispatch`); the
+wrapper that gives the command `$VIBEM_OUTPUT` and prints the file between a random marker line and an end marker, so
+the outputs come back over any transport that returns output; text after the end marker is log (VM-2370). The run
+image entrypoint's own `vibem: pids:` / `vibem: oom-kill:` lines are never part of a node step's outputs, wherever the
+node's merge of stdout and stderr puts them; the log shows them only for an OOM kill or a refused process. **node**: the node's `script.run` (`AutomationScripts.dispatch`); the
 step's env reaches the container as session env (fetched by the node like a run's secrets, never in a message or the
 container config) and it is **isolated**: no other project vault secret. The command travels the same way
 (`VIBEM_STEP_COMMAND`, unset before it runs). The first node step of a run records the commits it checked out and
@@ -8577,7 +8716,12 @@ that check out the same repos on the same node share **one checkout** (`script.r
 step leaves, e.g. a build's output, are there for the next; a later step's own checkout is ignored there). The run's
 end (`cleanup`) sends `script.release` to every node it used; a node removes a shared workspace nobody released after
 6 h without a script, and at its restart. A cancel (or master shutdown) sends `script.stop`: the node stops the
-step's container (grace, then kill) and its result says `stopped`. Older nodes: a fresh checkout per step, and the
+step's container (grace, then kill) and its result says `stopped`. The step's timeout runs on the master too, from
+before the checkout, so it usually ends the step first with the same `script.stop`; on a timeout or cancel the master
+waits up to 15 s for that result, logs its output and keeps the rollback point in it before the step ends and a
+rollback starts (VM-2259). A master shutdown stops the pipeline jobs before it closes the node connections; when a
+connection ends without a stop (a drop, a master crash), the node stops the scripts it got over it itself, as nobody
+can receive their result, and a later script of the project waits until they have ended (VM-2258). Older nodes: a fresh checkout per step, and the
 container ends at the step's timeout. The node enforces the step's timeout (at most 2 h). A global pipeline has no
 node steps (no repos). Without `ref` a tag trigger checks out the tag, a merge with a known repo its commit there,
 else the trigger's branch, else the merge branch heads. **ssh**: OpenSSH from the master. The pin is the step's
@@ -8758,6 +8902,10 @@ behind other master jobs; at most `pipelines.max_parallel` (2) run at once on th
   really is (a self-update rollback restored the run's own backup, rewinding its record) names a
   `resume_after_restart` step to continue at and the outputs of the earlier steps, which are then marked `succeeded`
   with a note saying where their result came from.
+- **Nodes after a restart** (VM-2261): runs start before the nodes have reconnected. In the first 60 s after the
+  master's start, a step that finds no node for its script waits while a node that could take it (the named one, or any;
+  not cordoned or draining) has not connected again. The step's timeout starts after this wait. Later, or when every
+  such node is back, it fails at once.
 
 *Implemented (VM-988):* `packages/master/src/pipelines/executor.ts`. The pipelines' job queue is a second
 `JobService` that takes only `pipeline_run` jobs (`kinds.only`; the main queue leaves them out and hands their cancel

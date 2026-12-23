@@ -17,9 +17,11 @@ import {
   SETTINGS_ARCHIVE_ENTITIES,
   SETTINGS_ARCHIVE_FORMAT,
   SETTINGS_ARCHIVE_VERSION,
+  SETTINGS_CONFIG_REFUSED,
   VERSION,
   migrateConfigLayer,
   parseExternalSecretRef,
+  storedAsPatch,
   type Integration,
   type IntegrationCreate,
   type JsonObject,
@@ -143,7 +145,7 @@ export class SettingsArchiver {
         return { name: r.name, body: r.body } as Row;
       });
     const merged = deepMerge(before, incoming);
-    const config = configChanges(before, merged);
+    let config = configChanges(before, merged);
     // Applied last: it may name the integrations created below (notification channels).
 
     const projectIds = new Map(repos.projects.list().map((p) => [p.slug, p.id]));
@@ -244,7 +246,23 @@ export class SettingsArchiver {
     }
     if (!dryRun && inserts.length) {
       this.opts.db.transaction(() => {
-        for (const [table, row] of inserts) this.opts.db.db.insert(table).values(columnsOf(table, row)).run();
+        for (const [table, row] of inserts) {
+          this.opts.db.db.insert(table).values(columnsOf(table, row)).run();
+          // Entities with a history start it here, so their first edit can be reverted (VM-2248).
+          const entity = table === t.skills ? 'skill' : table === t.pipelines ? 'pipeline' : null;
+          const id = String(row.id);
+          const stored = entity === 'skill' ? repos.skills.get(id) : entity ? repos.pipelines.get(id) : undefined;
+          if (!entity || !stored) continue;
+          const { version } = stored;
+          repos.history.record({
+            entity,
+            entity_id: id,
+            version,
+            op: 'create',
+            data: stored,
+            reason: 'settings import',
+          });
+        }
       });
     }
 
@@ -271,7 +289,9 @@ export class SettingsArchiver {
       try {
         this.opts.config.patchGlobal(mergePatch(before, merged) as JsonObject, actor);
       } catch (err) {
-        notes.push(`the config was not imported: ${(err as Error).message}`);
+        notes.push(`${SETTINGS_CONFIG_REFUSED}: ${(err as Error).message}`);
+        // The result lists what is stored: nothing of the config.
+        config = [];
       }
     }
     if (missing.length) notes.push(`secrets not on this master: ${missing.join(', ')} (import the secrets file first)`);
@@ -375,7 +395,7 @@ function withoutDanger(data: Row): Row {
   return withoutDangerKeys(data as JsonObject).doc as Row;
 }
 
-/** The JSON merge patch that turns `before` into `after` (only additions and changes: a merge never removes). */
+/** The JSON merge patch that turns `before` into `after` (only additions and changes: a merge never removes; nulls are kept). */
 function mergePatch(before: Row, after: Row): Row {
   const out: Row = {};
   for (const [k, v] of Object.entries(after)) {
@@ -383,7 +403,7 @@ function mergePatch(before: Row, after: Row): Row {
     if (isPlain(b) && isPlain(v)) {
       const sub = mergePatch(b, v);
       if (Object.keys(sub).length) out[k] = sub;
-    } else if (JSON.stringify(b) !== JSON.stringify(v)) out[k] = v;
+    } else if (JSON.stringify(b) !== JSON.stringify(v)) out[k] = storedAsPatch(v);
   }
   return out;
 }

@@ -262,6 +262,7 @@ interface NodeRow {
   name: string;
   status: string;
   arch: string;
+  last_heartbeat?: unknown;
 }
 
 describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', () => {
@@ -468,12 +469,32 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
         '--memory',
         '128',
         '--',
-        'id -un; id -u; echo "env=${VIBEM_JOIN_TOKEN:-}${VIBEM_TESTING:-}"; ulimit -v',
+        'id -un; id -u; echo "env=${VIBEM_JOIN_TOKEN:-}${VIBEM_TESTING:-}"; ulimit -d',
       );
       const lines = out.trim().split('\n');
       expect(lines[0]).not.toBe('root');
       expect(lines[1]).not.toBe('0');
-      expect(lines.slice(2)).toEqual(['env=', String(128 * 1024)]);
+      expect(lines.slice(2)).toEqual(['env=', String((128 + 1024) * 1024)]);
+      // Node.js starts under the default limit; real use past the limit stops the command (VM-2235).
+      expect(vibem('node', 'exec', 'it-1', '--', 'node', '-e', 'console.log(1)').trim()).toBe('1');
+      const hog = spawnSync(
+        process.execPath,
+        [
+          CLI,
+          'node',
+          'exec',
+          'it-1',
+          '--memory',
+          '64',
+          '--',
+          'node',
+          '-e',
+          'b=Buffer.alloc(1e8,1);setTimeout(()=>{},3e4)',
+        ],
+        { encoding: 'utf8', env: { ...env, VIBEM_API: url, VIBEM_TOKEN: token }, timeout: 60_000 },
+      );
+      expect(hog.status).toBe(1);
+      expect(hog.stderr).toMatch(/failed: stopped at its memory limit of 64 MB .*--memory/);
       const failing = spawnSync(process.execPath, [CLI, 'node', 'exec', 'it-1', '--', 'echo oops >&2; exit 3'], {
         encoding: 'utf8',
         env: { ...env, VIBEM_API: url, VIBEM_TOKEN: token },
@@ -1209,13 +1230,15 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
         async () => {
           const r = await api<{ items: NodeRow[] }>('GET', '/nodes');
           const n = r.body.items.find((i) => i.name === nodeName);
-          return n?.status === 'ready' ? n : undefined;
+          // `ready` once its agent connected (VM-2375); the first heartbeat follows (emulated: seconds later).
+          return n?.status === 'ready' && n.last_heartbeat ? n : undefined;
         },
         () => logs(container),
         480_000,
       );
       const joined = Date.now();
       expect(node.arch).toBe(FOREIGN);
+      await ignoreHostLoad(node.id);
       const row = vibem('node', 'ls')
         .split('\n')
         .find((l) => l.includes(nodeName));

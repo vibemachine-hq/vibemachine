@@ -273,4 +273,85 @@ describe('scanRange (VM-869)', () => {
     expect(scan.findings).toEqual([expect.objectContaining({ kind: 'secret', file: 'plain.ts', commit: tip })]);
     expect(scan.allowed).toBe(1);
   });
+
+  describe('merge commits (VM-2277)', () => {
+    const TOKENS = ['tRv7LsW2nB', 'uSw8MtX3pC'].map((end) => ['gl', 'pat-', 'Zx81kQmP04', end].join(''));
+    const as = (...args: string[]) => git('-C', work, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args);
+    /** `work` merges the moved `main` (and more branches); `files` are written into the merge commit. */
+    async function merge(
+      files: Record<string, string>,
+      opts: { main?: Record<string, string>; octopus?: boolean } = {},
+    ) {
+      await commit({ 'app.txt': 'one\n' });
+      as('checkout', '--quiet', '-b', 'other');
+      await commit({ 'other.txt': 'o\n' });
+      as('checkout', '--quiet', '-b', 'work', 'main');
+      await commit({ 'b.txt': 'b\n' });
+      as('checkout', '--quiet', 'main');
+      const main = await commit({ 'c.txt': 'c\n', ...opts.main });
+      as('checkout', '--quiet', 'work');
+      const heads = ['main', ...(opts.octopus ? ['other'] : [])];
+      as('merge', '--quiet', '--no-commit', '--no-ff', ...heads);
+      const tip = await commit(files, 'merge');
+      expect(git('-C', work, 'rev-list', '--parents', '-1', tip).split(' ')).toHaveLength(2 + heads.length);
+      return { tip, main };
+    }
+    const scan = (r: { tip: string; main: string }, gitleaks: GitleaksRunner, maxBlobBytes = base.maxBlobBytes) =>
+      scanRange({ ...base, maxBlobBytes, gitleaks, repoDir: work, tip: r.tip, exclude: [r.main] });
+
+    it.each([false, true])('finds a denied path and names a large file (octopus: %s)', async (octopus) => {
+      const r = await merge({ '.env': 'A=1\n', 'dump.sql': 'x'.repeat(5000) }, { octopus, main: { 'm.pem': 'x' } });
+      expect((await scan(r, fakeGitleaks().runner, 4096)).findings).toEqual([
+        expect.objectContaining({ rule: RULE_DENIED_PATH, file: '.env', commit: r.tip }),
+        expect.objectContaining({ rule: RULE_BLOB_SIZE, file: 'dump.sql', commit: r.tip }),
+      ]);
+    });
+
+    it('a merge that changes nothing itself is not read again', async () => {
+      const { runner, calls } = fakeGitleaks();
+      expect((await scan(await merge({}), runner)).status).toBe('clean');
+      expect(calls).toHaveLength(1);
+    });
+
+    it('drops what a parent has in the same file, keeps the rest once', async () => {
+      const [old, fresh] = TOKENS as [string, string];
+      // Reported decoded: no text holds the value, only the whole line tells that main has it.
+      const r = await merge(
+        { 'd.txt': `d\n${fresh}\n`, 'k.txt': `x\n${old} ${fresh}\n` },
+        { main: { 'k.txt': `x\n${old}\n`, 'enc.txt': 'k=QUJD\n' } },
+      );
+      const row = (File: string, Secret: string, StartLine: number) => ({
+        RuleID: 'x',
+        File,
+        Secret,
+        StartLine,
+        EndLine: StartLine,
+        Commit: r.tip,
+      });
+      const rows = [row('k.txt', old, 2), row('enc.txt', 'decoded', 1), row('d.txt', fresh, 2), row('d.txt', fresh, 2)];
+      rows.unshift(row('k.txt', fresh, 2)); // beside a known one on its line: the same fingerprint
+      const { runner, calls } = fakeGitleaks((range) => (range.startsWith('-m ') ? rows : []));
+      expect((await scan(r, runner)).findings).toEqual([
+        expect.objectContaining({ rule: 'x', file: 'k.txt', line: 2, commit: r.tip }),
+        expect.objectContaining({ rule: 'x', file: 'd.txt', line: 2, commit: r.tip }),
+      ]);
+      expect(calls[1]!.range).toBe(`-m --no-walk ${r.tip}`);
+    });
+
+    it.runIf(hasGitleaks).each([false, true])(
+      'the real gitleaks: a new token is found, one from main is not (octopus: %s)',
+      async (octopus) => {
+        const [old, fresh] = TOKENS as [string, string];
+        const main = { 'known.sh': `export TOKEN=${old}\n` };
+        const files = { 'de ploy.sh': `#\nexport TOKEN=${fresh}\n`, 'ok.sh': `T=${fresh} # ${MARK}\n` };
+        const r = await merge(files, { octopus, main });
+        const result = await scan(r, hostGitleaks());
+        expect(result.findings).toEqual([
+          expect.objectContaining({ rule: 'gitlab-pat', file: 'de ploy.sh', line: 2, commit: r.tip }),
+        ]);
+        expect(result.allowed).toBe(1);
+        expect(JSON.stringify(result)).not.toContain(fresh);
+      },
+    );
+  });
 });

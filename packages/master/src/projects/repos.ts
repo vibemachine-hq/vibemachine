@@ -22,6 +22,7 @@ import type { EventBus } from '../events/bus.js';
 import type { ProjectGit } from '../git/providers.js';
 import { resolveProviderRef, type RefProvider } from '../git/provider-ref.js';
 import type { RemoteInfo } from '../git/poll.js';
+import { GitProviderError } from '../git/provider.js';
 import { sshRemote } from '../git/ssh.js';
 import { createProjectRemote, protectRepoBranches, RESERVED_REPO_SUFFIX, type GitProvider } from '../git/index.js';
 import {
@@ -181,6 +182,7 @@ export class RepoService {
       ...stripUndefined({ ...input, role, path }),
       project_id: project.id,
       provider_access: provision || bound,
+      remote_trusted: provision || trustedRepoActor(actor, trusted),
     });
     let remote = input.remote ?? '';
     if (provision) {
@@ -200,7 +202,9 @@ export class RepoService {
     }
     return this.atomic(() => {
       const saved =
-        (remote !== repo.remote ? this.repos.update(repo.id, { remote, provider_access: true }) : repo) ?? repo;
+        (remote !== repo.remote
+          ? this.repos.update(repo.id, { remote, provider_access: true, remote_trusted: true })
+          : repo) ?? repo;
       this.opts.events?.publish({
         type: 'repo.created',
         project_id: project.id,
@@ -287,6 +291,10 @@ export class RepoService {
     const fields = Object.keys(values).filter(
       (k) => JSON.stringify(values[k as keyof typeof values]) !== JSON.stringify(repo[k as keyof Repo]),
     );
+    // The owner setting the same remote again stands behind one a controller added (VM-2270).
+    if (values.remote && !fields.includes('remote') && !repo.remote_trusted && trustedRepoActor(actor, trusted)) {
+      fields.push('remote');
+    }
     if (fields.length === 0) return repo;
     // A new remote is the owner's (controllers cannot change it, task 337): it carries provider access (task 414) when
     // the provider hosts it — never the provider's credential for another host (VM-1364).
@@ -296,6 +304,7 @@ export class RepoService {
             Boolean(values.remote) &&
             trustedRepoActor(actor, trusted) &&
             (await providerHosts(this.git(project.id), values.remote!)),
+          remote_trusted: Boolean(values.remote) && trustedRepoActor(actor, trusted),
         }
       : {};
     const result = this.atomic(() => {
@@ -396,7 +405,7 @@ export class RepoService {
           .split('/')
           .pop()!
           .replace(/\.git$/, '');
-        result = await git.mergeBranch({
+        const merged = await git.mergeBranch({
           repo: name,
           head: merge,
           base: repo.merge_to,
@@ -404,6 +413,8 @@ export class RepoService {
           deleteHead: true,
           ...(this.opts.identity ? { identity: this.opts.identity(project.id) } : {}),
         });
+        if (merged.status === 'refused') throw new GitProviderError('invalid', merged.message);
+        result = merged;
       }
       await git.revokeScopedTokens(project.slug, [PUSH_TOKEN_NAME]);
       return { revoked: true, merge: result };
@@ -468,7 +479,7 @@ function parseHttpUrl(remote: string): URL | null {
  * Bitbucket syncs pull requests only). `changed`: only checked when the request sets them; `issueSyncSet`: the request
  * turns issue sync on (a repo that already has it keeps it when other fields change).
  */
-function checkIntegration(
+export function checkIntegration(
   input: {
     integration?: string | undefined;
     issue_sync?: boolean | undefined;

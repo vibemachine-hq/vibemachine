@@ -31,6 +31,7 @@ import {
   type ProviderCheck,
   type ProviderComment,
   type ProviderIssue,
+  type PullRequestInfo,
   type Repo,
   type Task,
   type TaskStatus,
@@ -385,13 +386,43 @@ export class ProviderSync {
     const fresh = this.newComments(link, comments);
     // Who may speak as a reviewer (VM-1305): the repo owner and collaborators; anyone else's comments are data.
     const trusted = new Set<string>();
+    const unknown = new Map<string, string>();
     for (const login of new Set(fresh.map((c) => c.author.toLowerCase()).filter(Boolean))) {
-      const { trust } = await author(remote, { author: login });
+      const { trust, failed } = await author(remote, { author: login });
       if (trust === 'owner' || trust === 'collaborator') trusted.add(login);
+      else if (failed) unknown.set(login, failed);
     }
-    const isTrusted = (c: ProviderComment) => trusted.has(c.author.toLowerCase());
-    let current = this.notes(repo, link, fresh, report, isTrusted);
     const pr = git.getPullRequest ? await git.getPullRequest(remote, link.number) : null;
+    // Unreadable now: its comments stay unread, for a pass that can also act on them.
+    if (git.getPullRequest && !pr) return;
+    // Comments whose author could not be looked up wait for the next pass; a closed pull request has none (as data).
+    let read = fresh;
+    if (unknown.size && (!pr || pr.state === 'open')) {
+      read = fresh.filter((c) => !unknown.has(c.author.toLowerCase()));
+      for (const [login, failed] of unknown) {
+        const error = `${repo.name} pull request #${link.number}: comments by ${login} wait for the next pass, their rights could not be looked up: ${failed}`;
+        report.errors.push(error);
+        this.opts.log?.('git provider sync failed', { repo_id: repo.id, error });
+      }
+    }
+    // Nothing is awaited from here on: the notes, the tasks' moves and the marks commit together (VM-2313).
+    const settle = () => this.settlePull(repo, link, comments, read, pr, trusted, report);
+    if (this.opts.events) this.opts.events.atomic(settle);
+    else settle();
+  }
+
+  /** Applies what a pass read of a pull request: notes, the tasks' moves, the link's state and marks. */
+  private settlePull(
+    repo: Repo,
+    link: GitLink,
+    comments: readonly ProviderComment[],
+    fresh: readonly ProviderComment[],
+    pr: PullRequestInfo | null,
+    trusted: ReadonlySet<string>,
+    report: ProviderSyncReport,
+  ): void {
+    const isTrusted = (c: ProviderComment) => trusted.has(c.author.toLowerCase());
+    let current = this.notes(repo, link, comments, fresh, report, isTrusted);
     if (!pr) return;
     if (pr.state === 'open') {
       // "Request changes": the work goes back to a dev run, which finds the comments in the handoff.
@@ -552,8 +583,8 @@ export class ProviderSync {
       }
       const current = git.setTaskStatus ? await this.syncStatus(git, remote, link, issue, task, report) : link;
       if (git.listComments) {
-        const fresh = this.newComments(current, await git.listComments(remote, issue.number));
-        this.notes(repo, current, fresh, report);
+        const comments = await git.listComments(remote, issue.number);
+        this.notes(repo, current, comments, this.newComments(current, comments), report);
       }
     }
   }
@@ -637,11 +668,14 @@ export class ProviderSync {
     const trust = await author(remote, issue);
     const login = issue.author.trim().toLowerCase();
     const since = this.now() - DAY_MS;
-    const today = login
-      ? this.opts.repos.gitLinks
-          .list({ project_id: repo.project_id, kind: 'issue' })
-          .filter((l) => l.author?.toLowerCase() === login && Date.parse(l.created_at) >= since).length
-      : 0;
+    const byAuthor = (l: GitLink) =>
+      issue.authorId ? l.author_id === issue.authorId : !l.author_id && l.author?.toLowerCase() === login;
+    const today =
+      issue.authorId || login
+        ? this.opts.repos.gitLinks
+            .list({ project_id: repo.project_id, kind: 'issue' })
+            .filter((l) => byAuthor(l) && Date.parse(l.created_at) >= since).length
+        : 0;
     const title = issueTitle(issue);
     const decision = decideIssueIntake(
       settings,
@@ -656,6 +690,7 @@ export class ProviderSync {
       url: issue.url,
       title: issue.title.slice(0, 500),
       author: issue.author || null,
+      author_id: issue.authorId ?? null,
       intake_reason: decision.reason.slice(0, 2000),
     };
     if (decision.mode === 'auto') {
@@ -1035,12 +1070,32 @@ export class ProviderSync {
     return (this.opts.now ?? Date.now)();
   }
 
-  /** Comments after the link's `seen` marks, without VibeMachine's own. */
+  /** Comments not read yet (the link's `seen`), without VibeMachine's own. */
   private newComments(link: GitLink, comments: readonly ProviderComment[]): ProviderComment[] {
+    const { ids } = link.seen;
+    const read = ids && { comment: new Set(ids.comment), review: new Set(ids.review) };
     return comments.filter(
-      (c) =>
-        (c.kind === 'review' ? c.id > link.seen.review : c.id > link.seen.comment) && !c.body.startsWith(VIBEM_MARK),
+      (c) => !(read ? read[c.kind].has(c.id) : c.id <= link.seen[c.kind]) && !c.body.startsWith(VIBEM_MARK),
     );
+  }
+
+  /**
+   * The link's `seen` with `fresh` read. Pull requests keep every id read; a link from before that (marks only) starts
+   * with the listed ids up to its marks.
+   */
+  private seenWith(link: GitLink, comments: readonly ProviderComment[], fresh: readonly ProviderComment[]) {
+    const { seen } = link;
+    const idsOf = (list: readonly ProviderComment[], kind: ProviderComment['kind']) =>
+      list.filter((c) => c.kind === kind).map((c) => c.id);
+    const next = (kind: ProviderComment['kind']) => {
+      const before = seen.ids?.[kind] ?? idsOf(comments, kind).filter((id) => id <= seen[kind]);
+      return [...new Set([...before, ...idsOf(fresh, kind)])];
+    };
+    return {
+      comment: Math.max(seen.comment, ...idsOf(fresh, 'comment')),
+      review: Math.max(seen.review, ...idsOf(fresh, 'review')),
+      ...(link.kind === 'pull_request' ? { ids: { comment: next('comment'), review: next('review') } } : {}),
+    };
   }
 
   /**
@@ -1050,18 +1105,18 @@ export class ProviderSync {
   private notes(
     repo: Repo,
     link: GitLink,
+    /** Every comment listed; `fresh`: the ones to note now. */
+    comments: readonly ProviderComment[],
     fresh: readonly ProviderComment[],
     report: ProviderSyncReport,
     /** Pull requests: whose comments are the reviewers' own words (VM-1305); the rest are quoted as data. */
     trusted: (c: ProviderComment) => boolean = () => false,
   ): GitLink {
-    if (!fresh.length) return link;
-    const seen = { ...link.seen };
-    for (const c of fresh) {
-      if (c.kind === 'review') seen.review = Math.max(seen.review, c.id);
-      else seen.comment = Math.max(seen.comment, c.id);
-    }
-    const updated = this.opts.repos.gitLinks.update(link.id, { seen }) ?? link;
+    const marked = link.seen.comment > 0 || link.seen.review > 0;
+    const upgrade = link.kind === 'pull_request' && !link.seen.ids && marked;
+    if (!fresh.length && !upgrade) return link;
+    const updated = this.opts.repos.gitLinks.update(link.id, { seen: this.seenWith(link, comments, fresh) }) ?? link;
+    if (!fresh.length) return updated;
     const what = link.kind === 'pull_request' ? 'pull request' : 'issue';
     const line = (c: ProviderComment) => {
       const where = c.path ? ` on \`${c.path}\`` : '';

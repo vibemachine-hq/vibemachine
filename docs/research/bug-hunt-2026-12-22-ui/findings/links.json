@@ -1,0 +1,114 @@
+{
+ "area": "links",
+ "findings": [
+  {
+   "id": "LI1",
+   "title": "Board > Lanes: the link to a lane's run ('dev - running 33 min') opens 'Page not found', because /runs/<id> is not a route",
+   "severity": "P2",
+   "screen": "Board > Lanes (/projects/sync-music/board?view=lanes)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "steps": "1. Open /projects/sync-music/board?view=lanes. 2. Open the target of the run link of a lane ('dev - running 33 min', href /runs/<run id>).",
+   "expected": "The run page /projects/<slug>/runs/<id> opens.",
+   "actual": "'Page not found - Nothing lives at /runs/<id>' (document title 'Not found'). The Lanes view of the seeded Sync Music project has 15 such links at 1280 px and 16 at 390 px: the lane head's 'dev · running 41 min' and every row of 'Runs by lane'.",
+   "cause": "packages/web/src/App.tsx:59-85 has no /runs/:id route, but these links point there: packages/web/src/pages/board/LanesTab.tsx:331, packages/web/src/pages/board/Lanes.tsx:558, 627, 1016, 1174, 1494, 1516 and packages/web/src/pages/board/TaskNotes.tsx:64. entityHref({kind:'run'}) in packages/web/src/ui/EntityLink.tsx builds the right path. Only the Lanes link was opened in the browser; the other call sites, the task notes included, are from the code.",
+   "repro": 3,
+   "shots": [
+    ".playwright-mcp/hunt/shots/live/li1-lanes-desktop.png",
+    ".playwright-mcp/hunt/shots/live/li1-target-desktop.png",
+    ".playwright-mcp/hunt/shots/live/li1-target-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/Lanes.tsx",
+    "packages/web/src/pages/board/LanesTab.tsx",
+    "packages/web/src/pages/board/TaskNotes.tsx"
+   ],
+   "dup": "checked with vibem task similar: no open task on it. Related to VM-2163, which fixed the same dead /runs/<id> link in GitProxyCard.tsx only (comment at line 90).",
+   "regression_of": null
+  },
+  {
+   "id": "LI2",
+   "title": "Settings > About: the link 'history.retention_days' in the database table opens Settings with 'There is no setting history.retention_days - it may have been renamed or removed'",
+   "severity": "P3",
+   "screen": "Settings > About (/settings/about), target /settings?setting=history.retention_days",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "steps": "1. Open /settings/about. 2. In the database table click 'history.retention_days'.",
+   "expected": "The History retention settings open and are highlighted, as the activity.retention_days link does.",
+   "actual": "General opens in the Basic view with a note that the setting does not exist. At 390 px the screenshot after the click shows the page scrolled into the model table, with the note out of view.",
+   "cause": "packages/master/src/dbmaint/stats.ts:72 names the parent key 'history.retention_days'; the settings are its children (packages/shared/src/config/meta.ts:157-160, 'history.retention_days.task' and so on). packages/web/src/pages/settings/DatabaseCard.tsx:372 links to the parent key and packages/web/src/pages/settings/SettingsGroups.tsx (unknownTarget) treats it as unknown.",
+   "repro": 3,
+   "shots": [
+    ".playwright-mcp/hunt/shots/links/set-hist.png",
+    ".playwright-mcp/hunt/shots/links/LI2-phone.png"
+   ],
+   "paths": [
+    "packages/master/src/dbmaint/stats.ts",
+    "packages/web/src/pages/settings/DatabaseCard.tsx",
+    "packages/web/src/pages/settings/SettingsGroups.tsx"
+   ],
+   "dup": "checked with vibem task similar: nothing similar open. Related to VM-413 (done), which added the note.",
+   "regression_of": null
+  },
+  {
+   "id": "LI3",
+   "title": "Project settings > General: the 'Overridden here' link 'integrations.roles.repo_host = Built-in' seems to do nothing, its explanation appears below the visible page",
+   "severity": "P3",
+   "screen": "Project settings > General (/projects/shop/settings?section=general)",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "steps": "1. Open /projects/shop/settings?section=general. 2. In the Project card click 'integrations.roles.repo_host = Built-in'.",
+   "expected": "The project's Integrations section opens, or the page scrolls to the note that says where the key is edited.",
+   "actual": "Only the URL changes. The note 'Repo host is edited in this project's Integrations section.' is at y = 1193 px in an 860 px high window and the page stays at the top. The link was also present in the settings of sync-music and tcl-tv-cleanup.",
+   "cause": "packages/web/src/pages/settings/ProjectSettings.tsx:390 links every override to ?setting=<key>. Keys with a home on the Integrations page get no row (packages/web/src/pages/settings/SettingsGroups.tsx:183), so the scroll effect finds no [data-setting] element and returns, and the note (SettingsGroups.tsx:426) is drawn under the Project, Memory, template and export cards. From the code, the simple mode link '1 setting set for this project' (ProjectSettings.tsx:379) takes the same path; not opened.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/links/pset-role.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/ProjectSettings.tsx",
+    "packages/web/src/pages/settings/SettingsGroups.tsx"
+   ],
+   "dup": "checked with vibem task similar: nothing similar open. Related to VM-1757 (the note).",
+   "regression_of": null
+  }
+ ],
+ "suspicions": [
+  {
+   "title": "LI3 at 390 px",
+   "why_unconfirmed": "The page stayed at the top right after the click, but the position of the note was not measured at that width."
+  }
+ ],
+ "covered": [
+  "Link targets, 1280 px, light, expert mode: one example of each of 198 distinct internal link targets of the seeded master opened by URL; checked by script on final URL, title, headings, selected tab, open dialog, highlight and console, not by looking at each screen",
+  "Setting deep links (?setting=, ?group=): 5 looked at more closely at 1280 px; LI2 and LI3 also clicked at 390 px"
+ ],
+ "not_covered": [
+  "Whether filters in link targets really filter (?milestone=none, ?lane=, ?project=, ?kind=) and whether each ?group= link lands on its group (only group=safety was seen to scroll)",
+  "Links to deleted or archived projects, tasks, runs, nodes, accounts, pipelines, milestones, lanes, integrations, secrets, chats",
+  "Nested click targets (click, middle click, Enter)",
+  "Names with slashes or non-Latin letters inside URLs",
+  "Links from global pages into internal projects",
+  "Links inside Inbox item texts, digests and push messages beyond those present in the seed",
+  "Activity, Jobs (drawer, retry, cancel), History (filters, undo, preview), Search, command palette, Usage (ranges, metrics, breakdowns, project filter), Pipelines (editor, runs, run page, delete), glossary, share page: not tested as pages, at most opened as link targets",
+  "All of part 3: failed requests, slow and stale answers, 401 in mid-session, offline, WebSocket refused, unsaved input, double submit, back and forward, reload with a dialog open, unknown ids in URL parameters",
+  "Simple mode, 390 px and dark theme, apart from the two clicks at 390 px named above"
+ ]
+}

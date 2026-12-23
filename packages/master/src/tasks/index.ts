@@ -1,1 +1,7 @@
-export { TaskService, type TaskActor, type TaskServiceOptions } from './service.js';
+export {
+  TaskService,
+  type PlannedLinks,
+  type TaskActor,
+  type TaskRestore,
+  type TaskServiceOptions,
+} from './service.js';

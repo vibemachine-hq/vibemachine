@@ -1,0 +1,332 @@
+{
+ "findings": [
+  {
+   "id": "LIVE-01",
+   "severity": "P2",
+   "title": "Run page, Live: on a wide window the cards for jobs, ports and containers are squeezed until names read 'look...', and three stop buttons stand open in the bar",
+   "screen": "Project › Runs › a live run › Live",
+   "path": "/projects/<slug>/runs/<id>?tab=live",
+   "widths": "1600 (from 1536), 1280, 390",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. From 1536 px on, Background jobs, Ports, Child containers and Browser session stand two in a row inside a column that is only 380 px wide. Names are cut to 'look...', 'post...' and 'pnpm de...', addresses to '0...' and '127.0...'. At 1280 px, on the smaller screen, the same cards are readable. 2. In Processes a command gets about 100 px: 'claude -p -- input-format stream...', 'node (vitest 1)' over two lines, because each level moves in and the process number has its own wide column. 3. The bar at the top has eight controls: Pause run, -30, +30, Limits..., Finish and stop, Stop gracefully, Kill. At 1280 px it breaks into two rows. The three ways to stop open three dialogs, while the Transcript tab has one Stop button whose dialog offers all three with an explanation. 4. Memory is written '13351 MB' and '3710 / 4096 MB'; the rest of the UI says GB. 5. 'Now' (last tool, last event), the first thing one wants to know, is the last card. Simple mode shows all of this unchanged. The values of the cards are sample data, the test node has no Docker.",
+   "propose": "1. One card per row in the side column at every width. 2. Commands on one line with dots at the end and the full text on hover; the process number small behind it. 3. The bar keeps Pause, the time limit and one 'Stop...' with the dialog of the Transcript tab; Limits goes to the Resources card. One row at 1280 px. 4. '13.0 GB', '3.6 of 4 GB'. 5. 'Now' first, then Resources; cards without content (no jobs, no ports, no browser) stay away. Simple mode shows Now, Resources and the previews only.",
+   "cause": "RunLive.tsx:555 `sm:grid-cols-2 lg:grid-cols-1 2xl:grid-cols-2` inside the 380 px column of line 160; RunLive.tsx:398 and 541 print MB; the stop dialog of the Transcript tab is RunStop.tsx",
+   "paths": [
+    "packages/web/src/pages/runs/RunLive.tsx",
+    "packages/web/src/pages/runs/RunStop.tsx"
+   ],
+   "shots": [
+    "/tmp/looks/live/live-1600-cards.png",
+    "/tmp/looks/live/live-1280-bar.png"
+   ],
+   "dup": "VM-2743 (header of the run page), VM-2620 and VM-2722 (behaviour of Live) are near but different",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "LIVE-02",
+   "severity": "P2",
+   "title": "Workbench, Containers: names and images are cut until rows look alike, while five icon buttons without words, one of them a red bin, stand on every row",
+   "screen": "Project › Workbench › Containers",
+   "path": "/projects/<slug>/workbench/containers",
+   "widths": "1280, 390",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. At 1280 px every name is cut in the middle ('vibem-ru...dkrwp71m9j3mbx') and every image after the registry ('ghcr.io/vibemachine-h...'), so the part that tells them apart is missing. Ports are cut too ('55432→5432/...'). The five buttons keep about 180 px. 2. Logs, terminal, stop, restart and remove are icons only; the bin has a red frame on every row, seven times on one screen. On the phone they are a row of five 44 px squares in each card, more than a third of its height. 3. The column titles 'Name', 'Node', 'Image', 'State' are written normally, 'PORTS' and 'BY' beside them in capitals. 4. The orange main button of the page is 'Clean up...', which deletes. 5. 'running' and 'Up 42 minutes' stand under each other in every row and make it two or three lines high. Seen with sample containers, the test node has no Docker.",
+   "propose": "1. Name: the readable part first (task or service name, kind from the group title), full name on hover. Image: only the last part and the tag ('vibemachine-run:0.5.4'). 2. Two buttons per row, Logs and Terminal, the rest (Restart, Stop, Remove...) in a menu with words; no red outside the menu. 3. All column titles in the same style. 4. 'Clean up...' as an ordinary button. 5. One line: a green dot and '42 min', the health only when it is not healthy.",
+   "cause": "ContainersPanel.tsx:355 `th` is uppercase while the sortable titles of ui/sort.tsx are not; column widths at 398 to 405 give the actions a fixed width",
+   "paths": [
+    "packages/web/src/pages/containers/ContainersPanel.tsx",
+    "packages/web/src/ui/sort.tsx"
+   ],
+   "shots": [
+    "/tmp/looks/live/cont-1280.png",
+    "/tmp/looks/live/cont-390.png"
+   ],
+   "dup": "VM-2737 is about the alignment of titles; VM-2640 and VM-2641 are behaviour",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "LIVE-03",
+   "severity": "P2",
+   "title": "Workbench, Terminal and Browser: with a session open the project header takes a third of the window and the form for a new session stays, so the work itself is cut off",
+   "screen": "Project › Workbench › Terminal, Browser",
+   "path": "/projects/<slug>/workbench/terminal",
+   "widths": "1280, 390",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. Browser at 1280 x 860: the picture starts at about 555 px, below the banner, the project header with four lines, the tabs, the pills, a technical line and an orange bar. Only the upper 300 px of a 700 px high page are visible. 2. Terminal at 1280 px: the terminal is higher than the room below the header, so the page has to be scrolled to see the last lines and then the pills are gone. The 'New terminal' form with its long text keeps 280 px beside the open terminal, which gets 84 columns. 3. On the phone a 1000 px wide page is shown 365 px wide, so nothing in it can be read, and there is no way to enlarge it. Close browser, Another browser, Take control and Screenshot take four rows. 4. 'hunt-live · chromium/146.0.7680.0 · 1024 MB · fresh profile · idle timeout 30 min' above and 'CDP screencast · live · 1000x700 input: view only' below are for developers. 5. 'connected' in the bar of the terminal is dark green on black: contrast 2.6 to 1 in the light theme, 4.5 is the usual minimum.",
+   "propose": "1. In the Workbench the project header has one line (name, status, buttons). 2. The terminal and the browser fill what is left of the window, never more. Once a session is open the form folds into '+ New terminal' beside the session tabs. 3. Phone: tap to enlarge or 'Full screen'; the four buttons in one row, the rare ones in a menu. 4. Node name only, the rest behind an info icon. 5. The bar uses the dark theme's green in both themes.",
+   "cause": "WorkbenchPage renders below the full project header; TerminalPane.tsx:703 uses the light theme pill on the always dark bar",
+   "paths": [
+    "packages/web/src/pages/workbench/WorkbenchPage.tsx",
+    "packages/web/src/pages/workbench/TerminalPane.tsx",
+    "packages/web/src/pages/workbench/BrowserPane.tsx"
+   ],
+   "shots": [
+    "/tmp/looks/live/browser-1280.png",
+    "/tmp/looks/live/term-1280.png",
+    "/tmp/looks/live/browser-390.png"
+   ],
+   "dup": "VM-2769 is about the empty state and the text of the form, VM-2756 about the header on all pages",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "LIVE-04",
+   "severity": "P2",
+   "title": "Workbench, Files, Diff: a file with a non-Latin name appears as '\"b/src/\\320\\264...' and swallows the file before it",
+   "screen": "Project › Workbench › Files › Diff vs main",
+   "path": "/projects/<slug>/workbench?diff=1",
+   "widths": "any",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. A new file 'src/довга папка/deep/er/файл № 1.md' is listed as '\"b/src/\\320\\264\\320\\276\\320\\262...'. The file before it in the diff, src/longline.txt, is missing from the list: its lines stand inside the wrongly named entry. The head says 6 files, five are shown. Every name with an accent, Cyrillic, Chinese or an emoji is affected. 2. The files are named twice: a row of chips that runs out of the card, and right below the same names as headings. 3. A new file of 30,000 lines is open and shown with its own scroll box like the small ones. 4. The button 'Diff vs main' turns into the orange main button while the diff is shown; everywhere else a pressed switch is grey with a frame.",
+   "propose": "1. Real names, one entry per file. 2. Drop the chips; the tree on the left marks the changed files and jumps to them. 3. Files over 300 lines start closed with 'Show 30,000 lines'. 4. The pressed look of the other switches.",
+   "cause": "packages/node/src/files.ts:421 runs `git diff` without `-c core.quotePath=false` (context.ts and workspace.ts pass it), so git quotes the name; transcript/diff.ts parseUnified matches only `diff --git a/... b/...` without quotes and goes on with the file before",
+   "paths": [
+    "packages/node/src/files.ts",
+    "packages/web/src/transcript/diff.ts",
+    "packages/web/src/pages/workbench/FilesPane.tsx"
+   ],
+   "shots": [
+    "/tmp/looks/live/diff-390-name.png",
+    "/tmp/looks/live/diff-390.png"
+   ],
+   "dup": "VM-2484 is the same quoting in the content search of the same file; both can be fixed together",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "LIVE-05",
+   "severity": "P2",
+   "title": "Model field: near the lower edge of the window its list opens below the edge, so a click seems to do nothing",
+   "screen": "Settings and project Settings › Models and effort, New task, lane settings",
+   "path": "/settings",
+   "widths": "768, 1280, 1920",
+   "themes": "any",
+   "mode": "expert",
+   "wrong": "The list of models is 300 px high and always opens downwards. With the field at the lower part of an 860 px window (measured: field at 776 px, list from 808 to 1,108 px) 52 px of it are visible, on the last row nothing at all. One has to guess that the page must be scrolled. In Models and effort at 1280 px this happened for 10 of the 11 fields that a script opened; it scrolls just far enough to reach them.",
+   "propose": "Open upwards when there is more room above, and never be higher than the room there is. The menus of the board already do this with a shared helper.",
+   "cause": "ui/ModelPicker.tsx:176 `absolute top-full ... max-h-[300px]`; the shared helper ui/menuPlacement.ts is not used here",
+   "paths": [
+    "packages/web/src/ui/ModelPicker.tsx",
+    "packages/web/src/ui/menuPlacement.ts"
+   ],
+   "shots": [
+    "/tmp/looks/live/model-1280.png"
+   ],
+   "dup": "searched for model list, below the window, opens down: no open task",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "LIVE-06",
+   "severity": "P3",
+   "title": "Choosing projects in a form works in four different ways, two of them ask for slugs from memory",
+   "screen": "Node settings (mounts, variables), Device, Settings › Secrets, Integrations",
+   "path": "/nodes/<name>/settings",
+   "widths": "any",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. Add mount and Add env var on a node: a text field 'Projects (slugs, comma-separated; empty = all)'. 2. Secrets: a small select '+ project' that adds one at a time. 3. Integrations: 'All projects' and below it a tick box for every project. 4. A device: the same tick boxes indented, each with name and slug, and long names of both cut. In 1 and 3 nothing chosen or the first box means all, in 4 nothing chosen means none. With many projects the lists of 3 and 4 have no limit and push the buttons down.",
+   "propose": "One field for all: a switch 'All projects | Selected', with Selected a search field that adds projects by name as removable tags. No slugs. The same words for 'none chosen'.",
+   "cause": "AllowedProjectsField.tsx exists and is used by the integrations only; NodeMountsPanel.tsx has a text field, VaultSettings.tsx a select, the device dialog in NodesPage.tsx its own list",
+   "paths": [
+    "packages/web/src/ui/AllowedProjectsField.tsx",
+    "packages/web/src/pages/NodeMountsPanel.tsx",
+    "packages/web/src/pages/NodesPage.tsx",
+    "packages/web/src/pages/settings/VaultSettings.tsx"
+   ],
+   "shots": [
+    "/tmp/looks/live/projects-4-ways.png"
+   ],
+   "dup": "VM-2741 is about field colours and frames of dialogs",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "LIVE-07",
+   "severity": "P3",
+   "title": "Inbox, owner check: what was tested is split around the steps, the task is named three times, and the same card is called owner task and Owner check",
+   "screen": "Inbox and Needs me, owner check; the dialog behind Reject and Change",
+   "path": "/inbox?item=<id>",
+   "widths": "1280, 390",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. Under the heading STEPS comes first a box 'Verified in fixtures; left: ...' with a raw artifact id, then the steps, then a second box 'Already verified by owner'. Both say what the run has tested. 2. The group line, the title 'Owner check needed: SHO-3 ...' and 'task SHO-3' name the task three times within 60 px. 3. The tag reads 'owner task' in the Inbox and 'Owner check' in Needs me; the filter says 'Owner checks'. 4. On a proposal the default answer has the orange frame of a chosen option and the recommended one a filled tag. In Needs me the recommended one has the frame and the default a grey tag. 5. The dialog behind Reject and Change shows the item's title in its heading and again as a quote below it, and its button reads 'Send — Reject'.",
+   "propose": "1. One box above the steps: 'Tested by the run: ... Left for you: ...', the evidence as a link with a name. 2. The title without 'SHO-3' in the group line, no 'task SHO-3' line. 3. 'Owner check' everywhere. 4. The recommended option has the frame on both pages, the default a small grey tag. 5. No quote; the button says 'Reject' or 'Send change'.",
+   "cause": "OwnerCheck.tsx:275 (second box), InboxPage.tsx:1122 and 1783 against packages/shared/src/needs-me.ts:38 (names), inbox/ReasonDialog.tsx (dialog)",
+   "paths": [
+    "packages/web/src/pages/OwnerCheck.tsx",
+    "packages/web/src/pages/InboxPage.tsx",
+    "packages/web/src/pages/inbox/ReasonDialog.tsx",
+    "packages/shared/src/needs-me.ts"
+   ],
+   "shots": [
+    "/tmp/looks/live/owner-1280.png",
+    "/tmp/looks/live/owner-needs.png",
+    "/tmp/looks/live/needs-me__reject.png"
+   ],
+   "dup": "VM-2759 and VM-2767 cover other cards of the same pages; VM-2462 and VM-2678 are behaviour",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "LIVE-08",
+   "severity": "P3",
+   "title": "Settings, Advanced, lower part: on and off is drawn in two ways, and eight rows belong to a danger mode that is off",
+   "screen": "Settings and project Settings › General › Advanced",
+   "path": "/settings?advanced=1",
+   "widths": "any",
+   "themes": "any",
+   "mode": "expert",
+   "wrong": "1. Most yes and no settings have a switch, but 'Retry runs killed for memory', 'Format check after updates' and 'Start runs automatically' have two buttons on | off. 2. Danger mode is off, still its end, host node, repos, companion repo, credential, branch, host rules and change log have a row each, most of them marked 'careful' (about 450 px). 3. Safety and isolation starts with 12 limits of research and design tasks ('API calls per run (research tasks)', ...), before network, approvals and danger mode. 4. 'Tools › policy › claude' is a raw name with a free text field that holds 'auto'. 5. 'Times in UTC — no timezone set' stands under four rows. 6. The last group inside Advanced is called 'Advanced'. 7. 'Start runs automatically' has the old value struck through, 'now off', GLOBAL, Reset and Revert at once.",
+   "propose": "1. A switch for every on and off. 2. One row 'Danger mode: off' with a link to the danger zone; the others appear when it is on. 3. The limits per kind of task as one small table (rows: tasks, inbox items, memory entries; columns: normal, research, design) at the end of the group. 4. 'Updates of Claude' with a select. 5. Once at the top of the block. 6. 'Internal tuning'. 7. Reset only; Revert lives in History.",
+   "cause": "SettingField.tsx draws a select of two values (on, off) as buttons; the row order comes from packages/shared/src/config/meta.ts",
+   "paths": [
+    "packages/web/src/ui/SettingField.tsx",
+    "packages/shared/src/config/meta.ts"
+   ],
+   "shots": [
+    "/tmp/looks/live/adv-a.png",
+    "/tmp/looks/live/adv-b.png"
+   ],
+   "dup": "VM-2780 covers the first 6,000 px of the page and the missing way to jump",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "LIVE-09",
+   "severity": "P3",
+   "title": "Dashboard after setup: the next step has a small grey button, while two orange buttons elsewhere ask for the same or something else",
+   "screen": "Dashboard of a fresh install",
+   "path": "/",
+   "widths": "1280, 390",
+   "themes": "any",
+   "mode": "simple (expert mode not looked at)",
+   "wrong": "1. 'Get to the first run' has the grey button 'Add account'. Below or beside it 'AI accounts' has an orange 'Add account' for the same dialog and 'Machines' an orange 'Add node'. The checklist is the way to go, but it is the quietest thing on the page. 2. A machine is needed before anything runs ('no machine online' in the tile, 'no node has joined yet' under Live runs), but no step of the list says so. 3. The list says '1 of 5 done' and starts with number 2, the finished step is not shown. 4. Three tiles with a large 0 stand above the list. 5. Recent activity shows one backup as three events of three lines each. 6. On the phone two of the four hints are cut ('A Claude or Codex sign-in, or a...').",
+   "propose": "1. Until the first run is done the list comes first over the full width, and its next step has the only orange button; the cards for accounts and machines have none, or stay away. 2. A step 'A machine' when no node is online. 3. Finished steps with a green tick. 4. No tiles while all are 0. 5. Backups of the system are not listed here. 6. Hints wrap on the phone.",
+   "cause": "FirstRunChecklist.tsx:262 uses the ordinary button, DashboardPage.tsx:849 and 968 the orange AddAction; the steps of checklistSteps() have no machine",
+   "paths": [
+    "packages/web/src/pages/FirstRunChecklist.tsx",
+    "packages/web/src/pages/DashboardPage.tsx"
+   ],
+   "shots": [
+    "/tmp/looks/live/first-1280.png",
+    "/tmp/looks/live/first-390.png"
+   ],
+   "dup": "VM-2742 covers empty lists on other pages, VM-2691 the last step without a button",
+   "regression_of": null,
+   "checked": true,
+   "not_duplicate": true
+  },
+  {
+   "id": "LIVE-10",
+   "severity": "P3",
+   "title": "Loading: whole pages are blank except for the word 'Loading...', on the phone even the top bar is empty",
+   "screen": "Every project page, node page",
+   "path": "/projects/<slug>/board",
+   "widths": "390, 1280",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. Until the project has arrived a project page shows only 'Loading...' under the top bar; then the header, up to four status lines and the tabs appear and push everything down. At 1280 px the top bar says 'Projects' first and then the name of the project. 2. On the phone the top bar is empty in this time: no title, no way back. 3. The node page is a back link and 'Loading...'. DESIGN.md asks for skeletons while loading; only the tools catalog has one.",
+   "propose": "The project's name is known from the list in the sidebar: show the top bar and the tabs at once and grey blocks in the size of the content below. On the phone the title and the back arrow are there from the start. One shared Skeleton for lists and cards, made from the one of the tools catalog (CatalogSkeleton in tools/ToolsSection.tsx).",
+   "cause": "ProjectPage.tsx:265 and NodesPage.tsx:353 return only `<Note>Loading...</Note>`; DESIGN.md:526 \"Skeletons for loading\"",
+   "paths": [
+    "packages/web/src/pages/ProjectPage.tsx",
+    "packages/web/src/pages/NodesPage.tsx",
+    "packages/web/src/ui/kit.tsx"
+   ],
+   "shots": [
+    "/tmp/looks/live/load-390.png",
+    "/tmp/looks/live/load-1280.png"
+   ],
+   "dup": "VM-2739 is about the dashboard, VM-2701 about Usage",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "LIVE-11",
+   "severity": "P3",
+   "title": "Chat, follow-ups and requests: one line holds two time zones, and the list is cut at the lower edge without a sign",
+   "screen": "Controller chat › follow-ups and requests",
+   "path": "/projects/<slug>/controller",
+   "widths": "1280",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. 'every Monday at 09:00 (Europe/Kyiv), next 28 Dec 2026, 07:00': the first time is that of the schedule, the second that of the browser, without a word about it, so it looks wrong. 2. 'armed 02:22:20 · stops waiting in 7 d' under each entry: seconds and an inner word nobody needs. 3. Two entries take 170 px of the 512 px high window, the twelve open requests below are one line each; the last visible one is cut in half. 4. Every row repeats the link 'Show' in orange.",
+   "propose": "1. 'every Monday 09:00, next Mon 28 Dec' in one time zone, the zone named only when it is not that of the browser. 2. 'set 02:22' on hover only; 'until 30 Dec' when it ends. 3. One line for each entry with a small cancel icon; a fade at the lower edge. 4. The row itself is the link.",
+   "cause": "transcript/RequestsButton.tsx, transcript/FollowUpRequestCard.tsx",
+   "paths": [
+    "packages/web/src/transcript/RequestsButton.tsx",
+    "packages/web/src/transcript/FollowUpRequestCard.tsx"
+   ],
+   "shots": [
+    "/tmp/looks/live/shop-controller__follow-ups-and-requests-2-follow-u.png"
+   ],
+   "dup": "VM-2796 covers orange links in general",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "LIVE-12",
+   "severity": "P3",
+   "title": "AI accounts, log in again: 'Paste a setup token' is there twice, and Start stands in the middle instead of beside Cancel",
+   "screen": "Integrations › AI › an account › log in again",
+   "path": "/integrations/ai",
+   "widths": "1280, 390",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. The dialog has the switch 'Log in here (recommended) | Paste a setup token'. When no node is ready it adds a notice of six lines and below it a second button 'Paste a setup token' that only flips the switch. 2. 'Start' is a small button alone at the left in the text, Cancel alone at the lower right; in every other dialog the main button is beside Cancel. 3. 'Log in here' stays marked as recommended although it cannot work without a node.",
+   "propose": "1. No second button. Without a ready node the dialog opens on 'Paste a setup token' with one line: 'No node is ready to run the login. Open node'. 2. 'Start' beside Cancel. 3. 'recommended' only while it can be used.",
+   "cause": "AccountAdd.tsx (CredentialDialog) and AccountAddLogin.tsx",
+   "paths": [
+    "packages/web/src/pages/AccountAdd.tsx",
+    "packages/web/src/pages/AccountAddLogin.tsx"
+   ],
+   "shots": [
+    "/tmp/looks/live/int-ai__replace-the-credential-of-claude-m.png"
+   ],
+   "dup": "VM-2805 covers the same step in the setup wizard, VM-2249 is behaviour",
+   "regression_of": null,
+   "checked": true,
+   "not_duplicate": true
+  },
+  {
+   "id": "LIVE-13",
+   "severity": "P3",
+   "title": "Help texts show task numbers of this project, such as (VM-1157), to every user",
+   "screen": "Integrations › Deploy › Add, Settings (help of two settings)",
+   "path": "/integrations/deploy",
+   "widths": "any",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "The help under 'Docker host' ends with 'Pipeline docker steps use it (VM-1157).' Two setting descriptions do the same: 'gate run (task VM-1703)' and 'CI checks on GitHub, VM-1356'. The numbers belong to VibeMachine's own backlog. On another installation they mean nothing, or a wrong task when a project there has the prefix VM.",
+   "propose": "Remove the numbers. A small test over the field and setting descriptions refuses 'VM-' followed by digits.",
+   "cause": "packages/shared/src/schemas/integration.ts:260, packages/shared/src/config/meta.ts:863 and 2479",
+   "paths": [
+    "packages/shared/src/schemas/integration.ts",
+    "packages/shared/src/config/meta.ts"
+   ],
+   "shots": [
+    "/tmp/looks/live/int-deploy__add.png"
+   ],
+   "dup": "searched for task key, internal key: no open task",
+   "regression_of": null,
+   "checked": false,
+   "merged_into": "VM-2638"
+  }
+ ],
+ "rejected": [
+  {
+   "candidate": "Node update dialog: Force is ticked although the text says the update waits",
+   "why": "already filed as VM-2570"
+  }
+ ],
+ "owner_choice": [],
+ "covered": "see findings.md",
+ "not_covered": "see findings.md"
+}

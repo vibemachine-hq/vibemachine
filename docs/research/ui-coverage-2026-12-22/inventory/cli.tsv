@@ -1,0 +1,457 @@
+command	args	options	summary	checked	note	task
+version			print the CLI version	excluded	for the command line itself (node image: removed)	
+status			master health, versions and who you are	yes	Dashboard, Settings › About	
+whoami			the identity of the current token or session	yes		
+login		name	log in as the owner (password on stdin) and store an owner token in the config file	excluded	for the command line itself (node image: removed)	
+logout			revoke the stored CLI token and remove it from the config file	excluded	for the command line itself (node image: removed)	
+project ls			list projects	yes		
+project show	project	project	show a project	yes		
+project new	name	description template key-prefix git-provider workshop chat attach	create a project (repos are provisioned in the git provider)	partly	no key prefix	VM-2819
+project import-folder	folder	name description max-file-mb dry-run git-provider	import a plain folder as a new workshop (SPEC §17.34): .gitignore applies, big and secret-looking files are skipped, the folder is never changed; --dry-run list	no	the New menu prints the command	VM-2833 VM-2834
+project set	project	project name description priority dod	change name, description, priority or definition of done	partly	only the name	VM-2819
+project pause	project	project after-cycle fixups	pause the project (no automatic run starts); --after-cycle: take no new tasks, let the work in flight merge and get tested, then pause	partly	no --fixups	VM-2846
+project resume	project	project	resume the project, or cancel its pause after cycle while it drains	yes	project header and Danger zone	
+project archive	project	project	archive the project	yes	project header and Danger zone	
+project done	project	project	mark the project done	no		VM-2819
+project rm	project	project confirm-name keep-repo	move a project to the trash (restorable for trash.retention_days, then purged); without --confirm-name only shows the deletion plan	yes		
+project restore	project		restore a project from the trash	yes		
+project purge	project		purge a project in the trash now (no restore afterwards)	yes		
+project move-git	project	project to dry-run	switch a project to another git provider after its repos were moved there by hand (owner, VM-1355): push each repo to the new provider and point its remote ther	no		VM-2832
+project promote	project	project	turn a workshop into a product (the autonomous loop starts working on it)	yes		
+repo ls		project	list the repos of a project	yes		
+repo show	repo	project	show a repo	yes	the list or the page of the parent shows the same data	
+repo add	name	project role remote path default-branch readonly push-allow push-deny agent-branch-pattern merge-to credential credential-value generate-key	add a repo (created in the git provider unless --remote is given)	yes		
+repo set	repo	project name remote path default-branch readonly no-readonly push-allow push-deny agent-branch-pattern merge-to credential credential-value no-credential generate-key mirror no-mirrors integration issue-sync no-issue-sync	change a repo	partly	push rules and branch pattern	VM-2831
+repo test	repo	project accept-host-key	test a repo's remote from the master: git ls-remote with the repo's key or credential (owner; VM-2176)	yes		
+git links		project kind state	pull requests VibeMachine opened and issues it synced into tasks (SPEC §17.13)	yes		
+git sync		project	sync pull requests and issues with the git provider now (comments → task notes, merged → done)	yes		
+git webhooks install		project base-url	install the project's webhooks on its git provider repos: issues and reviews sync at once, CI failures become tasks (owner)	yes		
+git key show		project	the project's SSH deploy key: add the public key on every SSH remote (generated on first use)	yes		
+git key rotate		project	replace the project's SSH deploy key (add the new public key on the remotes, remove the old one)	yes		
+git account show		project	the project's machine account on its git provider and its per-run token state (task VM-795)	yes		
+git account reissue		project	revoke every token of the project's machine account after a suspected leak (refused while runs are live; the next run gets fresh tokens)	yes		
+git known-hosts ls			pinned SSH host keys of git remotes, with pending changes	yes		
+git known-hosts accept	host		pin the changed host key of an SSH host (check the fingerprint with the server owner first)	yes		
+git known-hosts rm	host		forget a pinned SSH host (the next connect pins whatever it offers)	yes		
+git provider ls			configured git providers: kind, URL, default, projects, capabilities (decision 59)	yes	Integrations › Git (the old commands work on the same data)	
+git provider add	name	kind url owner token token-secret default	add a Gitea, GitHub or GitLab instance as git provider (owner): [--kind gitea|github|gitlab], --url (GitHub/GitLab default to github.com/gitlab.com), --token - 	yes	Integrations › Git (the old commands work on the same data)	
+git provider set	name	name url owner token token-secret	change an added provider: --name (rename; projects follow), --url, --owner, --token - (a new value rotates its secret), --token-secret	yes	Integrations › Git (the old commands work on the same data)	
+git provider rm	name	delete-secret	remove an added provider (not the default, not while projects use it)	yes	Integrations › Git (the old commands work on the same data)	
+git provider test	name		check a provider now: reachable, version, capabilities	yes	Integrations › Git (the old commands work on the same data)	
+git provider default	name		make a provider the default for new projects (existing projects keep theirs)	yes	Integrations › Git (the old commands work on the same data)	
+repo clone	repo dir	project branch depth	clone a project's repo read-only through the master's git proxy (inside runs; fetch later with plain git fetch or vibem repo fetch)	excluded	for agents inside runs	
+repo fetch	refs	dir remote	fetch a clone's remote through the master's git proxy (all branches, prune); inside runs	excluded	for agents inside runs	
+repo heads	repo patterns	project tags	branch heads of a project's repo through the master's git proxy, newest state, no clone: <repo> [pattern…] [--tags] (a pattern is a substring or a * glob)	excluded	for agents inside runs	
+repo cat	repo spec	project ref no-fetch	print a file of a project's repo at a branch, tag or commit without cloning: <repo> [<ref>:]<path> (default ref: the remote HEAD); a directory lists its entries	excluded	for agents inside runs	
+repo push-mirror	repo mirror	project branch reset	push a branch (default merge_to) to one of the repo's mirrors, as a job (owner)	partly	no --reset	VM-2831
+repo mirror ls	repo	project	list a repo's push-only mirrors	yes	the list or the page of the parent shows the same data	
+repo mirror add	repo mirror	project url credential credential-value auto private force	add one push-only mirror to a repo, keeping the others (owner)	yes	Project settings › Repos & Git › Mirrors	
+repo mirror set	repo mirror	project name url credential credential-value no-credential auto no-auto private public force no-force	change one mirror of a repo without retyping it or the others (owner)	yes	Project settings › Repos & Git › Mirrors	
+repo mirror rm	repo mirror	project	remove one mirror of a repo, keeping the others (owner; the remote itself is kept)	yes	Project settings › Repos & Git › Mirrors	
+repo rm	repo	project	remove a repo from the project (the remote is kept)	yes		
+config get	path	global project effective explain raw	config overrides of a project (or --global; no project given = global); --effective merged, --explain with sources	yes		
+config set	path value	global project string force	"set a config value at a dotted path (JSON values: true, 5, null = off, [""a""]; else a string)"	partly		VM-2840
+config unset	path	global project	remove an override (the lower layer applies again)	partly		VM-2840
+config check			settings in any layer that name a missing account, secret, MCP server or skill (task VM-124)	yes		
+config danger			danger switches that are on now (controllers may approve / change security settings)	yes		
+config danger on	switch	global project minutes until-off	turn a danger switch on (allow_approvals | allow_security_changes | allow_all): a preset that writes permissions for the controllers until it reverts; owner pas	partly	no --until-off: the page always sets an end (1 hour, 8 hours, 7 days); not filed, a safe limit the owner may want to keep	
+config danger off	switch	global project	turn a danger switch off (allow_approvals | allow_security_changes | allow_all)	yes		
+danger			danger mode and the other danger switches that are on now, with the time left	yes		
+danger on		for node	turn danger mode on: the global controller acts as you on a host (owner password on stdin; --for 2h by default, at most 24h; --node <node> = its host, default t	partly	no --until-off: the page always sets an end (1 hour, 8 hours, 7 days); not filed, a safe limit the owner may want to keep	
+danger off			stop danger mode now	yes		
+token ls			list API tokens (never their secrets)	yes		
+token new	scope	name expires	create a token; the secret is printed once	yes		
+token rename	id name		change a token's display name (its secret and scope stay)	yes		
+token rm	id		revoke a token	yes		
+secret ls			list secrets (names and projects, never values)	yes		
+secret cleanup		dry-run	delete auto-created secrets (from pasted values) that nothing uses any more	no		VM-2836
+secret set	name	file projects	create or replace a secret; the value is read from stdin (or --file), never from the command line	yes		
+secret export		output passphrase-file force	export every vault secret (values, projects) into one passphrase-encrypted file for a new master (owner only); the passphrase is read from stdin or --passphrase	yes		
+secret import	file	dry-run replace passphrase-file	import a file of `vibem secret export` (passphrase on stdin or --passphrase-file); existing names are skipped unless --replace, projects matched by slug	yes		
+secret rename	name new		rename a secret; settings, accounts, git providers, repos, automations and MCP servers using it follow (or nothing changes)	yes		
+secret rm	name		delete a secret	yes		
+permissions show		global project role run changed table	effective permissions per run type and controller: value, the layer that decided it and a danger switch that opens it	yes		
+permissions diff		global project role	what differs from the shipped defaults (default -> value, and where it is set)	yes		
+permissions set	role capability value	global project for until yes	set a capability of a role: allow | deny | ask | default (owner only; --global or a project layer)	yes	Settings › Permissions	
+permissions preset	role preset	global project for until yes	apply a preset to a role's layer document: default | full | read-only | no-git-push (owner only)	yes		
+project export	project	output artifacts transcripts repos force only skip open-tasks	export a project as an archive (SPEC §17.16): tasks, milestones, memory, prompts with versions, config, skills, MCP, automations, history; secret names only (ow	yes		
+project import	file	name key-prefix git-provider remote dry-run into settings	import a project archive as a new project (SPEC §17.16): new ids, repos re-linked to this master's git provider; an archive of the global controller's workspace	partly	no provider and no address per repo	VM-2832
+settings export		output force	export the master's settings for a new install (SPEC §17.16.1): global config, integrations, global prompts, skills, MCP servers, automations, schedules, pipeli	no		VM-2823
+settings import	file	dry-run	import a settings archive (SPEC §17.16.1): creates what this master lacks, keeps what it has; import the secrets file first; --dry-run shows the plan (owner)	no		VM-2823
+project config-sync	project	on off milestones now	config as code (SPEC §17.25): status of the two-way sync with .vibemachine/project.yaml; --on/--off switch it, --now syncs at once	yes	Project settings › General › Config sync	
+template ls			project templates (SPEC §17.14): built-ins and the ones saved from projects	yes		
+template show	name		one project template: files, repos, settings, milestones, automations, skills, prompts	yes	the list or the page of the parent shows the same data	
+template save	project name	title description from replace	save a project as a template: its settings, milestones, automations, skills and prompts; workspace files from --from <checkout> or the project's workspace repo 	partly	no own files	VM-2843
+template rm	name		remove a custom project template (owner)	yes		
+project pins			the projects pinned to the top of the sidebar, in order (owner)	yes		
+project pin	project	at	pin a project to the sidebar (at the end, or --at <n>; a pinned project moves there) (owner)	yes		
+project unpin	project		unpin a project from the sidebar (owner)	yes		
+admin db reset-queries			start the slow statement list of `admin db stats` again from now (owner)	yes		
+admin db stats		range	database size, WAL, pages, biggest tables, growth per day and unbounded tables (no SQL; controllers too)	yes		
+admin db backup		reason	copy the master's database now (<db>.bak-<stamp> in the backups directory)	no		VM-2835
+admin db backups			database copies taken by maintenance, newest first	no		VM-2835
+admin db integrity			SQLite integrity and foreign key check	no		VM-2835
+admin db migrations		apply	migrations of this build: applied, pending, out of order	no		VM-2835
+admin db node-status	node status	reason	repair a node's stored status (a copy is taken first)	no		VM-2835
+admin db scan-secrets			where token-shaped values are stored: table, column, rows (never the values)	no		VM-2835
+admin db sql	statement	write dry-run limit	one SQL statement: reads (secrets redacted); --write for changes (try --dry-run first)	no		VM-2842
+task ls		project status open type mode milestone label source query lane search	list the tasks of a project (by key)	yes		
+task show	key		show a task (key like SM-12 or ULID)	yes		
+task add	title	project description acc dep type priority size label paths verify mode milestone parent for allow-tasks owner-review max-attempts source account model effort allow-fallback no-allow-fallback backlog start allow-duplicate not-duplicate attach	create a task	partly	no --need, --allow-tasks, --for	VM-2826 VM-2849
+task attach	key file		attach files to a task (screenshots, logs, specs): runs on the task get them in their workspace; list with `artifact ls --task`	yes		
+task set	key	title description acc dep type priority size label paths verify mode milestone parent for allow-tasks owner-review max-attempts source account model effort allow-fallback no-allow-fallback append-description append-acc no-owner-review no-allow-tasks status message attempts	change task fields (lists replace; --append-description/--append-acc add to the end; --milestone/--parent none detaches; -m notes why); owner/controllers also s	partly	no --need, --allow-tasks, --for	VM-2826 VM-2849
+task rm	key		delete a task (removed from other tasks’ dependencies; keys are never reused)	yes		
+task start	key	message note	ready → in_progress	yes	task drawer and status menu	
+task review	key	message note no-merge	in_progress → review (dev claims done)	yes	task drawer and status menu	
+task verify	key	message note no-browser	review → done, or verified when owner review is on (test passed)	partly	no --no-browser	VM-2826
+task done	key	message note	mark done	yes	task drawer and status menu	
+task reject	key	message note	back to ready with the note as handoff, attempts+1 (test failed)	yes	task drawer and status menu	
+task block	key	message note	block the task (the note becomes the inbox context)	yes	task drawer and status menu	
+task reopen	key	message note	back to ready	yes	task drawer and status menu	
+task unready	key	message note	ready → backlog (not picked until ready again)	yes	task drawer and status menu	
+task cancel	key	message note duplicate-of	cancel the task (runs: a backlog/ready duplicate no other run holds, with -m <why> and --duplicate-of <KEY>; the owner gets a notice)	partly	no --duplicate-of	VM-2826
+task release	key	message note	give back a task you hold: in_progress → ready, -m <why> required (runs: only their own tasks)	yes	task drawer and status menu	
+task bulk		project file	"apply many task ops: JSON {""ops"":[…]} or [ … ] from stdin or -f; create ops default to --project; runs: create ops only; exit 1 if an op failed"	no		VM-2825
+next		project mode lane start	the next actionable task with acceptance, handoff and answers (runs: their mode)	excluded	for agents inside runs	
+handoff	key text		write the handoff note of a task (text, - for stdin or @file); a run replaces its own handoff and appends a signed section to another's	excluded	for agents inside runs	
+task note	key text		append a signed note to any task of the project: evidence, a finding, a remark (text, - for stdin or @file); never edited or deleted, shown in task show and nex	yes		
+task revert	key		undo your own last write on a task (restores the version before it as a new version); refused when someone else wrote since — their changes are the project cont	no		VM-2826
+task wait-owner	key	message verified verified-in evidence reason left	an acceptance check only the owner can do: an 'Owner check needed' inbox item with the steps; the task waits on it (Done → done, Failed → ready)	excluded	for agents inside runs	
+task pre-gate	key result	failure passed failed message and	the pre-merge gate result on a gate hold task (test runs, owner; VM-1704): passed merges the held branches, failed sends the run’s review tasks back with the fa	excluded	for agents inside runs	
+summary	text	run	write this run's summary before it ends (runs; text, - for stdin or @file)	excluded	for agents inside runs	
+assume	key text	risky	record an assumption on the task, a card for the owner with --risky (runs; text, - or @file)	excluded	for agents inside runs	
+verdict	result	message run	a pipeline agent step's result (its run only): pass|fail, with the evidence in one line	excluded	for agents inside runs	
+milestone ls		project	list milestones with progress (by order, then key)	yes		
+milestone show	milestone	project	show a milestone (key like M1 or ULID)	yes	the list or the page of the parent shows the same data	
+milestone add	title	project key acc order	create a milestone (key defaults to the next M<n>)	yes		
+milestone set	milestone	project title acc order	change title, acceptance (replaces) or order	yes		
+milestone rm	milestone	project	delete a milestone	yes		
+milestone check	milestone	project passed failed message note	record the acceptance check: --passed or --failed [-m note] (test runs, owner, controllers)	yes		
+request	project title	to project description acc priority task	"ask another project for work: vibem request <project> ""<title>"" (or --to <project> ""<title>""); --task waits on it"	no		VM-2827
+history	entity id	project	versions of a task|project|milestone|config (config id: global), newest first	yes		
+history diff	entity id from to	project	changed fields between two versions	yes	the list or the page of the parent shows the same data	
+history revert	entity id version	project yes	restore an entity to an earlier version (as a new version; task status only via legal actions)	yes		
+history undo		actor since until yes apply	undo an actor's changes since a time (preview unless --apply)	partly	no end time	VM-2846
+pause-point add		project after-task on after-milestone focus allow recurring after-cycle fixups	pause the project after tasks (--after-task K,… [--on review]), a milestone (--after-milestone M5) or the work in flight (--after-cycle [--fixups include]); --f	partly	"no allowed tasks and fix-ups for ""after cycle"""	VM-2846
+pause-point ls		project	the project's pause points, pending first	yes		
+pause-point rm	id	project	remove a pause point	yes		
+inbox ls		status type urgency project group cause	list inbox items, newest first (expired = auto-resolved with the default)	yes		
+inbox mine		status type urgency project group cause	inbox items created by this token (e.g. the questions of this run)	excluded	for agents inside runs	
+inbox show	id		show an inbox item with options, answer and thread	yes		
+inbox say	id text		add a message to an item's thread (text, - for stdin, @file)	yes		
+inbox answer	id option	text	answer an item with an option key and/or a text	yes		
+inbox suggest	id option	text clear	suggest an answer for the owner to apply (an option key and/or a note); --clear removes it	excluded	for agents inside runs	
+inbox resolve	id	reason	resolve an item without answering (-m: with a reason in its thread)	yes		
+inbox ack	id		"""Got it"" on system health items (task VM-447): resolved as acknowledged; each check stays quiet until it recovers (at most 24 h)"	yes		
+inbox bulk	action id	type project group stale reason dry-run	one action on many items (VM-933): ack (assumptions, health, digests, updates), accept (the recommended, else default option of questions/decisions/assumptions)	yes		
+inbox clear-stale		project	resolve every open stale item (tasks done or cancelled, the asking run ended, answered elsewhere; VM-934) with a note	yes		
+inbox mute	id duration		mute a system health item's check for <duration> (30m, 2h, 1d; max 30d; 0 lifts it): resolves the item, no new item for the check until then	yes		
+inbox discuss	id		hand the item to its controller (project, or global for global items) as a chat message	yes		
+inbox take	id		danger mode: hand an owner check to the global controller, which runs it and answers with evidence	yes		
+inbox wait	id	group project timeout	wait until the given items, or every question of --group, are answered (VM-927): exit 0 = all answered (also by auto-resolve), 1 = still open at the timeout	excluded	for agents inside runs	
+ask	question	project global task urgent low blocking opt default recommend group auto-resolve context type	ask the owner ONE question (its own options, default, recommendation; related questions: one ask each with the same --group)	excluded	for agents inside runs	
+followup	what	project description when for	file a deferred follow-up: a backlog task that fires when a task merges, is deployed or an item is answered (task VM-887) — not a controller request	no		VM-2827
+notice	text	project lane task	post a heads-up or information nobody has to answer (no controller turn, no push; task VM-882) — not a question	excluded	for agents inside runs	
+propose	title	project global task urgent low blocking opt description	propose something to the owner (a proposal inbox item)	excluded	for agents inside runs	
+approve-request	gate what	project global task urgent low blocking opt description no-wait timeout	ask the owner to approve a gated action (publish, delete_data, …; config gates) and wait for the answer: exit 0 = approved	excluded	for agents inside runs	
+chat request	kind spec	run wait timeout expires	ask the owner through a window in your chat (controller and chat sessions): kind text = {title, text?, placeholder?, options?}; kind secret = {name, type: ssh_p	excluded	for agents inside runs; the chat shows the cards	
+chat progress	type id	run title note	show a job or run you started (a package sync, a node update, a manual run) as a live card in your chat: status, progress, the last log lines, Stop/Retry/Open f	excluded	for agents inside runs; the chat shows the cards	
+chat login	flow account	run node create priority projects title note wait timeout	ask the owner to sign in an account from your chat (VM-1005): flow device = a Codex device login of the node account <account>; flow setup-token = a Claude setu	excluded	for agents inside runs; the chat shows the cards	
+chat table	title	run rows dataset columns range metric node metrics group-by project note sort	show a sortable table inline in your chat (controller and chat sessions): --rows (JSON array of objects or CSV with a header; - for stdin, @file) or --dataset a	excluded	for agents inside runs; the chat shows the cards	
+chat chart	title	run rows dataset columns range metric node metrics group-by project note type x series	show a chart (line, bar, stacked bars) with tooltips inline in your chat (controller and chat sessions): --rows (JSON array of objects or CSV with a header; - f	excluded	for agents inside runs; the chat shows the cards	
+chat file	path	run title note	hand files to the owner in your chat (controller and chat sessions): one card with name, size, type, Download and a preview of text, JSON and images, e.g. a rul	excluded	for agents inside runs; the chat shows the cards	
+chat follow-up	instruction	run when title expires	"check back later (controller and chat sessions): when the condition holds the instruction arrives as a message ""[follow-up <id> fired] <title> → <what happened>"	excluded	for agents inside runs; the chat shows the cards	
+chat follow-up result	id text	failed skipped	record what you did when a follow-up fired, shown on its card (post it in the chat too); again replaces it	excluded	for agents inside runs; the chat shows the cards	
+chat follow-up ls		run all	your pending follow-ups (a controller: also those of its earlier sessions, which fire into it): id, condition in words, title, the instruction's first line, cre	excluded	for agents inside runs; the chat shows the cards	
+chat follow-up rm	id	reason	withdraw a pending follow-up (yours, an earlier session of your controller, or with the global controller any controller's): it never fires and its card in the 	excluded	for agents inside runs; the chat shows the cards	
+chat requests		run state	a session's chat requests, oldest first	excluded	for agents inside runs; the chat shows the cards	
+chat answer	id answer		"answer a pending chat request (owner): the answer as JSON, e.g. {""text"": ""eu-west""} for a text request, {""answers"": {""db"": {""selected"": [""postgres""]}}} for ques"	excluded	for agents inside runs; the chat shows the cards	
+chat result	id item status	ref note	report what became of an approved item of your answered plan request, or of an approved diff (item change), shown in its window: status applied, failed or skipp	excluded	for agents inside runs; the chat shows the cards	
+chat cancel	id	reason	withdraw your chat request, or (owner) dismiss one: the session is told	excluded	for agents inside runs; the chat shows the cards	
+memory add	title	project kind body tag task supersedes lane until keep source	add a memory entry (decision, fact, run_summary, state, note)	partly	no lane and expiry	VM-2837
+memory similar	title	project body	current decisions most like a draft decision, to supersede (VM-1765), best first	yes		
+memory prune		project kind older-than stale dry-run	delete memory entries of one kind (older than N days, only retired ones): lists them first; --dry-run stops there; a controller asks the owner once (VM-1926)	no		VM-2837
+memory supersede	new old		mark older entries as replaced by a newer one, e.g. the similar decisions memory add named (VM-1938)	no		VM-2837
+memory search	query	project kind tag superseded stale retired body	search project memory (words prefix-matched, best first; no query = newest first)	yes		
+memory ls		project kind tag superseded stale retired body	list project memory, newest first (memory search without a query)	yes		
+memory show	id		print a memory entry in full: kind, title, body, tags, tasks, source, dates	yes	the list or the page of the parent shows the same data	
+memory set	id	title body tag task superseded-by no-tags stale current keep no-keep until lane	change a memory entry (title, body, tags, tasks, superseded-by, stale/current, expiry, lane)	partly	no lane and expiry	VM-2837
+memory review		project	facts due for review: they go stale within 7 days unless confirmed (VM-1764), soonest first	yes		
+memory confirm	id		confirm an entry is still true: restarts its review clock; a fact stale for want of review is current again	yes		
+memory rm	id		delete a memory entry	yes		
+memory export		project	write state, decisions and changelog into the workspace repo (docs/vibemachine/)	yes		
+state		project set	print the project state document; --set - (stdin) or --set <file> replaces it	yes		
+prompt ls		global project	list the prompts a project runs with (own + inherited global, scope column) or --global	yes		
+prompt preview		global project mode blocks	the harness a run of the mode gets (prompt builder: config prompt_builder.*); --blocks lists blocks, tokens, sources	yes		
+prompt show	name	global project version history	print a prompt (project prompts fall back to the global one); --history lists versions	yes		
+prompt edit	name	global project file agent-editable	set a prompt body from a file or stdin (-f -) and/or --agent-editable true|false	yes		
+prompt revert	name version	global project	append a version with the body of an earlier version	yes		
+prompt rm	name	project	delete a project prompt so the project follows the global prompt of that name again	yes		
+rules show		global project mode	the rules runs get: common and per mode, the global ones and the project ones (--global: only the global ones)	yes		
+rules set		global project mode file	set the rules of a layer from a file or stdin (-f -): common, or --mode dev|test|merge; a new version	yes		
+rules clear		global project mode	empty the rules of a layer (common, or --mode); a new version, revertible	yes		
+rules history		global project mode	the versions of a layer's rules (newest first; common, or --mode)	yes		
+rules revert	version	global project mode	append a version of a layer's rules with the text of an earlier version (common, or --mode)	yes		
+search	query	type project limit open status any min-match	full-text search over tasks, inbox items and memory (best first)	yes		
+task similar	title	project description all limit	the open tasks of a project most like a draft (title and description): duplicate check before filing a bug — key, status, title, shared words	excluded	duplicate check for agents; New task warns by itself	
+preview host		check-dns	where per-run preview origins live (<run>-<port>.<suffix>); --check-dns resolves a random name	yes		
+job ls		status kind project	list jobs, newest first	yes		
+job show	id		show a job with its progress, result or error	yes		
+job logs	id		log lines of a job, oldest first	yes		
+job cancel	id		cancel a queued job, or ask a running one to stop	yes		
+job retry	id	wait timeout	queue a failed or cancelled job again	yes		
+container prune		node project volumes no-images no-containers older-than only apply timeout	remove unused managed containers/images (and --volumes) of a node or project as a job; preview unless --apply	yes		
+gc		wait timeout key	garbage collection as a job (expired idempotency keys, old history)	no		VM-2836
+backup		wait timeout key only skip repo	back up the master now as a job (database, vault key, internal TLS, built-in git repos, artifacts, transcripts, registry, node; --only/--skip pick parts, defaul	yes		
+backup ls			backups in the backup directory, newest first, and the backup settings	yes		
+backup estimate			what each backup part would take now, and the built-in git repos with their size	yes		
+backup rm	name		delete a backup from the backup directory (owner)	yes		
+backup download	name	output force	download a backup as a tar archive (owner; to ./<name>.tar or -o <file>)	yes		
+activity		project type since	activity and audit log, newest first	yes		
+completion	shell		print a shell completion script (bash or zsh) generated from the command list	excluded	for the command line itself (node image: removed)	
+node ls			list nodes with status and their last heartbeat	yes		
+node history	node	since by	resource history of a node: CPU, load, memory, disk, temperature and agent memory per bucket, oldest first	yes		
+node show	node		show a node (ULID or name)	yes		
+node logs	node	tail level follow	the node agent's own log (last 200 lines, redacted; also of a disconnected or cordoned node: what it sent last); -f follows it live (task VM-470)	yes	the list or the page of the parent shows the same data	
+node cordon	node		cordon a node: no new runs, active runs go on; stays until `vibem node uncordon` (task VM-450)	yes	the list or the page of the parent shows the same data	
+node drain	node	finish wait	drain a node: no new runs, its active runs finish; draining until they ended, then cordoned until `vibem node uncordon` (task VM-5); --finish asks each running 	yes	the list or the page of the parent shows the same data	
+node exec	node command	as timeout memory cwd detach wait	run a shell command on a node and stream its output — as the node's own user (no root), or --as host = root on the machine where the owner allowed it (controlle	no		VM-2841
+node uncordon	node		uncordon a node whatever cordoned it (owner, protocol mismatch, an update, a drain) or end a drain: it takes runs again	yes	the list or the page of the parent shows the same data	
+node wipe-accounts	node		remove a node's local account logins (accounts in use by a session are kept and listed as busy)	no		VM-2830
+node update	node	force drain wait timeout reason downtime step drain-wait	update the node to the master's image as a job (the published images the master runs, drain, self-replace, smoke; also a node cordoned for a protocol mismatch, 	partly	the image update has a button, without --drain; an update plan as root has none	VM-2830 VM-2841
+node update-packages	node	all tools nix os wait timeout	update packages on a node or every node (task VM-489): catalog tools to their latest versions (smoke-tested) and the Nix profiles converged to the cluster revis	yes		
+node gc	node	apply target-mb	free disk on a node: dangling/old run images, inactive caches, archived workspaces (preview unless --apply)	no		VM-2822
+node image	subcommand	all-arches manifest no-push run wait	removed (task VM-1581): VibeMachine node and run images come from GHCR, nodes never build them	excluded	for the command line itself (node image: removed)	
+registry test		project node	test the container registry setting through a node: login, push and pull of a tiny image (task VM-206)	yes		
+registry usage		refresh	what the project images take in the container registry: images, versions, size and the versions beyond the cleanup policy, per project (task VM-317)	yes		
+registry cleanup		keep dry-run project yes wait	delete project image versions beyond --keep per image (default 2: current + previous) as a job; fewer than 2 lists them and needs --yes (task VM-317)	yes		
+node settings	node		a node's settings: effective value, default and whether the owner set it, per group (task VM-134)	yes		
+node set	node	set name allocatable reserve per-run-max max-runs label taint	change node settings: any knob with --set key=value (list below), name, resources, max runs, labels, taints	yes		
+node mount ls	node		a node's automatic mounts: host path → path in runs, ro|rw, scope, required (task VM-135)	yes		
+node mount add	node source	target rw required projects modes description	mount a host path of the node into runs automatically (read-only unless --rw; a controller needs the owner to confirm rw)	yes		
+node mount rm	node mount		remove an automatic mount of the node (by id m1, target or source path)	yes		
+node env ls	node		a node's automatic env vars: name, value or vault secret, scope (task VM-135)	yes		
+node env set	node var	secret projects modes	pass an env var into runs on the node: NAME=value, or NAME --secret <vault secret> (project-scoped)	yes		
+node env unset	node name		stop passing an env var into runs on the node	yes		
+node token create		name ttl	create a single-use join token (then on the node: vibem-node join --master URL --token T)	partly	no choice how long it is valid	VM-2830
+node token ls			list the join tokens not used yet (single use; expired ones fail to join), task VM-181	yes		
+node token rm	id		revoke a join token not used yet (only join tokens; see `vibem node token ls`)	yes		
+node rm	node	confirm-name wipe	remove a joined node (its token is revoked, its record deleted; the machine keeps its data unless --wipe); without --confirm-name only says what happens	yes		
+node provision		name ttl	create a one-time bootstrap line for a new machine (autonomous add node, 1 h, single use)	partly	no choice how long it is valid	VM-2830
+device ls	node		devices discovered on a node (USB, disks, serial, KVM, GPUs) with expose / exclusive / protect	yes	the list or the page of the parent shows the same data	
+device set	node device	label expose no-expose exclusive shared max-shared-runs protect projects	name a device and choose whether runs may use it (owner; <device> = id, label, or kind when unique)	yes		
+provision ls			list provisioning sessions (machines becoming nodes)	yes		
+provision start	probe-id	no-agent node	start a provisioning session on a probe (it may then run root commands for this session)	yes		
+provision agent	id	node force	(re)start a session's provisioning agent (when none is running)	yes		
+provision join-token	id	name out	agent: a single-use node join token and the script that starts the node service (run it in the node step)	excluded	for the provisioning agent; the owner follows and approves on Nodes	
+provision show	id		show a session: plan, step states, report (the agent: also the inventory with --json)	yes		
+provision plan	id file		agent: propose (or revise) the plan from a JSON file or - for stdin ({summary, steps:[{title, why, changes, danger?, rollback?}]})	excluded	for the provisioning agent; the owner follows and approves on Nodes	
+provision approve	id	step	approve the plan and, by id, dangerous steps (network/disk/kernel need --step each)	yes		
+provision retry	id step		approve running a failed step again, or reopen a done one that does not work (the agent runs it again)	yes		
+provision reject	id note		reject the proposed plan with a note (the agent revises it)	yes		
+provision exec	id script	step timeout file report note	agent: run a root command on the machine (`sh -c`); inspection needs no --step, changes run inside an approved step	excluded	for the provisioning agent; the owner follows and approves on Nodes	
+provision join	id	step name timeout wait	agent: start the node service in an approved step — the master mints the join token and runs the script itself (it never reaches you); the step is done once the	excluded	for the provisioning agent; the owner follows and approves on Nodes	
+provision step	id step status	note	agent: report a step's progress (running, done, failed, skipped)	excluded	for the provisioning agent; the owner follows and approves on Nodes	
+provision finish	id status	report node	agent: the machine is joining, or the session ends done/failed with a report	excluded	for the provisioning agent; the owner follows and approves on Nodes	
+provision cancel	id		cancel a provisioning session (the probe stops accepting its commands)	yes		
+provision rm	id		delete an ended provisioning session (done, failed or cancelled; task VM-182)	yes		
+provision clear			delete every cancelled and failed provisioning session (done ones stay)	yes		
+probe rm	probe	undo	remove a machine being added: cancel and delete its provisioning sessions and revoke its probe (task VM-182); --undo first runs the rollback of every executed s	yes		
+container ls		node project unmanaged	list containers on the nodes: managed ones (labels vibem.*), with --unmanaged all	yes		
+image ls		node project unmanaged	list images on the nodes (size, containers using them, owner)	yes		
+volume ls		node project unmanaged	list volumes on the nodes (driver, owner)	yes		
+container logs	container	node tail follow	print a container's last log lines (-f: keep following until it stops or Ctrl-C)	yes		
+container inspect	container	node	Docker's inspect data of a container (JSON)	no		VM-2849
+container stop	container	node	stop a managed container (SIGTERM, SIGKILL after 10 s)	yes		
+container restart	container	node	restart a managed container	yes		
+container rm	container	node force	remove a managed container	yes		
+image rm	image	node force	remove a managed image	yes		
+volume rm	volume	node force	remove a managed volume	yes		
+run start		project mode node task lane force	start a run now in the current project (mode: chosen like the scheduler, see `vibem run mode`)	yes		
+run mode		project	the mode a run started now would get, and why (merge → cycle ready to test → dev with room)	yes		
+run scheduler			whether the scheduler starts runs and why each project runs, starts next or waits	yes		
+run ls		project node status mode since	list runs, newest first (--project, --node, --status, --mode, --since)	yes		
+run stats		by project node status mode since	runs grouped by stamps: --by model,cli_version,… with outcome counts and usage (filters as run ls)	yes		
+run memory		project last	peak memory of a project's last runs per mode (p50/p95/max, controllers and chats too), each mode's measured default request/limit, and a suggestion to apply wi	yes		
+run show	id		show a run	yes		
+run stop	id	kill finish cancel-finish	stop a run (queued: at once; running: interrupt + grace period, --kill: at once; --finish: after its current task)	yes		
+run takeover	id		take over a running dev/test/merge run: the agent stops, the session is kept and the loop pauses; talk with `vibem run say <id>`	yes		
+run release	id		release a taken-over run: the session ends, its commits merge, the loop resumes	yes		
+run steer	id text	attach	send a message into a running Claude session (no takeover); the agent sees it at its next turn	yes		
+controller say	text	project global chat attach	message the project's pinned controller, or the global controller with --global / one of its chats with --chat (starts or resumes its session)	yes		
+controller request	summary	details action cause task run	from a run: ask the project controller for an action the run cannot do (cancel/reprioritise others' tasks, merge, settings) — an inbox item sent to the controll	excluded	for agents inside runs	
+controller show		project global chat	the project's controller session, or the global controller's with --global (one chat's with --chat)	yes		
+chat new	text	project provider model effort node attach force	start a manual chat in the project on its own vibem/chat-<id> branch, merged when it ends; then `vibem run say|log|stop <id>`, list with `vibem run ls --mode ch	yes		
+controller chat ls			the global controller's open chats (VM-2117): id, main, state (working / active / sleeping), last activity, title	yes		
+controller chat new	text	title	a new chat with the global controller (at most 5 open, the main one included); the text starts it	yes		
+controller chat rename	chat title		rename one of the global controller's chats (main for the main chat)	yes		
+controller chat main	chat		make one of the chats the main chat (inbox cards, health items and notices land there); the former main chat stays open and can be closed then	yes		
+controller chat close	chat		close one of the global controller's chats: its session ends after a summary; the main chat cannot be closed	yes		
+controller refresh		project global chat	end the controller's session after a summary (open items, decisions, last messages); the next message starts a fresh one	yes		
+controller sleep		project global chat	put the controller's session to sleep after its current turn (task VM-957): its container goes and frees the node, the session is kept and the next message wake	yes		
+controller compact		project global chat instructions	compact the controller's session in place (same session, shorter context); unlike refresh it does not start a new one	yes		
+run compact	id	instructions	compact a controller/chat session in place (Claude /compact); an idle session is resumed with it	yes		
+run say	id text	attach	send a message to a controller/chat session; an idle session is resumed with it	yes		
+run push	id		push on demand: the node pushes this run's branch of every writable repo now (committed work only, never force; at most once a minute); post-run git still pushe	no		VM-2829
+guard raise	key n	message	inside a run: raise this run's own tasks_created limit once, to exactly the tasks you will file (research runs, at most task_types.research.guards.self_raise_ma	excluded	for agents inside runs	
+guard decide	run decision n	message	decide a run paused at a guard (controller or owner, VM-1763): raise <n> lifts its limit once (at most the hold's maximum), end stops it cleanly (it commits, ha	partly	Inbox card only	VM-2829
+run pause	id		freeze a running run (cgroup freezer); long pauses may time out the provider	yes	run page › Live	
+run resume	id		continue a paused run	yes	run page › Live	
+run sleep	id		put a controller or chat session to sleep after its current turn (task VM-957): its container goes and frees the node, the session is kept and the next message 	yes		
+run kill	id pid	group signal grace	signal a process of a running run (TERM, then KILL after --grace seconds); see vibem run top for pids	yes	run page › Live	
+run stop-container	id container		stop and remove a child container the run started (a test stack)	yes	run page › Live	
+run limit	id	cpus memory	change a running run's CPU/memory limits (within the node's per-run max)	yes	run page › Live	
+run time	id minutes		set a running run's time limit in minutes from its start (shorter than it ran: it stops now)	yes	run page › Live	
+run top	id		what an active run is doing now: processes, background jobs, ports (preview links), child containers	yes		
+run log	id	raw tools errors grep tail after system follow	print the transcript of a run (normalised events; --raw for the provider output lines; --tools/--errors for its tool calls; --system for its lifecycle steps: pl	yes	the list or the page of the parent shows the same data	
+run scan	id	mode project since limit	tool-call statistics of runs from their raw transcripts: tools, MCP/Skill calls, shell workarounds by class, vibem errors and retries (default: the newest contr	excluded	for agents inside runs	
+cycle show		project	the filling work cycle and the one a test pass verifies: seq, state, size and its tasks in progress, in review and verified (VM-1607)	yes		
+cycle stats		project days until	work cycle measures of a project over the last days: merge runs, run-end merge conflicts by mode, lane and dev run length, review → verified, tasks and context 	yes		
+cycle models		project days until	model scorecard of a project per mode × model × effort: runs, failed runs, median cost and share of the 5 h window, rejection and reopen rates, and cheaper prof	yes		
+test flaky	file name	project error run	report a test that failed and passed on the rerun to the flaky-test registry: the second occurrence files one task (label flaky), later ones note it (VM-1669)	excluded	for agents inside runs	
+test flakes		project quarantined	list the project's flaky-test registry, most recently seen first: occurrences, quarantine, task, last seen, file › name (VM-1669)	yes		
+test quarantine	file name	project off reason	owner: quarantine a flaky test (the gate still runs and reports it but does not fail on it), or lift it with --off (VM-1669)	yes		
+test-machine create		node memory-mb ttl run	inside a run: ask a node for a throwaway privileged test machine (systemd PID 1, its own dockerd, memory capped; removed at run end or TTL). Needs the node sett	excluded	for agents inside runs (test machines)	
+test-machine ls		run	the run's test machines on every connected node	no		VM-2829
+test-machine exec	id script	timeout detach run	run a shell script as root inside a test machine and stream its output; the words after -- or, without them, stdin (up to 8 MiB): vibem test-machine exec <id> -	excluded	for agents inside runs (test machines)	
+test-machine cp	source destination	run overwrite	stream one file between this run and its test machine (<id>:/path on either side), like cp	excluded	for agents inside runs (test machines)	
+test-machine bootstrap	id	run	a one-time bootstrap line bound to this run's test machine: run it inside the machine (it installs the provisioning probe), then drive the probe with vibem prov	excluded	for agents inside runs (test machines)	
+test-machine rm	id	run	remove a test machine: its container and its Docker volume, nothing else	no		VM-2829
+tool catalog		search	the tool catalog by category (source, size, preinstall) and the preinstall list (tools.preinstall)	yes		
+tool catalog add	name	nix description category smoke	add a custom catalog entry: a nixpkgs package under a catalog name (selectable for tools.preinstall)	no		VM-2844
+tool catalog rm	name		remove a custom catalog entry (and from tools.preinstall)	yes		
+tool add	tools	project request reason no-wait timeout	add tools to the global list (every node) or -p a project list: catalog names, nixpkgs attributes or nix:<attr> (outside the catalog: a custom entry for the own	yes		
+tool rm	tools	project	remove tools from the global list or -p a project list (by name, nixpkgs attribute or nix:<attr>)	yes		
+tool search	query	limit	find a tool: catalog entries and nixpkgs packages (the cluster revision) matching the text	yes		
+tool migrate		apply	move the old package lists (packages.shared, packages.project) into the tool lists: a dry run shows the diff per layer and whether any node would lose a package	yes		
+tool ls		node project	the global tool list (or -p a project list) with --node absent; with --node: tools in that node data dir (claude, codex): current version and installed ones	yes		
+tool check		node	check a node for tool updates now (acts on tools.policy: auto installs, notify asks in the inbox)	yes		
+tool update	tool	node version	install a tool version on a node (default: latest), smoke-test it and make it current	yes		
+tool rollback	tool	node version	make an installed older tool version current again (default: the newest older one)	yes		
+pkg search	query	limit	search nixpkgs (the cluster revision) by attribute and description; the first search indexes it (~1 min)	yes		
+pkg update-nixpkgs		apply channel	show version changes of listed packages up to the channel's newest nixpkgs; --apply moves the cluster	yes		
+pkg ls		project	Nix packages of the shared list (or -p a project list) and what every node has of it	yes		
+pkg install	attrs	project request reason no-wait timeout	alias of `vibem tool add`: add nixpkgs packages to the global tool list or -p a project list; inside a run: request them for the project (tools.agent_policy may	yes		
+pkg rm	attrs	project	alias of `vibem tool rm`: remove packages from the global tool list or -p a project list	yes		
+pkg pin	attr revision	unpin	keep a package at a nixpkgs commit (40 hex) when packages.nixpkgs moves; --unpin follows it again	yes		
+pkg sync		node	make nodes converge to the package lists now (package_sync jobs)	yes		
+pkg gc		node	collect unreferenced Nix store paths and old profile generations on nodes (package_gc jobs)	yes		
+mcp ls		project mode provider node	list the MCP catalog; with --mode, the servers runs of the project get in that mode	yes		
+mcp show	name		show an MCP catalog entry	yes	the list or the page of the parent shows the same data	
+mcp check	name	node	check an MCP server on nodes: start it, list its tools and their context cost (stored per node)	yes		
+mcp install	name	node	install an MCP server's pinned version on nodes (npx/uvx/pip into the node data dir), then check it	yes		
+mcp add	name	transport command arg url env header install provider modes allow-tool description notes memory-mb project disabled	add an MCP server (global, or project-only with --project)	yes		
+mcp set	name	transport command arg url env header install provider modes allow-tool description notes memory-mb name enable disable	change an MCP server (built-ins: only enable/disable, modes, tools, env, notes)	yes		
+mcp rm	name		remove an owner-defined MCP server (built-ins: use mcp set --disable)	yes		
+mcp import	file	format project apply replace	import servers from a Claude .mcp.json or Codex config.toml (- for stdin); a preview unless --apply	yes		
+integration ls		kind	integrations: name, provider, kinds, URL, health, allowed projects (SPEC §17.44)	yes		
+integration show	integration		show an integration (id or name): auth refs, settings, capabilities, last test, health	yes	the list or the page of the parent shows the same data	
+integration add	name	provider preset kinds url auth username token token-secret extra-secret setting projects run-modes disabled test dry-run	add an integration (owner): <name> --provider p | --preset id [--url] [--kinds] [--token - | --token-secret s] [--auth m] [--setting k=v] [--projects] [--test]	partly		VM-2845
+integration set	integration	name kinds url auth username token token-secret extra-secret setting projects run-modes enable disable	change an integration: --name (rename), --kinds, --url, --token - (a new value rotates its secret and re-tests), --token-secret, --auth, --setting (replaces set	partly	no run modes of an AI account	VM-2845
+integration test	integration		test an integration now: reachable, version, identity, capabilities and missing token scopes	yes		
+integration smoke	provider	last secrets	live smoke tests of cloud providers with test-account tokens (SMOKE_* vault secrets; missing ones skip with one owner check); --last shows the newest report, --	no		VM-2845
+integration ops	integration	project	ops agents can run on an integration through the master (pr.list, issue.comment, …): args, read/write, allowed	excluded	raw calls for agents; pages: see pr, issue, ci	VM-2838 VM-2839
+integration call	integration op	arg args project	run an op on the master with the integration's credential: <integration> <op> [--arg k=v …] [--args '{json}'] (e.g. vibem integration call gitea issue.list --ar	excluded	raw calls for agents; pages: see pr, issue, ci	VM-2838 VM-2839
+integration mcp	integration	enable disable server auth-header auth-prefix command arg env credential-env memory node in-run token-env ttl-minutes confirm-token-in-runs modes tools write-tools read-only trust-answers untrusted-answers	"""MCP for agents"" (owner): attach the integration's MCP server to runs of its allowed projects through the master (the credential stays there): --enable --server"	excluded	for agents inside runs	
+integration rm	integration	delete-secret	remove an integration (not built-in or env-seeded ones)	yes		
+integration roles		project	a project's integration roles: value, where it is set (project, global, default) and what it resolves to	yes		
+integration use	integration	role project global remove	pick an integration for a role (owner): <name> --role repo_host|registry|issue_sources|notify|ai|deploy [--project p | --global] [--remove]	yes	Project settings › Integrations	
+pr ls		repo state limit project	pull requests of the project's repo on its repo host (newest first; text from outside is untrusted)	no	the Reviews card shows only what VibeMachine opened or synced	VM-2839
+pr show	number	repo no-comments project	one pull request with its comments and reviews: <number> [--repo r] (text from outside is untrusted)	no	the Reviews card shows only what VibeMachine opened or synced	VM-2839
+issue ls		repo state since limit project	issues of the project's repo on its issue source (else its repo host), recently updated first; text from outside is untrusted	no	the Reviews card shows only what VibeMachine opened or synced	VM-2839
+issue show	number	repo no-comments project	one issue with its comments: <number> [--repo r] (text from outside is untrusted)	no	the Reviews card shows only what VibeMachine opened or synced	VM-2839
+ci ls		repo workflow branch limit project	CI workflow runs of the project's repo on its repo host, newest first (GitHub Actions): id, workflow, branch, status or conclusion, duration	no		VM-2838
+ci run	workflow	repo ref input wait timeout project	start a workflow with a manual trigger (workflow_dispatch): <workflow> [--ref develop] [--input k=v] [--wait]; prints the run id and URL (needs integrations.ops	no		VM-2838
+ci logs	id	repo workflow ref branch sha job tail no-tail project	a CI run's job logs: [<run id>] [--workflow f] [--ref branch] [--sha s] [--job name] [--tail n]; the newest completed run by default, its failed jobs (or those 	no		VM-2838
+ci wait	id	repo timeout project	wait until a CI workflow run ended: <run id>; prints its conclusion, duration and failed jobs (exit 0 only on success, 1 otherwise or on timeout)	excluded	for scripts; the pages update by themselves	
+ci jobs	id	repo failed project	a CI workflow run's jobs (latest attempt): <run id>; each job's conclusion or status, duration and first failed step (exit 0; 1 when the run is not found)	no		VM-2838
+ci checks	ref	repo history project	the CI checks of a branch, tag or commit: <ref>; check runs and commit statuses with their state (failing and pending first); exit 0, 1 when the ref does not ex	no		VM-2838
+repo rulesets	repo	branch project	the rulesets of the project's repo on its repo host (GitHub), with their rules and bypass actors: [<repo>] [--branch b] (the GitHub App needs 'Administration: R	no	the Reviews card shows only what VibeMachine opened or synced	VM-2839
+issue comment	number text	repo project	comment on an issue of the project: <number> <text|-|@file> [--repo r] (needs integrations.ops_write: by default controllers)	no	the Reviews card shows only what VibeMachine opened or synced	VM-2839
+artifact add	file	run kind name task mime shot width screen project	upload a file as an artifact of a run (default run: $VIBEM_RUN_ID inside a run)	yes		
+artifact preview	url	run task	record a link where the owner can try the change (a preview deploy) on the task page (VM-1777)	excluded	for agents inside runs	
+artifact ls		run project task	list artifacts (of a run, a project or a task)	yes		
+artifact show	id		show an artifact's metadata	yes	the list or the page of the parent shows the same data	
+artifact get	id	output force	download an artifact (to ./<name>, -o <file>, or -o - for stdout)	yes	the list or the page of the parent shows the same data	
+task files	key	dir	save a task's attached files into attachments/task-<KEY>/ (runs: the workspace; git-excluded there) — task VM-150	yes		
+artifact rm	id		remove an artifact	yes		
+automation ls			list automation rules (global and per project)	yes		
+automation show	id		show an automation rule	yes	the list or the page of the parent shows the same data	
+automation add	name	project disabled on if do title text priority urgency mode url secret max-per-hour	add a rule: --on <event> [--if path=value] --do <action> [action options]	yes		
+automation set	id	name enable disable on if do title text priority urgency mode url secret max-per-hour	change a rule (--on/--if replace the trigger, --do replaces the action)	yes		
+automation rm	id		remove a rule and its execution log	yes		
+automation log	id		execution log of a rule, newest first	yes		
+schedule ls		project	list schedules (the project's with -p or $VIBEM_PROJECT, else all you may see)	yes		
+schedule show	id		show a schedule with its next and last fire	yes	the list or the page of the parent shows the same data	
+schedule add	name	project global cron disabled do title text priority mode runbook input provider	add a schedule: --cron '<min hour day month weekday>' (owner's timezone; or @daily, @weekly…) --do <action>	yes		
+schedule set	id	name cron enable disable do title text priority mode runbook input provider	change a schedule (--cron, --name, --enable/--disable, --do replaces the action)	yes		
+schedule rm	id		remove a schedule	yes		
+schedule run	id		fire a schedule now (its regular next fire stays)	yes		
+pipeline ls		project	list pipelines (the project's with -p or $VIBEM_PROJECT, else all you may see)	yes		
+pipeline show	name	project global	show a pipeline (name or id): triggers, rules and steps	yes		
+pipeline add		file project global name	add a pipeline from a definition file: vibem pipeline add -f deploy.yaml [-p <project>|--global]	yes		
+pipeline set	name	file project global enable disable approval no-approval description	change a pipeline: -f <file> (its keys replace the pipeline’s), --enable/--disable, --approval/--no-approval	yes		
+pipeline rm	name	project global	remove a pipeline (its history stays)	yes		
+pipeline test	name	project global event var	dry-run: resolve triggers, conditions, targets, secrets and placeholders; nothing runs, nothing is sent (exit 1: it would fail)	yes		
+pipeline run	name	project global var from-step wait timeout	start a run (a job; the pipeline’s concurrency rule applies): --var k=v, --from-step <name|n>, --wait (exit 0 = succeeded)	yes		
+pipeline runs	name	project global	runs of a pipeline, newest first	yes		
+pipeline logs	run	step	a run’s steps (status, exit code, duration) and their logs (secrets redacted); --step for one step	yes		
+pipeline cancel	run		cancel a run: the current step stops, nothing else runs (no rollback)	yes		
+pipeline rerun	run	from-step wait timeout	rerun a run from a step (default: the failed one) with the same version, trigger and vars; earlier outputs are copied	yes		
+pipeline wait	run	timeout	wait until a pipeline run ended; exit 1 on timeout	excluded	for scripts; the pages update by themselves	
+lane ls		project	list the parallel lanes of a project (open first)	yes		
+lane show	lane	project	show a lane (key like A or ULID) with its tasks	yes	the list or the page of the parent shows the same data	
+lane open	name	project task milestone label path model node account run-model effort allow-fallback no-allow-fallback ordered policy wait-for-merge why	open a lane: --task/--milestone/--label for its tasks, --path for owned globs, --why for the independence (needs workflow.max_dev_runs > 1)	yes		
+lane set	lane	project name why task milestone label path model node account run-model effort allow-fallback no-allow-fallback clear-filter ordered policy wait-for-merge unordered no-wait-for-merge add-task remove-task move before after	change an open lane (--task/--path replace the lists; --add-task/--remove-task/--move edit the task order; --clear-filter drops the filter)	yes		
+lane close	lane	project message	close a lane (its open tasks go back to the main stream)	yes		
+diagnosis ls		project	list failure diagnoses of a project (failed runs and merge problems sent to the controller), newest first	no		VM-2828
+diagnosis done	id	outcome message ref	record a failure diagnosis' outcome: retry (flaky, retried once), reopen (task problem), fix (config fix proposed to the owner), report (a platform-level cause:	excluded	for agents inside runs	
+runbook ls		project	list a project's runbooks	yes		
+runbook show	id		show a runbook with its steps	yes	the list or the page of the parent shows the same data	
+runbook add	name	project steps input tool device reserve-memory reserve-pids reserve-cpus expect policy on-device	save a runbook: --steps <text|-|@file> [--input name[=default]] [--tool t] [--device d] [--reserve-memory MB] [--reserve-pids n] [--expect text] [--on-device d]	partly	no reserved resources	VM-2846
+runbook set	id	name steps input tool device reserve-memory reserve-pids reserve-cpus expect policy on-device no-trigger no-reserve	change a runbook (--input/--tool/--device replace their lists)	partly	no reserved resources	VM-2846
+runbook rm	id		remove a runbook (its past runs and summaries stay)	yes		
+runbook run	id	input node	run a runbook now as a chat (--input name=value for its inputs); follow it with vibem run log <id>	partly	no node	VM-2846
+skill ls		project scope	list skills: built-in, global and (with -p) the project view with modes and context cost	yes		
+skill show	skill	project	show a skill (name as -p resolves it, or id / builtin:<name>) with its SKILL.md	yes		
+skill add	file	project file	add a custom skill from a SKILL.md (- = stdin); global, or the project with -p; same name = override	yes		
+skill edit	skill file	project file	replace a custom skill’s SKILL.md (and with --file its extra files); a new version	yes		
+skill rename	skill new-name	project	rename a custom skill (its SKILL.md name; config skills lists follow, the old name keeps resolving)	yes		
+skill rm	skill	project	remove a custom skill (an overridden built-in applies again)	yes		
+skill enable	name	project mode global	enable a skill for session modes (config skills.<mode>) of the project, or --global	yes	switches on the Skills pages	
+skill disable	name	project mode global	disable a skill for session modes of the project, or --global	yes	switches on the Skills pages	
+browser ls			list built-in browser sessions on the connected nodes	yes		
+browser open		project node persistent memory-mb idle-minutes	start a headless Chromium session of the project on a node; prints its CDP endpoint (owner token)	yes		
+browser close	id		close a browser session	yes		
+terminal ls			list terminals (PTY sessions) on the connected nodes	yes		
+terminal open		project run container node user memory-mb account idle-minutes	open a terminal: a fresh checkout of the project on its own branch (default), a run (--run), a managed container (--container --node) or the node's own shell (-	yes		
+terminal close	id		close a terminal (ends its shell)	yes		
+usage		project account provider model since until by by-account group-by kind limit	token usage and cost per hour (or --by minute|day) with totals	yes		
+usage top		project since until group-by kind limit	the most expensive tasks (or --group-by …) of a period, work and sessions apart (VM-1007)	yes		
+usage limits		range since until	per account: work runs that ended limited (per day and week), the time kept sessions waited on a limit and the minutes at the limit, every project (VM-1811)	yes		
+usage efficiency		project since until	wasted spend, cost per finished task, cache savings and daily throughput of a period (VM-1007)	yes		
+system update check		cached no-notes	look for a newer VibeMachine release now (GHCR + GitHub release notes; channel and schedule: config updates.*) and show it (task VM-1334)	yes		
+system update skip	version		skip a VibeMachine release (default: the available one): no update notice and no Updates inbox item for it or older ones; a newer release notifies again (config	yes		
+system update unskip			undo a skipped VibeMachine release: its update notice and Updates inbox item come back (task VM-2125)	yes		
+system history		since by	the master's own history per bucket, oldest first: RSS, V8 heap, live heap, working set, file cache, event-loop delay and handles (task VM-892)	yes		
+system logs		tail level follow	the master's own recent log (last 200 lines, redacted, kept since its start); -f follows it live (task VM-892)	no		VM-2821
+doctor		last node problems	self-test of the master and every node: each check ok/warn/fail with a fix (exit 1 when one fails)	partly	fixes are printed commands	VM-2820
+diagnose	kind id	node note	Diagnose with controller: send the global controller a brief about a failing check, node, run or job (owner)	yes		
+diag inspect	command	node probe timeout via	run a reading command on a node's machine — as root through its probe, else read-only through the node with the host's / at /host: vibem diag inspect --node pi 	no		VM-2841
+diag fix		node probe reason step no-doctor	apply a fix plan as root on a node's machine (controllers: the owner approves it), then re-run the self-test	no		VM-2841
+run wait	id	until step timeout	wait until a run ended (or is running, has a status, or a system log step finished); exit 1 on timeout with its status, or when the step failed	excluded	for scripts; the pages update by themselves	
+node wait	node	status timeout	wait until a node joined and is online (or has a status)	excluded	for scripts; the pages update by themselves	
+provision wait	id	state step timeout	wait until a provisioning session ended, reached a state, or one of its steps is done	excluded	for scripts; the pages update by themselves	
+job wait	id	timeout	follow a job until it ends, printing progress (exit 1 unless it succeeds)	excluded	for scripts; the pages update by themselves	
+artifact wait		task run name timeout	wait until an artifact whose name matches a glob is linked to a task (or uploaded by a run)	excluded	for scripts; the pages update by themselves	
+account ls			list accounts in pool order (priority, then name: a run takes the usable one of the lowest priority)	yes		
+account show	account		show an account (ULID or name)	yes		
+account login	account	node wait	log a node account in on a node (Codex device login): prints the URL and code to confirm in a browser	yes		
+account refresh	account	node	"refresh the account's provider-reported limits: one tiny call (cheapest model, low effort, ""reply OK"") on a node"	yes		
+account check	account		check the account's logins now (vault credential and each connected node holding it) with calls that spend no limits; a refused login turns invalid	yes		
+account setup-token start		node	"Claude ""Log in here"": a node runs `claude setup-token` and prints a sign-in URL; then `vibem account setup-token finish <login> --code … (--name <new> | --accou"	yes		
+account setup-token finish	login	code name account priority projects	"finish a Claude ""Log in here"" with the code shown after sign-in; the token goes straight into the vault"	yes		
+account add	name	provider kind secret priority projects	register an account: --secret NAME for a vault credential (Claude setup-token or API key), none for a node-local login (Codex device login)	yes	Integrations › AI	
+account set	account	name priority color projects secret no-secret state node disable enable plan	change an account: --name, --priority, --color, --projects (all = no restriction), --secret / --no-secret, --state ok, --disable / --enable, --plan	partly	a login cannot be set back to ok	VM-2820
+account rm	account		delete an account (its runs keep running history without it)	yes	Integrations › AI	
+self-update		to version sha256 force no-restart no-backup health-timeout	update a native install from a release bundle: checksum, switch, restart, rollback when unhealthy (root)	excluded	"runs on the machine of a standalone install, see ""What a web UI cannot do"""	

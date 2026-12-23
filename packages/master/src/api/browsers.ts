@@ -6,6 +6,7 @@
  */
 import { API_PREFIX, BROWSER_CDP_PORT, browserTarget, filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { LiveLogins } from '../auth/live-logins.js';
 import type { BrowserService } from '../browsers/service.js';
 import { HttpError } from '../errors.js';
 import type { NodeService } from '../nodes/index.js';
@@ -18,6 +19,7 @@ export async function registerBrowserRoutes(
   deps: RegisterDeps,
   browsers: BrowserService,
   nodes: NodeService,
+  logins: LiveLogins,
 ): Promise<void> {
   registerRoute(api, routes.listBrowsers, deps, async ({ query, principal }) =>
     pageList(await browsers.list(), query, principal, {
@@ -28,7 +30,7 @@ export async function registerBrowserRoutes(
   registerRoute(api, routes.openBrowser, deps, ({ params, body }) => browsers.open(params.id, body));
   registerRoute(api, routes.closeBrowser, deps, ({ params }) => browsers.close(params.id));
 
-  const { targets, http, ws } = previewProxy();
+  const { targets, http, ws } = previewProxy(logins);
   const check = async (request: FastifyRequest) => {
     const grant = request.principal?.grant;
     if (!grant) throw new HttpError(401, 'unauthorized', 'authentication required');
@@ -44,6 +46,7 @@ export async function registerBrowserRoutes(
       path: rest.startsWith('/') ? rest : `/${rest}`,
       tunnel: nodes.tunnel(nodeId),
       sandbox: false,
+      login: request.principal,
     });
   };
   /**

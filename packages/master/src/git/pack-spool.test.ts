@@ -2,9 +2,9 @@
 import { existsSync, mkdtempSync, readdirSync, statSync, truncateSync, WriteStream } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PassThrough } from 'node:stream';
+import { PassThrough, Readable, Writable } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PackSpool } from './pack-spool.js';
+import { PackSpool, pipeWindowed, TRANSFER_WINDOW_BYTES } from './pack-spool.js';
 
 const patterned = (n: number) => Buffer.from(Array.from({ length: n }, (_, i) => (i * 7 + (i >> 11)) & 255));
 
@@ -109,7 +109,7 @@ describe('PackSpool (VM-1917)', () => {
     diskFull();
     const spool = new PackSpool(dir, 0);
     // Over the file stream's high-water mark: the writer has to wait.
-    expect(spool.write(patterned(64 << 10))).toBe(false);
+    expect(spool.write(patterned(TRANSFER_WINDOW_BYTES))).toBe(false);
     await new Promise<void>((resolve) => spool.onDrain(resolve));
     expect(spool.error?.message).toContain('ENOSPC');
     // Already failed: at once.
@@ -130,5 +130,35 @@ describe('PackSpool (VM-1917)', () => {
     expect(spool.error?.message).toBe('the pack spool file gave back 100 of 10000 bytes');
     spool.discard();
     await gone(dir);
+  });
+});
+
+describe('transfer window (VM-2234)', () => {
+  it('a slow event loop moves up to 2 MiB per turn: the source is paused only while that much waits', async () => {
+    const chunk = patterned(64 << 10);
+    let pauses = 0;
+    const from = new Readable({ read: () => undefined });
+    from.pause(); // the spooled part goes first
+    const pause = from.pause.bind(from);
+    from.pause = () => (pauses++, pause());
+    const got: Buffer[] = [];
+    let release: (() => void) | undefined;
+    // A client that takes nothing until it is released.
+    const to = new Writable({
+      write: (c: Buffer, _enc, cb) => {
+        got.push(c);
+        if (release) return void cb();
+        release = cb;
+      },
+    });
+    pipeWindowed(from, to);
+    const sent = 48; // 3 MiB
+    for (let i = 0; i < sent; i++) from.push(chunk);
+    from.push(null);
+    await vi.waitFor(() => expect(pauses).toBe(1));
+    expect(to.writableLength).toBe(TRANSFER_WINDOW_BYTES);
+    release!();
+    await new Promise<void>((resolve) => to.once('finish', resolve));
+    expect(Buffer.concat(got).equals(Buffer.concat(Array.from({ length: sent }, () => chunk)))).toBe(true);
   });
 });

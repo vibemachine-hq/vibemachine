@@ -3,12 +3,13 @@
  * (file tree + top-level symbol outline, cached per commit) and **code search** hits for the task's terms to the
  * prompt the master assembled, each within its own token budget from `run.start` `context`. Both read git's view of
  * the worktree (`git ls-files`, `git grep`): tracked files only, `.gitignore` respected, no extra tool in any image
- * (decision 45) — `git grep` stands in for ripgrep. They run right after checkout, before the agent touched the repos.
+ * (decision 45) — `git grep` stands in for ripgrep. They run right after checkout, before the agent starts; a resumed
+ * session's repos were already the run's, so git reads them through worktree-git.ts (VM-2255).
  */
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ContextProvider, ContextRequest, ContextSnippet } from '@vibem/shared';
 import type { GitRunner } from './workspace.js';
+import { readPlainFile, withWorktreeGit } from './worktree-git.js';
 
 /** ≈ 4 characters per token, like the master's estimate. */
 export const estimateTokens = (text: string): number => Math.ceil(text.length / 4);
@@ -105,7 +106,8 @@ export class RepoMapProvider implements ContextProvider {
   private readonly read: (path: string) => Promise<string>;
 
   constructor(private readonly opts: RepoMapOptions) {
-    this.read = opts.readFile ?? ((p) => readFile(p, 'utf8'));
+    this.read =
+      opts.readFile ?? (async (p) => (await readPlainFile(p, OUTLINE_MAX_BYTES))?.bytes.toString('utf8') ?? '');
   }
 
   async gather(request: ContextRequest): Promise<ContextSnippet[]> {
@@ -277,7 +279,13 @@ export class WorktreeContext {
     private readonly log?: (line: string) => void,
   ) {}
 
-  static forGit(git: GitRunner, log?: (line: string) => void): WorktreeContext {
+  static forGit(host: GitRunner, log?: (line: string) => void): WorktreeContext {
+    const git: GitRunner = {
+      run: (args, opts = {}) =>
+        opts.cwd
+          ? withWorktreeGit(opts.cwd, (env) => host.run(args, { ...opts, env: { ...opts.env, ...env } }))
+          : host.run(args, opts),
+    };
     return new WorktreeContext(
       { repoMap: new RepoMapProvider({ git }), codeSearch: new CodeSearchProvider({ git }) },
       log,

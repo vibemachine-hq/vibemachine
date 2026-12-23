@@ -436,6 +436,59 @@ describe('jobs that fail repeatedly (VM-1122)', () => {
     expect((await list()).map((d) => d.facts.job?.kind)).toEqual(['runbook']);
   });
 
+  /** `job.result` of a test-machine script (task VM-2336). */
+  const script = (over: Record<string, unknown> = {}) => ({
+    result: {
+      exit_code: 1,
+      signal: null,
+      timed_out: false,
+      cancelled: false,
+      duration_ms: 200,
+      stdout_bytes: 2,
+      stderr_bytes: 0,
+      truncated: false,
+      user: 'root (test machine cd67je45-2)',
+      error: null,
+      test_machine: 'cd67je45-2',
+      node_id: '01M8KQ8ZPWCH0EG319J23WADPP',
+      stdout_tail: '0',
+      stderr_tail: '',
+      ...over,
+    },
+  });
+
+  it("a test-machine script's own non-zero exit is no failure: no diagnosis, no crash-loop item (VM-2336)", async () => {
+    for (let i = 0; i < 4; i++) endJob('test_machine.exec', 'failed', 'exit 1', script());
+    expect(await list()).toEqual([]);
+    expect(sent).toEqual([]);
+    expect(mdb.repos.inbox.list().filter((i) => i.dedup_key?.startsWith('job-loop:'))).toEqual([]);
+  });
+
+  it.each([
+    ['machine gone', 'no test machine cd67je45-2 of run 01MAEY65SMR9ZC24KBCD67JE45 on this node', {}],
+    ['node offline', 'node steamdeck is not connected', {}],
+    [
+      'timeout',
+      'took longer than 600 s',
+      script({ exit_code: null, timed_out: true, error: 'took longer than 600 s' }),
+    ],
+    ['exec not started', 'exit 1', script({ stderr_tail: 'exec /usr/bin/sh: argument list too long' })],
+    [
+      'exec refused by the runtime',
+      'exit 126',
+      script({
+        exit_code: 126,
+        stdout_tail: 'OCI runtime exec failed: exec failed: unable to start container process',
+      }),
+    ],
+  ])('a test-machine script that the platform failed is still diagnosed: %s (VM-2336)', async (_name, error, opts) => {
+    endJob('test_machine.exec', 'failed', error, opts);
+    endJob('test_machine.exec', 'failed', error, opts);
+    expect((await list()).map((d) => d.facts.job?.kind)).toEqual(['test_machine.exec']);
+    endJob('test_machine.exec', 'failed', error, opts);
+    expect(mdb.repos.inbox.list().map((i) => i.dedup_key)).toContain(`job-loop:test_machine.exec@${project.id}`);
+  });
+
   it("a global job's repeated failure goes to the global controller under the internal project", async () => {
     const internal = mdb.repos.projects.create({ slug: 'vibemachine', name: 'VibeMachine', internal: true } as never);
     endJob('gc', 'failed', 'exit code 137', { projectId: null });

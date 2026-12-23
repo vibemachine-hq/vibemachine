@@ -11,6 +11,7 @@ import {
   JobsPage,
   jobDuration,
   jobLogsKey,
+  canRetry,
   jobRunHref,
   jobTitle,
   jobSortColumns,
@@ -244,6 +245,12 @@ describe('pipeline run jobs show the pipeline and link to the run (VM-1240)', ()
     expect(html).toContain('href="/pipelines/nightly-health/runs/01RUNGLOBAL1"');
     expect(html).toContain('aria-label="Open pipeline run of smoke-health"');
     expect(html).toContain('>Pipeline run<');
+  });
+
+  it('a failed pipeline run has no Retry: its run page reruns it (VM-2240)', () => {
+    expect(canRetry(list[1]!)).toBe(false);
+    expect(canRetry({ kind: 'gc', status: 'failed' })).toBe(true);
+    expect(canRetry({ kind: 'gc', status: 'succeeded' })).toBe(false);
   });
 
   it('the drawer header names the pipeline and links to the run', () => {

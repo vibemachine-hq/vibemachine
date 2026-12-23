@@ -40,7 +40,7 @@ import { useNextMode } from '../../ui/phase.js';
 import { Link } from 'react-router';
 import { EntityLink } from '../../ui/EntityLink.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
-import { shortRun } from '../runs/model.js';
+import { LIVE_STATUSES, shortRun } from '../runs/model.js';
 import { useRunNames } from '../runs/RunsPage.js';
 import { SourceTag } from './SourceTag.js';
 import { Markdown } from '../../transcript/markdown.js';
@@ -100,6 +100,8 @@ export function useTaskRuns(taskId: string) {
           items: Run[];
         }
       ).items,
+    // Tokens and cost of live runs (VM-2234: transcript entries refetch nothing).
+    refetchInterval: (q) => (q.state.data?.some((r) => LIVE_STATUSES.has(r.status)) ? 30_000 : false),
   });
 }
 

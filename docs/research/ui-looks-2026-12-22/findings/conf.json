@@ -1,0 +1,501 @@
+{
+ "findings": [
+  {
+   "id": "CONF-01",
+   "severity": "P1",
+   "title": "Tools catalog on a tablet: tool names are invisible and the switches and Add buttons stand outside the card",
+   "screen": "Settings › Tools and project Settings › Tools",
+   "path": "/settings?section=tools, /projects/shop/settings?section=tools",
+   "widths": "768 to about 1000",
+   "themes": "any",
+   "mode": "expert (the section is hidden in simple mode)",
+   "wrong": "1. At 768 px the name of every tool is 0 px wide: 'claude' shows 0 of 48 px, 'ripgrep' 0 of 56 px, the descriptions 0 px. Only a star and the pills 'login' or 'update' are left, printed over the source tag 'tool'. The headers 'Tool' and 'Source' lie on each other.\n2. At 768 px the preinstall switch (Settings) and the Add button (project) end 54 px outside the card and are cut at the window edge: 28 and 12 controls in the lists.\n3. At 900 px the controls are inside, but 'claude' still shows 0 of 48 px and 'ripgrep' 43 of 56 px. At 1024 px, with the sidebar folded as it is at that width by default, the names fit.",
+   "propose": "Below about 640 px of list width use the layout the phone already has: name and description first, source, versions and size on one line under them, control at the right edge. The name never gets less than about 140 px. Nothing leaves the card at any width.",
+   "cause": "packages/web/src/pages/tools/ToolsSection.tsx:402 and :518: grid-cols-[minmax(0,1fr)_64px_190px_64px_120px] needs 518 px for everything but the name (438 px of columns, 48 px of gaps, 32 px of padding), and the card is 447 px wide at 768 px. The phone layout is bound to the window (max-md, under 768 px) and not to the width of the list, which sits beside two menus. A container query (@container on the list) solves it for both pages.",
+   "paths": [
+    "packages/web/src/pages/tools/ToolsSection.tsx",
+    "packages/web/src/pages/tools/ProjectTools.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conf/CONF-01a.png",
+    ".playwright-mcp/looks-crops/conf/CONF-01b.png"
+   ],
+   "dup": "grepped tools, catalog, 768, tablet, narrow; vibem task similar: nothing near. Candidate T7, Tools line.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONF-02",
+   "severity": "P2",
+   "title": "Jobs: between 768 and about 1200 px the job names are missing or cut to a few letters and ids are printed over the scope",
+   "screen": "Jobs",
+   "path": "/jobs",
+   "widths": "768 to about 1200",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. At 768 px every job name is 0 px wide ('nightly-health' 0 of 87 px, 'release' 0 of 46). Its id is printed over the scope, so the first two columns are unreadable ('pi5-master' over 'ba223y'). At 900 px the names are still missing.\n2. At 1180 px, a small laptop, names are cut: 'nightly-…', 'smoke-…', 'mcp_…', 'imag…' ('nightly-health' 63 of 87 px), and the ids touch the scope.\n3. At the same time the Progress column holds a third of the table and Attempts shows '1/1' on nearly every row.",
+   "propose": "Give the name a minimum of about 200 px and let it keep the free space. Under about 900 px of table width use the phone cards that exist already. Move the short id to the hover title or the drawer, and show Attempts only when a job was tried more than once.",
+   "cause": "packages/web/src/pages/JobsPage.tsx:244-254: a table-fixed with columns of 140, 104, 72 and 144 px plus 34 % for Progress; the name column has no width and gets what is left, which is nothing at 768 px. The cards below it start only under 768 px of window width (md:hidden).",
+   "paths": [
+    "packages/web/src/pages/JobsPage.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conf/CONF-02a.png",
+    ".playwright-mcp/looks-crops/conf/CONF-02b.png"
+   ],
+   "dup": "grepped jobs, column, narrow, cut. VM-1818 (done) was the Started column, VM-432 (done) gave Progress its 34 %, VM-2737 (open) is only the side of the headers. Candidate T7, Jobs line.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONF-03",
+   "severity": "P2",
+   "title": "Settings, Models and effort: 14 nested boxes repeat the same two sentences and take 1,170 px on a laptop and 3,070 px on a phone",
+   "screen": "Settings › General and project Settings › General",
+   "path": "/settings, /projects/shop/settings",
+   "widths": "any",
+   "themes": "any",
+   "mode": "any (simple mode: 6 boxes)",
+   "wrong": "1. Each of seven kinds of work has a box for Claude and one for Codex with a model picker, a two line description under it, and the effort picker on a line of its own. 'GPT-6 Luna · Codex default · most efficient, high-volume work' stands there seven times, 'Claude Opus 5.6 · strongest for hard work · highest cost · default effort medium' five times.\n2. Height of the block: 1,167 px at 1280 px, 1,538 px at 768 px, 3,073 px at 390 px, which is more than a third of the 8,636 px long page. Simple mode at 390 px: 1,330 px for three rows.\n3. At 768 px the model names are cut to 'claude-' and 'gpt-6-l'.\n4. On the phone it is a box in a box in a card.",
+   "propose": "One line per kind of work and provider: model and effort side by side, no box around a cell. Show the description only in the opened picker, where it already stands (the picker's list has it). On the phone: the kind of work as a small heading, then two lines, Claude and Codex. Aim for about 45 px a row on a laptop and about 130 px on a phone.",
+   "cause": "packages/web/src/pages/settings/ModelTable.tsx:104-150: Cell is a bordered column and draws each field as a block of its own; ui/ModelPicker.tsx:231 prints the model's hint under every closed picker. ModelTable.tsx:188 adds the second border on phones (max-md:border).",
+   "paths": [
+    "packages/web/src/pages/settings/ModelTable.tsx",
+    "packages/web/src/ui/ModelPicker.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conf/CONF-03a.png",
+    ".playwright-mcp/looks-crops/conf/CONF-03b.png"
+   ],
+   "dup": "grepped model table, effort, models. VM-1957 (done) added the two rows, VM-1676 built the table; no task about its size. Candidate MO.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONF-04",
+   "severity": "P2",
+   "title": "Activity at 1280 px: every event takes three lines, though the one line layout is built and only starts a few pixels wider",
+   "screen": "Activity",
+   "path": "/activity",
+   "widths": "768 to about 1300",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. At 1280 px with the sidebar open the time and type, the text and the actor stand on three lines (about 80 px an event), and most of the 985 px wide card is empty. The page is 8,484 px long. At 1920 px the same event is one line of about 37 px.\n2. The type is a raw key and is cut at every width, also at 1920 px: 'preferences.chan…', 'integration.heal…'.",
+   "propose": "Use the one line layout from about 850 px of list width. Write the type in plain words that fit ('settings', 'integration', 'inbox') and keep the raw key in the hover title.",
+   "cause": "packages/web/src/pages/ActivityPage.tsx:439-476: the row switches at @5xl, a container of 1024 px, but at 1280 px with the 232 px sidebar the list is about 985 px wide. @4xl (896 px) is enough for it. Line 451: max-w-[120px] truncate around the raw ev.type.",
+   "paths": [
+    "packages/web/src/pages/ActivityPage.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conf/CONF-04a.png"
+   ],
+   "dup": "grepped activity, row, type, line. VM-383 (done) added the wide layout, VM-2545 to VM-2547 are about filters, links and errors. The dashboard's Recent activity uses the same row. Candidate AC.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONF-05",
+   "severity": "P2",
+   "title": "Usage, expert mode: the same tables stand on the page twice, which makes it 4,660 px long",
+   "screen": "Usage",
+   "path": "/usage",
+   "widths": "any",
+   "themes": "any",
+   "mode": "expert",
+   "wrong": "1. 'Breakdown › Projects' and, one screen lower, 'Where the money goes › Projects' list the same five projects with the same numbers ($152.71, $6.76, $1.56, $0.44, $0.24).\n2. 'Most expensive runs' and 'Top runs by cost in the range' show the same ten runs in the same order here. A sentence has to explain how they differ.\n3. 'Most expensive tasks' is the Tasks view of Breakdown again.\n4. With no earlier data every row says '▲ new' in red, 15 times on the page, as if something were wrong.\n5. The Nodes card is half empty with one node, and its memory label is cut there: '4.3 GB used · 964 MB r…'.\n6. 'Per day' leaves about 500 px of nothing beside the longer 'Wasted spend', and 'Run ends' follows alone at the left.",
+   "propose": "One spending table with the chips Projects, Models, Accounts, Tasks, Modes, Lanes, Milestones and the filter All, Worker runs, Controllers and chats. One list of the most expensive runs. If nothing can be compared, say 'no data for the previous 7 days' once at the top and leave the Change column out. A single node takes the whole width. Efficiency: put Run ends under Per day.",
+   "cause": "packages/web/src/pages/UsagePage.tsx:654-669 renders Breakdown and TopRuns (:1127, 'Most expensive runs') and then SpendSection, which brings its own project table, TopTasks (:418) and a second TopRuns (usage/SpendSection.tsx:491). 'new' in red comes from usage/period.tsx:172 and :218 with good='down'. DESIGN.md section 5 (Usage) names only the first pair; the second came with VM-1009.",
+   "paths": [
+    "packages/web/src/pages/UsagePage.tsx",
+    "packages/web/src/pages/usage/SpendSection.tsx",
+    "packages/web/src/pages/usage/period.tsx",
+    "packages/web/src/pages/usage/NodesSection.tsx",
+    "packages/web/src/pages/usage/EfficiencySection.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conf/CONF-05a.png",
+    ".playwright-mcp/looks-crops/conf/CONF-05b.png",
+    ".playwright-mcp/looks-crops/conf/CONF-05c.png"
+   ],
+   "dup": "grepped usage, breakdown, twice, duplicate. VM-1009 (done) added the second set, VM-1242 (done) added the explaining sentence, VM-2701 (open) is the jump while loading, VM-2737 (open) has the headers. Candidate US, header part dropped because VM-2737 has it.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONF-06",
+   "severity": "P2",
+   "title": "Project settings, General: template, export and memory statistics stand before the first setting",
+   "screen": "Project Settings › General",
+   "path": "/projects/shop/settings",
+   "widths": "any",
+   "themes": "any",
+   "mode": "expert",
+   "wrong": "1. Before the first setting come the cards Project, Memory from data, Save as template and Export. At 1280 px the first setting starts at 1,270 px, at 390 px at about 1,890 px: more than two phone screens of things that are used once or never.\n2. Export alone has a 60 word paragraph and 15 tick boxes, open all the time.\n3. Memory from data has a card of its own to say that it has nothing yet: 'No run of this project has measured its peak memory yet'.",
+   "propose": "Order: Project facts, then the settings. Save as template and Export go to the end of the page as two lines, each with a button; the parts and the long text of Export open in a dialog. Memory from data moves to the memory setting under Resources and stays away while it has no numbers. Simple mode already folds template and export behind 'More: save as template, export'.",
+   "cause": "packages/web/src/pages/settings/ProjectSettings.tsx:402-414: MemoryStatsCard, SaveAsTemplateCard and ExportProjectCard are rendered before SettingsGroups (:418); simple mode wraps the last two in OnDemand (:405).",
+   "paths": [
+    "packages/web/src/pages/settings/ProjectSettings.tsx",
+    "packages/web/src/pages/projects/ProjectArchive.tsx",
+    "packages/web/src/pages/settings/MemoryStatsCard.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conf/CONF-06a.png",
+    ".playwright-mcp/looks-crops/conf/CONF-06b.png"
+   ],
+   "dup": "grepped export, template, project settings general. VM-776 (done) added the template card; VM-2246 and VM-2519 (open) are about behaviour. Candidate PG.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONF-07",
+   "severity": "P2",
+   "title": "Settings on the phone: the section is named up to three times and the page 'Settings' twice before anything can be set",
+   "screen": "Settings, every section",
+   "path": "/settings?section=permissions, /settings?section=preview",
+   "widths": "390",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "The top bar says 'Settings', the section select 'Permissions', then comes the search, then the heading 'Settings / Permissions', then a card titled 'Permissions' again. The card starts at 233 px of an 844 px high screen, with the bottom bar taking another 60 px. The same on Preview DNS and API tokens.",
+   "propose": "On phones the section select is the title: leave out the heading 'Settings / X' and put its button ('Add secret', 'Create token') on the select's row or into the card. A card that is the whole section has no title of its own. Fold the search into an icon beside the select. This frees about 100 px.",
+   "cause": "packages/web/src/pages/settings/GlobalSettings.tsx:270-281 always renders SettingsHeader (VaultSettings.tsx:23-38, the h2 'Settings / X') under the phone's section select (ui/ConfigEditor.tsx:71-93). The page heading must stay for screen readers (VM-2056): hide it visually only.",
+   "paths": [
+    "packages/web/src/pages/settings/GlobalSettings.tsx",
+    "packages/web/src/pages/settings/VaultSettings.tsx",
+    "packages/web/src/ui/ConfigEditor.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conf/CONF-07a.png"
+   ],
+   "dup": "grepped settings, title, heading, breadcrumb. VM-2056 (done) made the h2 name the section, VM-732 (done) added the select. Candidate SH, corrected: three times for the section, not four.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONF-08",
+   "severity": "P2",
+   "title": "Settings, Advanced: one page of 20,000 px without a way to jump, and model and context limits spread over 2,300 px at its top",
+   "screen": "Settings › General › Advanced",
+   "path": "/settings/general?advanced=1",
+   "widths": "1280 and 390",
+   "themes": "any",
+   "mode": "expert",
+   "wrong": "1. The Advanced view is one page of 20,071 px at 1280 px with more than ten groups and no list of them. The only help is the search.\n2. It starts with the rare things: model policy rules (850 px, conditions as raw JSON such as {\"modes\":[\"dev\"],\"min_attempts\":2}), then context limits, then task types. 'Models and effort', the main setting of the group, comes at 2,550 px.\n3. Context limits are 12 rows of about 70 px, all with the unit select 'tokens' and the badge DEFAULT, for six kinds of session and two values. One row is called 'Context warning (global_controller)', a raw key.\n4. Numbers have no separators: 300000, 600000, 700000.",
+   "propose": "1. A list of the groups at the top, or as a second level in the section menu, each a link to its group. Closed groups that open on a click also do it.\n2. Order inside 'How agents work': Models and effort, Model rules, Context limits, Task types.\n3. Context limits as one table: a row for each kind of session, the columns Warning and Critical, the unit once in the head, 'Controller' in words. About 250 px instead of 840.\n4. Show 300,000 or 300k. Show a rule's condition as words ('dev runs, from the 3rd attempt') with Edit as JSON behind the button.",
+   "cause": "packages/web/src/pages/settings/SettingsGroups.tsx draws every key as a row of its own under its group and puts the group's extra card, here ModelTable (GeneralSettings.tsx:162-164), after the rows. The label comes from packages/shared/src/config/meta.ts:566 and :578, 'Context warning ({1})', filled with the raw key.",
+   "paths": [
+    "packages/web/src/pages/settings/SettingsGroups.tsx",
+    "packages/web/src/pages/settings/GeneralSettings.tsx",
+    "packages/shared/src/config/meta.ts"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conf/CONF-08a.png",
+    ".playwright-mcp/looks-crops/conf/CONF-08b.png"
+   ],
+   "dup": "grepped advanced, context limits, model policy. VM-1730 (done) unified the unit, VM-1731 (done) made the closed Advanced card. Candidate CA, raised from P3 because of the page length.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONF-09",
+   "severity": "P3",
+   "title": "Settings, About: 3,000 px of database statistics stand between the version and the licence, also in simple mode",
+   "screen": "Settings › About",
+   "path": "/settings?section=about",
+   "widths": "any",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. The page is 4,152 px long at 1280 px and 6,125 px at 390 px. Master memory and Database take 3,065 px of it: free pages, WAL, p95 times, 17 tables marked 'Unbounded', and the slowest statements as raw SQL. Nodes and licence follow at the very end. Simple mode shows all of it too.\n2. The version stands there four times: '0.5.4+d49ac00c' in the head, 'Version 0.5.4', 'Build 0.5.4+d49ac00c', 'Commit d49ac00cd82f'.\n3. The scale label of a small chart lies on the chart's line: '110 MB' under '5.2 MB' is struck through and cannot be read.",
+   "propose": "Move Master memory and Database to Settings › Diagnostics, closed by default, and leave them out of simple mode. About keeps: product, version, update state, nodes, licence. Version, build and commit become one line with one Copy button. Put the scale label above the chart area.",
+   "cause": "packages/web/src/pages/settings/AboutSettings.tsx:221-233 (version rows) and :256-257 (MasterHistoryCard, DatabaseCard, no check for simple mode). packages/web/src/pages/settings/DatabaseCard.tsx:163: the label sits at top-0 inside the plot. DESIGN.md section 5 (About) asks for version, commit and build with Copy buttons and does not name memory or database: the two cards came later (VM-1137).",
+   "paths": [
+    "packages/web/src/pages/settings/AboutSettings.tsx",
+    "packages/web/src/pages/settings/DiagnosticsSettings.tsx",
+    "packages/web/src/pages/settings/DatabaseCard.tsx",
+    "packages/web/src/pages/settings/MasterHistoryCard.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conf/CONF-09a.png",
+    ".playwright-mcp/looks-crops/conf/CONF-09b.png"
+   ],
+   "dup": "grepped about, version, database. VM-2518 (open) is a wrong link in the same card, VM-1137 and VM-1142 are done. Candidate GL, About part (the Glossary part is not in this area).",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONF-10",
+   "severity": "P3",
+   "title": "Automations: the menu of a switched off rule is see-through, and a schedule's times take four lines",
+   "screen": "Settings › Automations (the project's Automation tab uses the same rows)",
+   "path": "/settings?section=automations",
+   "widths": "any",
+   "themes": "any",
+   "mode": "expert",
+   "wrong": "1. Open the three dots of a rule that is off: the menu is faded with its row, so the text behind it shines through. 'all in Activity →' and the row's own text run through 'Edit…' and 'Delete…'.\n2. At 1280 px the last column of a schedule is four lines ('next Mon 28 Dec,' / '09:00' / 'last succeeded' / '20 h ago') beside two lines everywhere else. At 768 px it is eight lines of one or two words.",
+   "propose": "Fade only the text of a row that is off, never its menu, switch or buttons. Give the time column about 190 px: 'next Mon 28 Dec, 09:00' on one line, 'last succeeded, 20 h ago' on the second.",
+   "cause": "packages/web/src/pages/automations/AutomationRow.tsx:120 sets opacity-70 on the whole <li>, and RowMenu (:171) is drawn inside it. Line 122: the time column gets minmax(0,0.7fr), the smallest share. SchedulesSection.tsx:248-260 fills it.",
+   "paths": [
+    "packages/web/src/pages/automations/AutomationRow.tsx",
+    "packages/web/src/pages/automations/SchedulesSection.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conf/CONF-10a.png",
+    ".playwright-mcp/looks-crops/conf/CONF-10b.png"
+   ],
+   "dup": "grepped menu, transparent, opacity, automation, schedule. VM-2577, VM-2616 and VM-2621 (open) are behaviour. Candidate AU. Its button part is rejected for Settings: both add buttons stand in the section heads.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONF-11",
+   "severity": "P3",
+   "title": "Settings, Notifications: the last card uses an old layout with an empty 'Explain' column, and the whole table is shown again under General",
+   "screen": "Settings › Notifications",
+   "path": "/settings?section=notifications",
+   "widths": "1280 and 1920",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. 'Other notification keys' is drawn like nowhere else in Settings: a narrow card with the switch under each label, beside a 280 px card 'Explain' that says 'Select a key to see where its value comes from.' and is empty below. The other setting lists are one card over the full width. Each of the five settings takes about 95 px instead of 45.\n2. The title speaks of keys, the line beside it says 'Global overrides apply to every project'.\n3. The table 'What notifies, where' (about 1,000 px) stands on this page and again, complete, in the Basic view of Settings › General.",
+   "propose": "Draw the five settings like all others (label, control and badge on one row) under the title 'Reports and alerts' and drop the Explain card. On General show one line instead of the table: 'Notifications: web push and ntfy' with a link to this section.",
+   "cause": "packages/web/src/pages/settings/GlobalSettings.tsx:303-309 uses ConfigGroup, which draws ConfigSectionPanel (ui/ConfigEditor.tsx:574: grid of the list and a 280 px explain card). No other Settings section does; the old Git panel (integrations/LegacyPanels.tsx) is the only other user. The second table comes from GeneralSettings.tsx's extras (NotificationTableCard).",
+   "paths": [
+    "packages/web/src/pages/settings/GlobalSettings.tsx",
+    "packages/web/src/ui/ConfigEditor.tsx",
+    "packages/web/src/pages/settings/GeneralSettings.tsx",
+    "packages/web/src/pages/settings/NotificationsSettings.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conf/CONF-11a.png"
+   ],
+   "dup": "grepped notification, explain, keys. VM-360 (done) removed settings that stood twice inside this page; the table on General is a different case.",
+   "regression_of": null,
+   "checked": true,
+   "not_duplicate": true
+  },
+  {
+   "id": "CONF-12",
+   "severity": "P3",
+   "title": "Settings, Skills: raw file and preview show the same text side by side, and on a phone the open skill is below the whole list",
+   "screen": "Settings › Skills and project Settings › Skills",
+   "path": "/settings?section=skills",
+   "widths": "any",
+   "themes": "any",
+   "mode": "expert",
+   "wrong": "1. For a built-in skill, which cannot be edited, the raw SKILL.md and its preview stand side by side in two columns of about 250 px, so the same text wraps every few words twice.\n2. 'New skill' stands in the middle of the row at 1280 px and has nothing to its right for about 110 px.\n3. At 390 px the opened skill starts at about 1,280 px, under all 14 rows. What a tap opens is out of sight (whether the page scrolls there was not tested).",
+   "propose": "Show the preview at full width, with a small switch 'Preview | File'; editing opens File. 'New skill' goes to the right edge of the card column. On phones the list and the skill are two views: a tap opens the skill with a way back.",
+   "cause": "packages/web/src/pages/skills/SkillsPanel.tsx:542-543: two flex-[1_1_240px] halves for every skill. Lines 108-116: the paragraph is flex-1 with max-w-[72ch], so the row's rest stays empty after the button. The list and the editor are stacked on phones in one column.",
+   "paths": [
+    "packages/web/src/pages/skills/SkillsPanel.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conf/CONF-12a.png"
+   ],
+   "dup": "grepped skill, preview, button. VM-422, VM-430 and VM-731 (done) polished the list; VM-2541, VM-2589 and VM-2685 (open) are behaviour. Candidate SK.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONF-13",
+   "severity": "P3",
+   "title": "Repos and Git on a tablet: repository names break inside words, the path repeats the name",
+   "screen": "Project Settings › Repos & Git",
+   "path": "/projects/shop/settings?section=repos",
+   "widths": "768 to about 900",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. At 768 px 'design-tokens-and-shared-components' takes six lines and breaks inside a word ('compone' / 'nts'). The address takes five lines, the last column six. One repository is about 170 px high.\n2. Every row says things that say nothing new: 'main → main' when both branches are the same, 'path shop-web' when the path is the name, the tag 'generic'.",
+   "propose": "Under about 640 px of list width use the phone's stacked layout: name and pills, then the address on one line, then branches. Show the branches as 'main' when both are equal, the path only when it differs from the name, and 'generic' only in the opened row.",
+   "cause": "packages/web/src/pages/repos/ReposPage.tsx:480: the four column grid is kept down to 768 px of window width, while the card is 447 px wide there. Line 483 allows a break anywhere, line 502 always prints both branches and the path.",
+   "paths": [
+    "packages/web/src/pages/repos/ReposPage.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conf/CONF-13a.png"
+   ],
+   "dup": "grepped repos, name, wrap. VM-711 (done) made long names wrap instead of being cut; VM-2555, VM-2556 and VM-2625 (open) are behaviour. Seen with two repositories added on the reviewer's own master.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONF-14",
+   "severity": "P3",
+   "title": "Settings: where a value comes from is said in about ten different words, and 'this project' is orange although the design says blue",
+   "screen": "Project Settings › Integrations, Registry, Tools, General; Settings › General",
+   "path": "/projects/shop/settings?section=integrations",
+   "widths": "any",
+   "themes": "any",
+   "mode": "expert",
+   "wrong": "1. The built-in value is called 'platform default' (Integrations, Registry), 'DEFAULT' (setting rows), 'from built-in' (models). The platform's value is 'global default' (Integrations), 'GLOBAL' (badges, Rules), 'inherited' (Tools, search), 'inherited from platform' (rows). The project's own is 'this project', 'PROJECT', 'overridden here', 'set here'.\n2. 'platform default' and 'global default' stand under each other in one card and mean two different things.\n3. The pill 'this project' is orange on Integrations. Orange means 'needs you' in the palette rule, and the design gives the project layer blue, as the badges do.",
+   "propose": "Three words and three colours for all pages: 'built-in' (grey), 'platform' (grey outline), 'this project' (blue). One component draws them.",
+   "cause": "packages/web/src/pages/integrations/ProjectRoles.tsx:20-24 has its own words and :159 the tone 'ac' for the project; packages/web/src/pages/settings/ModelTable.tsx:113, packages/web/src/pages/tools/ProjectTools.tsx:126 and :295, packages/web/src/ui/SettingsSearch.tsx:111 and packages/web/src/ui/SettingField.tsx:1872 each write theirs. DESIGN.md section 4 (ProvenanceBadge: global tx3, project blue) is the rule to follow.",
+   "paths": [
+    "packages/web/src/pages/integrations/ProjectRoles.tsx",
+    "packages/web/src/pages/settings/ModelTable.tsx",
+    "packages/web/src/pages/tools/ProjectTools.tsx",
+    "packages/web/src/ui/SettingsSearch.tsx",
+    "packages/web/src/ui/SettingField.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conf/CONF-14a.png"
+   ],
+   "dup": "grepped provenance, inherited, platform default: no task. The DEFAULT badge itself is left alone (part 1 lists it as the owner's choice). Candidate PV.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONF-15",
+   "severity": "P3",
+   "title": "Settings on the phone: Settings has a list to pick a section, project Settings a sideways strip that shows 5 of 12",
+   "screen": "Settings and project Settings",
+   "path": "/projects/shop/settings, /settings",
+   "widths": "390",
+   "themes": "any",
+   "mode": "expert",
+   "wrong": "1. Settings picks the section in a select with every section in it. Project Settings uses a strip that shows General, Integrations, MCP, Skills and half of Prompts; the other seven sections and History are to the right, out of sight.\n2. The number of changed settings is '3 overrides' in one and a bare '1' in the other.\n3. Settings has a heading with the section's name, project Settings has none.",
+   "propose": "The same select on both pages ('General, 1 override'). It was made for exactly this reason in Settings.",
+   "cause": "packages/web/src/ui/ConfigEditor.tsx:55-59: phoneSelect is the picker made because a strip hid most sections (VM-732). GlobalSettings.tsx passes it, ProjectSettings.tsx:202 does not, and :212 shows the bare count.",
+   "paths": [
+    "packages/web/src/pages/settings/ProjectSettings.tsx",
+    "packages/web/src/ui/ConfigEditor.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conf/CONF-15a.png"
+   ],
+   "dup": "grepped section, strip, picker. VM-732 (done) fixed only the platform page. Candidate PN, corrected: at 768 px and wider both pages use the same list, the difference is on phones.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONF-16",
+   "severity": "P3",
+   "title": "Text links: about 20 links in 15 files are orange, all others are blue",
+   "screen": "Settings › Rules, Prompt builder, General; also Search, Inbox, Needs me, Runs, Nodes",
+   "path": "/settings?section=rules",
+   "widths": "any",
+   "themes": "any",
+   "mode": "expert",
+   "wrong": "In one card 'Prompt builder' is blue (Work cycle) and 'Model rules' orange (Models and effort). Rules links 'Prompt builder' in orange, Prompt builder links 'Rules' in orange, while 'All settings ›', 'History & undo' and 'Integrations › Notifications' are blue. Orange is the colour for the main action and for what needs the owner.",
+   "propose": "All text links blue. Orange only on buttons and on things that wait for the owner. A small lint rule or a shared TextLink keeps it so.",
+   "cause": "class text-ac with hover:underline, for example packages/web/src/pages/prompts/RulesPanel.tsx:80 and :197, packages/web/src/pages/prompts/PromptBuilder.tsx:175, 204, 270 and 305, packages/web/src/pages/settings/ModelTable.tsx:267, packages/web/src/pages/SearchPage.tsx:510. 176 other places use text-blue with hover:underline.",
+   "paths": [
+    "packages/web/src/pages/prompts/RulesPanel.tsx",
+    "packages/web/src/pages/prompts/PromptBuilder.tsx",
+    "packages/web/src/pages/settings/ModelTable.tsx",
+    "packages/web/src/ui/kit.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conf/CONF-16a.png",
+    ".playwright-mcp/looks-crops/conf/CONF-16b.png"
+   ],
+   "dup": "grepped link, colour, orange: no task. Shared with other areas: the lead may merge it. Candidate LK.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONF-17",
+   "severity": "P3",
+   "title": "Tools: each update repeats the same sentence, 'on demand' stands twice in every row, and project Tools explains one rule four times",
+   "screen": "Settings › Tools and project Settings › Tools",
+   "path": "/settings?section=tools",
+   "widths": "1280 and 390",
+   "themes": "any",
+   "mode": "expert",
+   "wrong": "1. 'policy notify · on pi5-master · checked 2 min ago · smoke-tested on install · running sessions keep their version' and 'pi5-master is unreachable' are printed under every waiting update.\n2. In the catalog 'on demand' stands under 'Version on nodes' and again beside the switch, on every row.\n3. While nothing is preinstalled, each group adds '0 of 5 on every node'.\n4. Project Tools says that runs get the every-node list plus their own tools in the intro and in the cards 'This project's tools', 'Nothing added' and 'From the platform'.",
+   "propose": "1. Say it once above the updates: 'Installs are smoke-tested, running sessions keep their version.' A row keeps name, old and new version, node and buttons.\n2. Leave the version cell empty when a tool is not installed, keep the word at the switch.\n3. Show a group's count only when it is not 0.\n4. One sentence on top of the project page; 'From the platform' appears when it has tools.",
+   "cause": "packages/web/src/pages/tools/HeldUpdates.tsx:110-111 builds the sentence per update; packages/web/src/pages/tools/ToolsSection.tsx:552-556 shows NodeVersions and the control's own label; packages/web/src/pages/tools/ProjectTools.tsx holds the four texts.",
+   "paths": [
+    "packages/web/src/pages/tools/HeldUpdates.tsx",
+    "packages/web/src/pages/tools/ToolsSection.tsx",
+    "packages/web/src/pages/tools/ProjectTools.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conf/CONF-17a.png"
+   ],
+   "dup": "grepped tools, updates, on demand: no task. The layout on tablets is CONF-01. Candidate ST.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONF-18",
+   "severity": "P3",
+   "title": "Settings search on the phone: every hit carries its own Open button on a line of its own, so four hits fill the screen",
+   "screen": "Settings and project Settings, search",
+   "path": "/settings?q=budget",
+   "widths": "390",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "'budget' finds more than nine settings. Each hit has the name, the group, the raw key, two lines of description and below it a button 'Open' of 44 px, which is about 125 px a hit. Four and a half hits fit on the screen.",
+   "propose": "The whole hit is the link, without a button. On phones: name and group on the first line, one line of description, no key. About 60 px a hit, so eight or nine fit.",
+   "cause": "packages/web/src/ui/SettingsSearch.tsx:95-131: the row is a column on phones and only the small 'Open' link leads anywhere.",
+   "paths": [
+    "packages/web/src/ui/SettingsSearch.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conf/CONF-18a.png"
+   ],
+   "dup": "grepped settings search, open button. VM-549 and VM-731 (done) built and polished it; no open task.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "CONF-19",
+   "severity": "P3",
+   "title": "Setup wizard: 'Continue' looks like the thing to do before an account is added, and three stacked buttons cover a quarter of the phone",
+   "screen": "First-run setup, steps 2, 3 and 5",
+   "path": "/ on a fresh install",
+   "widths": "390 and 1280",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. Step 2 'Add an AI account' with no account yet: the step's action is a small grey button in the text, while the orange 'Continue — first project' does the same as the 'Skip' beside it.\n2. On the phone Create project, Skip and Back are three full width buttons under each other and stay pinned: about 200 of 844 px. Most of the template choice is behind them.\n3. Step 3 on a laptop: two project sources share a row and 'Existing repository' stands alone on a second, twice as wide.\n4. Step 5 on the phone: 'Finish later' and 'Back' are large, the goal of the page, 'Start the first run', is a small button above them.",
+   "propose": "1. While there is no account, 'Add an AI account' is the orange button and only 'Skip' stands beside it; 'Continue' appears once an account exists.\n2. Phone: the main button at full width, Back and Skip as small text buttons on one line beside or under it (about 110 px).\n3. Three sources in one row of three.\n4. Give 'Start the first run' the place and size of the main button.",
+   "cause": "packages/web/src/auth/SetupWizard.tsx:404 (Continue on every step), :505 (the footer is flex-col-reverse on phones and sticky), :373 already counts Continue without an account as skipped.",
+   "paths": [
+    "packages/web/src/auth/SetupWizard.tsx",
+    "packages/web/src/pages/FirstProjectFields.tsx",
+    "packages/web/src/pages/ReadyCheck.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/conf/CONF-19a.png",
+    ".playwright-mcp/looks-crops/conf/CONF-19b.png"
+   ],
+   "dup": "grepped wizard, setup, skip. VM-1855 (done) counts Continue as skipped, VM-2524 and VM-2638 (open) are a reload and wrong texts.",
+   "regression_of": null,
+   "checked": true,
+   "not_duplicate": true
+  }
+ ],
+ "rejected": [
+  {
+   "candidate": "TH (Permissions, Jobs, Notifications, About, project MCP) and the header part of US",
+   "why": "Confirmed on screen and in the code, but the lead filed it during this review as VM-2737 with the same cause (VM-2064, text-start). Not written again."
+  },
+  {
+   "candidate": "PN at 768 px and wider",
+   "why": "Both Settings pages draw the same vertical list from 768 px up. Only the phone differs (CONF-15)."
+  },
+  {
+   "candidate": "SH 'the title up to four times'",
+   "why": "Corrected: 'Settings' twice and the section up to three times (CONF-07)."
+  },
+  {
+   "candidate": "AU, 'the empty Schedules section has its button in the card' for Settings",
+   "why": "In Settings both '+ Rule' and '+ Schedule' stand in the section heads. The project's Automation tab was not checked, it is another area."
+  },
+  {
+   "candidate": "GL, Glossary part",
+   "why": "Not in this area, not checked."
+  }
+ ],
+ "owner_choice": [
+  {
+   "what": "The DEFAULT badge on nearly every setting row in expert mode (DESIGN section 4 asks for it).",
+   "recommendation": "Show a badge only where a value differs from the default. On Settings › Advanced nearly every row carries it."
+  },
+  {
+   "what": "Permissions: about 100 rows by 8 roles, nearly every cell a bordered select that says 'allow' (DESIGN section 5 describes this matrix).",
+   "recommendation": "Open on 'Changed from default' when something was changed, and draw unchanged cells as plain text that turns into a select on a click."
+  }
+ ],
+ "covered": "Settings: General (Basic, Advanced to 6,000 of 20,071 px), Security, Permissions (matrix, sources, changed), Tools (three views, by node, drawer), Automations (menu, template, rule and schedule dialogs), Skills (new, override), Prompt builder, Rules, Templates (show), Notifications, Preview DNS, API tokens (create), Updates and backups (back up, delete), Diagnostics, About, unknown section, search with hits, unsaved-changes bar, revert and danger dialogs. Project Settings: all 12 sections and Advanced, dialogs for template, delete, archive, full access, test machines, add and edit repo, add secret. Usage (7 days, custom, tasks), Activity, Jobs with the drawer (running, failed), History (config, task, undo preview, revert). Setup wizard with all five steps and a wrong code, login with a wrong password. Light at 390, 768, 1280 and 1920 px in expert mode, plus 900, 1024 and 1180 px for Tools and Jobs. Simple mode at 1280 px for General, project General, Notifications, About, Usage, Activity, Jobs and at 390 px for General. Dark at 1280 px for nine screens: nothing wrong only in dark was seen.",
+ "not_covered": "Dark at 390 px and in dialogs. Simple mode at 768 and 1920 px. The rest of Advanced below 6,000 px. Settings › Secrets (not on this list, only seen in passing). The nixpkgs Update dialog, the reset dialog of a changed setting, the unsaved-changes question when leaving, usage per account and per model in detail, the wizard's dialogs for adding an account, a failed revert. Leads not confirmed, one look each: Settings › Permissions at 768 px shows 5 of 8 role columns without a sign that more follow; the rule and schedule dialogs are 860 px wide with every short field at full width; the job drawer leaves its lower half empty under a short log; project MCP prints '? 1 unchecked' over two lines and the same gitea sentence once per mode. Loading and error states (filed by the lead as VM-2738).",
+ "notes": "Side effect of this review: a script of mine switched master 3101 to simple mode from about 01:48:25 to 01:49:43 UTC and saved a global override of the skill chat-files. Both were undone, the lead was told at once and had the 66 affected 390 px expert screens retaken. History and Activity of 3101 keep the rows. All later writes went to the reviewer's own masters on 3107 and 3108."
+}

@@ -235,6 +235,11 @@ export const Account = named(
      * shows `not checked` instead of `ok` ({@link accountUnchecked}). A new credential clears it.
      */
     checked_at: Timestamp.nullable().optional(),
+    /**
+     * When the owner last replaced the credential or set the refused account back to ok (VM-2249); null = never. A
+     * session that started before it says nothing about the credential stored now.
+     */
+    credential_at: Timestamp.nullable().optional(),
   }),
   'A Claude or Codex login (SPEC §4.9)',
 );

@@ -1065,6 +1065,27 @@
       "when": 1797879027503,
       "tag": "0151_account_checked_at",
       "breakpoints": true
+    },
+    {
+      "idx": 152,
+      "version": "6",
+      "when": 1797995952228,
+      "tag": "0152_repo_remote_trusted",
+      "breakpoints": true
+    },
+    {
+      "idx": 153,
+      "version": "6",
+      "when": 1797999065088,
+      "tag": "0153_git_link_author_id",
+      "breakpoints": true
+    },
+    {
+      "idx": 154,
+      "version": "6",
+      "when": 1798004687803,
+      "tag": "0154_account_credential_at",
+      "breakpoints": true
     }
   ]
 }

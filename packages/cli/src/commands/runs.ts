@@ -1150,7 +1150,11 @@ export const runCommands: Command[] = [
       const id = (ctx.arg('id') as string | undefined) ?? ctx.io.env.VIBEM_RUN_ID;
       if (!id) throw new UsageError('no run: give its id or run inside a run ($VIBEM_RUN_ID)', ctx.command);
       const r = await ctx.call('pushRun', { params: { id } });
-      ctx.print(r, () => pushLines(r));
+      return ctx.printOutcome(
+        r,
+        r.repos.some((p) => p.status === 'error'),
+        () => pushLines(r),
+      );
     },
   },
   {

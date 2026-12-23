@@ -173,8 +173,15 @@ describe('node join and channel (task 30)', () => {
       name: 'pi-1',
       hello: nodeHello({ arch: 'arm64' }),
     });
-    expect(joined.node).toMatchObject({ name: 'pi-1', arch: 'arm64', status: 'ready', vibem_version: VERSION });
+    expect(joined.node).toMatchObject({ name: 'pi-1', arch: 'arm64', status: 'unreachable', vibem_version: VERSION });
     expect(joined.heartbeat_interval_ms).toBe(10_000);
+    // Not ready before its agent connected once (VM-2375), and no "Node is offline" item for a join.
+    const fresh = await t.call<Node>('GET', '/nodes/pi-1');
+    expect(fresh.body).toMatchObject({ status: 'unreachable', last_heartbeat: null });
+    expect(fresh.body.problems?.map((p) => p.title)).toEqual(['Never connected']);
+    const before = await t.call<{ items: Node[] }>('GET', '/nodes');
+    expect(before.body.items.map((n) => n.status)).toEqual(['unreachable']);
+    expect(t.db.repos.inbox.list({}).filter((i) => /is offline/.test(i.title))).toEqual([]);
     // Single use.
     await expect(
       joinMaster({ master: t.url, joinToken: jt.body.secret, name: 'pi-2', hello: nodeHello() }),
@@ -205,6 +212,7 @@ describe('node join and channel (task 30)', () => {
     const shown = await t.call<Node>('GET', `/nodes/${joined.node.id}`);
     expect(shown.body.last_heartbeat).toMatchObject({ cpu: 12, ram: { total_mb: 8000, free_mb: 5000 } });
     expect(shown.body.last_heartbeat?.at).toBeTruthy();
+    expect(shown.body.status).toBe('ready');
     const listed = await t.call<{ items: Node[] }>('GET', '/nodes');
     expect(listed.body.items.map((n) => n.name)).toEqual(['pi-1']);
     // Heartbeats do not bump the concurrency version.

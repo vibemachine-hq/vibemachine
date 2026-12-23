@@ -6,7 +6,18 @@ import { expect, loadMs, quiet, test, type Page } from './fixtures.js';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NODE_RUN_MODES } from '../packages/shared/src/schemas/node-settings-meta.js';
-import { watch, settle, check, api, LIVE_SHOP_RUN, SHOTS, base, type Item, freshNode } from './helpers.js';
+import {
+  accountAction,
+  watch,
+  settle,
+  check,
+  api,
+  LIVE_SHOP_RUN,
+  SHOTS,
+  base,
+  type Item,
+  freshNode,
+} from './helpers.js';
 
 /**
  * One step of a flow, isolated as a test of its own was: the routes it stubs end with it, and the next step starts
@@ -1076,9 +1087,10 @@ test(
           page.getByText('by priority, then headroom', { exact: true }).locator('visible=true'),
         ).toBeVisible();
         // What a provider window holds (VM-969): the seeded claude-max has its usage aligned with the provider's windows.
+        // In the bar's tooltip (VM-2781).
         await expect(
           page
-            .getByText(/holds about \$\d+/)
+            .getByTitle(/holds about \$\d+/)
             .locator('visible=true')
             .first(),
         ).toBeVisible();
@@ -1116,7 +1128,7 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
     await expect(page.getByText('claude · Max 20x').locator('visible=true').first()).toBeVisible();
     await expect(page.getByText('codex · subscription').locator('visible=true').first()).toBeVisible();
     await check(page, w, info, 'vm970-accounts-plan');
-    await page.getByRole('button', { name: 'Edit claude-max' }).locator('visible=true').first().click();
+    await accountAction(page, 'claude-max', 'Edit claude-max');
     const dialog = page.getByRole('dialog');
     const plan = dialog.getByLabel('Plan');
     await expect(plan).toHaveValue('');
@@ -1129,7 +1141,7 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
     const a = await api<{ plan: string; plan_source: string }>(page, '/accounts/claude-max');
     expect(a).toMatchObject({ plan: 'max_5x', plan_source: 'owner' });
     // Back to the login's plan (the seeded master has no node to report it again, so it stays unknown).
-    await page.getByRole('button', { name: 'Edit claude-max' }).locator('visible=true').first().click();
+    await accountAction(page, 'claude-max', 'Edit claude-max');
     await page.getByRole('dialog').getByLabel('Plan').selectOption('');
     await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
     await settle(page);
@@ -1158,7 +1170,7 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
         await settle(page);
         await expect(dotOf(page.locator('main'), claude.color).first()).toBeVisible();
         await expect(dotOf(page.locator('main'), codex.color).first()).toBeVisible();
-        await page.getByRole('button', { name: 'Edit claude-max' }).first().click();
+        await accountAction(page, 'claude-max', 'Edit claude-max');
         const dialog = page.getByRole('dialog');
         const swatches = dialog.getByRole('radiogroup', { name: 'Colour' });
         await expect(swatches.getByRole('radio')).toHaveCount(64);
@@ -1249,10 +1261,7 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
     });
     await page.goto(`${base()}/accounts`);
     await settle(page);
-    await page
-      .getByRole('button', { name: `Refresh limits of ${acc.name}` })
-      .filter({ visible: true })
-      .click();
+    await accountAction(page, acc.name, `Refresh limits of ${acc.name}`);
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByText('one tiny call')).toBeVisible();
     await check(page, w, info, 'accounts-refresh-confirm');
@@ -1318,11 +1327,7 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
         expect((await list()).map((a) => a.priority)).toEqual(before.map((_, i) => i));
         await check(page, w, info, 'accounts-priority-moved');
         // Edit › Priority: equal priorities share the work.
-        await page
-          .getByRole('button', { name: `Edit ${second.name}` })
-          .filter({ visible: true })
-          .first()
-          .click();
+        await accountAction(page, second.name, `Edit ${second.name}`);
         const dialog = page.getByRole('dialog');
         await expect(dialog.getByLabel('Priority')).toHaveValue('0');
         await dialog.getByLabel('Priority').fill('1');
@@ -1448,7 +1453,7 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
     await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click();
     // Re-login of the Claude account defaults to "Log in here"; closing a started login cancels it on the node.
     await settle(page);
-    await page.getByRole('button', { name: `Replace the credential of ${name}` }).click();
+    await accountAction(page, name, `Replace the credential of ${name}`);
     const relogin = page.getByRole('dialog');
     await expect(relogin.getByRole('radio', { name: 'Log in here (recommended)' })).toHaveAttribute(
       'aria-checked',

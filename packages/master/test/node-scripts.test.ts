@@ -140,4 +140,68 @@ describe('session secrets of a script (task 356)', () => {
     active.clear();
     expect(() => sessions.forRun('N1', 'S1', secure)).toThrow('not assigned to this node');
   });
+
+  describe('no node connected yet after the master started (VM-2261)', () => {
+    const start = (nodeReturnMs: number, over: { node?: string; signal?: AbortSignal } = {}) => {
+      const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+      const connected: Node[] = [];
+      const logs: string[] = [];
+      let untimed = 0;
+      const scripts = new NodeScripts({
+        repos: db.repos,
+        nodeReturnMs,
+        nodes: { connectedNodes: () => connected, protocolOf: () => 17, runScript: () => Promise.resolve(ok) },
+      });
+      const result = scripts.dispatch(
+        {
+          signal: over.signal ?? new AbortController().signal,
+          progress: () => undefined,
+          log: (l) => logs.push(l),
+          untimed: (wait) => {
+            untimed++;
+            return wait();
+          },
+        },
+        {
+          id: ID,
+          project_id: project.id,
+          command: 'true',
+          timeout_s: 60,
+          memory_mb: 512,
+          ...(over.node ? { node: over.node } : {}),
+        },
+      );
+      return { result, connected, logs, untimed: () => untimed };
+    };
+
+    it('waits for a node that is still away, outside the step timeout', async () => {
+      const pi = db.repos.nodes.create({ name: 'pi', arch: 'arm64' });
+      const h = start(60_000);
+      h.connected.push(pi);
+      expect((await h.result).node.id).toBe(pi.id);
+      expect(h.untimed()).toBe(1);
+      expect(h.logs.join('\n')).toContain('waiting for a node to reconnect');
+    });
+
+    it('fails at once when no node could come back: none, only a cordoned one, or not the named one', async () => {
+      await expect(start(60_000).result).rejects.toThrow('no connected node can run');
+      db.repos.projects.delete(db.repos.projects.list()[0]!.id);
+      const pi = db.repos.nodes.create({ name: 'pi', arch: 'arm64' });
+      db.repos.nodes.update(pi.id, { status: 'cordoned' });
+      db.repos.nodes.create({ name: 'laptop', arch: 'amd64' });
+      const h = start(60_000, { node: 'pi' });
+      await expect(h.result).rejects.toThrow('node pi is not connected');
+      expect(h.untimed()).toBe(0);
+    });
+
+    it('gives up when the time is over and when the run is cancelled', async () => {
+      db.repos.nodes.create({ name: 'pi', arch: 'arm64' });
+      await expect(start(300).result).rejects.toThrow('no connected node can run');
+      db.repos.projects.delete(db.repos.projects.list()[0]!.id);
+      const ac = new AbortController();
+      const h = start(60_000, { signal: ac.signal });
+      ac.abort('cancel');
+      await expect(h.result).rejects.toThrow('the job was cancelled');
+    });
+  });
 });

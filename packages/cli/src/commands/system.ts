@@ -127,7 +127,9 @@ export const systemCommands: readonly Command[] = [
       const s = (
         ctx.flag('cached') ? await ctx.call('getMasterUpdate', {}) : await ctx.call('checkMasterUpdate', {})
       ) as MasterUpdateStatus;
-      ctx.print(s, () => masterUpdateLines(s, !ctx.flag('no-notes')));
+      // --cached only shows the last check: showing that it failed is no failure.
+      const failed = !ctx.flag('cached') && s.error !== null;
+      return ctx.printOutcome(s, failed, () => masterUpdateLines(s, !ctx.flag('no-notes')));
     },
   },
   {

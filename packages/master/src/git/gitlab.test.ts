@@ -59,13 +59,16 @@ const ns: Record<string, Handler> = {
   'GET /api/v4/namespaces/tanuki': () => [200, { id: 3, full_path: 'tanuki', kind: 'user' }],
 };
 
-function provider(fetchFn: FetchLike, opts: { owner?: string | null; token?: string | null } = {}) {
+function provider(
+  fetchFn: FetchLike,
+  opts: { owner?: string | null; token?: string | null; mergeCheckMs?: number } = {},
+) {
   return new GitLabProvider({
     url: 'https://gitlab.example.com/',
     ...(opts.owner === null ? {} : { owner: opts.owner ?? 'acme/team' }),
     token: () => (opts.token === null ? undefined : (opts.token ?? TOKEN)),
     fetch: fetchFn,
-    mergeCheckMs: 2_000,
+    mergeCheckMs: opts.mergeCheckMs ?? 2_000,
   });
 }
 
@@ -246,12 +249,37 @@ describe('GitLabProvider (VM-16)', () => {
       expect(await provider(none.fetchFn).mergeBranch(input)).toEqual({ status: 'up_to_date' });
     });
 
+    it('a rule that forbids the merge is refused at once; a required pipeline after the wait (VM-2250)', async () => {
+      const no = { [`PUT ${P}/merge_requests/9/merge`]: () => [405, { message: '405 Method Not Allowed' }] as never };
+      const s = merging({ statuses: ['checking', 'not_approved'], extra: no });
+      expect(await provider(s.fetchFn).mergeBranch(input)).toEqual({
+        status: 'refused',
+        message: 'GitLab refused to merge vibem/run-1 into main: not approved (405): 405 Method Not Allowed',
+      });
+      // The run branch and the merge request stay.
+      expect(s.calls.some((c) => c.method === 'DELETE' || JSON.stringify(c.body ?? {}).includes('state_event'))).toBe(
+        false,
+      );
+      const ci = merging({ statuses: ['ci_must_pass', 'mergeable'] });
+      expect(await provider(ci.fetchFn).mergeBranch(input)).toMatchObject({ status: 'merged' });
+      const red = merging({ statuses: ['ci_must_pass'], extra: no });
+      expect(await provider(red.fetchFn, { mergeCheckMs: 0 }).mergeBranch(input)).toMatchObject({ status: 'refused' });
+    });
+
     it('reuses an open merge request for the same branches; a missing base is created at the head', async () => {
       const s = merging({
         statuses: ['mergeable'],
         extra: {
           [`POST ${P}/merge_requests`]: () => [409, { message: ['Another open merge request already exists'] }],
-          [`GET ${P}/merge_requests`]: () => [200, [{ iid: 9, web_url: 'u', title: 't', state: 'opened' }]],
+          // Other projects' requests for the same branch names lead the list (VM-2413; null = the fork is gone).
+          [`GET ${P}/merge_requests`]: () => [
+            200,
+            [
+              { iid: 11, title: 'fork', state: 'opened', source_project_id: 666, target_project_id: 1 },
+              { iid: 10, title: 'gone', state: 'opened', source_project_id: null, target_project_id: 1 },
+              { iid: 9, web_url: 'u', title: 't', state: 'opened', source_project_id: 1, target_project_id: 1 },
+            ],
+          ],
         },
       });
       expect(await provider(s.fetchFn).mergeBranch(input)).toMatchObject({ status: 'merged' });

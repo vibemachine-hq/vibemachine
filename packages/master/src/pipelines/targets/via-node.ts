@@ -24,7 +24,7 @@ import type { KeyScan } from '../../git/ssh.js';
 import type { PipelineStepContext, PipelineStepResult } from '../targets.js';
 import { penaltyHint, RETRY_DELAYS_MS } from './host-keys.js';
 import type { NodeTarget } from './node.js';
-import { parseOutputsText, shellQuote } from './shell.js';
+import { outputEndMarker, parseOutputsText, shellQuote } from './shell.js';
 
 export type NodeTransport = Pick<NodeTarget, 'runOnNode'>;
 
@@ -184,8 +184,8 @@ export function sshViaNodeScript(s: SshViaNodeSpec): string {
     `  [ "$vibem_wait" = 0 ] || { echo ${shellQuote(`vibem: ${hint}; connecting again in `)}"$vibem_wait s"; sleep "$vibem_wait"; }`,
     '  rm -f "$vibem_dd/seen" "$vibem_dd/rc"',
     `  { ssh ${opts} -- ${shellQuote(`${s.user}@${s.host}`)} ${remote} < "$vibem_dd/script" 2> "$vibem_dd/err"; echo $? > "$vibem_dd/rc"; } |`,
-    `    awk -v m=${shellQuote(s.marker)} -v o="$VIBEM_OUTPUT" -v s="$vibem_dd/seen" ` +
-      `'f { print >> o; next } { i = index($0, m); if (i) { if (i > 1) print substr($0, 1, i - 1); f = 1; printf "" > s; next } print; fflush() }'`,
+    `    awk -v m=${shellQuote(s.marker)} -v e=${shellQuote(outputEndMarker(s.marker))} -v o="$VIBEM_OUTPUT" -v s="$vibem_dd/seen" ` +
+      `'f == 1 { i = index($0, e); if (!i) { print >> o; next } if (i > 1) print substr($0, 1, i - 1) >> o; f = 2; next } f { print; next } { i = index($0, m); if (i) { if (i > 1) print substr($0, 1, i - 1); f = 1; printf "" > s; next } print; fflush() }'`,
     '  cat "$vibem_dd/err" >&2',
     '  vibem_rc="$(cat "$vibem_dd/rc" 2>/dev/null || echo 255)"',
     // The marker came: the remote command ran; its exit is the step's.

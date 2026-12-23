@@ -125,16 +125,28 @@ async function serve(
       ...(request.headers['git-protocol'] ? { GIT_PROTOCOL: String(request.headers['git-protocol']) } : {}),
     },
   });
+  // The backend may exit before it read the whole body: a write error on its stdin belongs to this request alone, its
+  // answer and exit code report the failure (as in the SSH bridge, VM-1158; VM-2276).
+  child.stdin.on('error', () => undefined);
   if (request.method === 'POST' && request.body && typeof (request.body as NodeJS.ReadableStream).pipe === 'function') {
-    (request.body as NodeJS.ReadableStream).pipe(child.stdin);
+    const body = request.body as NodeJS.ReadableStream;
+    body.pipe(child.stdin);
+    // Nobody reads the rest of the body then: drop it, or the client never finishes sending and misses the answer.
+    child.stdin.on('close', () => {
+      body.unpipe(child.stdin);
+      body.resume();
+    });
   } else child.stdin.end();
   let head = Buffer.alloc(0);
   let started = false;
+  /** Hands output on at the client's pace: the backend waits while the response is full. */
+  const send = (chunk: Buffer) => {
+    if (res.destroyed || res.write(chunk)) return;
+    child.stdout.pause();
+    res.once('drain', () => child.stdout.resume());
+  };
   child.stdout.on('data', (chunk: Buffer) => {
-    if (started) {
-      res.write(chunk);
-      return;
-    }
+    if (started) return send(chunk);
     head = Buffer.concat([head, chunk]);
     const end = head.indexOf('\r\n\r\n');
     if (end < 0) return;
@@ -150,7 +162,7 @@ async function serve(
       else headers[k] = v;
     }
     res.writeHead(status, headers);
-    res.write(head.subarray(end + 4));
+    send(head.subarray(end + 4));
   });
   child.on('error', () => {
     if (!res.headersSent) res.writeHead(500);
@@ -164,6 +176,8 @@ async function serve(
   // The client went away (or the response is done): never leave a backend behind.
   res.on('close', () => {
     if (child.exitCode === null) child.kill('SIGTERM');
+    // No drain comes any more: read what is left, or the child never closes and a push is not reported.
+    child.stdout.resume();
   });
 }
 

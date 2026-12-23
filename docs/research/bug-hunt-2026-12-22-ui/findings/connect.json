@@ -1,0 +1,375 @@
+{
+ "area": "connect",
+ "findings": [
+  {
+   "id": "CO1",
+   "title": "Integrations > Git > Add integration: the name the dialog suggests for Gitea ('gitea') is always refused, after the form is filled in",
+   "severity": "P3",
+   "screen": "Integrations > Git > Add integration (/integrations/git)",
+   "mode": "expert",
+   "steps": "1. Integrations > Git > Add integration. 2. Provider: Gitea. The name field is prefilled with 'gitea' and shows no problem. 3. Fill in URL and token, press Add.",
+   "expected": "A suggested name that can be saved (the same form's error proposes one: gitea-<host>), or the name field marks 'gitea' as reserved before saving, as the + Provider dialog does.",
+   "actual": "HTTP 409 'Git provider name gitea is reserved for the Gitea configured by the environment (VIBEM_GITEA_URL); choose another name' as the last line of the long dialog; the Name field at the top is not marked. It happens on every master without VIBEM_GITEA_URL too, so the default flow for Gitea always fails once. Seen once in the browser (1280, expert); the refusal does not depend on state according to the code.",
+   "cause": "packages/web/src/pages/integrations/model.ts suggestName() returns the provider id and nameProblem() does not know the reserved names; packages/master/src/git/providers.ts:258-264 reserves none/builtin/gitea always. GitSettings.tsx has RESERVED_PROVIDER_NAMES for its own dialog only. IntegrationsPage.tsx shows the 409 (details.field = name) only in saveRest at the bottom.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/connect/gitadd-1280-light-gitea-after.png",
+    ".playwright-mcp/hunt/shots/connect/co1rep-390-light-refused.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/integrations/model.ts",
+    "packages/web/src/pages/integrations/IntegrationsPage.tsx"
+   ],
+   "dup": "checked: nothing similar",
+   "regression_of": null,
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280",
+    "390"
+   ]
+  },
+  {
+   "id": "CO2",
+   "title": "Integrations > Git: a provider added with 'Add integration' does not appear until the page is reloaded, and the failed-test dialog sends the owner to a card that does not exist",
+   "severity": "P3",
+   "screen": "Integrations > Git (/integrations/git)",
+   "mode": "expert",
+   "steps": "1. Integrations > Git > Add integration, Gitea with a new name, URL and a token whose test fails (or passes). 2. Done. 3. Look at the Git providers list. 4. Reload. 5. Remove the provider in the Git providers list and look at the tab's count.",
+   "expected": "The new provider is in the Git providers list at once; the text names the place where it can be edited. After removing, the count of the tab goes down.",
+   "actual": "The tab count rises (Git 3) but the list still has the old rows and no card appears; only a reload shows the provider. The dialog says 'its card shows the problem until a test passes, and Edit on the card fixes it', but a Gitea added here never gets a card. In the other direction, after Remove in the list the tab goes on counting the removed one until a reload. The missing row was seen twice (1280 light, 390 dark), the stale count after Remove once (390 dark).",
+   "cause": "packages/web/src/pages/integrations/IntegrationsPage.tsx save.onSuccess invalidates INTEGRATIONS_KEY and SECRETS_KEY but not GIT_PROVIDERS_KEY / GIT_PROVIDER_KEY (ui/git.ts); packages/web/src/pages/settings/GitSettings.tsx refresh() (used by delete) invalidates only the git keys, not INTEGRATIONS_KEY. cardsFor()/needsIntegrationCard() (model.ts:107) leave out mirrored Gitea rows, the afterSave text assumes a card.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/connect/gitadd2-390-dark-after.png",
+    ".playwright-mcp/hunt/shots/connect/gitadd2-390-dark-saved.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/integrations/IntegrationsPage.tsx",
+    "packages/web/src/pages/settings/GitSettings.tsx"
+   ],
+   "dup": "checked: nothing similar (VM-1038 moved the panel here)",
+   "regression_of": null,
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "viewports": [
+    "1280",
+    "390"
+   ]
+  },
+  {
+   "id": "CO3",
+   "title": "Integrations > Git: a provider whose token cannot push or merge is shown as green 'reachable', also after Test, while the inbox says it lacks a scope",
+   "severity": "P2",
+   "screen": "Integrations > Git > Git providers (/integrations/git)",
+   "mode": "expert",
+   "steps": "1. Add a Gitea whose token is read-only (GET /user works, writes answer 403 'required scope(s): [write:repository]'). 2. Reload: its row has no warning. 3. Press Test in the row.",
+   "expected": "The row shows that the token cannot push or merge (yellow 'missing scope write:repository'), like the integration's own test and health (degraded) say; VM-2187 promised this.",
+   "actual": "The row shows nothing before Test and green 'reachable' plus green 'reachable - v1.23.4 - regular token' after it, while GET /integrations/<name> has health degraded with push/merge missing write:repository and the inbox has 'Integration gitea-hunt lacks a scope'. The row without a warning was seen at 1280 and 390, the green Test result twice (1280). Not tried: what a run does with this provider.",
+   "cause": "packages/web/src/pages/settings/GitSettings.tsx ProvidersCard shows only g.last_check of the legacy provider check (server and user reachable); the mirrored integration's health/capabilities (mirrorOf() is at hand in the same component) are never read. CheckPill knows missing scopes only from the error text of that check.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/connect/gitrow-1280-light-rowtested.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/GitSettings.tsx"
+   ],
+   "dup": "checked: VM-2187 (done) added 'missing scope' for refused checks only",
+   "regression_of": null,
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "viewports": [
+    "1280",
+    "390"
+   ]
+  },
+  {
+   "id": "CO4",
+   "severity": "P2",
+   "title": "MCP server drawer: saving any edit rewrites what the form cannot show: an argument with a line break is split into several, and a binary install loses its checksums, so its Save is refused",
+   "screen": "Integrations > MCP > a server (/integrations/mcp)",
+   "steps": "1. Add a server through the API or CLI with args [\"-c\", \"set -e\\nexec node server.js\", \"\"]. 2. Integrations > MCP, open it, change only the description, Save. 3. Do the same with a server whose install is {kind: binary, package, version, sha256, member}.",
+   "expected": "Fields the user did not touch stay as they are; Save is disabled until something changes.",
+   "actual": "Step 2: stored args become [\"-c\", \"set -e\", \"exec node server.js\"], so the server no longer starts; the empty argument is gone too. Step 3: Save is always refused with 'Install binary needs sha256 (per arch) or a checksums URL.', which the form has no field for, so a binary server cannot be edited in the UI at all. In both cases Save is enabled right after opening, without any change.",
+   "cause": "packages/web/src/pages/mcp/model.ts fields(): args are joined and split by line and filtered (Boolean), install is rebuilt from kind, package and version only (sha256, checksums, arch, os, member dropped); patchBody() then sees a difference and sends both.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/mcp-args-edit.png",
+    ".playwright-mcp/hunt/shots/mcp-bin-saved.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/mcp/**"
+   ],
+   "dup": "vibem task similar --all: nothing on it. The same class as VM-2580 and VM-2582 (pipeline editor).",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "CO5",
+   "severity": "P3",
+   "title": "MCP server drawer: a secret typed under 'Add a secret variable' but not added with its own button is dropped by Save without a word",
+   "screen": "Integrations > MCP > a server or Add server (/integrations/mcp)",
+   "steps": "1. Open a server, click Add a secret variable, type the name API_KEY and paste a value. 2. Do not click 'Add environment variable'; change the description too (without another change Save stays disabled, also without a word) and click Save at the bottom.",
+   "expected": "Save adds the filled-in secret, or stops and points at it.",
+   "actual": "The drawer closes as saved. The server has no API_KEY and the vault has no secret; nothing says so. The next check or run fails for a missing key.",
+   "cause": "packages/web/src/pages/mcp/McpDrawer.tsx PasteSecret keeps the name and value in its own state until its Add button is clicked; the drawer's submit does not look at it.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/mcp-secret-typed.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/mcp/**"
+   ],
+   "dup": "vibem task similar --all: nothing on it.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "CO6",
+   "severity": "P3",
+   "title": "Project settings > MCP: of two switches clicked quickly one after the other only the first is saved, the second is refused with a version conflict and jumps back",
+   "screen": "Project > Settings > MCP (/projects/<slug>/settings?section=mcp)",
+   "steps": "1. Open the matrix 'MCP servers per mode'. 2. Click two switches right after each other, for example fetch in merge, then fetch in test. 3. Look at the switches and at the stored settings.",
+   "expected": "Both choices are saved, or the second switch stays locked until the first save is really done.",
+   "actual": "PATCH /projects/:id/config of the second click answers 409. The first switch is on, the second one is off again, and only the first is stored. The page shows the error only under the table, below the visible part at 1280 x 860. Seen twice with other switches; one click at a time works.",
+   "cause": "packages/web/src/pages/mcp/ProjectMcp.tsx: the switches are disabled only while save.isPending, and onSettled does not return the invalidateQueries() promise, so the save counts as done before the new config version is loaded and the next click sends the old one as ifVersion. Rules had the same bug (VM-1987) and wait for the reload now.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r5-proj-mcp-409.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/mcp/ProjectMcp.tsx"
+   ],
+   "dup": "vibem task similar --all: nothing about this page. Same cause as VM-1987 (done, Rules).",
+   "not_duplicate": true,
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "CO7",
+   "severity": "P3",
+   "title": "Add a notification channel, ntfy: a wrong topic is refused with a raw pattern, an empty one with 'Settings.topic is not set'; the form marks nothing",
+   "screen": "Integrations > Notifications > Add (/integrations/notifications)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Integrations > Notifications > Add, provider ntfy. 2. Topic 'my topic!', Add. 3. Empty the topic, Add.",
+   "expected": "A sentence at the Topic field: which characters are allowed (letters, digits, - and _, at most 64), and that the topic is required.",
+   "actual": "'Invalid string: must match pattern /^[-_A-Za-z0-9]{1,64}$/.' and 'Settings.topic is not set'. The Topic field is not marked as required and gets no error of its own.",
+   "cause": "packages/master/src/integrations/notify-ntfy.ts:127 has the pattern without a message of its own, and the dialog (packages/web/src/pages/integrations/IntegrationsPage.tsx) shows the master's text as it comes.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/ntfy-bad-topic-1280-dark.png",
+    ".playwright-mcp/hunt/shots/ntfy-empty-topic-1280-dark.png"
+   ],
+   "paths": [
+    "packages/master/src/integrations/notify-ntfy.ts",
+    "packages/web/src/pages/integrations/IntegrationsPage.tsx"
+   ],
+   "not_duplicate": true,
+   "dup": "A suspicion of the second run, seen again at 1280 dark. VM-1250 (done) was about other texts of the same dialog."
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "CO8",
+   "title": "Notification channel saved with 'Add anyway': the promised step 'After Add you pick the events it gets' never comes, so the channel gets nothing",
+   "screen": "Integrations > Notifications > Add",
+   "steps": "1. Add an ntfy channel whose server does not answer just now (http://127.0.0.1:9). 2. Test connection fails. 3. Press Add anyway.",
+   "expected": "The step where the events are ticked follows, as the first line of the dialog says and as it does after a test that passed. The events do not depend on whether the server answers now.",
+   "actual": "The dialog closes. The channel is routed to nothing; only 'Used by: not routed' far down on its card says so. When the server is back it still stays silent.",
+   "cause": "packages/web/src/pages/integrations/IntegrationsPage.tsx:790: setRouteStep only runs when test.ok; the next line closes the dialog when the draft test had failed.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p15-add-anyway-before-phone.png",
+    ".playwright-mcp/hunt/shots/p15-add-anyway-after-phone.png",
+    ".playwright-mcp/hunt/shots/p15-add-anyway-after-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/integrations/IntegrationsPage.tsx"
+   ],
+   "dup": "VM-2194 (done) built the routing step."
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "CO9",
+   "title": "Integrations: with more than 50 projects a card says 'Used by -' and Remove says 'No project uses it' for an integration that a later project uses",
+   "screen": "Integrations > any tab (tried on Registry), card and Remove dialog",
+   "steps": "1. Have 54 projects. 2. Add an integration (late-reg) and set it as the registry of the last project. 3. Open Integrations > Registry and look at its card. 4. Press Remove, then Remove again in the dialog.",
+   "expected": "The card and the dialog name the project, as they do for one of the first 50.",
+   "actual": "The card says 'Used by -', the dialog says 'No project uses it. Nothing on the ... side is touched.' The second press is refused: 'Integration late-reg is used by project many-49 (registry): change those roles first.' Both sentences are then in the same dialog. Nothing is lost, because the master refuses.",
+   "cause": "packages/web/src/pages/integrations/IntegrationsPage.tsx:119 and :152 read the roles of projects.slice(0, 50) only, and usedBy() treats the others as not using it.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p15-usedby-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-usedby-phone.png",
+    ".playwright-mcp/hunt/shots/p15-usedby-remove-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-usedby-remove-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/integrations/IntegrationsPage.tsx"
+   ],
+   "dup": "VM-2560 (Remove of an integration in use is always refused) and VM-2562 (a pipeline's deploy target shows 'Used by -') have other causes.",
+   "not_duplicate": "other cause: only the first 50 projects are asked"
+  },
+  {
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "severity": "P2",
+   "id": "CO10",
+   "title": "Integrations > Deploy: no deploy target can pass its test ('No adapter for provider portainer ... yet'), so a working target stands as 'failing' with a health alert that cannot be cleared",
+   "screen": "Integrations > Deploy (/integrations/deploy), Add and Test; Needs me, Dashboard",
+   "steps": "1. Integrations > Deploy > Add, provider Portainer (or Docker host, Kubernetes, SSH host), fill in address and token. 2. Test connection. 3. Add anyway. 4. Edit the card, change its projects, Save (this tests again), or press Test. 5. Look at the card, Needs me and the Dashboard.",
+   "expected": "The test reaches the target with its credential, as pipelines do. As long as there is no test for a provider, the page says so in plain words and does not count it as a failure.",
+   "actual": "The test never contacts the target; it always answers 'No adapter for provider portainer on this master yet (planned in the integrations milestones)', and the button becomes 'Add anyway'. The card first reads 'degraded', after the second test 'failing', the inbox gets 'Integration port-x is failing' and the Dashboard lists it as an open cause. No change to the card can make it pass. All four providers of the Deploy tab answer the same; the other providers tried have a test.",
+   "cause": "packages/master/src/integrations/service.ts:1493-1504 (runTest) records ok: false when the provider has no adapter, and no adapter exists for docker, kubernetes, portainer and ssh, although pipelines have used these targets since VM-849 to VM-851 and VM-1157. The decision of 2026-12-06 (VM-817) lets such rows be recorded and says they get no health checks; the result of a manual test still changes their health.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p17-add-deploy-desktop.png",
+    ".playwright-mcp/hunt/shots/p17-add-deploy-phone.png",
+    ".playwright-mcp/hunt/shots/p17-deploy-failing-desktop.png",
+    ".playwright-mcp/hunt/shots/p17-deploy-failing-phone.png"
+   ],
+   "paths": [
+    "packages/master/src/integrations/service.ts",
+    "packages/web/src/pages/integrations/IntegrationsPage.tsx"
+   ],
+   "dup": "VM-2393 is about registries, VM-2562 about Used by and Remove of deploy targets.",
+   "not_duplicate": "The similar ones are about registries (VM-2393) and about Used by and Remove (VM-2562), not about the test of deploy targets"
+  },
+  {
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "severity": "P3",
+   "id": "CO11",
+   "title": "Integrations > Trackers: a Jira tracker without a project key tests as 'Works' and shows green 'ok', although it can read no issue; the card does not say why its capability pills are yellow",
+   "screen": "Integrations > Trackers (/integrations/trackers)",
+   "steps": "1. Trackers > Add, provider Jira, address and token, leave Project key empty. 2. Test connection, Add. 3. Look at the card and tick 'Issue source'.",
+   "expected": "The test and the card say that no project key is set, at least once the tracker is used as an issue source.",
+   "actual": "The test says 'Works - as Hunt' with 'issues.read X' below it; the reason 'no project key set (setting project)' is only a tooltip, which a phone does not show. The card reads 'ok' and 'Last test ok', with yellow pills issues.read, labels and webhooks and no reason, not even as a tooltip. 'Issue source' can be ticked without a word. Labels and webhooks are yellow too, although the master means 'not used' there.",
+   "cause": "packages/web/src/pages/integrations/IntegrationsPage.tsx:381 puts only missing_scopes into the title of a pill and drops the detail the master sends (packages/master/src/integrations/tracker-jira.ts:531). The test summary counts only capabilities a role needs (packages/web/src/ui/connectionTest.ts:58), and issues.read of a tracker is not among those that failed it. A repo can set its own project key, so an empty key alone may be meant.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p17-jira-dialog-desktop.png",
+    ".playwright-mcp/hunt/shots/p17-jira-dialog-phone.png",
+    ".playwright-mcp/hunt/shots/p17-jira-role-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/integrations/IntegrationsPage.tsx",
+    "packages/web/src/ui/connectionTest.ts",
+    "packages/master/src/integrations/tracker-jira.ts"
+   ],
+   "dup": "VM-2516 is the same class for git providers (missing scopes shown green).",
+   "not_duplicate": "VM-2516 is about scopes of git providers; this is a missing setting of a tracker whose reason is dropped"
+  },
+  {
+   "id": "CO12",
+   "severity": "P3",
+   "title": "MCP server > Install on nodes: the button says 'Install queued' for ever, also when the job failed at once; with no node connected it is offered although it can only fail",
+   "screen": "Integrations > MCP > a server (/integrations/mcp)",
+   "steps": "1. A master whose only node is not connected. 2. Integrations > MCP, open 'fetch' (installed with uvx). 3. Press 'Install on nodes'. 4. Look at Activity > Jobs.",
+   "expected": "The drawer says that the install failed and why, or at least links to its job; without a connected node the button is disabled with the reason, as 'Check now' right below it is.",
+   "actual": "The button changes to 'Install queued' and stays so until the drawer is closed. The job mcp_install failed within a second with 'no node is connected'. Nothing in the drawer or the table says so; only the Jobs page does. 'Check now' in the same box is disabled with 'No node is connected'. With a connected node the outcome is not shown either (read in the code).",
+   "cause": "packages/web/src/pages/mcp/McpDrawer.tsx:149 and :473: the label is taken from install.isSuccess, which only means that the job was accepted (202); the job id of the answer is not used, and the button does not look at noNode.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/mcp-install-desktop.png",
+    ".playwright-mcp/hunt/shots/mcp-install-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/mcp/McpDrawer.tsx"
+   ],
+   "dup": "VM-2709 is the state 'installing' in the tool lists, from another read; this is the button of the MCP drawer.",
+   "not_duplicate": "VM-2709 is about the tool lists of Settings > Tools; this is the MCP drawer's own button",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
+  }
+ ],
+ "suspicions": [],
+ "covered": [
+  "Integrations: all eight tabs loaded at 1280 light and 390 dark, expert mode: overflow and raw-text heuristics and console clean; screenshots looked at only for Git (1280), Registry (1280) and AI (1280, 390)",
+  "Integrations > Git > Add integration with a Gitea stand-in (1280 light, partly 390 dark): test 401, missing scopes, edited after and during a test, double click on Test and Add, 409 on save, failed test after save, Remove from the Git providers list",
+  "Integrations > Notifications: ntfy add with stand-in (1280 light), routing step, failed and sent test message, Settings > Notifications table afterwards",
+  "Add dialogs of Registry (Harbor), Notifications (ntfy, Email, Telegram, Matrix), Trackers, Deploy, Secrets: text of the empty form read at 1280 dark, not submitted",
+  "Fourth run: Integrations > MCP, edit drawer with multi-line arguments, a binary install and a pasted secret (1280 light, expert); code of the catalog, drawer, import and project matrix read",
+  "Fifth run (1280): MCP import with broken JSON, secrets and skipped servers, Check, Delete with its secret, project matrix",
+  "Sixth run: adding a notification channel (test-only provider) with its routing step, provider switch in the add dialog, Add dialogs of Deploy, Trackers and Registry (opened and read), MCP Check all without a node",
+  "Eighth run: Add dialogs of Trackers, Deploy, Registry and Secrets opened; switching the sign-in method and the provider with a typed token (kept for the method, dropped for another provider)",
+  "Fifteenth run: notification channel with Add, Add anyway and the routing step; integrations with 54 projects",
+  "Seventeenth run: a Jira tracker, a Portainer target and an OCI registry added, tested, edited and compared before and after (a stub as the server); the Jira card used as issue source"
+ ],
+ "not_covered": [
+  "Simple mode: nothing checked",
+  "SSH key field, host key trust, Test access, Add repo, repo settings, New project (VM-2176, VM-2185)",
+  "Install webhooks and deliveries on Repos & Git (VM-2195)",
+  "Container registry card actions and test (VM-2191), only the page seen",
+  "Secrets sections global and per project, deletion with users, 'needs secret X' (VM-2190)",
+  "AI accounts: Check login, add account dialogs, model pickers, pool order, menus (VM-2209, VM-2218, VM-2189)",
+  "MCP: add, test, edit, import (VM-2186)",
+  "Nodes: Add node, join tokens, list, node page cards, macOS card, cordon, drain, remove (VM-2196, VM-2170)",
+  "Integrations: edit, rename, enable switch and delete on a card, roles, issue intake, secrets integration refs, + Provider dialog",
+  "Error answers 500 and slow of the save calls; 400 seen only for the ntfy topic, 409 only for the Gitea name",
+  "Fourth run: MCP Check, Install, Import, Delete, rename and the project matrix in the browser",
+  "Fifth run: MCP Check all, install; model pickers, Check login, add dialog of Notifications"
+ ]
+}

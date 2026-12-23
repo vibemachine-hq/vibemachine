@@ -34,9 +34,9 @@ export interface AccountAdapterOptions {
    * The provider refused the account's API key on a Test (401/403, VM-1351): the account turns `invalid` like after a
    * refused run, so its integration health stays failing until a fresh key is stored.
    */
-  refused?: (accountId: string, reason: string) => void;
+  refused?: (accountId: string, reason: string, key: string) => void;
   /** The provider accepted the account's API key on a Test (VM-2189): the account is checked (`checked_at`). */
-  accepted?: (accountId: string) => void;
+  accepted?: (accountId: string, key: string) => void;
 }
 
 export type AiProvider = 'claude' | 'codex';
@@ -117,8 +117,9 @@ export class AccountIntegrationAdapter implements IntegrationAdapter {
         reachable = models.reachable;
         caps.push(cap('models', models.ok, models.detail));
         if (!models.ok) errors.push(models.detail ?? 'model list refused');
-        if (models.refused && account?.secret) this.opts.refused?.(account.id, models.detail ?? 'API key refused');
-        if (models.ok && account?.secret) this.opts.accepted?.(account.id);
+        if (models.refused && account?.secret)
+          this.opts.refused?.(account.id, models.detail ?? 'API key refused', cfg.auth.secret);
+        if (models.ok && account?.secret) this.opts.accepted?.(account.id, cfg.auth.secret);
       }
     } else if (!account) {
       errors.push('a subscription is checked on a node: add it, then log in with vibem account login');

@@ -24,7 +24,7 @@ import {
 import { FoldVertical, Loader2, Moon, Pencil, RotateCcw, Square } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
-import { useEventListener } from '../../lib/events.js';
+import { isRunStream, useEventListener } from '../../lib/events.js';
 import {
   buildBlocks,
   compactionsOf,
@@ -244,7 +244,7 @@ export function ControllerChat({
       void qc.invalidateQueries({ queryKey: ['nodes', 'detail', run.node_id] });
       return;
     }
-    if (!e.type.startsWith('run.') || e.type === 'run.event') return;
+    if (!e.type.startsWith('run.') || isRunStream(e.type)) return;
     if (projectId && e.project_id !== projectId) return;
     void qc.invalidateQueries({ queryKey });
     if (run) void qc.invalidateQueries({ queryKey: inputsKey(run.id) });

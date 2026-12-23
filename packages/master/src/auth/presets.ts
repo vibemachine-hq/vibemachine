@@ -70,7 +70,7 @@ const INLINE_CAPABILITIES: Record<ControllerRole, readonly string[]> = {
   project_controller: ['repos.edit', 'runs.start', 'projects.delete_own'],
 };
 
-/** Path heads whose `:id` names a project object (`resolveTarget`): calls the route guard confines to a project. */
+/** Path heads whose `:id` names a project object (`resolveTargets`): calls the route guard confines to a project. */
 const PROJECT_HEADS = new Set([
   'projects',
   'tasks',

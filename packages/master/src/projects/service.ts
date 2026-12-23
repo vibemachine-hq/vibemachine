@@ -240,7 +240,9 @@ export class ProjectService {
       if (trusted && r.remote && (await providerHosts(provider.git, r.remote))) hosted.add(r.name);
     }
     if (input.key_prefix && projects.list().some((p) => p.key_prefix === input.key_prefix)) {
-      throw HttpError.conflict(`key prefix ${input.key_prefix} is already used by another project`);
+      throw HttpError.conflict(`key prefix ${input.key_prefix} is already used by another project`, {
+        field: 'key_prefix',
+      });
     }
 
     // Reserve slug, key prefix and repo rows first (synchronous transaction), then talk to the git provider.
@@ -259,7 +261,12 @@ export class ProjectService {
       for (const r of planned) {
         const { provision: _provision, ...rest } = r;
         // Hosted owner-given remotes keep provider access; provisioned repos get it below (task 414).
-        repos.create({ ...stripUndefined(rest), project_id: p.id, provider_access: hosted.has(r.name) });
+        repos.create({
+          ...stripUndefined(rest),
+          project_id: p.id,
+          provider_access: hosted.has(r.name),
+          remote_trusted: trusted,
+        });
       }
       return p;
     });
@@ -280,7 +287,7 @@ export class ProjectService {
           const remoteName = remote.name;
           provisioned.push(remoteName);
           const row = repos.getByName(project.id, r.name);
-          if (row) repos.update(row.id, { remote: remote.cloneUrl, provider_access: true });
+          if (row) repos.update(row.id, { remote: remote.cloneUrl, provider_access: true, remote_trusted: true });
           const history = opts.history?.get(r.name);
           if (history) await history(remote.cloneUrl, git);
           else if (r.role === 'workspace') {
@@ -388,7 +395,7 @@ export class ProjectService {
     return this.atomic(() => {
       for (const r of rows) {
         if (r.role === 'workspace' && remote) {
-          repos.update(r.id, { remote, provider_access: true, credential: null });
+          repos.update(r.id, { remote, provider_access: true, remote_trusted: true, credential: null });
         } else {
           repos.delete(r.id);
         }

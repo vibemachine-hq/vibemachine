@@ -1,0 +1,635 @@
+[
+ {
+  "id": "U1",
+  "title": "Project settings: edit the description, priority and definition of done, choose the key prefix of a new project, and mark a project done",
+  "priority": 1,
+  "need": "The owner of a project wants to change what it is for, how urgent it is against other projects and when it counts as finished, and close it when it is.",
+  "today": "Only the name can be changed (Project settings > General > Project shows Name, Slug, Status, Created). The definition of done is shown nowhere. Commands: `vibem project set <slug> --description --priority --dod`, `vibem project new --key-prefix`, `vibem project done`. Seen on a throwaway master.",
+  "place": "Project settings > General > Project: Description (multi-line), Priority and Definition of done beside Name. New project dialog: Key prefix under \"More options\", filled with the prefix the master would take. Danger zone, beside Archive: \"Mark as done\"; a done project gets \"Reopen\" where an archived one has Unarchive.",
+  "api": "Exists: PATCH /projects/:id {name, description, priority, definition_of_done} (If-Match), POST /projects {key_prefix}, POST /projects/:id/done, POST /projects/:id/resume.",
+  "mode": "description, definition of done and \"Mark as done\" in both modes; priority and key prefix in expert mode",
+  "acc": [
+   "The three fields can be edited and are saved together; a version conflict shows the newer values and loses nothing typed",
+   "The description and definition of done show line breaks and non-Latin text as typed",
+   "A new project can get its own key prefix; a taken or invalid prefix is refused at the field with the reason",
+   "A project can be marked done after a confirmation that says what stops (runs, schedules), and made active again",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states",
+   "e2e: one test.step in e2e/screens-project.spec.ts at 1280 and 390 px: edit description and definition of done, reload, both are still there"
+  ],
+  "paths": "packages/web/src/pages/settings/ProjectSettings.tsx,packages/web/src/pages/ProjectPage.tsx,packages/web/src/pages/ProjectsPage.tsx,packages/web/src/pages/FirstProjectFields.tsx",
+  "deps": [],
+  "size": "M"
+ },
+ {
+  "id": "U2",
+  "title": "Diagnostics: do the fix of a failing self-test check with a button instead of a printed command",
+  "priority": 1,
+  "need": "When a check fails, the owner wants to repair it where it is shown.",
+  "today": "The checks print commands. Seen on a throwaway master: \"Fix: Log in again on that node: vibem account login codex-pi --node pi5-master, then vibem account set codex-pi --state ok --node pi5-master\". Other fixes name `vibem node gc`, `node uncordon`, `node rm`, `node token create`, `secret set`, `job ls`, `job cancel`, `run show`, `run log`, `account check`, `backup`, `diag inspect`, `diag fix`. The Edit account dialog has no way to set a login back to ok.",
+  "place": "Settings > Diagnostics and the self-test card of the node page: every fix gets a button that does it (Uncordon, Check login, Back up now) or a link that opens the right page and dialog (log in again on that node, replace the secret, the job, the run). The command stays as a copyable second line in expert mode. Accounts: \"Mark as working again\" for a login marked invalid, per node.",
+  "api": "Exists for every action except the fix itself: DoctorCheck gets an optional `action {kind, params}` next to its fix text, so the web UI needs no parsing. PATCH /accounts/:id already takes {state: \"ok\", node}.",
+  "mode": "both modes (the command line only in expert mode)",
+  "acc": [
+   "Every fix text in packages/master/src/doctor that names a `vibem` command has an action or a documented reason why not (vibem-master commands: the master is down)",
+   "A test fails when a new fix text names a `vibem` command without an action",
+   "After the action the check runs again and shows its new state",
+   "The Accounts page can set a login back to ok, for one node or all, with a warning that a really broken login fails again",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states",
+   "e2e: one test.step in e2e/screens-settings.spec.ts at 1280 and 390 px: a failing check opens the right dialog from its button"
+  ],
+  "paths": "packages/master/src/doctor/**,packages/web/src/pages/settings/DiagnosticsSettings.tsx,packages/web/src/pages/AccountsPage.tsx",
+  "deps": [],
+  "size": "L"
+ },
+ {
+  "id": "U3",
+  "title": "Diagnostics: read the master's own log (level filter, live, download)",
+  "priority": 1,
+  "need": "When something goes wrong on the master, the owner wants to see its log without a shell on the machine.",
+  "today": "`vibem system logs [--level] [--follow]` or `docker logs vibem-master-1`. The node page has a Logs tab for the node agent; the master has none.",
+  "place": "Settings > Diagnostics: a \"Master log\" card with the same controls as the Logs tab of a node (NodeLogsCard: all / warnings and errors / errors, Live, download). Reuse that component.",
+  "api": "Exists: GET /system/logs?tail&level&follow (NDJSON when followed; secrets are redacted by the master).",
+  "mode": "expert mode; in simple mode a failing Master check links to it",
+  "acc": [
+   "The last 200 lines show newest at the end, with time in the browser zone and level",
+   "Live adds new lines without moving the page while the reader has scrolled up",
+   "Download saves the shown lines",
+   "A master that stops answering shows that the log stopped and when, and goes on by itself afterwards",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states",
+   "e2e: one test.step in e2e/screens-settings.spec.ts at 1280 and 390 px: the master log shows lines and the errors filter works"
+  ],
+  "paths": "packages/web/src/pages/NodeLogsCard.tsx,packages/web/src/pages/settings/DiagnosticsSettings.tsx",
+  "deps": [],
+  "size": "S",
+  "phone": "long lines wrap; level and time stay readable without sideways scrolling."
+ },
+ {
+  "id": "U4",
+  "title": "Node page: free disk space, with a preview of what is deleted",
+  "priority": 1,
+  "need": "A node whose disk is nearly full stops taking runs. The owner wants to see what can go and free it.",
+  "today": "`vibem node gc <node> [--dry-run] [--target-mb]`. The self-test and tool install errors tell the owner to run it. The node page shows disk use but has no action.",
+  "place": "Node page > Resources (Disk): \"Free disk space...\" opens a dialog that runs the dry run first and lists the items by step (dangling images, old run images, inactive caches, archived workspaces) with size, then \"Delete N items, about X GB\". The disk warning on the Nodes list and in the self-test links to it.",
+  "api": "Exists: POST /nodes/:id/gc {dry_run (default true), target_mb} -> {before_mb, after_mb, target_mb, over_target, items[]}.",
+  "mode": "both modes (the target size only in expert mode)",
+  "acc": [
+   "The dialog shows the list and the total before anything is deleted",
+   "After the deletion it shows how much was freed, and each item that failed with its error",
+   "A node that is not connected shows why the button is disabled",
+   "When the target cannot be reached, the dialog says what still uses the space",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states",
+   "e2e: one test.step in e2e/screens-nodes.spec.ts at 1280 and 390 px: open the dialog and see the preview"
+  ],
+  "paths": "packages/web/src/pages/NodesPage.tsx,packages/web/src/pages/NodeHistoryCard.tsx",
+  "deps": [],
+  "size": "M"
+ },
+ {
+  "id": "U5",
+  "title": "Updates & backups: export the settings of this master and import them on another one",
+  "priority": 1,
+  "need": "An owner who moves to a new machine or sets up a second master wants to take the settings along.",
+  "today": "`vibem settings export -o <file>` and `vibem settings import <file> [--dry-run]`. The page has the backup and the secrets export, not the settings.",
+  "place": "Settings > Updates & backups: a card \"Move to another master\" with \"Export settings\" and \"Import settings...\". The import dialog shows the dry run (config before and after, items created, updated, skipped with the reason, missing secrets) before \"Import\". It links to the secrets export and the project export, the other two parts of a move, in the order in which they are needed.",
+  "api": "Exists: GET /settings/export, POST /settings/import {archive, dry_run}.",
+  "mode": "expert mode; the setup wizard of a new master links to the import",
+  "acc": [
+   "The export downloads one file and says that secret values are not in it",
+   "The import shows the plan first and changes nothing before the confirmation",
+   "Missing secrets are listed with a button that adds each one",
+   "A file of another kind or a newer format is refused with a readable reason",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states",
+   "e2e: one test.step in e2e/screens-settings.spec.ts at 1280 and 390 px: export, then import the same file: the plan says nothing changes"
+  ],
+  "paths": "packages/web/src/pages/settings/BackupsSettings.tsx,packages/web/src/pages/settings/SecretsTransfer.tsx",
+  "deps": [],
+  "size": "M"
+ },
+ {
+  "id": "U6",
+  "title": "Settings, Safety: add and edit gate webhooks; set a single guard limit for one kind of session",
+  "priority": 2,
+  "need": "The owner wants the master to call a webhook when a gated action was approved (for example to start a deploy), and wants to change one runaway limit, for example the tasks a research run may create.",
+  "today": "Gate webhooks: the key `gate_hooks` has no row while it is empty, so its \"Turn on\" never shows (seen: /settings/general?setting=gate_hooks shows 220 rows and not this one). Command: `vibem config set gate_hooks`. A single guard number (guards.run.<mode>.*, guards.controller.*) shows only after another layer has set it or through a link to its key.",
+  "place": "Settings > General > Safety: a \"Gate webhooks\" row that is always there, with \"Add webhook\" (gate, URL, secret from the vault for the signature, time limit) and edit and delete per entry. Under the guard level a table of limits per kind of session with \"+ exception\", as the per-mode settings have it.",
+  "api": "Exists: PATCH /config and /projects/:id/config with gate_hooks and guards.*. GET /config/explain needs an entry for an empty record, so the row can show its default.",
+  "mode": "expert mode only",
+  "acc": [
+   "A gate webhook can be added, changed and removed on the page, globally and for a project",
+   "The search result of \"Gate webhooks\" opens the row (with VM-2595)",
+   "Each guard limit can be set as an exception for one kind of session and removed again; the default stays visible",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states",
+   "e2e: one test.step in e2e/screens-settings.spec.ts at 1280 and 390 px: add a gate webhook, reload, remove it"
+  ],
+  "paths": "packages/web/src/pages/settings/SettingsGroups.tsx,packages/web/src/ui/config.ts,packages/master/src/config/**",
+  "deps": [],
+  "size": "M"
+ },
+ {
+  "id": "U7",
+  "title": "Board list: change several tasks at once (status, priority, milestone, lane, labels, delete)",
+  "priority": 2,
+  "need": "After a research run has filed many tasks, the owner wants to make a group of them ready, move them to a milestone or cancel them in one step.",
+  "today": "`vibem task bulk < ops.json`: a JSON file written by hand. On the board every task is changed on its own.",
+  "place": "Project > Board > List: a check box per row and \"select all shown\" (the filter applies), then a bar with the count and the actions Status, Priority, Milestone, Lane, Add or remove label, Cancel, Delete.",
+  "api": "Exists: POST /tasks/bulk {ops} (up to 1000, each op on its own, results[i].ok).",
+  "mode": "both modes; lane, labels and delete in expert mode",
+  "acc": [
+   "Tasks can be selected one by one, by range with Shift and all shown ones; a changed filter keeps only what is still visible and says so",
+   "The result says how many worked and lists the refused ones with the reason; those stay selected",
+   "Delete and Cancel ask first and name the number of tasks",
+   "Undo is offered for the whole step where the history allows it",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states",
+   "e2e: one test.step in e2e/screens-board-run.spec.ts at 1280 and 390 px: select two tasks and change their priority"
+  ],
+  "paths": "packages/web/src/pages/board/**",
+  "deps": [],
+  "size": "L",
+  "phone": "long press starts the selection; the action bar sits above the tab bar."
+ },
+ {
+  "id": "U8",
+  "title": "Tasks: requirements, \"may file tasks\", duplicate of, verify without a browser and undo of the last change",
+  "priority": 2,
+  "need": "The owner wants to say what a task needs (tools, platform), let a research task file ready tasks, cancel a task as a duplicate of another, accept one without the browser check and take back a wrong edit.",
+  "today": "`vibem task set --need ... --allow-tasks`, `vibem task cancel --duplicate-of <KEY>`, `vibem task verify --no-browser`, `vibem task revert <KEY>`. The New task and Edit task forms and the Cancel and Verify dialogs have none of them (seen on a throwaway master).",
+  "place": "New and Edit task, under \"More options\": Requirements, and \"May file ready tasks\" for research and design tasks. Cancel dialog: \"Duplicate of\" with task search. Verify dialog: \"No browser check needed\" with a reason. Task history: \"Undo my last change\".",
+  "api": "Exists: PATCH /tasks/:id {requirements, allow_tasks}, POST /tasks/:id/cancel {duplicate_of}, /verify {no_browser}, /revert (409 changed_since or created).",
+  "mode": "duplicate of and undo in both modes, the others in expert mode",
+  "acc": [
+   "All five work from the drawer and the task page",
+   "A cancelled duplicate links to the task it doubles, and that task shows the link back",
+   "Undo says what it changes before it does; when somebody else has written since, it says so",
+   "Requirements no node can meet show a warning in the form",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states",
+   "e2e: one test.step in e2e/screens-board-run.spec.ts at 1280 and 390 px: cancel a task as a duplicate"
+  ],
+  "paths": "packages/web/src/pages/board/TaskDrawer.tsx,packages/web/src/pages/board/model.ts",
+  "deps": [],
+  "size": "M"
+ },
+ {
+  "id": "U9",
+  "title": "New task: do something later (\"when VM-1 is merged\") and ask another project for work",
+  "priority": 2,
+  "need": "The owner wants to plan a step that must wait for a merge, a deploy or an answer, and to hand work to another project.",
+  "today": "`vibem followup \"<title>\" --when merged:<KEY>|deployed:<KEY>[@pipeline]|answered:<id>` and `vibem request <project> \"<title>\"`. The web UI calls neither operation. Waiting follow-ups cannot be listed or cancelled as such.",
+  "place": "New task dialog: \"Start\" gets a third choice \"Later, when...\" with the event and a task, pipeline or inbox search, and who gets it (dev run or controller). \"Project\" may name another project; the task then becomes a request with a link to the asking task. The task drawer shows what a follow-up waits for.",
+  "api": "Exists: POST /projects/:id/followups {title, description, when, for}, POST /projects/:id/requests {to_project, title, ref_task}.",
+  "mode": "expert mode only",
+  "acc": [
+   "A follow-up can be created for each of the three events; the form refuses an event that has already happened and offers to file a normal task",
+   "The board shows a waiting follow-up with its condition in words",
+   "A request appears in the other project with its origin, and both tasks link to each other",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states",
+   "e2e: one test.step in e2e/screens-board-run.spec.ts at 1280 and 390 px: create a follow-up on a merge and see its condition in the drawer"
+  ],
+  "paths": "packages/web/src/pages/board/**",
+  "deps": [],
+  "size": "M"
+ },
+ {
+  "id": "U10",
+  "title": "Runs page: the list of failure diagnoses with cause, count and outcome",
+  "priority": 2,
+  "need": "The owner wants to see which failures came back, what the controller found out and which are still open.",
+  "today": "`vibem diagnosis ls [--status] [--kind]`. Only single notices in the Inbox show a diagnosis; there is no list.",
+  "place": "Project > Runs: a fold \"Failures\" beside \"Flaky tests\": title, kind, times seen, last seen, status (sent, held, done), outcome with note, links to the runs and the task. A held one can be sent to the controller or closed with an outcome.",
+  "api": "Exists: GET /projects/:id/diagnoses (filters kind, status, outcome), POST /diagnoses/:id/outcome {outcome, note, ref}.",
+  "mode": "expert mode only",
+  "acc": [
+   "Open diagnoses come first; done ones are behind a filter",
+   "Runs and tasks of a diagnosis are links",
+   "An outcome can be recorded with a note; the related notice in the Inbox closes",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states",
+   "e2e: one test.step in e2e/screens-board-run.spec.ts at 1280 and 390 px: the fold lists a seeded diagnosis"
+  ],
+  "paths": "packages/web/src/pages/runs/RunsPage.tsx",
+  "deps": [],
+  "size": "M"
+ },
+ {
+  "id": "U11",
+  "title": "Run page: push the branch now, answer a guard hold and manage test machines of the run",
+  "priority": 2,
+  "need": "While a run works, the owner wants its commits on the remote, wants to let it go on after it hit a limit, and wants to see and remove the test machines it started.",
+  "today": "`vibem run push <run>`, `vibem guard decide <run> raise|end`, `vibem test-machine ls|rm`. A guard hold can be answered on its Inbox card only; the run page of the paused run does not say how. Test machines are shown nowhere.",
+  "place": "Run page: in the menu \"Push the branch now\" with the result per repo (pushed, up to date, refused with the reason); on a run that is paused at a limit a banner with \"Let it go on (up to N)\" and \"End it cleanly\"; under Details a \"Test machines\" list (name, node, memory, expires) with Remove. The node page lists the test machines on that node.",
+  "api": "Exists: POST /runs/:id/push, POST /runs/:id/guards/decide {decision, to, reason}, GET and DELETE /runs/:id/test-machines[/:tm]. A list per node needs a query on that route or a node filter.",
+  "mode": "the guard banner in both modes, the others in expert mode",
+  "acc": [
+   "A refused push is shown as an error with the reason of the remote (with VM-2237)",
+   "The banner names the limit, the current number and the highest allowed one; the Inbox card closes when it is used",
+   "A test machine can be removed after a confirmation; the list updates by itself",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states",
+   "e2e: one test.step in e2e/screens-board-run.spec.ts at 1280 and 390 px: the banner of a held run offers both answers"
+  ],
+  "paths": "packages/web/src/pages/runs/**,packages/web/src/pages/NodesPage.tsx",
+  "deps": [],
+  "size": "M"
+ },
+ {
+  "id": "U12",
+  "title": "Node page: delete stored account logins; how long a join line is valid; update that waits for running tasks",
+  "priority": 2,
+  "need": "The owner gives a machine away, lost it, or wants to update a node without breaking work.",
+  "today": "`vibem node wipe-accounts <node>`, `vibem node token create --ttl`, `vibem node provision --ttl`, `vibem node update <node> --drain`. None is in the UI; the Add node dialog does not say how long its line is valid.",
+  "place": "Node page > menu: \"Delete account logins on this machine...\" with the list of accounts and a typed confirmation, also offered by \"Remove node\". Add node: \"Valid for\" (1 hour, 1 day, 7 days) in both ways to add one. Update node: \"Let running tasks finish first\".",
+  "api": "Exists: POST /nodes/:id/wipe-accounts, POST /nodes/tokens and /nodes/provision-tokens {expires_in_s}, POST /nodes/:id/image-update {finish}.",
+  "mode": "expert mode only",
+  "acc": [
+   "After the deletion the Accounts page shows the logins as missing on that node",
+   "The join line shows until when it is valid; an expired one offers a new line",
+   "An update that waits shows which runs it waits for and can be started at once instead",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states",
+   "e2e: one test.step in e2e/screens-nodes.spec.ts at 1280 and 390 px: create a join line that is valid for 1 hour"
+  ],
+  "paths": "packages/web/src/pages/NodesPage.tsx,packages/web/src/pages/provisions/AddNodeDialog.tsx,packages/web/src/pages/NodeUpdateCard.tsx",
+  "deps": [],
+  "size": "M"
+ },
+ {
+  "id": "U13",
+  "title": "Repo dialog: push rules and the branch pattern of runs; reset a mirror that has diverged",
+  "priority": 2,
+  "need": "The owner wants to protect branches from runs, name run branches as the team does, and repair a mirror after somebody pushed to it.",
+  "today": "Shown but not editable: `vibem repo set --push-allow --push-deny --agent-branch-pattern`. `vibem repo push-mirror --reset` for a diverged mirror; the Push dialog of the mirror sends only the branch.",
+  "place": "Project settings > Repos & Git > Edit repo, section \"What runs may push\": Allowed branches, Denied branches, Branch name of runs, with a preview of an example branch. Mirror: when it has diverged, \"Reset the mirror...\" shows both commits and what is lost.",
+  "api": "Exists: PATCH /projects/:id/repos/:repo, POST .../push-mirror {branch, reset_from}.",
+  "mode": "expert mode only",
+  "acc": [
+   "The three fields can be edited; an invalid pattern is refused at the field",
+   "The preview shows whether an example branch may be pushed",
+   "The reset names the commits of the mirror that are lost and needs a confirmation; it uses the shown commit, so a newer push stops it",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states",
+   "e2e: one test.step in e2e/screens-project.spec.ts at 1280 and 390 px: edit the push rules of a repo"
+  ],
+  "paths": "packages/web/src/pages/repos/**",
+  "deps": [],
+  "size": "M"
+ },
+ {
+  "id": "U14",
+  "title": "Repos & Git: move a project to another git provider; choose provider and addresses when importing an archive",
+  "priority": 2,
+  "need": "The owner changes from the built-in git server to GitHub or the other way, or imports a project whose repos now live elsewhere.",
+  "today": "`vibem project move-git <slug> --to <provider> [--dry-run]`, `vibem project import --git-provider --remote <repo>=<url>`. The import dialog offers neither.",
+  "place": "Project settings > Repos & Git > provider card: \"Move to another provider...\" with the steps that are done by hand first (mirror, push, change the address), the check per repo and what blocks. Import dialog, after the archive is read: provider, and an address field per repo.",
+  "api": "Exists: POST /projects/:id/git-provider {provider, dry_run} (blocking[] and 409 not_hosted), POST /projects/import {git_provider, remotes, dry_run}.",
+  "mode": "expert mode only",
+  "acc": [
+   "The check runs first and names every repo that the new provider does not host",
+   "The move changes nothing while something blocks",
+   "The import plan is shown again after a provider or address was changed",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states",
+   "e2e: one test.step in e2e/screens-project.spec.ts at 1280 and 390 px: the check of a move names a repo that is not hosted there"
+  ],
+  "paths": "packages/web/src/pages/repos/ReposPage.tsx,packages/web/src/pages/projects/ProjectArchive.tsx",
+  "deps": [],
+  "size": "M"
+ },
+ {
+  "id": "U15",
+  "title": "API: import an uploaded folder (zip or tar.gz) as a workshop project",
+  "priority": 2,
+  "need": "A browser cannot run `git push`, so a folder on the owner machine needs an upload that the master turns into the first commit.",
+  "today": "`vibem project import-folder <folder>` creates the project and pushes with a token of its own from the machine where the CLI runs.",
+  "place": "None (API only); the dialog is the task that depends on this one.",
+  "api": "Missing: an upload operation that takes a .zip or .tar.gz, checks it as import-folder does (.env and key files, size per file, ignored folders), creates the workshop and commits the files with the git identity of the project. A dry run returns the file count, size and the files left out with the reason.",
+  "mode": "no UI in this task",
+  "acc": [
+   "The checks of the folder import (secrets, size per file, ignored folders) are shared code with the CLI, not a copy",
+   "Paths that leave the folder, links to the outside and archives that unpack to more than the limit are refused",
+   "The dry run writes nothing",
+   "docs/API.md and docs/SPEC.md describe the operation",
+   "Tests cover a normal archive, a refused file, a path outside and an archive that is too large"
+  ],
+  "paths": "packages/master/src/projects/**,packages/shared/src/api/**",
+  "deps": [],
+  "size": "M"
+ },
+ {
+  "id": "U16",
+  "title": "Projects, New: import a folder as a workshop with a zip upload",
+  "priority": 2,
+  "need": "An owner without the CLI wants to bring an existing folder into a workshop.",
+  "today": "The New menu prints the command `vibem project import-folder <folder>` instead of doing it (ProjectsPage.tsx).",
+  "place": "Projects > New > \"Import a folder\": drop or choose a .zip or .tar.gz (on the desktop also a folder), see what is taken and what is left out, give a name, import. Then the workshop opens.",
+  "api": "The upload operation of the task this one depends on.",
+  "mode": "both modes",
+  "acc": [
+   "The preview lists the number of files, the size and each file that is left out with the reason",
+   "Progress shows for a large upload, and it can be cancelled",
+   "The printed command is gone from the menu (expert mode may keep it as a hint)",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states",
+   "e2e: one test.step in e2e/screens-project.spec.ts at 1280 and 390 px: import a small zip as a workshop"
+  ],
+  "paths": "packages/web/src/pages/ProjectsPage.tsx,packages/web/src/pages/projects/**",
+  "deps": [
+   "U15"
+  ],
+  "size": "M",
+  "phone": "a file can be chosen from the phone; choosing a folder is not offered there."
+ },
+ {
+  "id": "U17",
+  "title": "Diagnostics: database maintenance (copies, integrity check, migrations, node status, secret scan)",
+  "priority": 2,
+  "need": "After a crash, a full disk or a failed update the owner wants to check the database and take a copy before a repair.",
+  "today": "`vibem admin db backup|backups|integrity|migrations|node-status|scan-secrets`. Settings > About > Database shows size and speed, no action.",
+  "place": "Settings > Diagnostics > Database: \"Check integrity\", \"Copy now\" with the list of copies (time, size, path), pending migrations with \"Apply\", \"Scan for secrets in plain text\" with table and column of each finding. Node page of a node whose stored status is wrong: \"Set status...\" with a reason.",
+  "api": "Exists: GET /admin/db/integrity, /backups, /migrations, POST /admin/db/backup, /migrations/apply, /scan-secrets, /nodes/:id/status. All owner-only.",
+  "mode": "expert mode only",
+  "acc": [
+   "Each action shows its progress and result on the card, also after a reload when it runs long",
+   "Applying migrations and setting a node status say that a copy is taken first and name it",
+   "The scan never shows a value, only where it is",
+   "Known error of the copies list: see VM-2466",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states",
+   "e2e: one test.step in e2e/screens-settings.spec.ts at 1280 and 390 px: run the integrity check and see the result"
+  ],
+  "paths": "packages/web/src/pages/settings/DatabaseCard.tsx,packages/web/src/pages/settings/DiagnosticsSettings.tsx",
+  "deps": [],
+  "size": "M"
+ },
+ {
+  "id": "U18",
+  "title": "Storage: run the clean-up now, and delete unused pasted secrets",
+  "priority": 2,
+  "need": "After lowering how long things are kept, the owner wants the space back now, and wants the leftovers of removed integrations gone.",
+  "today": "`vibem gc` and `vibem secret cleanup [--dry-run]`. Settings > Secrets marks a secret \"unused\" but has no bulk action; the clean-up runs once a day without a button.",
+  "place": "Settings > General > Storage: \"Clean up now\" with the last result (what was removed, how much, when) and a link to the job. Settings > Secrets: \"Delete N unused secrets...\" with the list first.",
+  "api": "Exists: POST /system/gc -> job, POST /secrets/cleanup {dry_run} -> {unused_secrets[], deleted_secrets[]}.",
+  "mode": "expert mode only",
+  "acc": [
+   "The button shows a running clean-up instead of starting a second one",
+   "The result says per kind how much was removed",
+   "The secrets are listed by name before they are deleted; only the ones the master created and nothing uses are offered",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states",
+   "e2e: one test.step in e2e/screens-settings.spec.ts at 1280 and 390 px: start the clean-up and see its result"
+  ],
+  "paths": "packages/web/src/pages/settings/StorageUse.tsx,packages/web/src/pages/settings/VaultSettings.tsx,packages/web/src/pages/settings/SettingsGroups.tsx",
+  "deps": [],
+  "size": "S"
+ },
+ {
+  "id": "U19",
+  "title": "Memory: mark entries as replaced, delete old entries of a kind, set lane and expiry",
+  "priority": 2,
+  "need": "The memory of a long project fills with old decisions. The owner wants to tidy it up without deleting entry by entry.",
+  "today": "`vibem memory supersede <new> <old>...`, `vibem memory prune --kind K [--older-than D] [--stale]`, `vibem memory set --lane --until`. The page can add, edit, confirm and delete single entries; its form has kind, title, text and tags (seen on a throwaway master).",
+  "place": "Project > Memory: in the entry \"Replaces...\" with a search of other entries; in the page menu \"Clean up...\" with kind, age and \"only stale\", the list first, then the deletion. Form, under \"More options\": Lane, Valid until.",
+  "api": "Exists: POST /memory/:id/supersede {ids}, POST /projects/:id/memory/prune {kind, older_than_days, stale, dry_run}, POST and PATCH memory with lane and expiry.",
+  "mode": "replaces and clean-up in both modes, lane in expert mode",
+  "acc": [
+   "A replaced entry shows by which one, with a link in both directions",
+   "The clean-up lists what it deletes before it does",
+   "An entry with an expiry shows the date in the list; an expired one is marked",
+   "Related bugs: VM-2340, VM-2387",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states",
+   "e2e: one test.step in e2e/screens-project.spec.ts at 1280 and 390 px: mark an entry as replaced by another"
+  ],
+  "paths": "packages/web/src/pages/memory/**",
+  "deps": [],
+  "size": "M"
+ },
+ {
+  "id": "U20",
+  "title": "Repos: CI runs with their jobs and logs, and start a workflow",
+  "priority": 2,
+  "need": "When the CI of a branch fails, the owner wants to read why without leaving VibeMachine, and start a workflow by hand.",
+  "today": "`vibem ci ls|run|logs|jobs|checks`. The Reviews card on Project > Repos shows the state of pull requests and links to the provider; it has no CI runs.",
+  "place": "Project > Repos & Git: a card \"CI\" per repo: workflow, branch, commit, result, duration, link to the provider; a run opens its jobs and the log of a failed one. \"Run workflow...\" with branch and inputs. The task and run pages link to the CI of their branch.",
+  "api": "Exists: GET /integrations/:ref/ops and POST /integrations/:ref/ops/:op (the ci.* operations of the git adapter). The page needs the owner rights of these operations checked, and paging.",
+  "mode": "expert mode only",
+  "acc": [
+   "Shown only for a repo whose provider offers the operations; else one line says why",
+   "Text from outside is shown as plain text: no HTML, no terminal codes",
+   "The log opens at the first error and can be downloaded",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states; the fake integration gives the data",
+   "e2e: one test.step in e2e/screens-project.spec.ts at 1280 and 390 px: the CI card lists a failed run and opens its log"
+  ],
+  "paths": "packages/web/src/pages/repos/**",
+  "deps": [],
+  "size": "L"
+ },
+ {
+  "id": "U21",
+  "title": "Repos: list all pull requests and issues of a repo, with comments, and show its branch rules",
+  "priority": 2,
+  "need": "The owner wants to see pull requests and issues of the team too, not only the ones VibeMachine opened, and find out why a merge is refused.",
+  "today": "`vibem pr ls|show`, `vibem issue ls|show|comment`, `vibem repo rulesets`. Reviews.tsx lists only the pull requests of runs and the issues synced into tasks.",
+  "place": "Project > Repos & Git > Reviews: \"All\" beside \"From VibeMachine\"; an entry opens title, text, comments and checks, with \"Comment\" and \"Make a task of it\". Edit repo: \"Branch rules at the provider\" (read only) with a note when a rule blocks the merges of VibeMachine.",
+  "api": "Exists: the pr.*, issue.* and rulesets operations of POST /integrations/:ref/ops/:op.",
+  "mode": "expert mode only",
+  "acc": [
+   "Both lists have paging and an open or closed filter",
+   "A task made of an issue links to it and is marked as text from outside",
+   "A rule that would refuse the merge of a run is named on the repo",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states",
+   "e2e: one test.step in e2e/screens-project.spec.ts at 1280 and 390 px: switch the reviews to All and open one"
+  ],
+  "paths": "packages/web/src/pages/repos/**",
+  "deps": [],
+  "size": "L"
+ },
+ {
+  "id": "U22",
+  "title": "Project settings: rows for the prompt size and preview ports a project may override",
+  "priority": 2,
+  "need": "One project has a large code base and needs a larger repository map in its prompts; another uses other preview ports.",
+  "today": "The master takes these keys per project (tried on a throwaway master: PATCH /projects/shop/config with context.repo_map_tokens is saved), and the runs use the project value, but the project page has no row for context.repo_map_tokens, context.code_search_tokens, context.dynamic_budget_tokens and preview.ports. Command: `vibem config set -p <slug>`. The same call also saves keys that only work for the whole master, for example db_health.wal_mb, doctor.interval_hours and git.poll_minutes: no effect and no word about it.",
+  "place": "Project settings > General > Advanced: the rows of the keys that work per project. A key that is set in the project although it only works for the whole master shows a note with \"Remove\".",
+  "api": "PATCH /projects/:id/config: refuse keys that only work for the whole master, with the reason. The list belongs beside the metadata in packages/shared/src/config/meta.ts, so web, CLI and docs use the same one.",
+  "mode": "expert mode only",
+  "acc": [
+   "Every key is marked as \"project too\" or \"whole master only\" in the metadata; a test fails for a key without the mark",
+   "The project page shows a row for every key of the first kind",
+   "The API and the CLI refuse the second kind for a project; stored values are kept and shown with the note",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states",
+   "e2e: one test.step in e2e/screens-settings.spec.ts at 1280 and 390 px: set the repository map size for one project"
+  ],
+  "paths": "packages/shared/src/config/**,packages/master/src/config/**,packages/web/src/pages/settings/**",
+  "deps": [],
+  "size": "M"
+ },
+ {
+  "id": "U24",
+  "title": "Machine console: read-only checks, fix plans and single commands on a node, for the owner",
+  "priority": 3,
+  "need": "The owner wants to look at a machine or repair it when there is no SSH access at hand.",
+  "today": "`vibem diag inspect`, `vibem diag fix`, `vibem node exec`, `vibem node update` (an update plan as root). \"Diagnose with controller\" lets an agent do it; the owner cannot do it alone.",
+  "place": "Node page > System > \"Machine console\": Inspect (read only), Fix plan (steps with title and command, the dangers named before the start) and Run a command (as the node user or on the host). The output streams, and earlier commands are listed with who ran them.",
+  "api": "Exists: POST /diagnostics/inspect, /diagnostics/fix, /nodes/:id/exec (job), /nodes/:id/update. Rights, confirmations and the refusal danger_needs_own_plan stay as they are.",
+  "mode": "expert mode only, owner only",
+  "acc": [
+   "Nothing runs before the exact command and the target were shown and confirmed",
+   "A network, disk or kernel step in a shared plan is refused with the reason of the master",
+   "The output is redacted as in the job log and can be copied",
+   "Every command is in the activity log with its author",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states",
+   "e2e: one test.step in e2e/screens-nodes.spec.ts at 1280 and 390 px: inspect with a harmless command shows its output"
+  ],
+  "paths": "packages/web/src/pages/NodesPage.tsx,packages/web/src/pages/NodeSystemCard.tsx",
+  "deps": [
+   "VM-2439"
+  ],
+  "size": "L",
+  "phone": "read only: Inspect and earlier output; Fix plan and commands need a wider window."
+ },
+ {
+  "id": "U25",
+  "title": "Database: read-only SQL query for the owner, with writes behind a second confirmation",
+  "priority": 3,
+  "need": "For a question no page answers, or a repair after support advice, the owner needs a query without a shell on the machine.",
+  "today": "`vibem admin db sql \"<statement>\"` or sqlite3 on the machine.",
+  "place": "Settings > Diagnostics > Database > \"SQL...\": a text field, the result as a table, CSV download. Read only by default; writing needs a switch, a dry run that says how many rows change, and the confirmation of the owner.",
+  "api": "Exists: POST /admin/db/sql {statement, read_only, dry_run, limit}; the master takes a copy before a write.",
+  "mode": "expert mode only, owner only",
+  "acc": [
+   "Read only is the default after every opening",
+   "A write shows the number of rows of the dry run and the name of the copy",
+   "Columns with secrets are never shown in plain text",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states"
+  ],
+  "paths": "packages/web/src/pages/settings/DatabaseCard.tsx",
+  "deps": [
+   "U17"
+  ],
+  "size": "S",
+  "phone": "query and result as cards; writing is not offered."
+ },
+ {
+  "id": "U26",
+  "title": "Templates: create one from a file, edit it and add files when saving a project as a template",
+  "priority": 3,
+  "need": "A team wants its own starting point for projects and wants to change it later.",
+  "today": "A template can only be saved from a project, without files of one's own (`vibem template save --from`); a bundle can only be created through the API. An existing one can be shown and deleted.",
+  "place": "Settings > Templates: \"New template\" from a bundle file or a copy of an existing one, and an editor for title, description, files, milestones, skills and prompts. Project settings > Save as template: \"Add files\".",
+  "api": "POST /templates exists. Missing: PATCH /templates/:name with If-Match, for custom templates only.",
+  "mode": "expert mode only",
+  "acc": [
+   "A custom template can be created, changed and downloaded as a file; the built-in ones can only be copied",
+   "An invalid bundle names the field",
+   "A project made from a changed template has the change",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states",
+   "e2e: one test.step in e2e/screens-settings.spec.ts at 1280 and 390 px: copy a built-in template and rename it"
+  ],
+  "paths": "packages/web/src/pages/templates/**,packages/master/src/projects/template.ts",
+  "deps": [],
+  "size": "M"
+ },
+ {
+  "id": "U27",
+  "title": "Tools: add an own entry to the catalog from a Nix package",
+  "priority": 3,
+  "need": "The owner wants a tool in the list that the catalog does not have, with a smoke test and automatic updates.",
+  "today": "`vibem tool catalog add <name> --nix <attr> --description ... [--smoke]` and `catalog rm`. Settings > Tools has the filter \"Custom 0\" but no way to add one.",
+  "place": "Settings > Tools > Catalog: \"Add own tool\": search in Nix packages, name, description, category, smoke command. A custom entry can be edited and removed.",
+  "api": "Exists: POST /tools/catalog/custom {name, attr, description, category, smoke, size_mb, licence} (409 for a name of the catalog), DELETE for a custom entry.",
+  "mode": "expert mode only",
+  "acc": [
+   "The search fills the fields from the package",
+   "A failed smoke command shows its output",
+   "Removing it says on which nodes and projects it is used",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states"
+  ],
+  "paths": "packages/web/src/pages/tools/**",
+  "deps": [],
+  "size": "S"
+ },
+ {
+  "id": "U28",
+  "title": "AI and cloud integrations: which kinds of runs may use an account, and a live test of cloud providers",
+  "priority": 3,
+  "need": "The owner wants to keep an expensive account for dev runs, and wants to know whether the stored tokens of cloud services still work.",
+  "today": "`vibem integration set <account> --run-modes dev,test`, `vibem integration smoke`. The word run_modes is in no web file.",
+  "place": "Integrations > AI > Edit account: \"Use for\" (dev, test, merge, research, design, controller, chat; none chosen = all). Integrations: \"Live test\" with the last result per provider, the missing secrets named with a link.",
+  "api": "Exists: PATCH /integrations/:ref {run_modes}, POST /integrations/smoke, GET /integrations/smoke/last.",
+  "mode": "expert mode only",
+  "acc": [
+   "An account limited to some modes shows them in the pool",
+   "A mode no account is allowed for gives a warning",
+   "The live test says that it calls the real services before it starts",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states",
+   "e2e: one test.step in e2e/screens-settings.spec.ts at 1280 and 390 px: limit an account to dev runs"
+  ],
+  "paths": "packages/web/src/pages/AccountsPage.tsx,packages/web/src/pages/integrations/**",
+  "deps": [],
+  "size": "M"
+ },
+ {
+  "id": "U29",
+  "title": "Runbooks, pause points and history: the fields only the CLI has",
+  "priority": 3,
+  "need": "Smaller options the pages leave out.",
+  "today": "Runbook: `--reserve-memory --reserve-cpus --reserve-pids` for heavy test services and the node of a start; the dialog has Name, Steps, Input, Needs, Expected result and the device trigger (seen). Pause after cycle: `--allow <KEY,...>` and `--fixups leave|include`. History: `vibem history undo --until`; the page undoes only from a time up to now.",
+  "place": "Runbook dialog, under \"More options\": memory, CPUs and processes to reserve; \"Run now\" asks for the node. Pause dialog: tasks that may still run, and whether fixes found by tests are included. History > Undo several changes: \"Until\".",
+  "api": "Exists: runbook `resources`, POST /runbooks/:id/run {node}, POST /projects/:id/pause-points {after_cycle, allow, fixups}, POST /history/undo {until}.",
+  "mode": "expert mode only",
+  "acc": [
+   "A reservation no node can hold gives a warning in the dialog",
+   "The pause strip shows what may still run",
+   "The preview of an undo lists only changes in the chosen range",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states"
+  ],
+  "paths": "packages/web/src/pages/workshop/RunbooksPage.tsx,packages/web/src/pages/automations/**,packages/web/src/pages/pause-points/PausePoints.tsx,packages/web/src/pages/HistoryPage.tsx",
+  "deps": [],
+  "size": "M"
+ },
+ {
+  "id": "U30",
+  "title": "About: the server settings from the environment, read only, with where to change them",
+  "priority": 3,
+  "need": "Public host names, trusted proxies, ports, memory limits and the key file come from VIBEM_* variables. The owner cannot see which values are in effect.",
+  "today": "docs/INSTALL.md describes them; the values are in the compose or .env file of the machine, or in `docker inspect`.",
+  "place": "Settings > About > \"Server settings\": each documented VIBEM_* variable with its value in effect, whether it is the default, what it does, and the file and command that change it for this kind of install (Docker, standalone, macOS). Secrets show only \"set\" or \"not set\".",
+  "api": "Missing: GET /system/environment (owner and global controller), from one list in packages/shared that also makes the table in docs/INSTALL.md.",
+  "mode": "expert mode only",
+  "acc": [
+   "Every variable the installation guide documents for owners is listed; a test compares the two",
+   "No secret value leaves the master (VIBEM_MASTER_KEY, VIBEM_JOIN_TOKEN, VIBEM_SETUP_CODE, tokens and passwords in URLs)",
+   "A value that needs a restart says so",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states"
+  ],
+  "paths": "packages/web/src/pages/settings/AboutSettings.tsx,packages/master/src/**,packages/shared/src/**",
+  "deps": [],
+  "size": "M"
+ },
+ {
+  "id": "U31",
+  "title": "Texts that send the owner to the CLI although the page can do it",
+  "priority": 3,
+  "need": "A page should name its own button, not a command.",
+  "today": "Node settings: \"Cordon is in the header; drain with vibem node drain\" and \"Change it with vibem node cordon | drain | uncordon\" although Drain stands in the header; Remove node: \"drain it with vibem node drain\"; Accounts: \"store it again with Replace token or `vibem secret set`\"; Backups, Templates, project tools and the empty controller page name commands too (list of 21 places in findings.md).",
+  "place": "The places themselves: the text names the button or links to it. In expert mode the command may follow as a hint.",
+  "api": "None.",
+  "mode": "both modes",
+  "acc": [
+   "No text in packages/web/src names a `vibem` command as the only way to do something the page or another page can do",
+   "A unit test lists the texts that may still name a command, each with its reason",
+   "Component tests next to the changed components cover the empty, filled, refused (no right) and error states"
+  ],
+  "paths": "packages/web/src/**",
+  "deps": [],
+  "size": "S"
+ },
+ {
+  "id": "U32",
+  "title": "Small fields: details of a container, and which task a research task answers to",
+  "priority": 3,
+  "size": "S",
+  "deps": [],
+  "need": "The owner wants to see how a container was started (image, command, limits, mounts, networks) and wants the findings of a research task to go to the task that asked.",
+  "today": "`vibem container inspect <container>` prints Docker's data; the Containers panel has logs and actions but no details. `vibem task add|set --for <KEY>`: the task drawer shows the asking task, the forms cannot set it.",
+  "place": "Project > Workbench > Containers and the node page: a container opens a sheet with image, command, state, limits, mounts, networks and labels, with the raw data in a fold. New and Edit task, for research and design tasks: \"Findings go to\" with task search.",
+  "api": "Exists: GET /nodes/:id/containers/:container, POST and PATCH tasks with for_task_id.",
+  "mode": "expert mode only",
+  "acc": [
+   "Values of environment variables that look like secrets are hidden",
+   "The asking task links to the research task and waits for it as the API has it",
+   "Component tests cover both"
+  ],
+  "paths": "packages/web/src/pages/containers/**,packages/web/src/pages/board/**"
+ }
+]

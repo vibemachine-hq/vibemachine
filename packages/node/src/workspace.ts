@@ -553,10 +553,24 @@ export class WorkspaceManager {
     return this.git.run([...HARDENED, ...args], opts);
   }
 
-  /** Clones or fetches every repo, then creates the session's repos. Re-preparing a session reuses it. */
+  /**
+   * Clones or fetches every repo, then creates the session's repos. Re-preparing a session reuses it and creates again
+   * what it lacks of the directories it mounts (VM-2220): the meta dir is rewritten on every prepare; without its
+   * worktree the session is prepared afresh, with a warning.
+   */
   async prepare(input: PrepareInput): Promise<PreparedWorkspace> {
     assertSafeName(input.projectSlug, 'project slug');
     assertSafeName(input.sessionId, 'session id');
+    const session = this.sessionDir(input.projectSlug, input.sessionId);
+    const statePath = join(session, 'state.json');
+    if (!(await readState(statePath)) || (await isDir(join(session, 'ws')))) return this.prepareSession(input);
+    await rm(statePath, { force: true });
+    const prepared = await this.prepareSession(input);
+    const warning = 'session directory incomplete (its worktree was gone); recreated from the remotes';
+    return { ...prepared, warnings: [warning, ...(prepared.warnings ?? [])] };
+  }
+
+  private async prepareSession(input: PrepareInput): Promise<PreparedWorkspace> {
     // A project without repos (the global controller's internal project on a master whose git provider hosts none,
     // task 428) gets a local scratch workspace: an empty git repo on the session branch, no remote, nothing pushed.
     if (input.repos.length === 0) return this.prepareScratch(input);
@@ -1131,7 +1145,7 @@ export class WorkspaceManager {
     await assertPlainGitDir(gitDir, join(this.legacyMirrorDir(slug, repoName), 'objects'));
     const owner = await ownerOf(join(gitDir, 'objects'));
     await this.run(['-c', `safe.directory=${dir}`, '-C', dir, 'repack', '-a', '-d', '-q'], {
-      env: { GIT_CONFIG_NOSYSTEM: '1' },
+      env: { GIT_CONFIG_NOSYSTEM: '1', GIT_NO_LAZY_FETCH: '1' },
     });
     await rm(alternates, { force: true });
     const uid = this.opts.processUid ?? process.getuid?.() ?? -1;
@@ -1290,6 +1304,7 @@ export class WorkspaceManager {
       '-C',
       staging,
       'log',
+      '-c', // merge commits: the files that differ from every parent
       '--raw',
       '--no-abbrev',
       '--no-renames',
@@ -1304,7 +1319,8 @@ export class WorkspaceManager {
       else if (line.startsWith(':')) {
         const tab = line.indexOf('\t');
         const path = line.slice(tab + 1);
-        const blob = line.slice(0, tab).split(' ')[3] ?? '';
+        // `:<mode> <mode> <blob> <blob> <status>`, for a merge with a mode and a blob per parent: the last is the new one.
+        const blob = line.slice(0, tab).split(' ').at(-2) ?? '';
         const core = isCoreDumpPath(path);
         if (!core && !big.has(blob)) continue;
         const bytes = Number((await this.run(['-C', staging, 'cat-file', '-s', blob]).catch(() => '0')).trim());
@@ -1443,7 +1459,7 @@ export class WorkspaceManager {
         gitDir,
         `+refs/heads/${branch}:refs/heads/${branch}`,
       ],
-      { env: { GIT_CONFIG_NOSYSTEM: '1' } },
+      { env: { GIT_CONFIG_NOSYSTEM: '1', GIT_NO_LAZY_FETCH: '1' } },
     );
     return staging;
   }

@@ -58,6 +58,7 @@ import { NodeDeployTargetsCard } from './NodeDeployTargetsCard.js';
 import { NodeSystemCard } from './NodeSystemCard.js';
 import { NodeLogsCard } from './NodeLogsCard.js';
 import { NodeHistoryCard } from './NodeHistoryCard.js';
+import { FREE_DISK_PARAM, FreeDiskDialog, freeDiskBlocked, freeDiskHref } from './NodeFreeDisk.js';
 import { NodeSettingsCard } from './NodeSettingsCard.js';
 import { NodePackagesCard, UpdateAllPackagesButton } from './NodePackagesCard.js';
 import { NodeToolsTab } from './tools/NodeToolsTab.js';
@@ -894,10 +895,35 @@ export function MainProblem({ node: n, className = '' }: { node: Node; className
 }
 
 /**
- * The fix of the node's main problem as a small button on the Nodes list (VM-5): Uncordon for a cordoned or draining
- * node. Cordon and Drain stay on the node page (DESIGN.md: the list has no per-row actions besides this fix).
+ * The fix of the node's problems on the Nodes list (VM-5): Uncordon for a cordoned or draining node, the disk clean-up
+ * for a nearly full disk. Cordon and Drain stay on the node page (DESIGN.md: the list has no per-row actions besides this fix).
  */
 function MainProblemFix({ node: n }: { node: Node }) {
+  return (
+    <>
+      <UncordonFix node={n} />
+      <FreeDiskLink node={n} />
+    </>
+  );
+}
+
+/** A nearly full disk leads to its clean-up (VM-2822). */
+function FreeDiskLink({ node: n }: { node: Node }) {
+  if (!n.problems?.some((p) => p.code === 'disk_low') || freeDiskBlocked(n, nodeState(n))) return null;
+  return (
+    <span data-row-stop="">
+      <Link
+        to={freeDiskHref(n.id)}
+        aria-label={`Free disk space on ${n.name}`}
+        className="inline-flex items-center text-[12px] text-blue hover:underline max-md:min-h-11"
+      >
+        Free disk space…
+      </Link>
+    </span>
+  );
+}
+
+function UncordonFix({ node: n }: { node: Node }) {
   const qc = useQueryClient();
   const fix = useMutation({
     mutationFn: (action: 'uncordon') => nodeAction(n.id, action),
@@ -951,6 +977,7 @@ function ProblemsCard({ node: n }: { node: Node }) {
                 {p.fix.label}
               </Button>
             ) : null}
+            {p.code === 'disk_low' ? <FreeDiskLink node={n} /> : null}
           </li>
         ))}
       </ul>
@@ -1378,7 +1405,10 @@ export function removeBlocked(
 function RemoveNode({ node: n }: { node: Node }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const [open, setOpen] = useState(false);
+  // `?remove=1` (a self-test fix, VM-2820) opens the dialog; removing still needs the typed name.
+  const [params, setParams] = useLiveSearchParams();
+  const [asked, setOpen] = useState(false);
+  const open = asked || params.get('remove') === '1';
   const [typed, setTyped] = useState('');
   const [mode, setMode] = useState<'keep' | 'wipe'>('keep');
   // The node's queries stay off once removal starts (task VM-281); this page going away clears that.
@@ -1415,6 +1445,15 @@ function RemoveNode({ node: n }: { node: Node }) {
       return;
     }
     setOpen(false);
+    if (params.has('remove'))
+      setParams(
+        (p) => {
+          const next = new URLSearchParams(p);
+          next.delete('remove');
+          return next;
+        },
+        { replace: true },
+      );
     setTyped('');
     setMode('keep');
     remove.reset();
@@ -2006,6 +2045,24 @@ function DiskCard({ node: n }: { node: Node }) {
         ['Nix store', u.nix_mb],
       ]
     : [];
+  // In the URL (VM-2822): the disk problem and the self-test link straight to the dialog.
+  const [params, setParams] = useLiveSearchParams();
+  const setOpen = (open: boolean) =>
+    setParams(
+      (p) => {
+        const next = new URLSearchParams(p);
+        if (open) next.set(FREE_DISK_PARAM, 'disk');
+        else next.delete(FREE_DISK_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
+  const blocked = freeDiskBlocked(n, nodeState(n));
+  // Open stays open: a heartbeat that comes late must not take the result away.
+  const [opened, setOpened] = useState(false);
+  const wanted = params.get(FREE_DISK_PARAM) === 'disk';
+  const open = wanted && (opened || !blocked);
+  if (open !== opened) setOpened(open);
   return (
     <Card>
       <CardHeader
@@ -2041,7 +2098,14 @@ function DiskCard({ node: n }: { node: Node }) {
               ))}
           </dl>
         )}
+        <div className="mt-2 flex flex-col items-start gap-1">
+          <Button disabled={blocked !== null} onClick={() => setOpen(true)}>
+            Free disk space…
+          </Button>
+          {blocked ? <p className="text-[12px] text-tx3">{blocked}</p> : null}
+        </div>
       </div>
+      {open ? <FreeDiskDialog node={n} onClose={() => setOpen(false)} /> : null}
     </Card>
   );
 }

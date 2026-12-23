@@ -12,6 +12,11 @@ export interface ProviderAdapterCapabilities {
   structuredOutput: boolean;
   /** Reports token usage per run/model call. */
   usage: boolean;
+  /**
+   * `usage` events carry the running total of the whole conversation, over every process that resumed it, not one
+   * turn's (Codex, VM-2252): the master counts what each adds. Absent = per turn.
+   */
+  usageTotals?: boolean;
   /** Accepts an MCP server config. */
   mcp: boolean;
   /** Supports skills/plugins directories. */

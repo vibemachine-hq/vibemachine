@@ -2,7 +2,16 @@
 // project pauses, a question asks to resume ("Resume now" resumes; resuming resolves it); focus gives out only the
 // trigger's tasks (+ allow) while pending. Paused stops only automatic run starts (VM-939): a running run keeps working
 // and takes new tasks, and no task, inbox, memory, config or manual run call answers 409 project_paused.
-import type { InboxItem, NextModeView, PausePoint, Project, Task, TaskNext } from '@vibem/shared';
+import type {
+  InboxItem,
+  NextModeView,
+  PausePoint,
+  Project,
+  ProjectArchive,
+  ProjectImportResult,
+  Task,
+  TaskNext,
+} from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -19,10 +28,7 @@ let tokens: TokenService;
 let owner: string;
 let project: Project;
 
-beforeEach(async () => {
-  mdb = memoryDb();
-  tokens = new TokenService({ repos: mdb.repos });
-  owner = tokens.create({ scope: 'owner' }).secret;
+const boot = async () => {
   app = await buildApp({
     env: loadEnv({ VIBEM_ROLE: 'master' }),
     logger: pino({ level: 'silent' }),
@@ -30,6 +36,13 @@ beforeEach(async () => {
     tokens,
     git: new FakeGitProvider(),
   });
+};
+
+beforeEach(async () => {
+  mdb = memoryDb();
+  tokens = new TokenService({ repos: mdb.repos });
+  owner = tokens.create({ scope: 'owner' }).secret;
+  await boot();
   project = (await call<Project>('POST', '/projects', { name: 'Pause', slug: 'pause' })).body;
 });
 afterEach(async () => {
@@ -184,6 +197,74 @@ describe('pause points (task VM-95)', () => {
     await call('POST', '/projects/pause/pause', {});
     expect(status()).toBe('paused');
     expect((await call<NextModeView>('GET', '/projects/pause/next-mode')).body.pause?.paused_by).toBeNull();
+  });
+});
+
+describe('a recurring pause point fires only when its condition turns true (VM-2244)', () => {
+  const restart = async () => {
+    await app.close();
+    await boot();
+  };
+  /** A milestone with one open task; `finish` marks it done. */
+  const oneTaskMilestone = async () => {
+    const m = (await call<{ id: string; key: string }>('POST', '/projects/pause/milestones', { title: 'MVP' })).body;
+    const t = await create('last one', { milestone_id: m.id });
+    return { m, finish: () => act(t, 'done') };
+  };
+  const addPoint = async (key: string) => {
+    const res = await call('POST', '/projects/pause/pause-points', { after_milestone: key, recurring: true });
+    expect(res.status).toBe(201);
+  };
+
+  it('a master restart does not fire a point that held before it; the next time does', async () => {
+    const { m, finish } = await oneTaskMilestone();
+    await addPoint(m.key);
+    await finish();
+    expect(status()).toBe('paused');
+    await call('POST', '/projects/pause/resume');
+
+    await restart();
+    const next = await create('unrelated work');
+    expect(status()).toBe('active');
+
+    // The condition stops holding (a new task in the milestone) and turns true again.
+    const more = await create('more', { milestone_id: m.id });
+    await act(next, 'done');
+    expect(status()).toBe('active');
+    await act(more, 'done');
+    expect(status()).toBe('paused');
+  });
+
+  it('a point not reached before the restart fires when it is reached after it', async () => {
+    const { m, finish } = await oneTaskMilestone();
+    await addPoint(m.key);
+    await restart();
+    await finish();
+    expect(status()).toBe('paused');
+  });
+
+  it.each([false, true])('a point added while its condition holds waits (restart between: %s)', async (restarted) => {
+    const { m, finish } = await oneTaskMilestone();
+    await finish();
+    await addPoint(m.key);
+    if (restarted) await restart();
+    await create('unrelated work');
+    expect(status()).toBe('active');
+    expect(mdb.repos.pausePoints.list(project.id).map((p) => p.fired_at)).toEqual([null]);
+  });
+
+  it('an imported project does not fire a point that held in its source', async () => {
+    const { m, finish } = await oneTaskMilestone();
+    await finish();
+    await addPoint(m.key);
+    const archive = (await call<ProjectArchive>('GET', '/projects/pause/export')).body;
+    const res = await call<ProjectImportResult>('POST', '/projects/import', { archive, name: 'Copy' });
+    expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
+    const copy = res.body.project!;
+    expect((await call('POST', '/projects/copy/resume')).status).toBe(200);
+    await call('POST', '/projects/copy/tasks', { title: 'unrelated work' });
+    expect(mdb.repos.pausePoints.list(copy.id).map((p) => p.fired_at)).toEqual([null]);
+    expect(mdb.repos.projects.get(copy.id)!.status).toBe('active');
   });
 });
 

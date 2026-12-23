@@ -11,6 +11,8 @@ export function doctorCheckLines(checks: readonly DoctorCheck[], opts: { onlyPro
     const where = c.node_name && !c.title.includes(c.node_name) ? `${c.node_name} · ` : '';
     out.push(`${LABEL[c.status]}  ${where}${c.title}: ${c.detail}`);
     if (c.status !== 'ok' && c.fix) out.push(`      fix: ${c.fix}`);
+    // An ok result may still offer something (check a login now, VM-2820).
+    else if (c.status === 'ok' && c.action?.command) out.push(`      try: ${c.action.command}`);
   }
   return out;
 }

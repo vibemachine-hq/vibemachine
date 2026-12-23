@@ -27,6 +27,9 @@ import { runStartRepo } from '../runs/dispatch.js';
 
 /** Token label of a script's git token at the provider: one per script, so parallel scripts never revoke each other's. */
 export const scriptGitToken = (id: string) => `vibem-script-${id.toLowerCase()}`;
+/** The nodes reconnect after a master restart with a back-off of at most 30 s; twice that (VM-2261). */
+export const NODE_RETURN_MS = 60_000;
+const NODE_RETURN_POLL_MS = 200;
 /** CPU and PID limits of a script container (memory comes from the action). */
 const SCRIPT_CPUS = 1;
 const SCRIPT_PIDS = 512;
@@ -43,13 +46,18 @@ export interface ScriptGit {
 }
 
 export interface NodeScriptsDeps {
-  repos: Pick<Repositories, 'projects' | 'repos'>;
+  repos: Pick<Repositories, 'projects' | 'repos'> & Partial<Pick<Repositories, 'nodes'>>;
   nodes: Pick<NodeService, 'runScript' | 'connectedNodes' | 'protocolOf'> &
     Partial<Pick<NodeService, 'deployTargetsOf' | 'deployTargetsInfo' | 'stopScript'>>;
   git?: ScriptGit;
   /** The master's git proxy (task VM-971): scripts clone their repos in their container through it. */
   readProxy?: Pick<GitReadProxy, 'issue' | 'revoke'>;
   log?: (msg: string, data?: Record<string, unknown>) => void;
+  /**
+   * How long after the master's start a script waits for a node that has not connected again yet instead of failing
+   * (VM-2261, {@link NODE_RETURN_MS}); absent: no wait.
+   */
+  nodeReturnMs?: number;
   /**
    * The project's registry access (task VM-208, `RegistryService.imageAccess`): steps on a deploy target get it
    * node-only, so the deploy-target socket can push and pull the project's images; null with the reason when there is
@@ -58,10 +66,17 @@ export interface NodeScriptsDeps {
   registryAccess?: (project: Project) => { access: RegistryAccess | null; reason: string | null } | null;
 }
 
+/** What a script reports to; `untimed` runs a wait that the caller's own timeout leaves out (VM-2261). */
+export type ScriptContext = Pick<JobContext, 'log' | 'progress' | 'signal'> & {
+  untimed?: <T>(wait: () => Promise<T>) => Promise<T>;
+};
+
 /** Options of {@link NodeScripts.dispatch}. */
 export interface ScriptExecuteOptions {
   /** Hand the project's registry access to the node (steps on a deploy target, task VM-208). */
   registry?: boolean;
+  /** Wait up to this long for a stopped script's result instead of rejecting at once (pipeline steps, VM-2259). */
+  stopWaitMs?: number;
 }
 
 interface ActiveScript {
@@ -104,6 +119,7 @@ export interface ScriptDispatch {
 
 export class NodeScripts {
   private readonly active = new Map<string, ActiveScript>();
+  private readonly startedAt = performance.now();
 
   constructor(private readonly deps: NodeScriptsDeps) {}
 
@@ -174,6 +190,46 @@ export class NodeScripts {
   }
 
   /**
+   * {@link pickNode}, but shortly after the master's start it waits while a node that could take the script has not
+   * connected again (VM-2261): pipeline runs start before the server listens. Rejects with pickNode's error when every
+   * such node is back or the time is over, and when `ctx.signal` aborts.
+   */
+  private async awaitNode(
+    ctx: Pick<ScriptContext, 'log' | 'signal' | 'untimed'>,
+    ...args: Parameters<NodeScripts['pickNode']>
+  ): Promise<Node> {
+    const name = args[3];
+    const mayReturn = () => {
+      if (performance.now() - this.startedAt >= (this.deps.nodeReturnMs ?? 0)) return false;
+      const connected = new Set(this.deps.nodes.connectedNodes().map((n) => n.id));
+      return (this.deps.repos.nodes?.list() ?? []).some(
+        (n) =>
+          !connected.has(n.id) &&
+          (name === undefined || n.name === name) &&
+          n.status !== 'cordoned' &&
+          n.status !== 'draining',
+      );
+    };
+    try {
+      return this.pickNode(...args);
+    } catch (err) {
+      if (!mayReturn()) throw err;
+    }
+    ctx.log(`the master has just started: waiting for ${name === undefined ? 'a node' : `node ${name}`} to reconnect`);
+    const wait = async () => {
+      for (;;) {
+        await abortable(new Promise<void>((resolve) => setTimeout(resolve, NODE_RETURN_POLL_MS)), ctx.signal);
+        try {
+          return this.pickNode(...args);
+        } catch (err) {
+          if (!mayReturn()) throw err;
+        }
+      }
+    };
+    return ctx.untimed ? ctx.untimed(wait) : wait();
+  }
+
+  /**
    * {@link REGISTRY_AUTH_ENV} for a script's node (task VM-208): only a node that keeps it node-only (protocol 31)
    * gets it; kind none adds nothing and says nothing.
    */
@@ -200,11 +256,13 @@ export class NodeScripts {
    * Sends `script.run` for a command in a fresh checkout on a node and waits for its end (git token, read proxy token
    * and session env issued for the script id, revoked after it); resolves with the node's raw result whatever the exit.
    * Rejects when nothing ran (no node, no project) or `ctx.signal` aborted (a node of protocol 42 is told to stop the
-   * script, VM-1152; an older one ends it at its timeout). `shared`: the script ran in the shared workspace
+   * script, VM-1152; an older one ends it at its timeout). With `opts.stopWaitMs` an abort other than the master's
+   * shutdown waits that long for the stopped script's result and resolves with it (VM-2259: its output, `ctx.signal`
+   * stays aborted). `shared`: the script ran in the shared workspace
    * `params.workspace_key` (the node speaks protocol 42).
    */
   async dispatch(
-    ctx: Pick<JobContext, 'log' | 'progress' | 'signal'>,
+    ctx: ScriptContext,
     params: ScriptDispatch,
     what = 'scripts',
     opts: ScriptExecuteOptions = {},
@@ -216,7 +274,8 @@ export class NodeScripts {
     const missing = wanted?.filter((r) => !all.some((x) => x.name === r)) ?? [];
     if (missing.length) throw new Error(`the project has no repo ${missing.join(', ')}`);
     const repos = all.filter((r) => !wanted || wanted.includes(r.name)).map(runStartRepo);
-    const node = this.pickNode(
+    const node = await this.awaitNode(
+      ctx,
       what,
       params.deploy_target,
       params.tools ? SCRIPT_TOOLS_PROTOCOL : params.checkout ? 32 : 17,
@@ -254,35 +313,39 @@ export class NodeScripts {
       ...(params.isolated ? { isolated: true } : {}),
     });
     let res: ScriptRunResult;
+    let running: Promise<ScriptRunResult> | undefined;
     try {
-      res = await abortable(
-        this.deps.nodes.runScript(node.id, {
-          id,
-          project_id: project.id,
-          project_slug: project.slug,
-          command: params.command,
-          branch: `vibem/script-${id.toLowerCase()}`,
-          timeout_s: params.timeout_s,
-          resources: { mem_limit_mb: params.memory_mb, cpus: SCRIPT_CPUS, pids: SCRIPT_PIDS },
-          repos,
-          ...(params.deploy_target ? { deploy_target: params.deploy_target } : {}),
-          ...(params.checkout ? { checkout: params.checkout } : {}),
-          ...(params.tools ? { tools: true } : {}),
-          ...(shared ? { workspace_key: params.workspace_key } : {}),
-        }),
-        ctx.signal,
-      );
+      running = this.deps.nodes.runScript(node.id, {
+        id,
+        project_id: project.id,
+        project_slug: project.slug,
+        command: params.command,
+        branch: `vibem/script-${id.toLowerCase()}`,
+        timeout_s: params.timeout_s,
+        resources: { mem_limit_mb: params.memory_mb, cpus: SCRIPT_CPUS, pids: SCRIPT_PIDS },
+        repos,
+        ...(params.deploy_target ? { deploy_target: params.deploy_target } : {}),
+        ...(params.checkout ? { checkout: params.checkout } : {}),
+        ...(params.tools ? { tools: true } : {}),
+        ...(shared ? { workspace_key: params.workspace_key } : {}),
+      });
+      res = await abortable(running, ctx.signal);
     } catch (err) {
+      if (!ctx.signal.aborted || !running || !sharedProto || !this.deps.nodes.stopScript) throw err;
       // A cancel stops the container on the node (VM-1152) instead of letting it run to its timeout.
-      if (ctx.signal.aborted && sharedProto && this.deps.nodes.stopScript) {
-        void this.deps.nodes.stopScript(node.id, id).catch((e: unknown) =>
-          this.deps.log?.('the script could not be stopped on its node', {
-            job_id: id,
-            error: e instanceof Error ? e.message : String(e),
-          }),
-        );
-      }
-      throw err;
+      const stopped = this.deps.nodes.stopScript(node.id, id).catch((e: unknown) => {
+        this.deps.log?.('the script could not be stopped on its node', {
+          job_id: id,
+          error: e instanceof Error ? e.message : String(e),
+        });
+        return false;
+      });
+      const late =
+        opts.stopWaitMs && ctx.signal.reason !== 'shutdown'
+          ? await stoppedResult(running, stopped, opts.stopWaitMs)
+          : null;
+      if (!late) throw err;
+      res = late;
     } finally {
       this.active.delete(id);
       this.deps.readProxy?.revoke(id);
@@ -319,6 +382,27 @@ function abortable<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
       },
     );
   });
+}
+
+/** The result of a script told to stop; null when the node does not run it, failed it or took longer than `waitMs`. */
+async function stoppedResult(
+  running: Promise<ScriptRunResult>,
+  stopped: Promise<boolean>,
+  waitMs: number,
+): Promise<ScriptRunResult | null> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      running.catch(() => null),
+      // Not running there (any more): a result it sent came before this answer.
+      new Promise<null>((resolve) => void stopped.then((ok) => (ok ? undefined : resolve(null)))),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), waitMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function abortError(signal: AbortSignal): Error {

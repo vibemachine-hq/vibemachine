@@ -715,6 +715,23 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
     await expect(line).toHaveCount(0);
   });
 
+  await step(page, 'project settings: description and definition of done are saved and kept (VM-2819)', async () => {
+    const w = watch(page);
+    // Runs at 1280 and 390 px (one project each): their own text.
+    const text = `Для ${info.project.name}\n同期 every night`;
+    await page.goto(`${base()}/projects/sync-music/settings`);
+    await settle(page);
+    const form = page.getByRole('form', { name: 'Project details' });
+    await form.getByRole('textbox', { name: 'Description' }).fill(text);
+    await form.getByRole('textbox', { name: 'Definition of done' }).fill(`${text}\ndone`);
+    await form.getByRole('button', { name: 'Save details' }).click();
+    await expect(form.getByRole('button', { name: 'Save details' })).toBeHidden();
+    await page.reload();
+    await settle(page);
+    await expect(form.getByRole('textbox', { name: 'Description' })).toHaveValue(text);
+    await expect(form.getByRole('textbox', { name: 'Definition of done' })).toHaveValue(`${text}\ndone`);
+    await check(page, w, info, 'project-details');
+  });
   await step(
     page,
     'project header in simple mode at 1280 and 390 px: no meta line, active pill, phase line or lane fold; expert keeps them (VM-2198)',

@@ -579,6 +579,39 @@ describe('GiteaProvider.mergeBranch fast-forward vs merge commit (VM-137)', () =
     expect(dos(calls)).toEqual(['fast-forward-only', 'merge']);
   });
 
+  it('reuses only an open pull request of the repo itself (VM-2413)', async () => {
+    const pr = (number: number, source: string | null, ref = 'vibem/run-1') => ({
+      number,
+      title: 't',
+      state: 'open',
+      head: { ref, repo: source ? { full_name: source } : null },
+      base: { ref: 'main', repo: { full_name: 'vibem/shop-code' } },
+    });
+    let open = [pr(9, 'mallory/shop-code'), pr(8, null), pr(6, 'vibem/shop-code', 'other'), pr(7, 'vibem/shop-code')];
+    let refusal = 'pull request already exists for these targets [id: 1]';
+    const { calls, fetchFn } = scripted({
+      ...base,
+      [`GET ${R}/branches/main`]: () => [200, { commit: { id: 'base0' } }],
+      [`GET ${R}/branches/vibem%2Frun-1`]: () => [200, { commit: { id: 'head1' } }],
+      [`GET ${R}/compare/vibem%2Frun-1...main`]: () => [200, { total_commits: 0 }],
+      [`POST ${R}/pulls`]: () => [409, { message: refusal }],
+      [`GET ${R}/pulls`]: () => [200, open],
+      [`PATCH ${R}/pulls/7`]: () => [200, open.at(-1)],
+      [`GET ${R}/pulls/7/commits`]: () => [200, [{ sha: 'head1' }]],
+      [`POST ${R}/pulls/7/merge`]: () => [200, null],
+    });
+    const git = provider(fetchFn);
+    expect(await git.mergeBranch(input)).toMatchObject({ status: 'fast_forward' });
+    expect(await git.openPullRequest({ ...input, body: 'b' })).toMatchObject({ number: 7 });
+    expect(calls.filter((c) => /\/pulls\/(6|8|9)/.test(c.path))).toEqual([]);
+    // Only other repos' requests: nothing of ours to merge, and a refusal is not taken for "up to date".
+    open = open.slice(0, 2);
+    await expect(git.mergeBranch(input)).rejects.toThrow(/already exists/);
+    await expect(git.openPullRequest({ ...input, body: 'b' })).rejects.toThrow(/refused the pull request/);
+    refusal = 'no changes between the branches';
+    expect(await git.mergeBranch(input)).toEqual({ status: 'up_to_date' });
+  });
+
   it('a conflict still closes the pull request after mergeCheckMs', async () => {
     const { calls, fetchFn } = gitea({ behind: 1, ff: [[200, null]], merge: tryLater });
     const p = new GiteaProvider({

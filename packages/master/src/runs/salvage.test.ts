@@ -196,6 +196,47 @@ describe('RunSalvage (VM-155)', () => {
     expect(salvage.sessionTarget(lost.id)).toBeNull();
   });
 
+  it('a kept report (uncommitted work still on the node) tells the owner once, also with nothing pushed (VM-2256)', async () => {
+    const { node, task, mk } = setup();
+    const lost = mk('lost');
+    const branch = `vibem/run-${lost.id}`;
+    const error = 'WIP commit after a node restart: workspace: index.lock exists';
+    const kept = {
+      type: 'run.salvaged' as const,
+      run_id: lost.id,
+      at: new Date(T0).toISOString(),
+      pushed: [] as { repo: string; branch: string; commits: { sha: string; message: string }[] }[],
+      errors: [error],
+      kept: true,
+    };
+    await salvage.adopt(lost.id, node.id);
+    salvage.onSalvaged(node.id, kept);
+    expect(calls.at(-1)).toBe(`revoke alpha ${salvageTokenName(lost.id)}`);
+    const items = () => mdb.repos.inbox.list({} as never) as InboxItem[];
+    expect(items()).toHaveLength(1);
+    expect(items()[0]!.title).toMatch(/^Work of lost .* not saved yet$/);
+    expect(items()[0]!.context).toContain(error);
+    expect(items()[0]!.context).toContain('7 days after the run was lost');
+    expect(items()[0]!.context).not.toContain('merge');
+    expect(mdb.repos.tasks.get(task.id)!.handoff).toMatch(/^Lost run .* left work that is not saved yet/);
+    // The next node start may try again, and the same outcome is no second item or note.
+    await salvage.adopt(lost.id, node.id);
+    expect(salvage.sessionTarget(lost.id)).not.toBeNull();
+    const handoff = mdb.repos.tasks.get(task.id)!.handoff;
+    salvage.onSalvaged(node.id, { ...kept, errors: ['WIP commit after a node restart: no such image'] });
+    expect(items()).toHaveLength(1);
+    expect(mdb.repos.tasks.get(task.id)!.handoff).toBe(handoff);
+    // Commits were pushed, the uncommitted rest was not: no claim that a WIP commit has it.
+    const pushed = [{ repo: 'workspace', branch, commits: [{ sha: 'd'.repeat(40), message: 'feat: half done' }] }];
+    salvage.onSalvaged(node.id, { ...kept, pushed });
+    expect(items()).toHaveLength(2);
+    expect(items().some((i) => i.title.startsWith('Only committed work of lost'))).toBe(true);
+    const top = mdb.repos.tasks.get(task.id)!.handoff!.split('\n')[0]!;
+    expect(top).toContain(branch);
+    expect(top).toContain('could not be committed');
+    expect(top).not.toContain('WIP from lost run');
+  });
+
   it('a salvaged branch gets a merge task; the run’s tasks in review wait for it before a test run verifies them (VM-528)', async () => {
     const { node, project, task, mk } = setup();
     salvage = new RunSalvage({

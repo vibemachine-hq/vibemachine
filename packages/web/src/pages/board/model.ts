@@ -846,11 +846,16 @@ export function laneSaved(client: QueryClient, projectId: string, saved: LaneVie
 }
 export const taskKey = (id: string) => ['tasks', 'one', id] as const;
 
-/** Every task of the project (pages of 500, up to 5000). */
-export async function loadBoard(projectId: string, client: BoardClient = defaultApi): Promise<Task[]> {
+/** Every task of the project (pages of 500, up to 5000); a cancelled load asks for no further page (VM-2234). */
+export async function loadBoard(
+  projectId: string,
+  client: BoardClient = defaultApi,
+  signal?: AbortSignal,
+): Promise<Task[]> {
   const out: Task[] = [];
   let cursor: string | undefined;
   do {
+    signal?.throwIfAborted();
     const page = (await client.ops.listTasks({
       params: { id: projectId },
       query: { limit: 500, ...(cursor ? { cursor } : {}) } as never,

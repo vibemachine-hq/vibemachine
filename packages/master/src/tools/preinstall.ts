@@ -366,7 +366,7 @@ const NODE_CAUSES: { test: RegExp; cause: string; fix: string }[] = [
   {
     test: /ENOSPC|no space left on device/i,
     cause: 'the node is out of disk space',
-    fix: 'Free disk space on the node (`vibem node gc <node> --apply`).',
+    fix: 'Free disk space on the node (node page › Resources › Free disk space, or `vibem node gc <node> --apply`).',
   },
   {
     test: /node disconnected|not connected|node is offline/i,

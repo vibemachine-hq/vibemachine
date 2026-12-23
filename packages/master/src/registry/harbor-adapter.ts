@@ -25,7 +25,7 @@ import type {
 } from '@vibem/shared';
 import { z } from 'zod';
 import { fetchFailure, type FetchLike } from '../git/fetch.js';
-import { CatalogError, type CatalogTarget, type ManifestInfo, type RegistryCatalog } from './catalog.js';
+import { CatalogError, indexCreated, type CatalogTarget, type ManifestInfo, type RegistryCatalog } from './catalog.js';
 import { credentialFacet } from './facet.js';
 
 const TIMEOUT_MS = 10_000;
@@ -88,7 +88,16 @@ export function harborCatalog(opts: { fetch?: FetchLike; timeoutMs?: number } = 
     if (res.status === 403) throw new CatalogError('unauthorized', `${what}: the login may not (Harbor answered 403)`);
     throw new CatalogError('failed', `${what}: Harbor answered ${res.status}`);
   };
-  type Artifact = { digest?: unknown; size?: unknown; tags?: { name?: unknown }[] | null; extra_attrs?: unknown };
+  type Artifact = {
+    digest?: unknown;
+    size?: unknown;
+    tags?: { name?: unknown }[] | null;
+    extra_attrs?: unknown;
+    /** An index: the artifacts it points to. */
+    references?:
+      | { child_digest?: unknown; platform?: { os?: unknown } | null; annotations?: Record<string, unknown> | null }[]
+      | null;
+  };
   const info = (a: Artifact): ManifestInfo | null => {
     if (typeof a.digest !== 'string') return null;
     const created = (a.extra_attrs as { created?: unknown } | null | undefined)?.created;
@@ -97,6 +106,14 @@ export function harborCatalog(opts: { fetch?: FetchLike; timeoutMs?: number } = 
       size_bytes: typeof a.size === 'number' ? a.size : null,
       created: typeof created === 'string' && !Number.isNaN(Date.parse(created)) ? created : null,
     };
+  };
+  const artifact = (t: CatalogTarget, name: string, ref: string): Promise<Response> => {
+    const { project, repo } = repoPath(name);
+    return call(
+      t,
+      'GET',
+      `/projects/${project}/repositories/${repo}/artifacts/${encodeURIComponent(ref)}?with_tag=false`,
+    );
   };
   return {
     async repositories(t, prefix) {
@@ -143,18 +160,28 @@ export function harborCatalog(opts: { fetch?: FetchLike; timeoutMs?: number } = 
     },
 
     async manifest(t, name, tag) {
-      const { project, repo } = repoPath(name);
-      const res = await call(
-        t,
-        'GET',
-        `/projects/${project}/repositories/${repo}/artifacts/${encodeURIComponent(tag)}?with_tag=false`,
-      );
+      const res = await artifact(t, name, tag);
       if (res.status === 404) {
         await res.body?.cancel();
         return null;
       }
       if (!res.ok) await fail(res, `${name}:${tag}`);
-      return info((await res.json().catch(() => ({}))) as Artifact);
+      const body = (await res.json().catch(() => ({}))) as Artifact;
+      const own = info(body);
+      if (!own || !body.references?.length) return own;
+      // An index has no config of its own: the date is its first platform image's.
+      const entries = body.references.map((r) => ({ ...r, digest: r.child_digest }));
+      const created = await indexCreated(entries, async (digest) => {
+        const child = await artifact(t, name, digest);
+        if (child.ok) return info((await child.json().catch(() => ({}))) as Artifact)?.created ?? null;
+        await child.body?.cancel();
+        return null;
+      });
+      return {
+        ...own,
+        created: own.created ?? created,
+        manifests: entries.flatMap((e) => (typeof e.digest === 'string' ? [e.digest] : [])),
+      };
     },
 
     async remove(t, name, digest) {

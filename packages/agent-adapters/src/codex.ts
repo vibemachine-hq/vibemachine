@@ -37,6 +37,7 @@ export class CodexAdapter implements ProviderAdapter {
     resume: true,
     structuredOutput: true,
     usage: true,
+    usageTotals: true, // `turn.completed.usage` of `exec resume` is the thread's total (VM-2252)
     mcp: true,
     skills: true, // $HOME/.agents/skills (verified with codex 0.172 `debug prompt-input`, task 145)
     effortLevels: CODEX_EFFORT_LEVELS,

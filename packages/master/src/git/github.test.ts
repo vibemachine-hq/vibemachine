@@ -332,8 +332,8 @@ describe('GitHubProvider (VM-16)', () => {
       html_url: `https://github.com/octo/app/pull/${n}`,
       title: 'T',
       state: 'open',
-      head: { ref: 'vibem/run-1' },
-      base: { ref: 'main' },
+      head: { ref: 'vibem/run-1', repo: { full_name: 'octo/app' } },
+      base: { ref: 'main', repo: { full_name: 'octo/app' } },
       ...extra,
     });
     let exists = false;
@@ -345,7 +345,8 @@ describe('GitHubProvider (VM-16)', () => {
           : [201, pull(5)],
       'GET /repos/octo/app/pulls': (c) => {
         expect(c.path).toContain(`head=${encodeURIComponent('octo:vibem/run-1')}`);
-        return [200, [pull(5)]];
+        // The owner's second repo of the network with the same branch (VM-2413).
+        return [200, [pull(8, { head: { ref: 'vibem/run-1', repo: { full_name: 'octo/app-fork' } } }), pull(5)]];
       },
       'PATCH /repos/octo/app/pulls/5': (c) => [200, pull(5, { title: (c.body as { title: string }).title })],
       'GET /repos/octo/app/pulls/5': () => [
@@ -486,6 +487,17 @@ describe('GitHubProvider (VM-16)', () => {
     // Search refused (rate limit): unknown count, never a failed sync.
     const limited = scripted({ ...me, 'GET /search/issues': () => [403, { message: 'rate limit' }] });
     expect(await provider(limited.fetchFn).issueAuthor('app', 'eve')).toEqual({ trust: null, merged_prs: null });
+    // The collaborator lookup: a missing right is "unknown", the rate limit says nothing about the login (VM-2313).
+    const collab = (message: string) =>
+      provider(
+        scripted({
+          ...me,
+          'GET /search/issues': () => [200, { total_count: 0 }],
+          'GET /repos/octo/app/collaborators/eve': () => [403, { message }],
+        }).fetchFn,
+      ).issueAuthor('app', 'eve');
+    expect(await collab('Must have push access')).toEqual({ trust: null, merged_prs: 0 });
+    await expect(collab('API rate limit exceeded')).rejects.toThrow(/rate limit/);
   });
 
   it('pull request list: one page newest first by state, capped; one issue, never a pull request (VM-1056)', async () => {

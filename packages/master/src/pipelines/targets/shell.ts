@@ -1,8 +1,8 @@
 /**
  * What the command targets (node, ssh) share (SPEC §17.45.2, task VM-848): the step's command runs with `sh -c` in a
- * small wrapper that gives it a `$VIBEM_OUTPUT` file and, after it ended, prints a random marker line and the file's
- * content on stdout. The target splits the output there: what comes before is the step's log, what comes after its
- * `key=value` outputs. A transport that only returns output (the node's `script.run`) needs nothing else.
+ * small wrapper that gives it a `$VIBEM_OUTPUT` file and, after it ended, prints a random marker line, the file's
+ * content and an end marker on stdout. The target splits the output there: what is between the markers is the step's
+ * `key=value` outputs, everything else its log. A transport that only returns output (the node's `script.run`) needs nothing else.
  */
 import { randomBytes } from 'node:crypto';
 
@@ -15,6 +15,9 @@ export function shellQuote(value: string): string {
 export function outputMarker(): string {
   return `__VIBEM_OUTPUT_${randomBytes(12).toString('hex')}__`;
 }
+
+/** What the wrapper prints right after the outputs (VM-2370): later text of the transport is not part of them. */
+export const outputEndMarker = (marker: string): string => `${marker}end`;
 
 /** `export NAME='value'` lines (names are checked: only valid shell names pass). */
 export function exportPreamble(env: Readonly<Record<string, string>>): string {
@@ -37,6 +40,7 @@ export function wrapCommand(run: string, marker: string): string {
     'vibem_rc=$?',
     `printf '%s\\n' ${shellQuote(marker)}`,
     'cat "$VIBEM_OUTPUT" 2>/dev/null',
+    `printf '%s\\n' ${shellQuote(outputEndMarker(marker))}`,
     'rm -f "$VIBEM_OUTPUT"',
     'exit "$vibem_rc"',
     '',
@@ -45,7 +49,8 @@ export function wrapCommand(run: string, marker: string): string {
 
 /**
  * Splits a step's stdout at the marker line: text before it goes to `log` as it comes (whole lines; a line the
- * command left without a newline before the marker is logged too), text after it is the outputs.
+ * command left without a newline before the marker is logged too), text after it up to the end marker is the outputs
+ * (all of it when the wrapper was killed before the end marker); what follows the end marker is logged by `end()`.
  */
 export class MarkerSplitter {
   private pending = '';
@@ -89,8 +94,36 @@ export class MarkerSplitter {
       this.log(this.pending);
       this.pending = '';
     }
-    return this.captured ?? '';
+    if (this.captured === null) return '';
+    const endMarker = outputEndMarker(this.marker);
+    const at = this.captured.indexOf(endMarker);
+    if (at < 0) return this.captured;
+    const after = this.captured.slice(at + endMarker.length).replace(/^\r?\n/, '');
+    this.captured = this.captured.slice(0, at);
+    if (after) this.log(after);
+    return this.captured;
   }
+}
+
+const PIDS_REPORT = /vibem: pids: peak=(?:\d+|-) limit=(?:\d+|max) refused=(\d+)(?:\n|$)/g;
+const OOM_REPORT = /vibem: oom-kill: \d+ process\(es\) killed by the OOM killer \(container memory limit\)(?:\n|$)/g;
+
+/**
+ * Takes the run image entrypoint's own reports (its last pids and oom-kill line, VM-758/368) out of a container's
+ * output (VM-2370). They come on stderr, which the node merges with stdout in order of arrival: they can stand before,
+ * inside or after the outputs, also glued to a last value without a newline. `notable` = the lines worth showing: OOM
+ * kills, and pids only when the limit refused a process.
+ */
+export function takeEntrypointReports(output: string): { text: string; notable: string[] } {
+  const notable: string[] = [];
+  let text = output;
+  for (const re of [OOM_REPORT, PIDS_REPORT]) {
+    const m = [...text.matchAll(re)].at(-1);
+    if (!m) continue;
+    text = text.slice(0, m.index) + text.slice(m.index + m[0].length);
+    if (m[1] !== '0') notable.push(m[0].trimEnd());
+  }
+  return { text, notable };
 }
 
 /** `key=value` lines of an outputs text as a map (the last value of a key wins); other lines are skipped. */

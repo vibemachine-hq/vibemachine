@@ -54,8 +54,9 @@ import {
   type GitleaksRunner,
   type MirrorScan,
 } from './mirror-scan.js';
-import { parseCredential } from './remote-creds.js';
+import { parseCredential, repoCredential } from './remote-creds.js';
 import type { ProjectGit } from './providers.js';
+import { reviewMoves } from './ref-events.js';
 import type { SshUpstream } from './ssh-bridge.js';
 import { withSshGit, type SshGitOptions } from './ssh-git.js';
 import { sshRemote } from './ssh.js';
@@ -327,18 +328,16 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
     }
     const reveal = (name: string) => {
       if (!opts.vault) throw new Error('the secrets vault is not available');
-      return parseCredential(opts.vault.reveal(name));
+      return opts.vault.reveal(name);
     };
     // An SSH source's credential is its key (sshSource), not a username/password.
     const source: Creds = viaSsh
       ? null
-      : repo.credential
-        ? reveal(repo.credential)
-        : // The provider's credential only for a repo it hosts for the project (VM-1364); others are fetched anonymously.
-          repo.provider_access
-          ? ((await (opts.gitFor?.forProject(repo.project_id) ?? opts.git).gitCredential?.()) ?? null)
-          : null;
-    const target: Creds = mirror.credential ? reveal(mirror.credential) : null;
+      : await repoCredential(repo, {
+          reveal,
+          provider: () => (opts.gitFor?.forProject(repo.project_id) ?? opts.git).gitCredential?.(),
+        });
+    const target: Creds = mirror.credential ? parseCredential(reveal(mirror.credential)) : null;
 
     await mkdir(opts.cacheDir, { recursive: true });
     const cache = join(opts.cacheDir, `${repo.id}.git`);
@@ -630,7 +629,7 @@ type ScanResult = {
 };
 
 /**
- * Auto mirror pushes after merges (`run.merged` with a new `merge_to` head) and approved `push_public` items of
+ * Auto mirror pushes after merges (`run.merged` and `task.merged` with a new `merge_to` head) and approved `push_public` items of
  * mirror pushes (`inbox.answered`); health items for mirror pushes that failed for good (`job.finished`), resolved by
  * the mirror's next `repo.mirrored`. Task VM-869: under `push_public` an auto push first runs as a scan-only job and
  * the approval is asked once it comes back clean (its card shows the scan); a push blocked by the scan opens a
@@ -646,7 +645,8 @@ export class MirrorTriggers {
         event.type === 'activity'
           ? (event.data as { type?: string; project_id?: string | null; data?: unknown })
           : null;
-      if (row?.type === 'run.merged' && row.project_id) this.afterMerge(row.project_id, row.data);
+      if (row?.type === 'run.merged' && row.project_id) this.afterRunMerge(row.project_id, row.data);
+      else if (row?.type === 'task.merged' && row.project_id) this.afterReviewMerge(row.project_id, row.data);
       else if (row?.type === 'repo.mirrored') this.afterMirrored(row.data);
       else if (event.type === 'job.finished') this.afterJob((event.data as { job?: Job } | undefined)?.job);
       else if (event.type === 'inbox.answered') this.afterAnswer(event.data as Partial<InboxItem>);
@@ -661,13 +661,21 @@ export class MirrorTriggers {
       .some((i) => i.project_id === projectId && i.title === title);
   }
 
-  private afterMerge(projectId: string, payload: unknown): void {
+  private afterRunMerge(projectId: string, payload: unknown): void {
     const data = payload as { repo?: string; base?: string; result?: { status?: string } } | null;
     const status = data?.result?.status;
     if (!data?.repo || (status !== 'merged' && status !== 'fast_forward')) return;
-    const repo = this.opts.repos.repos.getByName(projectId, data.repo);
-    if (!repo || data.base !== repo.merge_to) return;
-    this.pushAuto(repo, repo.merge_to);
+    this.afterMove(projectId, data.repo, data.base);
+  }
+
+  /** A task's work merged when it went to review (VM-2291): the end of its run finds nothing left to merge. */
+  private afterReviewMerge(projectId: string, payload: unknown): void {
+    for (const move of reviewMoves(payload)) this.afterMove(projectId, move.repo, move.base);
+  }
+
+  private afterMove(projectId: string, repoName: string, base: string | undefined): void {
+    const repo = this.opts.repos.repos.getByName(projectId, repoName);
+    if (repo && base === repo.merge_to) this.pushAuto(repo, repo.merge_to);
   }
 
   /**

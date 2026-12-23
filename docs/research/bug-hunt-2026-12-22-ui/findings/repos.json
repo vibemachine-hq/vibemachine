@@ -1,0 +1,605 @@
+{
+ "area": "repos",
+ "findings": [
+  {
+   "id": "RE1",
+   "title": "New project, existing repository: Cancel or Escape while 'Testing access…' runs does not stop it; the project is created anyway, and an edited URL is created without a test",
+   "severity": "P2",
+   "screen": "Projects > New project (/projects?new=1), Existing repository",
+   "mode": "expert",
+   "steps": "1. Projects > New > New project > Existing repository. Name 'RE Close Two', a URL whose server answers slowly (the test took 6 s here). 2. Press Create project; the button reads 'Testing access…'. 3. Press Cancel (or Escape) and open the Inbox. 4. Wait. Second case: instead of Cancel, change the URL while the test runs.",
+   "expected": "Cancel, Escape and the X drop the pending creation. An edit of the URL or the credential during the test makes its answer stale: nothing is created until the new URL was tested.",
+   "actual": "The dialog closes, and when the test answers the project is created and the browser jumps from the Inbox to /projects/re-close-two. With the edit, only the first URL was tested, but the project was created with the second, untested one (POST /git/remote-access with /slow/app.git, then POST /projects with /missing/typo.git, which does not exist). Closing was seen twice (Escape, Cancel), the edit once.",
+   "cause": "packages/web/src/pages/ProjectsPage.tsx:675 submit(): remote.gate().then((go) => go && create.mutate()) runs on after the dialog is unmounted, and create.mutate() reads the newest form, not the tested one; gate() in packages/web/src/pages/repos/RemoteCheck.tsx returns the result for the target it started with without comparing it with the current key. The fields and Cancel stay enabled during the test. auth/SetupWizard.tsx:369 uses the same pattern (read only).",
+   "repro": 3,
+   "shots": [
+    ".playwright-mcp/hunt/shots/repos/a-edit.png",
+    ".playwright-mcp/hunt/shots/repos/a-edit-after.png",
+    ".playwright-mcp/hunt/shots/repos/a-close2.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/ProjectsPage.tsx",
+    "packages/web/src/pages/repos/RemoteCheck.tsx",
+    "packages/web/src/auth/SetupWizard.tsx"
+   ],
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "dup": "suspicion of the connect area confirmed; vibem task similar: nothing (VM-2185 is the feature, VM-2448 another defect)",
+   "regression_of": null
+  },
+  {
+   "id": "RE2",
+   "title": "New project, existing repository: with a used name the hint only says 'The repository will be attached to this project', then a second project of that name is created as shop-2",
+   "severity": "P3",
+   "screen": "Projects > New project (/projects?new=1), Existing repository",
+   "mode": "expert",
+   "steps": "1. Projects > New > New project > Existing repository. 2. Name 'shop' (the project Shop exists), a repository URL. 3. Read the line under Name. 4. Create project.",
+   "expected": "The same yellow hint as with 'New project': a project named Shop already exists, this one gets shop-2 (VM-2070).",
+   "actual": "The line says 'The repository will be attached to this project.', which reads as if the repository goes to the existing project Shop. Create makes a second project 'shop' at /projects/shop-2.",
+   "cause": "packages/web/src/pages/ProjectsPage.tsx:592 NewProjectNameHint returns the fixed sentence for source 'existing' before it looks at the taken slugs and names.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/repos/c-hint.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/ProjectsPage.tsx"
+   ],
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "dup": "VM-2070 (done) fixed the hint for new projects only; the suspicion of the work area is confirmed for this half",
+   "regression_of": null
+  },
+  {
+   "id": "RE3",
+   "title": "Secret fields, 'Use existing secret': when the vault list cannot be loaded the picker says 'The vault is empty: paste the value instead.'",
+   "severity": "P3",
+   "screen": "Project settings > Repos & Git > Add repo, Credential (and every other secret field)",
+   "mode": "expert",
+   "steps": "1. Let GET /api/v1/secrets fail (HTTP 500 injected). 2. Project settings > Repos & Git > Add repo > Credential > Use existing secret. 3. Wait until the retries are over.",
+   "expected": "The error with a retry, as the Secrets pages show it.",
+   "actual": "'The vault is empty: paste the value instead.' although the vault holds secrets. The owner is told to paste a value that is already stored. Seen once to the end; a first try was still on Loading… after 6 s (retries).",
+   "cause": "packages/web/src/ui/SecretField.tsx: the list handles secrets.isLoading only; on an error secrets.data is undefined, list = [] and the empty text is shown. secrets.error is never read.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/repos/b-vault-empty.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/SecretField.tsx"
+   ],
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "dup": "suspicion of the connect area confirmed; same class as VM-2088, other place",
+   "regression_of": null
+  },
+  {
+   "id": "RE4",
+   "title": "Edit repo: emptying the merge target, default branch, path or remote is dropped without a word; Save closes the dialog and runs keep merging into the old branch",
+   "severity": "P3",
+   "screen": "Project settings > Repos & Git > Edit repo",
+   "mode": "expert",
+   "steps": "1. A repo with merge target 'develop'. 2. Repos & Git > Edit. 3. Empty Merge target: the field then shows 'default: main'. 4. Change another field too (default branch 'trunk', or Read-only) and press Save. 5. Open Edit again.",
+   "expected": "An empty field stores the default the placeholder promises, or it is marked as required. The hint of Remote ('Empty = a repo hosted by the git provider') is only shown where it is true.",
+   "actual": "The dialog closes as saved, the PATCH holds only the other field and the merge target is still 'develop'. When nothing else changed Save stays disabled without a reason. The same with Remote, whose hint promises a hosted repo for an empty field.",
+   "cause": "packages/web/src/pages/repos/model.ts repoBody(): in edit mode 'if (f[k].trim() && …)' skips empty remote, path, default_branch and merge_to; RepoDialog (ReposPage.tsx) keeps the placeholders and the hint of the Add form.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/repos/edit-cleared.png",
+    ".playwright-mcp/hunt/shots/repos/edit-cleared-phone.png",
+    ".playwright-mcp/hunt/shots/repos/edit-reopened.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/repos/model.ts",
+    "packages/web/src/pages/repos/ReposPage.tsx"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "dup": "vibem task similar and the findings files: nothing",
+   "regression_of": null
+  },
+  {
+   "id": "RE5",
+   "title": "Add or edit repo, SSH key: after Generate and 'Remove key' the dialog still shows the generated public key to add on the remote, but the repo is saved without a key",
+   "severity": "P3",
+   "screen": "Project settings > Repos & Git > Add repo / Edit repo, SSH key",
+   "mode": "expert",
+   "steps": "1. Repos & Git > Add repo, remote git@host:me/app.git. 2. SSH key > Generate. 3. Press 'Remove key'. 4. Read the field, press Add.",
+   "expected": "The field goes back to the start: the Generate button and the warning 'No SSH key: …'.",
+   "actual": "'Generated SHA256:… Copy the public key now' and the key stay, only the 'Remove key' button disappears; no warning and no way to generate again. The POST holds no credential, so the repo uses the project deploy key while the owner adds another key on the remote. The unused key stays in the vault.",
+   "cause": "packages/web/src/ui/SshKeyField.tsx keeps the generated key in its own state (generated); 'Remove key' in ReposPage.tsx RepoDialog only clears form.credential, and the 'No SSH key' warning is suppressed while mode is generate and generated is set.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/repos/re-gen2.png",
+    ".playwright-mcp/hunt/shots/repos/re-gen-edit-dark.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/SshKeyField.tsx",
+    "packages/web/src/pages/repos/ReposPage.tsx"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "dup": "vibem task similar and the findings files: nothing",
+   "regression_of": null
+  },
+  {
+   "id": "RE6",
+   "title": "Edit repo: a secret picked under 'Use existing secret' stays chosen back in 'Paste value', where the text says 'Leave empty to keep the stored value'; Save swaps the credential",
+   "severity": "P3",
+   "screen": "Project settings > Repos & Git > Edit repo, Credential (the mirror dialog has the same code)",
+   "mode": "expert",
+   "steps": "1. A repo with credential REPO_SHOP_APP. 2. Edit > Credential > Use existing secret, click CLAUDE_SETUP_TOKEN in the list. 3. Go back to 'Paste value' and leave it empty. 4. Change the path and press Save.",
+   "expected": "Back in 'Paste value' the field is unchanged again (REPO_SHOP_APP), as the comment in SecretField says that switching never leaks a value into the other mode.",
+   "actual": "The field reads 'Stored in vault as CLAUDE_SETUP_TOKEN · used by account claude-max. Leave empty to keep the stored value.' Save sends credential CLAUDE_SETUP_TOKEN, and the access test that follows sends that token to the git server. The only way back is Cancel or finding the old name in the list.",
+   "cause": "packages/web/src/pages/repos/ReposPage.tsx credentialChange() writes a picked secret into form.credential, which is also the field's `current`; the null SecretField sends on a mode switch only clears credentialValue. Mirrors.tsx MirrorDialog does the same.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/repos/pick-then-paste.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/repos/ReposPage.tsx",
+    "packages/web/src/pages/repos/Mirrors.tsx",
+    "packages/web/src/ui/SecretField.tsx"
+   ],
+   "themes": [
+    "dark"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "dup": "the settings area has the opposite suspicion for config rows (the chosen secret is cleared); nothing filed The similarity check matches VM-2554 on the phrase 'Use existing secret' only: that one is a wrong text after a failed read, this one swaps the stored credential.",
+   "regression_of": null,
+   "not_duplicate": true
+  },
+  {
+   "id": "RE7",
+   "title": "Install webhooks: when every hook was refused the result ends with 'This git server sends no test delivery: the integration card shows the next real delivery', though nothing was installed",
+   "severity": "P3",
+   "screen": "Project settings > Repos & Git > webhooks",
+   "mode": "expert",
+   "steps": "1. A project on a Gitea provider whose token may not manage hooks (GET …/hooks answers 403, missing scope write:repository). 2. Repos & Git > Install webhooks.",
+   "expected": "After the 'failed' lines no word about deliveries, or: no webhook is installed, fix the token and install again.",
+   "actual": "'workspace: failed — … (403) …', 'svc: failed — … (403) …', then in grey 'This git server sends no test delivery: the integration card shows the next real delivery.' Both halves are wrong: Gitea does send test deliveries, and none will come because no hook exists. The same text appears when all repos are skipped (code).",
+   "cause": "packages/master/src/api/git-links.ts:88-108 answers ping 'not_sent' whenever no ping was sent, also with an empty installed list or a failed ping; packages/web/src/pages/repos/model.ts webhookPingText() reads 'not_sent' as 'this git server has no test delivery' and WebhooksLine (ReposPage.tsx) shows it without looking at the repo results.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/repos/wh-denied.png",
+    ".playwright-mcp/hunt/shots/repos/wh-denied-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/repos/model.ts",
+    "packages/web/src/pages/repos/ReposPage.tsx",
+    "packages/master/src/api/git-links.ts"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "dup": "vibem task similar and the findings files: nothing (VM-2195 is the feature)",
+   "regression_of": null
+  },
+  {
+   "id": "RE8",
+   "title": "Secrets: deleting a secret that is scoped to projects says 'Nothing uses this secret' and asks for no tick; from one project's Secrets page it is also gone for the other projects",
+   "severity": "P2",
+   "screen": "Project settings > Secrets, Settings > Secrets",
+   "mode": "expert",
+   "steps": "1. Settings > Secrets > Add secret SHARED_KEY with the scope shop and sync-music (both projects' runs get it as an environment variable). 2. Project Shop > Settings > Secrets, press the bin at SHARED_KEY. 3. Read the dialog, press Delete.",
+   "expected": "The dialog names what loses the secret (runs of shop and sync-music get it as $SHARED_KEY) and asks for the tick, as for a secret a repo uses (VM-2190). On a project's page it says that the other project loses it too, or offers to take it away from this project only.",
+   "actual": "'Delete SHARED_KEY? Nothing uses this secret.' with an active Delete button. One click removes the write-only value for both projects; the row above shows the scope 'shop, sync-music', Used by '-'.",
+   "cause": "packages/web/src/pages/settings/VaultSettings.tsx: removingUsers comes only from usedBy() (used_by lists repos, accounts, providers), never from project_ids; the dialog's last branch prints 'Nothing uses this secret.'. With `project` set the button still calls DELETE /secrets/:name for the whole secret.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/repos/sec-del-shared.png",
+    ".playwright-mcp/hunt/shots/repos/del-shared-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/VaultSettings.tsx"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "dup": "VM-2190 (done) covers named users only; VM-2464 is about removing the scope with Replace",
+   "regression_of": null
+  },
+  {
+   "id": "RE9",
+   "title": "Settings > Secrets: a project's webhook signing secret (VIBEM_WEBHOOK_…) looks like an own one; Delete says 'Nothing uses this secret', then every webhook of the project answers 404",
+   "severity": "P3",
+   "screen": "Settings > Secrets",
+   "mode": "expert",
+   "steps": "1. A project on Gitea, Repos & Git > Install webhooks. 2. Settings > Secrets: the row VIBEM_WEBHOOK_<project id>, scope 'by name only', used by '-', with Rename, Replace and Delete. 3. Delete it. 4. Send a delivery to /api/v1/webhooks/gitea/<project>.",
+   "expected": "Shown as a system secret like the deploy keys and the push keys, with the project's name, and not deletable or renamable without a word that the webhooks stop until they are installed again.",
+   "actual": "'Nothing uses this secret.' and Delete works at once. Before, a delivery with a wrong signature got 401 (hook known); after it every delivery gets 404 'no webhook here', so pushes, pull requests and CI results no longer arrive. Rename and Replace break it the same way (read in the code only).",
+   "cause": "packages/web/src/pages/settings/VaultSettings.tsx knows only DEPLOY_KEY_PREFIX and GENERATED_SECRETS (VIBEM_VAPID_KEYS, VIBEM_ANSWER_KEY); packages/master/src/webhooks/git.ts WEBHOOK_SECRET_PREFIX is missing there and in the master's used_by sources.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/repos/del-webhook.png",
+    ".playwright-mcp/hunt/shots/repos/sec-global.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/VaultSettings.tsx",
+    "packages/master/src/webhooks/git.ts",
+    "packages/master/src/secrets/inline.ts"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "dup": "vibem task similar and the findings files: nothing (VM-1248 covered the push and answer keys) The similarity check matches VM-2558 on 'Nothing uses this secret' only: that one ignores the projects a secret is scoped to, this one does not know generated webhook secrets.",
+   "regression_of": null,
+   "not_duplicate": true
+  },
+  {
+   "id": "RE10",
+   "title": "Project header: 'Runs are held: 1 secret is missing' stays after the secret was added under Settings > Secrets, and does not appear after a used secret is deleted, until the page is reloaded",
+   "severity": "P3",
+   "screen": "Project header banner, Project settings > Secrets",
+   "mode": "expert",
+   "steps": "1. Project Shop, repo app uses REPO_SHOP_APP, which is missing: the banner shows. 2. On the same page (Settings > Secrets) press Add secret, name REPO_SHOP_APP, a value, Save. 3. Watch the banner, open Settings > Rules and the Board. 4. Reload, then delete REPO_SHOP_APP with the tick.",
+   "expected": "The banner goes when nothing is missing and comes when something is, as it does after its own Add button.",
+   "actual": "GET /projects/:id/secret-needs answers an empty list, but 'Runs are held: 1 secret is missing on this master.' stays (still there after 20 s, on other settings sections and on the Board). After the delete the API lists the missing secret and the page shows no banner.",
+   "cause": "packages/web/src/pages/settings/VaultSettings.tsx invalidates only ['secrets'] after put and delete; the banner reads ['projects', id, 'secret-needs'] (ProjectSecretNeeds.tsx), which only its own dialog invalidates, and the project frame stays mounted, so staleTime never matters.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/repos/needs2.png",
+    ".playwright-mcp/hunt/shots/repos/needs3.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/VaultSettings.tsx",
+    "packages/web/src/pages/ProjectSecretNeeds.tsx"
+   ],
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "dup": "vibem task similar and the findings files: nothing",
+   "regression_of": null
+  },
+  {
+   "id": "RE11",
+   "title": "Settings > Secrets > Add secret with a name that exists: Scope shows 'By name only' although the stored secret belongs to a project; adding a project silently takes it away from the old one",
+   "severity": "P3",
+   "screen": "Settings > Secrets > Add secret",
+   "mode": "expert",
+   "steps": "1. SCOPED_KEY exists with the scope shop. 2. Settings > Secrets > Add secret, type the name SCOPED_KEY and a new value (the dialog now says 'Replaces the stored value of SCOPED_KEY' and the button 'Replace'). 3. Pick + project sync-music, press Replace.",
+   "expected": "Once the name matches a stored secret the scope shows its projects, as the row's own Replace does; or the text says that the projects change too.",
+   "actual": "Scope says 'By name only: stays on the master', which is not true for this secret. After Replace project_ids is [sync-music] only: the runs of shop no longer get $SCOPED_KEY, and nothing said so.",
+   "cause": "packages/web/src/pages/settings/VaultSettings.tsx SecretDialog: scoped starts from replacing?.project_ids only; `current` (found by the typed name) is used for the project variant and the yellow line, not for the scope of the global dialog.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/repos/add-existing.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/VaultSettings.tsx"
+   ],
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "dup": "near VM-2464 (backlog: Replace without projects keeps the old scope), same dialog, other defect Near VM-2464 (same dialog, scope of Replace): that one keeps the old scope when all projects are removed, this one shows the wrong scope when an existing name is typed into Add secret and drops the old project.",
+   "regression_of": null,
+   "not_duplicate": true
+  },
+  {
+   "id": "RE12",
+   "title": "Integrations, Remove on a card in use: the dialog says 'their roles fall back to the default', but Remove is always refused with 'change those roles first'",
+   "severity": "P3",
+   "screen": "Integrations > Trackers (/integrations/trackers), any card with a role",
+   "mode": "expert",
+   "steps": "1. A Jira integration jira-a ticked as Issue source. 2. Integrations > Trackers > bin on its card. 3. Read the dialog, press Remove.",
+   "expected": "The dialog says that it is in use and where to change that, with Remove off; or Remove does what the text says.",
+   "actual": "'Used by shop, sync-music, …: their roles fall back to the default.' Remove answers 409 and the dialog adds 'Integration jira-a is used by the global default (issue_sources): change those roles first.'",
+   "cause": "packages/web/src/pages/integrations/IntegrationsPage.tsx RemoveDialog has the fixed fallback sentence; packages/master/src/integrations/service.ts:1208-1214 delete() refuses while roleUsers() is not empty.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/repos/trk-remove.png",
+    ".playwright-mcp/hunt/shots/repos/trk-remove-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/integrations/IntegrationsPage.tsx"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "dup": "vibem task similar and the findings files: nothing",
+   "regression_of": null
+  },
+  {
+   "id": "RE13",
+   "title": "Integrations: after a failed Test on a card is fixed with Edit, the card shows green 'ok' and 'Last test ok' and still the old red error, until the page is left",
+   "severity": "P3",
+   "screen": "Integrations > Trackers (/integrations/trackers), every integration card",
+   "mode": "expert",
+   "steps": "1. A Jira integration with a wrong URL, press Test on the card: 'The URL answered 404: not a Jira site'. 2. Edit, set the right URL, Save (the stored integration is tested and passes). 3. Read the card.",
+   "expected": "The result of the old test goes away when the integration was changed or tested again.",
+   "actual": "Pill 'ok', 'Last test ok · just now', and under it in red 'The URL answered 404: not a Jira site'.",
+   "cause": "packages/web/src/pages/integrations/IntegrationsPage.tsx IntegrationCard keeps the last test in its own state (result) and never clears it when entry.version or last_test changes; the card stays mounted under the same id.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/repos/trk-stale.png",
+    ".playwright-mcp/hunt/shots/repos/trk-stale-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/integrations/IntegrationsPage.tsx"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "dup": "VM-2295 is about health cards in the inbox; nothing similar",
+   "regression_of": null
+  },
+  {
+   "id": "RE14",
+   "title": "Integrations > Deploy: a target that a pipeline deploys to shows 'Used by -', and Remove says 'No project uses it' and removes it; the pipeline keeps the dead name",
+   "severity": "P3",
+   "screen": "Integrations > Deploy (/integrations/deploy)",
+   "mode": "expert",
+   "steps": "1. A Portainer integration port-c. 2. A pipeline of project shop with a step on target portainer, integration port-c. 3. Integrations > Deploy > bin on port-c, press Remove.",
+   "expected": "The card and the dialog name the pipelines that use it (as Secrets does since VM-2190), and removing it needs a confirmation.",
+   "actual": "'No project uses it. Nothing on the Portainer side is touched.' It is removed at once. The pipeline still names port-c; saving the pipeline then answers 400 'integration port-c not found'. A run of the pipeline was not started.",
+   "cause": "packages/web/src/pages/integrations/model.ts usedBy() and packages/master/src/integrations/service.ts roleUsers() look only at roles, not at the integration refs in pipeline steps.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/repos/dep-remove.png",
+    ".playwright-mcp/hunt/shots/repos/dep-remove-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/integrations/model.ts",
+    "packages/web/src/pages/integrations/IntegrationsPage.tsx",
+    "packages/master/src/integrations/service.ts"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "dup": "vibem task similar: VM-2322 (renaming a Vault integration) is another case",
+   "regression_of": null
+  },
+  {
+   "id": "RE15",
+   "severity": "P3",
+   "title": "Integrations: editing the address of a GitHub integration: as soon as the URL field is empty it disappears, so a new address cannot be typed",
+   "screen": "Integrations > Git > card of a GitHub integration with an own address > Edit",
+   "steps": "1. Have a GitHub integration with the URL https://github.example.com. 2. Edit, click into URL, select all, press Backspace. 3. Type the new address.",
+   "expected": "The field stays and takes the new address.",
+   "actual": "With the last character the URL field is removed from the dialog, the focus falls back to the page and the typed text goes nowhere. Only Cancel and a new Edit brings the field back; Save at this point would store the integration without its address (read in the code, not saved). Seen twice.",
+   "cause": "packages/web/src/pages/integrations/IntegrationsPage.tsx:935 renders the field on `needsUrl || url`, and GitHub does not need an URL. GitLab has the same setting (not tried).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r6-urlgone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/integrations/IntegrationsPage.tsx"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "RE16",
+   "severity": "P3",
+   "title": "Add repo: a token pasted for an https address stays hidden in the form when the address becomes ssh, and Add is then refused with 'Not an SSH private key' although no key is shown",
+   "screen": "Project settings > Repos & Git > Add repo",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Add repo, enter an https remote and paste a token under Credential. 2. Change the remote to the ssh address of the same repo. 3. Press Add.",
+   "expected": "The token is dropped with its field, as New project does, or the form shows what it is about to send.",
+   "actual": "The form shows the SSH key part with 'Generate' chosen and nothing typed. Add answers 'Not an SSH private key (-----BEGIN ... PRIVATE KEY-----)'. Nothing on the screen explains which text is meant. The other way round (a pasted key, then an https address) is refused too.",
+   "cause": "packages/web/src/pages/repos/ReposPage.tsx RepoDialog keeps form.credentialValue when the kind of remote changes; the field is remounted for ssh in another mode and does not show it. repoBody (repos/model.ts:49) sends it anyway.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/tok-ssh-1.png",
+    ".playwright-mcp/hunt/shots/tok-ssh-2.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/repos/ReposPage.tsx",
+    "packages/web/src/pages/repos/model.ts"
+   ],
+   "dup": "Nothing on it. Seen at 1280 and 390 light in two runs."
+  },
+  {
+   "id": "RE17",
+   "severity": "P3",
+   "title": "Repos & Git: after a page load the SSH deploy key of a project with an ssh repo is folded behind 'Show key', although it is meant to be open there",
+   "screen": "Project settings > Repos & Git, SSH deploy key",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. A project with a repo on an ssh:// remote. 2. Open or reload /projects/<slug>/settings?section=repos. 3. Compare with coming from the Board to the same section.",
+   "expected": "The key is shown both times: the card opens by itself for a project with an ssh remote.",
+   "actual": "After a load the card is folded and only offers 'Show key'; coming from the Board it is open.",
+   "cause": "packages/web/src/pages/repos/ReposPage.tsx:856 DeployKeyCard: useState(usesSsh) is read once, while the repo list is still loading (usesSsh = false).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/deploykey-folded.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/repos/ReposPage.tsx"
+   ],
+   "dup": "Nothing on it. Seen at 1280 and 390 in two runs."
+  },
+  {
+   "id": "RE18",
+   "severity": "P3",
+   "title": "Mirrors > Push now: the green 'Push of main to backup queued.' stays for good, also next to 'last push: failed'",
+   "screen": "Project settings > Repos & Git > Details of a repo > Mirrors (/projects/<slug>/settings?section=repos)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Add a mirror whose address cannot be reached. 2. Push now. 3. Wait for the job to end.",
+   "expected": "The line goes away or changes when the job has ended.",
+   "actual": "The mirror says 'last push: failed · just now' with the git error, and below it still stands in green 'Push of main to backup queued.', until the page is left.",
+   "cause": "packages/web/src/pages/repos/Mirrors.tsx: queued (line 78) is set after the push (152) and never cleared; line 129 shows it without looking at the job.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/mirror-after.png",
+    ".playwright-mcp/hunt/shots/mirror-after-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/repos/Mirrors.tsx"
+   ],
+   "dup": "VM-2240 only shares words with it (rights on the Jobs page), VM-2291 is about when mirrors are pushed. Seen at 1280 light and 390 dark.",
+   "not_duplicate": true
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "RE19",
+   "title": "Mirrors > Push now: for a one-way mirror the dialog promises a push 'without force', although a mirror branch that differs is overwritten",
+   "screen": "Project settings > Repos & Git > repo details > Mirrors > Push now",
+   "steps": "1. Give a repo a mirror and switch 'One-way mirror' on. 2. Press Push now at the mirror and read the dialog.",
+   "expected": "For a one-way mirror the dialog says that commits which exist only on the mirror are overwritten, as the mirror's own form does.",
+   "actual": "The dialog reads 'A job scans the new commits for secrets, then pushes main to <url> without force.', the same text as for an ordinary mirror. The job resets the mirror's branch when it differs.",
+   "cause": "packages/web/src/pages/repos/Mirrors.tsx:490 has one text for both kinds. packages/master/src/git/mirrors.ts:409 skips the refusal when mirror.force is true and :487 pushes with --force-with-lease.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p16-mirror-push-desktop.png",
+    ".playwright-mcp/hunt/shots/p16-mirror-push-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/repos/Mirrors.tsx"
+   ],
+   "dup": "vibem task similar found nothing about this text."
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "RE20",
+   "title": "Repos & Git says 'never pushed' about a mirror that was pushed, and 'No open pull request' although one is open, once 100 newer entries exist",
+   "screen": "Project settings > Repos & Git: Mirrors, Pull requests and issues",
+   "steps": "1. A repo with two mirrors: 'backup' is pushed by hand once, 'second' after every merge. 2. After 100 more pushes of 'second' open the repo's details. 3. A project with one open pull request and 100 newer merged ones (or synced issues): look at the card 'Pull requests and issues'. The test wrote the jobs and links into the database of the throwaway master.",
+   "expected": "The mirror shows its last push and its scan; the card lists the open pull request.",
+   "actual": "'backup' reads 'not scanned yet - never pushed' although it was pushed two days ago. The card reads 'Open pull requests - 0 - No open pull request.' although number 1 is open and waits for a merge. Nothing says that only the newest 100 were looked at.",
+   "cause": "packages/web/src/pages/repos/Mirrors.tsx:40 reads the newest 100 mirror_push jobs of the whole project and mirrorStatus() (repos/model.ts:239) takes a mirror without a job among them as never pushed. pages/repos/Reviews.tsx:36 reads the newest 100 git links, issues included, and filters the open ones out of these.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p16-mirror-never-desktop.png",
+    ".playwright-mcp/hunt/shots/p16-no-open-pr-desktop.png",
+    ".playwright-mcp/hunt/shots/p16-no-open-pr-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/repos/Mirrors.tsx",
+    "packages/web/src/pages/repos/Reviews.tsx"
+   ],
+   "dup": "The class of VM-2537 (lists that stop at a fixed number of rows); here the page states something wrong.",
+   "not_duplicate": "VM-2537 is about lists without a way to older rows; these two say 'never' and 'none'"
+  }
+ ],
+ "suspicions": [
+  {
+   "title": "Install webhooks again with an empty address (after a reload the field is empty) may point the hooks back to the default URL",
+   "why_unconfirmed": "The empty field after a reload was not checked against a hook with an own address; the server's PATCH was not compared."
+  },
+  {
+   "title": "'Use existing secret' offers the master's own keys (VIBEM_VAPID_KEYS) as a repo credential",
+   "why_unconfirmed": "Seen in the list; it was not tried whether the master accepts it."
+  }
+ ],
+ "covered": [
+  "New project > Existing repository (1280 light, expert): slow test with Cancel, Escape and an edit of the URL, used name; stand-in git server",
+  "Repos & Git (1280 light and dark, partly 390 dark): Add repo with http(s) and pasted credential, ssh with Generate and Remove key, wrong kind of credential, Edit with emptied fields, picked secret, access test after save; the Remove dialog was read, not confirmed",
+  "Install webhooks with a Gitea stand-in: created and updated, no test delivery within 20 s, all refused (1280 light, 390 dark), address check",
+  "Secrets global and per project: add, replace by name, delete (used, scoped, webhook secret), the 'Runs are held' banner with its Add",
+  "Integrations > Trackers and Deploy: cards made through the API; Test, Edit, Remove, rename and switch off (Portainer), draft test (Jira stand-in)",
+  "Eighth run: Add repo with a token and then an ssh address, deploy key card after a load and from the Board",
+  "Tenth run: setup wizard, first project from an existing repository: Skip and Back are disabled while the access test runs, so the case of RE1 does not exist there",
+  "Sixteenth run: one-way mirror and its Push now, two mirrors with 110 jobs, 111 pull request links"
+ ],
+ "not_covered": [
+  "Simple mode: nothing checked in this area",
+  "SSH host key trust (Trust, changed key), a pasted or uploaded valid SSH key, and Test access against a real sshd",
+  "New project: 'Create anyway' after a failed test, credentials, git provider choice; the setup wizard",
+  "Removing a repo to the end (with its secrets), integration mode, issue sync, Reviews; mirrors only read in the code",
+  "A webhook test delivery that arrives, other providers than Gitea, the webhook line of the integration card",
+  "Secrets: rename, export and import, external refs; 'needs secret X' of pipelines and AI accounts and their links",
+  "Trackers and Deploy: the Add dialog in the browser, other providers than Jira and Portainer, Issue intake"
+ ]
+}

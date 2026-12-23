@@ -35,7 +35,10 @@ files only), `--dry-run` (check the machine and print what would be installed wh
 elsewhere now; `--update` pins it by itself), `--uninstall` (data stays) and `--uninstall --purge`; `--role node`
 installs a node instead ([`INSTALL-NODE.md`](INSTALL-NODE.md): the master prints that line). Re-running it is safe:
 `.env` (lines below its marker are yours) and the data are kept, so it also repairs or moves an install to another
-`--version`. Afterwards manage it with `cd /opt/vibemachine && docker compose ps|logs|pull|up -d`.
+`--version`. The port, the address, a registry mirror (`VIBEM_REGISTRY`), an own run image (`VIBEM_RUN_IMAGE`), extra
+compose files and `--from-source` stay as installed unless you give them again; `--published` goes back from
+`--from-source` to the published images, an empty `VIBEM_REGISTRY=` or `VIBEM_RUN_IMAGE=` to the default. A new `--port`
+must be free. Afterwards manage it with `cd /opt/vibemachine && docker compose ps|logs|pull|up -d`.
 
 Either way, go on with [5. First-run setup](#5-first-run-setup). The master tells you about a newer release (Settings ›
 Updates & backups and the Updates inbox item, checked on GHCR every 6 hours) with the line to run:
@@ -97,7 +100,7 @@ curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/downloa
   Mac (e.g. Xcode builds) or in Docker: see [`INSTALL-NATIVE.md`](INSTALL-NATIVE.md#macos) (VM-2168).
 
 The CI job `macOS installer` runs install.sh's macOS paths on Apple Silicon and Intel runners (no Docker there: the
-missing-Docker guide, and with a stand-in docker CLI the dry run and `--no-start` per runtime;
+missing-Docker guide, and with a stand-in docker CLI the dry run per runtime, `--no-start` and the whole `… | sh` line up to the running master;
 `scripts/install-macos-check.sh`).
 
 ## Requirements (Docker Compose)
@@ -428,7 +431,8 @@ along, export them on the old master and import them on the new one (owner token
    schedules, pipelines and node settings. On the new master, after the secrets: `vibem settings import
    vibemachine.vibem-settings.json --dry-run`, then without `--dry-run`. Integrations restricted to projects arrive
    disabled until those projects exist; node settings wait for the node to join: run the same import again after the
-   project imports and the node joins (what exists is kept). `vibem integration test <name>` shows that an imported
+   project imports and the node joins (what exists is kept). In the browser: Settings › Updates & backups, card Move to
+   another master (expert mode), which shows the plan before it imports. `vibem integration test <name>` shows that an imported
    secret works.
 6. **Projects on an external git provider** (a Gitea or GitHub integration): import links their repos by URL. With the
    integration of that name here (settings import first) they are connected at once; without it the project names

@@ -1,0 +1,449 @@
+{
+ "findings": [
+  {
+   "id": "WORK-01",
+   "severity": "P2",
+   "title": "Run page, expert mode: the title is 'run k2rn4cmd', what the run works on is cut to 'Checkout: apply ...' in a side card, and one offline node is told five times",
+   "screen": "Project › Runs › a run › Transcript",
+   "path": "/projects/shop/runs/<id>",
+   "widths": "1280, 390 (all widths in expert mode)",
+   "themes": "any",
+   "mode": "expert",
+   "wrong": "1. The heading is only 'run k2rn4cmd'. The task title stands once, in the 280 px side card, cut to 'Checkout: apply ...' ('Playlist sync: resu...' on another run). Simple mode already has the right heading: 'SM-1 Playlist sync: resume after network loss' with the run id small behind it.\n2. The transcript starts at 407 of 860 px at 1280; above it stand the project header, the run's own two lines of facts, the time bar and the tabs.\n3. One unreachable node is told five times on one screen: pill 'node offline', the red line under the facts, 'node offline' again in the transcript toolbar, inside the blue read only box, and in the line under the note field.\n4. The blue read only box has six lines (about 120 px) for one idea.\n5. Tokens and cost stand in the facts ('in 48k, out 9.6k, cache 144k, cost $0.96'), again in the transcript toolbar with other numbers ('4 in, 73 out, 37k cache, $0.0017') and once more under every turn.\n6. The line under the note field is cut in the middle of a word ('Shift+Enter or Ctrl+Ente...').\n7. At 390 px the title, the buttons, the task, the facts line, the tabs and the filter chips take seven rows before the first message.",
+   "propose": "1. Use simple mode's heading in expert mode too: key and task title as the title (at most two lines), '+2 more' when there are more tasks, the run id small and grey behind it. Runs without a task keep the id, with the mode in words ('Controller session'). Then drop the Task card from the side column when it has only this one task, and the task strip on phones.\n2. Say the offline node once: the red line under the facts. Keep the pill in the header, drop the other three.\n3. Read only box: one sentence, 'Read only. A note below reaches the agent at its next turn.' with Take over as its link.\n4. Drop the message and token counts from the transcript toolbar (the filter chips already count, the facts have the tokens); keep usage per turn.\n5. Under the note field show either the offline note or the key hint, never both on one cut line.",
+   "cause": "packages/web/src/pages/runs/model.ts:458 sets taskHeading only for simple mode (`taskHeading: !expert`), so RunPage.tsx:189 to 195 falls back to shortRun(run.id). The side card's TaskChip cuts the title (RunPage.tsx, `truncate` in TaskChip). The five offline texts come from NodeDownPill, the header line, TranscriptView's offline mark, readOnlyText (RunPage.tsx:666) and the composer note in SteerBox. VM-2201 kept expert mode as it was on purpose of that task, not as an owner decision.",
+   "paths": [
+    "packages/web/src/pages/runs/RunPage.tsx",
+    "packages/web/src/pages/runs/model.ts",
+    "packages/web/src/transcript/Transcript.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/work/c02-run-title.png",
+    ".playwright-mcp/looks-crops/work/c02-run-title-390.png"
+   ],
+   "dup": "Grepped run page, title, heading, read-only banner. Near: VM-2056 (done, only the browser title and h1 for screen readers), VM-2201 (done, simple mode only), VM-1233 and VM-1235 (done). No open task.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "WORK-02",
+   "severity": "P2",
+   "title": "Board › Lanes at tablet width: the lane's name is gone, and its Settings button and menu are cut off outside the card",
+   "screen": "Project › Board › Lanes",
+   "path": "/projects/sync-music/board?view=lanes",
+   "widths": "768 to about 1000 (measured 768, 820, 900, 1000)",
+   "themes": "any",
+   "mode": "expert (in simple mode only by link)",
+   "wrong": "An ordered lane with a live run shows 'LANE A  dev · running 42 min  1/3 done  ordered · stop when held · no merge wait' and nothing else. Its name 'Playlist sync engine' is 0 px wide at 768, 820 and 900 px, 73 of 124 px at 1000 px. At 768 px the card ends at x 729 while the Settings button stands at 761 to 844, so Settings and the menu behind it are cut off and cannot be reached at all; at 820 px the button is cut in half (card ends at 781) and the menu is gone. Even the grey note is cut in the middle of a word ('no merge wai').",
+   "propose": "The name never gives way first: it takes the first free room and at least 120 px. Below 1100 px the grey order note goes to a second line under the name (or into the button's tooltip), and Settings becomes an icon button, so name, state, progress, Settings and menu always fit. Alternatively let the header wrap to two rows up to 1024 px like the phone layout.",
+   "cause": "packages/web/src/pages/board/Lanes.tsx:1063 the name is `min-w-0 truncate`, while the facts group at 1068 is `shrink-0 whitespace-nowrap` and holds the order note (1087, hidden only below 768 px), and the header wraps only below 768 px (`max-md:flex-wrap`). The section is `overflow-hidden`, so what does not fit disappears.",
+   "paths": [
+    "packages/web/src/pages/board/Lanes.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/work/c01-lanes-768.png"
+   ],
+   "dup": "Grepped 768, tablet, lane header, swimlane. Near: VM-1442 (done, built this header), VM-1641 (done, phones only). No open task.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "WORK-03",
+   "severity": "P2",
+   "title": "Task drawer and task page: up to eight buttons in three or four rows and 14 to 17 fields, many empty, stand before the description; only the phone drawer has the good order",
+   "screen": "Project › Board › a task (drawer), standalone task page",
+   "path": "/projects/sync-music/board?task=SM-5 and /projects/sync-music/tasks/SM-5",
+   "widths": "1280 and 768 (drawer), all widths (task page, also 390)",
+   "themes": "any",
+   "mode": "expert (simple mode has fewer fields, but the same order)",
+   "wrong": "1. Drawer at 1280 px: Mark done, Reject, Reopen, Block, then Cancel task alone on a second row, then the main action 'Run this task now...' on a third, then 'Pause after this' on a fourth.\n2. After them come 14 to 17 fields one per row, most of them saying nothing: 'Milestone none', 'Labels none', 'Owner review no', 'Run profile none, the usual choice', 'Model override none, the mode's model', 'Attempts 0 / 3', 'Mode any'. The description starts at 790 of 860 px, acceptance at 856, so both are below the edge.\n3. The task page at 390 px uses this same desktop order: fields at 451 px, description at 960 px, one screen further down. The phone drawer of the same task starts the description at 167 px, folds the fields and has the main action in a bar at the bottom. The same task thus looks like two different products on one phone.\n4. In simple mode the menu behind the three dots sits at the right edge of the window and its last entry 'Stop after this task...' runs into the edge (menu ends at 1285 of 1280 px).\n5. Opened by a link the drawer has a 2 px orange line along its left edge: the focus frame of the whole panel, of which only this side is visible.",
+   "propose": "One order at every width, the one of the phone drawer: title, a row of chips with the facts that say something (priority, type, size, lane, milestone, attempts above 0, cost), description, acceptance, handoff, notes, then folded rows 'All fields', Runs, Commits, Attachments, Dependencies. Actions in one row under the title: 'Run this task now...' first as the orange button, then Mark done (and Reject in review), everything else (Reopen, Block, To review, Pause after this, Cancel task) in the menu behind the three dots. In 'All fields' leave out values that are the default, with an 'Edit' link for the two fields that can be changed in place. Give the menu `right-0` when it would leave the panel, and no focus frame on the panel itself.",
+   "cause": "packages/web/src/pages/board/TaskDrawer.tsx:1050 the good order is used only when the `phone` prop is set; only the drawer passes it (line 339), TaskPage.tsx never does. The other branch (1115 to 1130) renders StatusActions, StartRunAction and DesktopPauseAfter as three blocks and `blocks.fields` before `blocks.description`. The menu is `absolute left-0` (MoreStatusActions).",
+   "paths": [
+    "packages/web/src/pages/board/TaskDrawer.tsx",
+    "packages/web/src/pages/board/TaskPage.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/work/c04-drawer.png",
+    ".playwright-mcp/looks-crops/work/c04-page-390.png"
+   ],
+   "dup": "Grepped drawer, task page, fields, order. Near: VM-2199 (done, simple mode only), VM-1630 (done, made the phone drawer), VM-2509 and VM-2508 (open, names and Escape of the same menu, not the layout). DESIGN section 4 TaskDrawer describes the present order (status actions, then Run this task now, then the fields grid) and needs the same change.",
+   "regression_of": null,
+   "checked": true,
+   "not_duplicate": true
+  },
+  {
+   "id": "WORK-04",
+   "severity": "P2",
+   "title": "New task and Edit task: the Create button is 630 px below the window, behind 17 fields of which most tasks need seven",
+   "screen": "New task and Edit task dialog",
+   "path": "/projects/shop/board?new=1",
+   "widths": "1280 and 390",
+   "themes": "any",
+   "mode": "expert",
+   "wrong": "1. The dialog is 1,483 px tall at 1280 x 860 and 2,005 px at 390 x 844. 'Create task' stands at 1,490 px and 1,949 px: nobody sees it without scrolling, and the dialog has no fixed bottom row.\n2. Title, Description, Acceptance, Type, Priority, Size, Milestone, Mode, Labels, Verification, Paths, Depends on, Parent, Owner review, Max attempts, Run profile (account, model, effort), Start in: all open at once.\n3. Milestone stands alone on a row of three at 1280 px, with an empty two thirds beside it.\n4. The small grey line 'feature → dev run' under Milestone has no label and belongs to Type, four fields earlier.\n5. In Edit task a long title shows only its end on a phone ('y it changed, also for B2B orders with reverse charge'), because it is a one line field.",
+   "propose": "1. Bottom row (Cancel, Create task) fixed at the lower edge of the window, the form scrolls above it, as in 'Open a lane' on phones.\n2. Always open: Title (a field that grows to three lines), Description, Acceptance, then one row Type, Priority, Size, Milestone (four across at 1280, two by two on a phone). Everything else under 'More fields', closed for a new task, with a count when something in it is set ('More fields · 2 set'). Simple mode already has this fold.\n3. Put the run mode hint right under Type as a sentence: 'A feature is built by a dev run.'",
+   "cause": "packages/web/src/pages/board/TaskForm.tsx:232 the scrim scrolls (`overflow-y-auto`, form without a height limit), so the footer at the end of the form is part of the long page. Line 166 `full = !simple || more || ...` opens every field in expert mode. The row of three at 309 to 352 gets Milestone as its fourth child. TaskRouteNote follows the whole row (369).",
+   "paths": [
+    "packages/web/src/pages/board/TaskForm.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/work/c05-newtask.png"
+   ],
+   "dup": "Grepped new task, task form, More fields. Near: VM-2199 (done, the fold for simple mode only), VM-2529 and VM-2642 (open, a click or the scrollbar closes the form). VM-2642 changes who scrolls: do both in one go or after it.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "WORK-05",
+   "severity": "P2",
+   "title": "Project header: about a third of every project page at 1280 px, the name twice, up to four status lines; at tablet width on a run page the name shrinks to 'S'",
+   "screen": "Every project page",
+   "path": "/projects/shop/board",
+   "widths": "1280, 768",
+   "themes": "any",
+   "mode": "expert (point 1 in both modes)",
+   "wrong": "1. The name stands in the top bar and again 50 px below it in the same size.\n2. Below the name follow up to four lines: 'Running: dev run · node pi5-master unreachable · last seen 3 min ago', 'Dev phase · 36 min of 4 h: more dev work', 'Limits claude-max weekly lasts until ... · codex-pi limited until 02:51', and with a longer name the facts 'bulk · prio 0 · M0 Release 1: search · 0 repos' on a line of their own. Slug, priority 0 and '0 repos' never change while one works.\n3. With the scheduler banner the tabs end at 280 of 860 px, the first board card starts at about 415. The block is sticky, so it stays there while scrolling.\n4. The line under the tabs touches the sidebar on the left and stops 15 px before the window edge on the right.\n5. On a run page at 768 px the name is cut to its first letter: 'Shop' has 10 of 50 px, 'Sync Music' 18 to 38 of 113 px, while the pencil, pin, 'active', 'shop · prio 0 ...' and three buttons keep their full width.",
+   "propose": "1. One row under the top bar: status pill (only when the project is not active, as in simple mode), one status line, and on the right Needs you, Pause, Run now. The name stays in the top bar with pencil and pin beside it.\n2. One status line with the most important fact: blocked, node unreachable, limited account, else 'Dev run on SM-1 · 36 min of 4 h dev phase'. The rest opens on a click on that line.\n3. Slug, priority and repos move to project Settings › General, where they are edited.\n4. Tab line as wide as the content column at every width.\n5. When the row is narrow the grey facts go first, then 'active', and the name keeps at least 160 px.\nThis gives the content about 80 px more at 1280.",
+   "cause": "packages/web/src/pages/ProjectPage.tsx: title 705 to 722, meta line 741 to 755, ProjectSchedulerLine 815, ProjectPhaseLine 819, ProjectPaceLine 960, all stacked in the sticky block at 945. Tab line 560: `-mx-6 ... min-[1520px]:mx-0`, so below 1520 px it runs to the edges of the scroll area, which keeps 15 px for the scrollbar. The compact header of the run page (709 to 713) lets only the name shrink (`min-w-0 truncate`), and 949 does not wrap.",
+   "paths": [
+    "packages/web/src/pages/ProjectPage.tsx",
+    "packages/web/src/pages/ProjectStatus.tsx",
+    "packages/web/src/shell"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/work/c03-header.png",
+    ".playwright-mcp/looks-crops/work/c03-header-768.png"
+   ],
+   "dup": "Grepped project header, compact, status line. Near: VM-1440 (done, its design asked for one status line, and there are up to four now), VM-737 (done, folded the scheduler lines, the phase and limits lines came later), VM-2198 (done, simple mode only), VM-2056 (done, two h1 for screen readers, the look stayed).",
+   "regression_of": null,
+   "checked": true,
+   "not_duplicate": true
+  },
+  {
+   "id": "WORK-06",
+   "severity": "P2",
+   "title": "Runs list: three closed statistics boxes stand above the runs, only four runs fit on the first screen, and the column names are centred over left aligned text",
+   "screen": "Project › Runs",
+   "path": "/projects/sync-music/runs",
+   "widths": "1280, 768, 1920",
+   "themes": "any",
+   "mode": "expert",
+   "wrong": "1. 'Work cycle · last 7 days', 'Models · last 30 days' and 'Flaky tests · last 30 days' are three closed boxes of 46 px each with gaps; two of them say 'no flaky tests' and 'run-end merge conflicts' with a bare dash. The first run starts at 545 to 562 of 860 px: four runs are visible.\n2. Run, Status, Node · account and Model are centred in their columns, the cells below are left aligned: 'Run' stands at 363 px, its rows begin at 273 px.\n3. At 768 px the table is 900 to 938 px wide in a 647 px box; Tasks, Duration, Tokens and Cost are outside and nothing says so.\n4. The first line of a row is the mode and the run id ('dev  LANE A  run 4kaxvjw0'), the task title comes second and smaller, although the title is what one looks for.\n5. The switch says All, Active, Succeeded, Failed, Stopped on desktop and All, Live, Failed on a phone.",
+   "propose": "1. The runs come first. Put the three boxes below the list, or behind one button 'Statistics' at the right end of the filter row.\n2. Column names left aligned like their cells, numbers right aligned with theirs.\n3. Below 1024 px use the phone's cards, or drop Tasks, Model and Tokens before the table gets wider than its card.\n4. Task title first and in normal text, below it mode, lane and run id in grey.\n5. The same word on both: Live.",
+   "cause": "packages/web/src/pages/runs/RunsPage.tsx:224 to 226 render the three cards before the filter row. RUN_TH (395) sets no alignment and the shared SortTh (packages/web/src/ui/sort.tsx:121) renders a plain `th`, which browsers centre; `text-start` on the table does not reach it. The switch from cards to the table is at 768 px (`md:hidden`), the table needs about 940 px.",
+   "paths": [
+    "packages/web/src/pages/runs/RunsPage.tsx",
+    "packages/web/src/ui/sort.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/work/c06-runs.png"
+   ],
+   "dup": "Grepped runs list, statistics, scorecard, header. Near: VM-330 (done, Cost off the card at 1280), VM-2604 and VM-2674 (open, sort and flaky card content). The centred headers are the same cause as candidate TH; file them once, in sort.tsx. The centred column names (point 2) are fixed for all tables with VM-2737.",
+   "regression_of": null,
+   "checked": true,
+   "not_duplicate": true
+  },
+  {
+   "id": "WORK-07",
+   "severity": "P2",
+   "title": "Board toolbar at tablet width: the search field shrinks to a 42 px box in which only the magnifier fits",
+   "screen": "Project › Board, Kanban, List and Lanes",
+   "path": "/projects/bulk/board",
+   "widths": "768 to about 1000 (42 px at 768, 44 at 820, 84 at 900, 134 at 1000)",
+   "themes": "any",
+   "mode": "expert",
+   "wrong": "At 768 px the search field is a 42 px box: the icon and half a letter fit. What one types cannot be read. The view switch, Filters, '143 tasks', the Board button and + Task keep their full width beside it. The button for the view settings is called 'Board', like the tab right above it, so the word stands twice with two meanings.",
+   "propose": "The search field keeps at least 180 px. When the row is too narrow, first drop the count (the columns show it), then show Filters and the settings as icon buttons as on phones, then wrap the search to its own row. Call the settings button 'View' (columns, card size).",
+   "cause": "packages/web/src/pages/board/BoardPage.tsx:729 the label is `min-w-0 flex-1 sm:max-w-[280px]`: with a flex basis of 0 it never makes the row wrap, it only shrinks.",
+   "paths": [
+    "packages/web/src/pages/board/BoardPage.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/work/c07-board-768.png"
+   ],
+   "dup": "Grepped 768, toolbar, search. Near: VM-1441 (done, built the row), VM-424 (done, phones). No open task.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "WORK-08",
+   "severity": "P2",
+   "title": "New project on a phone: the Create button is below the lower edge of the dialog and nothing shows that there is more",
+   "screen": "Projects › New project",
+   "path": "/projects?new=1",
+   "widths": "390 (new project and existing repository), 1280 with Existing repository",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. At 390 x 844 the dialog ends at 828 px with the text 'Or describe what you want to the Controller ...' cut in half; Cancel and Create project stand at 873 px inside it, with 'Existing repository' at 1,124 px. At 1280 x 860 with 'Existing repository' the button is at 916 px and the dialog ends at 844.\n2. The title 'New project' and the first choice 'New project' are the same words, and the menu that opens it calls the thing 'Product'.\n3. The template texts are cut after two lines in every tile ('Android app with the Gradle wrapper, JDK 17...'), and below the tiles the text of the chosen one is repeated, with its raw name: 'generic · empty bundle'.",
+   "propose": "1. Fixed bottom row with Cancel and Create project, the fields scroll above it.\n2. Choices named 'Empty repository' and 'Existing repository'; the menu entry named like the dialog, 'Project'.\n3. Tiles with the name and at most five words; the full text only once below for the chosen one, without 'generic · empty bundle'. On a phone a select instead of six tiles.",
+   "cause": "packages/web/src/pages/ProjectsPage.tsx:689 the whole form is one scroll box (`max-h-full overflow-y-auto`) with the buttons as its last child. Names: 367 ('Product'), 693, FirstProjectFields.tsx:142. Cut text: templates/Templates.tsx:133 `line-clamp-2`.",
+   "paths": [
+    "packages/web/src/pages/ProjectsPage.tsx",
+    "packages/web/src/pages/FirstProjectFields.tsx",
+    "packages/web/src/pages/templates/Templates.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/work/c13-pnew-390.png"
+   ],
+   "dup": "Grepped new project, dialog, template. Near: VM-2552 and VM-2553 (open, behaviour of the access test and the name hint), VM-776 (done, the tiles). DESIGN section 5 asks for title and description per template.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "WORK-09",
+   "severity": "P2",
+   "title": "Dashboard: the same red sentence under every live run, 'Runs 0' above 'Live runs 4', and three lines for each event in Recent activity",
+   "screen": "Dashboard",
+   "path": "/",
+   "widths": "1280, 390, 1920",
+   "themes": "any",
+   "mode": "any (event types only in expert mode)",
+   "wrong": "1. 'Node pi5-master unreachable · last seen 2 min ago, the run is lost if it does not come back.' stands under each of the four live runs, in red. The same fact is in the Status card at the top, in the Nodes card twice ('unreachable', 'Offline, no heartbeat', 'last seen 4 min ago') and in the first tile.\n2. The first tile says 'Runs 0' with 'running · no node ready · 3 away · 1 session' under it, and the card below says 'Live runs 4'.\n3. Recent activity uses three lines for each event: time and type, text, actor. Eight events take 650 px (81 px each). The type is a raw name and cut: 'preferences.chan...', 'integration.heal...'. DESIGN describes ActivityRow as one row.\n4. Links to the full lists look different: a blue '123 open ›' on Needs you, a grey 'all' without an arrow on Nodes, Accounts and Recent activity.\n5. At 390 px the page is about 2,600 px long, and the live runs start at 709 px of 844, below Status and Needs you.",
+   "propose": "1. Below a run on an offline node only a short red pill 'node offline' behind the run's name; the sentence stands once, in the Status card.\n2. First tile: '4 live, 0 running' or the number of live runs with '3 on an offline node' under it, so both cards say 4.\n3. One row per event from about 560 px of card width: time, colour square, project, text, link. The type becomes a word ('settings', 'integration', 'task') or goes into the tooltip. Actor only when it is not the owner or the system.\n4. One link style for all cards: blue with an arrow, 'All nodes ›'.",
+   "cause": "packages/web/src/pages/DashboardPage.tsx:674 to 682 (sentence per run), 424 to 431 and 830 to 838 ('all' without a colour, so it inherits grey), 731 (blue link). packages/web/src/pages/ActivityPage.tsx ActivityRow (from 410): the one row layout needs `@5xl`, a container of 1,024 px; the dashboard column is 630 px and even the Activity page at 1280 has only 985 px, so it is never used there. The type pill is cut at 120 px.",
+   "paths": [
+    "packages/web/src/pages/DashboardPage.tsx",
+    "packages/web/src/pages/ActivityPage.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/work/c09-dash.png",
+    ".playwright-mcp/looks-crops/work/c09-dash-act.png"
+   ],
+   "dup": "Grepped dashboard, activity, unreachable. Near: VM-608 (done, asked to show the offline node on run cards; keep it, but short), VM-1817 (done, cut tile text), VM-2505, VM-2731, VM-2732 (open, behaviour). Shares ActivityRow with the Activity page's reviewer (candidate AC): file the row once.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "WORK-10",
+   "severity": "P3",
+   "title": "Board › Milestones at tablet width: the names are cut to 'Release 1: ...' while the empty 'Done by' column keeps 112 px",
+   "screen": "Project › Board › Milestones",
+   "path": "/projects/bulk/board?view=milestones",
+   "widths": "768 (83 of 108 px; 135 px at 820)",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "At 768 px every milestone name is cut after about ten letters ('Release 1: ...', 'Checkout: ...') and so is the line below it ('9 review · 9 ...', '9 verified · 1...'), so five of six rows look alike. Beside it 'Done by' holds only a dash in 112 px, Status 'open' has 92 px and the progress bar 200 px.",
+   "propose": "Below 900 px hide Done by and Status as on phones (the group heading already says open or done) and give the room to the name, two lines at most.",
+   "cause": "packages/web/src/pages/milestones/MilestoneTable.tsx:37 fixed columns from 768 px on: `md:grid-cols-[44px_minmax(0,1fr)_200px_112px_92px_32px]`, 516 px with gaps before the name gets anything.",
+   "paths": [
+    "packages/web/src/pages/milestones/MilestoneTable.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/work/c08-ms-768.png"
+   ],
+   "dup": "Grepped milestone, 768. Near: VM-1443 (done, built the table), VM-2538 (open, dates without a year). No open task.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "WORK-11",
+   "severity": "P3",
+   "title": "Board › Lanes: a raw setting name in a sentence, a disabled button on a row of its own, and system text as the reason a lane is idle",
+   "screen": "Project › Board › Lanes",
+   "path": "/projects/sync-music/board?view=lanes",
+   "widths": "1280, 768",
+   "themes": "any",
+   "mode": "expert",
+   "wrong": "1. Under the toolbar three rows come before the first lane: the pill '3 of 3 parallel lanes (owner-set)', then '`workflow.max_dev_runs` is set by you in Settings › General › Work cycle › Max dev runs; merges are serialized and test sessions run exclusively.', then a disabled '+ Lane (limit reached)' alone on its row.\n2. An idle lane says: 'no actionable dev task in this ordered lane (policy stop: the lane waits for it): SM-1 is in_progress', with a yellow warning sign, although a lane that waits for its running task is normal.\n3. The grey note 'ordered · stop when held · no merge wait' names three settings on every ordered lane.\n4. An ordered lane is a list with arrows, an unordered one has four columns with cards that are drawn differently from the Kanban cards (key in the first line of the title, priority as plain text).\n5. '+ Task' in the toolbar and '+ Lane' two rows below are the two add buttons of the page, far apart.",
+   "propose": "1. One row: '3 of 3 lanes in use · Change limit' (link) on the left, '+ Lane' on the right; at the limit the button is off and its tooltip says why. The sentence about merges goes into the help tip.\n2. 'Waiting for SM-1, which is in progress.' in grey, without a warning sign; the yellow sign only for paused and stuck lanes.\n3. Show only what differs from the default ('unordered', 'waits for merge').\n4. Use the board's own card (compact) in the columns.",
+   "cause": "packages/web/src/pages/board/LanesTab.tsx:85 to 107 (pill, sentence, button; the 'grow' spacer wraps the button to the next row when the sentence fills it). Idle text: packages/master/src/tasks/service.ts:871, shown as is by Lanes.tsx (BlockerLine). Order note: Lanes.tsx:1087. Cards: SwimColumns in Lanes.tsx draws its own.",
+   "paths": [
+    "packages/web/src/pages/board/LanesTab.tsx",
+    "packages/web/src/pages/board/Lanes.tsx",
+    "packages/master/src/tasks/service.ts"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/work/c10-lanes.png"
+   ],
+   "dup": "Grepped lanes, idle reason, max_dev_runs. Near: VM-1442 (done), VM-2077 (done, added the link in this sentence), VM-2517 (open, dead link of the lane's run). DESIGN section 5 names the '+ Lane (limit reached)' text and the order tag.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "WORK-12",
+   "severity": "P3",
+   "title": "Board: a row that says there are no lanes, and 'owner' on nearly every card in two different places",
+   "screen": "Project › Board › Kanban",
+   "path": "/projects/shop/board",
+   "widths": "1280, 390",
+   "themes": "any",
+   "mode": "expert",
+   "wrong": "1. A project without lanes still gets a full row: 'Lanes: 0 open' on the left and an orange '0 of 8 parallel lanes (owner-set)' on the right, 40 px above the columns. Orange means 'needs you' in DESIGN's palette rule; nothing here does.\n2. The source 'owner' is a grey tag at the right of the first line on cards without a lane and plain text in the last line on cards with one. Nearly every card says it.\n3. 'Lanes: 3 open' is followed by a red and a blue dot without any word or tooltip on what they mean.\n4. 'not merged yet' is a pill on its own line on every review card, 'node offline · dev run 4...' is cut before the run's name.\n5. Cards wear up to seven marks (key, priority, lane, source, flags, milestone, type, cost, labels) in three rows.",
+   "propose": "1. No lane row while no lane is open; '+ Lane' lives in the Lanes view. With lanes one chip: 'Lanes 3 of 8', grey, orange only when one is stuck.\n2. Show the source only when it is not the owner, always in the last line.\n3. Words instead of dots: '1 stuck, 1 running'.\n4. Review cards: only the merged ones get a mark, 'merged 1a2b3c4'; not merged is the normal state of a card in Review.",
+   "cause": "packages/web/src/pages/board/BoardPage.tsx:1997 (tag) and 2023 (plain text when the card has a lane, moved there by VM-354). Lanes row: LanesPanel in Lanes.tsx, chip style lanesChipStyle (Lanes.tsx, `border-ac` for every limit above 1).",
+   "paths": [
+    "packages/web/src/pages/board/BoardPage.tsx",
+    "packages/web/src/pages/board/Lanes.tsx",
+    "packages/web/src/pages/board/SourceTag.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/work/c11-board.png",
+    ".playwright-mcp/looks-crops/work/c03-header.png"
+   ],
+   "dup": "Grepped board card, source tag, lanes chip. Near: VM-354 (done, reason for the second place), VM-2199 (done, simple mode has no source), VM-1441 (done, the chip row), VM-1259 (done, the orange chip). DESIGN's LaneLimit asks for the accent colour, against its own palette rule.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "WORK-13",
+   "severity": "P3",
+   "title": "Text fields are grey in some dialogs and white in others, and grey fields look switched off",
+   "screen": "New task, Edit task, Note for Block and Reject, New milestone, New workshop, runbook form against Open a lane, New project, Lane settings",
+   "path": "/projects/bulk/board?view=milestones › + Milestone; /projects/shop/board?view=lanes › + Lane",
+   "widths": "all",
+   "themes": "light (in dark the grey fields are darker than the dialog)",
+   "mode": "any",
+   "wrong": "Title, Key and Acceptance in New milestone, all fields of New task, Edit task, New workshop and the note of Block and Reject have the grey page colour (#F5F6F8) on a white dialog. In Open a lane, New project and Lane settings the same fields are white. Inside Open a lane both kinds stand in one form: Name and Owned paths white, the run profile's three fields grey. A grey field reads as switched off. Heights differ too: 32 px in the lane dialogs, 36 px in New task, 40 px in New workshop and runbooks.",
+   "propose": "All fields use the shared INPUT and TEXTAREA styles of controls.tsx (white in light, 36 px, 44 px on phones). DESIGN section 2 already says --s1 is the colour of inputs.",
+   "cause": "Own copies of the style with `bg-bg`: packages/web/src/pages/board/TaskForm.tsx:44, milestones/MilestonesPage.tsx:579, workshop/NewWorkshop.tsx:67, workshop/RunbooksPage.tsx:66. With `bg-s1`: board/Lanes.tsx:671, board/LanesTab.tsx:41, FirstProjectFields.tsx:87, and the shared controls.tsx:177.",
+   "paths": [
+    "packages/web/src/pages/controls.tsx",
+    "packages/web/src/pages/board/TaskForm.tsx",
+    "packages/web/src/pages/milestones/MilestonesPage.tsx",
+    "packages/web/src/pages/workshop/NewWorkshop.tsx",
+    "packages/web/src/pages/workshop/RunbooksPage.tsx",
+    "packages/web/src/pages/board/Lanes.tsx",
+    "packages/web/src/pages/board/LanesTab.tsx",
+    "packages/web/src/pages/FirstProjectFields.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/work/c17-inputs.png",
+    ".playwright-mcp/looks-crops/work/c05-newtask.png"
+   ],
+   "dup": "Grepped input, field, background: nothing near.",
+   "regression_of": null,
+   "checked": false,
+   "merged_into": "VM-2741"
+  },
+  {
+   "id": "WORK-14",
+   "severity": "P3",
+   "title": "Lane settings: a card inside the drawer repeats the lane's name, Save stands in the middle, and 'Unordered' is a button that looks like a stray word",
+   "screen": "Board › Lanes › Settings of a lane",
+   "path": "/projects/sync-music/board?view=lanes&lane_settings=A",
+   "widths": "1280, 390",
+   "themes": "any",
+   "mode": "expert",
+   "wrong": "1. The drawer is titled 'Lane A settings', then a card with its own frame says 'LANE A  Playlist sync engine  running 1/3 done', and the first field is the name again.\n2. 'On the board' and the red 'Close lane...' are small text links right under the title, before any setting; closing a lane is the rarest and hardest to take back.\n3. Save stands in the middle, after the paths; the settings below it (order, when it is held, wait for merge, the task list) save at once. Nothing says which is which.\n4. 'Unordered' stands without a frame between the order settings and the task list and looks like a label, but it is the button that switches the order off.\n5. In the list the titles are cut to 'Playlist...' because status, 'next', two arrows and a cross share a 380 px row.",
+   "propose": "No inner card: title 'Lane A · Playlist sync engine', state in the same line. Section 1 'Lane' (name, model, node, paths) with Save at its end. Section 2 'Order' with a two way switch 'In this order | By priority', below it the two order settings, then the task list with the title on its own line. Close lane... as a framed red button at the very end.",
+   "cause": "packages/web/src/pages/board/LanesTab.tsx: LaneSettings keeps the frame, badge and links of the old Lanes tab inside the drawer (234, 238 to 250), Save at 408. packages/web/src/pages/board/LaneOrder.tsx:146 'Unordered' without a border.",
+   "paths": [
+    "packages/web/src/pages/board/LanesTab.tsx",
+    "packages/web/src/pages/board/LaneOrder.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/work/c14-laneset.png"
+   ],
+   "dup": "Grepped lane settings, lane drawer. Near: VM-2539, VM-2614 (open, behaviour), VM-1442 (done). No layout task.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "WORK-15",
+   "severity": "P3",
+   "title": "Projects list: the menu sits in the middle of the row, the milestone is cut to 'Release...', and while data loads the table claims 'no runs yet' and 0",
+   "screen": "Projects",
+   "path": "/projects",
+   "widths": "1280 (menu also at 390)",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "1. The three dots of a row stand right after the 'active' pill at 564 px, between Status and Current task, while the row ends at 1,241 px. The open menu covers the name of the next project.\n2. Every row says 'active'; the filter above already counts them.\n3. The milestone's name gets 56 of the 98 px it needs, so 'M0 Release 1: search' reads 'M0 Release...', and 'no milestone' fills it in the other rows. Last run needs three lines ('design', 'succeeded', '3 h ago').\n4. '5 projects · 5 active · 0 paused' and the chips 'All 5, Active 5, Paused 0' say the same twice; four of six chips are at 0.\n5. While the numbers load, all rows say 'no milestone', 'no runs yet' and '0', then change.\n6. Archived without a project says 'No project matches. Try another status.' as if a search had failed.",
+   "propose": "1. The three dots at the right end of the row, like everywhere else.\n2. Status only when it is not active. Give the free 112 px to Milestone and Last run, with mode, result and age on one line.\n3. Drop the counts line; hide chips at 0 except the chosen one.\n4. Grey bars while loading.\n5. 'No archived projects' and 'The trash is empty'.",
+   "cause": "packages/web/src/pages/ProjectsPage.tsx:81 to 85 (column widths), 441 (RowMenu inside the status cell), 260 to 261 (one text for every empty filter). The cells read the stats of a request that has not answered yet as 'none'.",
+   "paths": [
+    "packages/web/src/pages/ProjectsPage.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/work/c15-projects.png"
+   ],
+   "dup": "Grepped projects page, list, table. Near: VM-384 (done, cramped cells), VM-2204 (done, simple mode), VM-2526 (open, the counts line and the chip disagree: dropping the line solves it), VM-2628 (open, failed reads shown as facts, other places). The rows that claim 'no runs yet' while loading (point 5) are also in VM-2738; whoever comes first fixes them.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "WORK-16",
+   "severity": "P3",
+   "title": "Start a run: labels stand beside the wrong line, and the dialog offers 'overcommit' before anything is short",
+   "screen": "Run now › Choose task, node... and Run this task now...",
+   "path": "/projects/sync-music/board",
+   "widths": "1280, 390",
+   "themes": "any",
+   "mode": "expert",
+   "wrong": "1. 'Mode' stands about 10 px below its select, between the select and the line under it, because the label is centred on both. With Task and Node beside it the left column looks uneven.\n2. While the preview has no answer or no node is ready, three rows show only a dash: under Mode, Model and Lane.\n3. 'Start anyway when allocatable resources are taken (overcommit)' is always there, also when no node can take the run at all.\n4. The same dialog has two names: 'Start a run on SM-9' and 'Start a run', opened by 'Run this task now...', 'Choose task, node...' and 'Start run...' in the card's menu.",
+   "propose": "Labels aligned with the first line of their field. Leave out Model and Lane until they are known. Show the tick only when the preview says that room is short, with that reason beside it. One name for the entry in all three places: 'Start a run...'.",
+   "cause": "packages/web/src/pages/board/StartRun.tsx:332 the grid is `items-center` while the Mode cell (355) and the Node cell have a second line; 397 and 435 render the rows without a value; 457 the tick is shown to every owner.",
+   "paths": [
+    "packages/web/src/pages/board/StartRun.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/work/c12-start.png"
+   ],
+   "dup": "Grepped start a run, overcommit. Near: VM-2510 (open, the dialog's content in simple mode only), VM-956 and VM-499 (done, built it).",
+   "regression_of": null,
+   "checked": true,
+   "not_duplicate": true
+  },
+  {
+   "id": "WORK-17",
+   "severity": "P3",
+   "title": "Before and after pictures of a task: empty frames as large as the pictures push everything below off the screen",
+   "screen": "Task drawer and task page, section Before / after",
+   "path": "/projects/sync-music/board?task=SM-1",
+   "widths": "1280, 390",
+   "themes": "any",
+   "mode": "any",
+   "wrong": "When a picture has no counterpart, an empty dashed frame 'No before shot' stands beside it in full size: 171 x 303 px for the phone picture in the drawer, 420 x 263 px and 180 x 320 px on the task page. The section is 558 px tall in the drawer and 731 px on the page for two pictures, and the same two pictures follow once more under Attachments.",
+   "propose": "Without a counterpart show the one picture with 'new page, no earlier picture' as a line of text. Pictures side by side at the same height, the phone one narrow beside the wide one. Leave pictures that are shown here out of the run's list under Attachments.",
+   "cause": "packages/web/src/pages/board/UiShots.tsx:146 to 151: the missing side gets the same aspect ratio box (9 to 16 or 16 to 10) as a real picture. TaskAttachments.tsx lists all run pictures again.",
+   "paths": [
+    "packages/web/src/pages/board/UiShots.tsx",
+    "packages/web/src/pages/board/TaskAttachments.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/work/c16-ba.png"
+   ],
+   "dup": "Grepped before/after, screenshots. Near: VM-1777 (done, built it). The review card in the inbox uses the same component.",
+   "regression_of": null,
+   "checked": true
+  }
+ ],
+ "rejected": [
+  {
+   "candidate": "PH, part 'divider ends 17 px past the content column'",
+   "why": "Corrected: below 1,520 px window width the line runs from the sidebar to the edge of the scroll area on purpose (24 px past the column on both sides); what looks wrong is that it stops 15 px before the window edge. In WORK-05 as point 4."
+  },
+  {
+   "candidate": "LA, 'cards drawn differently from Kanban'",
+   "why": "Confirmed for unordered lanes only; an ordered lane is a numbered list by an owner approved design (VM-1426). In the Lanes finding as point 4."
+  },
+  {
+   "candidate": "BC, unexplained dots",
+   "why": "Confirmed; DESIGN section 5 describes them (red or yellow for paused or stuck, blue for running), the page does not."
+  },
+  {
+   "candidate": "LK, orange text links on the dashboard",
+   "why": "Rejected for the dashboard: its links are blue or grey, none is orange. The grey 'all' is in the Dashboard finding."
+  },
+  {
+   "candidate": "AC, dashboard part",
+   "why": "Confirmed, with a cause: the one row layout asks for a container of 1,024 px that does not exist on the dashboard, and not on the Activity page at 1280 either."
+  }
+ ],
+ "owner_choice": [
+  {
+   "what": "The project name in the top bar and in the project header (WORK-05). DESIGN section 3 lists the name in the header, VM-2056 kept both.",
+   "recommendation": "Keep it in the top bar only, with pencil and pin beside it."
+  },
+  {
+   "what": "The source tag 'owner' and the orange lane limit pill are written into DESIGN (TaskCard, LaneLimit).",
+   "recommendation": "Show the source only when it is not the owner; grey for the limit."
+  },
+  {
+   "what": "DESIGN's TaskDrawer row puts the status buttons and the fields grid before the description.",
+   "recommendation": "Take the phone order (VM-1598 section 3) for every width."
+  }
+ ],
+ "covered": "Expert and simple, light, 1280: dashboard, projects (list, archived, New project, New workshop, row and New menus), project header, Board in four views with filters, view settings, card menu and lanes panel, task drawer and task page in progress, ready, review, a long title in the backlog, runs list, run page (live, failed, succeeded, controller, research) with Transcript, Log, Artifacts, Details, Live, dialogs New task, Edit task, Block, Reject, Delete, Pause after, Start a run, Stop run, Open a lane, New milestone, Check acceptance, lane and milestone drawers, Run now and Pause menus. 390: the same pages and most dialogs in expert mode. 768: all pages of the area in expert mode, widths 768 to 1280 measured in steps for the toolbar, lanes, milestones and header. Dark at 1280: dashboard, lanes, drawer, run, archived. 1920: dashboard and board in simple mode, header and runs measured. Loading and error states at 1280 for six pages.",
+ "not_covered": "@NOT@"
+}

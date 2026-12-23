@@ -1,0 +1,765 @@
+{
+ "area": "settings",
+ "findings": [
+  {
+   "id": "SE1",
+   "title": "Settings: changing a '(default)' row also overwrites the exceptions listed under it, although the page shows them unchanged until Save (a project loses 'test runs: no network')",
+   "severity": "P2",
+   "screen": "Settings > General > Advanced (/settings?advanced=1) and project Settings (/projects/shop/settings?advanced=1), every per-mode group with a (default) row",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "steps": "A. 1. On the platform set network.test.policy to none. 2. Open /projects/shop/settings?advanced=1&setting=network.default.policy: 'Network (default)' is full, 'Network (test)' is listed as an exception: none, GLOBAL. 3. Click allowlist on the default row. The page now shows test: none (unchanged) and says '1 unsaved change'. 4. Save. B. On a fresh platform open /settings?advanced=1&setting=inbox.auto_resolve_minutes.default.low (question and decision 1 day, proposal and blocked listed as 'never'), set the default to 2 days, Save.",
+   "expected": "What the page shows before Save is what is saved: listed exceptions stay (test: none; proposal and blocked: never), or the page says that they change too. Modes that follow the default show the new value.",
+   "actual": "A. After Save network.test.policy is allowlist/project: test runs that had no network get network, and the exception row is gone. B. proposal.low and blocked.low change from never to 2880 minutes, so proposals and blocked items apply their default option after 2 days. Before Save the page showed the opposite in both directions: the exceptions as unchanged, and the modes that follow the default (dev and merge, question and decision) as new exceptions with the old value. (Shots: the first shows dev: full listed as an exception after the default was staged; the row test: none is below the visible part, its text was read from the page. The third shows question: 1 day the same way.)",
+   "cause": "packages/web/src/ui/ConfigEditor.tsx:182 (editRow stages only <group>.default and resets the modes this layer sets) and packages/web/src/ui/config.ts:477,522 (foldModeRows compares each mode's old value with the staged default). A layer's default stands for every mode that layer does not name (packages/shared/src/config/mode-defaults.ts expandModeDefaults), so exceptions that come from a lower layer or the built-in defaults are overwritten on save; the page neither keeps them (stage the exception in this layer) nor shows it.",
+   "repro": 4,
+   "shots": [
+    ".playwright-mcp/hunt/shots/settings/b4-net-staged-desktop.png",
+    ".playwright-mcp/hunt/shots/settings/b4-net-saved-desktop.png",
+    ".playwright-mcp/hunt/shots/settings/se-default-staged-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/ConfigEditor.tsx",
+    "packages/web/src/ui/config.ts"
+   ],
+   "dup": "checked: nothing similar; related to VM-1682/VM-1685 (they introduced the default rows) The similarity check named VM-2522: another cause (an emptied number field), only the text '1 unsaved change' is shared.",
+   "regression_of": null,
+   "not_duplicate": true
+  },
+  {
+   "id": "SE2",
+   "title": "Settings: 'Auto-resolve default (urgent)' shows 0 min although the value is 'never', and no default row of the auto-resolve times can be set to 'never'",
+   "severity": "P3",
+   "screen": "Settings > General > Advanced > Schedule > Inbox (/settings?advanced=1&setting=inbox.auto_resolve_minutes.default.urgent)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "steps": "1. On default settings open the link. 2. Compare the row with GET /api/v1/config?effective=true&explain=true (inbox.auto_resolve_minutes.*.urgent). 3. Look for a way to set a default row (low, normal, urgent) to never.",
+   "expected": "The row says 'never' with the on/off switch, as the rows of single kinds (proposal, blocked) do; a default row can be switched to never.",
+   "actual": "The value is null (never) for all four kinds, but the row shows '0 min', which reads as 'resolve at once'; its own help says 'Default never'. The default rows have no switch, so 'never' can only be set kind by kind.",
+   "cause": "packages/shared/src/config/controls.ts:286 settingNullable -> settingSchema(path) finds no schema for the virtual '<group>.default' path (the schema has only the kinds), so it returns false; packages/web/src/ui/SettingField.tsx:1475 then renders DurationInput with value 0 for null. For the same reason validateSetting never checks a value of a default row in the page.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/settings/se-urgent-desktop.png",
+    ".playwright-mcp/hunt/shots/settings/se-urgent-phone.png"
+   ],
+   "paths": [
+    "packages/shared/src/config/controls.ts",
+    "packages/web/src/ui/SettingField.tsx"
+   ],
+   "dup": "checked: nothing similar",
+   "regression_of": null
+  },
+  {
+   "id": "SE3",
+   "title": "Settings > Work windows: typing a time loses the focus after the first number, so '05:30 PM' becomes 05:00 PM and the rest of the typing goes nowhere",
+   "severity": "P3",
+   "screen": "Settings > General > Advanced > Schedule > Work windows (/settings?setting=schedule.work_windows), also project Settings",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Open the link, click Add window. 2. Put the focus into the 'to' time and type 0530PM. 3. Do the same in Quiet hours, one row below.",
+   "expected": "The field takes the whole time (17:30), as Quiet hours does.",
+   "actual": "After the first complete part of the time the focus jumps to the page body: the field keeps 17:00 and the other keys are lost. A keyboard user has to Tab back to the field for every part of every time.",
+   "cause": "packages/web/src/ui/SettingField.tsx:929: the row's React key contains its value (key={`${r}-${i}`}), so each change mounts a new input.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/settings/se-window-typed.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/SettingField.tsx"
+   ],
+   "dup": "checked: nothing similar",
+   "regression_of": null
+  },
+  {
+   "id": "SE4",
+   "title": "Settings: a number field emptied with Backspace keeps its first digit staged, so Save stores that digit: 'keep task history 90 days' becomes 9 days",
+   "severity": "P2",
+   "screen": "Settings > General > Advanced (/settings?advanced=1), number and duration rows, e.g. history.retention_days.task and transcripts.keep_per_mode",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "steps": "1. Open /settings?advanced=1&setting=history.retention_days.task (90 days, default). 2. Click into the number and press Backspace until the field is empty. The bar says '1 unsaved change'. 3. Click Save.",
+   "expected": "An empty field is not a value: Save is blocked with a message, or the field returns to the value before the edit.",
+   "actual": "GET /api/v1/config returns history.retention_days.task = 9 (global) and the field shows 9. Nothing says that 9 was staged while the field was empty. On transcripts.keep_per_mode (100) the same steps stage 1. For retention settings a value that is too low can delete data the owner wanted to keep.",
+   "cause": "packages/web/src/ui/SettingField.tsx:263, NumberBox onChange: an empty text is ignored (the 'e.target.value.trim() !== \"\"' guard), so the edit staged by the keystroke before it ('9') stays pending; onBlur then drops the draft and shows it.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/settings/se-empty-number.png",
+    ".playwright-mcp/hunt/shots/settings/se-empty-number-saved.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/SettingField.tsx"
+   ],
+   "dup": "checked: nothing similar",
+   "regression_of": null
+  },
+  {
+   "id": "SE5",
+   "title": "Settings: after Reset on a '(default)' row the row shows an empty dropdown or '0' until it is saved, instead of the value it goes back to",
+   "severity": "P3",
+   "screen": "Settings > General > Advanced (/settings?advanced=1), rows network.default.policy and inbox.auto_resolve_minutes.default.low",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "steps": "1. Set network.default.policy to none and save. 2. Click Reset on 'Network (default)'. 3. Set inbox.auto_resolve_minutes.default.low to 2 hours, save, click Reset.",
+   "expected": "The row previews the value after the reset (full; 24 hours), as Reset does on ordinary rows such as workflow.max_review_tasks.",
+   "actual": "Network: the three buttons turn into an empty dropdown. Auto-resolve: the row shows 0 hours with the DEFAULT badge. After Save the right values appear (full, 24 hours).",
+   "cause": "packages/web/src/ui/config.ts:520: foldModeRows builds the default row with overridden: []; packages/web/src/ui/SettingField.tsx:1763 takes the value of a staged reset from the last overridden layer, which is undefined here.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/settings/b6-default-reset.png",
+    ".playwright-mcp/hunt/shots/settings/se-default-reset.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/config.ts",
+    "packages/web/src/ui/SettingField.tsx"
+   ],
+   "dup": "checked: nothing similar",
+   "regression_of": null
+  },
+  {
+   "id": "SE6",
+   "severity": "P2",
+   "title": "Settings > Permissions and Rules: unsaved changes are lost without a warning when another section or page is opened",
+   "screen": "Settings > Permissions, Rules (/settings/permissions, /settings/rules), also in project settings",
+   "steps": "1. Settings > Permissions: set a cell to deny ('1 unsaved permission change'). 2. Click Security in the section list, then Permissions. 3. Settings > Rules: type into 'Every run', open Security, come back.",
+   "expected": "The changes are kept, as in every other settings section since VM-2073, or leaving asks first.",
+   "actual": "The permission is back to allow and the bar is gone; the typed rule text is gone. Nothing warns.",
+   "cause": "packages/web/src/pages/settings/PermissionsSettings.tsx keeps `pending` in component state, packages/web/src/pages/prompts/RulesPanel.tsx RuleCard keeps `draft` in component state; both unmount with the section. The other sections stage into the shared editor of ConfigEditor.tsx, which VM-2073 made survive.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/perm-pending.png",
+    ".playwright-mcp/hunt/shots/perm-lost.png",
+    ".playwright-mcp/hunt/shots/rules-typed.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/PermissionsSettings.tsx",
+    "packages/web/src/pages/prompts/**"
+   ],
+   "dup": "VM-2073 (done) fixed this for the settings of the shared save bar; these sections have a save bar of their own and were not covered.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "SE7",
+   "severity": "P2",
+   "title": "Prompt builder and skill editor: unsaved edits vanish when any setting or the skill is changed elsewhere, for example by a controller",
+   "screen": "Settings > Prompt builder, Skills (/settings/prompts, /settings/skills), also in project settings",
+   "steps": "1. Settings > Prompt builder: change an option ('1 change unsaved'). 2. Change any unrelated global setting elsewhere: PATCH /config {updates: {check: false}} (a controller, the CLI, another tab). 3. Wait two seconds.",
+   "expected": "The unsaved change stays, as the Rules page does since VM-1987.",
+   "actual": "The option jumps back and the save bar disappears, without a message.",
+   "cause": "packages/web/src/pages/prompts/PromptBuilder.tsx: useEffect(() => setDraft(saved), [saved]), and `saved` is a new object whenever the config document changes. packages/web/src/pages/skills/SkillsPanel.tsx keys the editor by id@version, so a new version of the skill remounts it with an empty draft (read in the code, not tried).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/pb-dirty.png",
+    ".playwright-mcp/hunt/shots/pb-after.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/prompts/PromptBuilder.tsx",
+    "packages/web/src/pages/skills/SkillsPanel.tsx"
+   ],
+   "dup": "vibem task similar --all: nothing on it. VM-1987 fixed the same for the Rules page.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "SE8",
+   "severity": "P2",
+   "title": "Project settings > Tools: with an unsaved tool change, a tool added meanwhile (an approved agent request, the package search) is removed again by Save",
+   "screen": "Project settings > Tools (/projects/<slug>/settings?section=tools)",
+   "steps": "1. Open the page, click Add on a catalog tool ('1 unsaved change'). 2. Add another tool to the project's list as Approve on a request, the package search on the same page or an agent does: POST /tools/list {add: [\"imagemagick\"], project}. 3. Click Save.",
+   "expected": "Both tools are on the list, or the page says the list changed.",
+   "actual": "The stored list holds only the staged tool; imagemagick is gone. The list on the page never showed it. The run that asked for it was told it is approved.",
+   "cause": "packages/web/src/pages/tools/ProjectTools.tsx set() stages the whole list tools.project from the values at the click; the save sends that list with the refreshed version (ui/ConfigEditor.tsx), so there is no conflict. Requests from agents and NixSearch on the same page write to the list directly (tools/parts.tsx editToolList).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/pt-staged.png",
+    ".playwright-mcp/hunt/shots/pt-after-elsewhere.png",
+    ".playwright-mcp/hunt/shots/pt-saved.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/tools/**",
+    "packages/web/src/ui/ConfigEditor.tsx"
+   ],
+   "dup": "vibem task similar --all: nothing on it. Confirms for lists the suspicion of part 1 that a setting changed elsewhere is overwritten. VM-2530 and VM-2522 share only the words of the save bar: another page and another cause.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "not_duplicate": true
+  },
+  {
+   "id": "SE9",
+   "severity": "P3",
+   "title": "Settings > Preview DNS: with an invalid name in 'Own wildcard domain' Save stays enabled and stores an earlier part of the text",
+   "screen": "Settings > Preview DNS (/settings/preview)",
+   "steps": "1. Choose Own wildcard domain and type preview.home.example.com. 2. Go on typing _x; the field turns red ('Expected a lower-case DNS name'). 3. Click Save.",
+   "expected": "Save is blocked while the field is invalid, as for other settings.",
+   "actual": "'1 unsaved change' and Save stay enabled. preview.home.example.com is stored while the field still shows preview.home.example.com_x in red.",
+   "cause": "packages/web/src/pages/settings/PreviewDnsSettings.tsx: onChange stages the value only when it is valid and leaves the last valid one staged; an emptied field keeps it too.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/dns-invalid.png",
+    ".playwright-mcp/hunt/shots/dns-invalid-saved.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/PreviewDnsSettings.tsx"
+   ],
+   "dup": "vibem task similar --all: nothing on it. The class of VM-2522 (an emptied number field saves its first digit). VM-2530 and VM-2522 share only the words of the save bar: another page and another cause.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "not_duplicate": true
+  },
+  {
+   "id": "SE10",
+   "severity": "P3",
+   "title": "Settings > API tokens: the token that is 'shown once' disappears when another section is opened or a second token is created, and a failed Revoke's error shows in the next token's dialog",
+   "screen": "Settings > API tokens (/settings/tokens)",
+   "steps": "1. Create a token; the banner 'Copy ... now - shown once' appears. 2. Open Security and come back. 3. Create two tokens one after the other. 4. Let one Revoke fail (HTTP 500), Cancel, click Revoke on another token.",
+   "expected": "The banner stays until it is dismissed, one per token; a new Revoke dialog starts without an error.",
+   "actual": "After step 2 the banner is gone and the token cannot be read any more. In step 3 the second banner replaces the first without a word. In step 4 the second token's dialog opens with the first one's error 'Boom.'.",
+   "cause": "packages/web/src/pages/settings/VaultSettings.tsx Tokens: `created` holds one token in component state; the shared `revoke` mutation is not reset when the dialog closes.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/tok-created.png",
+    ".playwright-mcp/hunt/shots/tok-revoke-stale.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/VaultSettings.tsx"
+   ],
+   "dup": "The class of VM-2569 (Add node and join tokens), another page and component.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "SE11",
+   "severity": "P3",
+   "title": "Settings search: Open on 25 settings (Tool update policy, Gate webhooks, Permissions of ...) shows a page without them; Permissions, Templates, Updates and Diagnostics are not found as sections",
+   "screen": "Settings > Search settings (/settings)",
+   "steps": "1. Settings, type 'tool policy' into Search settings, click Open on 'Tool update policy'. 2. The same with 'gate hooks' > 'Gate webhooks', 'approve from telegram' and 'permissions' > 'Permissions of dev'. 3. Search 'templates', then 'permissions', 'backup' and 'diagnostics'. 4. Search 'run' and count the results.",
+   "expected": "Open shows the setting where it can be changed: Tools, Permissions, the notification table. Every section of the Settings navigation can be found by its name. A cut list says that there are more results.",
+   "actual": "Steps 1 and 2: the page opens /settings?setting=<key> at the top of General with nothing highlighted and no word that the setting is edited elsewhere. All 371 keys were tried: 25 end like this (tools.policy, tools.pins, tools.custom, tools.skip, tools.exclude, gate_hooks, notifications.approvals.ntfy, telegram and slack, permissions.* and permissions_until.*). Step 3: 'templates' finds nothing at all, the other three find settings but never the section of that name. Step 4: exactly 20 results are listed, without a word that the rest is left out.",
+   "cause": "packages/web/src/ui/settingsSearchModel.ts: DEDICATED_SECTION names only mcp, skills and prompt_builder, so platformHref() falls through to /settings?setting=<key> for keys that General does not show as a row; SETTINGS_SECTIONS has no entry for permissions, templates, updates and diagnostics; searchSettings() cuts at max = 20 and SettingsSearch.tsx does not say so.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r5-open-tools.policy.png",
+    ".playwright-mcp/hunt/shots/r5-phone-open-permissions.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/settingsSearchModel.ts",
+    "packages/web/src/ui/SettingsSearch.tsx"
+   ],
+   "dup": "vibem task similar --all: only VM-430 and VM-865 (done, other matters). Seen at 1280 light and 390 light on two masters.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "SE12",
+   "severity": "P3",
+   "title": "Settings, secret rows: 'Paste value' and then 'Use existing secret' clears the chosen secret, and Save removes it from the setting",
+   "screen": "Settings > a row that takes a vault secret (tried: Companion repo credential, controllers.danger_companion_credential)",
+   "steps": "1. Choose a stored secret in the row and save. 2. Press 'Paste value', type nothing. 3. Press 'Use existing secret' to go back. 4. Press Save.",
+   "expected": "Going back without typing leaves the chosen secret as it was, and nothing is unsaved.",
+   "actual": "The list shows the empty choice, the bar says '1 unsaved change', and Save stores null: the setting has lost its secret. Seen twice in this run (1280 light, expert) and once in an earlier one.",
+   "cause": "packages/web/src/ui/SettingField.tsx:1013 (SecretPicker): the button calls onChange(null) whenever it leaves the paste mode, whether or not something was typed.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/secret-row-cleared.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/SettingField.tsx"
+   ],
+   "dup": "VM-2563 is the other direction in the Edit repo dialog, another component.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "not_duplicate": "VM-2563 and VM-2554 are the secret field of the repo dialogs (other component, other direction); VM-2592 and VM-2591 only share the words of the save bar"
+  },
+  {
+   "id": "SE13",
+   "severity": "P3",
+   "title": "Integrations > Registry: the built-in registry's address fields keep old values after a change elsewhere, and the second 'Save address' overwrites that change",
+   "screen": "Integrations > Registry > built-in registry (/integrations/registry)",
+   "steps": "1. Open the page; both fields are empty. 2. Another device or a controller sets the address https://192.0.2.10:3100 and the namespace team-a. 3. Wait for the live update, type team-b as namespace, press 'Save address': 'Stale version: expected 1, current is 2.' 4. Press 'Save address' again.",
+   "expected": "The fields show the new address after the live update (or after the refusal), or the page says that the entry changed and what it is now. A second press does not remove a value the user never touched.",
+   "actual": "The fields stay as they were when the page was opened. The refusal refreshes the version but not the fields, so the second press is accepted: the address is null again (1280 light) or the older address is back (390 dark, 192.0.2.77 became 192.0.2.10). Nothing says so.",
+   "cause": "packages/web/src/pages/settings/RegistrySettings.tsx, BuiltinEditor: useState(row.url) and useState(ns) are read once, while save sends both fields with ifVersion: row.version, and onSettled refetches that version after the 409.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/settings/reg-builtin-409.png",
+    ".playwright-mcp/hunt/shots/settings/reg-builtin-409-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/RegistrySettings.tsx"
+   ],
+   "dup": "Same class as VM-2614 (lane settings) and VM-2615 (memory entry), another form.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "VM-2614, VM-2615 and VM-2454 are other forms (lanes, memory, renaming an integration); this is the address form of the built-in registry"
+  },
+  {
+   "id": "SE14",
+   "severity": "P3",
+   "title": "Settings: leaving the page while a save still runs leaves the saved change as '1 unsaved change', and the next Save puts it back over a newer value",
+   "screen": "Settings, every section with the save bar (tried: Updates & backups > Check every)",
+   "steps": "1. Settings > Updates & backups, change 'Check every' to 15, press Save. 2. Open another page while the bar still says 'Saving…' (the test held the answer for 2 s, as a slow phone network does). 3. The save goes through. On another device set the value back to 6. 4. Go Back to the settings. 5. Change another setting and press Save.",
+   "expected": "A change that was saved is no longer listed as unsaved, wherever the user is when the answer arrives.",
+   "actual": "The page shows 15 and '1 unsaved change' although 15 was saved. Closing the tab asks for a confirmation, and the Save in step 5 writes 15 again over the 6 that was set in between. Seen at 1280 light and 390 dark; the overwritten value was checked in the second try.",
+   "cause": "packages/web/src/ui/ConfigEditor.tsx, useConfigEditing: the draft is removed from sessionStorage only by the effect on `pending`, and onSuccess changes `pending` with setPending. After the page is left there is no component any more, so the stored draft (vm-config-draft:<scope>) stays and is read on return.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/settings/save-leave-phone.png",
+    ".playwright-mcp/hunt/shots/settings/save-leave-1.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/ConfigEditor.tsx"
+   ],
+   "dup": "VM-2637 is the same pattern in chats and Steer. VM-2073 (done) brought the draft.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "VM-2073 (done) added the draft, VM-2637 is about chat messages, VM-2591 and VM-2594 are about losing edits; this one keeps an edit that was already saved"
+  },
+  {
+   "id": "SE15",
+   "severity": "P3",
+   "title": "Settings > Recent changes: Revert never works for a key that contains a dot (a pin of a package such as python312Packages.requests)",
+   "screen": "Settings > General > Recent changes (/settings?section=general)",
+   "steps": "1. Pin the nix package python312Packages.requests to one commit, then to another (Settings > Tools, or PATCH /config tools.pins). 2. Settings > General > Recent changes > Revert on that change, confirm.",
+   "expected": "The pin goes back to the first commit, as the dialog says.",
+   "actual": "The dialog stays with 'Python312Packages: must be a string.' and the pin does not change. Each try fails the same way. The request was {\"tools\":{\"pins\":{\"python312Packages\":{\"requests\":\"aaaa...\"}}}}.",
+   "cause": "packages/web/src/ui/configChangesModel.ts leafValues() joins keys with dots and revertPatch() hands that path to buildPatch() (ui/config.ts:360), which splits it at every dot. tools.pins allows keys with dots (NIX_ATTR, packages/shared/src/config/schema.ts). tools.exclude, keyed by node name, allows them too (read in the code, not tried).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p12-revert-dot-1280.png",
+    ".playwright-mcp/hunt/shots/p12-revert-dot-after-1280.png",
+    ".playwright-mcp/hunt/shots/p12-revert-dot-after-390.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/configChangesModel.ts",
+    "packages/web/src/ui/config.ts"
+   ],
+   "dup": "None found.",
+   "not_duplicate": "VM-2075 (done) is about the text of the dialog; the others only share words",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
+  },
+  {
+   "id": "SE16",
+   "severity": "P3",
+   "title": "Settings > Tools > Advanced (Nix), Update...: after the check was cancelled or cannot be read, the dialog says 'Comparing package versions' for ever",
+   "screen": "Settings > Tools > Advanced (Nix) (/settings/tools?view=nix)",
+   "steps": "1. Press 'Update...'. 2. Cancel the nixpkgs_preview job (Activity > Jobs, or the job runs into an error of the read).",
+   "expected": "The dialog says that the check was cancelled, or that its state could not be read.",
+   "actual": "It keeps 'Comparing package versions with the newest revision of the channel...' with Cancel as the only button. A real cancel ended the job as cancelled a little later; the dialog was then watched with the cancelled state, and with a 500 for 9 s, both answered by the test.",
+   "cause": "pages/tools/AdvancedNix.tsx:224 knows only 'failed'; 'cancelled' stops the polling (:160) and falls into the waiting text, and job.error is shown nowhere.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p13-nix-cancelled.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/tools/AdvancedNix.tsx"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "Others only share the words job and cancelled"
+  },
+  {
+   "id": "SE17",
+   "severity": "P3",
+   "title": "Settings > Updates & backups: after the number of kept backups is saved, the sentence above still names the old number until a reload",
+   "screen": "Settings > Updates & backups (/settings/updates)",
+   "steps": "1. Change backups.keep from 7 to 5 and press Save. 2. Read the Backups card.",
+   "expected": "'the newest 5 kept'.",
+   "actual": "The field shows 5 and 5 is stored, but the card says 'Every 24 h into ..., the newest 7 kept.' 3 s later. After a reload it says 5. The same after a change made elsewhere (seen once, 5 s). The interval and the folder in the sentence come from the same answer (read).",
+   "cause": "pages/settings/BackupsSettings.tsx:84 reads GET /backups under the key ['backups'], which neither a save nor a config event refreshes.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p13-backups-stale.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/BackupsSettings.tsx"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "VM-2384 and VM-2414 are about the backups and schedules themselves"
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "SE18",
+   "title": "Config as code: after 'Sync now' the panel keeps that answer: switched off and saved, it still says 'error' or 'in sync' and offers Sync now",
+   "screen": "Project > Settings > Config as code (/projects/shop/settings?setting=config_sync.enabled)",
+   "steps": "1. Turn Config as code on and save. 2. Press 'Sync now'. 3. Turn it off and save.",
+   "expected": "The panel says 'off' and 'Turn the switch on and save'.",
+   "actual": "The switch is off and the master says off, but the panel still shows 'error - the project has no workspace repo' with a working Sync now button until the page is loaded again. The same happens to every later change: a conflict that is solved, or a new one, does not show (read). Also seen: right after turning it on, and before any sync, the panel says 'in sync' and 'Never synced' next to each other, in a project without a workspace repo.",
+   "cause": "pages/settings/ConfigSyncPanel.tsx:98: the status shown is the read status overwritten by the answer of the last Sync now ({...q.data, ...sync.data}), and that answer is never dropped. The status ok before the first sync comes from the master.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p14-sync-off-desktop.png",
+    ".playwright-mcp/hunt/shots/p14-sync-off-phone.png",
+    ".playwright-mcp/hunt/shots/p14-sync-off-reloaded-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/ConfigSyncPanel.tsx"
+   ],
+   "dup": "None found.",
+   "not_duplicate": "nothing on the sync panel"
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "SE19",
+   "title": "Diagnostics and node page: opened while a self-test runs, the button says 'Running...' for ever and the new result never shows",
+   "screen": "Settings > Diagnostics (/settings/diagnostics), node page > Self-test",
+   "steps": "1. Open Settings > Diagnostics while a self-test is running (the daily one, one started in another tab, or one the page was reloaded in). 2. Wait.",
+   "expected": "The page reads again until the self-test is done, as the ready check does every 3 seconds.",
+   "actual": "The button stays disabled with 'Running...' and the old report stays. After 45 seconds the page had not read a second time. Only leaving the window and coming back, or a reload, helps. The running state was put into the first answer by the test: a self-test takes 0.2 to 0.3 seconds on the test master, longer with real nodes.",
+   "cause": "pages/settings/DiagnosticsSettings.tsx:20 useDoctor() has no refetchInterval, and no live event covers the self-test. pages/ReadyCheck.tsx:253 reads the same answer with refetchInterval 3 s while running.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p14-selftest-desktop.png",
+    ".playwright-mcp/hunt/shots/p14-selftest-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/DiagnosticsSettings.tsx"
+   ],
+   "dup": "None found.",
+   "not_duplicate": "VM-352 and VM-415 (done) are about other texts of the self-test"
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "SE20",
+   "title": "Import a project: a key prefix typed for one archive is used for the next one picked, and the error of a failed import stays below a check that passed",
+   "screen": "Projects > New > Import an archive",
+   "steps": "1. Pick an archive (alpha) and type the key prefix ALF. 2. Pick another archive (beta, prefix BET) in the same dialog. 3. Check it and import while the request fails (the test answered 500 'Disk is full.'). 4. Change the prefix and press Check archive again.",
+   "expected": "Another archive starts with its own name and prefix. After a check that passed no error is shown.",
+   "actual": "The name changes to Beta, the prefix stays ALF, so Beta would be imported with the task keys of Alpha. After step 4 the plan is shown and the button says 'Import project', but 'Disk is full.' is still there in red.",
+   "cause": "packages/web/src/pages/projects/ProjectArchive.tsx: pick() (:309) sets the name but not the prefix; :330 shows check.error ?? run.error, and a new check does not reset run.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p15-import-prefix-phone.png",
+    ".playwright-mcp/hunt/shots/p15-import-error-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-import-error-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/projects/ProjectArchive.tsx"
+   ],
+   "dup": "None found."
+  },
+  {
+   "severity": "P2",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "SE21",
+   "title": "Skill editor, pipeline editor and Prompt builder: unsaved changes are lost without a question when another skill, section or page is opened",
+   "screen": "Settings > Skills; Project > Automation > a pipeline; Settings > Prompt builder",
+   "steps": "1. Settings > Skills: open an own skill, type into its text, click another skill in the list and then the first one again. 2. Open a pipeline, type a description, follow any link of the project (Board, Automation) and go Back. 3. Settings > Prompt builder: change a switch, open Rules in the section list, then Prompt builder again.",
+   "expected": "The changes are kept, or leaving asks first, as the settings with the shared save bar do since VM-2073.",
+   "actual": "The skill shows its old text, the description is empty, the switch is back. No question and no message, also with a long text. Only the pipeline's own Runs tab keeps the changes.",
+   "cause": "All three keep the draft in component state and unmount: packages/web/src/pages/skills/SkillsPanel.tsx:170 (key id@version, a click on another row replaces the editor), packages/web/src/pages/pipelines/PipelinesPage.tsx with PipelineEditor.tsx, packages/web/src/pages/prompts/PromptBuilder.tsx. Only ui/ConfigEditor.tsx keeps drafts and asks (beforeunload, sessionStorage).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p15-skill-before-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-skill-after-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-pipe-before-phone.png",
+    ".playwright-mcp/hunt/shots/p15-pipe-after-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/skills/SkillsPanel.tsx",
+    "packages/web/src/pages/pipelines/PipelinesPage.tsx",
+    "packages/web/src/pages/prompts/PromptBuilder.tsx"
+   ],
+   "dup": "VM-2588 is the same for Permissions and Rules, VM-2589 is about a change made elsewhere, VM-2682 about the reload after an update. A shared draft store would solve all of them.",
+   "not_duplicate": "other pages and another way to lose the text than VM-2588, VM-2589 and VM-2682"
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "SE22",
+   "title": "Project header and node Tools: the red error of a refused action stays after another action worked, also on the other tabs of the project",
+   "screen": "Project header (Pause, Resume, Run now), Node > Tools, and the places named under Cause",
+   "steps": "1. Project header: press Run now and let it be refused (the test answered with 409 'No node is ready for this run.'). 2. Press Pause > Pause now. 3. Open another tab of the project. 4. Node > Tools: let Sync now fail once, then press Collect garbage.",
+   "expected": "The next action of the owner takes the old error away, and a note says what became of the action.",
+   "actual": "The project is paused, but 'No node is ready for this run.' stays in red under the header, on every tab, until the project is left. On the node 'The node did not answer.' stays below 'Garbage collection queued - results in Jobs.', and this note does not change when the job has ended. The step with Pause was finished at 1280 only; at 390 the error was seen, the pause was not.",
+   "cause": "The page shows a.error ?? b.error ?? c.error of independent mutations, and a mutation keeps its error until it runs again: packages/web/src/pages/ProjectPage.tsx:700, pages/tools/NodeToolsTab.tsx:185 (and setNote at :84). The same pattern, only read: automations/SchedulesSection.tsx:231, tools/AdvancedNix.tsx:313, tools/ToolDrawer.tsx:114, tools/HeldUpdates.tsx:87, settings/SecuritySettings.tsx:262, skills/SkillsPanel.tsx:335.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p16-stale-error-desktop.png",
+    ".playwright-mcp/hunt/shots/p16-nodetools-desktop.png",
+    ".playwright-mcp/hunt/shots/p16-nodetools-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/ProjectPage.tsx",
+    "packages/web/src/pages/tools/NodeToolsTab.tsx"
+   ],
+   "dup": "VM-2679 is about dialogs that open with an old error, VM-2690 about the wizard.",
+   "not_duplicate": "VM-2679 and VM-2690 name other places with other fixes (reset on open)"
+  },
+  {
+   "id": "SE23",
+   "severity": "P3",
+   "title": "Settings > Tools and the node's Tools tab: a tool or MCP server whose install failed is shown as 'installing' for ever, and 'Problems' counts 0",
+   "screen": "Settings > Tools, tool drawer, node page > Tools",
+   "steps": "1. Let the install of a tool of the every-node list fail on a node (here all six: the node has no Docker; a registry that cannot be reached does the same). 2. Wait until the job has ended and the inbox has 'Tool preinstall failed: claude on bare-metal'. 3. Open Settings > Tools, the drawer of claude and the Tools tab of the node.",
+   "expected": "A red 'failed on bare-metal' with the reason, as Nix entries have it and as DESIGN describes the dots (green converged, blue installing, red failed), and the tool counted under Problems.",
+   "actual": "Minutes after the only install job ended ('tool_preinstall', no job is running) all three places say 'installing' in blue for claude, codex, playwright and the MCP servers. The chip 'Problems' says 0 and the drawer names no error. Only the inbox item tells that it failed.",
+   "cause": "packages/web/src/pages/tools/model.ts:136-144 nodeCells(): for tool and mcp entries every wanted tool that is not there gets the state 'installing'; there is no failed state, because GET /nodes/:id/tools returns only {current: null, versions: []} without an error. profileCell() (:273) has a failed state for Nix entries.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p18-tools-installing-desktop.png",
+    ".playwright-mcp/hunt/shots/p18-tools-drawer-desktop.png",
+    ".playwright-mcp/hunt/shots/p18-tools-installing-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/tools/model.ts",
+    "packages/web/src/pages/tools/ToolsSection.tsx",
+    "packages/web/src/pages/tools/ToolDrawer.tsx"
+   ],
+   "dup": "VM-2662 is the Nix update dialog.",
+   "not_duplicate": "VM-2662 is the Nix update dialog that waits for a cancelled job",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
+  },
+  {
+   "id": "SE24",
+   "severity": "P3",
+   "title": "Settings, list fields ('Add to Allowed hosts' ...): a typed entry that was not added with Enter or Add is dropped by Save without a word, though it still stands in the field",
+   "screen": "Settings > General > Advanced, every list setting with its own Add button",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Settings > General, all settings. 2. Type registry.example.com into 'Add to Allowed hosts (default)' and do not press Enter. 3. Change another setting, for example a run length, and press Save. 4. Open another section and come back.",
+   "expected": "The typed entry is added when the field is left or by Save, or Save says that it was not added.",
+   "actual": "Save sends only the other setting (seen in the request). The typed host stays in the field, so it looks saved; after coming back it is gone and not in the config. When nothing else was changed there is no Save bar at all and leaving the page asks nothing.",
+   "cause": "packages/web/src/ui/SettingField.tsx:799 ChipsInput and the list above it (CheckList, 'Add a custom value to ...') keep the typed text in a local draft that only Enter and the Add button hand over; there is no onBlur, and the draft is not known to the Save bar or to the question on leaving.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/chip-1-a.png",
+    ".playwright-mcp/hunt/shots/chip-2-a.png",
+    ".playwright-mcp/hunt/shots/chip-2-b.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/SettingField.tsx"
+   ],
+   "repro": 2,
+   "dup": "VM-2587 is the same kind of loss in the MCP server drawer (another form and file)."
+  },
+  {
+   "id": "SE25",
+   "severity": "P3",
+   "title": "With more than 200 secrets the later ones (by name) are missing in Settings > Secrets, count as 'missing from the vault', and 'Add secret' replaces such a secret's value without its warning",
+   "screen": "Settings > Secrets; every field that refers to a secret (MCP servers, repos, accounts, integrations, pipelines)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. A vault with more than 200 secrets (216 in the test; deploy keys and account keys count too), one of them ZULU_TOKEN. 2. Settings > Secrets. 3. Integrations > MCP > Add server, Environment: API_TOKEN={{secret:ZULU_TOKEN}}. 4. Settings > Secrets > Add, name ZULU_TOKEN, a value, Save secret.",
+   "expected": "All secrets are listed, or the list says that it is cut and can be searched. A secret that exists is not called missing. 'Add secret' says 'Replaces the stored value of ZULU_TOKEN.' and its button reads Replace, as for every listed secret.",
+   "actual": "The page says 'Secrets 200' and ends at BULK_SECRET_199: ZULU_TOKEN cannot be renamed, replaced or deleted there. The MCP form says in red 'Not in the vault: ZULU_TOKEN'. Add secret shows no warning, its button reads 'Save secret', and saving replaces the stored value.",
+   "cause": "packages/web/src/ui/SecretField.tsx:33 and packages/web/src/pages/settings/VaultSettings.tsx:93 read one page of 200 and ignore next_cursor; StoredIn (SecretField.tsx), McpDrawer.tsx:174 and SecretDialog's `current` (VaultSettings.tsx) take that page for the whole vault. The same read is in ui/SettingField.tsx:976, settings/GitSettings.tsx:756, pipelines/PipelineEditor.tsx:93, AccountAdd.tsx:192 and ProjectSecretNeeds.tsx:51.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/vault-desktop.png",
+    ".playwright-mcp/hunt/shots/mcp-vault-desktop.png",
+    ".playwright-mcp/hunt/shots/vault-add-ZULU-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/SecretField.tsx",
+    "packages/web/src/pages/settings/VaultSettings.tsx",
+    "packages/web/src/pages/mcp/McpDrawer.tsx"
+   ],
+   "repro": 2,
+   "dup": "VM-2537 and VM-2707 are the same mistake in other lists."
+  }
+ ],
+ "suspicions": [
+  {
+   "title": "A setting that is being edited and is changed elsewhere meanwhile is overwritten without a warning: 30 staged, 99 saved through the API, the live update refreshed the version, Save stored 30",
+   "why_unconfirmed": "Seen once. The row does say 'Changed just now by owner', and it may be intended; no decision was looked up."
+  },
+  {
+   "title": "Version conflict while saving: with a change through the API just before the PATCH, one try answered 409, a second try ended without a conflict message",
+   "why_unconfirmed": "The two tries disagree and the test intercepted the request, so the script may be the reason. The 409 message of the save bar was never seen."
+  },
+  {
+   "title": "While a save is running the model table and the run access ladder stay enabled, although the ordinary rows are disabled",
+   "why_unconfirmed": "Seen once; a ladder click during the save stayed as an unsaved change afterwards, so no loss was found."
+  },
+  {
+   "title": "Project settings (Advanced) offer settings that look owner-wide, such as 'Update channel' (updates.channel) and 'Send messages with' (ui.send_with); a value saved there may do nothing",
+   "why_unconfirmed": "Seen on two masters, both can be changed and saved in a project. Whether the master or the page ever reads the project's value was not looked up."
+  }
+ ],
+ "covered": [
+  "Settings > General Advanced, 1280 light expert: 13 edits of different kinds (switch, number, slider, duration, chips, time, time range, tokens/share, feature on, default row, checklist, model rule) in one save, compared with GET /config?effective&explain and most of them again after a reload",
+  "Settings > General Advanced, 1280 expert: Reset of 5 keys, invalid numbers (Save blocked, message names the setting), Discard, a value equal to the default is not staged",
+  "Unsaved changes, 1280 expert: kept over section switch, Back, a sidebar link and Back, reload; shown on Integrations > Notifications too",
+  "Default rows of per-mode groups: global and project, 1280 and 390, light, expert",
+  "Work windows and quiet hours: typing with the keyboard, 1280, light and dark",
+  "All 16 global and 12 project sections opened once at 1280 light expert: no failed requests and no console errors; screenshots taken, but only two of the three images of General were looked at",
+  "Fourth run (1280 light, expert): Permissions, Rules, Prompt builder, API tokens, Preview DNS and project Tools with unsaved or invalid input; Security, Notifications, Tools and Diagnostics opened; code of Templates, Backups, Security, Notifications table and Skills read",
+  "Fifth run (1280 and 390): Settings search with the link of all 371 keys, password form, danger switches with a wrong password, banner and Turn off now, preset dialog, permissions during a slow save, save as template, taking a backup, Revert of a version with a danger switch (refused as the spec says)",
+  "Sixth run: permission presets (No git push, Full with an expiry), a dangerous grant with an expiry and taking it back, notification table with staged ticks, Diagnostics page, secrets import with a broken file",
+  "Ninth run: secrets export and import (wrong file, wrong passphrase, skip, replace), 1280 light",
+  "Tenth run: a held tool update can be skipped; Install is off while its node is unreachable; the skill editor half of VM-2589 seen in the browser",
+  "Eleventh run: leaving the settings while a save runs; the built-in registry's address form; project settings in simple mode at 390 dark (General, Repos & Git, Secrets, Danger zone: read; one setting saved, Reset offered)",
+  "Thirteenth run: tool drawer (a tool pin and a Nix pin saved together are both kept), Advanced (Nix), Updates & backups at both widths. Read: ToolDrawer, ToolsSection, AdvancedNix, NodeToolsTab, HeldUpdates, RegistryUsageCard, DatabaseCard, MasterUpdateCard, SecretsTransfer, RunAccessLadder, DeleteProject, Templates, NodeMountsPanel, McpSettings, McpImport, McpForAgents.",
+  "Fourteenth run: Config as code (on, Sync now, off) and Diagnostics while a self-test runs, both at 1280 light and 390 dark. Read: GlobalSettings, AboutSettings, DiagnosticsSettings, SecuritySettings, WhatsNewCard, MemoryStatsCard, ConfigSyncPanel, ConfigChanges, ProjectArchive, PromptOverrides, NodeToolsTab.",
+  "Fifteenth run: import dialog, backups delete dialog, leaving the skill editor and the Prompt builder with unsaved changes",
+  "Sixteenth run: project header Pause after a refused run, node Tools with a refused sync, MCP table after a server was deleted",
+  "Nineteenth run: round trip of the controls of Settings > General, the project settings and one node; list fields with text that was not added"
+ ],
+ "not_covered": [
+  "A look at the screenshots of every section except General; layout at 390 px and dark theme of all sections; simple mode everywhere, including the switch of the mode with unsaved changes (the script failed there)",
+  "Recent changes and its Revert, History & undo, the settings search, ?group= links, unknown and old section names",
+  "Model table, run access ladder, verification level, guard level and notification table beyond one click; JSON editor (only opened and cancelled)",
+  "Security (password, sessions, trusted networks), permissions, tools, automations and schedules, skills, prompts, rules, templates, notifications, preview DNS, secrets, API tokens, updates and backups, diagnostics, about: only opened, no action tried",
+  "Project settings: only General's network default row was changed; integrations, mcp, skills, prompts, rules, tools, registry, repos, secrets, permissions, danger zone, export, test machines, full access: only opened",
+  "Fourth run: actions in Security (password), Backups, Templates, Notifications table, Diagnostics, held tool updates; Permissions dialogs (danger, presets)",
+  "Fifth run: applying a permission preset and a dangerous grant, notification table, deleting a template or backup, held tool updates, Diagnostics actions"
+ ]
+}

@@ -205,7 +205,7 @@ export const RegistryImageVersion = named(
     tags: z.array(z.string()),
     /** Compressed size (config + layers); null when the registry did not say. */
     size_bytes: z.number().nullable(),
-    /** The image config's creation time; null when unknown (sorted last). */
+    /** The image config's creation time (an index: its first platform image's); null when unknown (never cleaned up). */
     created: z.string().nullable(),
   }),
 );

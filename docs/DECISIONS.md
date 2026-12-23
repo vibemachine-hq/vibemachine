@@ -6178,3 +6178,196 @@ not replaced: subscription logins have no API key, and the API gives no hints, a
 models it still serves, which the catalog leaves out on purpose, so only models released after the newest maintained one of
 their family are added. Defaults and aliases never move to a provider model by themselves, and it has no cost estimate
 until `pricing.ts` knows its price.
+
+### 2026-12-22 — A failed release is finished by dispatch, with develop's publish scripts (VM-2219)
+
+v0.5.3 was tagged but not published: right after the push GHCR still answered `latest` with v0.5.2's digest, the retag
+took that for a failure, and the native bundles and the GitHub Release were skipped. The retag now reads a tag back up
+to 6 times, 5 s apart. A release tag never moves, so a tag's own scripts can never be fixed: `release.yml` therefore
+takes `github-release.sh` from the ref it runs on (develop when started by hand), and that script accepts an Images run
+started by hand on the tag as well as the one of the push. Release files and notes still come from the tag.
+
+### 2026-12-22 — A session that was mid-turn at a node restart is kept, not salvaged (VM-2220)
+
+After the update to 0.5.3 a controller failed to resume with "bind source path does not exist: …/meta". The session
+layout had not changed. The node treated the interrupted session as a lost run and salvaged it, which ends with
+removing its dir, while the master kept it `idle` and resumed it 3 s later: the dir went away under the starting
+container. Without a quick resume the dir, and with it the conversation of sessions without a node login, was lost
+silently. The salvage now asks the master before it touches anything and keeps the session when the run is idle or
+resuming, and a start of the same run takes over from its salvage. This replaces the last sentence of the VM-288 entry
+(a run that died during a resumed turn is salvaged) for interactive sessions. The node reads "is idle" from the
+master's refusal text, so it works with masters of either version; a test on the master pins that text.
+
+### 2026-12-22 — Transcript entries refetch no lists; proxy transfers move 2 MiB per loop turn (VM-2234)
+
+Runs sat in `starting` for 10-15 minutes. The web app mapped every `run.*` event, also each transcript entry and log
+line, to the run lists, the whole board and the activity feed, 150 ms after it came: a few open tabs sent about 18
+requests per second. The git proxy moved a pack 64 KiB at a time, about 9 event-loop turns per MiB, so on that busy loop a
+114 MiB clone took over 10 minutes. Now `run.event` and `run.log` refetch nothing, other events refetch a query once per
+burst with a rest that grows with its load time, and the proxy's buffers are 2 MiB. Chosen over patching the cached board
+from event payloads: they do not carry the task, and one reload per burst is cheap enough. The cost: during a burst a
+view may be a few seconds behind (at most 30 s plus a load for a very slow list).
+
+### 2026-12-22 — `node exec` limits the memory a command uses, not its address space (VM-2235)
+
+`--memory` was `ulimit -v`. V8 and Go reserve far more address space than they use, so `node` and `docker` crashed at
+startup under the default 512 MB, and even at 4096 MB `fetch` in Node.js failed (WebAssembly reserves gigabytes). The
+node often runs in a container without systemd or a writable cgroup, so a cgroup per command is not available. The node
+now watches the real memory of the command's processes and kills them past the limit, with an error that names
+`--memory`. `ulimit -d`, 1 GB above the limit, bounds what one process can take between two looks: it counts only
+private writable memory, not reservations. Accepted: a command can be over its limit for about 100 ms. This replaces the
+`ulimit -v` part of the VM-347 entry. In `sudo` mode the node now signals root's processes through `sudo`, since it may
+not signal them itself.
+
+### 2026-12-22 — A lost run's session dir stays until its uncommitted work is committed (VM-2256)
+
+The salvage of a lost run removed the session dir also when the WIP commit had failed, for example on an `index.lock`
+of a git killed with the node. The dir was the only copy of that work, and with nothing pushed nobody heard of the error.
+Now the dir stays and the next node start tries again, like after a failed push, and the owner gets an inbox item. The
+salvage also removes stale git locks before it commits, or each retry would fail the same way; that is safe because no
+container of the run is left. Commits the run made are pushed at once rather than held back until the rest is saved. The
+7-day window of VM-155 still ends the retries. `run.salvaged.kept` is an additive field: an older master ignores it, and
+a report without pushed commits.
+
+### 2026-12-22 — A terminal whose salvage fails stays open and is kept for 7 days (VM-2274)
+
+The salvage of a workspace terminal had the same loss as that of a lost run (VM-2256), and also removed the checkout
+after a failed push. It now keeps the checkout and tries again on the next node start. The failure is reported in a
+new list, `terminal.list` `kept`, not in `ended`: an ended terminal is closed on the master, which would then refuse the
+credentials of the next try, and an older master ignores the new field. A terminal has no end date the master could
+measure from, so the node stops 7 days after the first failure, the same time a lost run gets.
+
+### 2026-12-22 — Closing a terminal keeps its checkout too when the commit or push fails (VM-2300)
+
+The normal end of a workspace terminal (close, shell exit, idle, node stop) lost work the same way. It now hands over to
+the salvage of VM-2274. A node can run for weeks, so waiting for its next start is too long for work the owner just
+closed: the node tries again after a minute, which also covers a container that died before the commit, and then every
+hour. The close still succeeds for the owner; the inbox item says what is not saved yet.
+
+### 2026-12-23 — Integrations act only on repos whose remote the owner set (VM-2270)
+
+`provider_access` covers the project's own git provider. For another integration named by a role, `repos.remote_trusted`
+records that the owner set the remote, and the integration's provider is asked whether it hosts it: one more request per
+call. Existing repos are trusted where the activity log or the project's creator shows that the owner set the remote; the
+others work again once the owner sets the same remote, with the command the refusal names.
+
+### 2026-12-23 — The node reads session worktrees through its own git dir (VM-2255)
+
+The file browser and the prompt context run git on a session worktree with a temporary git dir the node writes: its own
+config, copies of HEAD, index and excludes, the session's refs and objects by path. Chosen over switching single
+settings off per call, because the list of settings grows with git and the run can change its config at any time.
+Consequences: changes inside a submodule do not mark it as modified in the file browser (a moved submodule commit
+does), and the node user's own git config does not apply to these reads.
+
+### 2026-12-23 — A request names one project (VM-2228)
+
+The route guard checks every project a request names (path, `?project=`, body `project_id`/`project`), not one of them.
+It does so for undeclared fields too, so a new route needs no list of its own. Query and body naming different projects
+is a 400 for every caller, the owner included: permissions, the trash freeze and the audit follow one project, which
+must be the one that changes. An object in the path still wins, as the handlers read it.
+
+### 2026-12-23 — History reverts follow the rules of the entity's own route (VM-2230, VM-2345, VM-2346)
+
+`HistoryService` checks each restored entity before it writes: the capability of the entity's edit or delete route, the
+pipeline write rule and the trash. The capabilities are read from `ROUTE_CAPABILITIES`, so a remapped route also changes
+its revert. A project's status is no longer restored, because pause, archive, trash and restore each have their own
+rules. An undo skips what the caller may not change and applies the rest; a capability on `ask` asks the owner once for
+the whole call. `POST /history/undo` has no route capability on purpose: an explicit allow of `tasks.history_revert`
+would open it to project controllers, so the service only applies the deny. `POST /tasks/:id/revert` keeps
+`tasks.revert_own` as its only capability.
+
+### 2026-12-23 — Every owner WebSocket ends with its login (VM-2229)
+
+The rule of VM-2011 and VM-2089 (a dead credential closes the socket with 4401, a session sign-out at once) now lives
+in one helper, `LiveLogins`, and also covers the terminal, preview and browser sockets. They check before each frame and
+every 30 s when idle. They send no pings of their own, so a busy client is not dropped for a late pong. The terminal's
+shell stays open: the owner may have signed out only one of several devices, and sees and closes it in the Workbench. A
+preview origin has its own cookie, so its link and session remember the login they came from and end with it.
+
+### 2026-12-23 — The master logs an unhandled promise rejection and goes on (VM-2338)
+
+Node's default ends the process, which in the master stops every page, transfer and pipeline step for one failed
+request. The master logs it as an error instead. An uncaught exception still ends the process, because the code it
+interrupted may have left its state half changed. The separate node process keeps its crash recorder: it restarts
+without ending its runs.
+
+### 2026-12-23 — Master messages for a sleeping session wait for its node (VM-2226)
+
+VM-2018 held the master's one-time messages only when the controller session had ended. A session asleep on a node that
+is away refused them with 409 `resume_blocked`, and they were lost, for example at every master start before the nodes
+reconnect. They now go into the same queue, which is also tried when a node connects, one pass at a time so two nodes
+connecting together cannot send a message twice. Chats have no such queue: a follow-up or progress outcome that did not
+reach an open chat (`delivered_to` null) is sent again with the 30-second follow-up sweep. A master that stops between
+sending and recording the delivery can send it to a chat twice, which is better than losing it.
+
+### 2026-12-23 — The git proxy spools packs up to 512 MiB (VM-2236)
+
+- A full clone of this repo is 120 MiB, over the 96 MiB of VM-1716, so a cut near its end was no longer retried. That
+  limit dated from packs held in memory; since VM-1917 only 4 MiB per pack are, the rest is a temp file. New default:
+  512 MiB per pack, at most 2 GiB of disk with `git.proxy_max_active` 4 (four clones of this repo: 480 MiB), and never
+  more than an eighth of the free disk per pack: on a nearly full disk a big pack streams, as over the limit.
+- The 60 s stay: the client sees nothing while a pack is spooled, and the node gives up a clone after 120 s without
+  progress. 120 MiB need 2 MiB/s; a clone through the production proxy took 18.5 s in all.
+
+### 2026-12-23 — A review task behind one that waits for the owner is no test work (VM-2243)
+
+VM-2037 left review tasks out of the cycle gate and the drain only when a dependency or subtask was ready, blocked or in
+the backlog. One behind a task at the owner's check (`waiting`) or approval (`verified`) still counted, though no test
+run can take it: direct mode stood still, the review queue filled up and a pause after cycle never ended, all until the
+owner answered. `waitsForDevWork` now asks the rules of the test selection (`dependencySatisfied`, `supersededMerge`,
+`subtaskSettled` with `review.complete_parent_on`) instead of a list of its own. A design waiting for its review item
+and a cancelled merge task nobody replaced count as waiting for the owner too. A blocker that is in progress or waits
+for a test run still counts, as decided with VM-2037.
+
+### 2026-12-23 — A task revert leaves out a link that would form a cycle (VM-2247)
+
+An edit with such a link is refused (400). A revert restores many fields at once, so it leaves out only that link, as it
+already does for links to deleted tasks, and says so in the event's summary. An undo of several tasks judges a link by
+what the other tasks get back, so turning two links round and undoing it restores both.
+
+### 2026-12-23 — A recurring pause point does not fire again after a master restart or an import (VM-2244)
+
+Whether a recurring point's condition already held was known in memory only, so the first task event after a restart
+paused the project again. The master now works it out for all recurring points when it starts, before it handles an
+event, and for the points of an imported project, instead of storing it: the task and milestone states already say it
+and no migration is needed. A condition that turned true while no master checked it (a crash right between the change
+and its event) counts as already held.
+
+### 2026-12-23 — Codex usage counts the difference between running totals (VM-2252)
+
+`codex exec resume` ends with the token total of the whole thread, and the master added it as one more turn. It now
+remembers per run what it counted of the thread (`usage.thread`) and adds the rest. This is done on the master, by
+provider, so nodes of an older version are counted right too. A total lower than the counted part adds nothing: missing
+one turn is a smaller error than counting a whole conversation again. A run from before this change has no remembered
+total: its usage so far stands for it, so its next turn may add too little; from then on the total is
+remembered. Recorded usage is not corrected afterwards.
+
+### 2026-12-23 — The outcome of a replaced account credential does not touch the new one (VM-2249)
+
+A session still running with the old vault credential marked the account invalid again after the owner had stored a fresh
+one. The master now compares the credential the session got (its SHA-256, in memory) with the stored one, which also
+covers `vibem secret set` and sessions that woke up with the new credential. After a master restart the run's start
+against the new column `accounts.credential_at` decides. Spent credits and successes of the old credential are ignored
+too. Usage limits still count whichever credential reports them: they belong to the provider account and reset by
+themselves.
+
+### 2026-12-23 — An import writes versions, not past the history (VM-2248)
+
+A project import set config and definition of done with a raw update and stored the archived project's versions under the
+id of the project it went into, so a later revert or undo restored empty settings or another project's. The imported
+settings now go through the config service as one new version; a new project's number continues after the archived ones,
+and an existing project takes none of the archived project's versions. Settings that do not validate refuse the whole
+import with 400 instead of being stored (the settings page then answered 500) or dropped (the project would run without
+its gates and limits). What the settings name and this master lacks still only shows in the result, as before. Global
+skills and pipelines of a settings import get their first history entry.
+
+### 2026-12-23 — Pull request comments are read by id, and only when they can be acted on (VM-2313)
+
+The provider sync remembered the highest review and comment id it had read. A review has its id since its draft, and
+Bitbucket's verdict ids are hashes, so a later review could count as read. Pull request links now keep every id read
+(`seen.ids`); a link from before starts with the ids listed up to its marks, so a review missed before the update stays
+missed. Issues keep the mark: their comments have growing ids. The author's rights and the pull request are read first.
+If a lookup fails (not "no such user", which is an answer), the comments of that author wait for the next pass with an
+error in the sync report; on a pull request merged or closed meanwhile they are noted as untrusted data, because no
+later pass reads it. GitHub's rate limit on the collaborator lookup (403) counts as such a failure, not as "no
+collaborator".

@@ -175,6 +175,12 @@ export const Repo = named(
      */
     provider_access: z.boolean(),
     /**
+     * Read-only (VM-2270). The remote was set by the owner or provisioned; integration calls and pipeline git steps
+     * act only on such repos. False for a remote a controller added, until the owner sets it again. Absent from an
+     * older master.
+     */
+    remote_trusted: z.boolean().optional(),
+    /**
      * Only in the answer of an add or change (task VM-69): what the remote lacks — `remote_empty` (no branches yet:
      * the first run starts without history and its merge creates the branch) or `branch_missing` (the default or merge
      * branch does not exist there). Never stored. `credential_dropped` (VM-1380): the change moved the remote to
@@ -279,10 +285,19 @@ export const GitLink = named(
     task_ids: z.array(Ulid),
     head: z.string().nullable(),
     base: z.string().nullable(),
-    /** Highest comment / review id already turned into task notes. */
-    seen: z.object({ comment: z.int(), review: z.int() }),
-    /** Issues: the author's login on the provider (the intake's daily limit counts by it). */
+    /**
+     * Highest comment / review id already turned into task notes. Pull requests go by `ids`, every id read so far: a
+     * review has its id since its draft, so one submitted later may have a lower id than one already read.
+     */
+    seen: z.object({
+      comment: z.int(),
+      review: z.int(),
+      ids: z.object({ comment: z.array(z.int()), review: z.array(z.int()) }).optional(),
+    }),
+    /** Issues: the author's login on the provider, a tracker's display name (the intake's daily limit counts by login). */
     author: z.string().nullable(),
+    /** Issues of a tracker: the author's account id (the daily limit counts by it); null for git issues. */
+    author_id: z.string().nullable(),
     /** Issues: what the intake did with it (task VM-1227); null for pull requests and older issue links. */
     intake: GitLinkIntake.nullable(),
     /** Issues: why, in one line (the matching rule, the limit, a duplicate, the owner's answer). */

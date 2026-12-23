@@ -242,7 +242,7 @@ export interface NodeAgentOptions {
   };
   /** `terminal.*` (protocol 21, task 480): PTY sessions in containers; without it `unsupported`. */
   terminals?: Pick<TerminalManager, 'open' | 'close' | 'list' | 'attach'> &
-    Partial<Pick<TerminalManager, 'drainEnded' | 'history' | 'closeAll'>>;
+    Partial<Pick<TerminalManager, 'drainEnded' | 'drainKept' | 'history' | 'closeAll'>>;
   /** `run.monitor` (protocol 6, task 183): a snapshot of what a run is doing; without it `unsupported`. */
   runMonitor?: (runId: string) => Promise<RunMonitorSnapshot>;
   /** `mcp.check` (protocol 6, task 137): starts an MCP server and lists its tools; without it `unsupported`. */
@@ -458,6 +458,15 @@ export function secureMasterUrl(master: string): boolean {
 const OPEN = 1;
 /** How long a sent but unconfirmed `run.exit` is sent again after a reconnect (VM-1295). */
 const UNCONFIRMED_EXIT_MAX_MS = 10 * 60_000;
+interface LiveScript {
+  projectId: string;
+  stopping: boolean;
+  orphan: boolean;
+  ended: Promise<void>;
+}
+/** How long a script waits for the scripts of a lost connection to stop (their containers get 10 s, then a kill). */
+const SCRIPT_ORPHAN_WAIT_MS = 60_000;
+
 /** Transcript bytes of a run sent but not yet acknowledged (task VM-592); the rest waits in the spool. */
 export const RUN_EVENT_WINDOW_BYTES = 4 * 1024 * 1024;
 /** Largest answer of an MCP sidecar sent back to the master (as the master reads from remote servers). */
@@ -534,6 +543,8 @@ export class NodeAgent {
   private readonly execs = new Map<string, AbortController>();
   /** Running `test_machine.exec`s by request id (task VM-534). */
   private readonly tmExecs = new Map<string, AbortController>();
+  /** Scripts of `script.run` until they ended (VM-2258); `orphan` = their connection is gone, nobody gets the result. */
+  private readonly scripts = new Map<string, LiveScript>();
   private readonly tmCopyStreams = new Map<string, PassThrough>();
   private readonly tmCopyAcks = new Map<string, () => void>();
   private readonly tmCopyAborted = new Set<string>();
@@ -780,7 +791,8 @@ export class NodeAgent {
           ? () => t.open(msg.terminal)
           : msg.type === 'terminal.close'
             ? () => t.close(msg.id)
-            : () => Promise.resolve({ terminals: t.list(), ended: t.drainEnded?.() ?? [] }));
+            : () =>
+                Promise.resolve({ terminals: t.list(), ended: t.drainEnded?.() ?? [], kept: t.drainKept?.() ?? [] }));
       void this.command(ws, msg.request_id, run, 'this node has no terminals');
       return;
     }
@@ -804,7 +816,12 @@ export class NodeAgent {
     if (msg.type === 'script.run') {
       const script = this.opts.runs?.script?.bind(this.opts.runs);
       const spec = msg.script;
-      void this.command(ws, msg.request_id, script && (() => script(spec)), 'this node cannot run automation scripts');
+      void this.command(
+        ws,
+        msg.request_id,
+        script && (() => this.runScript(spec, script)),
+        'this node cannot run automation scripts',
+      );
       return;
     }
     if (msg.type === 'script.release') {
@@ -821,6 +838,8 @@ export class NodeAgent {
     if (msg.type === 'script.stop') {
       const stop = this.opts.runs?.stopScript?.bind(this.opts.runs);
       const { id } = msg;
+      const live = this.scripts.get(id);
+      if (live && stop) live.stopping = true;
       void this.command(ws, msg.request_id, stop && (() => stop(id)), 'this node cannot stop automation scripts');
       return;
     }
@@ -1833,6 +1852,55 @@ export class NodeAgent {
     }
   }
 
+  /**
+   * Runs a script of `script.run`. The master has failed the scripts of a lost connection, so what it sends next (a
+   * retry, a rollback, a rerun) first waits until those of the project have stopped: a deploy never runs beside itself.
+   */
+  private async runScript(
+    spec: NodeScriptRunMessage['script'],
+    run: (spec: NodeScriptRunMessage['script']) => Promise<object>,
+  ): Promise<object> {
+    const before = [...this.scripts.values()].filter((s) => s.orphan && s.projectId === spec.project_id);
+    let end!: () => void;
+    const live: LiveScript = {
+      projectId: spec.project_id,
+      stopping: false,
+      orphan: false,
+      ended: new Promise<void>((resolve) => (end = resolve)),
+    };
+    this.scripts.set(spec.id, live);
+    try {
+      if (before.length) {
+        let timer: NodeJS.Timeout | undefined;
+        const late = new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error('a script of a lost connection is still running on this node: nothing started')),
+            SCRIPT_ORPHAN_WAIT_MS,
+          );
+          timer.unref?.();
+        });
+        await Promise.race([Promise.all(before.map((s) => s.ended)), late]).finally(() => clearTimeout(timer));
+        if (live.stopping || live.orphan) throw new Error(`script ${spec.id} was stopped before it started`);
+      }
+      return await run(spec);
+    } finally {
+      this.scripts.delete(spec.id);
+      end();
+    }
+  }
+
+  /** Stops the scripts of the connection that ended: nobody can stop them or get their result any more (VM-2258). */
+  private stopOrphanScripts(): void {
+    const stop = this.opts.runs?.stopScript?.bind(this.opts.runs);
+    for (const [id, live] of this.scripts) {
+      live.orphan = true;
+      if (live.stopping || !stop) continue;
+      live.stopping = true;
+      this.opts.log?.(`script ${id}: the connection to the master ended, stopping it`);
+      void stop(id).catch((err: Error) => this.opts.log?.(`script ${id}: stopping failed: ${err.message}`));
+    }
+  }
+
   /** Fails every waiting `requestSecrets` (the connection is gone; the master cannot answer on a new one). */
   private failSecretWaits(): void {
     for (const st of this.attachmentStreams.values()) {
@@ -1858,6 +1926,7 @@ export class NodeAgent {
     this.execs.clear();
     for (const exec of this.tmExecs.values()) exec.abort('disconnected');
     this.tmExecs.clear();
+    this.stopOrphanScripts();
     for (const stream of this.tmCopyStreams.values()) stream.destroy(new Error('disconnected'));
     this.tmCopyStreams.clear();
     for (const [key, resolve] of this.tmCopyAcks) {

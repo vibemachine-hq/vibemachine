@@ -302,12 +302,12 @@ import { withNotifyRole } from './integrations/notify-role.js';
 import type { PushTransport } from './push/webpush.js';
 import { RunbookService } from './runbooks/service.js';
 import { SCHEDULE_TICK_MS, ScheduleService } from './schedules/service.js';
-import { NodeScripts } from './pipelines/node-scripts.js';
+import { NODE_RETURN_MS, NodeScripts } from './pipelines/node-scripts.js';
 import { registerSkillRoutes } from './api/skills.js';
 import { SkillService } from './skills/service.js';
 import { fixedProjectGit, GitProviderService, type ProjectGit } from './git/providers.js';
 import { registerTokenRoutes } from './api/tokens.js';
-import { AuthService, BrowserGuard, registerAuth, TokenService } from './auth/index.js';
+import { AuthService, BrowserGuard, LiveLogins, registerAuth, TokenService } from './auth/index.js';
 import type { MasterDatabase, Repositories } from './db/index.js';
 import { EventBus, OutboxDispatcher, registerEventsWs } from './events/index.js';
 import type { MasterEnv } from './env.js';
@@ -359,6 +359,7 @@ import {
   mirrorScanConfig,
   MirrorTriggers,
   parseCredential,
+  repoCredential,
   reconcileBranchProtection,
   RemotePoller,
   gitLsRemote,
@@ -480,6 +481,7 @@ import {
 } from './mcp/index.js';
 import {
   MemoryTranscriptStore,
+  storedRedaction,
   TranscriptRetention,
   TranscriptService,
   type ProviderSession,
@@ -860,6 +862,9 @@ export async function buildApp({
     } else app.log.warn('first-run setup pending: use the setup code from VIBEM_SETUP_CODE');
   }
   const tokenService = tokens ?? (db ? new TokenService({ repos: db.repos, now }) : undefined);
+  // Open WebSockets (events, terminals, previews, browsers) end with the login that opened them (VM-2229).
+  const logins = authService && tokenService ? new LiveLogins({ auth: authService, tokens: tokenService }) : undefined;
+  if (logins) app.addHook('onClose', async () => logins.stop());
   const bus =
     events ?? (db ? new EventBus({ repos: db.repos, now, redactor, transaction: db.transaction }) : undefined);
   // The master update check (task VM-1334): a newer release of the master itself, shown in Settings and the digest.
@@ -2199,8 +2204,8 @@ export async function buildApp({
           ...(providerFetch ? { fetch: providerFetch } : {}),
           ...(accountService
             ? {
-                refused: (id, reason) => accountService.recordRefusedKey(id, reason),
-                accepted: (id) => accountService.markChecked(id),
+                refused: (id, reason, key) => accountService.recordRefusedKey(id, reason, key),
+                accepted: (id, key) => accountService.markChecked(id, key),
               }
             : {}),
         }),
@@ -2278,7 +2283,12 @@ export async function buildApp({
     ? new TranscriptRetention({
         repos: db.repos,
         store: transcriptStore,
-        ...(transcriptService ? { backfill: (id: string) => transcriptService.indexRun(id) } : {}),
+        ...(transcriptService
+          ? {
+              backfill: (id: string) => transcriptService.indexRun(id),
+              redaction: storedRedaction(db.sqlite, (id) => transcriptService.redactStored(id), now),
+            }
+          : {}),
         sessions: {
           prune: (nodeId: string, sessions: readonly ProviderSession[]) =>
             nodeService ? nodeService.pruneSessions(nodeId, sessions) : Promise.resolve([]),
@@ -2607,9 +2617,9 @@ export async function buildApp({
                       // Provider auth of the run's account (vault-backed accounts, task 41).
                       ...(accountService
                         ? [
-                            (run: { id: string }) => {
+                            (run: { id: string; adopt?: boolean }) => {
                               const r = db.repos.runs.get(run.id);
-                              return r ? accountService.sessionEnv(r) : {};
+                              return r ? accountService.sessionEnv(r, { adopt: run.adopt === true }) : {};
                             },
                           ]
                         : []),
@@ -3439,7 +3449,7 @@ export async function buildApp({
             project_id: project.id,
             title: `Runs cannot start in ${project.name}`,
             context: [
-              `Since ${new Date(since).toISOString()} no run of ${project.name} could start:`,
+              `Since ${new Date(since).toISOString()} runs of ${project.name} that are due cannot start (others may go on):`,
               '',
               `> ${reason.slice(0, 2000)}`,
               '',
@@ -3453,7 +3463,7 @@ export async function buildApp({
                       ? 'Fix: log an account in again or wait for its limit to reset (Accounts).'
                       : "Fix: give a node the required labels/runtime (node page → Placement), or change the project's placement settings.",
               '',
-              'This item resolves itself when a run of the project starts.',
+              'This item resolves itself when a run of the project starts and none is refused for such a reason.',
             ].join('\n'),
             urgency: 'urgent',
           });
@@ -3833,6 +3843,8 @@ export async function buildApp({
     nodeScripts = new NodeScripts({
       repos: db.repos,
       nodes: nodeService,
+      // Pipeline runs start before the server listens: no node can be connected yet (VM-2261).
+      nodeReturnMs: NODE_RETURN_MS,
       // Tokens of the project's machine account through the run dispatcher's per-principal queue.
       git: {
         issue: (projectId, slug, repos, tokenName) =>
@@ -3907,6 +3919,8 @@ export async function buildApp({
     nodeService.onConnected = (nodeId) => {
       preinstall.onConnected(nodeId);
       packageSync.onConnected(nodeId);
+      // Messages held for a controller asleep on this node, or with no node to start on (VM-2226).
+      runService?.nodeConnected();
     };
     if (bus) {
       const off = bus.subscribe((event) => {
@@ -3997,11 +4011,13 @@ export async function buildApp({
   app.addHook('preClose', async () => orphans?.stop());
   app.decorate('orphans', orphans);
   app.addHook('onReady', async () => nodeService?.start());
+  // Before the node sockets close (VM-2258): an interrupted step still gets its `script.stop`, and its run ends as
+  // interrupted instead of taking the lost connection for a failed step (a retry or rollback beside the running deploy).
+  app.addHook('preClose', async () => pipelineJobs?.stop());
   app.addHook('preClose', async () => nodeService?.stop());
   app.decorate('nodes', nodeService);
   // Per-run preview origins (tasks 253, 271): routes on the root instance for `<run>-<port>.<suffix>`; the suffix is
   // config preview.host, VIBEM_PREVIEW_HOST or `<master ip>.sslip.io`, read per request.
-  const previewSessions = new PreviewSessions(now);
   const masterIp = detectMasterIp({
     publicHosts: env.publicHosts,
     runMasterUrl: process.env.VIBEM_RUN_MASTER_URL?.trim() || undefined,
@@ -4014,8 +4030,10 @@ export async function buildApp({
         ...(previewResolver ? { resolver: previewResolver } : {}),
       })
     : undefined;
-  if (db && nodeService && previewHost) {
-    await registerPreviewHosts(app, { repos: db.repos }, nodeService, () => previewHost.suffix(), previewSessions);
+  const previewSessions = logins ? new PreviewSessions(logins, now) : undefined;
+  if (db && nodeService && previewHost && logins && previewSessions) {
+    const deps = { repos: db.repos, logins };
+    await registerPreviewHosts(app, deps, nodeService, () => previewHost.suffix(), previewSessions);
   }
   // Project templates (SPEC §17.14, task VM-777): built-ins + custom; entities applied once their services exist.
   const templateService = db
@@ -4277,6 +4295,9 @@ export async function buildApp({
 
   await app.register(
     async (api) => {
+      // The pipeline executor, late-bound: a deleted pipeline's active runs are cancelled (VM-2100), and so is the run
+      // of a cancelled `pipeline_run` job (VM-2240).
+      const pipelineRunRef: { current?: PipelineRunService } = {};
       // Registered vault values never reach stored text (tasks, memory, inbox, summaries…): an agent that read a secret
       // from its env and wrote it into a task must not publish it to every token of the project (task 246). Exact
       // values only; the secrets and auth routes take values/passwords by design.
@@ -4377,6 +4398,7 @@ export async function buildApp({
           new ProjectImporter({
             db,
             projects: projectService,
+            ...(configService ? { config: configService } : {}),
             transcripts: transcriptStore,
             history: repoHistory,
             newId,
@@ -4435,12 +4457,10 @@ export async function buildApp({
         });
         // The credential an http(s) repo's access test uses (VM-2176): its own, else the provider's for hosted repos.
         const accessCredential = async (repo: Repo) => {
-          const cred =
-            repo.credential && secretVault?.get(repo.credential)
-              ? parseCredential(secretVault.reveal(repo.credential))
-              : repo.provider_access
-                ? ((await projectGit.forProject(repo.project_id).gitCredential?.()) ?? null)
-                : null;
+          const cred = await repoCredential(repo, {
+            reveal: (name) => (secretVault?.get(name) ? secretVault.reveal(name) : null),
+            provider: () => projectGit.forProject(repo.project_id).gitCredential?.(),
+          });
           return cred ?? { username: '', password: '' };
         };
         // No `cause`: the original message holds the credential this one masks.
@@ -5129,8 +5149,6 @@ export async function buildApp({
         // Pipelines (SPEC §17.45, task VM-987): definitions, validation and the dry-run; the executor is VM-988.
         // Step targets (VM-848): node (script.run on a node), ssh and http from the master; tests pass fakes.
         let stepTargets: PipelineTargets = {};
-        // The executor, late-bound (it needs this service): a deleted pipeline's active runs are cancelled (VM-2100).
-        const pipelineRunRef: { current?: PipelineRunService } = {};
         const pipelines = new PipelineService({
           repos: db.repos,
           targets: () => stepTargets,
@@ -5360,10 +5378,7 @@ export async function buildApp({
             await pipelineRuns.recover();
             pipelineTriggers.start();
           });
-          app.addHook('onClose', async () => {
-            pipelineTriggers.stop();
-            await pipelineJobs.stop();
-          });
+          app.addHook('onClose', async () => pipelineTriggers.stop());
           outbox?.register(pipelineTriggers.consumer());
           bus?.subscribe((event) => {
             if (event.type !== 'inbox.answered' && event.type !== 'inbox.resolved') return;
@@ -5696,6 +5711,7 @@ export async function buildApp({
             tasks: taskService,
             config: configService,
             writer: (grant, projectId) => configWriter(api, grant ?? undefined, projectId),
+            ...(permissionService ? { permissions: permissionService } : {}),
             ...(bus ? { events: bus } : {}),
           });
           registerHistoryRoutes(api, { repos: db.repos }, history, taskService);
@@ -5831,11 +5847,14 @@ export async function buildApp({
         if (jobs) jobs.register(NODE_UPDATE_JOB, nodeUpdates.runner());
         let autoUpdateTimer: NodeJS.Timeout | undefined;
         const autoUpdateTick = () => {
+          nodeUpdates.releaseOrphanedCordons();
           const global = (db.repos.config.get()?.data ?? {}) as ConfigOverrides;
           const tz = ownerTimeZone(resolveConfig({ global }).config.schedule.timezone);
           autoUpdater.tick(tz).catch((err: unknown) => api.log.warn({ err }, 'node auto-update failed'));
         };
         api.addHook('onReady', async () => {
+          // After the update queue's own onReady above: jobs a crash interrupted have failed by now (VM-2260).
+          nodeUpdates.releaseOrphanedCordons(true);
           autoUpdateTimer = setInterval(autoUpdateTick, autoUpdateTickMs(process.env));
           autoUpdateTimer.unref();
         });
@@ -6161,10 +6180,10 @@ export async function buildApp({
           app.addHook('onClose', async () => void off());
         }
       }
-      if (db && nodeService) {
-        await registerPreviewRoutes(api, { repos: db.repos }, nodeService, {
+      if (db && nodeService && logins) {
+        await registerPreviewRoutes(api, { repos: db.repos, logins }, nodeService, {
           ...(previewHost ? { hostSuffix: () => previewHost.suffix() } : {}),
-          sessions: previewSessions,
+          ...(previewSessions ? { sessions: previewSessions } : {}),
         });
         // Built-in browser sessions on nodes (task 165).
         await registerBrowserRoutes(
@@ -6172,6 +6191,7 @@ export async function buildApp({
           { repos: db.repos },
           new BrowserService({ repos: db.repos, nodes: nodeService, newId }),
           nodeService,
+          logins,
         );
         // Terminals on nodes (task 480).
         await registerTerminalRoutes(
@@ -6219,6 +6239,7 @@ export async function buildApp({
               : {}),
             log: (msg, data) => app.log.warn(data ?? {}, msg),
           })),
+          logins,
         );
         // Ended workspace terminals are reported by their node with the next list (task 498).
         terminalService.startSweeper();
@@ -6289,10 +6310,11 @@ export async function buildApp({
           deliver: async (run, project, text, actor, attachments = [], link) => {
             // The request the message answers rides on its `run.input` event (VM-1150).
             const opts = link ? { meta: { ...link } } : {};
-            if (sessionOpen(run)) return runs.controllerInput(run, text, actor, attachments, opts);
             // The master's own deliveries (a fired follow-up, VM-2018) are sent once: a controller that cannot take
-            // them now (starting, no node) gets them once a session runs; the owner's get the 409 and send again.
+            // them now (starting, asleep on a node that is away, no node) gets them once a session runs; the owner's
+            // get the 409 and send again.
             const held = actor === 'system' ? { ...opts, hold_if_unavailable: true } : opts;
+            if (sessionOpen(run)) return runs.controllerInput(run, text, actor, attachments, held);
             if (run.mode === 'controller') {
               // Back to the chat that made the request (VM-2120); a chat closed meanwhile: the main chat.
               return project.internal && global
@@ -6419,12 +6441,20 @@ export async function buildApp({
       if (db && nodeService) {
         registerFileRoutes(api, { repos: db.repos }, nodeService, {
           ...(lsRemote ? { lsRemote } : {}),
-          gitCredential: async (repo: Repo) => (await projectGit.forProject(repo.project_id).gitCredential?.()) ?? null,
+          gitFor: projectGit,
           ...(secretVault ? { vault: secretVault } : {}),
         });
       }
       if (db && mcpService) registerMcpRoutes(api, { repos: db.repos }, mcpService, jobs);
-      if (db && jobs) registerJobRoutes(api, { repos: db.repos }, jobs, backups, (e) => bus?.publish(e));
+      if (db && jobs)
+        registerJobRoutes(
+          api,
+          { repos: db.repos },
+          jobs,
+          backups,
+          (e) => bus?.publish(e),
+          () => pipelineRunRef.current,
+        );
       // Waits (task VM-809): the MCP wait_for tool and API clients without their own polling loop.
       if (db) registerWaitRoutes(api, { repos: db.repos });
       if (db && dbMaintenance) registerDbMaintenanceRoutes(api, { repos: db.repos }, dbMaintenance);
@@ -6450,13 +6480,12 @@ export async function buildApp({
           uploadStore ? { store: uploadStore, limits: attachmentLimits } : undefined,
         );
       }
-      if (db && authService && tokenService && bus)
+      if (db && logins && bus)
         registerEventsWs(api, {
           bus,
           repos: db.repos,
           permissions: permissionService,
-          auth: authService,
-          tokens: tokenService,
+          logins,
         });
       if (db) {
         registerNativeBundleRoutes(

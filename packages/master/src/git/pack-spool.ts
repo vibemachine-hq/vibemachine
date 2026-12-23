@@ -11,10 +11,17 @@ import { randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream, mkdirSync, rmSync, type WriteStream } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Writable } from 'node:stream';
+import type { Readable, Writable } from 'node:stream';
 
 /** Bytes of a pack the proxy keeps in memory; the rest goes to the spool file. */
 export const PACK_SPOOL_MEMORY_BYTES = 4 << 20;
+
+/**
+ * Bytes a transfer moves per event-loop turn at most (VM-2234): the spool file's write buffer, its read size and what may
+ * wait on the client's connection. With Node's default (64 KiB) every 64 KiB of a pack cost a turn of its own or
+ * more (~9 turns per MiB): on a master whose loop was blocked 250 ms per turn a 114 MiB clone took 10 minutes.
+ */
+export const TRANSFER_WINDOW_BYTES = 2 << 20;
 
 export class PackSpool {
   private readonly mem: Buffer[] = [];
@@ -76,7 +83,7 @@ export class PackSpool {
     if (!this.file) {
       mkdirSync(this.dir, { recursive: true, mode: 0o700 });
       const path = join(this.dir, `pack-${process.pid}-${randomBytes(6).toString('hex')}.tmp`);
-      const out = createWriteStream(path, { mode: 0o600 });
+      const out = createWriteStream(path, { mode: 0o600, highWaterMark: TRANSFER_WINDOW_BYTES });
       out.on('error', (err) => this.fail(err));
       this.file = { path, out };
     }
@@ -105,13 +112,15 @@ export class PackSpool {
   finish(): Promise<Error | undefined> {
     const out = this.file?.out;
     if (!out) return Promise.resolve(this.failed);
+    // A failed write destroys the stream before its 'error' event comes: its reason is on the stream already.
+    const closed = () => this.failed ?? out.errored ?? new Error('the pack spool file was closed');
     this.finishing ??= new Promise<Error | undefined>((resolve) => {
-      if (this.failed || out.destroyed) return resolve(this.failed ?? new Error('the pack spool file was closed'));
+      if (this.failed || out.destroyed) return resolve(closed());
       if (out.writableFinished) return resolve(undefined);
       const done = () => {
         out.off('finish', done);
         out.off('close', done);
-        resolve(this.failed ?? (out.writableFinished ? undefined : new Error('the pack spool file was closed')));
+        resolve(this.failed ?? (out.writableFinished ? undefined : closed()));
       };
       out.once('finish', done);
       out.once('close', done);
@@ -130,20 +139,20 @@ export class PackSpool {
     for (const c of this.mem.splice(0)) {
       if (to.destroyed) return false;
       sent(c.length);
-      if (!to.write(c)) await waitDrain(to);
+      if (!to.write(c) && to.writableLength >= TRANSFER_WINDOW_BYTES) await waitDrain(to);
     }
     this.memBytes = 0;
     const file = this.file;
     if (!file) return !to.destroyed;
     const expected = this.fileBytes;
     let read = 0;
-    const input = createReadStream(file.path);
+    const input = createReadStream(file.path, { highWaterMark: TRANSFER_WINDOW_BYTES });
     try {
       for await (const c of input as AsyncIterable<Buffer>) {
         if (to.destroyed) return false;
         read += c.length;
         sent(c.length);
-        if (!to.write(c)) await waitDrain(to);
+        if (!to.write(c) && to.writableLength >= TRANSFER_WINDOW_BYTES) await waitDrain(to);
       }
     } catch (err) {
       this.fail(err as Error);
@@ -174,6 +183,22 @@ export class PackSpool {
     file.out.destroy();
     remove();
   }
+}
+
+/**
+ * `from.pipe(to)` with a window of {@link TRANSFER_WINDOW_BYTES} instead of the writable's own small buffer (VM-2234):
+ * `from` pauses only while that much waits for `to`, and `to` ends with `from`. Like `pipe`, a cut `from` leaves `to`
+ * open: the caller ends it.
+ */
+export function pipeWindowed(from: Readable, to: Writable): void {
+  from.on('data', (chunk: Buffer) => {
+    if (to.destroyed || to.write(chunk) || to.writableLength < TRANSFER_WINDOW_BYTES) return;
+    from.pause();
+    to.once('drain', () => from.resume());
+  });
+  from.on('end', () => to.end());
+  // Like `pipe`: a source paused before (the spool was sent first) flows again.
+  from.resume();
 }
 
 function waitDrain(to: Writable): Promise<void> {

@@ -4,7 +4,14 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { freeTestPort, listenOnTestPort } from '../test/ports.js';
 import { loadEnv } from './env.js';
-import { accountLoginCheckOn, installShutdown, modelListCheckOn, startMaster, type RunningMaster } from './server.js';
+import {
+  accountLoginCheckOn,
+  installRejectionLog,
+  installShutdown,
+  modelListCheckOn,
+  startMaster,
+  type RunningMaster,
+} from './server.js';
 
 let master: RunningMaster | undefined;
 let dir: string | undefined;
@@ -64,6 +71,24 @@ describe('startMaster', () => {
     expect(exit).toHaveBeenCalledWith(0);
     // Its server is closed. (Not "the port refuses": another vitest worker may bind the freed port at once, VM-725.)
     expect(master.app.server.listening).toBe(false);
+  });
+});
+
+describe('installRejectionLog (VM-2338)', () => {
+  it('logs a rejection nobody handled; removing it restores the default', async () => {
+    const others = process.listeners('unhandledRejection');
+    process.removeAllListeners('unhandledRejection');
+    const error = vi.fn();
+    const remove = installRejectionLog({ error });
+    try {
+      void Promise.reject(new Error('lost'));
+      await vi.waitFor(() => expect(error).toHaveBeenCalledTimes(1));
+      expect(error).toHaveBeenCalledWith({ err: expect.objectContaining({ message: 'lost' }) }, expect.any(String));
+    } finally {
+      remove();
+      expect(process.listeners('unhandledRejection')).toEqual([]);
+      for (const l of others) process.on('unhandledRejection', l);
+    }
   });
 });
 

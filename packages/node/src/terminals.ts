@@ -115,6 +115,8 @@ export interface EndedTerminal {
   project_id?: string | null;
   pushed: WorkspaceShellEnd['pushed'];
   errors: string[];
+  /** Not ended: its commit or a push failed, the checkout is kept for another try (VM-2274, VM-2300). */
+  kept?: boolean;
 }
 
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -150,6 +152,8 @@ export class TerminalManager {
   private readonly sessions = new Map<string, Session>();
   /** Workspace terminals that ended on their own since the last {@link drainEnded}. */
   private readonly endedOnOwn: EndedTerminal[] = [];
+  /** Failed salvages since the last {@link drainKept}; not on disk: the next node process tries and reports again. */
+  private readonly keptBack: EndedTerminal[] = [];
   private readonly timer: NodeJS.Timeout | undefined;
 
   constructor(private readonly opts: TerminalManagerOptions) {
@@ -195,8 +199,20 @@ export class TerminalManager {
     return out;
   }
 
+  /**
+   * Terminals whose salvage failed since the last call (VM-2274). Apart from the ended ones: a master that does not
+   * know the field must not close them.
+   */
+  drainKept(): EndedTerminal[] {
+    return this.keptBack.splice(0);
+  }
+
   /** A workspace terminal ended without the master's close (shell exit, idle, node stop, salvage after a restart). */
   reportEnded(end: EndedTerminal): void {
+    if (end.kept) {
+      this.keptBack.push(end);
+      return;
+    }
     this.endedOnOwn.push(end);
     if (this.endedOnOwn.length > 100) this.endedOnOwn.shift();
     this.saveEnded();
@@ -430,7 +446,8 @@ export class TerminalManager {
     socket.on('end', () => this.ended(session));
     socket.on('close', () => this.ended(session));
     socket.on('error', (err) => {
-      this.opts.log?.(`terminal ${spec.id}: ${err.message}`);
+      // Destroying the socket ourselves (close, or after the shell's exit) surfaces as an AbortError: not a failure.
+      if (!session.closing && !session.ended) this.opts.log?.(`terminal ${spec.id}: ${err.message}`);
       this.ended(session);
     });
     return this.view(session);
@@ -488,7 +505,7 @@ export class TerminalManager {
   }
 
   /** Ends a terminal; a workspace terminal also pushes its branch where it got commits (`pushed`, `errors`). */
-  async close(id: string): Promise<{ closed: boolean; pushed?: WorkspaceShellEnd['pushed']; errors?: string[] }> {
+  async close(id: string): Promise<{ closed: boolean } & Partial<WorkspaceShellEnd>> {
     const s = this.sessions.get(id);
     if (!s) return { closed: false };
     s.closing = true;
@@ -496,7 +513,7 @@ export class TerminalManager {
     this.ended(s);
     if (!s.shell) return { closed: true };
     const end = await s.shell.close();
-    return { closed: true, pushed: end.pushed, errors: end.errors };
+    return { closed: true, ...end };
   }
 
   /** Closes terminals nobody used for their idle time; returns their ids. */
@@ -514,6 +531,7 @@ export class TerminalManager {
           project_id: s.info.project_id,
           pushed: end.pushed ?? [],
           errors: end.errors ?? [],
+          ...(end.kept ? { kept: true } : {}),
         });
       }
     }
@@ -527,7 +545,7 @@ export class TerminalManager {
   async closeAll(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
     for (const s of [...this.sessions.values()]) {
-      const end = await this.close(s.info.id).catch((err: Error) => ({
+      const end = await this.close(s.info.id).catch((err: Error): { closed: boolean } & WorkspaceShellEnd => ({
         closed: true,
         pushed: [],
         errors: [`closing on node stop: ${err.message}`],
@@ -538,6 +556,7 @@ export class TerminalManager {
           project_id: s.info.project_id,
           pushed: end.pushed ?? [],
           errors: end.errors ?? [],
+          ...(end.kept ? { kept: true } : {}),
         });
       }
     }
@@ -597,7 +616,7 @@ export class TerminalManager {
         for (const p of end.pushed) this.opts.log?.(`terminal ${s.info.id}: pushed ${p.branch} of ${p.repo}`);
         for (const e of end.errors) this.opts.log?.(`terminal ${s.info.id}: ${e}`);
         if (!s.closing && s.info.kind === 'workspace') {
-          this.reportEnded({ id: s.info.id, project_id: s.info.project_id, pushed: end.pushed, errors: end.errors });
+          this.reportEnded({ id: s.info.id, project_id: s.info.project_id, ...end });
         }
       },
       (err: Error) => this.opts.log?.(`terminal ${s.info.id}: closing the workspace failed: ${err.message}`),

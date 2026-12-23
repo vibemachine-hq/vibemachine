@@ -134,6 +134,18 @@ describe('shell helpers', () => {
     expect(split.done).toBe(true);
   });
 
+  it('outputs end at the end marker, also a last value without a newline; later text is log (VM-2370)', async () => {
+    const { execFileSync } = await import('node:child_process');
+    const out = execFileSync('sh', ['-c', wrapCommand(`printf 'tag=v1' >> "$VIBEM_OUTPUT"`, 'MARK')], {
+      encoding: 'utf8',
+    });
+    const logged: string[] = [];
+    const split = new MarkerSplitter('MARK', (t) => logged.push(t));
+    split.write(`${out}late text\n`);
+    expect(split.end()).toBe('tag=v1');
+    expect(logged.join('')).toBe('late text\n');
+  });
+
   it('a stream without the marker is all log', () => {
     const logged: string[] = [];
     const split = new MarkerSplitter('MARK', (t) => logged.push(t));

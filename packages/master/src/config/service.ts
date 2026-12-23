@@ -120,7 +120,9 @@ export interface ConfigPatchOptions {
   /** A history snapshot replaces the layer, including explicit nulls. Restore project metadata in the same version. */
   restore?: {
     summary: string;
-    projectFields?: Partial<Pick<Project, 'name' | 'description' | 'priority' | 'status' | 'definition_of_done'>>;
+    projectFields?: Partial<Pick<Project, 'name' | 'description' | 'priority' | 'definition_of_done'>>;
+    /** Run every check, write nothing (the plan of a history undo, VM-2859). */
+    checkOnly?: boolean;
   };
 }
 
@@ -611,7 +613,8 @@ export class ConfigService {
   }
 
   /** History stores complete layers. Keep missing keys absent and explicit nulls intact while applying the
-   * same validation, permission checks, audit and notifications as PATCH (VM-2025). */
+   * same validation, permission checks, audit and notifications as PATCH (VM-2025). `checkOnly` runs the checks (they
+   * throw as in PATCH) and writes nothing (VM-2859). */
   restoreLayer(
     snapshot: JsonObject,
     actor: string,
@@ -620,6 +623,7 @@ export class ConfigService {
     why: string,
     project?: Project,
     projectFields?: NonNullable<ConfigPatchOptions['restore']>['projectFields'],
+    checkOnly = false,
   ): void {
     const layer = project ? 'project' : 'global';
     const doc = migrateDangerSwitches(snapshot, layer, this.now()).doc as JsonObject;
@@ -628,10 +632,75 @@ export class ConfigService {
       restore: {
         summary: project ? `config of ${project.name} ${why}` : `global config ${why}`,
         ...(projectFields ? { projectFields } : {}),
+        ...(checkOnly ? { checkOnly } : {}),
       },
     };
     if (project) this.patchProject(project, doc, actor, undefined, {}, writer, undefined, opts);
     else this.patchGlobal(doc, actor, undefined, {}, writer, undefined, opts);
+  }
+
+  /** Refuses (400, with the paths) an archived project layer this version cannot read, before an import writes (VM-2248). */
+  checkImported(layer: JsonObject): void {
+    this.importedLayer(layer);
+  }
+
+  private importedLayer(layer: JsonObject): JsonObject {
+    try {
+      return this.validated('project', pruneEmptyObjects(layer), (doc) => ({
+        global: this.globalData(),
+        project: doc,
+      }));
+    } catch (err) {
+      const errors = err instanceof HttpError && Array.isArray(err.details) ? err.details : null;
+      if (!errors) throw err;
+      const list = (errors as { path: string; message: string }[])
+        .slice(0, 5)
+        .map((e) => `${e.path.replace(/^body\./, '')}: ${e.message}`);
+      throw new HttpError(
+        400,
+        'validation_failed',
+        `the archived settings do not fit this version (${list.join('; ')}); nothing was imported`,
+        errors,
+      );
+    }
+  }
+
+  /**
+   * The settings an import gives a project (VM-2248): one new version with its history entry, the change event and the
+   * audits of a patch. `layer` replaces the project's (undefined = unchanged) and must be valid. What it names and this
+   * master lacks (secrets, integrations, nodes) does not refuse it: the import reports that and the project waits.
+   */
+  importProject(
+    project: Project,
+    layer: JsonObject | undefined,
+    fields: Partial<Pick<Project, 'status' | 'priority' | 'definition_of_done'>>,
+    actor: string,
+  ): Project {
+    return this.atomic(() => {
+      const current = this.repos.projects.get(project.id) ?? project;
+      const before = current.config_overrides;
+      const next = layer ? this.importedLayer(layer) : before;
+      const paths = changedConfigPaths(before, next);
+      const updated =
+        this.repos.projects.update(project.id, { ...fields, config_overrides: next }, 'project import') ?? current;
+      if (paths.length === 0) return updated;
+      this.opts.events?.publish({
+        type: 'config.changed',
+        project_id: project.id,
+        actor,
+        summary: `config of ${project.name} imported: ${paths.slice(0, 10).join(', ')}${paths.length > 10 ? ', …' : ''}`,
+        data: { layer: 'project', paths },
+      });
+      const global = this.globalData() as ConfigOverrides;
+      const layers: [Layers, Layers] = [
+        { global, project: before as ConfigOverrides },
+        { global, project: next as ConfigOverrides },
+      ];
+      this.auditFullAccess(layers, actor, project.name, project.id);
+      const grants = this.permissionsCheck(paths, layers, { confirmDanger: true });
+      if (grants) this.auditPermissions(before, next, grants, actor, { id: project.id, name: project.name });
+      return updated;
+    });
   }
 
   /** Applies a merge patch to the global layer; `ifMatch` against the config row version (0 = not yet stored). */
@@ -681,6 +750,7 @@ export class ConfigService {
         ...this.limitsCheck(paths, { global: next as ConfigOverrides }, opts),
         ...retiredModelNotices(next),
       ];
+      if (opts.restore?.checkOnly) return this.global(view);
       if (paths.length > 0 || opts.restore) {
         this.repos.config.put(next, opts.reason);
         const event = this.opts.events?.publish({
@@ -927,6 +997,7 @@ export class ConfigService {
         // A layer that still names a retired model says so on every save (VM-1725).
         ...retiredModelNotices(next),
       ];
+      if (opts.restore?.checkOnly) return this.project(current, view);
       let updated = current;
       if (paths.length > 0 || opts.restore) {
         updated =

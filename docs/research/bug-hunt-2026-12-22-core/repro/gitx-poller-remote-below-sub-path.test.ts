@@ -1,0 +1,96 @@
+// VM-2222: a Gitea, Forgejo or GitLab served below a path (`https://host/git`, Gitea ROOT_URL, GitLab
+// relative_url_root) is never polled: the poller takes the whole path of the clone URL as the repo's name and asks for
+// `/git/api/v1/repos/git/acme/app/...`. The 404 ends the pass, so outside pushes and issue changes are missed.
+// Expected: SPEC §17.44.3 "Events" (VM-859); the providers themselves keep the path (GiteaProvider: `<url>/api/v1`, repo
+// = owner and last segment), so everything else works there.
+import { ExtensionRegistry } from '../../../../packages/shared/src/index.js';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
+import { EventBus } from '../../../../packages/master/src/events/index.js';
+import { GiteaProvider } from '../../../../packages/master/src/git/gitea.js';
+import { GitLabProvider } from '../../../../packages/master/src/git/gitlab.js';
+import { providerRepoName } from '../../../../packages/master/src/git/protect.js';
+import { IntegrationPoller } from '../../../../packages/master/src/integrations/git-poll.js';
+import { IntegrationService } from '../../../../packages/master/src/integrations/service.js';
+import { Redactor } from '../../../../packages/master/src/redact.js';
+import { InlineSecrets, SecretVault } from '../../../../packages/master/src/secrets/index.js';
+import { memoryDb } from '../../../../packages/master/test/db.js';
+
+const sha = (c: string) => c.repeat(40);
+let clock: number;
+let mdb: MasterDatabase;
+let main: string;
+
+beforeEach(() => {
+  clock = Date.parse('2026-11-24T12:00:00Z');
+  mdb = memoryDb(clock);
+  main = sha('a');
+});
+afterEach(() => mdb.close());
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+/** One server at `base` with the repo acme/app: what the provider and the poller ask of it. */
+const server = (provider: 'gitea' | 'gitlab', base: string) => async (url: string) => {
+  const u = new URL(url);
+  const root = new URL(base).pathname.replace(/\/$/, '');
+  if (!u.pathname.startsWith(`${root}/api/`)) return json({ message: 'not found' }, 404);
+  const p = decodeURIComponent(u.pathname.slice(root.length));
+  if (provider === 'gitea') {
+    if (p === '/api/v1/orgs/acme') return json({ username: 'acme' });
+    if (p === '/api/v1/repos/acme/app') {
+      const clone_url = `${base}/acme/app.git`;
+      return json({ name: 'app', full_name: 'acme/app', owner: { login: 'acme' }, clone_url, default_branch: 'main' });
+    }
+    if (p === '/api/v1/repos/acme/app/branches') return json([{ name: 'main', commit: { id: main } }]);
+    if (/^\/api\/v1\/repos\/acme\/app\/(pulls|issues)$/.test(p)) return json([]);
+  } else {
+    if (p === '/api/v4/namespaces/acme') return json({ id: 1, kind: 'group', full_path: 'acme', path: 'acme' });
+    if (p === '/api/v4/projects/acme/app') {
+      const http_url_to_repo = `${base}/acme/app.git`;
+      return json({ id: 1, path: 'app', path_with_namespace: 'acme/app', http_url_to_repo, default_branch: 'main' });
+    }
+    if (p === '/api/v4/projects/acme/app/repository/branches') return json([{ name: 'main', commit: { id: main } }]);
+    if (/^\/api\/v4\/projects\/acme\/app\/(merge_requests|issues)$/.test(p)) return json([]);
+  }
+  return json({ message: 'not found' }, 404);
+};
+
+async function outsidePush(provider: 'gitea' | 'gitlab', base: string) {
+  const fetch = server(provider, base);
+  const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction, now: () => clock });
+  const vault = new SecretVault({ repos: mdb.repos, key: Buffer.alloc(32, 7), redactor: new Redactor() });
+  const inline = new InlineSecrets(vault, events);
+  const integrations = new IntegrationService({ repos: mdb.repos, registry: new ExtensionRegistry(), vault, inline, events });
+  const secret = { value: 'fakepolltoken0000000000000000000000000' }; // secret-scan: allow (fake)
+  integrations.create(
+    { name: 'git', provider, url: base, auth: { method: 'token', secret }, settings: { owner: 'acme' } },
+    'owner',
+  );
+  const remote = `${base}/acme/app.git`;
+  // The provider itself knows the repo by this remote: the project may use it.
+  const opts = { url: base, owner: 'acme', token: () => 't', fetch };
+  const git = provider === 'gitea' ? new GiteaProvider(opts) : new GitLabProvider(opts);
+  expect(await providerRepoName(git, remote)).toBe('app');
+  const project_id = mdb.repos.projects.create({ slug: 'p', name: 'P', git_provider: 'git' }).id;
+  mdb.repos.repos.create({ provider_access: true, project_id, name: 'app', role: 'code', remote });
+  const poller = new IntegrationPoller({ repos: mdb.repos, integrations, events, now: () => clock, fetch });
+  await poller.tick();
+  main = sha('b');
+  clock += 2 * 3600_000;
+  await poller.tick();
+  return {
+    pushed: mdb.repos.events.list({ type: 'repo.pushed' }).map((e) => (e.data as { branch: string }).branch),
+    error: poller.view(mdb.repos.integrations.byName('git')!)!.last_error,
+  };
+}
+
+for (const provider of ['gitea', 'gitlab'] as const) {
+  it(`control: ${provider} at the root of its host`, async () => {
+    expect(await outsidePush(provider, 'https://git.example.com')).toEqual({ pushed: ['main'], error: null });
+  });
+  it(`${provider} below a path is polled too`, async () => {
+    expect(await outsidePush(provider, 'https://git.example.com/git')).toEqual({ pushed: ['main'], error: null });
+  });
+}

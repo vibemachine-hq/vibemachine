@@ -146,7 +146,7 @@ describe('ScheduleService (task 104)', () => {
     expect(fake.resolved()).toBe(1);
   });
 
-  it('skips archived or trashed projects; disabled schedules have no next fire', async () => {
+  it('skips done, archived or trashed projects; disabled schedules have no next fire', async () => {
     const { fake, service, project } = setup();
     const s = service.create(
       { project: 'shop', name: 'n', cron: '* * * * *', action: { kind: 'create_task', title: 'x' } },
@@ -160,6 +160,11 @@ describe('ScheduleService (task 104)', () => {
       last_status: 'skipped',
       last_error: 'the project is archived',
     });
+    db.repos.projects.update(project.id, { status: 'done' });
+    t += 120_000;
+    await service.tick();
+    expect(fake.calls).toEqual([]);
+    expect(db.repos.schedules.get(s.id)).toMatchObject({ last_status: 'skipped', last_error: 'the project is done' });
     const off = service.patch(s.id, { enabled: false }, undefined, owner);
     expect(off.next_run_at).toBeNull();
     expect(service.patch(s.id, { enabled: true, cron: '@daily' }, undefined, owner).next_run_at).toBe(

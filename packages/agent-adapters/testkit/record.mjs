@@ -374,6 +374,9 @@ function recordCodex(lines, opts) {
     steps = [];
     open = false;
   };
+  let thread = '';
+  /** @type {Json} */
+  let total = {};
 
   for (const { line, ev } of events) {
     if (!ev) {
@@ -383,6 +386,8 @@ function recordCodex(lines, opts) {
     switch (ev.type) {
       case 'thread.started':
         if (!sessionId) sessionId = str(ev.thread_id);
+        if (str(ev.thread_id) !== thread) total = {};
+        thread = str(ev.thread_id);
         break;
       case 'turn.started':
         if (open && steps.length) finish();
@@ -423,7 +428,11 @@ function recordCodex(lines, opts) {
         break;
       }
       case 'turn.completed': {
-        const u = obj(ev.usage) ?? {};
+        // The CLI reports the thread's running total (VM-2252); a scenario turn has its own usage.
+        const now = obj(ev.usage) ?? {};
+        const before = total;
+        const u = Object.fromEntries(Object.entries(now).map(([k, v]) => [k, Math.max(0, num(v) - num(before[k]))]));
+        total = now;
         const cached = num(u.cached_input_tokens);
         const written = num(u.cache_write_input_tokens);
         finish({

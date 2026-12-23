@@ -51,14 +51,16 @@ export function describeTrackerContract(label: string, opts: TrackerContractOpti
       // Type and priority reach the task through the labels the provider sync maps.
       expect(mapIssueLabels(open.labels)).toMatchObject({ type: 'bug', priority: 1 });
       expect(open.body.length).toBeGreaterThan(0);
-      expect(byNumber.get(s.stranger.number)).toMatchObject({ state: 'open', author: s.stranger.author });
+      const stranger = byNumber.get(s.stranger.number)!;
+      expect(stranger).toMatchObject({ state: 'open', author: s.stranger.author });
       expect(byNumber.get(s.done.number)).toMatchObject({ state: 'closed', taskStatus: 'done' });
       expect(await t.getIssue(s.scope, s.open.number)).toMatchObject({ number: s.open.number, url: open.url });
       expect(await t.getIssue(s.scope, 99_999)).toBeNull();
 
-      // Author trust: the collaborator is one, the stranger nobody.
-      expect((await t.issueAuthor!(s.scope, s.open.author)).trust).toBe('collaborator');
-      expect((await t.issueAuthor!(s.scope, s.stranger.author)).trust).toBeNull();
+      // Author trust: by account id, never by display name; the collaborator is one, the stranger nobody.
+      expect((await t.issueAuthor!(s.scope, open.authorId!)).trust).toBe('collaborator');
+      expect((await t.issueAuthor!(s.scope, s.open.author)).trust).toBeNull();
+      expect((await t.issueAuthor!(s.scope, stranger.authorId!)).trust).toBeNull();
 
       // Comments: theirs plain, ours marked when read back.
       const before = await t.listComments(s.scope, s.open.number);

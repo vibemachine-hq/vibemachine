@@ -18,6 +18,7 @@ import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { durationText } from '../inbox/health.js';
 import { awaitingDesignReview } from './design-review.js';
+import { subtaskSettled } from './review-gate.js';
 
 /** Test runs that ended while the task stayed in review. */
 export const STUCK_TEST_RUNS = 2;
@@ -78,9 +79,7 @@ export class ReviewWatchdog {
    * completes on its own, so it is never "stuck" — same rule as the task service's `openSubtasks`.
    */
   private hasOpenSubtasks(task: Task, completeParentOn: 'done' | 'review'): boolean {
-    const settled: readonly string[] =
-      completeParentOn === 'review' ? ['done', 'cancelled', 'review', 'verified'] : ['done', 'cancelled'];
-    return this.deps.repos.tasks.children(task.id).some((c) => !settled.includes(c.status));
+    return this.deps.repos.tasks.children(task.id).some((c) => !subtaskSettled(c.status, completeParentOn));
   }
 
   /** One pass over every project: raises items for stuck tasks, resolves those of tasks that left review. */

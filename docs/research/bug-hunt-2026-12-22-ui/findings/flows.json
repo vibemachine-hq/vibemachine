@@ -1,0 +1,2464 @@
+{
+ "area": "flows",
+ "findings": [
+  {
+   "id": "FL1",
+   "severity": "P2",
+   "title": "Memory > Project state: saving an edit silently overwrites what a run or the controller wrote to the state meanwhile",
+   "screen": "Project > Memory > Project state (/projects/<slug>/memory?entry=state)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "both",
+   "steps": "1. Open Project state and click Edit, add a line. 2. Meanwhile a run (or the controller) writes the state: PUT /projects/<id>/state, what `vibem state --set` does. 3. Click Save.",
+   "expected": "Save notices that the state changed since Edit was opened (as task, memory and settings edits do) and offers both texts; the run's lines are not lost.",
+   "actual": "Save succeeds without a word and the run's line is gone. While editing, nothing shows that the state changed (only the header's 'updated just now'). The state goes into every run prompt, so the next runs miss what the last run recorded.",
+   "cause": "packages/web/src/pages/memory/MemoryPage.tsx StateView: the save sends putProjectState with the body only, no version and no comparison of the loaded text with the current one; EditDialog in the same file sends ifVersion.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/me1-editing.png",
+    ".playwright-mcp/hunt/shots/me1-after.png",
+    ".playwright-mcp/hunt/shots/me1-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/memory/MemoryPage.tsx",
+    "packages/master/src/memory/**"
+   ],
+   "dup": "checked with vibem task similar --all: nothing on it. Seen three times (two masters, 1280 light and 390 dark)."
+  },
+  {
+   "id": "FL2",
+   "severity": "P3",
+   "title": "Schedules: editing a schedule in the UI silently removes the priority of the task it creates",
+   "screen": "Project > Automation > Schedules > Edit (/projects/<slug>/automation)",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "steps": "1. Create a schedule through the API or CLI with action {kind: create_task, title, priority: 0}. 2. Automation > Schedules > ... > Edit, change only the name, Save.",
+   "expected": "Fields the dialog does not show are kept, or the dialog has a Priority field like the rule dialog.",
+   "actual": "The stored action is {kind, title, description}: the priority is gone, and later tasks get the default priority. The dialog never shows that there was one.",
+   "cause": "packages/web/src/pages/automations/SchedulesSection.tsx ScheduleDialog builds the action from its own fields only; ScheduleAction (packages/shared/src/schemas/misc.ts) also has priority.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/au1-dialog.png",
+    ".playwright-mcp/hunt/shots/au1-after.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/automations/SchedulesSection.tsx"
+   ],
+   "dup": "checked with vibem task similar --all: nothing on it. Seen on two masters."
+  },
+  {
+   "id": "FL3",
+   "severity": "P3",
+   "title": "Schedules: an edit is refused with 'Stale version: expected 1, current is 2.' when the schedule fires while the dialog is open",
+   "screen": "Project > Automation > Schedules > Edit",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "steps": "1. Open Edit of a schedule and change the name. 2. The schedule fires (or Run is pressed) while the dialog is open. 3. Save.",
+   "expected": "A fire only records the last run and does not get in the way of an edit; if there is a conflict, the text says what to do.",
+   "actual": "409, the dialog says 'Stale version: expected 1, current is 2.' on every Save. The only way out is Cancel, which loses the edit. A schedule that fires every few minutes can hardly be edited.",
+   "cause": "packages/master/src/schedules/service.ts:297, 309, 441, 454 and 459 record last_run_at with repos.schedules.update, which raises the version; ScheduleDialog sends the version it was opened with. Runbooks do the same when a run starts or ends (packages/master/src/runbooks/service.ts:194 and 211, from the code). VM-2571 is the same class for AI accounts.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/au2-conflict.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/automations/SchedulesSection.tsx",
+    "packages/master/src/schedules/service.ts"
+   ],
+   "dup": "VM-2571 is the same class on AI accounts (other table, other page). Seen on two masters."
+  },
+  {
+   "id": "FL4",
+   "severity": "P2",
+   "title": "Workbench > Files: 'Other ref...' in the source list does nothing, so no other branch, tag or commit can be opened",
+   "screen": "Project > Workbench > Files (/projects/<slug>/workbench)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Open Workbench > Files of a project with a code repo. 2. Choose 'Other ref...' in the Source list (from the default branch or from the merge branch).",
+   "expected": "A field for the branch, tag or commit appears, as the code intends.",
+   "actual": "The list jumps back to the branch it had and no field appears. The field only shows when the address already holds an unlisted ?ref=.",
+   "cause": "packages/web/src/pages/workbench/FilesPane.tsx SourceBar: the choice calls onChange({ref: otherRef.trim() || state.ref || null}); with nothing typed yet the ref stays null (or the listed branch), and `value` is 'other' only for a ref that is not in the list.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/wb1-other-ref.png",
+    ".playwright-mcp/hunt/shots/wb1-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/workbench/FilesPane.tsx"
+   ],
+   "dup": "checked with vibem task similar --all and the earlier findings: nothing on it."
+  },
+  {
+   "id": "FL5",
+   "severity": "P2",
+   "title": "Pipeline editor: a condition or variable line it cannot read is dropped without a word, so a pipeline meant for one branch runs on every event",
+   "screen": "Pipelines > a pipeline > Definition (/pipelines/<name>)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Open a pipeline, type 'data.branch: main' (a colon instead of =) into Rules > Conditions and 'REGION eu-west-1' into Variables, change the description. 2. Save. 3. Reload.",
+   "expected": "The line is marked as wrong and Save is refused, as the automation rule dialog does ('Line 1: write path = value').",
+   "actual": "Save succeeds. The stored pipeline has no condition ({}), so it runs for every event of its trigger. The Conditions field keeps showing the typed line until the page is reloaded. The variable line disappears from its field.",
+   "cause": "packages/web/src/pages/pipelines/model.ts parseConditions, parseKv and parseHeaders skip lines without a separator; TextLines in PipelineEditor.tsx shows no problem. The rule dialog uses its own parseConditions (automations/model.ts), which returns an error per line. The variables of Run and Test go through parseKv as well (from the code).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/pl2-condition.png",
+    ".playwright-mcp/hunt/shots/pl2-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/pipelines/**"
+   ],
+   "dup": "checked with vibem task similar --all: nothing on it. Seen on two masters."
+  },
+  {
+   "id": "FL6",
+   "severity": "P2",
+   "title": "Pipeline editor, YAML view: Discard leaves the edited text in place, and switching to the form puts the discarded edits back as unsaved changes",
+   "screen": "Pipelines > a pipeline > Definition > YAML",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Open YAML and change a URL. 2. Click Discard. 3. Switch to Form. Second case: open YAML of an unchanged pipeline, type something that does not parse.",
+   "expected": "Discard restores the saved definition in the YAML text too; broken YAML can be discarded.",
+   "actual": "After Discard the 'unsaved' mark goes away but the text still holds the edit; back in the form the pipeline is 'unsaved' with the discarded URL and the next Save stores it. With broken YAML and no other change there is no Discard at all and Form does not open: only a reload helps.",
+   "cause": "packages/web/src/pages/pipelines/PipelineEditor.tsx keeps yamlText in its own state, set only when the view opens; Discard in PipelinesPage.tsx resets the draft only, and switchTo('form') parses the old text again. Discard shows only while the draft differs, which broken YAML does not change.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/pl3-discard-yaml.png",
+    ".playwright-mcp/hunt/shots/pl3-form.png",
+    ".playwright-mcp/hunt/shots/pl3-broken.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/pipelines/**"
+   ],
+   "dup": "checked with vibem task similar --all: nothing on it. The first case was seen on 1280 light and 390 dark, the second once."
+  },
+  {
+   "id": "FL7",
+   "severity": "P3",
+   "title": "Pipeline editor: saving any change removes environment variables with an empty value (DEBUG=) from the steps",
+   "screen": "Pipelines > a pipeline > Definition",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "steps": "1. A pipeline has a step with env {DEBUG: '', MODE: 'fast'} (created through the API, vibem pipeline add or typed as 'DEBUG='). 2. Change only the description and save.",
+   "expected": "The empty value stays: an empty variable is not the same as a missing one.",
+   "actual": "The step's env is {MODE: 'fast'} afterwards; nothing says so.",
+   "cause": "packages/web/src/pages/pipelines/model.ts cleanStep runs clean() over the whole step, env included; clean() drops empty strings. The pipeline's own vars are sent as they are.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/pl-editor.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/pipelines/model.ts"
+   ],
+   "dup": "checked with vibem task similar --all: nothing on it. Seen once in the browser; the cause is plain in the code."
+  },
+  {
+   "id": "FL8",
+   "severity": "P3",
+   "title": "Pipelines: the editor says a switched-off pipeline can still be run by hand and offers Run, but the master refuses it",
+   "screen": "Pipelines > a pipeline > Definition; Pipelines list",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "steps": "1. Switch a pipeline's Enabled off and save. 2. Read the text beside the switch and press Run. 3. Compare with the list.",
+   "expected": "One rule everywhere: either manual runs work, or the text and the Run button say they do not.",
+   "actual": "The switch says 'Off: triggers start nothing (manual runs still work).' and Run is active, but POST /pipelines/<id>/run answers 409 'pipeline deploy-web is disabled'. In the list Run is greyed out with 'The pipeline is disabled'.",
+   "cause": "packages/web/src/pages/pipelines/PipelineEditor.tsx (the help text of Enabled) and PipelineScreen in PipelinesPage.tsx (Run ignores pipeline.enabled); PipelineRow disables it.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/pl5-list-disabled.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/pipelines/**"
+   ],
+   "dup": "checked with vibem task similar --all: nothing on it."
+  },
+  {
+   "id": "FL9",
+   "severity": "P3",
+   "title": "Inbox discussion and task notes: text typed while the previous message is still being sent is erased when that send finishes",
+   "screen": "Inbox > Discuss (/inbox?discuss=<id>), task page > Notes (/projects/<slug>/tasks/<key>)",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "steps": "1. On a slow connection (answers delayed by 2.5 s) send a message in the Discuss panel. 2. Type the next message right away. 3. Wait for the first one to arrive. The same with a task note.",
+   "expected": "The field is emptied when the message leaves it, or is locked while sending; what was typed later stays.",
+   "actual": "The field stays open for typing, and as soon as the first send finishes everything typed since is gone.",
+   "cause": "packages/web/src/pages/inbox/DiscussPanel.tsx:104 and packages/web/src/pages/board/TaskNotes.tsx:44 clear the text in onSuccess without comparing it with what was sent. The same line, not tried: InboxPage.tsx:2530, 2559 and 2994, provisions/ProvisionPages.tsx:446, runs/RunTakeover.tsx:115, runs/RunPage.tsx:413.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/dp1-typing.png",
+    ".playwright-mcp/hunt/shots/dp1-after.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/inbox/DiscussPanel.tsx",
+    "packages/web/src/pages/board/TaskNotes.tsx",
+    "packages/web/src/pages/InboxPage.tsx"
+   ],
+   "dup": "checked with vibem task similar --all: nothing on it. Seen on two different screens."
+  },
+  {
+   "id": "FL10",
+   "severity": "P2",
+   "title": "A click beside a dialog or Escape throws away what was typed in it (memory entry, runbook, rule, schedule), without asking",
+   "screen": "Memory > New, Automation > Runbook, Rule, Schedule, and every other form in the shared dialog; Inbox > Discuss",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "both",
+   "steps": "1. Memory > New: type a text. 2. Click the dimmed page beside the dialog, or press Escape. 3. Open New again. The same with Automation > Add runbook (its steps), Add rule and Add schedule.",
+   "expected": "The dialog asks before it drops typed text, or keeps it as a draft.",
+   "actual": "The dialog closes at once and is empty when opened again. In the Discuss panel of the inbox Escape does the same with an unsent message. Project state (Memory) drops its edit when another entry is opened. Settings > Skills: an unsaved skill text is gone after a click on another skill in the list.",
+   "cause": "packages/web/src/pages/controls.tsx Dialog: Escape (:252) and the scrim button (:268) call onClose; none of the forms looks at its fields first. inbox/DiscussPanel.tsx closes on Escape; memory/MemoryPage.tsx StateView keeps the draft in its own state only.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/fl10-dialog.png",
+    ".playwright-mcp/hunt/shots/fl10-reopened.png",
+    ".playwright-mcp/hunt/shots/sk-edit.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/controls.tsx",
+    "packages/web/src/pages/inbox/DiscussPanel.tsx",
+    "packages/web/src/pages/memory/MemoryPage.tsx"
+   ],
+   "dup": "VM-2529 is the same loss in New task, which has its own dialog (board/TaskForm.tsx); this is the shared Dialog.",
+   "not_duplicate": true
+  },
+  {
+   "id": "FL11",
+   "severity": "P2",
+   "title": "New workshop: when a later step fails (for example no node is ready), 'Open workshop' opens an empty chat and the typed request with its attachments is lost",
+   "screen": "Projects > New > Workshop (/projects)",
+   "steps": "1. With no ready node, New > Workshop, type what you want done, click 'Create & start chat'. 2. The dialog says 'X was created, but starting the first chat failed: No node can take the run'. 3. Click the only way on, 'Open workshop'. The same happens when attaching a repo fails, for example with two repos of the same name.",
+   "expected": "The request waits as a draft in the workshop's chat, or the dialog can try the failed step again.",
+   "actual": "The workshop opens with an empty message box. The typed text is nowhere on the page and has to be written again; repos after the failed one are not attached and are not named.",
+   "cause": "packages/web/src/pages/workshop/NewWorkshop.tsx: with `created` set the button only calls onClose() and navigate(); text, attachments and the remaining repos stay in the dialog's state and go with it.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/ws-nonode.png",
+    ".playwright-mcp/hunt/shots/ws-nonode-opened.png",
+    ".playwright-mcp/hunt/shots/ws-failed.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/workshop/NewWorkshop.tsx"
+   ],
+   "dup": "vibem task similar --all: checked before filing. Seen twice, once with a repo and once with the chat start failing.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "FL12",
+   "severity": "P3",
+   "title": "Pipeline editor: after the pipeline was changed elsewhere, Save fails for good with 'Stale version: expected 2, current is 3.' and even Discard does not load the current version",
+   "screen": "Project > Automation > Pipelines > a pipeline (/projects/<slug>/automation/pipelines/<name>)",
+   "steps": "1. Open a pipeline. 2. Change it elsewhere: the CLI, a controller, another tab (PATCH /pipelines/:id with another command). 3. Change the description on the open page and click Save, twice. 4. Click Discard, look at the command, change the description again and click Save.",
+   "expected": "The page says in plain words that the pipeline was changed elsewhere, shows the newer version and lets the owner keep or apply their edit. Discard loads what is stored now.",
+   "actual": "Every Save answers 'Stale version: expected 2, current is 3.' in red, the third and fourth one too. Discard brings back the old command, not the stored one, and the next Save fails again. Only a reload of the browser page helps, and it throws the edits away. Nothing says so.",
+   "cause": "packages/web/src/pages/pipelines/PipelinesPage.tsx, save: it sends ifVersion pipeline.version from the query ['pipelines','one'], and neither onError nor the live events (VM-2550) refresh that query, so the version stays the old one. Discard resets to the same cached copy.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r5-pipe-stale.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/pipelines/PipelinesPage.tsx"
+   ],
+   "dup": "Same message as VM-2578 (schedules) and VM-2571 (AI accounts), but another page and cause; VM-2550 is the missing live refresh. Seen twice, 1280 light and 390 dark.",
+   "not_duplicate": true,
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "FL13",
+   "severity": "P3",
+   "title": "Edits made while Save is still running are erased without a word: pipeline editor and Settings > Permissions",
+   "screen": "Project > Automation > Pipelines > a pipeline; Settings > Permissions",
+   "steps": "1. Slow network (the PATCH takes 2 to 3 seconds). Open a pipeline, change the description, click Save. 2. While it saves, go on typing in Command. 3. Settings > Permissions: set 'Dev runs: tasks.note' to deny, Save, and while it saves set 'tasks.priority' to deny ('2 unsaved permission changes').",
+   "expected": "What was entered after the click stays as an unsaved change, or the fields are locked while the save runs, as the rows of Settings > General are.",
+   "actual": "Step 2: when the save ends the command jumps back to its old text and the page shows no unsaved change. Step 3: the second permission is back to allow, the bar is gone and the master stores only the first one.",
+   "cause": "packages/web/src/pages/pipelines/PipelinesPage.tsx, save.onSuccess: setDraft(draftOf(p)) replaces the whole draft by the answer; packages/web/src/pages/settings/PermissionsSettings.tsx, save.onSuccess: setPending(new Map()) drops cells added after the click. The fields stay enabled during the save. Rules keep such text (nextDraft() in RulesPanel.tsx).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r5-pipe-during-save.png",
+    ".playwright-mcp/hunt/shots/r5-perm-lost.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/pipelines/PipelinesPage.tsx",
+    "packages/web/src/pages/settings/PermissionsSettings.tsx"
+   ],
+   "dup": "VM-2584 (FL9) is the same kind of loss in the inbox discussion and task notes, another cause. Pipeline seen twice (1280 light, 390 dark), Permissions once.",
+   "not_duplicate": true,
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "FL14",
+   "severity": "P2",
+   "title": "Phones and tablets: reordering by touch never works for milestones, ordered lanes and pinned projects; the row lifts on a long press and drops back as soon as the finger moves",
+   "screen": "Board > Milestones, Board > Lanes (ordered lane), sidebar > Pinned (touch screens)",
+   "steps": "1. On a phone open Board > Milestones with two open milestones; the group says 'plan order · drag to reorder'. 2. Hold a row until it lifts (0.4 s) and move the finger over the next row. 3. The same with a task of an ordered lane (Board > Lanes, 390 px) and, on a tablet (1180 px, touch), with a pinned project in the sidebar. 4. For comparison: the same with a mouse, and Alt+Arrow on a milestone.",
+   "expected": "The lifted row follows the finger and is dropped where the finger is released.",
+   "actual": "The row lifts (the cursor style turns to grabbing), but at the first 15 to 20 px of movement the browser takes the finger over as a scroll (pointercancel) and the drag ends. The order is never changed: milestones, lane and pins, two tries each for milestones and pins. The mouse and Alt+Arrow work. A phone has no other way to reorder milestones.",
+   "cause": "packages/web/src/ui/dnd.ts listens for touchmove on window and calls preventDefault() to keep the browser from scrolling. MilestoneTable.tsx (shownOpen), board/LaneOrder.tsx (shown) and shell/SidebarProjects.tsx (shownPinned) take the dragged row out of the list while dragging. Touch events go to the element that was touched; once it is removed from the document they no longer bubble to window, so nothing prevents the scroll. Checked on an empty page with the same listeners: with the element kept there is no pointercancel, with the element removed there is one. The board's cards are kept in place (opacity 40 %), so they are not affected by this.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r5-ms-touch-hold.png",
+    ".playwright-mcp/hunt/shots/r5-ms-touch-drag.png",
+    ".playwright-mcp/hunt/shots/r5-lane-hold.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/dnd.ts",
+    "packages/web/src/pages/milestones/MilestoneTable.tsx",
+    "packages/web/src/pages/board/LaneOrder.tsx",
+    "packages/web/src/shell/SidebarProjects.tsx"
+   ],
+   "dup": "vibem task similar --all: only VM-424 and VM-1629 (done, layout and the Move/Run sheet). Touch was sent through Chromium's own input (CDP Input.dispatchTouchEvent), not on a real phone.",
+   "viewports": [
+    "390",
+    "1180"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "FL15",
+   "severity": "P2",
+   "title": "Promoting a workshop to a product breaks the open project page: 'Something went wrong here - Cannot read properties of undefined (reading 'length')'",
+   "screen": "Workshop page, 'Promote to product...' (every tab; 1280 px button in the header, 390 px Project menu > Promote...)",
+   "steps": "1. Open a workshop (/projects/<slug>, Chat or Settings). 2. Press 'Promote to product...' and confirm with Promote. 3. Look at the page.",
+   "expected": "The page turns into the product page (board, runs, milestones) without an error; also in other windows that have the workshop open.",
+   "actual": "The promotion itself works, but the whole page is replaced by 'Something went wrong here. This page could not be shown. ... Cannot read properties of undefined (reading 'length')'. 'Try again' shows the product. The action cannot be undone, so at that moment it looks as if the promotion had destroyed the workshop. Seen 4 times on two masters: Chat and Settings at 1280 light, Chat at 390 dark.",
+   "cause": "packages/web/src/pages/ProjectStatus.tsx:32 calls hooks conditionally: `const limits = workshop ? null : limitsStatusItem(useProjectSubscriptions(project.id))`. When the kind of the shown project changes from workshop to product, two more queries appear in the middle of the hook list and React throws. ESLint has no react-hooks rules, so nothing reports it; a search found no second place like this.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r6-promoted.png",
+    ".playwright-mcp/hunt/shots/r6-promoted-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/ProjectStatus.tsx"
+   ],
+   "dup": "vibem task similar --all: only VM-2095 (done, the error boundary itself).",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "FL16",
+   "severity": "P3",
+   "title": "Milestones: after 'Record failure' the milestone says 'Acceptance not checked yet', and the note typed for the failure is shown nowhere on it",
+   "screen": "Board > Milestones, milestone row and drawer",
+   "steps": "1. Open a milestone with acceptance criteria. 2. 'Check acceptance...', type a note ('Export misses VAT'), press Record failure. 3. Look at the row and the drawer. 4. The same on a milestone whose check had passed.",
+   "expected": "The milestone says that its last check failed, when, by whom and with which note, so the owner sees what is left to fix (also when a test run recorded it).",
+   "actual": "It says 'Acceptance not checked yet', exactly as before any check; the note is gone from the page. Only the Activity feed keeps it ('milestone M0 acceptance failed: Export misses VAT'), and nothing leads there. Seen at 1280 light and 390 dark.",
+   "cause": "packages/master/src/milestones/service.ts:115 stores a failed check only as checked = null plus a milestone.checked event; packages/web/src/pages/milestones/MilestoneTable.tsx:444 shows 'Acceptance not checked yet' for every milestone without `checked`.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r6-msfail.png",
+    ".playwright-mcp/hunt/shots/r6-msfail-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/milestones/**",
+    "packages/master/src/milestones/service.ts",
+    "packages/shared/src/schemas/milestone.ts"
+   ],
+   "dup": "vibem task similar --all: VM-2408 is the opposite case (a revert keeps a passed check).",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "FL17",
+   "severity": "P2",
+   "title": "Pipeline editor: a new 'Task status' trigger is set to 'verified', a status ordinary tasks never get, so the pipeline never starts and nothing says why",
+   "screen": "Project > Automation > Pipelines, editor (new pipeline, Triggers)",
+   "steps": "1. Project > Automation > + Pipeline, set Trigger 1 to 'Task status' and leave the rest as offered ('verified'). Add a step, Create. 2. Take a normal task to review and verify it (a test run's 'vibem task verify', or POST /tasks/<key>/verify). 3. Look at the pipeline's Runs. 4. For comparison: the same with a task that has 'Owner review' ticked, and a pipeline with 'done'.",
+   "expected": "The offered choice works for normal tasks (for example 'done', or 'verified' also fires when a verified task goes straight to done), or the editor says that 'verified' exists only for tasks with owner review.",
+   "actual": "The verified task goes from review straight to done, and the pipeline has 'No runs yet. Press Run, or wait for a trigger.' for good. The empty list of pipelines itself promises that a pipeline runs when 'a verified task' happens. The task with Owner review stops at verified and starts it; the pipeline with 'done' starts for the normal task. Seen with two normal tasks; the two comparisons were tried once each (1280 light).",
+   "cause": "packages/web/src/pages/pipelines/model.ts:381 makes a new task trigger with to: 'verified'; PipelineEditor.tsx:584 offers 'verified | done' without a word. Without the task's owner_review (default off) verify moves review -> done (SPEC: 'verified (test passed, only when owner_review)'), and the trigger compares data.to only.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r6-pipe-trigger.png",
+    ".playwright-mcp/hunt/shots/r6-pipe-new.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/pipelines/model.ts",
+    "packages/web/src/pages/pipelines/PipelineEditor.tsx",
+    "packages/web/src/pages/pipelines/PipelinesPage.tsx",
+    "packages/master/src/pipelines/triggers.ts"
+   ],
+   "dup": "vibem task similar --all: nothing about the task trigger (VM-2423, VM-1998 and VM-2016 are about other triggers).",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "FL18",
+   "severity": "P3",
+   "title": "Memory: deleting an entry that was opened by a link ends with a red 'Entry not found' instead of closing it",
+   "screen": "Project > Memory, an entry that is not in the loaded list (for example a note: notes are hidden by default)",
+   "steps": "1. Create a note. 2. Open /projects/shop/memory?entry=<its id>, as Search and Activity link to it. 3. Delete entry, confirm.",
+   "expected": "The entry closes and the page shows the list, as after deleting an entry that is in the list.",
+   "actual": "The address keeps ?entry=<id> and the detail side says 'Entry not found', as if the deletion had failed. Seen with two notes (1280 light).",
+   "cause": "packages/web/src/pages/memory/MemoryPage.tsx:428: EntryById passes onDeleted={() => {}} to EntryView, while the list passes one that clears the address (line 350).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/mem-deleted.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/memory/MemoryPage.tsx"
+   ],
+   "dup": "vibem task similar --all: nothing.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "FL19",
+   "severity": "P3",
+   "title": "New chat always preselects Claude and sends it, so with only a Codex account 'Start chat' is refused, although the same chat without a provider starts",
+   "screen": "Project > Controller > Chats > New chat dialog (also behind Options... in a workshop)",
+   "steps": "1. Have a usable Codex account and no usable Claude account (tried with claude-max switched off). 2. Project > Controller > Chats > New. 3. Type a first message, leave the rest as offered, Start chat.",
+   "expected": "The dialog starts with the provider the project would use (the one a chat without a named provider gets: account priority), or offers 'default' like Model, Effort and Node do.",
+   "actual": "The dialog has only Claude and Codex, Claude is selected, and Start chat answers 'No node can take the run: hunt-live: no usable claude account (claude-max disabled)'. POST /projects/<slug>/chats without a provider starts at once with Codex. Seen in two projects (1280 light and dark). With both accounts usable, a chat started here runs on Claude even when Codex comes first in the account pool (not tried, follows from the request).",
+   "cause": "packages/web/src/pages/chats/ChatsPage.tsx:539 useState<Provider>('claude') and line 565 always sends provider. The master takes the provider by account priority only when none is named (SPEC 6: 'provider/model/effort/node are optional').",
+   "shots": [
+    ".playwright-mcp/hunt/shots/newchat-claude-default.png",
+    ".playwright-mcp/hunt/shots/newchat-claude-sync.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/chats/ChatsPage.tsx"
+   ],
+   "dup": "vibem task similar --all: see the check at filing.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "FL20",
+   "severity": "P2",
+   "title": "Lane settings: after the lane was changed elsewhere an untouched form offers Save, and Save silently puts the old name, paths, model and node back",
+   "screen": "Project > Board > Lanes > lane menu > Lane settings (?lane_settings=<key>)",
+   "steps": "1. Open the settings of a lane and change nothing. 2. Change the lane elsewhere (a controller, vibem lane, another tab), for example its owned paths. 3. Come back to the tab after 15 s, so that the lane list is loaded again. 4. Press Save.",
+   "expected": "An untouched form takes the new values, as the comment in the code says ('A newer lane version resets the form unless the owner is editing it'). A form with one edited field sends only that field.",
+   "actual": "The fields keep the old values, Save and Discard appear as if the owner had edited them, no note says that the lane changed, and Save writes the old values with the new version, so there is no conflict either. Lane C: owned paths src/audio/** plus src/dac/** went back to src/audio/** (1280 dark). Lane A: the new name was reverted the same way (1280 light). Editing only the name while the paths were changed elsewhere reverts the paths, too (follows from the same comparison, not tried).",
+   "cause": "packages/web/src/pages/board/LanesTab.tsx:294: patch = settingsPatch(lane, form) compares the form with the NEW lane before the check 'if (!patch) setForm(initial())' in lines 295 to 298, so every change made elsewhere counts as an edit of the owner. It has to compare with the lane the form was filled from.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r7-lane-form.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/LanesTab.tsx"
+   ],
+   "dup": "vibem task similar --all: nothing. VM-2550 (lanes do not refresh on events) is why it shows only after a refetch; fixing VM-2550 alone makes this one more frequent.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "FL21",
+   "severity": "P2",
+   "title": "Memory > Edit entry: when a run or controller changes the entry while the dialog is open, saving only a new tag also puts the old text back, without a conflict",
+   "screen": "Project > Memory > an entry > Edit",
+   "steps": "1. Open Edit of a decision or fact and change only the tags. 2. Meanwhile change its text elsewhere (vibem memory, a controller; tried with PATCH /memory/<id> {body}). 3. Wait two seconds, press Save.",
+   "expected": "Only the tags are saved, or Save says 'Someone changed this entry meanwhile - close and open it again.', the text the dialog has for this case.",
+   "actual": "The dialog closes as if all was well and the entry has the old text again (version 1 'old text', 2 'NEW TEXT written by the controller', 3 'old text' with the new tag). Seen with a decision and with a fact (1280 dark, expert).",
+   "cause": "packages/web/src/pages/memory/MemoryPage.tsx:687 EditDialog: the form is filled once, but patchOf(m, form) and ifVersion: m.version use the live entry. The memory event refreshes it behind the dialog, so the old text counts as an edit and the version always matches; the conflict message can hardly appear. It has to keep the entry it was opened with, as TaskForm.tsx and MilestoneFormDialog do (base).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r7-memory-edit-1.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/memory/MemoryPage.tsx"
+   ],
+   "dup": "VM-2576 is the Project state editor of the same page, which sends no version at all. VM-2614 is the same class in Lane settings.",
+   "not_duplicate": "VM-2576 is another dialog (Project state) with another cause: it sends no version; this one sends the refreshed version",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "dark"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "FL22",
+   "severity": "P3",
+   "title": "Automation rule: saving any edit rewrites its conditions: a value with a comma becomes a list and the text \"42\" becomes a number, so the rule never fires again",
+   "screen": "Settings > Automations > a rule > Edit; Project > Automation",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Create a rule through the API or CLI with if: {\"data.run.summary\": \"done, but slow\", \"data.task.key\": \"42\"}. 2. Settings > Automations > the rule > Edit, change only its name, Save. 3. Read the rule again.",
+   "expected": "Only the name changes. Values the field cannot write unambiguously are shown quoted (the parser already takes \"…\") and come back as they were.",
+   "actual": "The conditions are now {\"data.run.summary\": [\"done\", \"but slow\"], \"data.task.key\": 42}. The master compares with ===, so the text 42 no longer equals the number and the rule stays silent for good. The dialog shows 'data.task.key = 42' before and after, so nothing hints at it. An empty text value (\"\") is shown as 'data.run.error = ' and then refuses every Save with 'needs a value'.",
+   "cause": "packages/web/src/pages/automations/model.ts: show() writes texts without quotes, parseConditions() splits every value at commas and scalar() turns digits, true, false and null into other types. RuleDialog (AutomationsPanel.tsx) always sends the parsed text, also when the field was not touched. packages/master/src/automations/service.ts:130 compares with ===. The pipeline editor has a copy of the pair (pipelines/model.ts conditionsText, parseConditions), there only when the field is edited.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/rule-conditions-1280-edit.png",
+    ".playwright-mcp/hunt/shots/rule-conditions-390-edit.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/automations/model.ts",
+    "packages/web/src/pages/automations/AutomationsPanel.tsx"
+   ],
+   "dup": "VM-2580 is about lines without a separator in the pipeline editor; VM-2577 is the priority a schedule loses. Seen at both widths.",
+   "not_duplicate": "another dialog and another cause than VM-2580 (lines it cannot read) and VM-2577 (schedule priority)"
+  },
+  {
+   "id": "FL23",
+   "severity": "P2",
+   "title": "Pipeline editor rewrites its text fields while you type: 2.05 becomes 25, 0042ab becomes 42ab, and a variable with several lines (a certificate) is cut to its first line",
+   "screen": "Project > Automation > Pipelines > a pipeline > Definition: Conditions, Step env",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "A. Rules > Conditions: type 'data.version = 2.05' at normal speed (then 'data.sha = 0042ab'). B. A step whose env has CERT with three lines and B=2: click into Step env, go to the end and type one character. Save and read the pipeline.",
+   "expected": "The field keeps what was typed until it is left, and Save stores exactly that. A value with several lines survives an edit of another variable.",
+   "actual": "A. The field shows 'data.version = 25' and 'data.sha = 42ab', and that is what Save stores. B. With the first key press the lines 2 and 3 of CERT vanish from the field; after Save the pipeline has CERT = '-----BEGIN-----' and the step gets a broken certificate. A new line at the end of Step env disappears too, so the next variable is glued to the last one ('B=2C=3').",
+   "cause": "packages/web/src/pages/pipelines/PipelineEditor.tsx:367 TextLines puts the re-formatted value (conditionsText, kvText, headersText of the parsed text) back into the textarea on each change: '2.0' parses to 2, so the text becomes '2' before the 5 is typed. The effect compares only value with the last seen value and does not look whether the field has the focus. kvText (pipelines/model.ts) writes a value with line breaks as several lines, and parseKv drops the ones without '='.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/pipe-cond-1280-typed.png",
+    ".playwright-mcp/hunt/shots/pipe-env-390-1.png",
+    ".playwright-mcp/hunt/shots/pipe-env-390-2.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/pipelines/PipelineEditor.tsx",
+    "packages/web/src/pages/pipelines/model.ts"
+   ],
+   "dup": "VM-2580: lines without a separator are dropped without an error, the same parser, but there the typed text is wrong. VM-2582: variables with an empty value. Seen twice, at 1280 light and 390 dark.",
+   "not_duplicate": "VM-2580 and VM-2582 are about wrong lines and empty values; here a correct text is changed while it is typed (TextLines), which a fix of the parser alone does not cure"
+  },
+  {
+   "id": "FL24",
+   "severity": "P3",
+   "title": "Workshop start page: a text typed into the start box is lost when another tab of the project is opened, while every other chat box keeps its draft",
+   "screen": "Project (workshop) > Chat, start box (/projects/<slug>, /projects/<slug>/chats)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Open a workshop project and type a request into the box of its start page. 2. Open Memory, Runbooks or Files. 3. Go back to Chat (or press Back).",
+   "expected": "The text is still there, as in the chats and the controller chat (VM-83).",
+   "actual": "The box is empty. No warning before, nothing to restore after.",
+   "cause": "packages/web/src/pages/chats/ChatsPage.tsx keeps the text of the start box in useState; the chat composers use useDraft (ui/drafts.ts).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/ws-draft-390-1.png",
+    ".playwright-mcp/hunt/shots/ws-draft-390-2.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/chats/ChatsPage.tsx"
+   ],
+   "dup": "VM-2593 loses the request after a failed step of New workshop. Seen at 1280 light and 390 dark.",
+   "not_duplicate": "VM-2593 is the New workshop page after a failed step; this is the start box of an existing workshop"
+  },
+  {
+   "id": "FL25",
+   "severity": "P3",
+   "title": "Run page > Live limits: emptying the CPU or memory field and pressing Apply closes the dialog as if done, but the old limit stays",
+   "screen": "Run page > Live > Limits... (/projects/<slug>/runs/<id>?tab=live)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. A running run with its own limits (2 CPU, 2048 MB). 2. Live > Limits..., empty CPUs, Apply.",
+   "expected": "The CPU limit goes back to the node default, or Apply says that a limit cannot be removed while the run is on.",
+   "actual": "The dialog closes without an error. The request is {\"action\":\"limits\",\"memory_mb\":2048}: only the unchanged memory value, nothing about the CPU. The line still says 2 CPU. The same with the memory field.",
+   "cause": "packages/web/src/pages/runs/RunLive.tsx:416 LimitsDialog: 'changed' counts an emptied field as a change, submit() leaves it out. The API has no way to clear one limit (packages/shared/src/schemas/run.ts:493 has only optional numbers).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/limits-1.png",
+    ".playwright-mcp/hunt/shots/limits-2.png",
+    ".playwright-mcp/hunt/shots/limits-390-1.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/runs/RunLive.tsx",
+    "packages/shared/src/schemas/run.ts"
+   ],
+   "dup": "VM-2555 is the same class in Edit repo. The limits and the answer to the request were injected in the test (a replay node cannot change limits); the request itself is the real one. Seen at 1280 light and 390 dark.",
+   "not_duplicate": "VM-2555 is the Edit repo dialog; another form with its own request"
+  },
+  {
+   "id": "FL26",
+   "severity": "P3",
+   "title": "Automation: 'Execution log: N today' never counts more than 20 per rule, so a rule that ran 30 times today reads 20",
+   "screen": "Project > Automation, last line (/projects/<slug>/automation)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. A rule on task.created. 2. Create 30 tasks: GET /automations/<id>/executions has 30 entries of today. 3. Open the project's Automation tab.",
+   "expected": "30 today, or '20+ today'.",
+   "actual": "'Execution log: 20 today'. A rule that runs away looks as quiet as one that ran 20 times.",
+   "cause": "packages/web/src/pages/automations/AutomationsPanel.tsx: useRules asks for limit 20 per rule and ExecutionLogLine counts those. Read in the code, not tried: the day is cut from the UTC time (toISOString), while the Dashboard counts its 'today' by the local day.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/exec-log.png",
+    ".playwright-mcp/hunt/shots/exec-log-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/automations/AutomationsPanel.tsx"
+   ],
+   "dup": "Nothing on it. Seen at 1280 light and 390 dark."
+  },
+  {
+   "id": "FL27",
+   "severity": "P2",
+   "title": "Task drawer and task page: an unsent note stays in the box when another task is opened from there, and 'Add note' then puts it on the wrong task, where notes cannot be edited or removed",
+   "screen": "Board > task drawer (/projects/<slug>/board?task=<KEY>), task page (/projects/<slug>/tasks/<KEY>) > Notes",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Open SHO-1, which depends on SHO-2, and type a note. 2. Click the dependency SHO-2 in the same drawer (or on the task page). 3. Press Add note.",
+   "expected": "The box of SHO-2 is empty. The text for SHO-1 is there again when SHO-1 is opened, as with the chat drafts.",
+   "actual": "The drawer shows SHO-2 with the note typed for SHO-1 still in the box. Add note stores it on SHO-2 (GET /tasks/SHO-2/notes has 'Phone note for SHO-1'). The placeholder itself says that notes cannot be edited later, and agents read them as remarks on that task.",
+   "cause": "packages/web/src/pages/board/TaskNotes.tsx keeps the text in useState and neither TaskDrawer (BoardPage.tsx:537) nor TaskPage is keyed by the task, so the component lives on with the next task.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/note-carry-1.png",
+    ".playwright-mcp/hunt/shots/note-carry-2.png",
+    ".playwright-mcp/hunt/shots/note-carry-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/TaskNotes.tsx",
+    "packages/web/src/pages/board/BoardPage.tsx"
+   ],
+   "dup": "VM-2584 is the same box, but about text typed while a note is being sent. Seen at 1280 light (drawer) and 390 dark (task page, note really added).",
+   "not_duplicate": "VM-2584 loses text typed during a send; here the text goes to another task"
+  },
+  {
+   "id": "FL28",
+   "severity": "P3",
+   "title": "Pipeline with a webhook trigger: the page never shows the address to call, the pipeline id it needs or how to sign the request",
+   "screen": "Pipelines > a pipeline > Definition > Triggers (/pipelines/<name>)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Pipelines > + Pipeline, trigger 'Webhook', pick a signing secret, Create. 2. Look for what to enter on the other side (a git host, a CI job).",
+   "expected": "The address with a Copy button and one line on the signature, as Repos & Git shows the webhook address of a repo.",
+   "actual": "The trigger row has only the type and the secret's name. The address is POST /api/v1/pipelines/<id>/hooks with the header X-VibeMachine-Signature: sha256=<hex>, but neither stands anywhere in the web UI. The id is not shown either: the page's own address uses the name. Without docs/API.md and an API call for the id the trigger cannot be used.",
+   "cause": "packages/web/src/pages/pipelines/PipelineEditor.tsx:628 renders only the secret field for the webhook trigger; no file under pages/pipelines names the hooks address. packages/master/src/pipelines/triggers.ts:255 has the route.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/trigger-webhook-no-address.png",
+    ".playwright-mcp/hunt/shots/trigger-webhook-390-dark.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/pipelines/PipelineEditor.tsx"
+   ],
+   "dup": "Nothing on it with vibem task similar --all. Seen on two pipelines, one made in the form and one through the API."
+  },
+  {
+   "id": "FL29",
+   "severity": "P2",
+   "title": "Chat: a message that still waits is hidden once the session sleeps (only '1 queued' is left) and looks delivered once the session has ended, although the agent never got it",
+   "screen": "Workshop chat (/projects/<slug>/chats/<id>), Project > Controller",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "A. 1. Workshop > write a message, Send. 2. While the agent works, send a second one: it stands above the box as QUEUED with Edit and Remove. 3. Press Stop within the first seconds (before the provider has named its session).\nB. 1. As A.1 and A.2, but let the session end on its own (here the replay node: about 45 s). 2. Reload the page; in a controller chat open 'Show earlier session'.",
+   "expected": "A message the agent has not got stays visible with its state and can be edited, removed or sent again. After the end it says 'not delivered', as dropped messages already do.",
+   "actual": "A. The chat says 'Sleeping - it wakes on your next message' and the second message is gone from the page, also after a reload. Only a chip '1 queued' by the box is left: no text, no Edit, no Remove. In this state the next message is refused too ('This session can't be resumed (the provider recorded no session); start a new one.'), so the hint is wrong as well.\nB. GET /runs/:id/inputs still says 'queued' for the message, but after a reload it stands in the conversation like every delivered one, without a mark. Before the reload the workshop chat shows '1 queued' and no text; the controller chat shows nothing.",
+   "cause": "A. packages/web/src/transcript/owner.ts:85 leaves queued messages to the block above the box, but packages/web/src/pages/controller/ControllerChat.tsx:944 draws that block only for LIVE_STATUSES (queued, starting, running); an idle session is left out, although line 261 reads its queue. A failed wake-up keeps messages queued in an idle session by design (packages/master/src/runs/service.ts:3632), so an unreachable node may lead to the same view (read in the code, not tried).\nB. For an ended session the queue is not read (ControllerChat.tsx:261), and ownerBlocks() takes a message without a 'delivered' or 'dropped' event as delivered. The master leaves it queued because deliverHeld() (service.ts:2325) puts a refused message back after endRecord() has already dropped the queue.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/chat-queued-390-before-stop.png",
+    ".playwright-mcp/hunt/shots/chat-queued-390-after-stop.png",
+    ".playwright-mcp/hunt/shots/ws-stop-3-reload.png",
+    ".playwright-mcp/hunt/shots/ws-chat-queued-reload.png",
+    ".playwright-mcp/hunt/shots/ctl-ended-earlier-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/controller/ControllerChat.tsx",
+    "packages/web/src/transcript/owner.ts",
+    "packages/web/src/transcript/QueuedInputs.tsx"
+   ],
+   "not_duplicate": true,
+   "dup": "VM-2352, VM-2354 and VM-2363 are about messages the master loses in other cases (Compact, usage limit, refresh); this one is what the page shows. A was seen twice (1280 light, 390 dark), B twice (workshop chat, project controller), all with a replay node whose sessions end after about 45 s; how often a real session ends with a waiting message was not measured."
+  },
+  {
+   "id": "FL30",
+   "severity": "P3",
+   "title": "Workshop > Chat: the chat list keeps saying 'running' after the chat went to sleep, while the header of the same page says 'sleeping'",
+   "screen": "Workshop chat (/projects/<slug>/chats/<id>), card Chats",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Workshop > write a message, Send. 2. While the agent works, press Stop. 3. Compare the state in the chat's header with its row in the Chats card.",
+   "expected": "Both say 'sleeping' within a second or two.",
+   "actual": "The header changes at once, the row still says 'running' 28 s later. A reload shows 'sleeping'.",
+   "cause": "packages/web/src/pages/chats/ChatsPage.tsx:93 refreshes the list when e.type starts with 'run.', but run.idle is not in EVENT_TYPES (packages/shared/src/schemas/event.ts), so the master sends it as {type: 'activity', data: {type: 'run.idle'}} and the test never matches. The same test stands in pages/controller/GlobalChats.tsx:106 and pages/workbench/TerminalPane.tsx:123 (run.idle, run.takeover, run.released); those two were only read. domainTypeOf() in lib/events.tsx unwraps the type. The note on VM-2550 lists four more listeners with this mistake.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/chatlist-stale-1280-dark.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/chats/ChatsPage.tsx",
+    "packages/web/src/lib/events.tsx"
+   ],
+   "not_duplicate": true,
+   "dup": "VM-2550 is about lists whose query key does not match the event's domain; here the page's own listener does not match. One fix (listeners get the unwrapped type) may solve both. Seen twice at 1280: light in the test of FL29, dark with a timed check."
+  },
+  {
+   "id": "FL31",
+   "severity": "P2",
+   "title": "Chat: leaving the page while a larger file is still uploading drops the file without a word; the text stays and is then sent without it",
+   "screen": "Project > Controller (/projects/<slug>/controller); the same composer in Steer, Takeover and provisioning",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Type 'See the attached log' and attach a text file of 8 MB on a slow connection. 2. While the chip says 'uploading …', open Board (or reload). 3. Come back to the chat. 4. Send.",
+   "expected": "The upload goes on, or the chat says that the file was not uploaded, as it does for a failed upload.",
+   "actual": "The text is back, the file is not and nothing says so. Send is enabled and the message goes out without attachments. A file whose upload had finished does come back.",
+   "cause": "packages/web/src/ui/Attachments.tsx, useComposerAttachments(): when stored drafts are loaded, those with neither data nor upload_id are filtered out silently, and the finished upload of the page that was left finds no draft to write its id to. The filter knows the names it drops.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/up5-0.png",
+    ".playwright-mcp/hunt/shots/up5-2.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/Attachments.tsx"
+   ],
+   "dup": "Nothing on it; VM-2619 and VM-2585 are about lost text. The upload request was held back by the test to stand for a slow line. Seen at 1280 light and 390 dark, the sent body was read."
+  },
+  {
+   "id": "FL32",
+   "severity": "P3",
+   "title": "Chat: a file removed while it uploads keeps Send blocked with 'Preparing…' until the upload ends, and an error about the removed file may follow",
+   "screen": "Project > Controller and every composer with attachments",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Type a message and attach a file of 8 MB on a slow connection. 2. Press Remove on the chip while it says 'uploading …'. 3. Try to send the text.",
+   "expected": "Remove cancels the upload and Send is free at once.",
+   "actual": "The chip is gone, but the composer says 'Preparing…' and Send stays disabled until the upload has ended, which takes minutes on a phone. When it fails, '<file> could not be uploaded' appears for the file that was removed.",
+   "cause": "packages/web/src/ui/Attachments.tsx: remove() only filters the draft; the upload in add() has no abort and holds the pending counter (busy) until it settles. ui/attachmentsModel.ts xhrUpload returns no way to abort.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/up5-1.png",
+    ".playwright-mcp/hunt/shots/up-1.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/Attachments.tsx",
+    "packages/web/src/ui/attachmentsModel.ts"
+   ],
+   "dup": "Nothing on it. The upload request was held back by the test. Seen at 1280 light and 390 dark."
+  },
+  {
+   "id": "FL33",
+   "severity": "P2",
+   "title": "Leaving a chat or run page while a message is being sent brings the sent message back as unsent: the Steer text, and in the controller chat the attached file, which then goes out again",
+   "screen": "Run page > Steer and Take over (/projects/<slug>/runs/<id>), Project > Controller, provisioning chat",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "Slow connection (the answer to the send takes 1.5 to 2.5 s).\nA. Run page of a live run: type 'Use pnpm, not npm', Send, open the Details tab at once, go back to Transcript.\nB. Controller chat: type a text, attach a file, Send, open another page at once, come back.",
+   "expected": "A sent message is gone from the box once the server has taken it, wherever the user is by then.",
+   "actual": "The server answered 200 in both cases. A: the box holds 'Use pnpm, not npm' again, as if it had not been sent; a second Send tells the agent twice. B: the text is gone but the file is still attached under the box, so the next message sends it once more.",
+   "cause": "A: packages/web/src/pages/runs/RunPage.tsx SteerBox and runs/RunTakeover.tsx TakeoverBox clear text and files in the onSuccess of mutate(), which TanStack Query does not call after the component is gone; the stored draft (ui/drafts.ts) stays. B: pages/controller/ControllerChat.tsx (say) and provisions/ProvisionPages.tsx clear in useMutation's onSuccess: setText('') still removes the stored text, but att.clear() is only setDrafts([]) of a component that is gone (ui/Attachments.tsx), so the copy in IndexedDB stays.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/ghost-steer.png",
+    ".playwright-mcp/hunt/shots/ghost-file.png",
+    ".playwright-mcp/hunt/shots/ghost-steer-390.png",
+    ".playwright-mcp/hunt/shots/ghost-file-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/runs/RunPage.tsx",
+    "packages/web/src/pages/runs/RunTakeover.tsx",
+    "packages/web/src/ui/Attachments.tsx",
+    "packages/web/src/pages/controller/ControllerChat.tsx"
+   ],
+   "dup": "The opposite of VM-2635 (a file that is lost). VM-2618, VM-2622 and VM-2527 are about unsent text. Seen at 1280 light and 390 dark with a replay node, the slow answer was made by the test. Take over and provisioning were only read."
+  },
+  {
+   "id": "FL34",
+   "severity": "P2",
+   "title": "New task and Edit task: scrolling the long form with its scrollbar closes it and throws away everything typed",
+   "screen": "Board > + Task, task > Edit (/projects/<slug>/board?new=1)",
+   "viewports": [
+    "1280",
+    "1366"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "Desktop browser with ordinary scrollbars (Windows, Linux, macOS with a mouse). 1. + Task, type a title, open More fields; the form is taller than the window. 2. Press the mouse on the scrollbar at the right edge to scroll down.",
+   "expected": "The form scrolls.",
+   "actual": "The form closes at the press, before the scrollbar moves. The title and all other fields are lost, no question, no draft. The same in Edit task.",
+   "cause": "packages/web/src/pages/board/TaskForm.tsx:232: the dark backdrop is itself the scroll container (overflow-y-auto) and closes on onMouseDown when target === currentTarget; a press on its own scrollbar has exactly that target. The other dialogs scroll inside their panel and do not have this.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/scrollbar-new.png",
+    ".playwright-mcp/hunt/shots/scrollbar-new-after.png",
+    ".playwright-mcp/hunt/shots/scrollbar-edit.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/TaskForm.tsx"
+   ],
+   "dup": "VM-2529 asks for a safe outside click and Escape. This is another way to lose the form: the press is on the form's own scrollbar, and a question 'Discard?' there would still get in the way of scrolling. Headless browsers hide scrollbars, so the earlier rounds could not see it; here Chromium ran with them on. Seen 4 times at 1280x700, 1280x800, 1280x900 light and 1366x768 dark; MCP server, Add repo and Memory dialogs do not close.",
+   "not_duplicate": true
+  },
+  {
+   "id": "FL35",
+   "severity": "P3",
+   "title": "Share page: after 'SHO-3 was created, but its files were not attached' a corrected title or text is ignored: the next 'Create task draft' only attaches the file to the old task",
+   "screen": "Share to VibeMachine (/share)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "any",
+   "steps": "1. Share a text with a file, Create task draft. 2. The task is created but attaching the file fails (server error, connection lost). The page says 'SHO-3 was created, but its files were not attached (...) - try again.' 3. Correct the title and the text; all fields are still open. 4. Create task draft.",
+   "expected": "The corrections are saved, or the button says what it does now ('Attach the files to SHO-3') and the fields of the finished part are locked.",
+   "actual": "Only the file is sent. The task keeps the old title and text and opens as if all went well. With another project chosen in step 3 a second task is made there, and the first one stays in the first project's backlog without its file; nothing says so.",
+   "cause": "packages/web/src/pages/SharePage.tsx:134: created.current keeps the task of the first try, and with the same project the second try goes straight to the attachments, whatever the form holds by then. The form does not show that a task exists already.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/share-0.png",
+    ".playwright-mcp/hunt/shots/share-1.png",
+    ".playwright-mcp/hunt/shots/share-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/SharePage.tsx"
+   ],
+   "dup": "VM-2627 is another problem of this page (the project list that cannot be loaded). The failure of the attachment request was injected. Seen at 1280 light and 390 dark, each with its requests and the stored task read back.",
+   "not_duplicate": true
+  },
+  {
+   "id": "FL36",
+   "severity": "P3",
+   "title": "Attachments: a file with a Cyrillic or Chinese name loses its name, every one is shown as '<time>-attachment.pdf' and accented letters become '_'",
+   "screen": "Task page and drawer > Attachments (the same function names files in chats, Steer and forms)",
+   "steps": "1. Open a task, pick three files: 'Договор поставки.pdf', '設計図面.txt' and 'Договор возврата.pdf'. The chosen files show their names. 2. Press 'Attach 3'. 3. Repeat with 'Zeichnung größe.txt'.",
+   "expected": "The list, the download and the agent see the name the user gave, or at least one that tells the files apart.",
+   "actual": "The list shows '213059-attachment.pdf', '213059-attachment.txt' and '213059-attachment-2.pdf', and '213038-Zeichnung gr__e.txt'. The original names are stored nowhere, the tooltip and the download use the replaced one, so nobody can tell which contract is which.",
+   "cause": "packages/shared/src/schemas/attachment.ts:163 attachmentFileName() replaces everything outside A-Za-z0-9 ._()+,=@- and falls back to 'attachment'; packages/master/src/runs/attachments.ts:245 stores that as the artifact's name. SPEC section 10 asks for safe characters in the workspace path only. The code in chats, Steer and forms was only read.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/flows/att-names.png",
+    ".playwright-mcp/hunt/shots/flows/att-names-phone.png"
+   ],
+   "paths": [
+    "packages/shared/src/schemas/attachment.ts",
+    "packages/master/src/runs/attachments.ts",
+    "packages/web/src/pages/board/TaskAttachments.tsx"
+   ],
+   "dup": "No similar task.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "The similar tasks only share words such as file, name and attachment"
+  },
+  {
+   "id": "FL37",
+   "severity": "P2",
+   "title": "One tap deletes a task's attachment for good, without a question or Undo; the same for a push device and an ended provisioning session",
+   "screen": "Task page and drawer > Attachments; Integrations > Notifications > Web push",
+   "steps": "1. Attach a file to a task. 2. Press the bin beside it. 3. Integrations > Notifications > Web push: press the bin beside another device.",
+   "expected": "A dialog that names the file or device (DESIGN section 6: destructive actions confirm in a dialog naming the object), as for every other delete in the app, or an Undo.",
+   "actual": "The file is deleted at once and no text says so. Its content is removed from the store and neither the task's history nor Undo brings it back; the activity list only says 'artifact ... removed'. On the phone the bin stands right beside the link that downloads the file. A push device is removed the same way and can be added again only from that device. Each seen twice (1280 light, 390 dark).",
+   "cause": "packages/web/src/pages/board/TaskAttachments.tsx:125 (onRemove calls remove.mutate) and packages/web/src/pages/settings/NotificationsSettings.tsx:265; packages/master/src/artifacts/service.ts:227 deletes the stored file. The Delete button of an ended provisioning session (pages/provisions/ProvisionPages.tsx:592) has no question either; that one was only read.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/flows/att-names-phone.png",
+    ".playwright-mcp/hunt/shots/flows/push-before-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/TaskAttachments.tsx",
+    "packages/web/src/pages/settings/NotificationsSettings.tsx",
+    "packages/web/src/pages/provisions/ProvisionPages.tsx"
+   ],
+   "dup": "No similar task.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "The similar tasks only share words such as delete, file and Undo"
+  },
+  {
+   "id": "FL38",
+   "severity": "P2",
+   "title": "Pipeline editor: the step name field loses the focus after every letter, so a typed name keeps only its first letter",
+   "screen": "Automation > Pipelines > a pipeline or New pipeline > a step > Step name",
+   "steps": "1. Open a pipeline (or New pipeline) and open a step, or press 'Add step'. 2. Click into 'Step name'. 3. Type 'deploy' on the keyboard.",
+   "expected": "The name is 'step-3deploy' and the cursor stays in the field.",
+   "actual": "The name is 'step-3d'. The focus is on the page body after the first letter, every further letter needs a click into the field, and the lost letters go to the page's keyboard shortcuts. Seen in an existing pipeline at 1280 light ('one' + XYZ becomes 'oneX'), with a new step at 390 dark, and in New pipeline.",
+   "cause": "packages/web/src/pages/pipelines/PipelineEditor.tsx:853: the list item's key is `${i}-${s.name}` and the field in it edits s.name, so React builds the whole step anew on every letter. e2e/pipelines.spec.ts fills the field with fill(), which sets it in one step and does not notice.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/flows/step-name.png",
+    ".playwright-mcp/hunt/shots/flows/step-name-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/pipelines/PipelineEditor.tsx",
+    "e2e/pipelines.spec.ts"
+   ],
+   "dup": "VM-2617 (the editor rewrites other text fields while typing) and VM-2521 (work windows lose the focus) are other fields with other causes.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 3,
+   "not_duplicate": "VM-2617 is about values that are rewritten (2.05 becomes 25), VM-2521 about the time fields of the settings; here the list key of the step holds the edited name"
+  },
+  {
+   "id": "FL39",
+   "severity": "P3",
+   "title": "Command palette: the Enter that confirms Japanese or Chinese text already opens the selected result",
+   "screen": "Command palette (Ctrl+K) on every page",
+   "steps": "1. Press Ctrl+K. 2. Type with a Japanese or Chinese input method, for example 'せってい'. 3. Press Enter to accept the word the input method offers.",
+   "expected": "Enter ends the composition and the text stays in the field, as in the chat composer and the inbox discussion.",
+   "actual": "The palette closes and the search page opens with the unfinished text (/search?q=せってい; with 'bao' /search?q=bao). Seen twice with Chromium's own composition input; the key event had isComposing true and code 229. Not tried with a real input method.",
+   "cause": "packages/web/src/shell/CommandPalette.tsx:439: the Enter branch does not check e.nativeEvent.isComposing, as ui/composerKeys.ts:18 and pages/inbox/DiscussPanel.tsx:238 do. The chip fields in ui/SettingField.tsx:784 and :899 have no check either; those were only read.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/flows/ime-before.png",
+    ".playwright-mcp/hunt/shots/flows/ime-after.png"
+   ],
+   "paths": [
+    "packages/web/src/shell/CommandPalette.tsx",
+    "packages/web/src/ui/SettingField.tsx"
+   ],
+   "dup": "VM-2061 (done) is about finding Chinese words, not about the key.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "VM-2061 made search find Chinese and Japanese words; this is the Enter key during text composition"
+  },
+  {
+   "id": "FL40",
+   "severity": "P3",
+   "title": "Keyboard: dialogs whose first field takes the focus lose it on closing (New task, Edit task, Add secret, Create token, Add MCP server …), so the next Tab starts at the top of the page",
+   "screen": "Every dialog with an autofocus field: board > Task, task page > Edit task, Settings > Secrets (Add, Replace, Rename, Export), Settings > Tokens > Create token, Integrations > MCP > Add server",
+   "steps": "1. Settings > Secrets, move the focus to 'Add secret' with Tab, press Enter. 2. Press Escape (or Cancel). 3. Press Tab.",
+   "expected": "The focus is back on 'Add secret', as after closing the other dialogs (VM-2052), and Tab goes on from there.",
+   "actual": "The focus is on the page body, and Tab starts again at the first link of the page. A keyboard scan over the main screens opened about 80 dialogs and menus; the eight listed above lose the focus, dialogs without an autofocus field do not. Repeated by hand at 1280 light (Add server) and 390 dark (Add secret, Create token, New task, Edit task).",
+   "cause": "packages/web/src/ui/useModal.ts:73 openerOf(): it looks for the opener in an effect, but an autoFocus field has taken the focus by then, so document.activeElement and lastFocused (the focusin listener, line 62) are both inside the dialog. Both are thrown away and nothing is left to return to.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/flows/focus-lost-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/useModal.ts"
+   ],
+   "dup": "VM-2052 (done) added the focus return; it works only for dialogs without an autofocus field.",
+   "regression_of": "VM-2052",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "VM-2052 is done; this is the part of it that does not work. The others only share the word focus"
+  },
+  {
+   "id": "FL41",
+   "severity": "P2",
+   "title": "Chat request cards (form, questions, plan, text): everything typed or picked is lost when the chat is scrolled up, the page is left or reloaded",
+   "screen": "Controller chat and other chats with a pending request card",
+   "steps": "1. In a chat with about 100 or more rows the session sends a form (vibem chat request form ...). 2. Fill in 'Host name' and 'Notes'. 3. Scroll up to re-read what the session wrote, then scroll back down. Or: open Board and go back. Or: reload.",
+   "expected": "The typed values are still there, as the composer's text is (VM-83).",
+   "actual": "The form is empty again and picked answers are back at the recommended ones. Nothing says so. Seen with the form and the questions card; plan and text cards keep their state the same way (read in the code). Seen at 1280 light and 390 dark by scrolling, and at 1280 light by leaving the page and by reloading.",
+   "cause": "The drafts live only in component state (FormRequestCard.tsx PendingForm values/files, QuestionsRequestCard.tsx state, PlanRequestCard.tsx state, ChatRequestCard.tsx text), and VirtualList.tsx unmounts rows outside the viewport. The composer keeps its text with ui/drafts.ts; the cards do not.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p12-form-typed.png",
+    ".playwright-mcp/hunt/shots/p12-form-scrolled.png",
+    ".playwright-mcp/hunt/shots/p12-form-back.png",
+    ".playwright-mcp/hunt/shots/p12-form390-typed.png",
+    ".playwright-mcp/hunt/shots/p12-form390-back.png"
+   ],
+   "paths": [
+    "packages/web/src/transcript/FormRequestCard.tsx",
+    "packages/web/src/transcript/QuestionsRequestCard.tsx",
+    "packages/web/src/transcript/PlanRequestCard.tsx",
+    "packages/web/src/transcript/ChatRequestCard.tsx"
+   ],
+   "dup": "Same class as VM-2585 and VM-2588 (typed text lost), but another place and another trigger (scrolling).",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "Other tasks only share words; no open task covers the request cards of a chat"
+  },
+  {
+   "id": "FL42",
+   "severity": "P2",
+   "title": "Chat questions card: moving through it with Tab clears the chosen answer, and Submit then sends the question as unanswered",
+   "screen": "Controller chat, Needs me: a pending 'questions' request with a single-choice question",
+   "steps": "1. The session asks one question with options (vibem chat request questions ...). 2. Pick 'Postgres'. 3. Press Tab twice to reach Submit answer, press Enter.",
+   "expected": "Focus passes the 'Other' field, 'Postgres' stays chosen and is sent.",
+   "actual": "On the first Tab the choice jumps to 'Other' with an empty text and the counter falls from '1 of 1 answered' to '0 of 1 answered'. Submit stays enabled and sends {\"answers\":{}}: the session is told the question was not answered. A click into the 'Other' field by mistake does the same, and a preselected recommended answer is lost the same way.",
+   "cause": "QuestionsRequestCard.tsx:255: the Other input calls setOther(true) on focus, and setOther() (line 174) empties 'selected' for a single choice. Typing (onChange, line 256) already switches to Other, so the focus handler is not needed.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p12-q-before.png",
+    ".playwright-mcp/hunt/shots/p12-q-after-tab.png",
+    ".playwright-mcp/hunt/shots/p12-q1-before.png",
+    ".playwright-mcp/hunt/shots/p12-q1-tab.png"
+   ],
+   "paths": [
+    "packages/web/src/transcript/QuestionsRequestCard.tsx"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "Other tasks only share words"
+  },
+  {
+   "id": "FL43",
+   "severity": "P3",
+   "title": "Chat: text typed in the composer while the answer of a request card is being sent is erased",
+   "screen": "Controller chat with a pending form, questions, plan, text or diff card",
+   "steps": "1. Type 'Note for this answer' in the composer. 2. Submit the card (the answer took 1.5 s in the test). 3. Keep typing in the composer meanwhile.",
+   "expected": "The note goes with the answer and what was typed after it stays.",
+   "actual": "The answer carries only the first text as its note, then the whole composer is emptied, the new text too. The composer is not disabled while the answer is sent.",
+   "cause": "chatRequestParts.tsx:80 useRequestActions(): onSuccess calls composer.clear(), and ControllerChat.tsx:597 clear() is setText(''), without comparing the text with the note that was sent.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p12-comp-during.png",
+    ".playwright-mcp/hunt/shots/p12-comp-after.png"
+   ],
+   "paths": [
+    "packages/web/src/transcript/chatRequestParts.tsx",
+    "packages/web/src/pages/controller/ControllerChat.tsx"
+   ],
+   "dup": "VM-2584 is the same pattern in the inbox discussion and the task notes; this is the third place, with its own code.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "VM-2584 names two other places and other files; this one is the note of a request card (VM-1417)"
+  },
+  {
+   "id": "FL44",
+   "severity": "P2",
+   "title": "Inbox bulk 'Accept recommended': the confirmation names one answer for all questions, although each gets its own (options with the same key)",
+   "screen": "Inbox (/inbox) > Select > Accept recommended",
+   "steps": "1. Have three questions whose recommended option has the key 'a' (as vibem ask --opt a=... makes them): 'Postgres', 'Yes, delete it for good', 'No, wait for the audit'. 2. Select, tick the three, Accept recommended.",
+   "expected": "The confirmation shows what each question will be answered with, or at least all three texts.",
+   "actual": "It says 'Questions 3 answered with No, wait for the audit'. Confirming answers the other two with 'Postgres' and 'Yes, delete it for good': the owner approves something the dialog did not say.",
+   "cause": "BulkBar.tsx:374 optionLabel(): it takes the label from the first item of the type that has an option with that key, and bulkSummary() (packages/shared/src/inbox-bulk.ts) groups by key only. Labels belong to an item, not to a type.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p12-bulk-bar.png",
+    ".playwright-mcp/hunt/shots/p12-bulk-confirm.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/inbox/BulkBar.tsx",
+    "packages/shared/src/inbox-bulk.ts"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "Other tasks only share words"
+  },
+  {
+   "id": "FL45",
+   "severity": "P3",
+   "title": "Inbox bulk 'Resolve': Retry after a failure sends the items again without the reason that was typed",
+   "screen": "Inbox (/inbox) > Select > Resolve...",
+   "steps": "1. Select three questions, Resolve..., type a reason, confirm. 2. The master answers that the items failed (injected in the test). 3. Press Retry in the result line.",
+   "expected": "The same reason goes with the second try.",
+   "actual": "The second POST /inbox/bulk has no reason: the items are resolved without the owner's note, and gated approvals and owner checks, which need one, are skipped.",
+   "cause": "BulkBar.tsx: the Retry button calls run(result.action, ids) without the third argument, and the kept result (InboxBulkResult) does not hold the reason.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p12-bulk-held.png",
+    ".playwright-mcp/hunt/shots/p12-bulk-failed.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/inbox/BulkBar.tsx"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "Other tasks only share words"
+  },
+  {
+   "id": "FL46",
+   "severity": "P2",
+   "title": "Phone inbox: pressing and holding in a card's note field (to paste or to move the cursor) starts selection mode and throws the note away",
+   "screen": "Inbox (/inbox) on a phone > Add note",
+   "steps": "1. On a phone open an inbox card, tap Add note and type something. 2. Press and hold inside the field, as for Paste.",
+   "expected": "The field keeps the long press for the phone's own text menu.",
+   "actual": "The inbox switches to 'Select' with this card ticked, the note field is gone, and after Done and Add note it is empty.",
+   "cause": "inbox/SwipeRow.tsx down(): the long-press timer starts for every touch inside the card, also on a textarea or input; only dialogs are left out (inOverlay()). Selection mode then unmounts the note field, whose text is component state.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p12-note-before.png",
+    ".playwright-mcp/hunt/shots/p12-note-longpress.png",
+    ".playwright-mcp/hunt/shots/p12-note-light-before.png",
+    ".playwright-mcp/hunt/shots/p12-note-light-after.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/inbox/SwipeRow.tsx",
+    "packages/web/src/pages/InboxPage.tsx"
+   ],
+   "dup": "None found. The touch was sent through Chromium's own input, not on a real phone.",
+   "viewports": [
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "Other tasks only share words"
+  },
+  {
+   "id": "FL47",
+   "severity": "P3",
+   "title": "Chat: while the owner edits a queued message, the message is delivered with its old text and the edit disappears without a word",
+   "screen": "Controller chat (and other chats): Queued > Edit queued message",
+   "steps": "1. While the agent works, send a message: it shows as Queued. 2. Edit it and take longer than the agent's turn. 3. The turn ends (in the test the list of messages was replaced by one that says 'delivered').",
+   "expected": "The typed text stays, with a word that the message has already gone out, and a way to send it as a new message or as an edit of the sent one.",
+   "actual": "The whole Queued block goes away together with the open text field. The agent got the old text, the new one is lost, nothing on the page says so.",
+   "cause": "transcript/QueuedInputs.tsx: QueuedItem keeps the draft in component state (editing) and QueuedInputs renders only messages in state 'queued', so the 4 s poll or the live event removes the open editor.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p12-queued-edit-1280.png",
+    ".playwright-mcp/hunt/shots/p12-queued-gone-1280.png",
+    ".playwright-mcp/hunt/shots/p12-queued-edit-390.png",
+    ".playwright-mcp/hunt/shots/p12-queued-gone-390.png"
+   ],
+   "paths": [
+    "packages/web/src/transcript/QueuedInputs.tsx"
+   ],
+   "dup": "VM-2631 is about waiting messages that are hidden while the session sleeps, not about an edit.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "VM-2631 and VM-2354 are about messages that are not shown or not acted on; this is a lost edit"
+  },
+  {
+   "id": "FL48",
+   "severity": "P2",
+   "title": "Pipelines list: a click on any text inside the Run, Test or Delete dialog opens the pipeline's page and closes the dialog, typed variables are lost",
+   "screen": "Pipelines (/pipelines) and project > Automation, a pipeline row",
+   "steps": "1. Press 'Run...' on a pipeline row (or the menu > Test... or Delete...). 2. Click the dialog's title or a line of its text.",
+   "expected": "Nothing happens, the dialog stays.",
+   "actual": "The page of the pipeline opens and the dialog is gone with what was typed in it. 12 of 12 tries: three dialogs, two pages, 1280 light and 390 dark. Only buttons, fields and labels inside the dialog are safe.",
+   "cause": "automations/AutomationRow.tsx renders the dialogs as children of the clickable row (rowProps on the li when 'opens' is set, PipelinesPage.tsx:166), and ui/rowlink.tsx rowClick() forwards every click that is not on a control to the row's link. A dialog is not in its INTERACTIVE list, and nothing marks it data-row-stop.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p12-row-dialog-Rundeployshop.png",
+    ".playwright-mcp/hunt/shots/p12-row-dialog-Delete.png",
+    ".playwright-mcp/hunt/shots/p12-row-dialog390-Rundeployshop.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/rowlink.tsx",
+    "packages/web/src/pages/automations/AutomationRow.tsx",
+    "packages/web/src/pages/pipelines/PipelinesPage.tsx"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "Other tasks only share words such as pipeline and dialog"
+  },
+  {
+   "id": "FL49",
+   "severity": "P2",
+   "title": "Needs me: after the last item of the filtered project is answered the page is blank, while its filter says 'Every project' and other projects still wait",
+   "screen": "Needs me (/needs-me), project filter",
+   "steps": "1. Needs me with items of several projects: pick a project that has one item in the project filter. 2. Answer that item.",
+   "expected": "The filter goes back to every project and shows the other items, or keeps the project's name and says that nothing waits there.",
+   "actual": "The card disappears and the page is empty, without a message. The head still says '6 owner actions across projects', the filter shows 'Every project', the only chip reads 'All 0', and the address still has ?project=<slug>. 'Every project' is already the shown choice, so picking it again should change nothing in a real browser (from how a select works, not tried by hand); picking another project first, or opening the page again from the menu, helps.",
+   "cause": "pages/NeedsMePage.tsx:144 to 160 builds the options from the items that are left (projectsOf(all)), so the select's value (?project) has no option any more and the browser shows the first one; the list stays filtered by the parameter, and the empty state is only shown when all.length is 0 (:181).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p13-needsme-blank-1280-3101.png",
+    ".playwright-mcp/hunt/shots/p13-needsme-blank-390-3102.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/NeedsMePage.tsx"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "Others only share the words filter, project and inbox"
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "FL50",
+   "title": "Flaky tests card: it says '2 quarantined' but neither shows them nor lets the owner lift a quarantine when the test is calm or not among the first ten",
+   "screen": "Project > Runs (/projects/shop/runs), Flaky tests card",
+   "steps": "1. Have 12 tests with flaky reports in the last 30 days, the twelfth quarantined, and one quarantined test whose last report is 45 days old. 2. Open Runs and the Flaky tests card.",
+   "expected": "Every quarantined test can be seen and its quarantine lifted, above all one that has been calm for weeks.",
+   "actual": "The head says '90 reports of 12 tests - 2 quarantined'. The list shows ten tests, none of them quarantined, without a word that there are more, and no 'Lift quarantine' button exists anywhere in the UI. Only the command vibem test quarantine --off is left. With no report in the last 30 days the list is empty although the head still counts the quarantined test (read).",
+   "cause": "pages/runs/FlakyTests.tsx: flakyWindow() keeps only tests reported in the window (line 53) and FlakyList cuts at FLAKY_TOP = 10 (line 144), while quarantined counts all records (line 60). SPEC asks for the ten most flaky tests and a toggle per test; it does not say how a quarantined test outside the list is lifted.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p14-flaky-desktop.png",
+    ".playwright-mcp/hunt/shots/p14-flaky-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/runs/FlakyTests.tsx"
+   ],
+   "dup": "None found. VM-1671 (done) built the card.",
+   "not_duplicate": "VM-1671 built the card; nothing on lifting"
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "FL51",
+   "title": "Automation: old links to Runbooks and links with #runbooks, #rules or #schedules open the page at its top instead of at the section",
+   "screen": "Project > Automation (/projects/shop/automation#runbooks)",
+   "steps": "1. Open /projects/shop/runbooks (the old address) or /projects/shop/automation#runbooks in a new tab.",
+   "expected": "The page scrolls to the Runbooks section.",
+   "actual": "The page stays at the top. The Runbooks section starts at 852 of 860 px at 1280 and at 942 of 844 px at 390, so it is out of view, and the page could have scrolled by 157 and 395 px. The message says that Runbooks moved to the Automation tab, but they are not to be seen.",
+   "cause": "pages/ProjectFrame.tsx:203: the scroll runs once, when the page is mounted and the lists above are still loading, so there is nothing to scroll yet. Nothing scrolls again when they arrive.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p14-runbooks-link-desktop.png",
+    ".playwright-mcp/hunt/shots/p14-runbooks-link-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/ProjectFrame.tsx"
+   ],
+   "dup": "None found. VM-1445 (done) built the page.",
+   "not_duplicate": "VM-1445 built the page; nothing on the anchors"
+  },
+  {
+   "severity": "P2",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "FL52",
+   "title": "Inbox: pressing the 'Owner checks' filter chip shows a glossary text instead of filtering; only the small count at its end filters",
+   "screen": "Inbox (/inbox), the type chips; on a phone the Filters sheet",
+   "steps": "1. Open the inbox in expert mode (on a phone press Filters). 2. Press the chip 'Owner checks' on its words.",
+   "expected": "The list shows only owner checks, as every other type chip does (Questions, Approvals, Health ...).",
+   "actual": "A hint opens ('An owner check asks you to confirm something ...') and the list does not change. At 390 px the first 100 of the chip's 121 px open the hint, only the count at the right end filters. At 1280 px the 82 px of the words do, the rest of the 121 px filters. With the keyboard the chip has two tab stops, one inside the other.",
+   "cause": "packages/web/src/pages/InboxPage.tsx:1122 puts <GlossaryTerm> (ui/Glossary.tsx:67, a <button> of its own that keeps the click) inside the <Chip> button. A button in a button is not valid HTML. Since commit 765f133a3 (VM-1753). It is the only chip that does it.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p15-owner-chip-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-owner-chip-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/InboxPage.tsx",
+    "packages/web/src/ui/Glossary.tsx"
+   ],
+   "dup": "None found. VM-1753 (done) brought the glossary hints."
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "FL53",
+   "title": "Stop run and Delete backup: a dialog that is opened again still shows the error of the last failed try",
+   "screen": "Run page > Stop; Settings > Updates & backups > Delete",
+   "steps": "1. Open a running run and press Stop, then Stop gracefully while the request fails (the test answered 500 'The node did not answer.'). 2. Press Cancel. 3. Press Stop again. The same with Delete on a backup.",
+   "expected": "The dialog opens clean: nothing has been tried yet.",
+   "actual": "The dialog opens with the old red error, as if stopping had just failed again. It stays until the next try. In Delete backup only Cancel leaves it; closing with Escape or the X clears it.",
+   "cause": "packages/web/src/pages/runs/RunStop.tsx: StopButton closes with setOpen(false) and never calls stop.reset(); StopControls has the same shape (read, not tried). packages/web/src/pages/settings/BackupsSettings.tsx:332: Cancel only calls setConfirming(false), onClose above it also calls remove.reset().",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p15-stop-error-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-stop-error-phone.png",
+    ".playwright-mcp/hunt/shots/p15-backup-error-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/runs/RunStop.tsx",
+    "packages/web/src/pages/settings/BackupsSettings.tsx"
+   ],
+   "dup": "VM-2590 has the same pattern in the API token dialogs; other places."
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "FL54",
+   "title": "Links in chat, inbox and task texts: an address with parentheses is cut and opens the wrong page, <https://...> is no link at all",
+   "screen": "Every text shown as Markdown: chats, inbox items, task descriptions, handoffs, memory (tried on a task page)",
+   "steps": "1. Give a task the description: [wiki](https://en.wikipedia.org/wiki/Foo_(bar)) and https://en.wikipedia.org/wiki/Foo_(bar) and <https://example.com/docs/one>. 2. Open the task and look at the links.",
+   "expected": "All three are links to the whole address, as on GitHub.",
+   "actual": "The first links to .../Foo_(bar and leaves a stray ')' in the text, the second links to .../Foo_ and leaves '(bar)' as text, so both open a page that does not exist. The third is plain text with its brackets and cannot be clicked. Also ***bold italic*** keeps one pair of asterisks.",
+   "cause": "packages/web/src/transcript/markdown.tsx:226 ends a link target at the first ')', :252 stops a bare address at any parenthesis, and there is no rule for <https://...>; :235 takes the first two of three asterisks.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p15-md-links-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-md-links-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/transcript/markdown.tsx"
+   ],
+   "dup": "None found."
+  },
+  {
+   "severity": "P2",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "FL55",
+   "title": "After an update of VibeMachine an open page reloads itself and throws away unsaved text in the pipeline editor, Rules, the skill editor and task notes, without asking",
+   "screen": "Project > Automation > a pipeline; Settings > Rules; Settings > Skills > New; a task page (note)",
+   "steps": "1. Open Settings > Rules and type a rule. 2. Click beside the field (or press a switch or a button of the page), so that the field has no focus. 3. The master is updated. The test changed only the build id in the answer of GET /api/v1/health. 4. Come back to the tab, or wait up to 2 minutes.",
+   "expected": "The page waits as VM-343 says ('no reload while the owner is editing'): the bar 'VibeMachine was updated - Reload' shows until the edit is saved or dropped.",
+   "actual": "The page reloads at once and the typed text is gone. No question, no bar. Seen in all four places on both masters. While the cursor is still in the field the reload does wait.",
+   "cause": "packages/web/src/lib/update.ts editInProgress(): an edit counts only inside [role=dialog] or [data-edit-scope], in a composer, or in the field that has the focus. [data-edit-scope] is set in one place only (pages/mcp/McpDrawer.tsx:200), so editors that are a page and no dialog are not known to it. The settings rows keep their draft in sessionStorage and survive.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p15-reload-before-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-reload-after-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-reload-before-phone.png",
+    ".playwright-mcp/hunt/shots/p15-reload-after-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/lib/update.ts",
+    "packages/web/src/pages/pipelines/PipelineEditor.tsx",
+    "packages/web/src/pages/prompts/RulesPanel.tsx",
+    "packages/web/src/pages/skills/SkillsPanel.tsx"
+   ],
+   "dup": "VM-343 (done) built the reload and its rule. VM-2588 and VM-2589 lose the same texts for other reasons (opening another section, a change elsewhere).",
+   "not_duplicate": "VM-343 built the reload; this is a gap in its rule"
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "FL56",
+   "title": "Attachments: one empty file blocks all picked files with 'Data: must not be empty.', which names no file, while the list shows it as '1 KB'",
+   "screen": "Task page and task drawer > Attach files",
+   "steps": "1. Pick three files on a task page, one of them empty (0 bytes). 2. Press 'Attach 3'. 3. Press it again.",
+   "expected": "The empty file is marked in the list with its name and a reason, as files of a wrong type or size are, and the others can be attached.",
+   "actual": "Nothing is attached. The line 'Data: must not be empty.' says neither which file is meant nor what to do. The list gives no hint either: the empty file and a file of 5 bytes both read '1 KB'. Every further press fails the same way.",
+   "cause": "packages/web/src/ui/Attachments.tsx takes the file without looking at its size, the size is rounded up to 1 KB, and all files go in one request (pages/board/TaskAttachments.tsx:98), which the master refuses as a whole. Chats, New task and notes use the same component (read, not tried).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p15-empty-file-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-empty-file-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/Attachments.tsx",
+    "packages/web/src/pages/board/TaskAttachments.tsx"
+   ],
+   "dup": "None found."
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "FL57",
+   "title": "Picture editor (Annotate): Escape does nothing, and a click beside it closes it and drops all marks without a question",
+   "screen": "Any attachment list with a picture > Annotate (tried on a task page)",
+   "steps": "1. Attach a picture and press its Annotate button. 2. Draw a rectangle. 3. Press Escape. 4. Click beside the dialog. 5. Open Annotate again.",
+   "expected": "Escape closes this dialog as it does every other one. Drawn marks are not lost without a question.",
+   "actual": "Escape does nothing, with and without marks. The click beside the dialog closes it at once, and all marks are gone when it is opened again.",
+   "cause": "packages/web/src/ui/AnnotateDialog.tsx:125: the wrapper stops every key event (onKeyDown={isolate}), so the Escape listener of the dialog on window (pages/controls.tsx:252) never gets it. onClose is passed to the dialog as it is, without a look at marks.length.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p15-annotate-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-annotate-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/AnnotateDialog.tsx"
+   ],
+   "dup": "VM-2585 lists other dialogs that lose what was typed; it does not name this one, and Escape does close those."
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "FL58",
+   "title": "Pipeline editor: one key press in a multi-line tag or commit message joins all its lines, and one in a JSON body turns the body into plain text without 'content-type: application/json'",
+   "screen": "Project > Automation > a pipeline > a git step (tag, merge, set version) and an HTTP step",
+   "steps": "1. Create a pipeline through the API or in the YAML view with a tag step whose message is 'Release 1', an empty line, '- first', '- second', and an HTTP step (POST) with the body {text: deployed}. 2. Open it in the form. 3. Type one character at the end of the message and a space at the end of the body, then Save.",
+   "expected": "The message keeps its lines. The body stays JSON, or the form says that it is sent as text.",
+   "actual": "The message is stored as 'Release 1- first- second!'. The body is stored as a string. Then the master no longer sets 'content-type: application/json' for it, so a service that asks for it (Discord, many webhooks) refuses the call. Every JSON body typed into the form is stored like this.",
+   "cause": "packages/web/src/pages/pipelines/PipelineEditor.tsx:1413: the message is a one-line <input>, which drops line breaks. :1385: the body object is shown with JSON.stringify and comes back as the raw text (parse={(x) => setT({ body: x })}). packages/master/src/pipelines/targets/http.ts:140 sets the header only for an object.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p15-pipe-msg-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-pipe-msg-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/pipelines/PipelineEditor.tsx"
+   ],
+   "dup": "VM-2617 (numbers, commits and variables with several lines), VM-2580 and VM-2582 are other fields of the same editor.",
+   "not_duplicate": "other fields and another cause than VM-2617, VM-2580 and VM-2582"
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "FL59",
+   "title": "Edit task: changing one acceptance criterion splits another one that has several lines into separate criteria",
+   "screen": "Task page or drawer > Edit",
+   "steps": "1. Let a run or the CLI create a task with the acceptance criteria 'One' + line break + 'sub line' and 'Two'. 2. Press Edit and type one character at the end of the acceptance field. 3. Save.",
+   "expected": "Two criteria, the second one changed.",
+   "actual": "Three criteria: 'One', 'sub line' and 'Two!'. Agents write such criteria with sub points. A change of another field (the title) keeps them.",
+   "cause": "packages/web/src/pages/board/model.ts:723 joins the criteria with line breaks for the text field and :773 takes every line of it as a criterion, so a line break inside a criterion cannot be told from the end of one.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p15-acc-split-desktop.png",
+    ".playwright-mcp/hunt/shots/p15-acc-split-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/model.ts",
+    "packages/web/src/pages/board/TaskForm.tsx"
+   ],
+   "dup": "VM-2586 has the same mistake for the arguments of an MCP server.",
+   "not_duplicate": "another form than VM-2586"
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "both",
+   "repro": 2,
+   "id": "FL60",
+   "title": "Dates and durations are written differently in a few places: 'Dec 15' beside '15 Dec' on Usage, '22/12/2026, 22:56:14' in tooltips, '1 min 60 s' in transcripts",
+   "screen": "Usage > Efficiency, Inbox (tooltips), Import a project, run transcript",
+   "steps": "1. Open Usage and compare the chart 'Per day' in Efficiency with the charts above it. 2. In the inbox hold the mouse over the age of an item. 3. Transcript: a group of tool calls that took 119.7 seconds (only read in the code).",
+   "expected": "One way to write dates and durations, as in the rest of the UI ('15 Dec', '22 Dec 2026, 20:55', '2 min').",
+   "actual": "Usage shows '15 Dec' and 'Dec 15' on one page. The tooltips of inbox items, answers, health, danger switches and the date in the import dialog follow the language of the browser with seconds, so an American browser shows 12/22/2026. The group header of the transcript rounds the seconds after the minutes are cut and can say '1 min 60 s' or '60 s'.",
+   "cause": "packages/web/src/pages/usage/EfficiencySection.tsx:58 uses en-US. toLocaleString() without a locale: InboxPage.tsx:1936 and 2757, inbox/InboxGroups.tsx:144, NodesPage.tsx:1332, ui/DangerSwitches.tsx:177, 194 and 204, ui/HealthStrip.tsx:53, projects/ProjectArchive.tsx:380. transcript/Transcript.tsx:689 rounds the seconds after Math.floor of the minutes.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p16-dates-desktop.png",
+    ".playwright-mcp/hunt/shots/p16-dates-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/usage/EfficiencySection.tsx",
+    "packages/web/src/transcript/Transcript.tsx",
+    "packages/web/src/pages/InboxPage.tsx",
+    "packages/web/src/ui/**"
+   ],
+   "dup": "vibem task similar found only finished cosmetics tasks."
+  },
+  {
+   "severity": "P2",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "both",
+   "repro": 2,
+   "id": "FL61",
+   "title": "Long chats lose the owner's messages: only the newest 200 of a session are shown, older ones vanish and only the agent's answers stay; chats lose their titles after 500 messages in the project",
+   "screen": "Controller chat, project chats, run page transcript (/controller, /projects/<slug>/controller)",
+   "steps": "1. Take a controller session with more than 200 messages from the owner or the system (the test wrote 230 run.input events into the database of the throwaway master). 2. Open the chat and scroll to its start. 3. For the titles: the project gets 500 newer messages, all chats and the controller together. Look at the Chats list.",
+   "expected": "Every message of the conversation is shown, or older ones load on demand as the transcript does. A chat keeps the title made from its first message.",
+   "actual": "The conversation starts with 'hunt message 31': the first 30 messages are gone without a word, and the counter says Messages 203. Answers of the agent from that time stay, so they answer nothing. The master's own messages to a controller (events, answers from the inbox) are run.input events too and use up the 200. In the Chats list 'Why does the checkout page reload twice ...' becomes 'Chat TK5FH4' once the project has 500 newer messages, even when all of them belong to the controller. The titles were seen at 1280 only.",
+   "cause": "The transcript lacks the owner's messages; the page merges them in from the activity log: packages/web/src/pages/controller/ControllerChat.tsx:1260 and packages/web/src/transcript/owner.ts:278 read limit 200 without following next_cursor, and pages/chats/ChatsPage.tsx:90 reads the newest 500 run.input events of the project for all titles. By the code they also disappear when activity.retention_days (180) removes the events.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p16-owner200-phone.png",
+    ".playwright-mcp/hunt/shots/p16-owner200-desktop.png",
+    ".playwright-mcp/hunt/shots/p16-chat-titles-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/transcript/owner.ts",
+    "packages/web/src/pages/controller/ControllerChat.tsx",
+    "packages/web/src/pages/chats/ChatsPage.tsx"
+   ],
+   "dup": "The class of VM-2537 (lists that stop at a fixed number of rows), but here a conversation loses its content.",
+   "not_duplicate": "VM-2537 names lists; this is the text of a conversation and needs another fix"
+  },
+  {
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "severity": "P3",
+   "id": "FL62",
+   "title": "Pipeline trigger 'Milestone done': a milestone given by its title or in lower case is saved without a word, and the pipeline then never starts",
+   "screen": "Project > Automation > a pipeline > Triggers",
+   "steps": "1. A project has the milestone M7 'Beta ready'. 2. Automation > Pipeline, trigger 'Milestone done', type 'Beta ready' (or 'm7') into the milestone field, Create. 3. Finish the milestone: all tasks done, acceptance passed. 4. Look at the pipelines list.",
+   "expected": "The pipeline starts, as the 'Task status' trigger with the same milestone field does for a title and for any case; or Create says that no such milestone exists, as it does for an unknown repo.",
+   "actual": "It is saved without a hint and the list reads 'milestone Beta ready done' and 'milestone m7 done', but both stay at 'never run'. A pipeline with exactly 'M7' ran. A milestone that does not exist (M99) is taken as well.",
+   "cause": "packages/master/src/pipelines/service.ts:929 compares the text with data.key, data.title and data.id of the event exactly, but the milestone.done event has no title (packages/master/src/milestones/service.ts:153 sends id, key, progress) and the case is not ignored. The task trigger does both right (taskMilestoneMatches, service.ts:973, VM-2020). The trigger check (service.ts:460-483) looks at repo, secret and cron, not at the milestone.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p17-ms-list-desktop.png",
+    ".playwright-mcp/hunt/shots/p17-ms-list-phone.png",
+    ".playwright-mcp/hunt/shots/p17-ms-form-ui-title-desktop.png"
+   ],
+   "paths": [
+    "packages/master/src/pipelines/service.ts",
+    "packages/master/src/milestones/service.ts",
+    "packages/web/src/pages/pipelines/PipelineEditor.tsx"
+   ],
+   "dup": "VM-2020 fixed the milestone filter of the task trigger only.",
+   "not_duplicate": "VM-2020 fixed the task trigger; the milestone_done trigger has its own comparison"
+  },
+  {
+   "id": "FL63",
+   "severity": "P2",
+   "mode": "both",
+   "title": "A machine that runs sessions without Docker (native install with the host runtime) is called broken: 'runs cannot start there', and 'Start the first run' stays disabled for ever",
+   "screen": "Dashboard > Get to the first run, setup wizard > Ready check, Nodes, node page, Settings > Diagnostics",
+   "steps": "1. Install natively on a machine without Docker as docs/INSTALL-NATIVE.md describes (--no-docker --user root --allow-root-runs); its node reports docker_ok false and the runtimes docker and host. 2. Add an account, a project whose development runs use the host runtime (runtime.dev: host) and a ready task. 3. Open the Dashboard and look at the ready check. 4. Open Nodes and the node page.",
+   "expected": "A machine whose runs can start on the host runtime counts as ready, and the first run can be started from the card. Docker is named as missing only where a run needs it.",
+   "actual": "The card contradicts itself: 'Node ready' is red with 'Docker on bare-metal is not running: runs cannot start there.', and three rows below 'Run can start' is green with 'dev run on bare-metal with claude'. The summary says '1 missing' and 'Start the first run' is disabled; nothing on this machine can ever make it green. The node carries a red 'docker down' pill and the error 'Docker unavailable' for good, and the self-test reports an urgent failure 'Container runtime' in Needs me. The start preview of the master itself chooses this node without a complaint.",
+   "cause": "packages/web/src/pages/ReadyCheck.tsx:51 (nodeReady) and :87 look only at last_heartbeat.docker_ok and not at last_heartbeat.runtimes; canStart() then needs every row green. The master's own checks do the same: packages/master/src/nodes/problems.ts:314 (docker_unavailable) and packages/master/src/doctor/checks.ts:306 (node.runtime). packages/master/src/runs/placement.ts:171 looks at runtimes and accepts the node.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p18-nodocker-ready-desktop.png",
+    ".playwright-mcp/hunt/shots/p18-nodocker-ready-phone.png",
+    ".playwright-mcp/hunt/shots/p18-nodocker-node-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/ReadyCheck.tsx",
+    "packages/master/src/nodes/problems.ts",
+    "packages/master/src/doctor/checks.ts"
+   ],
+   "dup": "VM-2494 is about the clean-up of such a node, not about what the pages say.",
+   "not_duplicate": "VM-2494 is the start-up clean-up of the node; no task covers the ready check, the node problem and the self-test",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "repro": 2
+  },
+  {
+   "id": "FL64",
+   "severity": "P2",
+   "title": "Inbox on a phone: an answer given on a card is not sent when the app is left within 5 seconds; the card already says 'Answered', but the question stays open",
+   "screen": "Inbox (list cards)",
+   "steps": "1. Open the inbox on a phone. 2. Tap an answer on a question card: the card says 'Answered A - Ship it - you - just now' with Undo for 5 seconds. 3. Within these seconds switch to another app or lock the phone, so that the system suspends the page and later ends it. 4. Look at the question on another device.",
+   "expected": "The answer is sent when the page is hidden, as message drafts are saved at that moment, so that what the card says is true.",
+   "actual": "No request is sent when the page is hidden or suspended. When the page is then ended the answer is gone and the item is still open without an answer, so the run that asked keeps waiting. If the page is only suspended, the timer that sends the answer cannot run before the owner comes back to the app.",
+   "cause": "packages/web/src/pages/inbox/pending.ts:167-170 sends held answers on beforeunload and pagehide only. A phone that suspends a page sends visibilitychange (hidden) and may end the page later without pagehide. packages/web/src/ui/drafts.ts:241-245 listens to visibilitychange for the same reason. The bulk answers (inbox/bulk-pending.ts:319-325, 10 seconds) have the same listeners; read only.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p18-held-phone.png",
+    ".playwright-mcp/hunt/shots/p18-held-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/inbox/pending.ts",
+    "packages/web/src/pages/inbox/bulk-pending.ts"
+   ],
+   "dup": "VM-1055 made the held send survive a closed tab and a reload. Test cause: the hidden state, the suspension and the end of the page were sent through Chromium's own controls, no real phone was used.",
+   "not_duplicate": "VM-1055 covers closing and reloading the page, not a suspended page",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
+  },
+  {
+   "id": "FL65",
+   "severity": "P3",
+   "title": "A project with more than 100 milestones: the newest ones are missing from the Milestones view and all pickers, and a task of such a milestone says 'Milestone: none'",
+   "screen": "Project > Board > Milestones, task page, New task",
+   "steps": "1. Give a project 105 milestones (M0 to M104) and put a task into M104. 2. Open Board > Milestones and scroll to the end. 3. Open the task's page. 4. Open New task and look at the milestone list.",
+   "expected": "All milestones, or a word that there are more and a way to them. A task never says that it has no milestone when it has one.",
+   "actual": "The view ends with M99, its head counts 100, and nothing says that five are missing. The task page says 'Milestone none' although the task is in M104, the card on the board has no milestone tag, and New task offers M99 as the last one. Finished milestones count too, so a project that has finished 100 milestones no longer shows the current one.",
+   "cause": "packages/web/src/pages/board/BoardPage.tsx:186 (useMilestones, used by the board, the task page, the Milestones view, lanes and the project page), pages/milestones/model.ts:291 and pages/ProjectsPage.tsx:103 read one page with limit 100 and ignore next_cursor.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p18-ms-list-desktop.png",
+    ".playwright-mcp/hunt/shots/p18-ms-task-desktop.png",
+    ".playwright-mcp/hunt/shots/p18-ms-list-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/BoardPage.tsx",
+    "packages/web/src/pages/milestones/model.ts",
+    "packages/web/src/pages/ProjectsPage.tsx"
+   ],
+   "dup": "VM-2537 and VM-2696 are other lists with a fixed limit; neither names milestones.",
+   "not_duplicate": "VM-2537 is History, Jobs and lists of runs; milestones have their own query and make a task say something false",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
+  },
+  {
+   "id": "FL66",
+   "severity": "P3",
+   "title": "Delete project: the dialog goes on saying '1 run still live - stop it before deleting' after the run has ended, and 'Delete project' stays disabled until the dialog is opened again",
+   "screen": "Project > Settings > Danger zone > Delete project",
+   "steps": "1. Open Delete project while a run of the project is live: the dialog says '1 run still live - stop it before deleting.' 2. Stop the run (in another tab, on another device, or let it end). 3. Go back to the dialog and type the slug.",
+   "expected": "The dialog notices that no run is live any more and lets the owner go on, as it asked for exactly that.",
+   "actual": "The master answers live_runs 0, but the red line stays and 'Delete project' is disabled with the right slug typed. Nothing says that the dialog has to be closed and opened again.",
+   "cause": "packages/web/src/pages/settings/DeleteProject.tsx:61 reads the deletion plan once, under the key ['projects', id, 'deletion-plan']; the events of runs refresh only lists that begin with 'runs', and the query has no refetchInterval.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p18-delete-live-desktop.png",
+    ".playwright-mcp/hunt/shots/p18-delete-live-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/DeleteProject.tsx"
+   ],
+   "dup": "VM-427 is a done cosmetics task on the same dialog.",
+   "not_duplicate": "VM-427 is done and was about looks",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
+  },
+  {
+   "id": "FL67",
+   "severity": "P2",
+   "title": "iPhone (Safari): 'Attach files' and 'Attach a photo' in an empty chat box do nothing, the buttons vanish under the finger, so a picture can only be attached after typing something",
+   "screen": "Every chat box on a phone: project controller chat, Global controller, run page (Steer), project Chats",
+   "viewports": [
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "both",
+   "steps": "1. Open a chat on an iPhone (390 px). The box is one line: + · text · send. 2. Tap +: the box opens and shows Attach files and Attach a photo. 3. Without typing, tap either of them.",
+   "expected": "The file or photo picker opens, as in Chrome.",
+   "actual": "No picker opens. The box folds back to one line and the tapped button is gone before the tap is finished. Seen with both buttons on four chat pages, in WebKit 27.2 (dark) and in Chromium (light), each with Safari's focus rule added by a script; in Chromium without that rule the picker opens. After a letter is typed the box stays open and attaching works. Not tried on a real iPhone.",
+   "cause": "packages/web/src/ui/Composer.tsx:226: onBlur sets focused to false when relatedTarget is outside the form, and compact (line 217) then removes AttachButtons (line 283). Safari does not focus a button on click: WebKit's HTMLFormControlElement::isMouseFocusable() is false outside its Linux ports, and EventHandler.cpp takes the focus away from the text field on mousedown ('Remove focus from the currently focused element when a link or button is clicked'), so relatedTarget is null and the box folds before the click. The + button of the same box already prevents this with onMouseDown preventDefault. The other buttons of the opened bar (the slot 'right') have the same problem; only read.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/composer-open-wk.png",
+    ".playwright-mcp/hunt/shots/composer-tapped-wk.png",
+    ".playwright-mcp/hunt/shots/att-after-a.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/Composer.tsx",
+    "packages/web/src/ui/Attachments.tsx"
+   ],
+   "repro": 2
+  },
+  {
+   "id": "FL68",
+   "severity": "P3",
+   "title": "Workshop, simple mode: the 'More actions' menu does not close on a click beside it and even stays open when another tab of the project is opened",
+   "screen": "Workshop project, header (/projects/<workshop>), simple mode",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "simple",
+   "steps": "1. Simple mode, open a workshop. 2. Click ⋯ (More actions). 3. Click anywhere beside the menu. 4. Open the tab Memory or Chats.",
+   "expected": "The menu closes on a click beside it, as every other menu does, and when the page changes.",
+   "actual": "The menu stays over the page after the click and is still open on the other tab. After the click Escape does not close it either; only ⋯ itself or its one entry does. Escape works while the focus is still in the menu.",
+   "cause": "packages/web/src/pages/ProjectPage.tsx:1142 (PromoteButton with menu): only the ⋯ button has an onBlur handler. When the menu opens, ui/ariaKeys.ts focusOpened moves the focus to the first entry, which has none, so leaving the entry closes nothing; there is no listener for a click outside.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/ws-menu-a.png",
+    ".playwright-mcp/hunt/shots/ws-menu2-b.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/ProjectPage.tsx"
+   ],
+   "repro": 2
+  },
+  {
+   "id": "FL69",
+   "severity": "P2",
+   "title": "Phone: the Back button or gesture never closes an open dialog, menu or sheet, it leaves the page; a half-written new task, schedule or secret is lost without a question",
+   "screen": "Every dialog, sheet and phone menu (New task, Edit task, Add schedule, Add secret, Project menu, section list, Filters, inbox Reject)",
+   "viewports": [
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "both",
+   "steps": "1. On a phone, open the dashboard, then the board of a project. 2. Press + Task and type a title. 3. Go back with the phone's Back button or gesture. The same with the Project menu, the list of sections or Filters.",
+   "expected": "Back closes what lies on top and the board stays, as it does for the task sheet (its address has ?task=). A dialog with typed text asks first or keeps the text.",
+   "actual": "The page below goes back to the dashboard and the dialog disappears with everything typed in it, without a question. Seen for nine overlays on two masters (390 light and dark), in Chromium with its own history; only the task sheet closes on Back. The full-screen phone sheets look like pages of their own, so Back is the obvious way out. Not tried on a real phone.",
+   "cause": "packages/web/src/pages/controls.tsx:226 Dialog and packages/web/src/ui/Sheet.tsx:21 Sheet are open only in React state; nothing adds a history entry when they open and nothing in packages/web/src listens to popstate or blocks the navigation. Board's New task has ?new=1 only when it is opened by a link.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/back-1-new-task-b.png",
+    ".playwright-mcp/hunt/shots/back-2-b.png",
+    ".playwright-mcp/hunt/shots/back-1-section-sheet-a.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/controls.tsx",
+    "packages/web/src/ui/Sheet.tsx",
+    "packages/web/src/ui/useModal.ts"
+   ],
+   "repro": 2,
+   "dup": "VM-2529 (a click beside New task or Escape) and VM-2585 (the same for other dialogs) lose the text in another way; VM-2685 is about editors on a page, not dialogs. DESIGN and SPEC say nothing about Back and dialogs."
+  },
+  {
+   "id": "FL70",
+   "severity": "P3",
+   "title": "Archived project: its page still announces work ('Dev phase · 1 h 3 min of 4 h: more dev work', schedules 'next Wed 23 Dec, 03:00' and switched on), although nothing starts there",
+   "screen": "Project header, Automation tab and Controller chat of an archived project",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. A project with schedules and an open dev phase (the seeded Shop). 2. Archive it. 3. Open its Automation tab. 4. Open the Controller tab and send a message.",
+   "expected": "The page says that the project is archived and that nothing starts until it is unarchived: no dev phase, no next time. The chat says so before a message is typed, with the word of the button.",
+   "actual": "The header still says 'Dev phase · 1 h 3 min of 4 h: more dev work' (phone: 'dev phase' in the status row) beside the badge 'archived'. Both schedules show a next date and a switch that is on; only pressing Run explains it ('skipped · the project is archived'). The chat box invites 'Message the controller' and refuses after Send with 'Project shop is archived; resume it before starting runs.', but no button is called Resume: it is Unarchive.",
+   "cause": "packages/web/src/pages/ProjectStatus.tsx:35 takes the phase text whenever the master still has a cycle for the project and does not look at project.status; packages/web/src/pages/automations/SchedulesSection.tsx shows next_run_at of every enabled schedule in the same way (SPEC, project status: archived and done projects start nothing). The word 'resume' comes from the master's refusal in runs/service.ts.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/arch-sched-a.png",
+    ".playwright-mcp/hunt/shots/arch-sched-b.png",
+    ".playwright-mcp/hunt/shots/arch-chat-b.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/ProjectStatus.tsx",
+    "packages/web/src/pages/automations/SchedulesSection.tsx",
+    "packages/web/src/pages/controller/ControllerChat.tsx"
+   ],
+   "repro": 2,
+   "dup": "VM-2600 is about a project in the trash, which has no badge at all."
+  },
+  {
+   "id": "FL71",
+   "severity": "P3",
+   "title": "Share to VibeMachine (installed app on a phone): of more than 10 shared photos only the first 10 arrive, and nothing says that the rest is missing",
+   "screen": "Share page (/share) after sharing files from another app",
+   "viewports": [
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "both",
+   "steps": "1. Install the app on an Android phone. 2. In the gallery select 14 photos, Share, VibeMachine. (Here: the same POST /share that the phone sends, with 14 files, answered by the real service worker.)",
+   "expected": "All files up to the configured limit arrive, or the page says how many were left out, as the chat box does ('At most 10 attachments per message.').",
+   "actual": "The page says '10 attached' and lists photo-1 to photo-10. The other four are gone without a word. Raising the setting for files per message (up to 20) changes nothing, because the number is fixed in the worker (only read). Not tried from a real gallery.",
+   "cause": "packages/web/public/sw.js:23 SHARE_MAX_FILES = 10 and line 117: share() cuts the list with slice() and keeps neither the number nor the names of the dropped files, so SharePage cannot tell. Empty files are filtered out the same way on line 116 (only read).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/share-many-a.png",
+    ".playwright-mcp/hunt/shots/share-many-b.png"
+   ],
+   "paths": [
+    "packages/web/public/sw.js",
+    "packages/web/src/lib/share.ts",
+    "packages/web/src/pages/SharePage.tsx"
+   ],
+   "repro": 2
+  },
+  {
+   "id": "FL72",
+   "severity": "P3",
+   "title": "Texts of agents (task, chat, inbox): path globs lose their stars, 'src/** and docs/**' reads 'src/ and docs/'; ***bold italic*** leaves loose stars, an image shows as '!' and a link",
+   "screen": "Every place that renders Markdown: task description and handoff, chat, inbox, memory",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "both",
+   "steps": "1. Create a task with the description: Only src/** and docs/** may change, never test/**. 2. Open the task. 3. The same with '***Important:*** keep the *old* name.' and '![Checkout page](https://example.com/checkout.png)'.",
+   "expected": "The globs are shown as written (in CommonMark ** before a space opens no bold text). ***Important:*** is bold and italic. An image is shown, or a link without the '!'.",
+   "actual": "'Only src/ and docs/ may change, never test/**.' with ' and docs/' in bold: two globs lost their stars, so the sentence names other paths than the agent wrote. '***Important:***' gives a bold '*Important:' and a loose '*'; when a single star follows later in the line, the text up to it turns italic and that star is gone ('2*3*4 = 24' became '23*4 = 24'). The image is '!' and a link. Also raw: ~~struck~~ text and entities such as &lt;b&gt;, which the renderer does not list as supported. Inside backticks everything is right.",
+   "cause": "packages/web/src/transcript/markdown.tsx:235 (parseInline): '**' opens bold without checking that a non-space follows, and closes at the next '**' wherever it stands; three stars are not handled, so indexOf finds the first two of the closing three. There is no case for '![', so '!' stays text and the rest becomes a link (line 225).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/md3-a.png",
+    ".playwright-mcp/hunt/shots/md3-b.png",
+    ".playwright-mcp/hunt/shots/md-a.png"
+   ],
+   "paths": [
+    "packages/web/src/transcript/markdown.tsx"
+   ],
+   "repro": 2,
+   "dup": "VM-2680 is about bare addresses in the same renderer (another rule)."
+  },
+  {
+   "id": "FL73",
+   "severity": "P2",
+   "title": "Task with more than 200 files: the oldest ones are missing, first of all the owner's own attachment; the header says 'Attachments 200', and the board card loses its attachment marker",
+   "screen": "Task drawer and page (Attachments, before/after shots), board cards",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "both",
+   "steps": "1. Attach a mockup to a task (drawer, Attachments). 2. Let runs add 230 screenshots to the same task (in the test: rows in the test database; the UI hunts of this project had more than that). 3. Open the task. 4. Let the runs of the project add screenshots until it has more than 500, open the board.",
+   "expected": "The files the owner attached are always there. The number counts all files, or the list says that it shows the newest 200 and offers the rest.",
+   "actual": "The drawer shows 200 of 231 files, says 'Attachments 200' and starts with the runs' files. The owner's mockup, which stood in a group of its own before, is gone without a word; it cannot be opened or deleted there. GET /tasks/:id/attachments does return a next_cursor. After the project's 500th newer screenshot the board card no longer shows '1 attachment' either (seen at 1280; the marker did not show at 390 before).",
+   "cause": "packages/web/src/pages/board/TaskAttachments.tsx:91 reads one page (limit 200, newest first; the order is set in packages/master/src/api/artifacts.ts:156) and ignores next_cursor, so what falls out is the oldest, which is what the owner attached when writing the task. The same read feeds the before/after shots (board/UiShots.tsx:65) and DesignScreens.tsx:33. The marker counts the newest 500 screenshots and files of the whole project, runs' files included (TaskAttachments.tsx:43), and then keeps only those without a run.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/att-drawer-desktop.png",
+    ".playwright-mcp/hunt/shots/att-drawer-phone.png",
+    ".playwright-mcp/hunt/shots/att0-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/TaskAttachments.tsx",
+    "packages/web/src/pages/board/UiShots.tsx",
+    "packages/web/src/pages/DesignScreens.tsx"
+   ],
+   "repro": 2,
+   "dup": "VM-2537 (History, Jobs) and VM-2707 (milestones) are other lists with a fixed limit; this one hides the owner's own files."
+  },
+  {
+   "id": "FL74",
+   "severity": "P2",
+   "title": "Board and task: Block or Reject with a typed note closes the dialog before the master answered; when the task changed meanwhile ('Stale version') or the connection failed, the note is gone",
+   "screen": "Task drawer and task page (Block, Reject), board (drop on Blocked)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Open a ready task, Block, type a note of a sentence or two. 2. Let the task change between the click and the answer (in the test a priority change through the API; in use a run or the controller writes to the task), or cut the connection. 3. Press Block. 4. Open the dialog again.",
+   "expected": "The dialog stays open with the note and shows the error, as other forms do; or the note is still there when the dialog is opened again.",
+   "actual": "The dialog is closed at once. The drawer says 'Stale version: expected 1, current is 2.' or 'The master is not reachable.', the task is still ready, and the dialog opens empty: the note has to be typed again. Seen with both causes at 1280 and with the version conflict at 390. For Reject the note is the handoff for the next run, usually the longest text of the three.",
+   "cause": "packages/web/src/pages/board/TaskDrawer.tsx:1540 (useTaskAct): onConfirm calls act.mutate() and setAsking(null) right after it, and the note lives in NotePrompt's own state, so it unmounts with the dialog. packages/web/src/pages/board/BoardPage.tsx:573 does the same for a card dropped on a column (only read).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/note2-before-desktop.png",
+    ".playwright-mcp/hunt/shots/note2-after-desktop.png",
+    ".playwright-mcp/hunt/shots/note2-after-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/TaskDrawer.tsx",
+    "packages/web/src/pages/board/BoardPage.tsx"
+   ],
+   "repro": 3,
+   "dup": "VM-2585 and VM-2657 are the inbox's reason dialogs (bulk and drawer); these are the board's, with their own code.",
+   "not_duplicate": true
+  },
+  {
+   "id": "FL75",
+   "severity": "P3",
+   "title": "Board: a card dropped on the free space of a column jumps back without a word; only the small 'Drop here' box or the cards at the top take it",
+   "screen": "Board, Kanban view",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. A ready task and an empty Done column. 2. Drag the card into the middle of the Done column (about 100 px below 'Drop here') and let go. 3. Drag it onto the 'Drop here' box.",
+   "expected": "The whole column takes the card, as the frame of the column suggests, or the page says why nothing happened.",
+   "actual": "Step 2: the card goes back to To do, the task stays ready, no message. Step 3 works. The column is 455 px high, the box 48 px. In a column with cards the same holds for everything below the last card. A collapsed column takes a drop anywhere on its strip. The same in Chromium, Firefox and WebKit.",
+   "cause": "packages/web/src/pages/board/BoardPage.tsx:1801: data-drop-zone sits on the <ul> of the cards (min-h-12, shrink-0), not on the scrolling column body around it (data-testid column-scroll), and the drag hook (packages/web/src/ui/dnd.ts) reports no hit outside of it. To do has two zones, so there the free space needs a rule (for example the nearest zone).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/dndb-chrome.png",
+    ".playwright-mcp/hunt/shots/dndc-chrome.png",
+    ".playwright-mcp/hunt/shots/dndb-webkit.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/BoardPage.tsx",
+    "packages/web/src/ui/dnd.ts"
+   ],
+   "repro": 3,
+   "dup": ""
+  },
+  {
+   "id": "FL76",
+   "severity": "P3",
+   "title": "New milestone: Enter pressed twice creates the milestone twice, because the form does not look whether a save is already running",
+   "screen": "Board > Milestones > New milestone",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Board, Milestones, New milestone. 2. Type a title. 3. Press Enter twice in quick succession (0.12 s apart in the test, with an answer that took 0.4 s).",
+   "expected": "One milestone. The button of the same dialog is disabled while it saves; Enter follows the same rule.",
+   "actual": "Two requests are sent and two milestones with the same title exist (0 before, 2 after, on both masters). There is no message.",
+   "cause": "packages/web/src/pages/milestones/MilestonesPage.tsx:628: submit() calls save.mutate() without a check of save.isPending; only the button has it, and the form also submits on Enter. The same is only read, not tried, in packages/web/src/pages/board/Lanes.tsx:730 (Open a lane) and packages/web/src/pages/provisions/AddNodeDialog.tsx:264 and :428 (join tokens). Other forms check it, for example AccountsPage.tsx and settings/VaultSettings.tsx.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/dbl-milestone-desktop.png",
+    ".playwright-mcp/hunt/shots/dbl-milestone-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/milestones/MilestonesPage.tsx",
+    "packages/web/src/pages/board/Lanes.tsx",
+    "packages/web/src/pages/provisions/AddNodeDialog.tsx"
+   ],
+   "repro": 2,
+   "dup": ""
+  },
+  {
+   "id": "FL77",
+   "severity": "P3",
+   "title": "A pipeline run that waits for approval and its inbox card do not lead to each other: the run page has only Cancel, the card shows the pipeline and the run as raw ids without a link",
+   "screen": "Inbox > a pipeline approval; Pipelines > a pipeline > its run",
+   "steps": "1. A pipeline with 'Approval' on and a trigger (here a schedule). 2. When it fires, open Pipelines > the pipeline > Runs > the run. 3. Open the approval 'Run pipeline every-minute?' in the inbox.",
+   "expected": "The waiting run says that it waits for your approval and links to the card. The card names the pipeline and links to the pipeline and to the run, as every other entity value (rule of VM-2156 in DESIGN.md).",
+   "actual": "The run page shows the pill 'waiting approval' and one button, Cancel; it does not say who has to approve or where. The card says 'gate pipeline', 'by pipeline:01MAG650PXN3H44XJ3C0QFEM3C' and 'run 01MAG6FH4EEMEFEBQJ8G7HH7G1, started by trigger:schedule' as plain text. There is no link at all in the card, so the definition and the earlier runs have to be looked up by hand before approving.",
+   "cause": "packages/web/src/pages/InboxPage.tsx:2348 CreatedBy links only run:<id>, a pipeline:<id> is printed as it is; packages/master/src/pipelines/executor.ts:508 writes the run id as text into the context; packages/web/src/pages/pipelines/PipelineRuns.tsx has no row for a waiting approval (only 'started by the owner' has one).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/appr-item-desktop.png",
+    ".playwright-mcp/hunt/shots/appr-item-phone.png",
+    ".playwright-mcp/hunt/shots/pl-wait-desktop.png",
+    ".playwright-mcp/hunt/shots/pl-wait-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/InboxPage.tsx",
+    "packages/web/src/pages/pipelines/PipelineRuns.tsx",
+    "packages/master/src/pipelines/executor.ts"
+   ],
+   "dup": "VM-1252 (done) added the row for runs started by the owner; VM-2156 (done) made entity values links, this card was left out.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
+  },
+  {
+   "id": "FL78",
+   "severity": "P2",
+   "title": "Pinning a project before the pinned list has loaded (slow link) or after its read failed deletes all other pins, on every device and without a word",
+   "screen": "Project header > Pin project; Projects > a project's menu > Pin project; sidebar > Pin",
+   "steps": "1. Pin three projects. 2. Open a fourth project (1280) or the Projects page (390) over a slow link, so that GET /preferences is still running (the test delayed it by 6 s). 3. Press 'Pin project'. 4. Read the pins again. Second way, seen at 1280: let GET /preferences fail (500) until the page gives up, let it work again, then press the pin button of a sidebar row.",
+   "expected": "The project is added to the pins that exist. While the pins are not known, the button waits or reads them first.",
+   "actual": "The stored list holds only the project that was just pinned: 3 pins became 1, on both masters. Nothing says so, and there is no undo. The pins are kept on the master, so they are gone on every device.",
+   "cause": "packages/web/src/ui/pins.ts:72 current() answers [] while the preferences are loading or failed; :78 toggle() then sends the whole list made from it. onMutate also cancels the running read (:44). CommandPalette.tsx:399 has the same fallback (only read).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/pins-slow-c-desktop.png",
+    ".playwright-mcp/hunt/shots/pins-slow-c-phone.png",
+    ".playwright-mcp/hunt/shots/pins-b-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/pins.ts",
+    "packages/web/src/shell/CommandPalette.tsx"
+   ],
+   "dup": "VM-2598 is about reordering pins by touch; no task names lost pins.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
+  },
+  {
+   "id": "FL79",
+   "severity": "P3",
+   "title": "Dashboard > Live runs: the time bar uses the global time limit, not the run's own, so a run at 130 of 480 min stands there as full ('130 of 120 min')",
+   "screen": "Dashboard > Live runs",
+   "steps": "1. Give a project its own 'Max run minutes' for dev runs (480 instead of 120). 2. Let one of its dev runs work for more than two hours (the test moved its start back and stamped the limit as the dispatcher does). 3. Compare the Dashboard with the run's page.",
+   "expected": "Both show the same share: 130 of 480 min, about a quarter.",
+   "actual": "The run page says '130 / 480 min'. The Dashboard's bar is full and in the warning colour, its label reads 'time used: 130 of 120 min'. With a project limit below the global one it is the other way round: a run about to end looks fresh.",
+   "cause": "packages/web/src/pages/DashboardPage.tsx:523 takes control.max_run_minutes, else the global config; the limit fixed at the start (stamps.max_run_minutes) is left out. The run page uses packages/web/src/pages/runs/model.ts:192, which has it (VM-171).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/dash-limit-desktop.png",
+    ".playwright-mcp/hunt/shots/dash-limit-run-desktop.png",
+    ".playwright-mcp/hunt/shots/dash-limit-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/DashboardPage.tsx"
+   ],
+   "dup": "VM-171 (done) fixed this for the run page only.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
+  },
+  {
+   "id": "FL80",
+   "severity": "P3",
+   "title": "Dashboard > Needs you: when only a chat request waits, the card says '1 open' and below it 'Nothing waits for you.'",
+   "screen": "Dashboard > Needs you",
+   "steps": "1. No open item in the inbox. 2. A controller asks something with a request card in its chat (questions). 3. Open the Dashboard.",
+   "expected": "The card lists the waiting request, as Needs me does, or at least does not say that nothing waits.",
+   "actual": "Head of the card: '1 open'. Its body: 'Nothing waits for you.' The number above says 'Needs you 1'. With inbox items open too, the requests are counted but never listed.",
+   "cause": "packages/web/src/pages/DashboardPage.tsx:738 decides from the inbox items only, while the count comes from the Needs me queue with chat requests (VM-2080).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/dash-needs-desktop.png",
+    ".playwright-mcp/hunt/shots/dash-needs-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/DashboardPage.tsx"
+   ],
+   "dup": "VM-2080 (done) made the counts equal; the body of the card was not changed.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
+  },
+  {
+   "id": "FL81",
+   "severity": "P3",
+   "title": "Dashboard > Needs you: when 'Got it' fails, the page says nothing; the reason is only in the button's tooltip, which a phone does not have",
+   "screen": "Dashboard > Needs you > a system health item",
+   "steps": "1. A system health item is open. 2. Press 'Got it' on the Dashboard while the master refuses the call (the test answered 500).",
+   "expected": "A visible error, as in the inbox.",
+   "actual": "The button shows '…' for a moment and then 'Got it' again. The text of the page is the same before and after. The error ('Database is locked.') is only the title of the button, so on a phone it cannot be read at all, and screen readers are told nothing.",
+   "cause": "packages/web/src/pages/DashboardPage.tsx:802 puts the error into title only.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/gotit-desktop.png",
+    ".playwright-mcp/hunt/shots/gotit-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/DashboardPage.tsx"
+   ],
+   "dup": "VM-447 (done) added the button; no open task names it.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
+  },
+  {
+   "id": "FL82",
+   "severity": "P3",
+   "title": "Board: a card loses its live mark (node, run, 'node offline') once 60 newer runs exist in the project, although its run still works; lanes then read 'open' or 'idle'",
+   "screen": "Project > Board (Kanban)",
+   "steps": "1. A task with a running dev run: its card has the coloured edge and the line 'dev run ...'. 2. 60 newer runs of the project end meanwhile (the test wrote 61 short test runs into the database). 3. Open the board.",
+   "expected": "The card keeps its live mark for as long as the run works.",
+   "actual": "The mark is gone at both widths, while the header of the same page still says 'Running: dev run'. A long dev run beside short test runs gets there within hours. The lanes read the same list for their live run, and 'Runs by lane' even cuts at 30 before it puts active runs first (both only read).",
+   "cause": "packages/web/src/pages/board/Lanes.tsx:119 useProjectRuns() reads the newest 60 runs of any status; :1466 slice(0, 30) stands before the sort. The Dashboard had the same bug (VM-695) and now asks for active runs. pages/runs/RunPage.tsx:82 looks for the retry of an out-of-memory run in the newest 25 runs, so an older run loses its 'retried as' link (only read).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/board-live-1-desktop.png",
+    ".playwright-mcp/hunt/shots/board-live-2-desktop.png",
+    ".playwright-mcp/hunt/shots/board-live-2-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/Lanes.tsx",
+    "packages/web/src/pages/runs/RunPage.tsx"
+   ],
+   "dup": "VM-2517 only shares the words 'Runs by lane' (its link opens a missing page). VM-695 (done) fixed it for the Dashboard only; VM-2696 and VM-2707 are other fixed limits.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": true
+  }
+ ],
+ "suspicions": [
+  {
+   "title": "Runbooks: an edit is refused after the runbook was started while the dialog was open (as FL3)",
+   "why_unconfirmed": "Only read: runbooks/service.ts:194 and 211 update the row when a run starts and ends; named in the task of FL3."
+  },
+  {
+   "title": "Workbench > Files: a refusal that starts with a path gets a capital letter ('Src is not a file.' for src), and a binary file reads '2.9 KB' in the head and '3 KB' in the body",
+   "why_unconfirmed": "Seen once each at 1280, cosmetic."
+  },
+  {
+   "title": "Workbench > Terminal: the provider account list offers accounts whose login is invalid, without a word",
+   "why_unconfirmed": "Seen once; it was not tried whether opening such a terminal says so."
+  },
+  {
+   "title": "Phone board: while a card is held over the status chips, the lifted card covers the chips, so the target cannot be read",
+   "why_unconfirmed": "Seen on one screenshot (390 dark); the drop itself was not finished on an allowed column."
+  },
+  {
+   "title": "Automation, 'Execution log: N today' counts the UTC day, so around local midnight it shows the day before or after",
+   "why_unconfirmed": "Only read: AutomationsPanel.tsx:72. The same line is in VM-2621 (it never counts more than 20)."
+  },
+  {
+   "title": "CSV exports have no byte order mark, so Excel on Windows may show Cyrillic and Chinese names garbled",
+   "why_unconfirmed": "Only read: ui/csv.tsx writes plain UTF-8. Excel was not available."
+  },
+  {
+   "title": "Chat, card of a followed job or run: Stop ends the run with one click, while the run page asks first",
+   "why_unconfirmed": "Only read: transcript/ProgressRequestCard.tsx. It may be intended; SPEC section 10 was not compared."
+  },
+  {
+   "title": "Chat, button of the waiting requests: its name reads '1 follow-ups armed, 1 requests open'",
+   "why_unconfirmed": "Only read: transcript/RequestsButton.tsx label. Cosmetic, also the tooltip."
+  },
+  {
+   "title": "iPhone: tapping almost any field zooms the page in, because its text is smaller than 16 px",
+   "why_unconfirmed": "Measured at 390 px on 26 pages: 105 of 108 fields have 12 to 14 px, only the chat box and a few others have 16 px (max-md:text-[16px]). That iOS Safari zooms in on such fields is known, but no iPhone was available."
+  },
+  {
+   "title": "Installed on an iPhone in the light theme, the clock and battery may be white on a light header",
+   "why_unconfirmed": "Only read: index.html sets the status bar style black-translucent without viewport-fit=cover. No iPhone was available."
+  },
+  {
+   "title": "Board > Lanes: after 'Close lane...' in the lane's settings drawer the drawer stays open and says 'Lane A is not open any more.' instead of closing",
+   "why_unconfirmed": "Only read: LanesTab.tsx LaneDrawer looks at the lane list from before the close, although its comment says that the drawer goes with the lane. Not tried."
+  },
+  {
+   "title": "Board > Lanes: the red error of a refused choice in a lane's menu stays over the page until the next choice works, with no way to close it",
+   "why_unconfirmed": "Only read: Lanes.tsx LaneMenu shows save.error in a floating box (the class of VM-2697). Not tried."
+  }
+ ],
+ "covered": [
+  "Memory (1280 light, partly 390 dark, expert): project state edit against a write from outside, new entry, delete by link, back; code read in full",
+  "Automation (1280 light, expert): schedule edit, fire while editing, rule, runbook and schedule dialogs closed with typed text; code of rules, schedules and runbooks read",
+  "Workbench > Files (1280 light, 390 dark): repo and source picker only; no node with a copy was joined, so tree, search, diff and viewer were not opened",
+  "Pipelines (1280 light, 390 dark): list, editor form and YAML view, conditions, variables, step env, Discard, broken YAML, switched-off pipeline",
+  "Sidebar projects (1280 light): context menu, pin, unpin, Alt+arrow order, All projects",
+  "Inbox: Discuss on a slow connection and closed with Escape (1280), reject with a reason that is too short and then accepted (390 light); the Mute menu was opened without a check of its result",
+  "Settings: Recent changes and Revert of one setting while another was changed through the API (1280 light): correct; skill editor with unsaved text",
+  "A failed background refresh (503 for 10 s) on 14 pages at 1280 light; Inbox kept its content",
+  "Fourth run (1280 light, expert): New workshop with a failing repo and with no ready node; pipeline Run dialog with lines it cannot read (noted on VM-2580); the run page while the first step runs",
+  "Fifth run (1280 light and dark, 390 dark, expert): pipeline run page with a failed step and rollback, rerun, cancel, Test dialog; runbook run with a missing input; milestone create, key check, reorder by mouse, keys and touch; ordered lane and pinned projects by touch; task delete; inbox swipe right with Undo and long press; workbench with a scripted run: tree, search, diff, big, binary, empty and non-Latin files, node shell, reload and exit of a terminal; project delete and restore; Usage, Dashboard, Automation and Activity in Los Angeles time",
+  "Sixth run (1280 light, expert): workshop promotion, project export and import as a new project, pipeline triggers (task verified and done), approval from the inbox, saving a pipeline with seven trigger types and rules (nothing lost)",
+  "Eighth run (1280 and 390, light and dark, expert): rule edit with commas and digits, typing in the pipeline editor, workshop start box, live limits, execution count, notes across tasks, a task with markup and Arabic or Japanese text, a runbook with an empty default, unknown addresses below each page",
+  "Ninth run (1280 and 390, light and dark, expert, with a replay node): rules on a real run, workshop chat and project controller with a second message, Stop, drafts across tabs, note into a dev run, inbox mute and unmute, import into an existing project (merge and replace), webhook and merge triggers, pressing Enter twice in the lane and milestone dialogs",
+  "Tenth run: Workbench > Files with a real node and a live run (1280 light): tree, big, long, binary, empty, non-Latin and missing files, diff with 30,000 lines, name filter, search in contents with a jump to line 29,999, downloads, switching the repository; a message to a chat whose node is gone is refused and the text stays",
+  "Eleventh run: typing with real key presses into about 590 fields of the screens and their New/Add/Edit dialogs (1280 light, expert); opening, tabbing through and closing about 80 dialogs and menus with the keyboard; attachments of a task (add, remove, non-Latin names); push devices",
+  "Twelfth run: chat request cards of every kind (form, questions, plan tried; the others read), bulk actions of the inbox, long press on a phone, queued messages, dialogs of pipeline rows (1280 light and 390 dark, expert)",
+  "Thirteenth run: Needs me with the project filter at both widths. Read: NeedsMePage, QuestionGroup, ReasonDialog, Confirmations, SessionMenu, Composer, AccountAddLogin, FirstProjectFields, ModelPicker, scheduler.",
+  "Fourteenth run: Runs tab, Flaky tests card with 13 seeded tests, and the old links into the Automation tab, both at 1280 light and 390 dark. Read: ProjectFrame, AuthGate, CycleMetrics, FlakyTests, ModelScorecard, Reviews, RepoAccess, UiShots, DesignScreens, activity, RunProfile, limitPace, commands, markdown, Transcript.",
+  "Fifteenth run, both masters (1280 light, 390 dark): reload after an update in five editors, a runbook from its form to its chat, a pipeline run on a node with Cancel and its page, type filter chips of the inbox, Stop dialog, attachments and Annotate; edit round trips (all fields set through the API, one changed in the form, then compared) of pipelines, runbooks, tasks and lanes",
+  "Sixteenth run: a controller chat with 230 and 530 owner messages, chat titles after 500 newer messages",
+  "Seventeenth run: 'Milestone done' trigger on a real milestone (exact key, lower case, title, unknown key), odd text in twelve add dialogs, over-long titles of tasks and milestones (taken)",
+  "Nineteenth run: phone Back with nine overlays open, an archived project, the share target with a real service worker, a Markdown sample, CSV files, two tabs",
+  "Twenty-second run: Dashboard cards (limits, Needs you, a failed 'Got it'), pins on a slow link and after a failed read, the live marks of the board with 61 newer runs, the sidebar's project menu by keyboard"
+ ],
+ "not_covered": [
+  "Runbook runs; workbench terminal, browser and containers with a live node (need Docker); workbench Files with a copy of a repo",
+  "Pipelines: tag, CI, milestone and schedule triggers that really fire",
+  "A message to a sleeping chat whose node is unreachable (the second way into FL29)",
+  "Undo of an attachment through History; simple mode of these pages",
+  "Fifteenth run: acceptance with several lines in the milestone form (only tried for tasks); the end of a pipeline step (the test node has no Docker, the step was cancelled)"
+ ]
+}

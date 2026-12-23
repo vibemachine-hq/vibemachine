@@ -100,6 +100,7 @@ import {
   variantProfile,
   type DesignVariant,
 } from './design-variants.js';
+import { subtaskSettled } from './review-gate.js';
 import type { EventBus } from '../events/bus.js';
 import { PermissionService } from '../auth/permissions.js';
 import { inboxRefLookup } from '../inbox/context.js';
@@ -370,6 +371,12 @@ const RUN_LOCKED_FIELDS = [
  * Tasks (SPEC §4.3): CRUD with dependency/parent/milestone validation, the status machine with role rules,
  * attempts → blocked, handoff, assumptions, bulk operations. Every change is a `task.*` event.
  */
+/** Fields of an older version to write back; the status moves through the actions instead. */
+export type TaskRestore = Omit<Parameters<Repositories['tasks']['update']>[1], 'status'>;
+
+/** Links tasks are about to get, by task id. */
+export type PlannedLinks = ReadonlyMap<string, Pick<Task, 'depends_on' | 'parent_id'>>;
+
 export class TaskService {
   constructor(private readonly opts: TaskServiceOptions) {}
 
@@ -841,7 +848,8 @@ export class TaskService {
       for (const id of ordered.ids) {
         if (!inScope(id)) continue;
         const t = repos.tasks.get(id);
-        if (!t || ['done', 'cancelled', 'verified'].includes(t.status) || !routed(t)) continue;
+        // Merge tasks are merge runs', never the lane's dev work.
+        if (!t || ['done', 'cancelled', 'verified'].includes(t.status) || t.type === 'merge') continue;
         if (this.openSubtasks(t).length > 0) continue; // a container: its subtasks follow it in the order
         if (t.status === 'review') {
           const why = merging?.get(t.id);
@@ -859,8 +867,14 @@ export class TaskService {
           found = t;
           break;
         }
+        // A task of another kind than the run's (VM-1839) keeps its place in the order: the lane's next run takes it.
+        const otherKind = t.status === 'ready' && !routed(t);
         held.push(
-          candidateIds.has(t.id) ? (blockedBy(t) ?? `${t.key} cannot be taken now`) : `${t.key} is ${t.status}`,
+          otherKind
+            ? `${t.key} is ${kindOfType(routes, t.type) ?? 'dev'} work and this run does ${kind} work: another run of the lane takes it`
+            : candidateIds.has(t.id)
+              ? (blockedBy(t) ?? `${t.key} cannot be taken now`)
+              : `${t.key} is ${t.status}`,
         );
         if (ordered.policy === 'stop') break;
       }
@@ -1357,6 +1371,18 @@ export class TaskService {
     // A merge task for a run's branch (VM-654): the run's tasks in review wait for it, as after a salvage (VM-528).
     if (task.type === 'merge') this.waitForMerge(task, who);
     return task;
+  }
+
+  /**
+   * After any move of a task, by an action or a status edit (VM-2241): a settled request releases its waiters, a
+   * cancelled merge task the tasks that wait for it.
+   */
+  private releaseHeld(task: Task, from: TaskStatus, note: string | undefined, who: TaskActor): void {
+    if (from === task.status) return;
+    if (task.type === 'request' && (task.status === 'done' || task.status === 'cancelled')) {
+      this.releaseWaiters(task, task.status, note, who);
+    }
+    if (task.type === 'merge' && task.status === 'cancelled') this.releaseCancelledMerge(task, who);
   }
 
   /**
@@ -1922,14 +1948,8 @@ export class TaskService {
         `${task.key} updated (${fields.join(', ')})${note ? `: ${note}` : ''}`,
         note ? { fields, note } : { fields },
       );
-      if (task.milestone_id && task.milestone_id !== updated.milestone_id) {
-        this.opts.milestoneTouched?.(task.milestone_id, who.actor);
-      }
     }
-    // Moved under a parent in review: the parent leaves review (task VM-247).
-    if (updated.parent_id && updated.parent_id !== task.parent_id) this.reopenParent(updated.parent_id, updated);
-    // Detached or moved away (VM-1312): the old parent completes when that was its last open subtask.
-    if (task.parent_id && updated.parent_id !== task.parent_id) this.settleParent(task.parent_id, updated, 'left');
+    this.afterMove(task, updated, who);
     // A design filed for a task later (or a task turned into a design for one) makes the asking task wait, as on
     // create (VM-544).
     if (
@@ -1941,6 +1961,60 @@ export class TaskService {
     }
     if (statusSet) return this.setStatus(updated, patch.status!, patch.reason!.trim(), who);
     return updated.type !== task.type ? this.handBackOnTypeChange(updated, task.type, who) : updated;
+  }
+
+  /** What the milestone and the parents a task left or joined need after a write of its links (edit or restore). */
+  private afterMove(before: Task, task: Task, who: TaskActor): void {
+    if (before.milestone_id && before.milestone_id !== task.milestone_id) {
+      this.opts.milestoneTouched?.(before.milestone_id, who.actor);
+    }
+    if (before.parent_id === task.parent_id) return;
+    // Moved under a parent in review: the parent leaves review (task VM-247).
+    if (task.parent_id) this.reopenParent(task.parent_id, task);
+    // Detached or moved away (VM-1312): the old parent completes when that was its last open subtask.
+    if (before.parent_id) this.settleParent(before.parent_id, task, 'moved');
+  }
+
+  /**
+   * Writes the fields of an older version back (history revert and undo, SPEC §17.18) by the rules of an edit
+   * (VM-2247). A link that no longer fits is left out and named in the summary: one to a deleted task or milestone, and
+   * one the tasks' present links do not allow (the task then keeps its present parent). `planned`: links of the tasks
+   * the same undo restores after this one, which count instead of their present ones.
+   */
+  restore(task: Task, values: TaskRestore, who: TaskActor, why: string, planned?: PlannedLinks): Task {
+    return this.atomic(() => {
+      const { depends_on, parent_id, milestone_id, ...fields } = values;
+      const links: Partial<Pick<Task, 'depends_on' | 'parent_id' | 'milestone_id'>> = {};
+      const left: string[] = [];
+      if (depends_on !== undefined) {
+        links.depends_on = depends_on.filter((id) => {
+          const dep = this.repos.tasks.get(id);
+          if (dep && !this.reaches([id], task.id, planned)) return true;
+          if (dep) left.push(`dependency ${dep.key}`);
+          return false;
+        });
+      }
+      if (parent_id !== undefined) {
+        const parent = parent_id ? this.repos.tasks.get(parent_id) : undefined;
+        const fits = (id: string | null) => !id || !this.isBelow(id, task.id, planned);
+        links.parent_id = parent?.id ?? null;
+        if (parent && !fits(parent.id)) {
+          left.push(`parent ${parent.key}`);
+          links.parent_id = fits(task.parent_id) ? task.parent_id : null;
+        }
+      }
+      if (milestone_id !== undefined) {
+        links.milestone_id = milestone_id && this.repos.milestones.get(milestone_id) ? milestone_id : null;
+      }
+      const updated = this.repos.tasks.update(task.id, { ...fields, ...links }) ?? task;
+      const note = left.length ? ` (left out, it would form a cycle: ${left.join(', ')})` : '';
+      this.publish('task.updated', updated, who, `${task.key} ${why}${note}`, {
+        fields: Object.keys(values),
+        reverted: true,
+      });
+      this.afterMove(task, updated, who);
+      return this.repos.tasks.get(task.id) ?? updated;
+    });
   }
 
   /**
@@ -2046,7 +2120,9 @@ export class TaskService {
             }),
           );
         }
-        return repos.tasks.update(task.id, base);
+        const next = repos.tasks.update(task.id, base);
+        // A move out of the filling work cycle leaves it, like an action's (VM-1607, VM-2241).
+        return next ? cycleMoved(repos, next, from, false) : next;
       }) ?? task;
     const resolved = this.resolveStaleItems(task, updated.status, created, false);
     const by = who.kind === 'owner' ? 'owner' : 'controller';
@@ -2056,9 +2132,7 @@ export class TaskService {
       to,
       note: reason,
     });
-    if (task.type === 'request' && (to === 'done' || to === 'cancelled')) {
-      this.releaseWaiters(updated, to, reason, who);
-    }
+    this.releaseHeld(updated, from, reason, who);
     this.announceItems(task, updated, who, created, resolved);
     if (updated.parent_id) this.settleParent(updated.parent_id, updated);
     this.steerHolders(updated, from, to, reason, by);
@@ -2102,6 +2176,9 @@ export class TaskService {
   }
 
   private doDelete(task: Task, who: TaskActor): void {
+    // Read before the delete: deleting an already settled subtask changes nothing for the parent.
+    const parent = task.parent_id ? this.repos.tasks.get(task.parent_id) : undefined;
+    const wasOpen = parent && !subtaskSettled(task.status, this.completeParentOn(parent.project_id));
     this.opts.db.transaction(() => {
       // Drop the task from other tasks' dependencies (they may live in other projects).
       for (const t of this.repos.tasks.dependents(task.id)) {
@@ -2121,6 +2198,8 @@ export class TaskService {
       data: { id: task.id, key: task.key },
     });
     if (deleted) this.repos.history?.linkEvent('task', task.id, deleted.seq);
+    // The third way an open subtask leaves its parent, next to detaching and moving (VM-2242).
+    if (parent && wasOpen) this.settleParent(parent.id, task, 'deleted');
     if (task.milestone_id) this.opts.milestoneTouched?.(task.milestone_id, who.actor);
     this.opts.taskSettled?.(task.project_id, who.actor);
   }
@@ -2475,20 +2554,18 @@ export class TaskService {
     const children = this.repos.tasks.children(task.id);
     // Most tasks have none: resolving the config for each candidate of tasks/next cost ~14 % of the call (VM-1213).
     if (!children.length) return children;
-    const settled: readonly string[] =
-      this.completeParentOn(task.project_id) === 'review'
-        ? ['done', 'cancelled', 'review', 'verified']
-        : ['done', 'cancelled'];
-    return children.filter((c) => !settled.includes(c.status));
+    const completeOn = this.completeParentOn(task.project_id);
+    return children.filter((c) => !subtaskSettled(c.status, completeOn));
   }
 
   /**
    * Completes a parent whose subtasks are all settled (task VM-108), inside the subtask's transaction: `done`, or
    * `review` when the parent has acceptance criteria of its own or parents complete on `review` (a test run then
    * verifies it). A parent without live subtasks (all cancelled) or already closed is left alone. Grandparents follow
-   * through the same path. `left`: `child` was detached or moved under another parent (VM-1312), not settled.
+   * through the same path. `left`: `child` was detached or moved under another parent (VM-1312), or deleted
+   * (VM-2242), not settled.
    */
-  private settleParent(parentId: string, child: Task, left?: 'left'): void {
+  private settleParent(parentId: string, child: Task, left?: 'moved' | 'deleted'): void {
     const parent = this.repos.tasks.get(parentId);
     if (parent && (parent.status === 'review' || parent.status === 'verified')) {
       this.reopenParent(parent.id, child);
@@ -2498,9 +2575,13 @@ export class TaskService {
     const live = this.repos.tasks.children(parent.id).filter((c) => c.status !== 'cancelled');
     if (!live.length || this.openSubtasks(parent).length) return;
     const ownWork = parent.acceptance.length > 0 || this.completeParentOn(parent.project_id) === 'review';
-    const last = left
-      ? `the last open one, ${child.key}, ${child.parent_id ? `moved under ${this.repos.tasks.get(child.parent_id)?.key ?? 'another task'}` : 'was detached'}`
-      : `last: ${child.key}`;
+    const how =
+      left === 'deleted'
+        ? 'was deleted'
+        : child.parent_id
+          ? `moved under ${this.repos.tasks.get(child.parent_id)?.key ?? 'another task'}`
+          : 'was detached';
+    const last = left ? `the last open one, ${child.key}, ${how}` : `last: ${child.key}`;
     const note = `All subtasks are ${ownWork ? 'settled' : 'done'} (${last}).`;
     this.doAct(parent, ownWork ? 'review' : 'done', SYSTEM, note, { force: true });
   }
@@ -2645,17 +2726,8 @@ export class TaskService {
       const why = note?.trim() || `${action} without a note`;
       this.steerHolders(updated, from, updated.status, why, who.kind === 'owner' ? 'owner' : 'controller', steered);
     }
-    if (
-      task.type === 'request' &&
-      from !== updated.status &&
-      (updated.status === 'done' || updated.status === 'cancelled')
-    ) {
-      this.releaseWaiters(updated, updated.status, note, who);
-    }
+    this.releaseHeld(updated, from, note, who);
     this.announceItems(task, updated, who, created, resolved);
-    if (updated.type === 'merge' && updated.status === 'cancelled' && from !== 'cancelled') {
-      this.releaseCancelledMerge(updated, who);
-    }
     if (action === 'review' && from !== updated.status && updated.for_task_id) this.reportFindings(updated, who);
     // The subtask's events come first, then its parent's completion (same transaction).
     if (settledParent) this.settleParent(settledParent, updated);
@@ -3332,8 +3404,8 @@ export class TaskService {
     return ids;
   }
 
-  /** Whether `target` is reachable from `start` along depends_on edges. */
-  private reaches(start: string[], target: string): boolean {
+  /** Whether `target` is reachable from `start` along depends_on edges (`planned` ones instead of a task's own). */
+  private reaches(start: string[], target: string, planned?: PlannedLinks): boolean {
     const seen = new Set<string>();
     let frontier = start;
     while (frontier.length > 0) {
@@ -3341,8 +3413,21 @@ export class TaskService {
       frontier.forEach((id) => seen.add(id));
       frontier = this.repos.tasks
         .getMany(frontier)
-        .flatMap((t) => t.depends_on)
+        .flatMap((t) => planned?.get(t.id)?.depends_on ?? t.depends_on)
         .filter((id) => !seen.has(id));
+    }
+    return false;
+  }
+
+  /** Whether `id` is `ancestor` or one of its descendants. Ends on stored parents that already form a loop, too. */
+  private isBelow(id: string, ancestor: string, planned?: PlannedLinks): boolean {
+    const seen = new Set<string>();
+    let cur: string | null | undefined = id;
+    while (cur && !seen.has(cur)) {
+      if (cur === ancestor) return true;
+      seen.add(cur);
+      const links: Pick<Task, 'parent_id'> | undefined = planned?.get(cur) ?? this.repos.tasks.get(cur);
+      cur = links?.parent_id;
     }
     return false;
   }
@@ -3359,14 +3444,8 @@ export class TaskService {
     if (!parent || parent.project_id !== projectId) {
       throw new HttpError(400, 'validation_failed', `parent ${ref.slice(0, 64)} is not a task of this project`);
     }
-    if (selfId) {
-      for (
-        let cur: Task | undefined = parent;
-        cur;
-        cur = cur.parent_id ? this.repos.tasks.get(cur.parent_id) : undefined
-      ) {
-        if (cur.id === selfId) throw new HttpError(400, 'validation_failed', 'parent would form a cycle');
-      }
+    if (selfId && this.isBelow(parent.id, selfId)) {
+      throw new HttpError(400, 'validation_failed', 'parent would form a cycle');
     }
     return parent.id;
   }

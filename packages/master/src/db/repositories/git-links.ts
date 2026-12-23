@@ -15,8 +15,9 @@ export interface GitLinkInput {
   task_ids?: string[];
   head?: string | null;
   base?: string | null;
-  seen?: { comment: number; review: number };
+  seen?: GitLink['seen'];
   author?: string | null;
+  author_id?: string | null;
   intake?: GitLinkIntake | null;
   intake_reason?: string | null;
   /** Issues: the task status already reported (a tracker's agreed status from the start, VM-846). */
@@ -49,6 +50,7 @@ export function gitLinkRepository({ db, newId, now }: RepoContext) {
           base: input.base ?? null,
           seen: input.seen ?? { comment: 0, review: 0 },
           author: input.author ?? null,
+          author_id: input.author_id ?? null,
           intake: input.intake ?? null,
           intake_reason: input.intake_reason ?? null,
           reported: input.reported ?? null,

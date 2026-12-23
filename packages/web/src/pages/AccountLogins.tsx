@@ -7,7 +7,7 @@
  * `account.login_failed` event arrives.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Account, AccountLoginPrompt, ActivityEvent, Node } from '@vibem/shared';
+import type { Account, AccountLoginCheckResult, AccountLoginPrompt, ActivityEvent, Node } from '@vibem/shared';
 import { Check, Copy, ExternalLink, LogIn, RotateCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api, errorMessage } from '../lib/api.js';
@@ -16,6 +16,7 @@ import { ago, fullTime } from '../ui/format.js';
 import { Card, CardHeader, Note, Pill, type Tone } from '../ui/kit.js';
 import { Button, Dialog } from './controls.js';
 import { AccountLabel } from '../ui/accountColors.js';
+import { MarkWorkingDialog } from './MarkWorkingDialog.js';
 
 /**
  * Whether an account has a confirmed login (VM-1855): a vault credential that is there and not refused, or a node login
@@ -27,6 +28,44 @@ export function loginConfirmed(
 ): boolean {
   if (a.secret) return !a.secret_missing && a.state !== 'invalid';
   return a.nodes.some((id) => a.node_states[id]?.state !== 'invalid');
+}
+
+/**
+ * Text of a login check under the account (VM-2209): one line, the worst outcome first. `failed` = a login was refused
+ * (it turned invalid; the account's state shows how to log in again).
+ */
+export function loginCheckOutcome(r: { checks: AccountLoginCheckResult['checks']; account?: Pick<Account, 'state'> }): {
+  text: string;
+  failed: boolean;
+} {
+  const where = (c: AccountLoginCheckResult['checks'][number]) => (c.node_name ? `on ${c.node_name}` : 'in the vault');
+  if (r.checks.length === 0) {
+    // Invalid logins are not checked again: only a new login brings them back.
+    return {
+      text:
+        r.account?.state === 'invalid'
+          ? 'Nothing to check: its login is invalid — log in again first'
+          : 'Nothing to check: no working vault credential and no connected node that holds its login',
+      failed: false,
+    };
+  }
+  const refused = r.checks.filter((c) => c.status === 'refused');
+  const unchecked = r.checks.filter((c) => c.status === 'unchecked');
+  const ok = r.checks.filter((c) => c.status === 'ok');
+  const parts: string[] = [];
+  if (refused.length) {
+    parts.push(
+      `Login refused ${refused.map(where).join(', ')}${refused[0]!.reason ? `: ${refused[0]!.reason}` : ''} — log in again`,
+    );
+  }
+  if (ok.length) parts.push(`${refused.length ? 'accepted' : 'Login accepted'} ${ok.map(where).join(', ')}`);
+  if (unchecked.length) {
+    parts.push(
+      `${parts.length ? 'not checked' : 'Could not check'} ${unchecked.map(where).join(', ')}` +
+        `${unchecked[0]!.reason ? `: ${unchecked[0]!.reason}` : ''}`,
+    );
+  }
+  return { text: parts.join('; '), failed: refused.length > 0 };
 }
 
 export type LoginCell =
@@ -79,6 +118,8 @@ type Target = { account: Account; node: Node };
 
 export function LoginsMatrix({ accounts, nodes }: { accounts: readonly Account[]; nodes: readonly Node[] }) {
   const [target, setTarget] = useState<Target | null>(null);
+  // A login marked invalid that works after all (VM-2820); `node` null = the vault credential.
+  const [marking, setMarking] = useState<{ account: Account; node: string | null } | null>(null);
   const now = Date.now();
   const action = (a: Account, n: Node, cell: LoginCell) =>
     cell.kind === 'none' || cell.kind === 'invalid' ? (
@@ -105,6 +146,18 @@ export function LoginsMatrix({ accounts, nodes }: { accounts: readonly Account[]
           </span>
         ) : null}
         {action(a, n, c)}
+        {c.label === 'invalid' ? (
+          <button
+            type="button"
+            aria-label={
+              c.kind === 'vault' ? `Mark ${a.name} as working again` : `Mark ${a.name} as working again on ${n.name}`
+            }
+            onClick={() => setMarking({ account: a, node: c.kind === 'vault' ? null : n.id })}
+            className="inline-flex min-h-7 items-center text-start text-[12px] text-blue hover:underline max-md:min-h-11"
+          >
+            Mark as working again
+          </button>
+        ) : null}
       </div>
     );
   };
@@ -203,6 +256,13 @@ export function LoginsMatrix({ accounts, nodes }: { accounts: readonly Account[]
         OAuth logins rotate refresh tokens, so Codex logs in once per node (device code). Claude subscriptions use one
         long-lived setup-token in the vault, valid on every node. Limits are per account, shared across nodes.
       </p>
+      {marking ? (
+        <MarkWorkingDialog
+          {...marking}
+          nodeNames={new Map(nodes.map((n) => [n.id, n.name]))}
+          onClose={() => setMarking(null)}
+        />
+      ) : null}
       {target ? <DeviceLoginDialog {...target} onClose={() => setTarget(null)} /> : null}
     </Card>
   );

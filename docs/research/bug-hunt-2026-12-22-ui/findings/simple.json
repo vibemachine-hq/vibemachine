@@ -1,0 +1,469 @@
+{
+ "area": "simple",
+ "findings": [
+  {
+   "id": "SI1",
+   "title": "Board: collapsing a column in simple mode overwrites the Classic columns and Compact cards chosen in expert mode",
+   "severity": "P3",
+   "screen": "Project > Board (/projects/shop/board)",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "both",
+   "steps": "1. Expert mode, Board settings: Classic, Compact. 2. Turn Expert mode off in the sidebar. 3. Collapse the To do column. 4. Turn Expert mode on again.",
+   "expected": "Expert mode still shows Classic columns and Compact cards; only the collapsed column is stored.",
+   "actual": "localStorage vm-board goes from {classic, compact, []} to {simple, comfortable, [todo]}: the expert choice is lost for good.",
+   "cause": "packages/web/src/pages/board/BoardPage.tsx:341-343 builds simple mode's prefs with the default columns and density, and :1447 saves toggleCollapsed(prefs, id) (board/model.ts:351) of those overridden prefs instead of the stored ones.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/simple/g-expert-before.png",
+    ".playwright-mcp/hunt/shots/simple/g-expert-after.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/BoardPage.tsx",
+    "packages/web/src/pages/board/model.ts"
+   ],
+   "dup": "checked: nothing similar; related to VM-2199, which introduced the override",
+   "regression_of": null
+  },
+  {
+   "id": "SI2",
+   "title": "Inbox: with the Filter row open in simple mode, turning Expert mode on throws up the phone filter sheet over the desktop page",
+   "severity": "P3",
+   "screen": "Inbox (/inbox)",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "both",
+   "steps": "1. Simple mode, /inbox at 1280 px. 2. Click Filter (a row opens under the toolbar). 3. Click Expert mode in the sidebar.",
+   "expected": "The expert toolbar shows its own selects and chips; no dialog opens.",
+   "actual": "A full-width bottom sheet 'Filter and sort' with a scrim covers half of the desktop page, repeating controls already in the toolbar.",
+   "cause": "packages/web/src/pages/InboxPage.tsx:1301: filtersOpen && (phone || !simple). The state of the simple desktop row is reused, and !simple lets the sheet render on desktop. No expert desktop button opens it.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/simple/A-inbox-filter-expert.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/InboxPage.tsx"
+   ],
+   "dup": "checked: nothing similar; related to VM-2202 (simple Filter row) and VM-1631 (phone sheet)",
+   "regression_of": null
+  },
+  {
+   "id": "SI3",
+   "title": "Dashboard: Recent activity says 'No activity yet.' in simple mode when the newest 40 events are system events",
+   "severity": "P3",
+   "screen": "Dashboard (/)",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "simple",
+   "steps": "1. Have project activity in the feed. 2. Let 40 or more system events follow (config, node, probe, doctor, auth, integration, preferences; here 48 mode switches). 3. Open / in simple mode.",
+   "expected": "The last task, run and milestone events, or a note that says only system events are recent.",
+   "actual": "'No activity yet.', although the feed showed merges, task verdicts and a finished milestone before.",
+   "cause": "packages/web/src/pages/ActivityPage.tsx:524 reads one page of max(shown*4, 40) events and :538 filters the system domains in the browser; :539-541 then takes an empty result for no activity. It never reads further.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/simple/h-feed-simple.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/ActivityPage.tsx",
+    "packages/web/src/pages/DashboardPage.tsx"
+   ],
+   "dup": "checked: nothing similar; related to VM-2204, which added the filter",
+   "regression_of": null
+  },
+  {
+   "id": "SI4",
+   "title": "AI accounts: simple mode says 'login invalid on 1 machine' but offers no way to log in again",
+   "severity": "P2",
+   "screen": "AI accounts (/integrations/ai)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "simple",
+   "steps": "1. Simple mode, an account with per-machine logins (codex-pi) whose login on one machine is invalid. 2. Open /integrations/ai. 3. Look for which machine it is and for a login button.",
+   "expected": "The machine's name and a Re-login button, or a link to the login view.",
+   "actual": "Only a red pill. Its hover title points to 'Nodes, or Logins per node in expert mode', both hidden in simple mode, with no link; phones have no hover. The row menu has no Re-login. The Logins per node view (?view=logins) does have Re-login and works in simple mode, but nothing links to it, and once open it has no switch back to the limits (the AI tab returns).",
+   "cause": "packages/web/src/pages/AccountsPage.tsx:719 (pill with a title only); the view switch is ExpertOnly in the page header (about :431-439); ReplaceCredential returns null without a vault secret, so SimpleAccountActions shows nothing for such accounts.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/simple/SI4-login-invalid.png",
+    ".playwright-mcp/hunt/shots/simple/B-ai-logins-simple.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/AccountsPage.tsx"
+   ],
+   "dup": "related to VM-2205, which added the pill; VM-2249 and VM-2289 are about judging logins, not about this",
+   "regression_of": null
+  },
+  {
+   "id": "SI5",
+   "title": "Needs me and Inbox: approval and limit cards end with a lone clock icon without text in simple mode",
+   "severity": "P3",
+   "screen": "Needs me (/needs-me), Inbox (/inbox)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "simple",
+   "steps": "1. Simple mode, open /needs-me or /inbox. 2. Look below the buttons of the approval card.",
+   "expected": "The short text ('Waits for you'), or nothing.",
+   "actual": "A 12 px clock alone on its own line. The text is only in a hover title and the accessible name, so a phone user cannot read it; on phones it also takes a 44 px row.",
+   "cause": "packages/web/src/pages/inbox/CardAnswers.tsx:43-59: a hint marked as a rule renders only the Clock with title and aria-label.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/simple/SI5-clock-desktop.png",
+    ".playwright-mcp/hunt/shots/simple/SI5-clock-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/inbox/CardAnswers.tsx",
+    "packages/web/src/pages/inbox/answers.ts"
+   ],
+   "dup": "checked: nothing similar; the tooltip was planned in VM-2202, but it does not work on touch",
+   "regression_of": null
+  },
+  {
+   "id": "SI6",
+   "title": "Task drawer: Escape in the simple-mode 'More status actions' menu closes the whole drawer, not just the menu",
+   "severity": "P3",
+   "screen": "Task drawer (/projects/shop/board?task=SHO-2)",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "simple",
+   "steps": "1. Simple mode, open a task drawer. 2. Open the ... menu beside Mark done. 3. Press Escape.",
+   "expected": "The menu closes and the drawer stays open.",
+   "actual": "Both close: the URL goes back to /projects/shop/board.",
+   "cause": "packages/web/src/pages/board/TaskDrawer.tsx:1625: the menu listens for Escape on window but does not stop the event, so the drawer's own Escape handler runs too.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/simple/d-more.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/TaskDrawer.tsx"
+   ],
+   "dup": "checked: nothing similar; related to VM-2199, which added the menu",
+   "regression_of": null
+  },
+  {
+   "id": "SI7",
+   "title": "Task drawer: 'Put on hold...' and 'Stop after this task...' open dialogs with other names (Block, Pause after, Add pause point)",
+   "severity": "P3",
+   "screen": "Task drawer (/projects/shop/board?task=SHO-2)",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "simple",
+   "steps": "1. Simple mode, task drawer, ... menu. 2. Choose Put on hold... 3. Close it, choose Stop after this task...",
+   "expected": "The dialog and its button repeat the words of the menu entry.",
+   "actual": "The first is titled 'Block SHO-2' with a Block button and says 'the context of the blocked inbox item'; the second is 'Pause after SHO-1' with 'Add pause point'.",
+   "cause": "packages/web/src/pages/board/TaskDrawer.tsx:1714: NotePrompt uses ACTION_LABEL instead of actionLabel(action, mode); packages/web/src/pages/pause-points/PausePoints.tsx:193 and its title do not know the mode.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/simple/d-hold.png",
+    ".playwright-mcp/hunt/shots/simple/d-stop.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/TaskDrawer.tsx",
+    "packages/web/src/pages/pause-points/PausePoints.tsx"
+   ],
+   "dup": "checked: nothing similar; related to VM-2199 and VM-2214, which renamed only the menu entries",
+   "regression_of": null
+  },
+  {
+   "id": "SI8",
+   "title": "'Run this task now...' in simple mode opens a dialog with run mode, model, node, lane and overcommit",
+   "severity": "P3",
+   "screen": "Task drawer > Run this task now (/projects/shop/board?task=SHO-2)",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "simple",
+   "steps": "1. Simple mode, open the drawer of a ready task. 2. Click Run this task now...",
+   "expected": "A plain confirmation that starts the usual run; run modes, placement and lanes are hidden in simple mode (SPEC 17.39).",
+   "actual": "Mode (Auto, Dev, Test, Merge), Model, Node, Lane and 'Start anyway when allocatable resources are taken (overcommit)'.",
+   "cause": "packages/web/src/pages/board/StartRun.tsx:265: StartRunDialog has no simple-mode form; the file reads the mode only for the drawer row (:550).",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/simple/d-run.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/StartRun.tsx"
+   ],
+   "dup": "checked: nothing similar; related to VM-1779 (Run now without modes) and VM-2214 (the row above the dialog)",
+   "regression_of": null
+  },
+  {
+   "id": "SI9",
+   "title": "Simple mode uses different words for the same thing on different pages",
+   "severity": "P3",
+   "screen": "Controller chat, Board, Runs, Settings > General, New task, Inbox, Needs me",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "simple",
+   "steps": "1. Simple mode. 2. Compare the pages named below.\nAlso the usage-limit choice: 1. Simple mode, /settings: 'When a usage limit is hit'. 2. /integrations/ai: 'When an account hits its limit'.",
+   "expected": "One plain word per thing, from the glossary in ui/simple.tsx.",
+   "actual": "(a) An offline machine is 'computer offline' in the chats, 'machine offline' on the board and runs, 'node ... unreachable' in the project header. (b) Run kinds are Build and Check on runs but 'Dev runs' and 'Test runs' in Settings; 'design' and 'research' pills stay raw. (c) The runs filter says Stopped, the rows it finds say 'ended'. (d) New task says Acceptance, the drawer Done when. (e) The same item is an 'agent decision' in Inbox, an 'Assumption' on Needs me and one of the 'Agent's assumptions' in the drawer. Usage limit: Settings shows the raw values wait, fallback, ask; AI accounts shows the plain words.",
+   "cause": "packages/web/src/ui/simple.tsx PLAIN_TERMS has no design, research or machine words; packages/web/src/pages/controller/ControllerChat.tsx:652 (computer); packages/web/src/pages/settings/ModelTable.tsx:24 (Dev runs); packages/web/src/pages/runs/model.ts:27 (Stopped) against ui/kit.tsx:169 (ended); TaskForm.tsx keeps Acceptance. Usage limit: packages/web/src/pages/AccountsPage.tsx:1249-1254: PLAIN_ON_LIMIT is local to this page, although its comment says 'the same words as Settings > General'; the settings row prints the raw enum values.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/simple/ctrl-simple-desktop-light.png",
+    ".playwright-mcp/hunt/shots/simple/runssm-simple-desktop-light.png",
+    ".playwright-mcp/hunt/shots/simple/settings-simple-desktop-light.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/AccountsPage.tsx",
+    "packages/web/src/pages/board/TaskForm.tsx",
+    "packages/web/src/pages/controller/ControllerChat.tsx",
+    "packages/web/src/pages/runs/model.ts",
+    "packages/web/src/pages/settings/ModelTable.tsx",
+    "packages/web/src/ui/SettingField.tsx",
+    "packages/web/src/ui/simple.tsx"
+   ],
+   "dup": "related to VM-2197 (the glossary) and VM-2202, whose handoff left the type words open; no task for the rest. VM-2224 (looks audit) is not about words",
+   "regression_of": null,
+   "merged": [
+    "SI10"
+   ]
+  },
+  {
+   "id": "SI10",
+   "title": "The usage-limit choice is 'wait / fallback / ask' in Settings but 'Wait for the reset / Use the other provider / Ask me' on AI accounts",
+   "severity": "P3",
+   "screen": "Settings > General (/settings), AI accounts (/integrations/ai)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "simple",
+   "steps": "1. Simple mode, /settings: 'When a usage limit is hit'. 2. /integrations/ai: 'When an account hits its limit'.",
+   "expected": "The same words for the same setting (limits.on_limit).",
+   "actual": "Settings shows the raw values wait, fallback, ask; AI accounts shows the plain words.",
+   "cause": "packages/web/src/pages/AccountsPage.tsx:1249-1254: PLAIN_ON_LIMIT is local to this page, although its comment says 'the same words as Settings > General'; the settings row prints the raw enum values.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/simple/SI10-ai-policy.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/AccountsPage.tsx",
+    "packages/web/src/ui/SettingField.tsx"
+   ],
+   "dup": "checked: nothing similar; related to VM-2205 and VM-2206",
+   "regression_of": null,
+   "merged_into": "SI9"
+  },
+  {
+   "id": "SI11",
+   "title": "Settings > General in simple mode announces 7 settings but shows 10, and its Schedule text names settings that are not there",
+   "severity": "P3",
+   "screen": "Settings > General (/settings), project Settings > General",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "simple",
+   "steps": "1. Simple mode, open /settings. 2. Compare the line on top with the controls below. 3. Read the Schedule text.",
+   "expected": "A right count or none; a description of what the block holds.",
+   "actual": "'The 7 settings most owners change', but the models table, Run access and the notification table come on top of the 7 rows. Schedule promises 'when runs may start, quiet hours, the morning digest, and when unanswered inbox items resolve themselves'; only the timezone and quiet hours are there.",
+   "cause": "packages/web/src/pages/settings/SettingsGroups.tsx:406 counts only table rows, not the lead and extra cards; PLAIN_HIDDEN_DESCRIPTIONS (about :653) lists cadence and safety but not the schedule group (text in packages/shared/src/config/meta.ts:105).",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/simple/settings-simple-desktop-light.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/SettingsGroups.tsx"
+   ],
+   "dup": "checked: nothing similar; related to VM-2206",
+   "regression_of": null
+  },
+  {
+   "id": "SI12",
+   "title": "A failed Expert mode switch snaps back without a word",
+   "severity": "P3",
+   "screen": "Sidebar footer, Expert mode switch (any page)",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "both",
+   "steps": "1. Make PATCH /api/v1/preferences fail (here HTTP 500). 2. Click Expert mode in the sidebar.",
+   "expected": "The switch goes back and a message says the change was not saved.",
+   "actual": "The switch goes back; no alert, toast or status text appears.",
+   "cause": "packages/web/src/shell/Shell.tsx:541-556: UiModeButton never reads set.error; packages/web/src/ui/uiMode.ts onError only restores the old value.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/simple/si12-rep-dark.png"
+   ],
+   "paths": [
+    "packages/web/src/shell/Shell.tsx",
+    "packages/web/src/ui/uiMode.ts"
+   ],
+   "dup": "checked: nothing similar; related to VM-1779",
+   "regression_of": null
+  },
+  {
+   "id": "SI13",
+   "severity": "P3",
+   "title": "Runs list in simple mode: a sort by a column that simple mode hides (Cost, Tokens, Node, Model) stays active without any sign, so the runs stand in an order nobody can explain",
+   "screen": "Project > Runs, simple mode",
+   "steps": "1. In expert mode open the Runs of a project and click the Cost header, the most expensive run is first (?sort=-cost). 2. Switch Expert mode off. 3. Look at the order and the headers (Run, Status, Started, Duration).",
+   "expected": "Simple mode sorts only by a column it shows (or falls back to the newest first), or it says how the list is sorted.",
+   "actual": "The rows keep the cost order (runs from 4 h, 3 h, 48 min, 5 h, 2 h ago), the address keeps ?sort=-cost and no header is marked as sorted. The same when a link or bookmark with ?sort=-cost is opened in simple mode. Seen once each way; the row order was compared only in the first.",
+   "cause": "packages/web/src/ui/sort.tsx keeps the sort in the address and RunsPage.tsx sorts with all columns, also those the simple table does not render.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r6-hidsort.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/runs/RunsPage.tsx",
+    "packages/web/src/ui/sort.tsx"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "simple"
+  },
+  {
+   "id": "SI14",
+   "severity": "P3",
+   "title": "Board, simple mode: a card says 'waits for 1' although the task it depends on is already done",
+   "screen": "Project > Board (Kanban), cards in To do",
+   "steps": "1. Create task A and task B in a project, B depends on A. 2. Set A to done. 3. Turn Expert mode off and open the board.",
+   "expected": "'waits for N' counts only dependencies that are still open; a task whose dependencies are done says nothing, because it is ready to start.",
+   "actual": "Card B keeps 'waits for 1' for good. Its drawer lists the dependency as done. Seen in two projects (1280 light and 1280 dark); a task of the seed whose dependency is still open shows the same words, so the two cannot be told apart. Expert mode says 'deps 1', which is true.",
+   "cause": "packages/web/src/pages/board/model.ts:1087 cardMeta() uses task.depends_on.length for both modes; the simple words 'waits for N' promise open dependencies.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/simple-waits-1280-dark.png",
+    ".playwright-mcp/hunt/shots/deps-done-simple.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/model.ts"
+   ],
+   "dup": "vibem task similar --all: nothing about the dependency words of a card.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "simple"
+  },
+  {
+   "id": "SI15",
+   "severity": "P3",
+   "mode": "simple",
+   "title": "Settings > Notifications in simple mode: a ticked event under 'More events' jumps up out of sight at once, and an unticked one disappears into the closed 'More events'; the next tap hits another event",
+   "screen": "Settings > Notifications, 'What notifies, where' (/settings?section=notifications)",
+   "steps": "1. Simple mode. Open 'More events' and tick 'Inbox - agent decision'. 2. Tap the same place again (for example to undo it). 3. Reload; in the main list untick 'Node offline'.",
+   "expected": "The row stays where it is while the page is being edited; the lists are sorted anew after Save or on the next visit.",
+   "actual": "Step 1: the row leaves the open list before anything is saved and lands about 450 px higher (1280) or 950 px higher, outside the screen (390). Step 2 on the phone: 'Milestone done' is now under the finger and gets ticked instead. Step 3: the row vanishes, 'More events' is closed, and only the save bar says '1 unsaved change'; a wrong click cannot be put right without knowing where the row went.",
+   "cause": "packages/web/src/pages/settings/NotificationsSettings.tsx, NotificationTableCard: `events` keeps a row when routeOf(e).length > 0, and routeOf() reads the staged value, so every tick sorts the lists again. 'Approve from here' (approvalsShown) uses the staged value in the same way (only read).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/notif-jump-desktop.png",
+    ".playwright-mcp/hunt/shots/notif-jump-phone.png",
+    ".playwright-mcp/hunt/shots/notif-untick-desktop.png",
+    ".playwright-mcp/hunt/shots/notif-untick-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/settings/NotificationsSettings.tsx"
+   ],
+   "dup": "VM-2206 (done) introduced the two lists.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "repro": 2
+  }
+ ],
+ "suspicions": [
+  {
+   "title": "New task opened in expert mode: Paths typed there are still sent after another device switches to simple mode, where the field is hidden",
+   "why_unconfirmed": "Seen once (the POST carried paths); needs a switch on a second device while the form is open, and keeping the input may be intended."
+  },
+  {
+   "title": "Simple mode navigation has no way to reports, digests and update notices",
+   "why_unconfirmed": "Inbox is an expert entry by SPEC 17.39 and the research left this as an owner question; the answer was not found."
+  },
+  {
+   "title": "New: phone Dashboard says '0/2 slots' in simple mode with two machines ready, where the other states of the line say 'working'",
+   "why_unconfirmed": "Seen once at 390 light in the tenth run (this confirms the older entry from code); whether simple mode should avoid the word was not looked up."
+  }
+ ],
+ "covered": [
+  "All 29 pages of the simple-mode tables captured in both modes at 1280 and 390, light: text, console errors and layout heuristics (no errors, no horizontal scroll); most screenshots were not looked at one by one",
+  "Text of the simple pages at 1280 read and compared with the design tables",
+  "Looked at closely: Dashboard, Needs me, AI accounts at 1280; Needs me, Inbox, open inbox item, Controller at 390",
+  "Mode switch from the sidebar at 1280 with these open: Inbox filter row, AI accounts Logins per node, Usage ?by/?split, Board Lanes view with filters, unsaved settings edit, Permissions section, chat draft",
+  "Switch from another client with the New task form open (typed title kept)",
+  "Failed switch (HTTP 500)",
+  "Task drawer menus and dialogs, New task and More fields, board ?view=milestones, at 1280",
+  "Links to expert-only pages collected from the 29 pages at 1280 (addresses only, not all opened)",
+  "Sixth run (390 dark): project Settings, Automation, Memory and Workbench, Integrations (Notifications, MCP, Deploy), Nodes, Pipelines, Updates, API tokens: text and layout heuristics only; at 1280 light the command palette and five of its setting links",
+  "Eighth run: mode switch on the phone More page, project settings at 390 px, the workshop menu"
+ ],
+ "not_covered": [
+  "Dark theme: nothing checked",
+  "Phone menu and More: the Expert mode switch was not operated at 390",
+  "A second browser tab and reload after a switch",
+  "Command palette and most of Search in simple mode",
+  "?setting= links and the project settings sections beyond General",
+  "Task page, run page tabs, drawer edit form and controller chat menus: text only, not operated",
+  "Workshop pages beyond the overview text and settings text",
+  "Systematic comparison of expert mode with the state before these commits",
+  "Live runs on a ready machine (no live node joined)",
+  "Findings SI1, SI2, SI3, SI6, SI7, SI8 and SI12 were reproduced once only, at 1280; their cause is confirmed in the code"
+ ]
+}

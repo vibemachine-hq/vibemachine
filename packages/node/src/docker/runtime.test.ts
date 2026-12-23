@@ -619,6 +619,26 @@ describe('DockerRuntime exit OOM detection (task 212)', () => {
   });
 });
 
+describe('DockerRuntime.start with a missing bind source (VM-2220)', () => {
+  it('fails with an error of its own that names the directory', async () => {
+    const engine = {
+      json: (method: string, path: string) =>
+        method === 'POST' && path.startsWith('/containers/create')
+          ? Promise.reject(
+              new DockerApiError(
+                400,
+                'POST /containers/create: invalid mount config for type "bind": bind source path does not exist: /s/R1/meta',
+              ),
+            )
+          : Promise.resolve({}),
+    };
+    const rt = new DockerRuntime({ engine: engine as never });
+    await expect(rt.start({ runId: 'R1', image: 'img', argv: ['x'], env: {}, cwd: '/w' })).rejects.toThrow(
+      'session directory incomplete: a mounted directory does not exist on the node: /s/R1/meta',
+    );
+  });
+});
+
 describe('DockerRuntime hard disk quota (task 256)', () => {
   const spec = { runId: 'R1', image: 'img', argv: ['x'], env: {}, cwd: '/w', limits: { diskGb: 20 } };
   type Body = { HostConfig: { StorageOpt?: Record<string, string> } };

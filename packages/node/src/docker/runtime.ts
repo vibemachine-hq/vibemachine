@@ -304,6 +304,8 @@ export class DockerRuntime implements Runtime {
     } catch (err) {
       if (spec.egress) await this.removeEgress(spec.runId);
       if (projectNet) await this.releaseProjectNetwork(projectNet);
+      const missing = /bind source path does not exist: (.+)/.exec(err instanceof Error ? err.message : '')?.[1];
+      if (missing) throw new Error(`${MISSING_MOUNT_SOURCE} ${missing.trim()}`, { cause: err });
       throw err;
     }
     return this.startCreated(spec, created.Id);
@@ -630,6 +632,8 @@ export class DockerRuntime implements Runtime {
       if (secrets) stream.write(secretsLine(spec.secretEnv!));
       if (relay) {
         if (secrets) stream.end();
+        // Before the handle: a failure here is cleaned up below, not by the handle's exit as well.
+        const input = openRelayInput(relay.dir, spec, this.opts.log);
         const handle = this.handle(
           id,
           lines,
@@ -638,7 +642,7 @@ export class DockerRuntime implements Runtime {
           this.projectNetOf(spec),
           tail,
         );
-        return withRelayInput(handle, relay.dir, spec, this.opts.log);
+        return withRelayInput(handle, relay.dir, spec, this.opts.log, input);
       }
       // A session with live input (steer, task 316) keeps stdin open until `endInput`.
       if (spec.stdinOpen) {
@@ -1272,7 +1276,7 @@ function wireOutput(stream: Readable): {
 }
 
 /** Label of a shared session container (VM-2121): its share key. */
-export const SHARE_LABEL = 'vibem.share';
+export const SHARE_LABEL = VIBEM_LABELS.share;
 
 /** The runtime id of the shared session container of a share key (its container: `vibem-run-shared-<key>`). */
 export const sharedHolderId = (key: string) => `shared-${key}`;
@@ -1339,6 +1343,9 @@ export interface SharePlan {
   compat: string;
 }
 
+/** Start of the error for a session container whose bind mount has no source on the node (VM-2220); then the path. */
+const MISSING_MOUNT_SOURCE = 'session directory incomplete: a mounted directory does not exist on the node:';
+
 /**
  * Whether and how a session runs in a shared session container (VM-2121). Its own dirs (worktree, CLI config, meta: the
  * mounts whose target lies under `…/sessions/<run id>`) are covered by one mount of the sessions dir that holds them, at
@@ -1388,6 +1395,20 @@ export function sharePlan(spec: RuntimeSpec): SharePlan | string {
 }
 
 /**
+ * The node's end of a session's stdin relay with the session's first message written. Throws when the relay does not
+ * take it (its input was ended before, or its dir is gone): the session would start on an empty input, do nothing and
+ * end as succeeded (VM-2251).
+ */
+function openRelayInput(dir: string, spec: Pick<RuntimeSpec, 'stdin'>, log?: (msg: string) => void): FifoInput {
+  const input = new FifoInput(dir, { ...(log ? { log } : {}) });
+  if (spec.stdin !== undefined && !input.write(spec.stdin)) {
+    input.detach();
+    throw new Error("the session's stdin relay takes no input: its first message was not delivered");
+  }
+  return input;
+}
+
+/**
  * A run handle whose stdin goes through the session's stdin relay (VM-1673): the prompt, then live input until
  * `endInput` for a session with `stdinOpen`. The node's end of the pipe is let go when the session ends. A relay whose
  * input was ended before gives a handle without `write`.
@@ -1397,13 +1418,12 @@ export function withRelayInput(
   dir: string,
   spec: Pick<RuntimeSpec, 'stdin' | 'stdinOpen'>,
   log?: (msg: string) => void,
+  input: FifoInput = openRelayInput(dir, spec, log),
 ): RuntimeHandle {
-  const input = new FifoInput(dir, { ...(log ? { log } : {}) });
   void handle.wait().then(
     () => input.detach(),
     () => input.detach(),
   );
-  if (spec.stdin !== undefined) input.write(spec.stdin);
   if (!spec.stdinOpen) input.end();
   if (!input.open) return handle;
   return { ...handle, write: (data: string) => input.write(data), endInput: () => input.end() };

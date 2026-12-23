@@ -201,6 +201,19 @@ async function setup(
   return { app, db, tokens, owner, url, port, run, project, target, call, preview, nodeId };
 }
 
+async function openWs(url: string, headers: Record<string, string>) {
+  const socket = new WebSocket(url, { headers });
+  const messages: string[] = [];
+  socket.on('message', (data: Buffer) => messages.push(data.toString()));
+  const closed = new Promise<number>((resolve) => socket.once('close', resolve));
+  await new Promise<void>((resolve, reject) => {
+    socket.once('open', () => resolve());
+    socket.once('error', reject);
+  });
+  cleanups.push(() => socket.terminate());
+  return { socket, messages, closed };
+}
+
 describe('tunnel previews (task 158)', () => {
   it('proxies HTTP with the owner credentials stripped and the sandbox CSP added', async () => {
     const t = await setup();
@@ -279,6 +292,20 @@ describe('tunnel previews (task 158)', () => {
     expect(await closed).toBe(1000);
   });
 
+  it('a relayed WebSocket ends with the login that opened it (VM-2229)', async () => {
+    const t = await setup();
+    const login = t.tokens.create({ scope: 'owner' });
+    const ws = await openWs(`${t.preview.replace('http', 'ws')}/3000/socket`, {
+      authorization: `Bearer ${login.secret}`,
+    });
+    ws.socket.send('before');
+    await until(() => ws.messages.length === 1);
+    t.db.repos.apiTokens.delete(login.token.id);
+    ws.socket.send('after');
+    expect(await ws.closed).toBe(4401);
+    expect(ws.messages).toEqual(['before']);
+  });
+
   it('refuses anonymous callers, other scopes, ports outside preview.ports and inactive runs', async () => {
     const t = await setup();
     expect((await t.call('/3000/', {}, null)).status).toBe(401);
@@ -300,6 +327,50 @@ describe('tunnel previews (task 158)', () => {
     expect((await t.call('/9/')).status).toBe(502);
     t.db.repos.runs.update(t.run.id, { status: 'succeeded' });
     expect((await t.call('/3000/')).status).toBe(409);
+  });
+});
+
+describe('uploads that are still arriving when the target fails (VM-2338)', () => {
+  /** An upload in two parts; the second one is sent only after `between`. */
+  const upload = (t: Awaited<ReturnType<typeof setup>>, port: number, between: (first: Promise<unknown>) => unknown) =>
+    new Promise<number | string>((resolve) => {
+      const req = httpRequest(
+        `${t.preview}/${port}/upload`,
+        { method: 'POST', headers: { authorization: `Bearer ${t.owner}`, 'content-type': 'application/octet-stream' } },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+          req.end(Buffer.alloc(16 * 1024));
+        },
+      );
+      req.on('error', (err) => resolve(err.message));
+      void between(new Promise((sent) => req.write(Buffer.alloc(16 * 1024), sent)));
+    });
+
+  it('only the upload fails, before its body is complete; the master goes on', async () => {
+    const t = await setup();
+    const fatal: unknown[] = [];
+    const others = process.listeners('unhandledRejection');
+    process.removeAllListeners('unhandledRejection');
+    const onFatal = (err: unknown) => void fatal.push(err);
+    process.on('unhandledRejection', onFatal);
+    try {
+      // Nothing listens on the target port.
+      expect(await upload(t, 9, () => undefined)).toBe(502);
+      // The app closes the connection once the upload reached it.
+      const seen = t.target.seen.length;
+      const reset = upload(t, 3000, async (first) => {
+        await first;
+        await until(() => t.target.seen.length > seen);
+        t.target.seen.at(-1)!.socket.destroy();
+      });
+      expect(await reset).toBe(502);
+      expect((await t.call('/3000/page')).status).toBe(200);
+      expect(fatal).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onFatal);
+      for (const l of others) process.on('unhandledRejection', l);
+    }
   });
 });
 
@@ -468,5 +539,32 @@ describe('per-run preview origins (task 253)', () => {
     }
     // The master's own host is unaffected.
     expect((await fetch(`${t.url}/api/v1/health`)).status).toBe(200);
+  });
+
+  it('a preview origin ends with the login that opened it: page, WebSocket and an unused link (VM-2229)', async () => {
+    const t = await setup({ previewHost: 'preview.test' });
+    const login = t.tokens.create({ scope: 'owner' });
+    const host = `${t.run.id.toLowerCase()}-3000.preview.test:${t.port}`;
+    const link = async () => {
+      const res = await fetch(`${t.url}/api/v1/preview-open/${t.run.id}/3000`, {
+        headers: { authorization: `Bearer ${login.secret}` },
+        redirect: 'manual',
+      });
+      const to = new URL(res.headers.get('location')!);
+      return `${to.pathname}${to.search}`;
+    };
+    const cookie = (await raw(t.port, host, await link())).headers['set-cookie']![0]!.split(';')[0]!;
+    const unused = await link();
+    expect((await raw(t.port, host, '/', { headers: { cookie } })).status).toBe(200);
+    const ws = await openWs(`ws://127.0.0.1:${t.port}/socket`, { host, cookie });
+    ws.socket.send('before');
+    await until(() => ws.messages.length === 1);
+
+    t.db.repos.apiTokens.delete(login.token.id);
+    ws.socket.send('after');
+    expect(await ws.closed).toBe(4401);
+    expect(ws.messages).toEqual(['before']);
+    expect((await raw(t.port, host, '/', { headers: { cookie } })).status).toBe(401);
+    expect((await raw(t.port, host, unused)).status).toBe(401);
   });
 });

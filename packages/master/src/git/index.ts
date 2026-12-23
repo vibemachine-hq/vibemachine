@@ -17,6 +17,7 @@ export {
 } from './protect.js';
 export {
   parseCredential,
+  repoCredential,
   remoteCredentialsEnv,
   REMOTE_CREDS_ENV,
   TOKEN_USERNAME,

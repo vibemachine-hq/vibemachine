@@ -119,8 +119,9 @@ interface GhPull {
   merged_at?: string | null;
   merged?: boolean;
   merge_commit_sha?: string | null;
-  head?: { ref?: string };
-  base?: { ref?: string };
+  /** `repo` is null once the source repo is gone. */
+  head?: { ref?: string; repo?: { full_name?: string } | null };
+  base?: { ref?: string; repo?: { full_name?: string } | null };
 }
 
 interface GhComment {
@@ -519,7 +520,8 @@ export class GitHubProvider implements GitProvider {
 
   /**
    * Post-run merge on the server: fast-forward (`base` is an ancestor of `head`: the ref moves, no force), else a
-   * merge commit through the merges API. A conflict changes nothing and lists the files `head` changes.
+   * merge commit through the merges API. A conflict changes nothing and lists the files `head` changes. The merges API
+   * answers 409 for both a conflict ("Merge conflict") and a branch rule that forbids the merge (VM-2250): its text tells.
    */
   async mergeBranch(input: MergeBranchInput): Promise<MergeBranchResult> {
     const repo = await this.repoPath(input.repo);
@@ -566,6 +568,10 @@ export class GitHubProvider implements GitProvider {
     });
     if (merged.status === 204) return { status: 'up_to_date' };
     if (merged.status === 409) {
+      const said = serverMessage(merged.body);
+      if (said && !/merge conflict/i.test(said)) {
+        return { status: 'refused', message: `GitHub refused to merge ${input.head} into ${input.base} (409)${said}` };
+      }
       const files = (await this.compare(repo, input.base, headRef))?.files ?? [];
       return { status: 'conflict', files };
     }
@@ -594,9 +600,12 @@ export class GitHubProvider implements GitProvider {
     const owner = await this.owner();
     const open = await this.request<GhPull[]>(
       'GET',
-      `${repo}/pulls?state=open&head=${enc(`${owner.login}:${input.head}`)}&base=${enc(input.base)}&per_page=10`,
+      `${repo}/pulls?state=open&head=${enc(`${owner.login}:${input.head}`)}&base=${enc(input.base)}&per_page=100`,
     );
-    const found = (open.body ?? [])[0];
+    // `head` names the owner only, who may have more than one repo of the network: the repo's own branch (VM-2413).
+    const found = (open.body ?? []).find(
+      (p) => !!p.head?.repo?.full_name && p.head.repo.full_name === p.base?.repo?.full_name,
+    );
     if (!found)
       throw new GitProviderError('invalid', `GitHub refused the pull request${serverMessage(created.body)}`, 422);
     const updated = await this.request<GhPull>('PATCH', `${repo}/pulls/${found.number}`, {
@@ -689,7 +698,7 @@ export class GitHubProvider implements GitProvider {
   /**
    * An issue author's trust and merged pull requests (task VM-1226): the owner by name; a collaborator (org members
    * with access are collaborators too) by `GET /repos/{repo}/collaborators/{login}` (204/404; needs push access, a
-   * 403 counts as unknown); merged pull requests by one search (`total_count`, search API: 30 calls a minute).
+   * 403 counts as unknown, except the rate limit's: that one throws, asking again later answers); merged pull requests by one search (`total_count`, search API: 30 calls a minute).
    */
   async issueAuthor(name: string, login: string): Promise<IssueAuthorInfo> {
     const owner = await this.owner();
@@ -702,6 +711,9 @@ export class GitHubProvider implements GitProvider {
     if (login.toLowerCase() === owner.login.toLowerCase()) return { trust: 'owner', merged_prs: merged };
     const collab = await this.request('GET', `${repo}/collaborators/${enc(login)}`, { allow: [403, 404] });
     if (collab.status === 204) return { trust: 'collaborator', merged_prs: merged };
+    if (collab.status === 403 && rateLimited(collab)) {
+      throw new GitProviderError('unavailable', `GitHub rate limit reached (collaborators of ${name})`, 403);
+    }
     return { trust: merged ? 'contributor' : null, merged_prs: merged };
   }
 
@@ -1293,6 +1305,15 @@ export class GitHubProvider implements GitProvider {
       where: path,
     });
   }
+}
+
+/** GitHub's rate limits answer 403 like a missing right: told apart by their headers or message. */
+function rateLimited(res: JsonResponse<unknown>): boolean {
+  return (
+    res.headers.get('x-ratelimit-remaining') === '0' ||
+    res.headers.has('retry-after') ||
+    /rate limit/i.test(serverMessage(res.body))
+  );
 }
 
 /** A GitHub Actions workflow run as `GET /repos/:o/:r/actions/runs` lists it (the fields VM-1421 reads). */

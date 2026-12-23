@@ -105,6 +105,7 @@ import type {
   ProvisionSmoke,
   PromptScope,
   Provider,
+  GitLink,
   GitLinkKind,
   GitLinkIntake,
   GitLinkState,
@@ -204,6 +205,11 @@ export const repos = sqliteTable(
      * set when the provider provisioned it for the project or the owner set its remote; never by controllers.
      */
     provider_access: bool('provider_access').notNull().default(false),
+    /**
+     * The owner stands behind the remote (VM-2270): the provider provisioned it or a trusted actor set it. Integration
+     * calls and pipeline git steps act only on such repos.
+     */
+    remote_trusted: bool('remote_trusted').notNull().default(false),
     /** `direct` or `pull_request` (SPEC §17.13, task VM-21). */
     integration: text('integration').$type<RepoIntegration>().notNull().default('direct'),
     /** Issues of the repo on the git provider become tasks (task VM-21). */
@@ -243,9 +249,11 @@ export const gitLinks = sqliteTable(
     head: text('head'),
     base: text('base'),
     /** Highest comment / review id already turned into task notes. */
-    seen: json<{ comment: number; review: number }>('seen').notNull().default({ comment: 0, review: 0 }),
+    seen: json<GitLink['seen']>('seen').notNull().default({ comment: 0, review: 0 }),
     /** Issues: the author's login (task VM-1227: the intake's daily limit). */
     author: text('author'),
+    /** Issues of a tracker: the author's account id (the daily limit counts by it; `author` is a display name). */
+    author_id: text('author_id'),
     /** Issues: what the intake did (task VM-1227). */
     intake: text('intake').$type<GitLinkIntake>(),
     intake_reason: text('intake_reason'),
@@ -525,6 +533,8 @@ export const accounts = sqliteTable(
     plan_source: text('plan_source').$type<'provider' | 'owner'>(),
     /** Last time the provider accepted the credential (VM-2189: a key check, a session, a Test); null = never. */
     checked_at: text('checked_at'),
+    /** When the owner last replaced the credential (VM-2249); null = never since the account was added. */
+    credential_at: text('credential_at'),
   },
   (t) => [uniqueIndex('accounts_name_uq').on(t.name)],
 );

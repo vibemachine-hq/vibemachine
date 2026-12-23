@@ -180,6 +180,25 @@ steps:
     expect((list.body.items as PipelineRun[]).map((r) => r.id)).toEqual([run.id]);
   });
 
+  it("a wait for the step's node does not count into its timeout (VM-2261)", async () => {
+    await addPipeline(`
+name: late-node
+steps:
+  - name: check
+    target: {node: {}}
+    run: 'echo checked'
+    timeout_minutes: 1
+`);
+    const real = target.run.bind(target);
+    // Twice the step's timeout (300 ms here).
+    target.run = async (ctx) => {
+      await ctx.untimed!(() => new Promise<void>((resolve) => setTimeout(resolve, 600)));
+      return real(ctx);
+    };
+    const run = await waitFor((await start('late-node')).id);
+    expect(step(run, 'check')).toMatchObject({ status: 'succeeded', error: null });
+  });
+
   it('times a step out, retries failed attempts and reports exit codes', async () => {
     await addPipeline(`
 name: flaky

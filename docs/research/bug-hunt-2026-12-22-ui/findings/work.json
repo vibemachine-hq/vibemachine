@@ -1,0 +1,876 @@
+{
+ "area": "work",
+ "findings": [
+  {
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "mode": "simple",
+   "repro": 3,
+   "regression_of": null,
+   "id": "WO1",
+   "title": "Setup wizard: a page reload on the First task step loses the suggested task title and, without saying so, the project description the first task should carry",
+   "severity": "P3",
+   "screen": "Setup wizard, step 4 First task",
+   "steps": "1. Fresh install, finish step 1, skip the AI account. 2. First project > From a description, name 'Notes app', describe it, Create project. 3. Step 4 shows 'Plan Notes app and build its first step'. 4. Reload the page (or let a phone browser reload the tab). 5. Type any title, Add task, open the task.",
+   "expected": "The wizard keeps its place across a reload (VM-1657/VM-1750), so the suggested title is still there and the task gets the description with the owner's text and the 'build the smallest useful first step' instructions.",
+   "actual": "The Task field is empty and Add task is disabled. A task typed by hand is created with an empty description: what the owner wrote about the project never reaches the first run's task. Seen twice at 1280 (empty field) and in the API after both the 1280 and the 390 pass (NA-1 and NA2-1 have an empty description).",
+   "cause": "packages/web/src/auth/SetupWizard.tsx:109 saveGuided() stores only step, project, task and skipped (GuidedState); taskTitle and taskDescription are useState('') (line 279) and only set in createProject.onSuccess, so a resumed step 4 starts empty.",
+   "shots": [],
+   "paths": [
+    "packages/web/src/auth/SetupWizard.tsx"
+   ],
+   "dup": "checked: VM-1858 kept the code and defaults of step 1 only; nothing similar"
+  },
+  {
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "mode": "simple",
+   "repro": 2,
+   "regression_of": null,
+   "id": "WO2",
+   "title": "Setup wizard: Skip marks a project or task that was already created as skipped",
+   "severity": "P3",
+   "screen": "Setup wizard, steps 3 to 5",
+   "steps": "A. 1. Create the project and the first task in the wizard. 2. On the Ready check press Back twice. 3. Press Skip on 'First project'. B. 1. First project: Create project is refused by the master. 2. Press Skip.",
+   "expected": "A. The step keeps its check mark, the project exists. B. The Ready check shows only its own state.",
+   "actual": "The stepper shows First project as skipped (dashed circle) although it was created; seen in both passes.",
+   "cause": "packages/web/src/auth/SetupWizard.tsx:379 skip() calls markSkipped(step, true) without checking whether the project or task exists.",
+   "shots": [],
+   "paths": [
+    "packages/web/src/auth/SetupWizard.tsx"
+   ],
+   "dup": "checked: nothing similar (VM-1855 introduced the skipped mark)"
+  },
+  {
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "mode": "simple",
+   "repro": 2,
+   "regression_of": null,
+   "id": "WO3",
+   "title": "Projects page: with an archived project the summary line says '5 projects' while the All chip next to it says 4",
+   "severity": "P3",
+   "screen": "Projects (/projects)",
+   "steps": "1. Archive one of five projects (its Settings > Danger zone > Archive). 2. Look at Projects, also after a fresh load.",
+   "expected": "Both numbers count the same projects, or the summary names the archived one.",
+   "actual": "'5 projects - 4 active - 0 paused' above 'All 4', 'Active 4', 'Archived 1': the fifth project is not in the All list and the line does not say why.",
+   "cause": "packages/web/src/pages/ProjectsPage.tsx:209 uses all.length (archived included), line 190 counts All without archived projects.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/work/proj-archived.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/ProjectsPage.tsx"
+   ],
+   "dup": "checked: related to VM-2087 (zero counts while loading) and VM-2204 (simple Projects page), neither covers this"
+  },
+  {
+   "id": "WO4",
+   "title": "New task and Edit task: the Paths field shows a comma list as its example, but 'src/**, docs/*.md' is stored as one path that matches nothing",
+   "severity": "P3",
+   "screen": "Board > + Task, Edit task (expert mode), field Paths",
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "steps": "1. Expert mode, Board > + Task. 2. The empty Paths field shows the example 'src/**, docs/*.md'. 3. Type exactly that, give a title, Create task. 4. Open the task: Paths.",
+   "expected": "Two paths, src/** and docs/*.md, as the example suggests (the CLI's list options and the Labels, Depends on fields split on commas), or an example with one path per line.",
+   "actual": "One path 'src/**, docs/*.md' is saved (GET /tasks/<key>: paths = ['src/**, docs/*.md', ...]). It matches no file, so the check that keeps parallel dev runs with overlapping tasks apart ignores the task's paths without a word.",
+   "cause": "packages/web/src/pages/board/TaskForm.tsx:425 placeholder 'src/**, docs/*.md' next to the hint 'one per line'; packages/web/src/pages/board/model.ts createBody()/patchBody() use lines(f.paths), which splits on line breaks only.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/w/drawer161.png",
+    ".playwright-mcp/hunt/shots/w/newtask-exp.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/TaskForm.tsx",
+    "packages/web/src/pages/board/model.ts"
+   ],
+   "dup": "vibem task similar --all: VM-2465, VM-2471, VM-2293 share only common words",
+   "regression_of": null
+  },
+  {
+   "id": "WO5",
+   "title": "Task with a dependency in another project: the drawer shows it without a link, and Edit task shows its internal 26-character id instead of the key",
+   "severity": "P3",
+   "screen": "Task drawer, task page and Edit task",
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "mode": "both",
+   "repro": 2,
+   "steps": "1. In project Bulk create a task with Depends on 'SHO-1, BUL-3' (the field says 'any project'). 2. Open it: Dependencies. 3. Click SHO-1. 4. Open Edit task and read Depends on.",
+   "expected": "SHO-1 opens the task in its project like BUL-3 does (entity links everywhere, VM-2157 to VM-2163), and the edit form shows 'SHO-1, BUL-3'.",
+   "actual": "The SHO-1 row is plain text, only BUL-3 can be opened. The edit form shows '01MAFF1VT28YSYYE5A0HJ8ACS5, BUL-3': the owner cannot tell which task it is, and must not touch it.",
+   "cause": "packages/web/src/pages/board/TaskDrawer.tsx DependencyRow() returns a plain span when the task is not in the board list (only `local` gets TaskLink); packages/web/src/pages/board/TaskForm.tsx:150 keyOf() looks only in the tasks of this project and formOf() falls back to the id.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/work/xdep-drawer.png",
+    ".playwright-mcp/hunt/shots/work/xdep-edit.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/TaskDrawer.tsx",
+    "packages/web/src/pages/board/TaskForm.tsx",
+    "packages/web/src/pages/board/model.ts"
+   ],
+   "dup": "vibem task similar --all: VM-2092 (fixed) is about a task shown in the wrong project frame; nothing on dependencies of another project",
+   "regression_of": null
+  },
+  {
+   "id": "WO6",
+   "title": "Inbox on the phone: an open card squeezes a long project name into a narrow column of six lines between the badges and the time",
+   "severity": "P3",
+   "screen": "Inbox, open card (/inbox?item=<id>)",
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "viewports": [
+    "390"
+   ],
+   "mode": "both",
+   "repro": 3,
+   "steps": "1. A project with a long name (seed: 'Квартирна бухгалтерія — облік комунальних платежів і лічильників') asks an urgent question. 2. Open the card in the Inbox at 390 px.",
+   "expected": "The project name is cut with an ellipsis or gets a line of its own, as in the group header right above.",
+   "actual": "The name is broken into six lines in a column of 87 px, 104 px high, with 'question', 'urgent' and '4 min ago' floating at its middle. The card's title moves far down.",
+   "cause": "packages/web/src/pages/InboxPage.tsx Pills(): the wrapping flex row holds the project link without truncate or a full-width basis, so the link shrinks to the space left beside the pills.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/work/inbox-long-project-390.png",
+    ".playwright-mcp/hunt/shots/sweep/inbox-item-question-simple-390-dark.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/InboxPage.tsx"
+   ],
+   "dup": "vibem task similar --all: the cosmetics rounds VM-431, VM-623, VM-430 are other pages",
+   "regression_of": null
+  },
+  {
+   "id": "WO7",
+   "title": "Milestone drawer: Escape in one of its dialogs (Edit, Pause after, Check acceptance, Delete) closes the drawer as well, not just the dialog",
+   "severity": "P3",
+   "screen": "Board > Milestones, milestone drawer (/projects/<slug>/board?view=milestones&m=M0)",
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "mode": "expert",
+   "repro": 4,
+   "steps": "1. Board > Milestones, open a milestone with Details. 2. Press Edit (or Pause after this, Check acceptance..., Delete milestone). 3. Press Escape.",
+   "expected": "Escape closes only the top dialog, the drawer stays open, as the task drawer does it.",
+   "actual": "The dialog and the drawer both close and ?m= leaves the address. Text typed in Edit is gone with it. Seen with each of the four dialogs.",
+   "cause": "packages/web/src/pages/milestones/MilestonesPage.tsx:357: the drawer's key handler calls onClose() on every Escape. TaskDrawer.tsx:250 and LanesTab.tsx:208 check for an open dialog first; isTopModal() (ui/useModal.ts) exists for this.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/work/ms-edit-before.png",
+    ".playwright-mcp/hunt/shots/work/ms-edit-escape.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/milestones/MilestonesPage.tsx"
+   ],
+   "dup": "VM-2508 (SI6) is the same behaviour in the task drawer menu of simple mode, another component and cause",
+   "regression_of": null
+  },
+  {
+   "id": "WO8",
+   "title": "Jobs: the log of a long job shows only its first 500 lines, so the error at the end never appears, a running log freezes there, and Download log saves the same cut text",
+   "severity": "P2",
+   "screen": "Activity > Jobs, job drawer (/activity/jobs?job=<id>); the log of Node page > Node update",
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "mode": "both",
+   "repro": 3,
+   "steps": "1. A job with 800 log lines whose last line is 'ERROR: no space left on device' (an image build easily writes that many; for the test the lines were added to a seeded job in the throwaway database). 2. Open the job in Activity > Jobs and scroll the log to its end. 3. Press Download log.",
+   "expected": "The log ends with the newest line, says when lines are left out, and the download holds the whole log.",
+   "actual": "The log ends at line 500 with the blinking-cursor mark of 'the latest line'. The real reason of the failure is not shown, nothing says that lines are missing, and the downloaded file has the same 500 lines. While such a job runs, the log stops moving after line 500.",
+   "cause": "packages/web/src/pages/JobsPage.tsx:485 reads GET /jobs/:id/logs with limit 500 and ignores next_cursor; the route returns the oldest lines first (packages/shared/src/api/routes.ts:4235, packages/master/src/api/jobs.ts:46). download() writes the same array. packages/web/src/pages/NodeUpdateCard.tsx:167 has the same call (read in the code).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/work/job-log-500.png",
+    ".playwright-mcp/hunt/shots/work/job-log-500-390.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/JobsPage.tsx",
+    "packages/web/src/pages/NodeUpdateCard.tsx",
+    "packages/master/src/api/jobs.ts"
+   ],
+   "dup": "vibem task similar --all: nothing about job logs; VM-1240 is about names of pipeline jobs",
+   "regression_of": null
+  },
+  {
+   "id": "WO9",
+   "title": "History, Jobs and other lists stop at a fixed number of rows without a word: 'every version is kept', but versions older than the newest 100 cannot be seen or reverted",
+   "severity": "P3",
+   "screen": "Activity > History (/activity/history), Activity > Jobs (/activity/jobs)",
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "steps": "1. Change a global setting until the config has more than 100 versions (118 in the test). 2. Activity > History, Global config: scroll to the end of the list. 3. On a master with 236 jobs open Activity > Jobs.",
+   "expected": "Older rows can be loaded, or the page says that it shows only the newest ones; counts are of all jobs.",
+   "actual": "History ends at v19 although it says 'every version is kept'; v1 to v18 cannot be opened or reverted to. The last row v19 lists every key as its change ('cluster.scheduler, integrations...'), because its predecessor is not loaded. Jobs shows 'All 200 - Running 0' for 236 jobs with one running: the running one is older than the newest 200.",
+   "cause": "Fixed limits without paging or notice: packages/web/src/pages/HistoryPage.tsx:341 (limit 100) and packages/web/src/pages/JobsPage.tsx:173 (limit 200, all chip counts and the header line are computed from it). The same pattern, read in the code only: packages/web/src/pages/pipelines/PipelineRuns.tsx:46 (50 runs) and packages/web/src/pages/controller/EarlierSessions.tsx:90 (50 sessions). UsagePage.tsx:1140 ('of the newest 200') shows how to say it.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/work/history-100.png",
+    ".playwright-mcp/hunt/shots/work/jobs-200.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/HistoryPage.tsx",
+    "packages/web/src/pages/JobsPage.tsx",
+    "packages/web/src/pages/pipelines/PipelineRuns.tsx",
+    "packages/web/src/pages/controller/EarlierSessions.tsx"
+   ],
+   "dup": "VM-2072 (B8, fixed) was the 200-item limit of the inbox counts; these pages are others",
+   "regression_of": null,
+   "merged": [
+    "ER9"
+   ]
+  },
+  {
+   "id": "WO10",
+   "title": "Milestones: the 'Done by' forecast shows dates without a year, so 'Jun 29 - Jan 16' ends before it starts, and a range over a full year can read as a few days",
+   "severity": "P3",
+   "screen": "Board > Milestones, column Done by",
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "mode": "both",
+   "repro": 2,
+   "steps": "1. A project with 27 open tasks in a milestone and a slow pace (0.07 tasks a day). 2. Board > Milestones on 22 December 2026, column Done by.",
+   "expected": "A year on dates that are not in the current year ('Jun 2027 - Jan 2028'), as the day dividers do.",
+   "actual": "'Jun 29 - Jan 16' for June 2027 to January 2028; every milestone of the list reads like this. By the code a range from Jan 5, 2027 to Jan 20, 2028 is even shortened to 'Jan 5-20', and the same day of two years to one date.",
+   "cause": "packages/web/src/pages/milestones/forecast.ts: shortDay() formats month and day only; etaText() and forecastText() compare those short texts instead of the dates.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/w/ms.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/milestones/forecast.ts"
+   ],
+   "dup": "vibem task similar --all: VM-1023 and VM-1443 built the forecast; no bug on its dates",
+   "regression_of": null
+  },
+  {
+   "id": "WO11",
+   "title": "Lane settings: a misspelled or removed node in 'Preferred node' is saved without an error, and the lane then never starts a run ('node not found'), although the board shows it as ready",
+   "severity": "P3",
+   "screen": "Board > Lanes > Settings (/projects/<slug>/board?view=lanes&lane_settings=B)",
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "steps": "1. Open a lane with ready tasks, press Settings. 2. Preferred node: type 'pi5-mastr' (the node is called pi5-master). Preferred model: 'claude-opus-99'. Save. 3. Start a dev run of the lane (Run now, or vibem run start --mode dev --lane B).",
+   "expected": "The unknown node is refused at the field, or the page says that no such node exists. A 'preferred' node that cannot be used leaves the choice to the scheduler.",
+   "actual": "Both are saved, no message. Every start of the lane is refused with 404 'node not found', also when the other nodes are free. The lane's card says nothing about it. The same happens to a lane whose node was renamed or removed later (from the code: the lane stores the name). Together with VM-2301 (one refused start stops the project's other planned starts) such a lane can hold up every other lane too.",
+   "cause": "packages/web/src/pages/board/LanesTab.tsx:380-393: a free text input with a datalist, patchOf() sends any text; the master stores it unchecked. packages/master/src/runs/service.ts:805 uses lane.node as the required node of the run.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/work/lane-node-typo.png",
+    ".playwright-mcp/hunt/shots/work/lane-node-typo-board.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/LanesTab.tsx",
+    "packages/master/src/lanes/**",
+    "packages/master/src/runs/service.ts"
+   ],
+   "dup": "VM-2079 (fixed) was a refused save of an idle lane; nothing in VM-2222 about the node of a lane",
+   "regression_of": null
+  },
+  {
+   "id": "WO12",
+   "title": "Usage: west of UTC (all of the Americas) the daily chart labels every day one day early, so today's cost stands under yesterday's date",
+   "severity": "P2",
+   "screen": "Usage (/usage?range=7d, 30d)",
+   "themes": [
+    "light"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "mode": "both",
+   "repro": 2,
+   "steps": "1. A browser in the time zone America/New_York or America/Los_Angeles (Playwright timezoneId) on Tuesday, 22 December 2026, 13:22 local time. 2. Open Usage, 7 days (or 30 days, Tokens). 3. Read the axis under the last bar, which holds today's runs.",
+   "expected": "The last bar is '22 Dec', as with a browser in UTC or Tokyo.",
+   "actual": "The axis reads '15 Dec - 18 Dec - 21 Dec' and today's $9.00 stands under 21 Dec. No bar carries today's date. Every day of the chart is shifted by one.",
+   "cause": "packages/web/src/pages/UsagePage.tsx:194-198 bucketLabel(): daily buckets start at UTC midnight (rangeStart() floors to whole UTC days), but the label is formatted in the browser's time zone, where that moment is still the day before. usage/EfficiencySection.tsx:58 formats the same kind of day with timeZone 'UTC'.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/work/usage-tz-America-New_York.png",
+    ".playwright-mcp/hunt/shots/work/usage-tz-la-30d.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/UsagePage.tsx"
+   ],
+   "dup": "vibem task similar --all: VM-1242 and VM-1012 (done) are about the hourly axis and the period switcher; earlier hunts ran in UTC only",
+   "regression_of": null
+  },
+  {
+   "id": "WO13",
+   "severity": "P3",
+   "title": "A project in the trash opens as a normal project page: '+ Task' and the controller chat are offered, but nothing says it is in the trash or how to restore it",
+   "screen": "Project page of a trashed project (old link, open tab, Recent)",
+   "steps": "1. Delete a project (it goes to the trash), or have it deleted in another window. 2. Open /projects/<slug>/board. 3. Press + Task, fill the form in and press Create task. 4. Open Settings of the project, General and Danger zone.",
+   "expected": "A line on the page says that the project is in the trash and until when, with Restore; creating tasks is not offered.",
+   "actual": "The page looks like any project with a small 'deleted' pill, 'Idle: no work in any mode' and a disabled Run now without a reason. + Task opens the whole form and only Create answers 'The project is in the trash; restore it first.' No page of the project has a Restore button or a link to the trash (Projects > Trash); Settings opens like that of any project (saving there was not tried).",
+   "cause": "packages/web/src/pages/ProjectPage.tsx: ProjectHeader knows Resume for paused, archived and done projects (reactivateLabel, VM-2099) but has no case for status 'deleted'; BoardPage offers + Task without looking at the status.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/r6-projdel.png",
+    ".playwright-mcp/hunt/shots/r6-projdel-390.png",
+    ".playwright-mcp/hunt/shots/r6-projdel-task.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/ProjectPage.tsx",
+    "packages/web/src/pages/board/BoardPage.tsx"
+   ],
+   "dup": "vibem task similar --all: VM-2099 (done) did this for archived projects only.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "any"
+  },
+  {
+   "id": "WO14",
+   "severity": "P3",
+   "title": "Inbox: a system health card ends with the raw machine marker '<!-- vibem-episode 1 2026-... -->' in its Context text",
+   "screen": "Inbox, an opened system health card (Self-test failed, Node offline)",
+   "steps": "1. Leave a node or an account broken for a few minutes, so that the health watch files its item and sees it again. 2. Open the item in the Inbox.",
+   "expected": "Machine markers are hidden, as packages/shared/src/format/markers.ts says ('They are not for people: CLI and UI render the text without them').",
+   "actual": "The last line of Context is '<!-- vibem-episode 1 2026-12-22T19:42:13.256Z - 2026-12-22T19:45:13.217Z -->', in simple and in expert mode. The opened card (Account codex-pi) was seen in both modes at 1280 dark; the node item of the same master carries the marker as well.",
+   "cause": "The web UI never calls hideMarkers() (only the CLI does: packages/cli/src/commands/inbox.ts). InboxPage.tsx renders <Markdown text={item.context}> (lines 2696, 2708, 2716), and the Markdown component shows HTML comments as text. The markers of limit and budget items (accounts/limits.ts:111, usage/budget.ts:313 and 340, inbox/health-events.ts:238) go the same way; these were not tried.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/health-episode-expert.png",
+    ".playwright-mcp/hunt/shots/health-episode-simple.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/InboxPage.tsx"
+   ],
+   "dup": "vibem task similar --all: nothing about markers in the web UI (task 318 did it for the CLI and the UI of that time).",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "dark"
+   ],
+   "mode": "both"
+  },
+  {
+   "id": "WO15",
+   "severity": "P3",
+   "title": "Opened over plain HTTP on the LAN, 'Copy link' in the task and project menus does nothing and says nothing",
+   "screen": "Phone: Board > task > More actions > Copy link; project page > Project menu > Copy link",
+   "steps": "1. Open the UI at an http address that is not localhost, the usual case for a self-hosted master on the LAN (tried with http://vibemachine.example:3101 mapped to the test master; window.isSecureContext is false there). 2. At 390 px open a task, More actions, Copy link. 3. Open a project, Project menu, Copy link.",
+   "expected": "The link is copied like everywhere else in the UI: ui/clipboard.ts has a fallback for exactly this case ('plain-HTTP LAN origins have no navigator.clipboard').",
+   "actual": "The label stays 'Copy link', nothing is copied and no error is shown. Seen with two tasks and two projects.",
+   "cause": "They call navigator.clipboard?.writeText directly instead of copyText()/useCopied() of packages/web/src/ui/clipboard.ts: pages/board/TaskDrawer.tsx:519 and pages/ProjectTopBar.tsx:479. Read in the code only, same pattern: pages/OwnerCheck.tsx:174 (Copy of the build commands on an owner check) and pages/workbench/TerminalPane.tsx:487 and 563 (Ctrl+Shift+C and the Paste key of the terminal).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/lan-task-copy.png",
+    ".playwright-mcp/hunt/shots/lan-project-copy.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/TaskDrawer.tsx",
+    "packages/web/src/pages/ProjectTopBar.tsx",
+    "packages/web/src/pages/OwnerCheck.tsx",
+    "packages/web/src/pages/workbench/TerminalPane.tsx"
+   ],
+   "dup": "vibem task similar --all: nothing about the clipboard on http.",
+   "viewports": [
+    "390"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "expert"
+  },
+  {
+   "id": "WO16",
+   "severity": "P3",
+   "title": "Texts that point to the wrong place or show internal task numbers: 'each node's Overview shows the result', 'Settings › Accounts', '(VM-1157)', '(VM-806)'",
+   "screen": "Nodes > Update packages (/nodes), setup wizard, Integrations > Deploy > Add, Settings > Permissions, Inbox",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "Read these texts.\n1. Nodes > Update packages…: 'each node's Overview shows what it did', after the start 'each node's Overview shows the result'.\n2. Setup wizard, step AI account, footnote: 'add more accounts later in Settings › Accounts'.\n3. Integrations > Deploy > Add, Docker host: the help ends with 'Pipeline docker steps use it (VM-1157).'\n4. Settings > Permissions, force push: 'the git proxy refuses force pushes and deletions from every run (VM-806); granting this does not lift it yet'.\n5. Inbox, a request of a run to the controller, tooltip: 'Why the run needed the controller (task VM-888); …' (read in the code).",
+   "expected": "Each text names the page or tab that holds the thing, and no numbers of the development backlog.",
+   "actual": "1. The Overview tab has no package card, the result is on the Tools tab. 2. There is no such section, /settings/accounts opens General; accounts are under Integrations > AI. 3. to 5. The number says nothing to a user of an installation.",
+   "cause": "packages/web/src/pages/NodePackagesCard.tsx:260 and 275 (the card is rendered in tab 'tools', NodesPage.tsx:750); packages/web/src/auth/SetupWizard.tsx:536; packages/shared/src/schemas/integration.ts:260; the 'not checked by the API' note of git.force (shown by PermissionsSettings.tsx); packages/web/src/pages/InboxPage.tsx:2625.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/txt-update-packages.png",
+    ".playwright-mcp/hunt/shots/txt-deploy-vm1157.png",
+    ".playwright-mcp/hunt/shots/txt-permissions-vm806.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/NodePackagesCard.tsx",
+    "packages/web/src/auth/SetupWizard.tsx",
+    "packages/shared/src/schemas/integration.ts",
+    "packages/web/src/pages/InboxPage.tsx"
+   ],
+   "dup": "Nothing on it. 1 to 4 read on the pages (2: the target was opened), 5 only in the code."
+  },
+  {
+   "id": "WO17",
+   "severity": "P2",
+   "title": "Workbench > Browser, Take control: pasting does nothing and a double click selects no word, so a password or a link cannot be pasted into the page",
+   "screen": "Workbench > Browser (/projects/<slug>/workbench/browser)",
+   "steps": "1. Open a browser session, press 'Take control', click a text field in the page. 2. Copy a text and press Ctrl+V (or Shift+Insert). 3. Double click a word of the page.",
+   "expected": "The copied text is inserted, as the code intends (onPaste sends Input.insertText); the word is selected.",
+   "actual": "Typed letters arrive, but nothing is pasted with Ctrl+V or Shift+Insert. In the URL field of the same page Ctrl+V works. The page in the browser gets two single clicks (detail 1 and 1) and selects nothing; the same two clicks sent with clickCount 2 select the word. The browser session was a real headless Chromium that the test put behind the page (no Docker on the node).",
+   "cause": "pages/workbench/BrowserPane.tsx key() calls preventDefault() on every keydown, also on Ctrl+V, so the browser never fires the paste event that onPaste waits for; the context menu is blocked too. mouse() always sends clickCount 1 instead of the event's detail.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p13-browser-control.png",
+    ".playwright-mcp/hunt/shots/p13-browser-dark-control.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/workbench/BrowserPane.tsx",
+    "packages/web/src/pages/workbench/cdp.ts"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "Others only share the words workbench and browser"
+  },
+  {
+   "id": "WO18",
+   "severity": "P3",
+   "title": "Workbench > Browser: an address that is being typed is replaced when the page in the browser moves on, and Enter would open the other address",
+   "screen": "Workbench > Browser, URL field",
+   "steps": "1. Open a browser session that an agent uses. 2. Click the URL field and type an address, do not press Enter. 3. The agent (or the page itself) opens another page.",
+   "expected": "The typed text stays until it is sent or the field is left.",
+   "actual": "The field changes to the new page's address while it still has the focus; what was typed is gone. The pane is meant for watching an agent work, so pages change by themselves. The navigation was made by the test. The browser session was a real headless Chromium that the test put behind the page (no Docker on the node).",
+   "cause": "pages/workbench/BrowserPane.tsx:211 calls setUrl() on every Page.frameNavigated of the main frame. The state editingUrl exists, but only changes the text colour (:459).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p13-browser-url-lost.png",
+    ".playwright-mcp/hunt/shots/p13-browser-dark-url-lost.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/workbench/BrowserPane.tsx"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "Another page and cause than the search and date fields"
+  },
+  {
+   "id": "WO19",
+   "severity": "P3",
+   "title": "Workbench > Browser: when 'Close browser' fails, the page switches to another session, and pressing the button again closes that one",
+   "screen": "Workbench > Browser with two sessions",
+   "steps": "1. Two browser sessions are open; choose the second one. 2. Press 'Close browser' while the node does not answer (the test answered 502). 3. Press 'Close browser' again.",
+   "expected": "The chosen session stays selected with the error, so a second press tries the same one again.",
+   "actual": "The error is shown, but the list has jumped to the first session. The second press closes the first session, which nobody wanted to close; there is no question before it.",
+   "cause": "pages/workbench/BrowserPane.tsx:60: close.onSettled runs setChosen(null) after a failure too, so session falls back to list[0].",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p13-browser-close-failed.png",
+    ".playwright-mcp/hunt/shots/p13-browser-dark-close-failed.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/workbench/BrowserPane.tsx"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "Others only share the words close and session"
+  },
+  {
+   "id": "WO20",
+   "severity": "P3",
+   "title": "Workbench > Browser: after a lost connection it still says 'You are driving' with a dead 'Hand back', and after a failed first read there is no way to try again",
+   "screen": "Workbench > Browser",
+   "steps": "A: 1. Take control. 2. The connection to the browser closes. B: 1. Open the page while the browser does not answer (502). 2. The browser answers again.",
+   "expected": "A: the page says that control is lost, or Hand back works. B: a Retry, as other failed reads have, or the page tries again.",
+   "actual": "A: the head keeps 'You are driving · clicks, scrolling and keys go to the browser' and the foot 'input: forwarded', although nothing is connected; Hand back is disabled. Only the small 'reconnect' in the foot helps. B: 'No live view' with 'The browser did not answer (502)' stays, also 6 s after it answers again; there is no Retry and no reconnect, only leaving the page or a reload helps. Both were made by the test. The browser session was a real headless Chromium that the test put behind the page (no Docker on the node).",
+   "cause": "pages/workbench/BrowserPane.tsx: control is not cleared when the socket closes, and the button is disabled unless status is 'live' (:388). loadTargets() runs once per session (:165), its interval only while 'live' (:183), and 'reconnect' is shown for 'closed' but not for 'error' (:519).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p13-browser-closed-driving.png",
+    ".playwright-mcp/hunt/shots/p13-browser-dark-closed-driving.png",
+    ".playwright-mcp/hunt/shots/p13-browser-error-no-retry.png",
+    ".playwright-mcp/hunt/shots/p13-browser-dark-error-no-retry.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/workbench/BrowserPane.tsx"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "Others only share the words connection and browser"
+  },
+  {
+   "id": "WO21",
+   "severity": "P3",
+   "title": "Workbench > Terminal: when the chosen run ends, the list shows 'Workspace · new branch' but 'Open terminal' stays disabled without a reason",
+   "screen": "Workbench > Terminal, New terminal (/projects/<slug>/workbench/terminal)",
+   "steps": "1. Choose a live run under Where. 2. The run ends (the page reads the runs again every 30 s).",
+   "expected": "The choice falls back to Workspace with its options and an enabled button, or the page says that the run ended.",
+   "actual": "The list shows 'Workspace · new branch', the provider account and root shell options of a workspace are missing, and Open terminal is disabled. Another entry has to be chosen first. The test answered the node as ready and the run as gone.",
+   "cause": "pages/workbench/TerminalPane.tsx:297: choice keeps the value of the run; value has no option any more, so the browser shows the first one while selected is null (:299) and the button is disabled (:384).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p13-terminal-target.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/workbench/TerminalPane.tsx"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "VM-401 (done) is about no ready node; VM-2479 about closing"
+  },
+  {
+   "id": "WO22",
+   "severity": "P3",
+   "title": "Usage > Nodes: the run list under a chart closes as soon as the mouse leaves the chart, so its run, task and project links and Hide cannot be clicked",
+   "screen": "Usage (/usage), Nodes",
+   "steps": "1. Point at a chart of a node at a time with runs: the list 'Runs active ...' opens under the card. 2. Move the mouse to one of its links.",
+   "expected": "The list stays while the mouse goes to it, or a click on the chart keeps it open.",
+   "actual": "The list is gone before the mouse reaches it, from each of the four charts. It is full of links and has a Hide button that a mouse can never press. On a touch screen it stays.",
+   "cause": "pages/usage/NodesSection.tsx:199: onPointerLeave of the chart calls onHover(null) for a mouse. The comment at RunsPanel (VM-1741) says so on purpose, to close the floating list, but the list holds the links.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p13-usage-runs-shown-1280.png",
+    ".playwright-mcp/hunt/shots/p13-usage-runs-gone-1280.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/usage/NodesSection.tsx"
+   ],
+   "dup": "None found.",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": "VM-1011 (done) built the section; nothing on this"
+  },
+  {
+   "severity": "P2",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "WO23",
+   "title": "Workbench > Terminal: an open terminal drops its connection and reconnects every 15 seconds, so typed characters are lost and scrolling back jumps to the end",
+   "screen": "Project > Workbench > Terminal (/projects/shop/workbench/terminal)",
+   "steps": "1. Open a terminal (a node shell was used) and print 300 lines. 2. Scroll up and wait. 3. Type without a pause for about 40 seconds into a command such as cat > file, over a link with some delay (150 ms each way here), and compare the file with what was typed.",
+   "expected": "The terminal keeps one connection while it is open; the scroll position stays and every key arrives.",
+   "actual": "The browser closes the connection and opens a new one every 15 seconds, also when nothing is typed (measured: opened at 3.9, 18.9, 33.9 and 48.9 s). Each time the screen is cleared and filled again: a view scrolled up to row 126 was at row 276 afterwards. Over the slow link 5 and 6 of 311 typed characters never reached the shell. On the same machine none were lost. Opening a terminal makes two connections at once.",
+   "cause": "pages/workbench/TerminalPane.tsx: the effect that attaches the socket has the whole terminal object in its dependencies (line 551). useTerminals (line 46) reads the list every 15 s, and last_used_at and clients differ in every answer because the node sets lastUsed when a client attaches or leaves (packages/node/src/terminals.ts:483 and 501). So each read gives a new object, the effect closes the socket and attaches again, and that changes last_used_at for the next read. onopen resets the screen, and send() drops input while the socket is not open.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p14-term-scroll-desktop.png",
+    ".playwright-mcp/hunt/shots/p14-term-scroll-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/workbench/TerminalPane.tsx"
+   ],
+   "dup": "None found. VM-2479 and VM-2482 are about the work of a terminal that ends, in the master.",
+   "not_duplicate": "nothing on reconnecting while a terminal is open"
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "simple",
+   "repro": 2,
+   "id": "WO24",
+   "title": "Setup wizard: the red error of a refused project stays on the Ready check after Skip, below 'Start the first run'",
+   "screen": "Setup wizard, steps First project and Ready check",
+   "steps": "1. In the setup wizard let Create project fail (the test answered the first request with 503 'The master is restarting.'). 2. Press Skip.",
+   "expected": "The next step starts without the error of the step that was skipped.",
+   "actual": "The Ready check shows 'The master is restarting.' in red below 'Start the first run - 4 missing', as if the start had failed. It stays there.",
+   "cause": "packages/web/src/auth/SetupWizard.tsx:405 shows setup.error ?? createProject.error ?? createTask.error on every step; Skip and Back do not reset the mutations.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p16-wizard-error-desktop.png",
+    ".playwright-mcp/hunt/shots/p16-wizard-error-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/auth/SetupWizard.tsx"
+   ],
+   "dup": "VM-2524 and VM-2525 are about other parts of the wizard."
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "simple",
+   "repro": 2,
+   "id": "WO25",
+   "title": "Dashboard, 'Get to the first run': when the only task is in the backlog, the last step has no button and does not say what is missing",
+   "screen": "Dashboard (/), first run card",
+   "steps": "1. Fresh install, finish the wizard with 'Finish later'. 2. Add an AI account and a project with one task whose status is backlog (New task > More fields). 3. Open the dashboard.",
+   "expected": "The step says that no task is ready and leads to it, or First task does not count as done.",
+   "actual": "'4 of 5 done' and the last step 'Ready check and first run - An agent works on the task and hands it over for review.' without a button, a ready check or a reason. By the code the same happens when the only task is blocked or failed, for example after a first run that failed.",
+   "cause": "packages/web/src/pages/FirstRunChecklist.tsx:200 takes only a task with status ready; without one the ready check at :283 is not rendered, and the step 'run' has a button only for an active run (:272). The step First task counts every task.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p16-checklist-desktop.png",
+    ".playwright-mcp/hunt/shots/p16-checklist-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/FirstRunChecklist.tsx"
+   ],
+   "dup": "vibem task similar found only the finished VM-1750."
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "WO26",
+   "title": "Workbench > Terminal: after 'Open terminal' the keyboard stays on the button: typed text goes nowhere and Enter opens a second terminal",
+   "screen": "Project > Workbench > Terminal",
+   "steps": "1. Choose 'Node shell - <node>' and press Open terminal. 2. When the prompt appears, type 'echo hello' and press Enter, without clicking into the terminal.",
+   "expected": "The new terminal has the focus. At least on a computer; on a phone it may stay without, so that the keyboard does not cover the screen.",
+   "actual": "Nothing appears at the prompt, and Enter presses 'Open terminal' again: a second terminal of the same node opens.",
+   "cause": "packages/web/src/pages/workbench/TerminalPane.tsx calls term.focus() only for the extra keys (:568) and the search bar (:646), not when a terminal was opened or chosen.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p16-term-second-desktop.png",
+    ".playwright-mcp/hunt/shots/p16-term-second-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/workbench/TerminalPane.tsx"
+   ],
+   "dup": "vibem task similar found nothing about the focus."
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "390"
+   ],
+   "themes": [
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "id": "WO27",
+   "title": "Workbench > Terminal on a phone: the Paste key runs every pasted line at once, while a normal paste waits for Enter",
+   "screen": "Project > Workbench > Terminal, key row",
+   "steps": "1. Copy two lines of shell commands. 2. Open a node shell at 390 px and press Paste in the key row. 3. Compare with the paste of the browser (Ctrl+Shift+V).",
+   "expected": "The pasted lines stand at the prompt and wait for Enter, as with the paste of the browser.",
+   "actual": "With the Paste key both commands ran at once. With the paste of the browser both lines stay at the prompt. On a node shell, which can be root, a wrong clipboard is executed without a chance to look at it.",
+   "cause": "packages/web/src/pages/workbench/TerminalPane.tsx:563 sends the text of the clipboard over the socket as typed input. term.paste() of xterm would mark it as pasted (bracketed paste), as the browser's paste does.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p16-term-paste-phone.png",
+    ".playwright-mcp/hunt/shots/p16-term-bracket-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/workbench/TerminalPane.tsx"
+   ],
+   "dup": "vibem task similar found nothing."
+  },
+  {
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "severity": "P2",
+   "id": "WO28",
+   "title": "Usage, 7 days (the default), 24 hours and 30 days: once a minute five cards fall back to 'Loading...' and the page loses half its height, so the reader can be thrown to another place",
+   "screen": "Usage (/usage)",
+   "steps": "1. Open Usage with the default range 7 days and scroll to 'Where the money goes'. 2. Keep reading until the clock reaches the next full minute, then the one after it. 3. Compare with the ranges Today and Custom.",
+   "expected": "The page refreshes its numbers in place, as Today does.",
+   "actual": "At every full minute Breakdown, Most expensive runs, Where the money goes, Most expensive tasks and Top runs show 'Loading...', the tiles show dots and the page shrinks from 3837 to 1883 px (390 px: 6004 to 3017). With a fast answer it takes 0.1 to 0.3 s, on a slow link as long as the answers take. Chromium puts the place back by itself (scroll anchoring); with that switched off, as in a browser without it, the reader ends 946 px higher (771 px on the phone) every minute. Today and Custom do not do it.",
+   "cause": "packages/web/src/pages/usage/period.tsx periodOf() moves the start of the 24h, 7d and 30d ranges with every minute, and since is part of the query keys in packages/web/src/pages/UsagePage.tsx:231, 248 and 260. Each minute is a new key without data and the queries have no placeholderData, so the cards start from nothing.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p17-usage-loading-desktop.png",
+    ".playwright-mcp/hunt/shots/p17-usage-loading-phone.png",
+    ".playwright-mcp/hunt/shots/p17-usage-before-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/usage/period.tsx",
+    "packages/web/src/pages/UsagePage.tsx"
+   ],
+   "dup": "None found."
+  },
+  {
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "severity": "P3",
+   "id": "WO29",
+   "title": "Relative times stand still while a page stays open: 'just now' and '7 min ago' remain until something on the page changes (Needs me, Inbox, Jobs, History, Runs, node page, Controller)",
+   "screen": "Needs me, Inbox, Activity > Jobs and History, Projects > Runs, run page, node page, Controller",
+   "steps": "1. Open Needs me when a question has just come in ('just now'). 2. Leave the page open and do nothing. 3. After two minutes open the same page in a second tab and compare.",
+   "expected": "The times go on, as they do on the join tokens card and in the waiting list of a run.",
+   "actual": "After 91 s the page left open still says 'just now' and '7 min ago', the fresh one '2 min ago' and '8 min ago'; the same on eight pages. With the browser's clock moved on by hours the old texts were still there. On a page left open overnight an urgent item looks new. A change in the list writes the times anew, so a busy page is wrong for a shorter time.",
+   "cause": "ago() and until() (packages/web/src/ui/format.ts) read the clock only when the component renders. The pages have no ticking clock (useNow in packages/web/src/ui/activity.tsx is used in seven places only), and a refresh that brings the same data does not render again.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p17-ago-needs-me-open-desktop.png",
+    ".playwright-mcp/hunt/shots/p17-ago-needs-me-fresh-desktop.png",
+    ".playwright-mcp/hunt/shots/p17-ago-activityjobs-open-phone.png",
+    ".playwright-mcp/hunt/shots/p17-ago-activityjobs-fresh-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/format.ts",
+    "packages/web/src/ui/activity.tsx",
+    "packages/web/src/pages/NeedsMePage.tsx",
+    "packages/web/src/pages/InboxPage.tsx",
+    "packages/web/src/pages/JobsPage.tsx"
+   ],
+   "dup": "None found."
+  }
+ ],
+ "suspicions": [
+  {
+   "title": "Pipeline runs (50) and earlier controller sessions (50) stop silently like History and Jobs (WO9)",
+   "why_unconfirmed": "Read in the code only; named in the task of WO9 as places to check."
+  },
+  {
+   "title": "Workbench > Browser on a phone: after Take control no keyboard opens, because the live view is no text field",
+   "why_unconfirmed": "Only read: the view is a div with tabIndex (BrowserPane.tsx:467). It needs a real phone."
+  },
+  {
+   "title": "Workbench > Browser, Take control: Tab and Escape go to the remote page, so a keyboard user cannot leave the view",
+   "why_unconfirmed": "Seen on two masters, but it may be intended: the head says that keys go to the browser. The SPEC names no way out."
+  },
+  {
+   "title": "Usage > Nodes: '22% now' is the last value of a node that is unreachable",
+   "why_unconfirmed": "Seen with a node that was gone for minutes; that it also holds after days is only read (NodesSection.tsx lastOf)."
+  },
+  {
+   "title": "Workbench > Terminal: Ctrl+Shift+C copies the selection but may also open the browser's developer tools",
+   "why_unconfirmed": "Measured on two masters that the page does not stop the browser's own action for this key (TerminalPane.tsx:485 returns false without preventDefault). Headless Chromium shows no developer tools, so the effect was not seen."
+  }
+ ],
+ "covered": [
+  "Setup wizard: wrong code, short and differing passwords, reload on step 1, code without dashes, every Skip and Back, refused project, description project, reload on step 4, ready check; 1280 light and 390 dark, simple mode",
+  "Dashboard checklist with no node and no account (1280, 390), add an API key account, first run on a replay node until the checklist disappears (1280); simple mode. The run was started through the API: Start the first run stayed disabled because the replay node has no Docker",
+  "Projects, simple mode, 1280 light only: list, New menu, New project hints (used, emoji, CJK, long Cyrillic names), create, rename (empty, Arabic and emoji), pause now, resume from the row menu, archive, unarchive, delete, trash, restore",
+  "New workshop dialog: opened, not submitted",
+  "Second run, expert mode, bulk data (160 tasks, 120 inbox items), mostly 1280 light: New task with every field, Edit with a dependency of another project, edit conflict, notes, attachments picked (not uploaded), pause point and Run now dialogs opened",
+  "Board: keyboard moves over all columns, card menu, Block with a note, mouse drag, Filters panel opened, list view with search kept over a reload, empty result",
+  "Milestones: list, drawer and its four dialogs; lanes: open, rename, order, add, remove, close, a run start with a bad node",
+  "Inbox with 130 items: answer, undo, leave or reload within 5 seconds, bulk accept with confirmation, bulk resolve with a reason, answered and archive lists, open card at 390",
+  "Usage in three other time zones (1280 light)",
+  "Sixth run: milestone check (pass, failure with a note), done by its last task, deleted elsewhere while its drawer is open; task deleted elsewhere; project in the trash; inbox mute form (read, not sent)",
+  "Thirteenth run: Workbench > Browser with a real Chromium behind the page (1280 light and dark): typing, clicks, tabs shown, lost connection, failed close, failed read; the terminal target list; Usage > Nodes charts. Read: BrowserPane, cdp, TerminalPane (first part), WorkspaceHelpers, FileViewer, the usage sections, RunArtifacts, RunLog, ReadyCheck, FirstRunChecklist, WorkshopSide.",
+  "Fourteenth run: Workbench > Terminal with a real node shell on a joined node (1280 light, 390 dark), also over a link with 150 ms delay: open, type, scroll back, reconnects. Run and container terminals and workspace terminals were not opened. Read: TerminalPane (rest), FirstRunChecklist, NodeSystemCard, NodeHistoryCard, usage AccountsSection.",
+  "Sixteenth run: wizard from the setup code to the Ready check with a refused project, the first run card with a backlog task only, node shell opened and typed into, paste of two lines both ways",
+  "Seventeenth run: Usage watched over full minutes in five ranges, relative times of nine pages against a fresh page"
+ ],
+ "not_covered": [
+  "Expert mode: nothing in this area",
+  "Bulk data (100+ items, long and right-to-left text): never started",
+  "Tasks: all New task fields saved, attachments, dependencies, subtasks, edit, status actions, undo, delete",
+  "Board: Kanban, List, Lanes, Milestones, drag and keyboard moves, filters and their URL, card menus, drawer and task page, Run now, review and waiting states",
+  "Milestones, lanes, memory, workbench (files, terminal, containers), runbooks, schedules and rules, workshop overview and promote",
+  "Needs me and Inbox: every card kind, answers, undo, snooze, mute, bulk, swipe, deep links, filters, archive",
+  "Sidebar projects (VM-2155): More, pin, reorder, context menu, collapsed rail; Projects sort and pinning",
+  "Projects on the phone (except the trashed project page) and in dark; templates other than Generic; creating a project from an existing repository; creating a workshop; pause when the work is done; Delete now",
+  "Setup wizard: rate limit after many wrong codes, malformed time zone or address, unfinished login, existing repository, Start the first run from the wizard; dark at 1280 and light at 390",
+  "Second run: memory, workbench, runbooks, schedules and rules, workshops, pipelines as an editor, sidebar projects (VM-2155), task delete and undo, attachments upload, milestone create / reorder / close, inbox reject with reason, mute, discuss, swipe",
+  "Time zones on every other page than Usage; the whole hunt before ran in UTC"
+ ]
+}

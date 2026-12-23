@@ -284,6 +284,40 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     expect(branches()).toEqual(['main', 'vibem/run-L1', 'vibem/run-N1']);
   });
 
+  it.each([
+    ['core.123', 'ELF', /^push refused: commit [0-9a-f]{12} adds core\.123 \(core dump name/],
+    ['dump.sql', 'x'.repeat(8192), /^push refused: commit [0-9a-f]{12} adds dump\.sql \(0\.0 MB\)/],
+    ['ok.md', 'fine\n', null],
+  ])('checks the files of a merge commit too: %s (VM-2277)', async (name, content, refused) => {
+    const strict = new WorkspaceManager(join(tmp, 'nodes'), undefined, {
+      protocols: ['file'],
+      pushFileLimitBytes: 4096,
+    });
+    const origin = remote('code', { 'a.md': 'a\n' });
+    const r = repo({ name: 'workspace', role: 'workspace', remote: origin, path: '.', push_allow: [] });
+    const { dir } = await strict.prepare({ projectSlug: 'p', sessionId: 'A', branch: 'vibem/run-A', repos: [r] });
+    const commit = async (at: string, file: string, text: string) => {
+      await writeFile(join(at, file), text);
+      git(at, 'add', '-A');
+      git(at, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', `add ${file}`);
+    };
+    await commit(dir, 'work.md', 'work\n');
+    // main moves on; its own large file and core name are on the remote already and do not count.
+    const other = join(remotes, 'code-seed');
+    await commit(other, 'big.bin', 'y'.repeat(8192));
+    await commit(other, 'core.9', 'ELF');
+    git(other, 'push', '-q', origin, 'main');
+    git(dir, 'fetch', '-q', origin, 'main');
+    git(dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'merge', '-q', '--no-commit', '--no-ff', 'FETCH_HEAD');
+    await commit(dir, name, content);
+    expect(git(dir, 'rev-list', '--merges', '--count', 'HEAD')).toBe('1');
+
+    const push = strict.push('p', 'A', r, 'vibem/run-A');
+    if (refused) await expect(push).rejects.toThrow(refused);
+    else await push;
+    expect(git(origin, 'branch', '--list', 'vibem/run-A') !== '').toBe(!refused);
+  });
+
   it('the session credential helper answers for every session repo, push-allowed or not (task 300)', async () => {
     const bare = remote('ws', { 'a.md': 'a\n' });
     const ref = remote('lib', { 'l.md': 'l\n' });
@@ -528,6 +562,30 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     expect(readFileSync(join(again.dir, 'notes.md'), 'utf8')).toBe('kept\n');
     await wm.release('global-controller', 'G1', []);
     expect(existsSync(first.dir)).toBe(false);
+  });
+
+  it('a resume creates every directory it mounts again; without its worktree the session is recreated (VM-2220)', async () => {
+    const ws = remote('ws', { 'a.md': 'a\n' });
+    const repos = [repo({ name: 'workspace', role: 'workspace', path: '.', remote: ws })];
+    for (const input of [
+      { projectSlug: 'p', sessionId: 'INC1', branch: 'vibem/run-inc1', repos },
+      { projectSlug: 'p', sessionId: 'INC2', branch: 'vibem/run-inc2', repos: [] },
+    ]) {
+      const first = await wm.prepare(input);
+      writeFileSync(join(first.dir, 'notes.md'), 'kept\n');
+      await rm(first.metaDir, { recursive: true });
+      const again = await wm.prepare(input);
+      for (const m of again.mounts) expect(existsSync(m.source)).toBe(true);
+      expect(existsSync(again.env.GIT_CONFIG_GLOBAL!)).toBe(true);
+      expect(readFileSync(join(again.dir, 'notes.md'), 'utf8')).toBe('kept\n');
+      expect(again.warnings ?? []).toEqual([]);
+
+      await rm(first.dir, { recursive: true });
+      const fresh = await wm.prepare(input);
+      for (const m of fresh.mounts) expect(existsSync(m.source)).toBe(true);
+      expect(existsSync(join(fresh.dir, 'a.md'))).toBe(input.repos.length > 0);
+      expect(fresh.warnings?.[0]).toMatch(/session directory incomplete/);
+    }
   });
 });
 

@@ -552,6 +552,24 @@ describe('NodesPage (task 71)', () => {
     expect(healthy).not.toContain('aria-label="Problems"');
   });
 
+  it('a nearly full disk leads to Free disk space; a node that is not connected says why it cannot (VM-2822)', () => {
+    const problems = [
+      { code: 'disk_low', severity: 'warning', title: 'Disk almost full', message: '', since: null, fix: null },
+    ] as Node['problems'];
+    const href = 'href="/nodes/01N1/resources?free=disk"';
+    const list = (over: Partial<Node>) =>
+      render('/nodes', (c) => c.setQueryData(NODES_KEYS.list, [node({ problems, ...over })]));
+    expect(list({})).toContain(href);
+    expect(list({ status: 'unreachable' })).not.toContain(href);
+    expect(list({ problems: [] })).not.toContain(href);
+    const disk = (over: Partial<Node>) =>
+      render('/nodes/01N1/resources', (c) => c.setQueryData(NODES_KEYS.detail('01N1'), node(over)));
+    expect(disk({})).toMatch(/<button(?![^>]*disabled=)[^>]*>Free disk space…/);
+    const offline = disk({ status: 'unreachable' });
+    expect(offline).toMatch(/<button[^>]*disabled=[^>]*>Free disk space…/);
+    expect(offline).toContain('pi5 is not connected');
+  });
+
   it('a cordoned node offers Uncordon and says why it is cordoned (VM-450)', () => {
     expect(NODE_ACTIONS_OFFERED).toBe(true);
     const html = render('/nodes/01N1', (c) =>

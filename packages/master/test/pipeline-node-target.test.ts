@@ -23,6 +23,7 @@ function harness(
     result?: Partial<ScriptRunResult>;
     nodes?: Node[];
     proto?: number;
+    stopWaitMs?: number;
     runScript?: (script: NodeScriptRunMessage['script']) => Promise<ScriptRunResult>;
   } = {},
 ) {
@@ -85,6 +86,7 @@ function harness(
   let id = 0;
   const target = new NodeTarget({
     scripts,
+    ...(opts.stopWaitMs === undefined ? {} : { stopWaitMs: opts.stopWaitMs }),
     newId: () => `01JSTEP000000000000000000${++id}`,
     release: (nodeId, key) => {
       released.push([nodeId, key]);
@@ -98,6 +100,42 @@ const step = (node: Record<string, unknown>, run: string, name = 'build'): Pipel
   ({ name, target: { node }, run, timeout_minutes: 5 }) as PipelineStep;
 
 describe('NodeTarget', () => {
+  it.each([
+    ['after the outputs', (out: string, report: string) => out + report],
+    ['before the outputs', (out: string, report: string) => report + out],
+    ['glued to the last value', (out: string, report: string) => out.replace('tag=v1', `tag=v1${report}`)],
+  ])("the run image entrypoint's reports are not outputs: %s (VM-2370)", async (_where, merge) => {
+    const run = async (report: string) => {
+      const h = harness({
+        runScript: (script) =>
+          new Promise((resolve) => {
+            const env = { PATH: process.env.PATH, [STEP_COMMAND_ENV]: `echo hi; printf 'tag=v1' >> "$VIBEM_OUTPUT"` };
+            execFile('sh', ['-c', script.command], { env }, (_err, stdout) =>
+              resolve({
+                exit_code: 0,
+                output: merge(stdout, report).trimEnd(), // the node joins lines without a last newline
+                truncated: false,
+                timed_out: false,
+                oom: false,
+                duration_ms: 1,
+              }),
+            );
+          }),
+      });
+      const ctx = stepContext(step({ repos: ['app'] }, 'true'), { run: { project_id: h.project.id } });
+      expect(await h.target.run(ctx)).toEqual({ exit_code: 0, output: 'tag=v1' });
+      expect(ctx.logged()).toContain('hi\n');
+      db.close();
+      db = memoryDb();
+      return ctx.logged();
+    };
+    expect(await run('vibem: pids: peak=6 limit=512 refused=0\n')).not.toContain('vibem: pids:');
+    const oom = 'vibem: oom-kill: 1 process(es) killed by the OOM killer (container memory limit)\n';
+    const log = await run(`${oom}vibem: pids: peak=512 limit=512 refused=3\n`);
+    expect(log).toContain(oom);
+    expect(log).toContain('vibem: pids: peak=512 limit=512 refused=3\n');
+  });
+
   it('runs the command on the node with the step env as session env only, returns outputs, shares commits', async () => {
     const h = harness();
     const secret = 'node-step-secret-7'; // secret-scan: allow (fake)
@@ -188,11 +226,12 @@ describe('NodeTarget', () => {
     expect(h.released).toEqual([]);
   });
 
-  it('a cancelled step is stopped on its node (protocol 42, VM-1152)', async () => {
+  it('a cancelled step is stopped on its node; a node that never answers does not hold it (VM-1152, VM-2259)', async () => {
     let started!: () => void;
     const running = new Promise<void>((r) => (started = r));
     const h = harness({
       proto: 42,
+      stopWaitMs: 20,
       runScript: () => {
         started();
         return new Promise(() => undefined);
@@ -202,7 +241,7 @@ describe('NodeTarget', () => {
     const result = h.target.run(ctx);
     await running;
     ctx.abort();
-    await expect(result).rejects.toThrow();
+    await expect(result).rejects.toThrow('cancelled');
     expect(h.stopped).toEqual([['N2', '01JSTEP0000000000000000001']]);
   });
 

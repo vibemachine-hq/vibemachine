@@ -1,0 +1,492 @@
+operation	route	scopes	cli	ui	web_call	fields_not_seen_in_the_call	checked	note	task
+getHealth	GET /health	public	yes	auto-no			excluded	for scripts and health checks	
+getVersion	GET /version	public	yes	auto-yes	shell/Shell.tsx:469		yes		
+listNativeBundles	GET /native-bundles	owner,global_controller,node	no	auto-no			excluded	node and machine protocol	
+getNativeBundle	GET /native-bundles/:file	owner,global_controller,node	no	auto-no			excluded	node and machine protocol	
+getAuthMe	GET /auth/me	public	yes	auto-yes	auth/AuthGate.tsx:17		yes		
+getAuthSetup	GET /auth/setup	public	no	auto-yes	auth/SetupWizard.tsx:243		yes		
+authSetup	POST /auth/setup	public	no	auto-partly	auth/SetupWizard.tsx:331	body.tools body.git body.timezone body.ui_url body.scheduler	yes		
+authSetupGitTest	POST /auth/setup/git-test	public	no	auto-no			excluded	setup test without a login; the wizard connects git through the integration calls	
+authLogin	POST /auth/login	public	yes	auto-yes	auth/AuthGate.tsx:158		yes		
+authLogout	POST /auth/logout	public	yes	auto-yes	shell/Shell.tsx:578		yes		
+authChangePassword	POST /auth/password	owner	no	auto-yes	pages/settings/SecuritySettings.tsx:76		yes		
+getAuthSessions	GET /auth/sessions	owner	no	auto-yes	pages/settings/SecuritySettings.tsx:165		yes		
+deleteAuthSession	DELETE /auth/sessions/:id	owner	no	auto-yes	pages/settings/SecuritySettings.tsx:169		yes		
+signOutOtherSessions	POST /auth/sessions/sign-out-others	owner	no	auto-yes	pages/settings/SecuritySettings.tsx:172		yes		
+listProjects	GET /projects	owner,controller	yes	auto-yes	pages/DashboardPage.tsx:208		yes		
+createProject	POST /projects	owner,global_controller	yes	auto-partly	auth/SetupWizard.tsx:292	body.description body.repos body.template body.key_prefix body.sample_task	partly	no key prefix	VM-2819
+getProject	GET /projects/:id	owner,controller,run	yes	auto-yes	pages/controller/EarlierSessions.tsx:207		yes		
+getProjectSecretNeeds	GET /projects/:id/secret-needs	owner,controller,run	yes	auto-yes	pages/ProjectSecretNeeds.tsx:23		yes		
+updateProject	PATCH /projects/:id	owner,controller	yes	auto-partly	pages/ProjectPage.tsx:1061	body.description body.priority body.definition_of_done body.git_provider	partly	only the name	VM-2819
+moveProjectGitProvider	POST /projects/:id/git-provider	owner	yes	auto-no			no		VM-2832
+pauseProject	POST /projects/:id/pause	owner,controller	yes	auto-yes	pages/ProjectPage.tsx:673		yes		
+resumeProject	POST /projects/:id/resume	owner,controller	yes	auto-yes	pages/ProjectPage.tsx:672		yes		
+archiveProject	POST /projects/:id/archive	owner,controller	yes	auto-yes	pages/settings/ProjectSettings.tsx:488		yes		
+getDeletionPlan	GET /projects/:id/deletion-plan	owner,global_controller	yes	auto-partly	pages/settings/DeleteProject.tsx:63	query.keep_repos	yes		
+deleteProject	DELETE /projects/:id	owner,global_controller	yes	auto-yes	pages/settings/DeleteProject.tsx:67		yes		
+restoreProject	POST /projects/:id/restore	owner	yes	auto-yes	pages/settings/DeleteProject.tsx:181		yes		
+purgeProject	POST /projects/:id/purge	owner	yes	auto-yes	pages/settings/DeleteProject.tsx:185		yes		
+exportProject	GET /projects/:id/export	owner	yes	auto-partly	pages/projects/ProjectArchive.tsx:108	query.skip	yes		
+importProject	POST /projects/import	owner	yes	auto-partly	pages/projects/ProjectArchive.tsx:297	body.archive body.name body.key_prefix body.git_provider body.remotes body.dry_run body.into body.settings	partly	no provider and no address per repo	VM-2832
+exportSettings	GET /settings/export	owner	yes	auto-no			no		VM-2823
+importSettings	POST /settings/import	owner	yes	auto-no			no		VM-2823
+listTemplates	GET /templates	owner,controller,global_controller	yes	auto-yes	pages/templates/Templates.tsx:28		yes		
+getTemplate	GET /templates/:name	owner,controller,global_controller	yes	auto-no			yes	the list or the page of the parent shows the same data	
+createTemplate	POST /templates	owner	no	auto-no			no		VM-2843
+deleteTemplate	DELETE /templates/:name	owner	yes	auto-yes	pages/templates/Templates.tsx:334		yes		
+saveProjectTemplate	POST /projects/:id/template	owner	yes	auto-partly	pages/templates/Templates.tsx:412	body.files	yes		
+getConfigSync	GET /projects/:id/config-sync	owner,controller	yes	auto-yes	pages/settings/ConfigSyncPanel.tsx:70		yes		
+runConfigSync	POST /projects/:id/config-sync	owner,controller	yes	auto-yes	pages/settings/ConfigSyncPanel.tsx:91		yes		
+promoteProject	POST /projects/:id/promote	owner,global_controller	yes	auto-yes	pages/ProjectPage.tsx:1126		yes		
+completeProject	POST /projects/:id/done	owner,controller	yes	auto-no			no		VM-2819
+getProjectConfig	GET /projects/:id/config	owner,controller,run	yes	auto-partly	pages/ProjectPage.tsx:1481	query.form	yes		
+patchProjectConfig	PATCH /projects/:id/config	owner,controller	yes	auto-partly	pages/controller/ControllerChat.tsx:508	query.confirm_danger	partly	keys without a row; keys of the whole master are saved without effect	VM-2840
+listRepos	GET /projects/:id/repos	owner,controller	yes	auto-yes	pages/ProjectPage.tsx:207		yes		
+createRepo	POST /projects/:id/repos	owner,controller	yes	auto-partly	pages/repos/ReposPage.tsx:689	body.readonly body.push_allow body.push_deny body.agent_branch_pattern body.merge_to body.credential body.mirrors body.integration body.issue_sync	yes		
+getRepo	GET /projects/:id/repos/:repo	owner,controller	yes	auto-no			yes	the list or the page of the parent shows the same data	
+updateRepo	PATCH /projects/:id/repos/:repo	owner,controller	yes	auto-partly	pages/repos/Mirrors.tsx:52	body.name body.remote body.path body.default_branch body.readonly body.push_allow body.push_deny body.agent_branch_pattern body.merge_to body.credential body.integration body.issue_sync	partly	push rules and branch pattern are read-only	VM-2831
+deleteRepo	DELETE /projects/:id/repos/:repo	owner,controller	yes	auto-yes	pages/repos/ReposPage.tsx:281		yes		
+testRepoAccess	POST /projects/:id/repos/:repo/test-access	owner	yes	auto-yes	pages/repos/RepoAccess.tsx:27		yes		
+listGitLinks	GET /projects/:id/git-links	owner,controller,run	yes	auto-yes	pages/repos/Reviews.tsx:34		yes		
+syncGitLinks	POST /projects/:id/git/sync	owner,controller	yes	auto-yes	pages/repos/Reviews.tsx:103		yes		
+installGitWebhooks	POST /projects/:id/git/webhooks	owner	yes	auto-yes	pages/repos/ReposPage.tsx:214		yes		
+pushRepoMirror	POST /projects/:id/repos/:repo/mirrors/:mirror/push	owner	yes	auto-partly	pages/repos/Mirrors.tsx:451	body.reset_from	partly	no reset of a diverged mirror	VM-2831
+createRepoPushToken	POST /projects/:id/repos/:repo/push-token	owner	yes	auto-no			excluded	token for the push of the folder import; the upload of U15 needs none	VM-2833
+deleteRepoPushToken	DELETE /projects/:id/repos/:repo/push-token	owner	yes	auto-no			excluded	token for the push of the folder import; the upload of U15 needs none	VM-2833
+getDeployKey	GET /projects/:id/deploy-key	owner,controller	yes	auto-yes	pages/repos/ReposPage.tsx:861		yes		
+rotateDeployKey	POST /projects/:id/deploy-key/rotate	owner	yes	auto-yes	pages/repos/ReposPage.tsx:865		yes		
+getGitAccount	GET /projects/:id/git-account	owner,controller	yes	auto-yes	pages/repos/ReposPage.tsx:120		yes		
+reissueGitAccount	POST /projects/:id/git-account/reissue	owner	yes	auto-yes	pages/repos/ReposPage.tsx:123		yes		
+listKnownHosts	GET /known-hosts	owner	yes	auto-yes	pages/settings/GitSettings.tsx:856		yes		
+acceptKnownHost	POST /known-hosts/:host/accept	owner	yes	auto-yes	pages/settings/GitSettings.tsx:860		yes		
+deleteKnownHost	DELETE /known-hosts/:host	owner	yes	auto-yes	pages/settings/GitSettings.tsx:864		yes		
+getGitProvider	GET /git/provider	owner,controller	no	deprecated	ui/git.ts:22		excluded	deprecated	
+listGitProviders	GET /git/providers	owner,controller	yes	deprecated	ui/git.ts:31		excluded	deprecated	
+addGitProvider	POST /git/providers	owner	yes	deprecated	pages/settings/GitSettings.tsx:470		excluded	deprecated	
+patchGitProvider	PATCH /git/providers/:name	owner,global_controller	yes	deprecated	pages/settings/GitSettings.tsx:457		excluded	deprecated	
+deleteGitProvider	DELETE /git/providers/:name	owner,global_controller	yes	deprecated	pages/settings/GitSettings.tsx:117		excluded	deprecated	
+testGitProvider	POST /git/providers/:name/test	owner,global_controller	yes	auto-yes	pages/settings/GitSettings.tsx:108		yes		
+setDefaultGitProvider	POST /git/providers/:name/default	owner,global_controller	yes	deprecated	pages/settings/GitSettings.tsx:104		excluded	deprecated	
+testGitRemote	POST /git/test	owner	no	auto-yes	pages/settings/GitSettings.tsx:760		yes		
+testRemoteAccess	POST /git/remote-access	owner	no	auto-yes	pages/repos/RemoteCheck.tsx:68		yes		
+listIntegrations	GET /integrations	owner,controller	yes	auto-yes	transcript/FormRequestCard.tsx:324		yes		
+getIntegration	GET /integrations/:ref	owner,controller	yes	auto-no			yes	the list or the page of the parent shows the same data	
+createIntegration	POST /integrations	owner	yes	auto-partly	pages/integrations/IntegrationsPage.tsx:775	body.name body.provider body.kinds body.url body.auth body.settings body.allowed_projects body.enabled body.mcp body.run_modes	partly	no run modes of an AI account	VM-2845
+patchIntegration	PATCH /integrations/:ref	owner,global_controller	yes	auto-partly	pages/integrations/IntegrationsPage.tsx:332	body.name body.kinds body.auth body.run_modes	partly	no run modes of an AI account	VM-2845
+deleteIntegration	DELETE /integrations/:ref	owner,global_controller	yes	auto-yes	pages/integrations/IntegrationsPage.tsx:536		yes		
+testIntegration	POST /integrations/:ref/test	owner,global_controller	yes	auto-yes	pages/AccountAdd.tsx:449		yes		
+testIntegrationDraft	POST /integrations/test	owner	yes	auto-partly	pages/integrations/IntegrationsPage.tsx:846	body.name body.provider body.kinds body.url body.auth body.settings body.allowed_projects body.enabled body.mcp body.run_modes	partly	no run modes of an AI account	VM-2845
+testIntegrationNotify	POST /integrations/:ref/notify-test	owner	no	auto-yes	pages/integrations/RouteAfterAdd.tsx:44		yes		
+getIntegrationProviders	GET /integration-providers	owner,controller	yes	auto-yes	pages/integrations/IntegrationsPage.tsx:165		yes		
+runIntegrationSmoke	POST /integrations/smoke	owner,global_controller	yes	auto-no			no		VM-2845
+getIntegrationSmoke	GET /integrations/smoke/last	owner,controller	yes	auto-no			no		VM-2845
+getIntegrationOps	GET /integrations/:ref/ops	owner,controller,run	yes	auto-no			no		VM-2838 VM-2839
+callIntegrationOp	POST /integrations/:ref/ops/:op	owner,controller,run	yes	auto-no			no		VM-2838 VM-2839
+integrationMcp	POST /integrations/:ref/mcp	owner,controller,run	no	auto-no			excluded	for agents inside runs; the page shows what they write	
+getProjectIntegrations	GET /projects/:id/integrations	owner,controller	yes	auto-yes	pages/integrations/IntegrationsPage.tsx:121		yes		
+listTasks	GET /projects/:id/tasks	owner,controller,run	yes	auto-partly	pages/DashboardPage.tsx:104	query.source query.mode query.milestone query.label query.q query.lane	yes		
+getTaskCosts	GET /projects/:id/task-costs	owner,controller,run	no	auto-yes	pages/board/TaskCost.tsx:21		yes		
+getNextTask	GET /projects/:id/tasks/next	run,controller	yes	auto-no			excluded	for agents inside runs; the page shows what they write	
+takeNextTask	POST /projects/:id/tasks/next	run	yes	auto-no			excluded	for agents inside runs; the page shows what they write	
+createTask	POST /projects/:id/tasks	owner,controller,run	yes	auto-partly	auth/SetupWizard.tsx:306	body.acceptance body.type body.source body.untrusted body.external_url body.priority body.size body.milestone_id body.parent_id body.for_task_id body.allow_tasks body.depends_on body.labels body.mode body.requirements body.model_override body.run_profile body.owner_review body.max_attempts body.paths body.verification body.not_duplicate body.start	partly	"no requirements, ""may file tasks"" and asking task"	VM-2826 VM-2849
+getTask	GET /tasks/:id	owner,controller,run	yes	auto-yes	pages/DashboardPage.tsx:548		yes		
+updateTask	PATCH /tasks/:id	owner,controller,run	yes	auto-partly	pages/board/TaskDrawer.tsx:1385	body.status body.reason body.source body.untrusted body.attempts body.title body.description body.acceptance body.append_description body.append_acceptance body.type body.priority body.size body.milestone_id body.parent_id body.for_task_id body.allow_tasks body.depends_on body.labels body.mode body.requirements body.owner_review body.max_attempts body.paths body.verification	partly	"no requirements, ""may file tasks"" and asking task"	VM-2826 VM-2849
+deleteTask	DELETE /tasks/:id	owner,controller	yes	auto-yes	pages/board/TaskDrawer.tsx:1755		yes		
+startTask	POST /tasks/:id/start	owner,controller,run	yes	auto-partly	pages/board/model.ts:908	body.note	yes		
+reviewTask	POST /tasks/:id/review	owner,controller,run	yes	auto-partly	pages/board/model.ts:909	body.note body.integrate	yes		
+verifyTask	POST /tasks/:id/verify	owner,controller,run	yes	auto-partly	pages/board/model.ts:910	body.note body.no_browser	partly	"no ""no browser check needed"""	VM-2826
+reportPreGate	POST /tasks/:id/pre-gate	owner,run	yes	auto-no			excluded	for agents inside runs; the page shows what they write	
+completeTask	POST /tasks/:id/done	owner,controller,run	yes	auto-partly	pages/board/model.ts:911	body.note	yes		
+rejectTask	POST /tasks/:id/reject	owner,controller,run	yes	auto-partly	pages/board/model.ts:912	body.note	yes		
+blockTask	POST /tasks/:id/block	owner,controller,run	yes	auto-partly	pages/board/model.ts:913	body.note	yes		
+reopenTask	POST /tasks/:id/reopen	owner,controller	yes	auto-partly	pages/board/model.ts:914	body.note	yes		
+unreadyTask	POST /tasks/:id/unready	owner,controller	yes	auto-partly	pages/board/model.ts:915	body.note	yes		
+cancelTask	POST /tasks/:id/cancel	owner,controller,run	yes	auto-partly	pages/board/model.ts:916	body.note body.duplicate_of	partly	"no ""duplicate of"""	VM-2826
+releaseTask	POST /tasks/:id/release	owner,controller,run	yes	auto-partly	pages/board/model.ts:917	body.note	yes		
+waitOwner	POST /tasks/:id/wait-owner	owner,run,controller	yes	auto-no			excluded	for agents inside runs; the page shows what they write	
+writeHandoff	POST /tasks/:id/handoff	run,controller	yes	auto-no			excluded	for agents inside runs; the page shows what they write	
+revertTask	POST /tasks/:id/revert	owner,run,controller	yes	auto-no			no		VM-2826
+addTaskNote	POST /tasks/:id/notes	owner,run,controller	yes	auto-yes	pages/board/TaskNotes.tsx:42		yes		
+getTaskNotes	GET /tasks/:id/notes	owner,run,controller	yes	auto-yes	pages/board/TaskNotes.tsx:38		yes		
+addAssumption	POST /tasks/:id/assumptions	run	yes	auto-no			excluded	for agents inside runs; the page shows what they write	
+lookupTasks	GET /tasks/lookup	owner	no	auto-yes	ui/TaskRef.tsx:29		yes		
+bulkTasks	POST /tasks/bulk	owner,controller,run	yes	auto-no			no		VM-2825
+createRequest	POST /projects/:id/requests	run,controller,owner	yes	auto-no			no		VM-2827
+listPausePoints	GET /projects/:id/pause-points	owner,controller	yes	auto-yes	pages/pause-points/PausePoints.tsx:25		yes		
+createPausePoint	POST /projects/:id/pause-points	owner,controller	yes	auto-partly	pages/pause-points/PausePoints.tsx:75	body.after_tasks body.on body.after_milestone body.fixups body.focus body.allow body.recurring	partly	"no allowed tasks and fix-ups for ""after cycle"""	VM-2846
+deletePausePoint	DELETE /projects/:id/pause-points/:pid	owner,controller	yes	auto-yes	pages/pause-points/PausePoints.tsx:110		yes		
+listMilestones	GET /projects/:id/milestones	owner,controller,run	yes	auto-yes	pages/HistoryPage.tsx:181		yes		
+createMilestone	POST /projects/:id/milestones	owner,controller	yes	auto-partly	pages/milestones/model.ts:302	body.key body.title body.acceptance body.order	yes		
+getMilestone	GET /projects/:id/milestones/:mid	owner,controller,run	yes	auto-no			yes	the list or the page of the parent shows the same data	
+updateMilestone	PATCH /projects/:id/milestones/:mid	owner,controller	yes	auto-partly	pages/milestones/model.ts:316	body.title body.acceptance	yes		
+checkMilestone	POST /projects/:id/milestones/:mid/check	owner,controller,run	yes	auto-partly	pages/milestones/model.ts:330	body.passed body.note	yes		
+deleteMilestone	DELETE /projects/:id/milestones/:mid	owner,controller	yes	auto-yes	pages/milestones/model.ts:337		yes		
+listLanes	GET /projects/:id/lanes	owner,controller,run	yes	auto-yes	pages/board/Lanes.tsx:70		yes		
+openLane	POST /projects/:id/lanes	owner,controller	yes	auto-partly	pages/board/Lanes.tsx:706	body.model body.node body.order_policy body.wait_for_merge	yes		
+getLane	GET /projects/:id/lanes/:lane	owner,controller,run	yes	auto-no			yes	the list or the page of the parent shows the same data	
+updateLane	PATCH /projects/:id/lanes/:lane	owner,controller	yes	auto-partly	pages/board/LaneOrder.tsx:73	body.name body.tasks body.filter body.owned_paths body.model body.node body.ordered body.order_policy body.wait_for_merge body.justification body.add_tasks body.remove_tasks body.move	yes		
+closeLane	POST /projects/:id/lanes/:lane/close	owner,controller	yes	auto-partly	pages/board/Lanes.tsx:854	body.reason	yes		
+listInbox	GET /inbox	owner,controller,run	yes	auto-partly	lib/inbox.ts:26	query.urgency query.mine query.group query.cause	yes		
+getNeedsMe	GET /needs-me	owner	no	auto-yes	pages/needs-me/query.ts:11		yes		
+createInboxItem	POST /inbox	owner,controller,run	yes	auto-no			excluded	for agents inside runs; the page shows what they write	
+addFollowup	POST /projects/:id/followups	owner,controller,run	yes	auto-no			no		VM-2827
+addNotice	POST /projects/:id/notices	owner,controller,run	yes	auto-no			excluded	for agents inside runs; the page shows what they write	
+listDiagnoses	GET /projects/:id/diagnoses	owner,controller,global_controller	yes	auto-no			no		VM-2828
+reportDiagnosis	POST /diagnoses/:id/outcome	owner,controller,global_controller	yes	auto-no			no		VM-2828
+requestController	POST /runs/:id/controller-request	run	yes	auto-no			excluded	for agents inside runs; the page shows what they write	
+getInboxItem	GET /inbox/:id	owner,controller,run	yes	auto-yes	pages/InboxPage.tsx:854		yes		
+getConfirmation	GET /confirmations/:id	owner,controller,run	yes	auto-partly	pages/controller/Confirmations.tsx:52	query.wait	yes		
+getInboxSecret	GET /inbox/:id/secret	owner	no	auto-yes	pages/InboxPage.tsx:2445		yes		
+addInboxMessage	POST /inbox/:id/messages	owner,controller,run	yes	auto-yes	pages/InboxPage.tsx:460		yes		
+answerInboxItem	POST /inbox/:id/answer	owner,controller	yes	auto-yes	pages/InboxPage.tsx:452		yes		
+resolveInboxItem	POST /inbox/:id/resolve	owner,controller	yes	auto-yes	pages/InboxPage.tsx:464		yes		
+acknowledgeInboxItem	POST /inbox/:id/acknowledge	owner,global_controller	no	auto-yes	pages/DashboardPage.tsx:794		yes		
+acknowledgeInboxItems	POST /inbox/acknowledge	owner,global_controller	yes	auto-yes	pages/InboxPage.tsx:491		yes		
+bulkInboxItems	POST /inbox/bulk	owner,controller,global_controller	yes	auto-partly	pages/inbox/bulk-pending.ts:69	body.dry_run	yes		
+clearStaleInboxItems	POST /inbox/stale/clear	owner,controller,global_controller	yes	auto-yes	pages/InboxPage.tsx:500		yes		
+muteInboxItem	POST /inbox/:id/mute	owner	yes	auto-yes	pages/InboxPage.tsx:486		yes		
+discussInboxItem	POST /inbox/:id/discuss	owner,controller	yes	auto-yes	pages/InboxPage.tsx:468		yes		
+suggestInboxAnswer	POST /inbox/:id/suggestion	owner,controller,global_controller	yes	auto-no			excluded	for agents inside runs; the page shows what they write	
+dismissInboxSuggestion	DELETE /inbox/:id/suggestion	owner,controller,global_controller	yes	auto-yes	pages/inbox/DiscussPanel.tsx:108		yes		
+takeInboxItem	POST /inbox/:id/take	owner	yes	auto-yes	pages/InboxPage.tsx:478		yes		
+listActivity	GET /activity	owner,controller,run	yes	auto-partly	pages/AccountLogins.tsx:241	query.until query.actor query.before_seq	yes		
+listHistory	GET /history	owner,controller	yes	auto-yes	pages/HistoryPage.tsx:341		yes		
+diffHistory	GET /history/diff	owner,controller	yes	auto-no			yes	called with a raw request or an action name; diffHistory: the History page builds the difference itself	
+revertHistory	POST /history/revert	owner,controller	yes	auto-partly	pages/HistoryPage.tsx:347	body.confirm_danger	yes		
+undoHistory	POST /history/undo	owner,global_controller	yes	auto-partly	pages/HistoryPage.tsx:539	body.until body.confirm_danger	partly	no end time	VM-2846
+getDoctor	GET /doctor	owner,global_controller	yes	auto-yes	pages/ReadyCheck.tsx:255		partly	fixes are printed commands	VM-2820
+runDoctor	POST /doctor/run	owner,global_controller	yes	auto-yes	pages/ReadyCheck.tsx:268		partly	fixes are printed commands	VM-2820
+diagnose	POST /diagnose	owner	yes	auto-partly	pages/settings/DiagnoseButton.tsx:23	body.kind body.id body.node_id body.note	yes		
+inspectMachine	POST /diagnostics/inspect	owner,global_controller	yes	auto-no			no		VM-2841
+applyFix	POST /diagnostics/fix	owner,global_controller	yes	auto-no			no		VM-2841
+updateNode	POST /nodes/:id/update	owner,global_controller	yes	auto-no			no		VM-2841
+listMemory	GET /projects/:id/memory	owner,controller,run	yes	auto-partly	pages/controller/EarlierSessions.tsx:197	query.q query.retired query.review	yes		
+createMemory	POST /projects/:id/memory	owner,controller,run	yes	auto-partly	pages/memory/MemoryPage.tsx:747	body.source body.lane body.until body.keep	partly	no lane and expiry	VM-2837
+similarMemory	GET /projects/:id/memory/similar	owner,controller,run	yes	auto-yes	pages/memory/MemoryPage.tsx:819		yes		
+getMemory	GET /memory/:id	owner,controller,run	yes	auto-no			yes	the list or the page of the parent shows the same data	
+updateMemory	PATCH /memory/:id	owner,controller	yes	auto-partly	pages/memory/MemoryPage.tsx:465	body.title body.tags body.task_ids body.superseded_by body.lane body.until	partly	no lane and expiry	VM-2837
+deleteMemory	DELETE /memory/:id	owner,controller	yes	auto-yes	pages/memory/MemoryPage.tsx:456		yes		
+supersedeMemory	POST /memory/:id/supersede	owner,controller,run	yes	auto-no			no		VM-2837
+confirmMemory	POST /memory/:id/confirm	owner,controller,run	yes	auto-yes	pages/memory/MemoryPage.tsx:472		yes		
+pruneMemory	POST /projects/:id/memory/prune	owner,controller	yes	auto-no			no		VM-2837
+getProjectState	GET /projects/:id/state	owner,controller,run	yes	auto-yes	pages/memory/MemoryPage.tsx:72		yes		
+putProjectState	PUT /projects/:id/state	owner,controller	yes	auto-yes	pages/memory/MemoryPage.tsx:922		yes		
+exportMemory	POST /projects/:id/memory/export	owner,controller	yes	auto-yes	pages/memory/MemoryPage.tsx:1010		yes		
+search	GET /search	owner,controller,run	yes	auto-partly	pages/HistoryPage.tsx:237	query.status query.open query.match query.min_match	yes		
+listProjectPrompts	GET /projects/:id/prompts	owner,controller,run	yes	auto-yes	pages/prompts/PromptOverrides.tsx:54		yes		
+getProjectPrompt	GET /projects/:id/prompts/:name	owner,controller,run	yes	auto-partly	pages/prompts/RulesPanel.tsx:153	query.version	yes		
+putPrompt	PUT /projects/:id/prompts/:name	owner,controller,run	yes	auto-partly	pages/prompts/RulesPanel.tsx:161	body.agent_editable	yes		
+revertPrompt	POST /projects/:id/prompts/:name/revert	owner,controller	yes	auto-yes	pages/prompts/RulesPanel.tsx:170		yes		
+deletePrompt	DELETE /projects/:id/prompts/:name	owner,controller	yes	auto-yes	pages/prompts/PromptBuilder.tsx:127		yes		
+getProjectHarness	GET /projects/:id/harness	owner,controller,run	yes	auto-yes	pages/prompts/PromptBuilder.tsx:106		yes		
+previewProjectHarness	POST /projects/:id/harness/preview	owner,controller	no	auto-yes	pages/prompts/PromptBuilder.tsx:97		yes		
+getFilesTree	GET /projects/:id/files/tree	owner,controller	no	auto-partly	pages/workbench/FilesPane.tsx:80	query.repo query.ref query.run query.path query.q query.base	yes		
+getFilesRead	GET /projects/:id/files/read	owner,controller	no	auto-partly	pages/workbench/FileViewer.tsx:47	query.repo query.ref query.run query.path query.q query.base	yes		
+getFilesRaw	GET /projects/:id/files/raw	owner,controller	no	auto-no			yes	called with a raw request or an action name; diffHistory: the History page builds the difference itself	
+getFilesSearch	GET /projects/:id/files/search	owner,controller	no	auto-partly	pages/SearchPage.tsx:581	query.repo query.ref query.run query.path query.base	yes		
+getFilesDiff	GET /projects/:id/files/diff	owner,controller	no	auto-partly	pages/workbench/FilesPane.tsx:610	query.repo query.ref query.run query.path query.q query.base	yes		
+getHarness	GET /harness	owner,controller	yes	auto-yes	pages/prompts/PromptBuilder.tsx:107		yes		
+previewHarness	POST /harness/preview	owner,controller	no	auto-yes	pages/prompts/PromptBuilder.tsx:98		yes		
+listGlobalPrompts	GET /prompts	owner,controller	yes	auto-yes	pages/prompts/PromptOverrides.tsx:59		yes		
+getGlobalPrompt	GET /prompts/:name	owner,controller	yes	auto-partly	pages/prompts/RulesPanel.tsx:154	query.version	yes		
+putGlobalPrompt	PUT /prompts/:name	owner,global_controller	yes	auto-partly	pages/prompts/RulesPanel.tsx:162	body.agent_editable	yes		
+revertGlobalPrompt	POST /prompts/:name/revert	owner,global_controller	yes	auto-yes	pages/prompts/RulesPanel.tsx:171		yes		
+listRuns	GET /runs	owner,controller,run	yes	auto-partly	pages/FirstRunChecklist.tsx:175	query.node query.since query.until	yes		
+getRunStats	GET /runs/stats	owner,controller	yes	auto-partly	pages/ProjectsPage.tsx:130	query.node query.status query.provider query.model query.until	yes		
+getProjectMemoryStats	GET /projects/:id/memory-stats	owner,controller	yes	auto-partly	pages/settings/MemoryStatsCard.tsx:125	query.last	yes		
+getCycleStats	GET /projects/:id/cycle/stats	owner,controller,run	yes	auto-partly	pages/runs/CycleMetrics.tsx:112	query.until	yes		
+getModelScorecard	GET /projects/:id/cycle/models	owner,controller,run	yes	auto-partly	pages/runs/ModelScorecard.tsx:46	query.until	yes		
+getProjectCycle	GET /projects/:id/cycle	owner,controller,run	yes	auto-yes	pages/ProjectPage.tsx:1447		yes		
+listFlakyTests	GET /projects/:id/flaky-tests	owner,controller,run	yes	auto-yes	pages/runs/FlakyTests.tsx:174		yes		
+reportFlakyTest	POST /projects/:id/flaky-tests	owner,controller,run	yes	auto-no			excluded	for agents inside runs; the page shows what they write	
+updateFlakyTest	PATCH /projects/:id/flaky-tests/:fid	owner	yes	auto-partly	pages/runs/FlakyTests.tsx:116	body.reason	yes		
+getRun	GET /runs/:id	owner,controller,run	yes	auto-yes	pages/chats/ChatsPage.tsx:455		yes		
+getRunGit	GET /runs/:id/git	owner,controller,run	no	auto-yes	pages/runs/RunPage.tsx:915		yes		
+getRunTranscript	GET /runs/:id/transcript	owner,controller,run	yes	auto-partly	transcript/Transcript.tsx:79	query.format query.after_seq	yes		
+getRunLog	GET /runs/:id/log	owner,controller,run	yes	auto-partly	pages/runs/RunLog.tsx:90	query.format	yes		
+getRunActivity	GET /runs/:id/activity	owner,controller,run	yes	auto-yes	ui/activity.tsx:25		yes		
+getRunMonitor	GET /runs/:id/monitor	owner,controller	yes	auto-yes	pages/DashboardPage.tsx:554		yes		
+startRun	POST /projects/:id/runs	owner,controller	yes	auto-partly	pages/ProjectPage.tsx:678	body.node body.lane	yes		
+previewRun	POST /projects/:id/runs/preview	owner,controller	no	auto-partly	pages/ReadyCheck.tsx:261	body.mode body.node body.lane body.force	yes		
+getNextMode	GET /projects/:id/next-mode	owner,controller	yes	auto-yes	ui/phase.tsx:17		yes		
+getSchedulerStatus	GET /scheduler	owner,controller	yes	auto-yes	ui/scheduler.tsx:34		yes		
+getProjectContainers	GET /projects/:id/containers	owner,controller	yes	auto-yes	pages/containers/ContainersPanel.tsx:60		yes		
+pruneNode	POST /nodes/:id/prune	owner,global_controller	yes	auto-partly	pages/containers/ContainersPanel.tsx:1140	body.containers body.images body.volumes body.dry_run body.older_than_days body.only body.node	yes		
+pruneProject	POST /projects/:id/prune	owner,controller	yes	auto-partly	pages/containers/ContainersPanel.tsx:1139	body.containers body.images body.volumes body.dry_run body.older_than_days body.only	yes		
+stopRun	POST /runs/:id/stop	owner,controller	yes	auto-partly	transcript/ProgressRequestCard.tsx:75	body.kill body.finish body.cancel_finish	yes		
+takeoverRun	POST /runs/:id/takeover	owner	yes	auto-yes	pages/runs/RunTakeover.tsx:32		yes		
+releaseRun	POST /runs/:id/release	owner	yes	auto-yes	pages/runs/RunTakeover.tsx:69		yes		
+steerRun	POST /runs/:id/steer	owner,controller	yes	auto-partly	pages/runs/RunPage.tsx:405	body.text body.attachments	yes		
+getProjectController	GET /projects/:id/controller	owner	yes	auto-yes	pages/ProjectPage.tsx:1384		yes		
+getProjectControllerPending	GET /projects/:id/controller/pending	owner	no	auto-yes	pages/ProjectPage.tsx:1393		yes		
+sayProjectController	POST /projects/:id/controller	owner	yes	auto-yes	pages/ProjectPage.tsx:1387		yes		
+getGlobalController	GET /controller	owner	yes	auto-partly	pages/Pages.tsx:83	query.chat	yes		
+getGlobalControllerPending	GET /controller/pending	owner	no	auto-partly	pages/Pages.tsx:91	query.chat	yes		
+sayGlobalController	POST /controller	owner	yes	auto-partly	pages/Pages.tsx:86	query.chat	yes		
+getControllerChats	GET /controller/chats	owner,global_controller	yes	auto-yes	pages/Pages.tsx:81		yes		
+createControllerChat	POST /controller/chats	owner	yes	auto-yes	pages/controller/GlobalChats.tsx:343		yes		
+patchControllerChat	PATCH /controller/chats/:chat	owner	yes	auto-yes	pages/controller/GlobalChats.tsx:214		yes		
+closeControllerChat	DELETE /controller/chats/:chat	owner	yes	auto-yes	pages/controller/GlobalChats.tsx:436		yes		
+startChat	POST /projects/:id/chats	owner,global_controller	yes	auto-yes	pages/chats/ChatsPage.tsx:367		yes		
+refreshProjectController	POST /projects/:id/controller/refresh	owner	yes	auto-yes	pages/ProjectPage.tsx:1395		yes		
+refreshGlobalController	POST /controller/refresh	owner	yes	auto-partly	pages/Pages.tsx:92	query.chat	yes		
+compactRun	POST /runs/:id/compact	owner	yes	auto-yes	pages/chats/ChatsPage.tsx:489		yes		
+compactProjectController	POST /projects/:id/controller/compact	owner,controller	yes	auto-yes	pages/ProjectPage.tsx:1397		yes		
+compactGlobalController	POST /controller/compact	owner,global_controller	yes	auto-partly	pages/Pages.tsx:94	query.chat	yes		
+inputRun	POST /runs/:id/input	owner	yes	auto-yes	pages/chats/ChatsPage.tsx:483		yes		
+createChatRequest	POST /runs/:id/chat-requests	owner,controller,run	yes	auto-no			excluded	for agents inside runs; the page shows what they write	
+sendChatFiles	POST /runs/:id/chat-files	owner,controller,run	yes	auto-no			excluded	for agents inside runs; the page shows what they write	
+getRunChatRequests	GET /runs/:id/chat-requests	owner,controller,run	yes	auto-partly	transcript/chatRequestParts.tsx:20	query.state	yes		
+getRunFollowUps	GET /runs/:id/follow-ups	owner,controller,run	yes	auto-no			excluded	for agents inside runs; the page shows what they write	
+getChatRequest	GET /chat-requests/:id	owner,controller,run	yes	auto-no			yes	the list or the page of the parent shows the same data	
+answerChatRequest	POST /chat-requests/:id/answer	owner	yes	auto-partly	transcript/chatRequestParts.tsx:78	body.answer body.note	yes		
+cancelChatRequest	POST /chat-requests/:id/cancel	owner,controller,run	yes	auto-partly	transcript/chatRequestParts.tsx:85	body.reason	yes		
+reportChatRequestResults	POST /chat-requests/:id/results	owner,controller,run	yes	auto-no			excluded	for agents inside runs; the page shows what they write	
+getChatRequestProgress	GET /chat-requests/:id/progress	owner,controller,run	no	auto-yes	transcript/ProgressRequestCard.tsx:64		yes		
+getChatRequestData	GET /chat-requests/:id/data	owner,controller,run	no	auto-yes	transcript/DataRequestCard.tsx:111		yes		
+retryChatRequest	POST /chat-requests/:id/retry	owner	no	auto-yes	transcript/ProgressRequestCard.tsx:80		yes		
+startChatRequestLogin	POST /chat-requests/:id/login	owner	no	auto-yes	transcript/LoginRequestCard.tsx:62		yes		
+getRunInputs	GET /runs/:id/inputs	owner,controller	no	auto-yes	transcript/owner.ts:249		yes		
+editRunInput	PATCH /runs/:id/inputs/:input_id	owner,controller	no	auto-yes	transcript/QueuedInputs.tsx:70		yes		
+removeRunInput	DELETE /runs/:id/inputs/:input_id	owner,controller	no	auto-yes	transcript/QueuedInputs.tsx:78		yes		
+stopRunTurn	POST /runs/:id/turn/stop	owner,controller	no	auto-yes	pages/controller/ControllerChat.tsx:281		yes		
+rerunRunInput	POST /runs/:id/inputs/:input_id/rerun	owner,controller	no	auto-yes	pages/controller/ControllerChat.tsx:293		yes		
+controlRun	POST /runs/:id/control	owner,controller	yes	auto-partly	pages/controller/ControllerChat.tsx:375	body.pid body.group body.signal body.grace_s body.container body.cpus body.memory_mb body.max_run_minutes	yes		
+raiseRunGuard	POST /runs/:id/guards/raise	run	yes	auto-no			excluded	for agents inside runs; the page shows what they write	
+decideRunGuard	POST /runs/:id/guards/decide	owner,controller	yes	auto-no			partly	the Inbox card of the hold has both answers, the run page has none	VM-2829
+pushRun	POST /runs/:id/push	owner,controller,run	yes	auto-no			no		VM-2829
+writeRunSummary	POST /runs/:id/summary	run	yes	auto-no			excluded	for agents inside runs; the page shows what they write	
+writeRunVerdict	POST /runs/:id/verdict	run	yes	auto-no			excluded	for agents inside runs; the page shows what they write	
+getUsage	GET /usage	owner,controller	yes	auto-partly	pages/AccountsPage.tsx:258	query.provider query.model query.until	yes		
+getUsageBreakdown	GET /usage/breakdown	owner,controller	yes	auto-partly	pages/usage/SpendSection.tsx:47	query.since query.until	yes		
+getUsageEfficiency	GET /usage/efficiency	owner,controller	yes	auto-partly	pages/usage/EfficiencySection.tsx:27	query.since query.until	yes		
+getAccountUsage	GET /usage/accounts	owner,controller	yes	auto-partly	ui/limitPace.tsx:91	query.since query.until	yes		
+getNodeUsage	GET /usage/nodes	owner,global_controller	no	auto-partly	pages/usage/NodesSection.tsx:503	query.range query.since query.until	yes		
+uploadAttachment	POST /uploads	owner,controller,run	no	auto-no			yes	called with a raw request or an action name; diffHistory: the History page builds the difference itself	
+uploadArtifact	POST /runs/:id/artifacts	owner,controller,run,node	no	auto-no			yes	called with a raw request or an action name; diffHistory: the History page builds the difference itself	
+listArtifacts	GET /artifacts	owner,controller,run	yes	auto-partly	pages/board/TaskAttachments.tsx:38	query.task	yes		
+getArtifact	GET /artifacts/:id	owner,controller,run	yes	auto-no			yes	the list or the page of the parent shows the same data	
+getArtifactContent	GET /artifacts/:id/content	owner,controller,run	no	auto-no			yes	called with a raw request or an action name; diffHistory: the History page builds the difference itself	
+addTaskAttachments	POST /tasks/:id/attachments	owner,controller,run	yes	auto-yes	pages/InboxPage.tsx:2552		yes		
+listTaskAttachments	GET /tasks/:id/attachments	owner,controller,run	yes	auto-yes	pages/DesignScreens.tsx:33		yes		
+deleteArtifact	DELETE /artifacts/:id	owner,controller	yes	auto-yes	pages/board/TaskAttachments.tsx:105		yes		
+listMcp	GET /mcp	owner,global_controller	yes	auto-yes	pages/mcp/McpSettings.tsx:26		yes		
+getMcp	GET /mcp/:name	owner,global_controller	yes	auto-no			yes	the list or the page of the parent shows the same data	
+createMcp	POST /mcp	owner,global_controller	yes	auto-partly	pages/mcp/McpDrawer.tsx:110	body.transport body.description body.providers body.install body.command body.args body.env body.url body.headers body.default_modes body.enabled body.tool_allowlist body.resources body.notes body.name body.project	yes		
+patchMcp	PATCH /mcp/:name	owner,global_controller	yes	auto-partly	pages/mcp/McpDrawer.tsx:106	body.transport body.description body.providers body.install body.command body.args body.env body.url body.headers body.default_modes body.tool_allowlist body.resources body.notes	yes		
+deleteMcp	DELETE /mcp/:name	owner,global_controller	yes	auto-yes	pages/mcp/McpDrawer.tsx:157		yes		
+listBrowsers	GET /browsers	owner	yes	auto-yes	pages/runs/RunLive.tsx:815		yes		
+openBrowser	POST /projects/:id/browsers	owner	yes	auto-partly	pages/workbench/BrowserPane.tsx:54	body.persistent body.memory_mb body.idle_minutes body.node	yes		
+closeBrowser	DELETE /browsers/:id	owner	yes	auto-yes	pages/runs/RunLive.tsx:821		yes		
+listTerminals	GET /terminals	owner	yes	auto-yes	pages/workbench/TerminalPane.tsx:51		yes		
+openTerminal	POST /terminals	owner	yes	auto-partly	pages/workbench/TerminalPane.tsx:130	body.container body.node body.project body.memory_mb body.cols body.rows body.idle_minutes	yes		
+getTerminal	GET /terminals/:id	owner	no	auto-no			yes	the list or the page of the parent shows the same data	
+getTerminalHistory	GET /terminals/:id/history	owner	no	auto-yes	pages/workbench/WorkspaceHelpers.tsx:122		yes		
+closeTerminal	DELETE /terminals/:id	owner	yes	auto-yes	pages/workbench/TerminalPane.tsx:109		yes		
+listAutomations	GET /automations	owner,global_controller	yes	auto-yes	pages/HistoryPage.tsx:527		yes		
+getAutomation	GET /automations/:id	owner,global_controller	yes	auto-no			yes	the list or the page of the parent shows the same data	
+createAutomation	POST /automations	owner,global_controller	yes	auto-partly	pages/automations/AutomationsPanel.tsx:517	body.name body.enabled body.when body.then body.max_per_hour	yes		
+patchAutomation	PATCH /automations/:id	owner,global_controller	yes	auto-partly	pages/automations/AutomationsPanel.tsx:180	body.name body.when body.then body.max_per_hour	yes		
+deleteAutomation	DELETE /automations/:id	owner,global_controller	yes	auto-yes	pages/automations/AutomationsPanel.tsx:188		yes		
+listRunbooks	GET /projects/:id/runbooks	owner,controller	yes	auto-yes	pages/automations/SchedulesSection.tsx:204		yes		
+createRunbook	POST /projects/:id/runbooks	owner,controller	yes	auto-partly	pages/workshop/RunbooksPage.tsx:509	body.name body.prompt body.inputs body.requires body.expected_result body.policy body.trigger	partly	no reserved memory, CPUs and processes	VM-2846
+getRunbook	GET /runbooks/:id	owner,controller	yes	auto-no			yes	the list or the page of the parent shows the same data	
+patchRunbook	PATCH /runbooks/:id	owner,controller	yes	auto-partly	pages/workshop/RunbooksPage.tsx:344	body.name body.prompt body.inputs body.requires body.expected_result body.trigger	partly	no reserved memory, CPUs and processes	VM-2846
+deleteRunbook	DELETE /runbooks/:id	owner,controller	yes	auto-yes	pages/workshop/RunbooksPage.tsx:165		yes		
+runRunbook	POST /runbooks/:id/run	owner,controller	yes	auto-partly	pages/workshop/RunbooksPage.tsx:276	body.node	partly	no choice of the node	VM-2846
+listSchedules	GET /schedules	owner,controller	yes	auto-yes	pages/automations/SchedulesSection.tsx:123		yes		
+getSchedule	GET /schedules/:id	owner,controller	yes	auto-no			yes	the list or the page of the parent shows the same data	
+createSchedule	POST /schedules	owner,controller	yes	auto-partly	pages/automations/SchedulesSection.tsx:394	body.name body.cron body.action body.enabled	yes		
+patchSchedule	PATCH /schedules/:id	owner,controller	yes	auto-partly	pages/automations/SchedulesSection.tsx:225	body.name body.cron body.action	yes		
+deleteSchedule	DELETE /schedules/:id	owner,controller	yes	auto-yes	pages/automations/SchedulesSection.tsx:229		yes		
+runSchedule	POST /schedules/:id/run	owner,controller	yes	auto-yes	pages/automations/SchedulesSection.tsx:228		yes		
+listPipelines	GET /pipelines	owner,controller,run	yes	auto-yes	pages/pipelines/PipelinesPage.tsx:56		yes		
+getPipeline	GET /pipelines/:id	owner,controller,run	yes	auto-yes	pages/pipelines/PipelineRuns.tsx:139		yes		
+createPipeline	POST /pipelines	owner,controller	yes	auto-partly	pages/pipelines/PipelinesPage.tsx:354	body.name body.description body.enabled body.triggers body.rules body.vars body.secrets body.steps body.rollback_steps body.approval body.runs_may_run body.yaml	yes		
+patchPipeline	PATCH /pipelines/:id	owner,controller	yes	auto-partly	pages/pipelines/PipelinesPage.tsx:358	body.name body.description body.enabled body.triggers body.rules body.vars body.secrets body.steps body.rollback_steps body.approval body.runs_may_run body.yaml query.project	yes		
+deletePipeline	DELETE /pipelines/:id	owner,controller	yes	auto-partly	pages/pipelines/PipelinesPage.tsx:679	query.project	yes		
+testPipeline	POST /pipelines/:id/test	owner,controller,run	yes	auto-partly	pages/pipelines/PipelinesPage.tsx:501	body.event query.project	yes		
+runPipeline	POST /pipelines/:id/run	owner,controller,run	yes	auto-partly	pages/pipelines/PipelinesPage.tsx:604	query.project	yes		
+listPipelineRuns	GET /pipelines/:id/runs	owner,controller,run	yes	auto-partly	pages/pipelines/PipelineRuns.tsx:46	query.project	yes		
+getPipelineRun	GET /pipeline-runs/:id	owner,controller,run	yes	auto-yes	pages/pipelines/PipelineRuns.tsx:131		yes		
+cancelPipelineRun	POST /pipeline-runs/:id/cancel	owner,controller,run	yes	auto-yes	pages/pipelines/PipelineRuns.tsx:149		yes		
+rerunPipelineRun	POST /pipeline-runs/:id/rerun	owner,controller,run	yes	auto-yes	pages/pipelines/PipelineRuns.tsx:154		yes		
+listAutomationExecutions	GET /automations/:id/executions	owner,global_controller	yes	auto-yes	pages/automations/AutomationsPanel.tsx:58		yes		
+listSkills	GET /skills	owner,controller	yes	auto-partly	pages/skills/SkillsPanel.tsx:56	query.project	yes		
+getSkill	GET /skills/:id	owner,controller	yes	auto-yes	pages/skills/SkillsPanel.tsx:309		yes		
+createSkill	POST /skills	owner,controller	yes	auto-partly	pages/skills/SkillsPanel.tsx:319	body.content body.files	yes		
+patchSkill	PATCH /skills/:id	owner,controller	yes	auto-partly	pages/skills/SkillsPanel.tsx:324	body.name	yes		
+deleteSkill	DELETE /skills/:id	owner,controller	yes	auto-yes	pages/skills/SkillsPanel.tsx:328		yes		
+listProjectSkills	GET /projects/:id/skills	owner,controller,run	yes	auto-yes	pages/skills/SkillsPanel.tsx:54		yes		
+checkMcp	POST /mcp/:name/check	owner,global_controller	yes	auto-partly	pages/mcp/McpDrawer.tsx:113	body.node	yes		
+installMcp	POST /mcp/:name/install	owner,global_controller	yes	auto-partly	pages/mcp/McpDrawer.tsx:150	body.node	yes		
+getMcpChecks	GET /mcp/:name/checks	owner,controller	yes	auto-yes	pages/mcp/McpDrawer.tsx:82		yes		
+importMcp	POST /mcp/import	owner,global_controller	yes	auto-partly	pages/mcp/McpImport.tsx:24	body.format	yes		
+getProjectMcp	GET /projects/:id/mcp	owner,controller	yes	auto-partly	pages/mcp/ProjectMcp.tsx:25	query.provider query.node	yes		
+getConfig	GET /config	owner,global_controller	yes	auto-partly	pages/AccountsPage.tsx:282	query.form	yes		
+patchConfig	PATCH /config	owner,global_controller	yes	auto-partly	pages/AccountsPage.tsx:298	query.confirm_danger	yes		
+getPermissions	GET /permissions	owner,controller,run	yes	auto-partly	pages/runs/RunPage.tsx:1019	query.role	yes		
+checkConfig	GET /config/check	owner,global_controller	yes	auto-yes	ui/dangling.tsx:44		yes		
+getDangerSwitches	GET /config/danger	owner,global_controller,controller	yes	auto-yes	pages/InboxPage.tsx:2505		yes		
+setDangerSwitch	POST /config/danger	owner	yes	auto-partly	shell/Shell.tsx:880	body.password body.revert_after_minutes body.node	yes		
+listJobs	GET /jobs	owner,controller,run	yes	auto-partly	pages/JobsPage.tsx:173	query.status query.project	yes		
+waitFor	POST /wait	owner,controller,run	no	auto-no			excluded	for scripts and health checks	
+getJob	GET /jobs/:id	owner,controller,run	yes	auto-yes	pages/NodeUpdateCard.tsx:166		yes		
+listJobLogs	GET /jobs/:id/logs	owner,controller,run	yes	auto-yes	pages/JobsPage.tsx:485		yes		
+cancelJob	POST /jobs/:id/cancel	owner,controller	yes	auto-yes	pages/JobsPage.tsx:356		yes		
+retryJob	POST /jobs/:id/retry	owner,controller	yes	auto-yes	pages/JobsPage.tsx:357		yes		
+runGc	POST /system/gc	owner,global_controller	yes	auto-no			no		VM-2836
+getMasterStorage	GET /system/storage	owner	no	auto-yes	pages/settings/AboutSettings.tsx:38		yes		
+getStorageUse	GET /system/storage/use	owner	no	auto-yes	pages/settings/StorageUse.tsx:33		yes		
+getMasterUpdates	GET /system/updates	owner,global_controller	no	auto-yes	pages/settings/WhatsNewCard.tsx:175		yes		
+getMasterUpdate	GET /system/update	owner,global_controller,controller	yes	auto-yes	pages/settings/MasterUpdateCard.tsx:56		yes		
+checkMasterUpdate	POST /system/update/check	owner,global_controller	yes	auto-yes	pages/settings/MasterUpdateCard.tsx:113		yes		
+getDbStats	GET /system/db	owner,global_controller,controller	yes	auto-yes	pages/settings/DatabaseCard.tsx:275		yes		
+resetDbQueries	POST /system/db/queries/reset	owner	yes	auto-yes	pages/settings/DatabaseCard.tsx:279		yes		
+getGitProxyStats	GET /system/git-proxy	owner,global_controller	no	auto-yes	pages/settings/GitProxyCard.tsx:42		yes		
+getMasterHistory	GET /system/history	owner,global_controller	yes	auto-partly	pages/settings/MasterHistoryCard.tsx:66	query.since query.by	yes		
+getSystemLogs	GET /system/logs	owner,global_controller	yes	auto-no			no		VM-2821
+runBackup	POST /backup	owner	yes	auto-partly	pages/settings/BackupsSettings.tsx:105	body.key body.parts body.repos	yes		
+getBackups	GET /backups	owner	yes	auto-yes	pages/settings/BackupsSettings.tsx:85		yes		
+getBackupEstimate	GET /backups/estimate	owner	yes	auto-yes	pages/settings/BackupsSettings.tsx:368		yes		
+downloadBackup	GET /backups/:name/download	owner	no	auto-yes	pages/settings/BackupsSettings.tsx:286		yes		
+deleteBackup	DELETE /backups/:name	owner	yes	auto-yes	pages/settings/BackupsSettings.tsx:257		yes		
+getDbBackups	GET /admin/db/backups	owner	yes	auto-no			no		VM-2835
+createDbBackup	POST /admin/db/backup	owner	yes	auto-no			no		VM-2835
+getDbIntegrity	GET /admin/db/integrity	owner	yes	auto-no			no		VM-2835
+getDbMigrations	GET /admin/db/migrations	owner	yes	auto-no			no		VM-2835
+applyDbMigrations	POST /admin/db/migrations/apply	owner	yes	auto-no			no		VM-2835
+setDbNodeStatus	POST /admin/db/nodes/:id/status	owner	yes	auto-no			no		VM-2835
+scanDbSecrets	POST /admin/db/scan-secrets	owner	yes	auto-no			no		VM-2835
+runDbSql	POST /admin/db/sql	owner	yes	auto-no			no		VM-2842
+listNodes	GET /nodes	owner,controller,run	yes	auto-yes	pages/DashboardPage.tsx:191		yes		
+getNode	GET /nodes/:id	owner,controller,run	yes	auto-yes	pages/InboxPage.tsx:2386		yes		
+getNodeLogs	GET /nodes/:id/logs	owner,global_controller	yes	auto-partly	pages/NodeLogsCard.tsx:67	query.level query.follow	yes		
+getNodeHistory	GET /nodes/:id/history	owner,controller,run	yes	auto-partly	pages/NodeHistoryCard.tsx:195	query.since query.by	yes		
+getNodeInventory	GET /nodes/:id/inventory	owner,global_controller	yes	auto-yes	pages/containers/ContainersPanel.tsx:62		yes		
+getContainerLogs	GET /nodes/:id/containers/:container/logs	owner,controller,run	yes	auto-partly	pages/containers/ContainersPanel.tsx:853	query.follow	yes		
+inspectContainer	GET /nodes/:id/containers/:container	owner,controller,run	yes	auto-no			no		VM-2849
+stopContainer	POST /nodes/:id/containers/:container/stop	owner,controller,run	yes	auto-yes	pages/containers/ContainersPanel.tsx:463		yes		
+restartContainer	POST /nodes/:id/containers/:container/restart	owner,controller,run	yes	auto-yes	pages/containers/ContainersPanel.tsx:464		yes		
+removeContainer	DELETE /nodes/:id/containers/:container	owner,controller,run	yes	auto-yes	pages/containers/ContainersPanel.tsx:465		yes		
+removeImage	DELETE /nodes/:id/images/:image	owner,controller,run	yes	auto-partly	pages/containers/ContainersPanel.tsx:951	query.force	yes		
+removeVolume	DELETE /nodes/:id/volumes/:volume	owner,controller,run	yes	auto-partly	pages/containers/ContainersPanel.tsx:952	query.force	yes		
+wipeNodeAccounts	POST /nodes/:id/wipe-accounts	owner	yes	auto-no			no		VM-2830
+updateNodeImage	POST /nodes/:id/image-update	owner,global_controller	yes	auto-partly	pages/NodeUpdateCard.tsx:57	body.finish	partly	"no ""let running tasks finish first"""	VM-2830
+testRegistry	POST /registry/test	owner,global_controller	yes	auto-yes	pages/settings/RegistrySettings.tsx:351		yes		
+getRegistryUsage	GET /registry/usage	owner,global_controller	yes	auto-yes	pages/settings/RegistrySettings.tsx:242		yes		
+cleanupRegistry	POST /registry/cleanup	owner,global_controller	yes	auto-partly	pages/settings/RegistryUsageCard.tsx:129	body.dry_run body.project	yes		
+nodeDiskGc	POST /nodes/:id/gc	owner,global_controller	yes	auto-no			no		VM-2822
+getNodeTools	GET /nodes/:id/tools	owner,global_controller	yes	auto-yes	pages/tools/NodeToolsTab.tsx:68		yes		
+getNodePackages	GET /nodes/:id/packages	owner,global_controller	no	auto-yes	pages/tools/NodeToolsTab.tsx:74		yes		
+getPreviewSettings	GET /settings/preview	owner,global_controller	yes	auto-yes	pages/settings/PreviewDnsSettings.tsx:37		yes		
+checkPreviewDns	POST /settings/preview/check-dns	owner,global_controller	yes	auto-yes	pages/settings/PreviewDnsSettings.tsx:49		yes		
+getToolCatalog	GET /tools/catalog	owner,global_controller	yes	auto-yes	pages/tools/parts.tsx:36		yes		
+addCatalogEntry	POST /tools/catalog/custom	owner,global_controller	yes	auto-no			no		VM-2844
+removeCatalogEntry	DELETE /tools/catalog/custom/:name	owner,global_controller	yes	auto-yes	pages/tools/ToolDrawer.tsx:94		yes		
+getToolLatest	GET /tools/catalog/:name/latest	owner,global_controller	no	auto-yes	pages/tools/ToolDrawer.tsx:428		yes		
+checkToolLatest	POST /tools/catalog/:name/latest	owner,global_controller	no	auto-yes	pages/tools/ToolDrawer.tsx:432		yes		
+getToolList	GET /tools/list	owner,controller	yes	auto-yes	pages/tools/ProjectsOverview.tsx:29		yes		
+editToolList	POST /tools/list	owner,controller	yes	auto-yes	pages/tools/parts.tsx:351		yes		
+migrateTools	POST /tools/migrate	owner	yes	auto-yes	pages/tools/AdvancedNix.tsx:55		yes		
+requestTools	POST /tools/requests	owner,controller,run	yes	auto-no			excluded	for agents inside runs; the page shows what they write	
+getPackages	GET /packages	owner,controller	yes	auto-yes	pages/tools/parts.tsx:43		yes		
+searchPackages	GET /packages/search	owner,controller	yes	auto-yes	pages/tools/parts.tsx:331		yes		
+requestPackages	POST /packages/requests	owner,controller,run	no	auto-no			excluded	for agents inside runs; the page shows what they write	
+packageRequestState	GET /packages/requests/state	owner,controller,run	yes	auto-no			excluded	for agents inside runs; the page shows what they write	
+previewNixpkgs	POST /packages/nixpkgs/preview	owner,global_controller	yes	auto-partly	pages/tools/AdvancedNix.tsx:149	body.channel	yes		
+setNixpkgs	POST /packages/nixpkgs	owner,global_controller	yes	auto-yes	pages/tools/AdvancedNix.tsx:163		yes		
+addPackages	POST /packages	owner,controller	no	auto-yes	pages/workbench/WorkspaceHelpers.tsx:66		yes		
+removePackages	POST /packages/remove	owner,controller	no	auto-no			yes	called with a raw request or an action name; diffHistory: the History page builds the difference itself	
+pinPackage	POST /packages/pins	owner,global_controller	yes	auto-yes	pages/tools/AdvancedNix.tsx:418		yes		
+syncPackages	POST /packages/sync	owner,controller	yes	auto-yes	pages/tools/AdvancedNix.tsx:264		yes		
+gcPackages	POST /packages/gc	owner,global_controller	yes	auto-yes	pages/tools/AdvancedNix.tsx:274		yes		
+checkNodeTools	POST /nodes/:id/tools/check	owner,global_controller	yes	auto-yes	pages/tools/ToolsSection.tsx:272		yes		
+updateNodePackages	POST /nodes/:id/packages/update	owner,global_controller	yes	auto-partly	pages/NodePackagesCard.tsx:184	body.tools body.nix	yes		
+updateAllNodePackages	POST /nodes/packages/update	owner,global_controller	yes	auto-partly	pages/NodePackagesCard.tsx:249	body.tools body.nix	yes		
+getHeldToolUpdates	GET /updates/tools	owner,global_controller	no	auto-yes	pages/tools/HeldUpdates.tsx:21		yes		
+applyUpdates	POST /updates/apply	owner,global_controller	no	auto-yes	pages/InboxPage.tsx:637		yes		
+updateNodeTool	POST /nodes/:id/tools/:name/update	owner,global_controller	yes	auto-yes	pages/tools/HeldUpdates.tsx:72		yes		
+rollbackNodeTool	POST /nodes/:id/tools/:name/rollback	owner,global_controller	yes	auto-partly	pages/tools/NodeToolsTab.tsx:89	body.version	yes		
+getNodeDevices	GET /nodes/:id/devices	owner,global_controller	yes	auto-no			yes	the list or the page of the parent shows the same data	
+patchNodeDevice	PATCH /nodes/:id/devices/:dev	owner,global_controller	yes	auto-yes	pages/NodesPage.tsx:1781		yes		
+patchNode	PATCH /nodes/:id	owner,global_controller	yes	auto-partly	pages/NodeSettingsCard.tsx:210	body.labels body.taints body.capacity body.work_windows body.resources	yes		
+cordonNode	POST /nodes/:id/cordon	owner,global_controller	yes	auto-no			yes	called with a raw request or an action name; diffHistory: the History page builds the difference itself	
+uncordonNode	POST /nodes/:id/uncordon	owner,global_controller	yes	auto-no			yes	called with a raw request or an action name; diffHistory: the History page builds the difference itself	
+drainNode	POST /nodes/:id/drain	owner,global_controller	yes	auto-no			yes	called with a raw request or an action name; diffHistory: the History page builds the difference itself	
+getTestMachines	GET /runs/:id/test-machines	owner,run	yes	auto-no			no		VM-2829
+createTestMachine	POST /runs/:id/test-machines	owner,run	yes	auto-no			excluded	for agents inside runs (test machines)	
+execTestMachine	POST /runs/:id/test-machines/:tm/exec	owner,run	yes	auto-no			excluded	for agents inside runs (test machines)	
+copyIntoTestMachine	PUT /runs/:id/test-machines/:tm/files	owner,run	no	auto-no			excluded	for agents inside runs (test machines)	
+copyOutOfTestMachine	GET /runs/:id/test-machines/:tm/files	owner,run	no	auto-no			excluded	for agents inside runs (test machines)	
+getTestMachineExec	GET /runs/:id/test-machines/:tm/exec/:job	owner,run	yes	auto-no			excluded	for agents inside runs (test machines)	
+bootstrapTestMachine	POST /runs/:id/test-machines/:tm/bootstrap	owner,run	yes	auto-no			excluded	for agents inside runs (test machines)	
+removeTestMachine	DELETE /runs/:id/test-machines/:tm	owner,run	yes	auto-no			no		VM-2829
+execNode	POST /nodes/:id/exec	owner,global_controller	yes	auto-no			no		VM-2841
+addNodeMount	POST /nodes/:id/mounts	owner,global_controller	yes	auto-partly	pages/NodeMountsPanel.tsx:180	body.source body.target body.mode body.scope body.required body.description	yes		
+deleteNode	DELETE /nodes/:id	owner,global_controller,run	yes	auto-yes	pages/NodesPage.tsx:1395		yes		
+removeNodeMount	DELETE /nodes/:id/mounts/:mount	owner,global_controller	yes	auto-yes	pages/NodeMountsPanel.tsx:205		yes		
+setNodeEnv	PUT /nodes/:id/env/:name	owner,global_controller	yes	auto-partly	pages/NodeMountsPanel.tsx:189	body.value body.secret body.scope	yes		
+unsetNodeEnv	DELETE /nodes/:id/env/:name	owner,global_controller	yes	auto-yes	pages/NodeMountsPanel.tsx:206		yes		
+createNodeJoinToken	POST /nodes/tokens	owner,global_controller	yes	auto-partly	pages/provisions/AddNodeDialog.tsx:409	body.expires_in_s	partly	no choice how long it is valid	VM-2830
+createProvisionToken	POST /nodes/provision-tokens	owner,global_controller	yes	auto-partly	pages/provisions/AddNodeDialog.tsx:198	body.expires_in_s	partly	no choice how long it is valid	VM-2830
+registerProbe	POST /probes/register	public	no	auto-no			excluded	node and machine protocol	
+listProbes	GET /probes	owner	yes	auto-yes	pages/provisions/AddNodeDialog.tsx:196		yes		
+deleteProbe	DELETE /probes/:id	owner	yes	auto-yes	pages/provisions/ProvisionPages.tsx:292		yes		
+deleteProvision	DELETE /provisions/:id	owner	yes	auto-yes	pages/provisions/ProvisionPages.tsx:562		yes		
+clearProvisions	POST /provisions/clear	owner	yes	auto-yes	pages/provisions/ProvisionPages.tsx:191		yes		
+createProvision	POST /provisions	owner,run	yes	auto-partly	pages/provisions/AddNodeDialog.tsx:223	body.agent body.node	yes		
+listProvisions	GET /provisions	owner	yes	auto-yes	pages/provisions/ProvisionPages.tsx:144		yes		
+getProvision	GET /provisions/:id	owner,run	yes	auto-yes	pages/provisions/ProvisionPages.tsx:160		yes		
+proposeProvisionPlan	POST /provisions/:id/plan	owner,run	yes	auto-no			excluded	for the provisioning agent; the owner follows and approves on Nodes	
+approveProvision	POST /provisions/:id/approve	owner,run	yes	auto-yes	pages/provisions/ProvisionPages.tsx:686		yes		
+rejectProvision	POST /provisions/:id/reject	owner	yes	auto-yes	pages/provisions/ProvisionPages.tsx:975		yes		
+retryProvisionStep	POST /provisions/:id/steps/:step/retry	owner,run	yes	auto-yes	pages/provisions/ProvisionPages.tsx:679		yes		
+updateProvisionStep	POST /provisions/:id/steps/:step	owner,run	yes	auto-no			excluded	for the provisioning agent; the owner follows and approves on Nodes	
+execProvision	POST /provisions/:id/exec	owner,run	yes	auto-no			excluded	for the provisioning agent; the owner follows and approves on Nodes	
+finishProvision	POST /provisions/:id/finish	owner,run	yes	auto-no			excluded	for the provisioning agent; the owner follows and approves on Nodes	
+startProvisionAgent	POST /provisions/:id/agent	owner	yes	auto-partly	pages/provisions/AddNodeDialog.tsx:232	body.node	yes		
+createProvisionJoinToken	POST /provisions/:id/join-token	owner,run	yes	auto-no			excluded	for the provisioning agent; the owner follows and approves on Nodes	
+joinProvision	POST /provisions/:id/join	owner,run	yes	auto-no			excluded	for the provisioning agent; the owner follows and approves on Nodes	
+cancelProvision	POST /provisions/:id/cancel	owner,run	yes	auto-yes	pages/provisions/ProvisionPages.tsx:553		yes		
+getNodeCa	GET /nodes/ca	public	no	auto-no			excluded	node and machine protocol	
+joinNode	POST /nodes/join	public	no	auto-no			excluded	node and machine protocol	
+listAccounts	GET /accounts	owner,global_controller	yes	auto-yes	auth/SetupWizard.tsx:346		yes		
+getProviderModels	GET /provider-models	owner,global_controller	no	auto-yes	ui/ModelCatalogProvider.tsx:16		yes		
+createAccount	POST /accounts	owner	yes	deprecated	pages/AccountAdd.tsx:202	body.provider body.kind body.color body.allowed_projects body.secret	excluded	deprecated	
+getAccount	GET /accounts/:id	owner,global_controller	yes	auto-yes	pages/AccountLogins.tsx:237		yes		
+updateAccount	PATCH /accounts/:id	owner,global_controller	yes	auto-partly	pages/AccountAdd.tsx:531	body.allowed_projects body.secret body.state body.node	partly	a login cannot be set back to ok	VM-2820
+deleteAccount	DELETE /accounts/:id	owner	yes	deprecated			excluded	deprecated	
+loginAccount	POST /accounts/:id/login	owner	yes	auto-yes	pages/AccountLogins.tsx:219		yes		
+refreshAccountLimits	POST /accounts/:id/refresh-limits	owner	yes	auto-partly	pages/AccountAdd.tsx:461	body.node	yes		
+checkAccountLogin	POST /accounts/:id/check-login	owner	yes	auto-yes	pages/AccountsPage.tsx:923		yes		
+startSetupToken	POST /accounts/setup-token	owner	yes	auto-partly	pages/AccountAddLogin.tsx:167	body.node	yes		
+finishSetupToken	POST /accounts/setup-token/:login_id	owner	yes	auto-partly	pages/AccountAddLogin.tsx:177	body.code body.account body.create	yes		
+cancelSetupToken	DELETE /accounts/setup-token/:login_id	owner	no	auto-yes	pages/AccountAddLogin.tsx:303		yes		
+listTokens	GET /tokens	owner	yes	auto-yes	pages/JoinTokensCard.tsx:21		yes		
+createToken	POST /tokens	owner	yes	auto-yes	pages/settings/VaultSettings.tsx:817		yes		
+patchToken	PATCH /tokens/:id	owner	yes	auto-yes	pages/settings/VaultSettings.tsx:752		yes		
+deleteToken	DELETE /tokens/:id	owner	yes	auto-yes	pages/JoinTokensCard.tsx:116		yes		
+listSecrets	GET /secrets	owner	yes	auto-yes	pages/AccountAdd.tsx:192		yes		
+putSecret	POST /secrets	owner	yes	auto-yes	pages/settings/VaultSettings.tsx:464		yes		
+patchSecret	PATCH /secrets/:name	owner	yes	auto-yes	pages/settings/VaultSettings.tsx:359		yes		
+generateSshKey	POST /secrets/ssh-key	owner	yes	auto-partly	ui/SshKeyField.tsx:96	body.comment body.project_ids	yes		
+deleteSecret	DELETE /secrets/:name	owner	yes	auto-yes	pages/settings/VaultSettings.tsx:115		yes		
+cleanupSecrets	POST /secrets/cleanup	owner	yes	auto-no			no		VM-2836
+exportSecrets	POST /secrets/export	owner	yes	auto-yes	pages/settings/SecretsTransfer.tsx:55		yes		
+importSecrets	POST /secrets/import	owner	yes	auto-yes	pages/settings/SecretsTransfer.tsx:162		yes		
+getPreferences	GET /preferences	owner	yes	auto-yes	ui/pins.ts:17		yes		
+patchPreferences	PATCH /preferences	owner	yes	auto-yes	ui/pins.ts:45		yes		
+getPushKey	GET /push/key	owner	no	auto-yes	pages/settings/NotificationsSettings.tsx:112		yes		
+subscribePush	POST /push/subscribe	owner	no	auto-partly	pages/settings/NotificationsSettings.tsx:126	body.label	yes		
+listPushSubscriptions	GET /push/subscriptions	owner	no	auto-yes	pages/settings/NotificationsSettings.tsx:135		yes		
+deletePushSubscription	DELETE /push/subscriptions/:id	owner	no	auto-yes	pages/settings/NotificationsSettings.tsx:169		yes		
+testPush	POST /push/test	owner	no	auto-yes	pages/settings/NotificationsSettings.tsx:161		yes		
+testTelegram	POST /notifications/telegram/test	owner	no	auto-yes	pages/settings/NotificationsSettings.tsx:809		yes		
+testNtfy	POST /notifications/ntfy/test	owner	no	auto-yes	pages/settings/NotificationsSettings.tsx:810		yes		
+testDiscord	POST /notifications/discord/test	owner	no	auto-yes	pages/settings/NotificationsSettings.tsx:811		yes		
+testSlack	POST /notifications/slack/test	owner	no	auto-yes	pages/settings/NotificationsSettings.tsx:812		yes		
+testMatrix	POST /notifications/matrix/test	owner	no	auto-yes	pages/settings/NotificationsSettings.tsx:813		yes		
+testSmtp	POST /notifications/smtp/test	owner	no	auto-yes	pages/settings/NotificationsSettings.tsx:814		yes		
+testWebhook	POST /notifications/webhook/test	owner	no	auto-yes	pages/settings/NotificationsSettings.tsx:815		yes		
+answerByLink	POST /notifications/answer/:token	public	no	auto-no			excluded	the link in a notification opens it, not a page	

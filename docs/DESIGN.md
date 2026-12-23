@@ -301,7 +301,8 @@ palette still jumps to Activity, Jobs and History by name.
   (Tweak `dialog`): name field with live slug ("folder and repos are created automatically · rename any time"),
   optional `TemplatePicker` (generic, node-ts, python-uv, rust, android, docs-only, then the owner's custom templates;
   title + description per button, 2 columns on phones; task VM-776), hint to describe it to the
-  global controller instead, Create project.
+  global controller instead, Create project. Expert mode: **More options** holds the key prefix, filled with the one
+  the master would take; a taken or invalid one is refused at the field (VM-2819).
 - **Projects phone** (`ProjectsPhone`): status chips, one card per project (name, status, tokens, current task,
   milestone bar), "+ New" in the header, bottom tab bar ("More" leads to Jobs/Settings).
 - **Board › Milestones** (`Milestones`; VM-1443, design VM-1426 artboard 05; no Milestones tab, `/milestones`
@@ -491,7 +492,10 @@ palette still jumps to Activity, Jobs and History by name.
   pill, Cordon/Drain) + node tabs (Overview, Resources, Devices & GPUs, Runs, Terminals, Settings); legend; table of
   `ResourceStack` rows for CPU, Memory, Disk, PIDs with Total, Reserve, Allocatable, Requested, Used, Per-run max
   (editable cells; a changed cell gets an orange border, Save shows the count); GPU table (`GpuRow`) with the VRAM
-  enforcement note; sessions on the node with requests / limits / used per resource.
+  enforcement note; sessions on the node with requests / limits / used per resource. The Disk card's **Free disk
+  space…** (VM-2822) opens a dialog that runs the dry run first: the items by step with sizes, then "Delete N items,
+  about X"; expert mode can set the target size. The node's disk problem links to it (`?free=disk`) and the
+  self-test's disk check opens it; a node that is not connected shows the button disabled with the reason.
 
 ## 6. Behaviour rules
 - Phone width 390 px: no horizontal page scroll; tables and kanban scroll inside their own box.
@@ -670,6 +674,11 @@ Reset to inherited and the platform value struck through; a key set on the platf
 Old `?section=models|limits|placement|gates|other` links open General with Advanced on. `?setting=<key>` on either
 page scrolls to the key (opening Advanced when it is not Basic) and flashes the row with a short accent wash
 (`.vm-flash`).
+
+*VM-2819:* the Project card ends with the form for description, definition of done and (expert mode, products) priority:
+edited fields are saved together; after a version conflict the typed text stays and the newer value shows under each
+field that changed on both sides. Danger zone: **Mark as done…** above Archive, with a confirmation that says what
+stops; a done project shows **Reopen** there.
 
 *Task 549:* both Settings pages have a **Search settings** box above the section: it matches labels, keys,
 descriptions, group titles and current values of every setting plus the settings sections (MCP, Git, Secrets, …;

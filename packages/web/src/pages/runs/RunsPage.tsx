@@ -48,6 +48,7 @@ import {
   runTaskRef,
   type RunListColumn,
   type RunListParts,
+  LIVE_STATUSES,
 } from './model.js';
 import { boardKey, loadBoard } from '../board/model.js';
 import { useSimple } from '../../ui/uiMode.js';
@@ -70,6 +71,9 @@ export function useRunsList(projectId: string, f: RunFilter) {
     queryFn: async ({ pageParam }) =>
       (await api.ops.listRuns({ query: runListQuery(projectId, f, pageParam) as never })) as RunsPageData,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
+    // Tokens and cost of live runs (VM-2234: transcript entries refetch nothing).
+    refetchInterval: (r) =>
+      r.state.data?.pages.some((p) => p.items.some((run) => LIVE_STATUSES.has(run.status))) ? 30_000 : false,
   });
 }
 
@@ -152,7 +156,7 @@ type TaskRef = ReturnType<typeof runTaskRef>;
 function useProjectTaskNames(projectId: string, enabled: boolean): ReadonlyMap<string, Pick<Task, 'key' | 'title'>> {
   const q = useQuery({
     queryKey: boardKey(projectId),
-    queryFn: () => loadBoard(projectId),
+    queryFn: ({ signal }) => loadBoard(projectId, undefined, signal),
     enabled,
     staleTime: 60_000,
   });

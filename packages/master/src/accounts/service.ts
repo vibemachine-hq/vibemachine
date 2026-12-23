@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   AccountPlan,
   aiServesMode,
@@ -67,6 +68,10 @@ export function reportsFreeWindows(
 export function nodeLoginProvider(provider: Provider): 'claude' | 'codex' {
   return provider;
 }
+
+const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+/** Sessions whose delivered credential is remembered (VM-2249); older ones fall back to their run's start. */
+const MAX_DELIVERED = 1000;
 
 const EMPTY_WINDOW: UsageWindow = {
   window_start: null,
@@ -334,10 +339,13 @@ export class AccountService {
     return this.create(rest, actor, true);
   }
 
-  /** The provider accepted the account's credential (VM-2189: a Test's model list): it is checked. */
-  markChecked(accountId: string): void {
+  /**
+   * The provider accepted the account's credential (VM-2189: a Test's model list): it is checked. `tested` = the
+   * credential it accepted: one replaced meanwhile proves nothing (VM-2249).
+   */
+  markChecked(accountId: string, tested?: string): void {
     const account = this.opts.repos.accounts.get(accountId);
-    if (!account || account.state === 'invalid') return;
+    if (!account || account.state === 'invalid' || this.replacedSince(account, tested)) return;
     this.opts.repos.accounts.update(account.id, { checked_at: new Date(this.now()).toISOString() });
   }
 
@@ -412,9 +420,14 @@ export class AccountService {
         : {}),
       // A new credential is not proven yet (VM-2189): `not checked` until a Test or a session.
       ...(fresh || patch.secret !== undefined ? { checked_at: null } : {}),
+      // Sessions from before say nothing about it (VM-2249). A refused account set back to ok counts too: its vault
+      // secret was replaced by hand (`vibem secret set`).
+      ...(fresh || secret !== account.secret || (patch.state === 'ok' && account.state === 'invalid')
+        ? { credential_at: new Date(this.now()).toISOString() }
+        : {}),
     };
     const fields = Object.keys(values).filter(
-      (k) => k !== 'limited_until' && k !== 'state_reason' && k !== 'node_states' && k !== 'plan_source',
+      (k) => !['limited_until', 'state_reason', 'node_states', 'plan_source', 'credential_at'].includes(k),
     );
     if (fields.length === 0) return account;
     return this.atomic(() => {
@@ -1064,22 +1077,67 @@ export class AccountService {
    * learnt before it (the reset time or the provider's free windows still do).
    */
   private readonly limitedSince = new Map<string, { runId: string | null; at: number }>();
+  /**
+   * The vault credential each session got (VM-2249, SHA-256), newest last: a session keeps it until it ends, whatever
+   * the owner stores meanwhile. Kept in memory; after a restart the run's start against `credential_at` decides.
+   */
+  private readonly delivered = new Map<string, { accountId: string; hash: string }>();
   /** Why an account was skipped for want of 5-hour room at the last choice (VM-1655), for explain(). */
   private readonly roomShort = new Map<string, string>();
 
   /**
    * Session env of the run's account (a `SessionSecretSource`, task 214): the vault credential under the provider's
    * env names. Node-login accounts add nothing (the node mounts `accounts/<id>/`). The account grant is the scoping:
-   * the secret itself may be global (like `{{secret:NAME}}` MCP references, task 136).
+   * the secret itself may be global (like `{{secret:NAME}}` MCP references, task 136). With `id` the credential is
+   * remembered as the run's (VM-2249); not on a re-adoption (`adopt`), whose session keeps the one it started with.
    */
-  sessionEnv(run: Pick<Run, 'account_id' | 'project_id'>): Record<string, string> {
+  sessionEnv(
+    run: Pick<Run, 'account_id' | 'project_id'> & { id?: string },
+    opts: { adopt?: boolean } = {},
+  ): Record<string, string> {
     if (!run.account_id || !this.opts.vault) return {};
     const account = this.opts.repos.accounts.get(run.account_id);
     if (!account?.secret) return {};
     if (account.allowed_projects.length > 0 && !account.allowed_projects.includes(run.project_id)) {
       throw new HttpError(403, 'forbidden', `account ${account.name} is not allowed for this project`);
     }
-    return this.credentialEnv(account);
+    const env = this.credentialEnv(account);
+    const value = Object.values(env)[0];
+    if (run.id && value !== undefined && !opts.adopt) {
+      this.delivered.delete(run.id);
+      this.delivered.set(run.id, { accountId: account.id, hash: sha256(value) });
+      if (this.delivered.size > MAX_DELIVERED) this.delivered.delete(this.delivered.keys().next().value!);
+    }
+    return env;
+  }
+
+  /** The vault credential stored for the account now; undefined for a node login or when it cannot be read. */
+  private currentCredential(account: Account): string | undefined {
+    try {
+      return Object.values(this.credentialEnv(account))[0];
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Whether `tested` is no longer the account's credential (VM-2249). */
+  private replacedSince(account: Account, tested: string | undefined): boolean {
+    return tested !== undefined && this.currentCredential(account) !== tested.trim();
+  }
+
+  /**
+   * Whether the run's session works with a credential the owner has replaced since (VM-2249): its outcome says nothing
+   * about the stored one, as a limit is only proved gone by a run that started after it (VM-1796).
+   */
+  private onOldCredential(account: Account, runId: string): boolean {
+    const got = this.delivered.get(runId);
+    if (got?.accountId === account.id) {
+      if (account.secret === null) return true; // now a node login
+      const current = this.currentCredential(account);
+      return current !== undefined && sha256(current) !== got.hash;
+    }
+    const started = this.opts.repos.runs.get(runId)?.started_at;
+    return !!account.credential_at && !!started && Date.parse(started) < Date.parse(account.credential_at);
   }
 
   /** The vault credential of a vault-backed account under the provider's env names; `{}` for node logins. */
@@ -1102,7 +1160,8 @@ export class AccountService {
   /**
    * Account state from one normalised agent event of a run (transcript ingest): `limit` → `limited` until the reset
    * (default +1 h) or `exhausted` for spend/credits; `error` with `reason: 'auth'` → `invalid` and, on the transition,
-   * an inbox item asking for a re-login. Other events are ignored.
+   * an inbox item asking for a re-login. Other events are ignored, and so are a refused login and spent credits of a
+   * session that still works with a credential the owner has replaced (VM-2249).
    */
   observe(run: Pick<Run, 'id' | 'account_id' | 'project_id' | 'node_id'>, ev: AgentEvent): void {
     if (!run.account_id) return;
@@ -1125,6 +1184,10 @@ export class AccountService {
     if (ev.kind === 'rate_windows') {
       this.recordProviderLimits(run.account_id, ev.windows, run, ev.observedAt);
       return;
+    }
+    if ((ev.kind === 'error' && ev.reason === 'auth') || (ev.kind === 'limit' && ev.reason === 'credits')) {
+      const account = this.opts.repos.accounts.get(run.account_id);
+      if (account && this.onOldCredential(account, run.id)) return;
     }
     if (ev.kind === 'error' && ev.reason === 'auth' && run.node_id) {
       // A node login is per node: only this node's copy is refused (task 215). Vault accounts fall through.
@@ -1216,11 +1279,12 @@ export class AccountService {
   /**
    * The provider refused an API-key account's key on an integration Test (VM-1351): the account turns `invalid` as
    * after a run's refused authentication, so runs skip it and its integration health stays failing; a fresh key
-   * (Replace token) or `vibem account set <name> --state ok` brings it back.
+   * (Replace token) or `vibem account set <name> --state ok` brings it back. `tested` = the refused key: one replaced
+   * during the Test changes nothing (VM-2249).
    */
-  recordRefusedKey(accountId: string, reason: string): void {
+  recordRefusedKey(accountId: string, reason: string, tested?: string): void {
     const account = this.opts.repos.accounts.get(accountId);
-    if (!account || !account.secret || account.state === 'invalid') return;
+    if (!account || !account.secret || account.state === 'invalid' || this.replacedSince(account, tested)) return;
     this.setState({ account_id: accountId }, 'invalid', null, `${reason} (integration Test)`);
   }
 
@@ -1300,9 +1364,9 @@ export class AccountService {
    * A session authenticated: remember it for the node login (`last_ok_at`), or for a vault account its `checked_at`
    * (VM-2189; once an hour at most, so every result does not bump the account's version).
    */
-  private nodeLoginOk(run: Pick<Run, 'account_id' | 'node_id'>): void {
+  private nodeLoginOk(run: Pick<Run, 'id' | 'account_id' | 'node_id'>): void {
     const account = this.opts.repos.accounts.get(run.account_id!);
-    if (!account) return;
+    if (!account || this.onOldCredential(account, run.id)) return;
     if (account.secret !== null) {
       const last = account.checked_at ? Date.parse(account.checked_at) : 0;
       if (account.state !== 'invalid' && this.now() - last > 3_600_000) {

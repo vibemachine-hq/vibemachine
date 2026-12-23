@@ -4,6 +4,7 @@
  * Live tabs, e.g. after a takeover).
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRef } from 'react';
 import {
   CHAT_REQUEST_KINDS,
   editedMessageOf,
@@ -15,7 +16,8 @@ import {
   type RunInputRecord,
 } from '@vibem/shared';
 import { api } from '../lib/api.js';
-import { useEventListener } from '../lib/events.js';
+import { useEventListener, type LiveEvent } from '../lib/events.js';
+import { runActivityKey } from '../ui/activity.js';
 import { attachmentsOf, type Block, type OwnerAnswer, type OwnerPart } from './model.js';
 
 export const inputsKey = (runId: string) => ['runs', runId, 'inputs'] as const;
@@ -208,13 +210,38 @@ export function editableInput(items: readonly RunInputRecord[] | undefined, acto
 
 export const deliveryKey = (runId: string) => ['runs', runId, 'delivery'] as const;
 
+/** Transcript events that mean a turn is running; `result` ends it (the master's `RunService.onRunEvents`). */
+const TURN_EVENTS: ReadonlySet<string> = new Set(['text', 'tool', 'compacting']);
+
+/** Whether a turn of run `runId` runs after this event; null when the event does not say (VM-2234). */
+export function turnAfter(event: LiveEvent, runId: string): boolean | null {
+  if (event.type !== 'run.event') return null;
+  const data = event.data as { run_id?: string; entries?: { events?: { kind: string }[] }[] } | undefined;
+  if (data?.run_id !== runId || !Array.isArray(data.entries)) return null;
+  const last = data.entries
+    .flatMap((e) => e.events ?? [])
+    .findLast((ev) => ev.kind === 'result' || TURN_EVENTS.has(ev.kind));
+  return last ? last.kind !== 'result' : null;
+}
+
 /**
  * Delivery state of a session's messages (`GET /runs/:id/inputs`, task VM-172/173): refreshed by every `run.input*`
- * event, and every few seconds while some are queued.
+ * event, when a turn starts or ends (`busy`: the Stop button; not on every transcript entry, VM-2234), and every few
+ * seconds while some are queued.
  */
 export function useRunDelivery(runId: string, enabled = true) {
   const qc = useQueryClient();
+  const turn = useRef<{ runId: string; running: boolean } | null>(null);
   useEventListener((e) => {
+    const running = turnAfter(e, runId);
+    if (running !== null) {
+      if (turn.current?.runId === runId && turn.current.running === running) return;
+      turn.current = { runId, running };
+      void qc.invalidateQueries({ queryKey: deliveryKey(runId) });
+      // Waiting, wake-ups and background tasks change with the turn too.
+      void qc.invalidateQueries({ queryKey: runActivityKey(runId) });
+      return;
+    }
     if (e.type.startsWith('run.input')) void qc.invalidateQueries({ queryKey: deliveryKey(runId) });
   });
   return useQuery({

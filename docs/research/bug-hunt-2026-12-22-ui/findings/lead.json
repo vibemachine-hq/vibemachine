@@ -1,0 +1,316 @@
+{
+ "area": "lead",
+ "findings": [
+  {
+   "id": "LE1",
+   "title": "Controller chats: after 'Make main chat' the unsent text of the two chats changes places, so a message typed for one conversation is sent to the other",
+   "severity": "P2",
+   "screen": "Controller with several chats (/controller, /controller?chat=<id>)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "both",
+   "steps": "1. Open /controller, type 'DRAFT for the old main chat' and do not send it.\n2. Open the side chat (seed: 'Node pi is slow'), type 'DRAFT for the side chat', do not send it.\n3. Press the star button 'Make main chat'.",
+   "expected": "The conversation and its unsent text stay together: 'Node pi is slow', now the main chat, still has 'DRAFT for the side chat' in its message box.",
+   "actual": "The page opens 'Node pi is slow' as the main chat with 'DRAFT for the old main chat' in its box; the former main chat has 'DRAFT for the side chat'. Enter sends the text to the wrong conversation.",
+   "cause": "Drafts are kept per chat id (packages/web/src/pages/controller/GlobalChats.tsx globalChatDraft: 'controller:global' and 'controller:global:<id>'), and the master swaps the sessions of the two ids. The seen marks are swapped for that reason (swapSeen, called from promoted()), the drafts are not.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/live/draft-1-before-desktop.png",
+    ".playwright-mcp/hunt/shots/live/draft-2-after-desktop.png",
+    ".playwright-mcp/hunt/shots/live/draft-3-side-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/controller/GlobalChats.tsx",
+    "packages/web/src/ui/drafts.ts"
+   ],
+   "dup": "checked with vibem task similar --all: nothing similar (VM-2362 is about where the outcome of an approved call lands).",
+   "regression_of": null
+  },
+  {
+   "id": "LE2",
+   "title": "Keyboard: picking an option with the arrow keys in a choice that saves at once (for example 'When an account hits its limit') throws the focus back to the top of the page",
+   "severity": "P3",
+   "screen": "Integrations > AI, 'When an account hits its limit' (/integrations/ai)",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "both",
+   "steps": "1. Open /integrations/ai.\n2. Tab to the choice wait / fallback / ask.\n3. Press the right arrow key twice.",
+   "expected": "The first press picks 'fallback', the second 'ask'; the focus stays in the group.",
+   "actual": "The first press picks and saves 'fallback'; then the focus is on <body>, the second press does nothing, and the next Tab starts at the skip link at the top of the page.",
+   "cause": "packages/web/src/pages/AccountsPage.tsx OnLimitCard passes disabled={patch.isPending} to Segmented (pages/controls.tsx), which disables every radio while the save runs; a browser drops the focus of a disabled button. Same pattern: NodesPage.tsx (share), repos/ReposPage.tsx (integration), workshop/RunbooksPage.tsx (policy).",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/live/arrows-1.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/controls.tsx",
+    "packages/web/src/pages/AccountsPage.tsx"
+   ],
+   "dup": "checked: related to VM-2053 (done), which added the arrow keys; the lost focus after the save is new. The similarity check named VM-2511: that one is about wording, this one about keyboard focus.",
+   "regression_of": null,
+   "not_duplicate": true
+  },
+  {
+   "id": "LE3",
+   "title": "Simple mode: a controller chat without a session shows the internal name 'controller:<project>' or 'controller:global' in its header",
+   "severity": "P3",
+   "screen": "Project controller and Controller side chat without a session (/projects/<slug>/controller, /controller?chat=<id>)",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "simple",
+   "steps": "1. Switch to simple mode.\n2. Open the controller tab of a project whose controller never ran (seed: kvartyrna-bukhhalteriia), or a side chat whose session has ended.",
+   "expected": "Only the plain hint, for example 'Your first message starts the session.'; simple mode hides internal names (VM-2203).",
+   "actual": "The header starts with 'controller:kvartyrna-bukhhalteriia' (or 'controller:global') in monospace before the hint.",
+   "cause": "packages/web/src/pages/controller/ControllerChat.tsx:632 renders {scope} in both modes when there is no run; it is not wrapped in ExpertOnly.",
+   "repro": 2,
+   "shots": [
+    ".playwright-mcp/hunt/shots/live/simplehead-long-desktop.png",
+    ".playwright-mcp/hunt/shots/live/chat-done.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/controller/ControllerChat.tsx"
+   ],
+   "dup": "checked with vibem task similar --all: nothing similar; VM-2203 (done) hid the other internal names of the chat.",
+   "regression_of": null
+  },
+  {
+   "id": "LE4",
+   "title": "New task: a click beside the dialog or Escape closes it and throws away everything typed, without asking",
+   "severity": "P2",
+   "screen": "Board > + Task (/projects/<slug>/board?new=1)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light"
+   ],
+   "mode": "both",
+   "steps": "1. Open the New task dialog, type a title and a 30-line description.\n2. Click the dimmed page beside the dialog (1280), or press Escape (1280 and 390).\n3. Open New task again.",
+   "expected": "The dialog asks before it drops typed text, or keeps it as a draft like the chat composers do.",
+   "actual": "The dialog closes at once; opened again, title and description are empty.",
+   "cause": "packages/web/src/pages/board/TaskForm.tsx:176 (Escape calls onClose) and :234 (onMouseDown on the scrim calls onClose); neither looks at the typed fields.",
+   "repro": 4,
+   "shots": [
+    ".playwright-mcp/hunt/shots/live/newtask-before-desktop.png",
+    ".playwright-mcp/hunt/shots/live/newtask-after-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/TaskForm.tsx"
+   ],
+   "dup": "checked with vibem task similar --all: nothing similar.",
+   "regression_of": null
+  },
+  {
+   "id": "LE6",
+   "severity": "P3",
+   "title": "Controller chat: 'Edit message' replaces the unsent draft for good when the page is left or reloaded, and the old message then stands in the box as a new one",
+   "screen": "Project > Controller (/projects/<slug>/controller), any chat with 'Edit message'",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. In a running controller chat type a text and do not send it. 2. Press 'Edit message' at your last message. 3. Open the Board and go back, or reload the page.",
+   "expected": "The unsent text is back, or the edit goes on with its bar and Cancel, which restores that text.",
+   "actual": "The box holds the old message, without the edit bar. The unsent text is gone. Send now sends the old message a second time as a new one instead of correcting it.",
+   "cause": "packages/web/src/pages/controller/ControllerChat.tsx:289: start() keeps the draft only in the component state (editing.draft) and calls setText(original), which useDraft stores under the chat's draft key. After a remount only that stored text is left.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/edit-draft-390-1.png",
+    ".playwright-mcp/hunt/shots/edit-draft-390-2.png",
+    ".playwright-mcp/hunt/shots/edit-draft-1280-2.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/controller/ControllerChat.tsx"
+   ],
+   "dup": "VM-2527 is another way to lose a draft (Make main chat). Seen at 390 light (Board and back) and 1280 dark (reload).",
+   "not_duplicate": "VM-2527 swaps the drafts of two chats; this one overwrites the draft by the edited message"
+  },
+  {
+   "id": "LE7",
+   "severity": "P3",
+   "title": "Keyboard shortcuts do nothing on a non-Latin keyboard layout: Ctrl+K, and in the inbox j, k, r, a, c, u and x (Ukrainian, Russian, Greek, ...)",
+   "screen": "Every page (Ctrl+K); Inbox (/inbox)",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "both",
+   "steps": "1. Switch the keyboard to a Cyrillic layout. 2. Press Ctrl+K on any page. 3. In the inbox press the keys j, k, x.",
+   "expected": "The command palette opens and the inbox keys work, as they do in other web apps, which fall back to the key's position (event.code) when the layout has no Latin letters.",
+   "actual": "Nothing happens. The browser sends key 'л' with code 'KeyK' and the pages compare only with 'k'. Tried with exactly these events; with key 'k' the same events open the palette, move the focus and select the card.",
+   "cause": "packages/web/src/shell/Shell.tsx:176 (e.key.toLowerCase() === 'k') and packages/web/src/pages/InboxPage.tsx:1659 and 1685 look only at event.key.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/cyr-ctrlk.png"
+   ],
+   "paths": [
+    "packages/web/src/shell/Shell.tsx",
+    "packages/web/src/pages/InboxPage.tsx"
+   ],
+   "dup": "Nothing on it. Sent as key events in Chromium, not typed on a real keyboard. Seen on two masters, light and dark."
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "both",
+   "repro": 2,
+   "id": "LE8",
+   "title": "Screen readers: Glossary and Share have two h1 headings, Glossary a second main region, the Projects table header has no cells, and a hidden 'cycle' button takes the focus in Settings",
+   "screen": "/glossary, /share, /projects, /settings?section=general",
+   "steps": "1. List the headings and main landmarks of /glossary and /share. 2. /projects at 1280: look at the header row of the table. 3. /settings?section=general: Tab to the word 'cycle' of the setting Work cycle.",
+   "expected": "One h1 and one main region per page; table rows with cells or no table roles; every focus stop has a name for a screen reader.",
+   "actual": "/glossary has h1 'Glossary' and h1 'VibeMachine glossary' and a main inside the main; /share has h1 'Share' and 'Share to VibeMachine'. The header of the Projects table is a role=row outside any table and without cells. In 'Work cycle' the glossary button 'cycle' sits in an element with aria-hidden=true, so the keyboard stops on something a screen reader does not announce.",
+   "cause": "packages/web/src/ui/Glossary.tsx:226 and pages/SharePage.tsx:62 repeat the page title of shell/Shell.tsx:671. pages/ProjectsPage.tsx:266 sets role=row on a plain grid. ui/SettingField.tsx:1803 hides the last word of a label, and GlossaryText turns that word into a button.",
+   "shots": [],
+   "paths": [
+    "packages/web/src/ui/Glossary.tsx",
+    "packages/web/src/pages/SharePage.tsx",
+    "packages/web/src/pages/ProjectsPage.tsx",
+    "packages/web/src/ui/SettingField.tsx"
+   ],
+   "dup": "VM-2056 (done) fixed the double h1 of the project pages and Settings; these two pages were not part of it."
+  },
+  {
+   "severity": "P3",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "both",
+   "repro": 2,
+   "id": "LE9",
+   "title": "Windows high contrast (forced colours): every on/off switch is invisible and the bars of the usage charts are missing",
+   "screen": "every page with switches, for example Settings > Automations; Usage",
+   "steps": "1. Turn on a Windows contrast theme, or emulate forced-colors: active in the browser's developer tools. 2. Open /settings?section=automations. 3. Open /usage.",
+   "expected": "Switches show an outline and their state, charts show their bars.",
+   "actual": "The place of each switch is empty, so nobody can see that there is one or whether it is on. The chart 'Cost per day' is an empty box. Text, buttons, fields and checkboxes are fine.",
+   "cause": "packages/web/src/pages/controls.tsx:116 and 155 draw track and knob only with background colours, which forced colours replace by the page colour; the bars in pages/UsagePage.tsx are spans with a background too. There is no forced-colors rule in the CSS (border, or forced-color-adjust: none).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p16-forced-switch-desktop.png",
+    ".playwright-mcp/hunt/shots/p16-forced-usage-desktop.png",
+    ".playwright-mcp/hunt/shots/p16-forced-switch-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/controls.tsx",
+    "packages/web/src/pages/UsagePage.tsx"
+   ],
+   "dup": "vibem task similar found nothing."
+  },
+  {
+   "id": "LE10",
+   "severity": "P3",
+   "viewports": [
+    "390"
+   ],
+   "title": "Phones: node, account, project and run links inside the cards of Runs, Jobs and the board's List are only 14 to 18 px high; a tap just beside one opens the run, job or task instead",
+   "screen": "Project > Runs, Activity > Jobs, Project > Board > List",
+   "steps": "1. Open the page on a phone. 2. Tap a node's name in a card: the node opens. 3. Go back and tap 9 px below the name.",
+   "expected": "A touch area of 44 px, as DESIGN section 6 asks for and as the inbox and the Dashboard give their links.",
+   "actual": "The links are 63 x 18 px (Jobs), 63 x 16 px (List) and 70 x 16 px (Runs). 9 px below the name the whole card takes the tap: on Runs the run opens, on Jobs the job drawer, in the List the task drawer. The names of accounts, projects and tasks in the same cards are as small.",
+   "cause": "ENTITY_HIT (packages/web/src/ui/EntityLink.tsx:105), the invisible 44 px area for such links, is used only on the inbox and the Dashboard, not in packages/web/src/pages/runs/RunsPage.tsx, pages/JobsPage.tsx and the list view of the board.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/p18-touch-0-phone.png",
+    ".playwright-mcp/hunt/shots/p18-touch-1-phone.png",
+    ".playwright-mcp/hunt/shots/p18-touch-0-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/EntityLink.tsx",
+    "packages/web/src/pages/runs/RunsPage.tsx",
+    "packages/web/src/pages/JobsPage.tsx",
+    "packages/web/src/pages/board/**"
+   ],
+   "dup": "VM-367 enlarged other targets, VM-2160 added the hit area to the inbox.",
+   "not_duplicate": "VM-367 and VM-2160 are done and cover other controls",
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
+  },
+  {
+   "id": "LE12",
+   "severity": "P3",
+   "title": "Keyboard: the sidebar's project menu (Shift+F10) loses the focus when it closes and stays open over the page when Tab leaves it",
+   "screen": "Sidebar > a project > its menu (Shift+F10 or the menu key)",
+   "steps": "1. Tab to a project in the sidebar, press Shift+F10. 2a. Press Escape. 2b. Or press Enter on 'Pin project'. 2c. Or press Tab six times.",
+   "expected": "After Escape or a choice the focus is back on the project. Tab closes the menu or stays in it.",
+   "actual": "2a and 2b: the focus is on the page itself, so the next Tab starts again at 'Skip to content'. 2c: the focus walks through the sidebar behind the menu while the menu stays open.",
+   "cause": "packages/web/src/shell/SidebarProjects.tsx ProjectMenu: Escape (:704) and the items only call onClose, nothing gives the focus back (only Move up and Move down set refocus), and there is no handling of Tab or of the focus leaving.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/ctxmenu.png",
+    ".playwright-mcp/hunt/shots/ctxmenu-2.png"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "paths": [
+    "packages/web/src/shell/SidebarProjects.tsx"
+   ],
+   "dup": "VM-2652 is about dialogs, VM-2053 (done) about arrow keys in menus; this menu is in neither.",
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
+  }
+ ],
+ "suspicions": [
+  {
+   "title": "Simple mode: a controller chat that is awake but does nothing reads 'working', the same word as a chat that works on a turn",
+   "why_unconfirmed": "The words come from the design table of VM-2180 (active -> working), so it is a wording question for the owner."
+  },
+  {
+   "title": "After 'Make main chat' the former main chat keeps the title 'Main chat' although it is no longer the main one",
+   "why_unconfirmed": "Seen twice; titles move with the sessions by design of VM-2120, and the chat can be renamed."
+  }
+ ],
+ "covered": [
+  "Sweep (sweep.mjs, layout, console, contrast, nested targets, names): every seeded screen at 1280, light and dark, simple and expert mode; run pages of every seeded mode and status at 1280 in expert mode",
+  "Sweep at 390, expert mode, light: about 112 of 138 screens (stopped for memory); contact sheets looked at for 28 of them",
+  "Live runs with a replay node: Dashboard, Runs, Board, drawer, run page, node page, Usage (1280, expert) and Dashboard, Runs, Board, run page, Projects, project controller (390, simple): each page equal to its reloaded version after the run",
+  "Controller with several chats: new chat, first message, unread mark, session end, make main (1280, and make main at 390)",
+  "Keyboard walk with Tab: 22 screens at 1280, expert mode: every stop has a name and a visible focus ring, none is covered",
+  "Second run: sweep at 390 px in dark (simple and expert mode, 151 screens each) and in light in simple mode (151 screens): no page scrolls sideways, no broken images, no cut text; contact sheets looked at for all 390 dark screens in simple mode",
+  "Eighth run: chat drafts while a sent message is edited, project switch during a send and during an edit (nothing mixes), shortcuts with a Cyrillic layout",
+  "Sixteenth run: axe-core over about 145 screens (expert at 1280 light and 390 dark, simple at 390 light); forced colours: 12 screens looked at, the switches and the usage chart on both masters"
+ ],
+ "not_covered": [
+  "Controller chats: rename, close, limit of 5, drafts with attachments",
+  "Reduced motion, zoom 200 %, real screen reader",
+  "Second run: the 390 px dark screenshots of expert mode were checked by the script only, not looked at"
+ ]
+}

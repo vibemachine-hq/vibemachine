@@ -78,6 +78,20 @@ export const Usage = named(
         requests: z.int().min(0),
       })
       .optional(),
+    /**
+     * What of the provider conversation `id` is counted above already (VM-2252; providers that report the running
+     * total of the conversation, Codex): the next total adds only what it exceeds this by. Without `live`.
+     */
+    thread: z
+      .object({
+        id: z.string(),
+        input: z.int().min(0),
+        output: z.int().min(0),
+        cache_read: z.int().min(0),
+        cache_write: z.int().min(0),
+        reasoning: z.int().min(0),
+      })
+      .optional(),
   }),
   'Normalised token usage and cost (SPEC §17.8)',
 );

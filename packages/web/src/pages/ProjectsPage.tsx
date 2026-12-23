@@ -5,12 +5,12 @@
  */
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { MilestoneView, Project, Run, RunStats, Task } from '@vibem/shared';
-import { slugify, uniqueSlug } from '@vibem/shared/light';
+import { deriveKeyPrefix, KEY_PREFIX_PATTERN, slugify, uniqueKeyPrefix, uniqueSlug } from '@vibem/shared/light';
 import { ChevronDown, MoreHorizontal, Pin, Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { isTopModal, useModal } from '../ui/useModal.js';
 import { Link, useNavigate } from 'react-router';
-import { api, errorField, errorMessage } from '../lib/api.js';
+import { api, ApiError, errorField, errorMessage } from '../lib/api.js';
 import { ago, plural, tokens } from '../ui/format.js';
 import { Card, Chip, EmptyState, LoadError, ModePill, Note, StatusPill } from '../ui/kit.js';
 import { PROVIDER_KIND, useGitProviders } from '../ui/git.js';
@@ -626,6 +626,77 @@ export function NewProjectNameHint({
   );
 }
 
+type Prefixed = Pick<Project, 'slug' | 'name' | 'key_prefix'>;
+
+/** The key prefix the master gives a new project of this name; '' without a name (VM-2819). */
+export function suggestedKeyPrefix(name: string, projects: readonly Prefixed[] | undefined): string {
+  if (!name.trim()) return '';
+  const slugs = new Set((projects ?? []).map((p) => p.slug));
+  const slug = uniqueSlug(slugify(name.trim()), (s) => slugs.has(s));
+  return uniqueKeyPrefix(deriveKeyPrefix(slug, name.trim()), new Set((projects ?? []).map((p) => p.key_prefix)));
+}
+
+/** Why the master would refuse this key prefix, or null. */
+export function keyPrefixProblem(prefix: string, projects: readonly Prefixed[] | undefined): string | null {
+  if (!KEY_PREFIX_PATTERN.test(prefix)) return 'Use 1 to 10 letters A–Z and digits, starting with a letter.';
+  const taken = (projects ?? []).find((p) => p.key_prefix === prefix);
+  return taken ? `${prefix} is already used by ${taken.name}.` : null;
+}
+
+/** The refusal of `POST /projects` that is about the key prefix, for its field. */
+export function keyPrefixError(err: unknown): string | null {
+  const taken =
+    err instanceof ApiError &&
+    err.status === 409 &&
+    (err.details as { field?: unknown } | undefined)?.field === 'key_prefix';
+  return taken || errorField(err) === 'key_prefix' ? errorMessage(err) : null;
+}
+
+/** New project › More options › Key prefix: the suggestion until the owner types another one (VM-2819). */
+export function KeyPrefixField({
+  value,
+  suggested,
+  error,
+  onChange,
+}: {
+  /** What the owner typed; null = the suggestion. */
+  value: string | null;
+  suggested: string;
+  error: string | null;
+  onChange: (value: string | null) => void;
+}) {
+  const shown = value ?? suggested;
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor="new-project-prefix" className="text-[12px] text-tx2">
+        Key prefix
+      </label>
+      <input
+        id="new-project-prefix"
+        value={shown}
+        maxLength={10}
+        autoComplete="off"
+        autoCapitalize="characters"
+        spellCheck={false}
+        aria-invalid={error ? true : undefined}
+        aria-describedby="new-project-prefix-note"
+        onChange={(e) => onChange(e.target.value.toUpperCase())}
+        // Left empty: back to the suggestion.
+        onBlur={() => value === '' && onChange(null)}
+        className="h-10 w-full rounded-md border border-bd bg-bg px-3 font-mono text-[13px] text-tx aria-[invalid=true]:border-red max-md:h-11"
+      />
+      <p
+        id="new-project-prefix-note"
+        role={error ? 'alert' : undefined}
+        className={`text-[12px] ${error ? 'text-red' : 'text-tx3'}`}
+      >
+        {error ??
+          (shown ? `Tasks get keys like ${shown}-1. ` : 'Starts every task key. ') + 'It cannot be changed later.'}
+      </p>
+    </div>
+  );
+}
+
 export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   const [form, setForm] = useState<FirstProjectForm>({
     source: 'new',
@@ -642,6 +713,9 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   // Taken slugs and names (VM-2070): the internal project too, its slug is taken as well.
   const allProjects = useAllProjects();
   const [provider, setProvider] = useState('');
+  const simple = useKitMode() === 'simple';
+  const [prefix, setPrefix] = useState<string | null>(null);
+  const prefixProblem = prefix ? keyPrefixProblem(prefix, allProjects.data) : null;
   const navigate = useNavigate();
   const client = useQueryClient();
   const projectBody = firstProjectBody(form);
@@ -659,6 +733,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
         body: {
           ...('body' in projectBody ? projectBody.body : {}),
           ...(provider ? { git_provider: provider } : {}),
+          ...(prefix ? { key_prefix: prefix } : {}),
         } as never,
       }),
     onSuccess: (p) => {
@@ -667,11 +742,12 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
       void navigate(`/projects/${encodeURIComponent(p.slug)}`);
     },
   });
+  const prefixRefused = keyPrefixError(create.error);
   // An existing repository is tested first (VM-2185); a failure asks for "Create anyway".
   const remote = useRemoteCheck(remoteTestBody(form), provider || undefined);
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if ('problem' in projectBody || remote.pending || create.isPending) return;
+    if ('problem' in projectBody || prefixProblem || remote.pending || create.isPending) return;
     void remote.gate().then((go) => go && create.mutate());
   };
   return (
@@ -731,6 +807,27 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
             </select>
           </label>
         ) : null}
+        {simple ? null : (
+          <details className="group mt-3" open={prefixRefused ? true : undefined}>
+            <summary className="inline-flex min-h-8 cursor-pointer items-center gap-1 text-[12px] text-tx2 hover:text-tx max-md:min-h-11">
+              <span aria-hidden className="inline-block transition-transform group-open:rotate-90">
+                ›
+              </span>
+              More options
+            </summary>
+            <div className="mt-1">
+              <KeyPrefixField
+                value={prefix}
+                suggested={suggestedKeyPrefix(form.name, allProjects.data)}
+                error={prefixProblem ?? prefixRefused}
+                onChange={(v) => {
+                  setPrefix(v);
+                  if (prefixRefused) create.reset();
+                }}
+              />
+            </div>
+          </details>
+        )}
         <p className="mt-3 text-[12px] text-tx3">
           Or describe what you want to the{' '}
           <Link to="/controller" onClick={onClose} className="text-blue hover:underline">
@@ -738,7 +835,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
           </Link>{' '}
           and it plans the project and picks a template for you.
         </p>
-        {create.error ? (
+        {create.error && !prefixRefused ? (
           <p id="new-project-err" role="alert" className="mt-3 text-[13px] text-red">
             {errorMessage(create.error)}
           </p>
@@ -753,7 +850,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
           </button>
           <button
             type="submit"
-            disabled={'problem' in projectBody || create.isPending || remote.pending}
+            disabled={'problem' in projectBody || prefixProblem !== null || create.isPending || remote.pending}
             className="h-9 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 disabled:opacity-50"
           >
             {create.isPending

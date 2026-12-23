@@ -3,9 +3,9 @@
  * step named after it. Desktop only; the screen sweeps render every settings screen at both widths and themes.
  */
 import { expect, loadMs, test, type Page, type TestInfo } from './fixtures.js';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { watch, settle, check, api, SHOTS, base, type Item, freshNode } from './helpers.js';
+import { accountAction, watch, settle, check, api, SHOTS, base, type Item, freshNode } from './helpers.js';
 
 /** A screenshot with the overflow and raw-placeholder checks (from integrations.spec.ts, for its MCP step). */
 async function shot(page: Page, info: TestInfo, name: string): Promise<void> {
@@ -855,6 +855,114 @@ test('settings: about, updates and backups', async ({ page }, info) => {
     },
   );
 
+  await step(page, 'diagnostics: the master log shows its lines, the errors filter works (VM-2821)', async () => {
+    const w = watch(page);
+    const at = new Date().toISOString();
+    const lines = [
+      { seq: 1, at, level: 'info', text: 'master listening on 0.0.0.0:3100' },
+      { seq: 2, at, level: 'warn', text: `node «бухгалтерія» sent no heartbeat ${'/very/long/path'.repeat(12)}` },
+      { seq: 3, at, level: 'error', text: 'job backup failed {"code":"ENOSPC"}' },
+    ];
+    await page.route('**/api/v1/system/logs?*', (r) => {
+      const level = new URL(r.request().url()).searchParams.get('level');
+      return r.fulfill({ json: { keep: 1000, lines: level ? lines.filter((l) => l.level === level) : lines } });
+    });
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+      await page.goto(`${base()}/settings/diagnostics`);
+      const log = page.getByRole('log', { name: 'Master log' });
+      await expect(log.getByRole('listitem')).toHaveCount(3);
+      await expect(log.getByRole('listitem').last()).toContainText('job backup failed');
+      await check(page, w, info, `settings-diagnostics-log-${width}`);
+      await page.getByRole('radio', { name: 'Errors' }).click();
+      await expect(log.getByRole('listitem')).toHaveCount(1);
+      await expect(log).toContainText('job backup failed');
+    }
+    await page.setViewportSize({ width: 1280, height: 860 });
+  });
+
+  await step(
+    page,
+    'diagnostics: a failing check opens its dialog from its button at 1280 and 390 px (VM-2820)',
+    async () => {
+      const w = watch(page);
+      const node = (await api<{ items: { id: string; name: string }[] }>(page, '/nodes')).items.find(
+        (n) => n.name === 'pi5-master',
+      )!;
+      const account = (await api<{ items: { id: string; name: string }[] }>(page, '/accounts')).items.find(
+        (a) => a.name === 'codex-pi',
+      )!;
+      const at = new Date().toISOString();
+      const command = `vibem account login ${account.name} --node ${node.name}`;
+      const report = (fixed: boolean) => ({
+        running: false,
+        report: {
+          trigger: 'manual',
+          vibem_version: '0.9.0',
+          started_at: at,
+          finished_at: at,
+          status: fixed ? 'ok' : 'fail',
+          counts: { ok: fixed ? 1 : 0, warn: 0, fail: fixed ? 0 : 1 },
+          checks: [
+            {
+              id: `account.${account.id}`,
+              title: `Account ${account.name} (codex)`,
+              scope: 'master',
+              node_id: null,
+              node_name: null,
+              status: fixed ? 'ok' : 'fail',
+              detail: fixed ? 'ok, logged in on 1 node' : `${account.name}'s login was refused on ${node.name}`,
+              fix: fixed ? null : `Log in again on that node: \`${command}\`.`,
+              ...(fixed
+                ? {}
+                : {
+                    action: {
+                      kind: 'login',
+                      params: { account_id: account.id, node_id: node.id },
+                      text: `Log in again on ${node.name}.`,
+                      command,
+                    },
+                  }),
+            },
+          ],
+        },
+      });
+      let fixed = false;
+      await page.route('**/api/v1/doctor', (r) => r.fulfill({ json: report(fixed) }));
+      await page.route('**/api/v1/doctor/run', (r) => {
+        fixed = true;
+        return r.fulfill({ json: report(true) });
+      });
+      await page.route('**/api/v1/accounts/*/login', (r) =>
+        r.fulfill({
+          json: {
+            url: 'https://auth.example.com/device',
+            code: 'ABCD-1234',
+            expires_at: new Date(Date.now() + 600_000).toISOString(),
+          },
+        }),
+      );
+      for (const width of [1280, 390]) {
+        fixed = false;
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+        await page.goto(`${base()}/settings/diagnostics`);
+        const login = page.getByRole('button', { name: 'Log in again', exact: true });
+        await expect(login).toBeVisible();
+        if (width === 390) expect((await login.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        await check(page, w, info, `settings-diagnostics-action-${width}`);
+        await login.click();
+        const dialog = page.getByRole('dialog', { name: `Log in ${account.name} on ${node.name}` });
+        await expect(dialog.getByLabel('Login code')).toHaveValue('ABCD-1234');
+        // Closing it runs the self-test again: the check shows its new state.
+        await dialog.getByRole('button', { name: 'Close' }).last().click();
+        await expect(page.getByText('0 failing · 0 warnings · 1 ok')).toBeVisible();
+        await expect(login).toHaveCount(0);
+      }
+      await page.setViewportSize({ width: 1280, height: 860 });
+      expect(w.problems).toEqual([]);
+    },
+  );
+
   await step(
     page,
     'settings › updates & backups: real Back up now, then empty, filled (long names, key not included), error (VM-579)',
@@ -943,6 +1051,49 @@ test('settings: about, updates and backups', async ({ page }, info) => {
       await page.reload();
       await expect(page.getByRole('alert').filter({ hasText: 'Only the owner sees and takes backups.' })).toBeVisible();
       await check(page, w, info, 'settings-backups-forbidden');
+    },
+  );
+
+  await step(
+    page,
+    'settings › updates & backups: export the settings, import the same file at 1280 and 390 px, nothing changes (VM-2823)',
+    async () => {
+      const w = watch(page);
+      const mode = (await api<{ ui_mode: string }>(page, '/preferences')).ui_mode;
+      await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode: 'expert' } });
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+        await page.goto(`${base()}/settings/updates`);
+        const card = page.getByTestId('move-master');
+        const exportButton = card.getByRole('button', { name: 'Export settings' });
+        const importButton = card.getByRole('button', { name: 'Import settings…' });
+        if (width === 390) {
+          for (const b of [exportButton, importButton])
+            expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        }
+        const downloading = page.waitForEvent('download');
+        await exportButton.click();
+        const file = await downloading;
+        expect(file.suggestedFilename()).toBe('vibemachine.vibem-settings.json');
+        await expect(card.getByRole('status')).toContainText('Secret values are not in it.');
+        await check(page, w, info, `settings-move-exported-${width}`);
+
+        await importButton.click();
+        const dialog = page.getByRole('dialog', { name: 'Import settings' });
+        await dialog.getByLabel('Settings file').setInputFiles({
+          name: file.suggestedFilename(),
+          mimeType: 'application/json',
+          buffer: readFileSync(await file.path()),
+        });
+        await expect(dialog.getByTestId('settings-plan')).toContainText('Nothing changes');
+        await expect(dialog.getByRole('button', { name: 'Import', exact: true })).toBeDisabled();
+        await check(page, w, info, `settings-move-plan-${width}`);
+        await dialog.getByRole('button', { name: 'Cancel' }).click();
+        await expect(dialog).toHaveCount(0);
+      }
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode: mode } });
+      expect(w.problems).toEqual([]);
     },
   );
 
@@ -2172,10 +2323,10 @@ test('settings: model picker and renames', async ({ page }, info) => {
           },
           [path, body, method] as const,
         );
-      // Account: rename from the row's pencil (the Edit dialog, VM-348), then back (other screens use the seeded name).
+      // Account: rename from the row's menu (the Edit dialog, VM-348), then back (other screens use the seeded name).
       await page.goto(`${base()}/accounts`);
       await settle(page);
-      await page.getByRole('button', { name: 'Edit claude-max' }).first().click();
+      await accountAction(page, 'claude-max', 'Edit claude-max');
       const dialog = page.getByRole('dialog');
       const input = dialog.getByRole('textbox', { name: 'Name' });
       await input.fill('codex-pi');
@@ -2185,18 +2336,17 @@ test('settings: model picker and renames', async ({ page }, info) => {
       await check(page, w, info, 'account-rename');
       await dialog.getByRole('button', { name: 'Save' }).click();
       await expect(dialog).toHaveCount(0);
-      await expect(page.getByRole('button', { name: `Edit claude-renamed-${tag}` }).first()).toBeVisible();
+      await expect(
+        page.getByRole('button', { name: `Actions of claude-renamed-${tag}` }).filter({ visible: true }),
+      ).toBeVisible();
       const old = await page.evaluate(
         async () => (await (await fetch('/api/v1/accounts/claude-max')).json()) as { name: string },
       );
       expect(old).toMatchObject({ name: `claude-renamed-${tag}` });
-      await page
-        .getByRole('button', { name: `Edit claude-renamed-${tag}` })
-        .first()
-        .click();
+      await accountAction(page, `claude-renamed-${tag}`, `Edit claude-renamed-${tag}`);
       await page.getByRole('dialog').getByRole('textbox', { name: 'Name' }).fill('claude-max');
       await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
-      await expect(page.getByRole('button', { name: 'Edit claude-max' }).first()).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Actions of claude-max' }).filter({ visible: true })).toBeVisible();
 
       // Git provider: the Edit dialog renames; reserved and taken names are refused before saving.
       const added = await post('/git/providers', {

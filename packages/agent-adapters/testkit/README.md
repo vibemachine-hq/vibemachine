@@ -88,7 +88,8 @@ sorted and comma-separated, `name!missing:VAR` when a variable the server needs 
 Usage: per turn, estimated from text lengths unless the turn has `usage`. Claude reports per-turn
 `model_usage_since_last_result` and cumulative `modelUsage`/`total_cost_usd` (as the real CLI on resume).
 
-Codex `turn.completed` always carries `cache_write_input_tokens` (`usage.cache_write`, counted inside `input_tokens`
+Codex `turn.completed` reports the running total of the thread, over every resumed process (as the real CLI), and always
+carries `cache_write_input_tokens` (`usage.cache_write`, counted inside `input_tokens`
 like codex-cli ≥ 0.172 does).
 
 ## Record & replay (task 217)

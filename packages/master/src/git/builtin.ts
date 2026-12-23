@@ -630,6 +630,8 @@ function git(args: readonly string[], opts: { env?: Record<string, string>; inpu
         else resolve(stdout);
       },
     );
+    // git may exit before it read the input: its exit code reports that (VM-2276).
+    child.stdin?.on('error', () => undefined);
     if (opts.input !== undefined) child.stdin?.end(opts.input);
   });
 }

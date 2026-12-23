@@ -27,6 +27,8 @@ export interface PipelineStepContext {
   secret(name: string): string;
   /** Aborted on the step's timeout (`reason` 'timeout'), on cancel ('cancel') and master shutdown ('shutdown'). */
   signal: AbortSignal;
+  /** Runs a wait before the step's work (its node reconnects, VM-2261); the step's timeout starts again after it. */
+  untimed?<T>(wait: () => Promise<T>): Promise<T>;
   /** Output of the step, in chunks as it comes; the executor redacts it before anything is stored or streamed. */
   log(chunk: string): void;
   /**

@@ -18,8 +18,10 @@ const ID = '01M8B000000000000000000001';
 function setup(
   opts: {
     nodeFails?: boolean;
+    closeKept?: boolean;
     listed?: NodeTerminal[];
     ended?: { id: string; pushed: { repo: string; branch: string; commits: number }[] }[];
+    kept?: { id: string; pushed: { repo: string; branch: string; commits: number }[]; errors: string[] }[];
     merged?: unknown[];
     nodeSecretEnv?: (vars: { name: string; secret: string }[], projectId: string) => Record<string, string>;
     readProxy?: GitReadProxy;
@@ -78,10 +80,11 @@ function setup(
         return {
           closed: true,
           pushed: [{ repo: 'workspace', branch: `vibem/term-${ID.toLowerCase()}`, commits: 2 }],
-          errors: [],
+          errors: opts.closeKept ? ['lib: connection refused'] : [],
+          ...(opts.closeKept ? { kept: true } : {}),
         };
       }
-      return { terminals: opts.listed ?? [], ended: (opts.ended ?? []).splice(0) };
+      return { terminals: opts.listed ?? [], ended: (opts.ended ?? []).splice(0), kept: (opts.kept ?? []).splice(0) };
     },
   };
   const git = {
@@ -108,6 +111,7 @@ function setup(
     node,
     calls,
     events,
+    git,
     get seenTarget() {
       return seenTarget;
     },
@@ -466,6 +470,55 @@ describe('workspace terminals across restarts (task 498)', () => {
     // Never opened: nothing either.
     await t.service.adopt('01M8B000000000000000000003', t.node.id);
     expect(t.calls).toHaveLength(1);
+  });
+
+  it('a terminal whose salvage failed stays open for the next try; the owner hears of it once (VM-2274)', async () => {
+    const merged: unknown[] = [];
+    const report = { id: ID, pushed: [{ repo: 'workspace', branch, commits: 1 }], errors: ['index.lock exists'] };
+    const kept = [report];
+    const t = setup({ merged, kept });
+    opened(t, ID);
+    await t.service.adopt(ID, t.node.id);
+    await t.service.list();
+    // Not closed and not merged; its tokens are gone until the node asks again.
+    expect(t.events.map((e) => e.type)).toEqual(['inbox.created']);
+    expect(merged).toEqual([]);
+    expect(t.calls).toContain(`revoke shop vibem-term-${ID.toLowerCase()}`);
+    const items = () => db.repos.inbox.list({ project_id: t.project.id });
+    expect(items()).toHaveLength(1);
+    expect(items()[0]).toMatchObject({ type: 'node', title: `Work of terminal ${ID} not saved yet` });
+    expect(items()[0]!.context).toContain('index.lock exists');
+    await t.service.adopt(ID, t.node.id);
+    expect(t.service.sessionTarget(ID)).not.toBeNull();
+    kept.push(report);
+    await t.service.list();
+    expect(items()).toHaveLength(1);
+  });
+
+  it('a close whose push failed does not end the terminal on the master (VM-2300)', async () => {
+    const merged: unknown[] = [];
+    const listed = [{ id: ID, kind: 'workspace', run_id: null }] as never;
+    const t = setup({ merged, closeKept: true, listed });
+    opened(t, ID);
+    await t.service.close(ID, 'owner');
+    expect(t.events.map((e) => e.type)).toEqual(['inbox.created']);
+    expect(merged).toEqual([]);
+    expect(db.repos.inbox.list({ project_id: t.project.id })[0]!.context).toContain('lib: connection refused');
+    // The node's next try gets credentials.
+    await t.service.adopt(ID, t.node.id);
+    expect(t.service.sessionTarget(ID)).not.toBeNull();
+  });
+
+  it('a sweep while the salvage credentials are issued does not forget the terminal (VM-2300)', async () => {
+    const t = setup();
+    opened(t, ID);
+    let issued!: (env: { VIBEM_GIT_TOKEN: string; VIBEM_GIT_PUSH_TOKEN: string }) => void;
+    t.git.issue = () => new Promise((resolve) => (issued = resolve));
+    const adopted = t.service.adopt(ID, t.node.id);
+    await t.service.list();
+    issued({ VIBEM_GIT_TOKEN: 'read', VIBEM_GIT_PUSH_TOKEN: 'push' });
+    await adopted;
+    expect(t.service.sessionTarget(ID)).not.toBeNull();
   });
 
   it('the sweeper lists the nodes so ended terminals are reported without anyone asking', async () => {

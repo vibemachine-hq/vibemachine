@@ -12,6 +12,7 @@ import {
   type AgentEvent,
   type NodeRunExitMessage,
   type NodeRunStatusMessage,
+  type NodeRunSalvagedMessage,
   type NodeRunStepMessage,
 } from '@vibem/shared';
 import { FakeRuntime } from '@vibem/shared/testing';
@@ -2282,6 +2283,38 @@ describe('RunExecutor steer (task 316)', () => {
       expect(exitReport()!.reason ?? '').not.toMatch(/stopped/);
     });
 
+    it('a background command left open does not end the hold for a subagent; alone it does (VM-2239)', async () => {
+      executor = new RunExecutor(executorOptions({ backgroundHoldMs: 200 }));
+      executor.attach(channel);
+      runtime.script({
+        hang: true,
+        liveAfterEof: true,
+        output: [
+          agentCall('ag1'),
+          taskStarted('ag1', 'a1'),
+          bgCall('b1', 'pnpm dev'),
+          bgRunning('b1', 'c1'),
+          result('waiting for the reviewer'),
+        ],
+        echo: () => [],
+      });
+      const stopping = () => holdSteps().some((s) => /stopping the session/.test(s ?? ''));
+      const holds = () => holdSteps().filter((s) => /^1 background subagent\(s\) still running: holding/.test(s ?? ''));
+      await executor.start(claude());
+      await until(() => holds().length >= 2);
+      expect(stopping()).toBe(false);
+      expect(inputOf().closed).toBe(false);
+      // It reports: the command left gets its whole hold from now, then the session ends as before (VM-596).
+      await new Promise((r) => setTimeout(r, 100));
+      const reported = Date.now();
+      runtime.emit([taskDone('ag1', 'a1')]);
+      await until(stopping);
+      expect(Date.now() - reported).toBeGreaterThanOrEqual(190);
+      expect(holdSteps()).toContain(
+        'stopped waiting: 1 background job(s) did not report completion; ending the session',
+      );
+    });
+
     it('a subagent hold ends with the session: no timer re-arms after the run ended (VM-1917)', async () => {
       // The hold re-armed itself every holdMs while only subagents were pending; when the session ended first (a crash,
       // a stop, the time limit) nothing cleared it, and its timer kept the run's whole state alive in the node.
@@ -3309,6 +3342,72 @@ describe('idle sessions survive a node restart (VM-288)', () => {
     expect(existsSync(join(sessions(), RUN))).toBe(false);
   });
 
+  /** A chat whose node process dies in the middle of a turn: run state on disk, no exit, no kept state. */
+  async function dyingChat(): Promise<void> {
+    const before = new FakeRuntime();
+    before.script({ hang: true });
+    await nodeProcess(before, { interactiveIdleMs: 60_000 }).start(chat());
+    await until(() => before.started.length === 1 && existsSync(runState()));
+    writeFileSync(join(configDir(), 'conversation.jsonl'), '{"session":"S1"}\n');
+    reports = [];
+  }
+  const runState = () => join(tmp, 'run-state', `${RUN}.json`);
+  const idleRefusal = () =>
+    Promise.reject(
+      Object.assign(new Error(`run ${RUN} is idle; secrets are only delivered to active runs`), { code: 'forbidden' }),
+    );
+  /** The next node process with its first secrets request (the salvage's) answered by `salvage`. */
+  function restarted(rt: FakeRuntime, salvage: () => Promise<Record<string, string>>): RunExecutor {
+    rt.script({ hang: true, output: [result('again')], echo: () => [] });
+    const next = nodeProcess(rt, { salvageRetryMs: [10] });
+    let asked = 0;
+    next.attach({ ...channel, requestSecrets: (id) => (++asked === 1 ? salvage() : channel.requestSecrets(id)) });
+    return next;
+  }
+  async function resumes(next: RunExecutor, rt: FakeRuntime): Promise<void> {
+    await next.start(chat({ resume_session: 'S1' }));
+    await until(() => rt.started.length === 1);
+    expect(rt.started[0]!.argv).toEqual(expect.arrayContaining(['--resume', 'S1']));
+    expect(readFileSync(join(configDir(), 'conversation.jsonl'), 'utf8')).toContain('S1');
+    expect(existsSync(join(sessions(), RUN, 'meta'))).toBe(true);
+    await until(() => exitReport() !== undefined, 2000);
+    expect(exitReport()).toMatchObject({ outcome: 'idle' });
+    expect(released).toEqual([]);
+  }
+
+  it('a session that died mid-turn and is idle on the master is kept, not salvaged away (VM-2220)', async () => {
+    await dyingChat();
+    const rt = new FakeRuntime();
+    const next = restarted(rt, idleRefusal);
+    await next.reapOrphans();
+    await until(() => next.hasKeptSession(RUN) && !existsSync(runState()));
+    expect(existsSync(keptFile())).toBe(true);
+    expect(rt.started).toEqual([]);
+    await resumes(next, rt);
+  });
+
+  it('a session the master is already resuming (whole env instead of salvage credentials) is kept (VM-2220)', async () => {
+    await dyingChat();
+    const rt = new FakeRuntime();
+    const next = restarted(rt, () => Promise.resolve({ VIBEM_TOKEN: 'resumed-token' })); // secret-scan: allow (fake)
+    await next.reapOrphans();
+    await until(() => next.hasKeptSession(RUN) && !existsSync(runState()));
+    await resumes(next, rt);
+  });
+
+  it('a resume while the salvage waits for the master takes the session dir over (VM-2220)', async () => {
+    await dyingChat();
+    const rt = new FakeRuntime();
+    let refuse!: (err: Error) => void;
+    const next = restarted(rt, () => new Promise((_, reject) => (refuse = reject)));
+    await next.reapOrphans();
+    await until(() => refuse !== undefined);
+    const resumed = resumes(next, rt);
+    // The late answer to the salvage would have removed the dir under the resumed session.
+    refuse(Object.assign(new Error(`run ${RUN} is stopped`), { code: 'forbidden' }));
+    await resumed;
+  });
+
   it('kept sessions past their time to live and unreadable ones are reaped', async () => {
     await idleChat();
     mkdirSync(join(tmp, 'run-state', 'kept'), { recursive: true });
@@ -3839,6 +3938,80 @@ describe('workspace terminals left by a dead node process (task 498)', () => {
     expect(order.some((o) => o.startsWith('push'))).toBe(false);
     expect(order).toContain(`release ${TERM}`);
     expect(ended[0]!.errors).toEqual([expect.stringContaining('not assigned')]);
+    expect(existsSync(stateFile())).toBe(false);
+  });
+
+  it.each(['commit', 'push'])(
+    'a failed %s keeps the checkout and reports it as kept; the next start saves it, or 7 days later gives up (VM-2274)',
+    async (fails) => {
+      const order: string[] = [];
+      const before = new FakeRuntime();
+      before.script({ hang: true });
+      const dead = executorWith(before, order);
+      dead.attach(channel);
+      await dead.workspaceShell(spec());
+      let clock = Date.parse('2026-12-22T12:00:00.000Z');
+      const salvageOnce = async (ok: boolean) => {
+        order.length = 0;
+        const rt = new FakeRuntime();
+        const bad = !ok && fails === 'commit';
+        rt.script({ hang: true, exec: () => `VIBEM_AUTOCOMMIT ${bad ? 'error index.lock exists' : 'abc123'}\n` });
+        const next = executorWith(rt, order, { now: () => clock });
+        if (!ok && fails === 'push')
+          (next as unknown as { opts: RunExecutorOptions }).opts.workspace.push = () =>
+            Promise.reject(new Error('connection refused'));
+        next.attach({ ...channel, requestSecrets: () => Promise.resolve({ VIBEM_GIT_PUSH_TOKEN: 'p' }) });
+        const ended: { kept?: boolean; errors: string[] }[] = [];
+        next.onTerminalSalvaged((e) => ended.push(e));
+        await next.reapOrphans();
+        await until(() => ended.length > 0);
+        return ended[0]!;
+      };
+      const first = await salvageOnce(false);
+      expect(first).toMatchObject({ kept: true, errors: [expect.stringMatching(/index\.lock|connection refused/)] });
+      expect(order).not.toContain(`release ${TERM}`);
+      const kept = readFileSync(stateFile(), 'utf8');
+      const saved = await salvageOnce(true);
+      expect(saved).toMatchObject({ errors: [] });
+      expect(saved.kept).toBeUndefined();
+      expect(order).toContain(`release ${TERM}`);
+      expect(existsSync(stateFile())).toBe(false);
+      // Still failing more than 7 days after the first failure: it ends with its errors.
+      writeFileSync(stateFile(), kept);
+      clock += 7 * 86_400_000 + 1000;
+      const last = await salvageOnce(false);
+      expect(last.kept).toBeUndefined();
+      expect(last.errors).toHaveLength(1);
+      expect(order).toContain(`release ${TERM}`);
+    },
+  );
+
+  it('a close whose commit or push fails keeps the checkout; the retry saves it without a restart (VM-2300)', async () => {
+    const order: string[] = [];
+    const rt = new FakeRuntime();
+    rt.script({ hang: true, exec: () => 'VIBEM_AUTOCOMMIT error disk full\n' });
+    const ex = executorWith(rt, order, { keptTerminalRetryMs: [10, 10] });
+    const workspace = (ex as unknown as { opts: RunExecutorOptions }).opts.workspace;
+    const push = workspace.push!;
+    workspace.push = () => Promise.reject(new Error('connection refused'));
+    ex.attach({ ...channel, requestSecrets: () => Promise.resolve({ VIBEM_GIT_PUSH_TOKEN: 'p' }) });
+    const ended: { kept?: boolean; errors: string[] }[] = [];
+    ex.onTerminalSalvaged((e) => ended.push(e));
+    const shell = await ex.workspaceShell(spec());
+    const end = await shell.close();
+    expect(end).toMatchObject({
+      kept: true,
+      errors: ['auto-commit: workspace: disk full', 'workspace: connection refused'],
+    });
+    expect(existsSync(stateFile())).toBe(true);
+    expect(order).not.toContain(`release ${TERM}`);
+    // The first container is stopped; the retry uses its own.
+    expect((await rt.list()).find((i) => i.runId === TERM)?.state).toBe('exited');
+    rt.script({ hang: true, exec: () => 'VIBEM_AUTOCOMMIT abc123\n' });
+    workspace.push = push;
+    await until(() => ended.some((e) => !e.kept));
+    expect(ended.at(-1)!.errors).toEqual([]);
+    expect(order).toContain(`release ${TERM}`);
     expect(existsSync(stateFile())).toBe(false);
   });
 
@@ -4912,9 +5085,9 @@ describe('salvage of lost runs after a node restart (VM-155)', () => {
     expect(started.mounts).toEqual([{ source: '/host/w', target: '/w', readonly: false }]);
     // Only the writable repo; never the reference repo; the push uses the salvage token.
     expect(order.slice(1)).toEqual([
+      `secrets ${RUN}`,
+      `secrets ${RUN}`,
       `exec /w WIP from lost run ${RUN}`,
-      `secrets ${RUN}`,
-      `secrets ${RUN}`,
       'commits workspace',
       `push ${RUN} workspace ${branch} salvage-push`,
       `release ${RUN}`,
@@ -4974,6 +5147,58 @@ describe('salvage of lost runs after a node restart (VM-155)', () => {
     await until(() => salvaged.length > 0);
     expect(order).toContain(`release ${RUN}`);
     expect(existsSync(stateFile())).toBe(false);
+  });
+
+  describe('a WIP commit that fails (VM-2256)', () => {
+    /** One node start; `exec` answers the auto-commit (null: the salvage container does not start). */
+    async function salvageOnce(exec: string | null, commits: { sha: string; message: string }[]) {
+      const rt = new FakeRuntime();
+      rt.script({ hang: true, exec: () => exec ?? '' });
+      if (exec === null) rt.start = () => Promise.reject(new Error('no such image'));
+      const logs: string[] = [];
+      const next = executorWith(rt, { log: (m) => logs.push(m) });
+      const workspace = (next as unknown as { opts: RunExecutorOptions }).opts.workspace;
+      workspace.commits = () => Promise.resolve(commits);
+      const salvaged: NodeRunSalvagedMessage[] = [];
+      next.attach({
+        ...channel,
+        reportRun: (msg) => (msg.type === 'run.salvaged' ? salvaged.push(msg) : undefined),
+        requestSecrets: () => Promise.resolve(freshCreds),
+      });
+      await next.reapOrphans();
+      await until(() => salvaged.length > 0);
+      return { salvaged, logs };
+    }
+
+    it.each([
+      ['the commit fails', 'VIBEM_AUTOCOMMIT error index.lock exists\n', 'index.lock exists'],
+      ['its container does not start', null, 'no such image'],
+    ])('%s: the dir is kept, the error logged and reported, the next start saves the work', async (_n, exec, why) => {
+      await dyingRun();
+      const { salvaged, logs } = await salvageOnce(exec, []);
+      expect(salvaged).toEqual([
+        expect.objectContaining({ run_id: RUN, pushed: [], kept: true, errors: [expect.stringContaining(why)] }),
+      ]);
+      expect(logs.join('\n')).toMatch(new RegExp(`${why}.*; the session dir is kept for the next start`));
+      expect(logs.join('\n')).not.toContain('nothing to salvage');
+      expect(order).not.toContain(`release ${RUN}`);
+      expect(existsSync(stateFile())).toBe(true);
+      order = [];
+      const again = await salvageOnce('VIBEM_AUTOCOMMIT c1\n', [{ sha: 'c1', message: 'WIP' }]);
+      expect(again.salvaged[0]).toMatchObject({ errors: [], pushed: [{ repo: 'workspace' }] });
+      expect(again.salvaged[0]!.kept).toBeUndefined();
+      expect(order).toContain(`release ${RUN}`);
+      expect(existsSync(stateFile())).toBe(false);
+    });
+
+    it('commits the run made are pushed and reported, the dir is still kept', async () => {
+      await dyingRun();
+      const { salvaged } = await salvageOnce('VIBEM_AUTOCOMMIT error disk full\n', [{ sha: 'c1', message: 'feat' }]);
+      expect(order).toContain(`push ${RUN} workspace ${branch} salvage-push`);
+      expect(salvaged[0]).toMatchObject({ kept: true, pushed: [{ repo: 'workspace', commits: [{ sha: 'c1' }] }] });
+      expect(order).not.toContain(`release ${RUN}`);
+      expect(existsSync(stateFile())).toBe(true);
+    });
   });
 
   it('a master that refuses the salvage (not lost here, too old): no push, the dir goes, no report', async () => {
@@ -5040,6 +5265,9 @@ describe('salvage of lost runs after a node restart (VM-155)', () => {
     git(dir, '-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '--quiet', '-am', 'feat: half done');
     writeFileSync(join(dir, 'README.md'), 'committed\nand more\n');
     writeFileSync(join(dir, 'new.txt'), 'untracked\n');
+    // Git was killed in the middle of a commit: its locks are still there (VM-2256).
+    const staleLocks = ['index.lock', 'HEAD.lock', `refs/heads/${branch}.lock`].map((f) => join(dir, '.git', f));
+    for (const f of staleLocks) writeFileSync(f, '');
     // The next node process: the WIP commit runs the real auto-commit script (here on the host, in tests only).
     const rt = new FakeRuntime();
     rt.script({

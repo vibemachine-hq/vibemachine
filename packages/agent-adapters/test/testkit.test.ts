@@ -384,6 +384,10 @@ describe('mock codex: conformance with the Codex fixtures', () => {
     expect(kinds(second.events)).toEqual(kinds(fixture));
     expect(ofKind(second.events, 'session')).toEqual([{ kind: 'session', sessionId: threadId }]);
     expect(ofKind(second.events, 'text')).toEqual([{ kind: 'text', text: 'MANGO' }]);
+    // The resumed process reports the thread's running total, like the real CLI (VM-2252).
+    const [one, two] = [first, second].map((r) => ofKind(r.events, 'usage')[0]!.usage);
+    expect(two!.input).toBeGreaterThan(one!.input + 1000);
+    expect(two!.output).toBeGreaterThan(one!.output);
     const unknown = await run(codex, { cwd, resumeSessionId: 'nope' }, scenario);
     expect(unknown.code).toBe(1);
     expect(unknown.stderr).toMatch(/no rollout found for thread id nope/);

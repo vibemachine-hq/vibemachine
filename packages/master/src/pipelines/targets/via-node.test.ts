@@ -189,6 +189,18 @@ describe('ssh via_node (VM-1151)', () => {
     expect(readdirSync(join(dir, 'home'))).toEqual([]);
   });
 
+  it('a last output without a newline comes back without the end marker (VM-2370)', async () => {
+    const key = sshKey('ssh-ed25519');
+    writeFileSync(join(dir, 'server-keys'), `${key}\n`);
+    const target = new SshTarget({ pins: pins(), node: nodeTarget(), retryDelaysMs: [] });
+    const ctx = stepContext(
+      sshStep({ host_key: fp(key), host_public_key: key }, `printf 'a=1\\ntag=v1' >> "$VIBEM_OUTPUT"`),
+      { secrets: { DEPLOY_KEY: PRIVATE_KEY } },
+    );
+    expect(await target.run(ctx)).toEqual({ exit_code: 0, output: 'a=1\ntag=v1\n' });
+    expect(ctx.logged()).not.toContain('__VIBEM_OUTPUT_');
+  });
+
   it('a pin with its key needs no scan; the remote exit code is the step result', async () => {
     const key = sshKey('ssh-ed25519');
     writeFileSync(join(dir, 'server-keys'), `${key}\n`);

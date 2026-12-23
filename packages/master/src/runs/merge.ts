@@ -45,6 +45,7 @@ import type { EventBus } from '../events/index.js';
 import { reviewMoves } from '../git/ref-events.js';
 import type { ProjectGit } from '../git/providers.js';
 import type { PromptService } from '../prompts/index.js';
+import { claimIds, superseded } from '../tasks/claims.js';
 import type { TaskActor, TaskService } from '../tasks/service.js';
 import type { RunLogService } from './run-log.js';
 import { HealthItems } from '../inbox/health.js';
@@ -204,8 +205,9 @@ export interface RepoMerge {
   branch: string;
   base: string;
   result:
-    | MergeBranchResult
-    | { status: 'error'; message: string }
+    | Exclude<MergeBranchResult, { status: 'refused' }>
+    /** `refused`: the provider's own word that its rules forbid the merge (VM-2250), not a guess from the text. */
+    | { status: 'error'; message: string; refused?: true }
     /** Integration `pull_request` (task VM-21): the branch went to a pull request. */
     | { status: 'pr_opened'; number: number; url: string; link: string }
     /** The secret scan before the merge (task VM-1133, `security.secret_scan: block`) kept the branch unmerged. */
@@ -555,7 +557,8 @@ export class MergeService {
       try {
         const identity = this.opts.identity?.(run.project_id);
         const input = { head: branch, base: repo.merge_to, title, deleteHead: true, ...(identity ? { identity } : {}) };
-        result = generic ? await nodeMerge!(fresh, repo, input) : await mergeBranch!({ repo: remote!, ...input });
+        const r = generic ? await nodeMerge!(fresh, repo, input) : await mergeBranch!({ repo: remote!, ...input });
+        result = r.status === 'refused' ? { status: 'error', message: r.message, refused: true } : r;
       } catch (err) {
         result = { status: 'error', message: err instanceof Error ? err.message : String(err) };
       }
@@ -573,7 +576,11 @@ export class MergeService {
       }
       // The remote refused the merge (VM-2183: branch protection, rulesets, a credential without push to merge_to): a
       // blocked merge task the run's review tasks wait for, a note on them and one inbox item per repo.
-      if (result.status === 'error' && !this.terminals.has(run.id) && mergeRefusedByRemote(result.message)) {
+      if (
+        result.status === 'error' &&
+        !this.terminals.has(run.id) &&
+        (result.refused || mergeRefusedByRemote(result.message))
+      ) {
         merge.task = this.mergeRefused(fresh, repo, branch, result.message, keys);
       }
       if (result.status === 'conflict') {
@@ -900,9 +907,8 @@ export class MergeService {
     const branches = heldRepos.map((r) => `\`${run.branches![r]}\` (${r})`).join(', ');
     act(hold, 'cancel', `The ${summary}: nothing merged.`);
     const rejected: string[] = [];
-    for (const id of run.task_ids) {
-      const t = repos.tasks.get(id);
-      if (!t || (t.status !== 'review' && t.status !== 'verified')) continue;
+    for (const t of this.ownTasks(run)) {
+      if (t.status !== 'review' && t.status !== 'verified') continue;
       // Its work is on the merge branch already (merged on review, VM-1603): only the held commits failed (VM-2000).
       if (mergedOnReview(run, t)) continue;
       const own = failures.filter((f) => f.task === t.key);
@@ -968,10 +974,9 @@ export class MergeService {
     if (option === MERGE_HOLD_DECLINE) {
       const why = `The owner declined the merge of run ${run.id}${note ? `: ${note}` : '.'}`;
       if (hold && hold.status !== 'done' && hold.status !== 'cancelled') act(hold, 'cancel', why);
-      for (const id of run.task_ids) {
-        const t = this.opts.repos.tasks.get(id);
+      for (const t of this.ownTasks(run)) {
         // A task merged on review keeps its place: its work is on the merge branch (VM-2000).
-        if (t && (t.status === 'review' || t.status === 'verified') && !mergedOnReview(run, t)) act(t, 'reject', why);
+        if ((t.status === 'review' || t.status === 'verified') && !mergedOnReview(run, t)) act(t, 'reject', why);
       }
       return [];
     }
@@ -1193,7 +1198,9 @@ export class MergeService {
         });
         continue;
       }
-      if (result.status === 'missing' || result.status === 'error') {
+      // The server's rules forbid the merge (VM-2250): nothing for the run to resolve; the run-end merge files the
+      // blocked merge task and the owner's item.
+      if (result.status === 'missing' || result.status === 'error' || result.status === 'refused') {
         log(repo.name, branch, 'failed', `could not be merged into ${repo.merge_to}: ${result.message}`);
         out.push({ repo: repo.name, status: 'error', message: `${result.message}; ${later}` });
         continue;
@@ -1294,9 +1301,8 @@ export class MergeService {
       `merge blocked: ${repo.name} — the remote refused the merge of \`${branch}\` into \`${repo.merge_to}\` ` +
       `(${clip(said.replace(/\s+/g, ' '), 300)}). This task's work is not on \`${repo.merge_to}\`; it waits in ` +
       `review for merge task ${task.key}.`;
-    for (const id of run.task_ids) {
-      const t = repos.tasks.get(id);
-      if (!t || t.status !== 'review' || t.id === task.id || t.merged?.[repo.name]?.run_id === run.id) continue;
+    for (const t of this.ownTasks(run)) {
+      if (t.status !== 'review' || t.id === task.id || t.merged?.[repo.name]?.run_id === run.id) continue;
       if (t.handoff?.includes(`merge task ${task.key}.`)) continue;
       repos.tasks.update(t.id, { handoff: [note, t.handoff ?? ''].filter(Boolean).join('\n\n').slice(0, 65_536) });
     }
@@ -1393,15 +1399,25 @@ export class MergeService {
   }
 
   /**
+   * The tasks whose work the run still answers for: not one rejected while it went on, nor one a later run reworked and
+   * merged since (VM-2303). What happens to the run's branch says nothing about those.
+   */
+  private ownTasks(run: Run): Task[] {
+    if (!run.task_ids.length) return []; // a terminal's stand-in run has no tasks (and no stamps)
+    return claimIds(run)
+      .map((id) => this.opts.repos.tasks.get(id))
+      .filter((t): t is Task => !!t && !superseded(run, t));
+  }
+
+  /**
    * The run's tasks in `review` wait for the merge task of its conflicting branch (VM-529): their work is not on
    * `merge_to` until it is merged, so a test run must not verify them before (a dependency in review/done unblocks).
    */
   private waitForMerge(run: Run, merge: Task, repo?: string): void {
     if (this.terminals.has(run.id)) return;
     const { repos } = this.opts;
-    for (const id of run.task_ids) {
-      const t = repos.tasks.get(id);
-      if (!t || t.id === merge.id || t.status !== 'review' || t.depends_on.includes(merge.id)) continue;
+    for (const t of this.ownTasks(run)) {
+      if (t.id === merge.id || t.status !== 'review' || t.depends_on.includes(merge.id)) continue;
       // Its work in this repo is on the merge branch already (merged on review, VM-1603): nothing to wait for.
       // A hold (no repo) holds only the commits after the per-task merges (VM-2000).
       if (repo ? t.merged?.[repo]?.run_id === run.id : mergedOnReview(run, t)) continue;

@@ -6,30 +6,39 @@
  * networks it creates are joined by the run container so it reaches the stack by service name. At run end `cleanup()`
  * removes the run's containers, networks, volumes and images (those labelled `vibem.keep=true` stay; the master removes
  * them after `runtime.run_image_ttl_hours`) and the tags it put on other images (VM-884). Streams (logs, events, build contexts) are piped; attach and
- * exec start (HTTP upgrade) are spliced raw after the ownership check.
+ * exec start (HTTP upgrade) are spliced raw after the ownership check and the daemon's 101.
  */
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { connect, type Socket } from 'node:net';
+import type { Socket } from 'node:net';
 import { chmod, mkdir, rm, rmdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { Duplex } from 'node:stream';
 import {
+  canonicalBody,
   classify,
+  CONTAINER_CREATE,
+  EXEC_CREATE,
+  NETWORK_ATTACH,
+  NETWORK_CREATE,
+  VOLUME_CREATE,
   isOwned,
   KEEP_LABEL,
   normalizeImageRef,
   tagTarget,
   ownedLabelFilter,
   ProxyDenied,
+  refuseFormBody,
   rewriteBuildQuery,
   rewriteContainerCreate,
   rewriteNetworkCreate,
   rewriteVolumeCreate,
   scopedFilters,
+  type BodyShape,
   type ProxyRun,
 } from './proxy-policy.js';
 
 const BODY_MAX = 1024 * 1024;
+const CREATE_SHAPES = { container: CONTAINER_CREATE, network: NETWORK_CREATE, volume: VOLUME_CREATE };
 
 export interface RunDockerProxyOptions {
   /** The node's Docker daemon socket. */
@@ -281,7 +290,8 @@ export class RunDockerProxy {
     res.end(JSON.stringify({ message: denied ? err.message : `docker proxy: ${(err as Error).message}` }));
   }
 
-  private async readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  /** The JSON body of a request, field names as the policy reads them (`canonicalBody`). */
+  private async readBody(req: IncomingMessage, shape: BodyShape): Promise<Record<string, unknown>> {
     let size = 0;
     const chunks: Buffer[] = [];
     for await (const c of req as AsyncIterable<Buffer>) {
@@ -291,13 +301,17 @@ export class RunDockerProxy {
     }
     const text = Buffer.concat(chunks).toString('utf8');
     if (!text.trim()) return {};
+    let body: Record<string, unknown> | undefined;
     try {
       const parsed = JSON.parse(text) as unknown;
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        body = parsed as Record<string, unknown>;
+      }
     } catch {
       // below
     }
-    throw new ProxyDenied('invalid JSON body', 400);
+    if (!body) throw new ProxyDenied('invalid JSON body', 400);
+    return canonicalBody(body, shape);
   }
 
   /** Pipes a request to the daemon (optionally with a new path/body) and the answer back. */
@@ -317,7 +331,7 @@ export class RunDockerProxy {
         headers['content-type'] = 'application/json';
         headers['content-length'] = String(Buffer.byteLength(data));
         delete headers['transfer-encoding'];
-      }
+      } else refuseFormBody(req.headers['content-type']);
       const preq = request({ socketPath: this.opts.daemonSocket, method: req.method, path, headers }, (pres) => {
         if (onAnswer) {
           // Small JSON answers the proxy acts on (creates): read, act, then answer the client.
@@ -381,7 +395,7 @@ export class RunDockerProxy {
       case 'image_remove':
         return this.removeImage(req, res, route.ref, q, version);
       case 'create': {
-        const body = await this.readBody(req);
+        const body = await this.readBody(req, CREATE_SHAPES[route.resource]);
         if (route.resource === 'volume') return this.forward(req, res, target(), rewriteVolumeCreate(body, run));
         if (route.resource === 'network') {
           // The run container joins the networks of its stack, so it reaches services by name.
@@ -398,7 +412,7 @@ export class RunDockerProxy {
       case 'container': {
         const own = await this.ownContainer(route.id);
         if (route.action === 'exec') {
-          const body = await this.readBody(req);
+          const body = await this.readBody(req, EXEC_CREATE);
           if (body.Privileged) throw new ProxyDenied('privileged exec is not allowed');
           return this.forward(req, res, target(`/containers/${own.Id}/exec`), body);
         }
@@ -425,7 +439,7 @@ export class RunDockerProxy {
           return this.forward(req, res, target());
         }
         if (route.action === 'connect' || route.action === 'disconnect') {
-          const body = await this.readBody(req);
+          const body = await this.readBody(req, NETWORK_ATTACH);
           await this.ownContainer(String(body.Container ?? ''));
           return this.forward(req, res, target(), body);
         }
@@ -534,7 +548,10 @@ export class RunDockerProxy {
     return this.forward(req, res, path, rewritten.body);
   }
 
-  /** attach / exec start: checked like their plain requests, then the hijacked connection is spliced raw. */
+  /**
+   * attach / exec start: checked like their plain requests; the connection is spliced raw once the daemon took it over
+   * (101). Any other answer is passed on and closes the connection.
+   */
   private async upgrade(req: IncomingMessage, client: Duplex, head: Buffer): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://docker');
     const version = /^\/v\d+\.\d+(?=\/)/.exec(url.pathname)?.[0] ?? '';
@@ -546,20 +563,77 @@ export class RunDockerProxy {
       if (r.status !== 200 || !containerId) throw new ProxyDenied(`No such exec instance: ${route.id}`, 404);
       await this.ownContainer(containerId);
     } else throw new ProxyDenied(`${req.method} ${url.pathname}: upgrade not allowed`);
-    const upstream = connect(this.opts.daemonSocket);
+    if (req.headers['transfer-encoding']) throw new ProxyDenied('an upgrade request needs a Content-Length', 411);
+    const length = Number(req.headers['content-length'] ?? 0);
+    if (length > BODY_MAX) throw new ProxyDenied('request body too large', 413);
+    client.on('error', () => client.destroy());
+    if (head.length) client.unshift(head);
+    const body = await readExactly(client, length);
+    const headers = { ...req.headers };
+    delete headers.host;
+    const { answer, upstream, first } = await new Promise<{
+      answer: IncomingMessage;
+      upstream?: Duplex;
+      first?: Buffer;
+    }>((resolve, reject) => {
+      const preq = request({
+        socketPath: this.opts.daemonSocket,
+        method: req.method,
+        path: req.url,
+        headers,
+        agent: false,
+      });
+      preq.on('upgrade', (res, socket, rest) => resolve({ answer: res, upstream: socket, first: rest }));
+      preq.on('response', (res) => resolve({ answer: res }));
+      preq.on('error', reject);
+      client.once('close', () => preq.destroy());
+      preq.end(body);
+    });
+    const lines = [`HTTP/1.1 ${answer.statusCode} ${answer.statusMessage}`];
+    for (let i = 0; i < answer.rawHeaders.length; i += 2) {
+      const name = answer.rawHeaders[i]!;
+      if (!upstream && /^(connection|keep-alive|transfer-encoding)$/i.test(name)) continue;
+      lines.push(`${name}: ${answer.rawHeaders[i + 1]}`);
+    }
+    if (!upstream) {
+      // Not taken over: this answer ends the connection, whatever else the client sends is dropped.
+      client.write(`${[...lines, 'Connection: close'].join('\r\n')}\r\n\r\n`);
+      answer.on('error', () => client.destroy());
+      answer.pipe(client);
+      client.resume();
+      return;
+    }
     this.sockets.add(upstream);
     upstream.on('close', () => this.sockets.delete(upstream));
-    await new Promise<void>((resolve, reject) => {
-      upstream.once('connect', resolve);
-      upstream.once('error', reject);
-    });
-    const lines = [`${req.method} ${req.url} HTTP/1.1`];
-    for (let i = 0; i < req.rawHeaders.length; i += 2) lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
-    upstream.write(`${lines.join('\r\n')}\r\n\r\n`);
-    if (head.length) upstream.write(head);
-    upstream.pipe(client);
-    client.pipe(upstream);
     upstream.on('error', () => client.destroy());
     client.on('error', () => upstream.destroy());
+    client.write(`${lines.join('\r\n')}\r\n\r\n`);
+    if (first?.length) client.write(first);
+    upstream.pipe(client);
+    client.pipe(upstream);
   }
+}
+
+/** The next `length` bytes of a paused stream; what follows them stays unread. */
+async function readExactly(stream: Duplex, length: number): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let left = length;
+  while (left > 0) {
+    const chunk = stream.read() as Buffer | null;
+    if (chunk) {
+      chunks.push(chunk.subarray(0, left));
+      if (chunk.length > left) stream.unshift(chunk.subarray(left));
+      left -= Math.min(left, chunk.length);
+      continue;
+    }
+    if (stream.readableEnded || stream.destroyed) throw new ProxyDenied('request body ended early', 400);
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        for (const e of ['readable', 'end', 'close']) stream.off(e, done);
+        resolve();
+      };
+      for (const e of ['readable', 'end', 'close']) stream.on(e, done);
+    });
+  }
+  return Buffer.concat(chunks);
 }

@@ -1,0 +1,424 @@
+{
+ "findings": [
+  {
+   "id": "TALK-01",
+   "severity": "P2",
+   "title": "Inbox: an opened card has two text fields, up to five ways to finish it and three words for the same suggestion",
+   "screen": "Inbox, an opened card",
+   "path": "/inbox?item=<id>",
+   "widths": "any",
+   "themes": "any",
+   "mode": "both (raw id in simple mode too)",
+   "wrong": "1. The suggested option has three names: RECOMMENDED on the closed card, 'default' on the same card once opened in expert mode, 'suggested' when opened in simple mode. 2. An opened system health card asks for one decision but offers five: 'Got it' under a heading that also says GOT IT, a text box with 'Answer', 'Discuss', 'Dismiss', and below them 'Mute'. A written answer to a failed check makes little sense. 3. The mute text prints the raw key 'integration:01MAG8Z9N25WQ1G2G6VNV95H2A', also in simple mode. 4. Expert mode shows two text fields for one question: 'Add a note (optional)' and, after the heading 'THREAD (0)' and 'No messages yet.', 'Reply in the thread...'. 5. Up to three help lines sit around the buttons: 'An option sends it with your note · Enter sends · Shift+Enter...', the 'The agent assumed the default for the 1 linked task...' paragraph and 'Click an option to answer right away'. 6. A card with a single option still shows the heading OPTIONS and the letter 'A' before 'OK' (the closed card already leaves the letter out). 7. The dialog behind 'Change...' counts letters as '0 / 20 min', which reads as twenty minutes.",
+   "propose": "1. One word everywhere: the closed card's star with 'Recommended'. 2. Health card: context, then one row with 'Got it' (main), 'Mute for [1 day]' and 'Discuss'. No answer box, no Dismiss, no GOT IT heading. 3. Name the check by its title; keep the key in a tooltip, expert only. 4. Hide the thread until it has a message, as simple mode does; Discuss starts one. 5. Keep one help line below the field and put the rest behind 'How answering works', in expert mode too. 6. No letter and no heading for a single option. 7. '0 of at least 20 characters'.",
+   "cause": "InboxPage.tsx:2259 prints plain('default') while CardAnswers.tsx:148 prints 'Recommended' for the same option; ui/simple.tsx:54 maps default to 'suggested'. InboxPage.tsx:2779 (Got it), 2836 (Answer section, also for health items, which have no options), 3032 (Mute, item.dedup_key as text) and the thread section (only hidden when simple) are all shown one after another. inbox/reasons.ts:116 builds '${n} / ${REASON_MIN} min'.",
+   "paths": [
+    "packages/web/src/pages/InboxPage.tsx",
+    "packages/web/src/pages/inbox/CardAnswers.tsx",
+    "packages/web/src/pages/inbox/reasons.ts",
+    "packages/web/src/ui/simple.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/talk/f-ib-open.png",
+    ".playwright-mcp/looks-crops/talk/f-ib-open2.png",
+    ".playwright-mcp/looks-crops/talk/f-ib-phone.png"
+   ],
+   "dup": "grep inbox, recommended, default, got it, mute. VM-2202 (done) slimmed simple mode only; VM-447 (done) added Got it; VM-2534 and VM-2608 (open) are about the long project name and a raw marker in the text, not this.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "TALK-02",
+   "severity": "P2",
+   "title": "Inbox: a single question sits three levels deep, so only three fit on a screen, and type filters with nothing in them fill two rows",
+   "screen": "Inbox, list",
+   "path": "/inbox",
+   "widths": "390, 768, 1280, 1920",
+   "themes": "any",
+   "mode": "expert, partly simple",
+   "wrong": "1. One yes or no question is a card inside a task row inside a project card: 170 px at 1280 and 310 px at 390, so 860 px of height shows three and a half questions. Nearly all task rows hold one item. 2. The task row repeats the card: '1 item · oldest 2 min' above '2 min ago'. 3. While selecting, every question has two tick boxes, one for the task row and one for the card, one under the other but a few pixels out of line, on the phone too. 4. 14 type chips stand in two rows at 1280 and three at 768, several with 0 (Owner checks, Proposals, Nodes, Notices); with a project chosen on 'FYI' all seven are 0. 5. The status select says 'Archive' and a chip below repeats 'Showing Archive ×'. 6. At 390 the group line starts with the project name, so the task title is cut after a few letters ('Bulk... · BUL-19 修复购物车在切…'), although neighbouring groups have the same project. 7. '26 stale Clear' takes a 60 px row of its own at 390. 8. After an answer 'Undo' is shown twice, in the card and in a floating box over the next question. 9. The closed morning digest card shows nine cut chips in green and brown outlines and 'Read default', although nothing is to be answered.",
+   "propose": "1. A task with one item becomes one card: task key and title as its first line, then the question. Keep the task row only from two items on. 2. Drop count and age from the row then. 3. One tick box per card, group boxes only on real groups. 4. Show a type chip only when it has items or is chosen. 5. Leave the status out of the 'Showing' line. 6. Phone: project name once as a sticky heading, group lines show key and title. 7. Move 'stale' into the filter sheet or the segment row. 8. Keep the undo in the card, the floating box only when the card is out of view. 9. Digest closed: title and 'Open' only.",
+   "cause": "InboxGroups.tsx draws a task group for every task whatever its size (line 277 and 347 count and age, line 320 the row); InboxPage.tsx:1110 maps every type to a Chip without looking at its count; line 1360 'Active filters' includes the status; line 2069 RefChips for the digest and line 2075 the option line with 'default'.",
+   "paths": [
+    "packages/web/src/pages/inbox/InboxGroups.tsx",
+    "packages/web/src/pages/InboxPage.tsx",
+    "packages/web/src/pages/inbox/BulkBar.tsx",
+    "docs/DESIGN.md"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/talk/f-ib-list.png",
+    ".playwright-mcp/looks-crops/talk/f-ib-phone.png",
+    ".playwright-mcp/looks-crops/talk/x-undo-1280-e.png"
+   ],
+   "dup": "grep inbox group, filter, chip. VM-929 (done) introduced the grouping, VM-1631 (done) the phone toolbar, VM-1246 (done) named the digest chips; none is about single items or empty chips. VM-2678 (open) is about pressing the Owner checks chip.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "TALK-03",
+   "severity": "P2",
+   "title": "Automation, Pipelines and Runbooks rows: names cut without dots, times broken into three lines at 768, columns that do not line up, 30 px run buttons on the phone",
+   "screen": "Project › Automation (same rows on Pipelines, Workshop › Runbooks, Settings › Automations)",
+   "path": "/projects/shop/automation",
+   "widths": "390, 768, 1280",
+   "themes": "any",
+   "mode": "both",
+   "wrong": "1. 1280 and 768: a long pipeline name stops in the middle of a letter without dots: 'deploy-web-production-eu-west-with-a-long-nam'. 2. 768: '10 min ago' breaks into three lines beside the pill, a schedule's 'next Wed 23 Dec, 03:00 last succeeded 20 h ago' into five (row 119 px instead of 54), a rule's condition into four. 3. 1280: the sections stand below each other but their columns do not: the third column starts at 670, 685 and 656 px, the fourth at 943, 970 and 920 px. 4. A rule shows its raw text 'run.ended · data.run.mode = dev · data.run.status = succeeded'. A schedule shows '0 3 * * *' in black before the readable 'every day at 03:00' in grey. 5. 390: the run button is an empty looking box 30 px wide and 44 px high; the row of a pipeline is 144 px high. 6. Runbooks: the last run column says only 'never', without a word what never happened. 7. Pipeline names are blue code text, all other names black.",
+   "propose": "1. Cut with dots, full name as title. 2. Below 1024 px put status and time on a second line of the row, never break '10 min ago'. 3. Fixed widths for the action column so all sections share one grid. 4. Words first ('after a dev run succeeded', 'every day at 03:00'), the raw form in the tooltip or the editor. 5. Phone: 44 by 44 px run button like the menu beside it. 6. 'never run', as pipelines say. 7. One style for names; a link needs no code font.",
+   "cause": "AutomationRow.tsx: the grid has minmax(0,1.5fr) minmax(0,1.1fr) minmax(0,0.7fr) auto, each row its own grid, so 'auto' (Run, switch, both) moves the columns; the same grid runs from 768 px up. PipelinesPage.tsx:171 wraps the name in a flex span with break-all, so the row's truncate has no text of its own to shorten. SchedulesSection.tsx:240 prints s.cron first. ROW_BUTTON has max-md:h-11 but no width, and the label becomes sr-only. RunbooksPage.tsx:246 returns 'never'.",
+   "paths": [
+    "packages/web/src/pages/automations/AutomationRow.tsx",
+    "packages/web/src/pages/automations/SchedulesSection.tsx",
+    "packages/web/src/pages/automations/AutomationsPanel.tsx",
+    "packages/web/src/pages/pipelines/PipelinesPage.tsx",
+    "packages/web/src/pages/workshop/RunbooksPage.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/talk/f-auto1280.png",
+    ".playwright-mcp/looks-crops/talk/f-auto768.png",
+    ".playwright-mcp/looks-crops/talk/f-auto390.png"
+   ],
+   "dup": "grep automation, runbook, schedule, pipeline, ellipsis. VM-1445 (done) built the rows, VM-1826 (done) fixed a failed run squeezing the row, VM-1253 the link sizes. No open task about widths.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "TALK-04",
+   "severity": "P2",
+   "title": "Chat: cards that only show something look exactly like requests that wait for an answer",
+   "screen": "Controller and project chats, cards in the conversation",
+   "path": "/projects/shop/controller",
+   "widths": "any",
+   "themes": "any",
+   "mode": "both",
+   "wrong": "Orange means 'needs you'. In the chat every card has the orange frame, the thick orange edge and the orange tint: a table 'Runs per mode, last 7 days', a chart, a list of files, a run that is being watched, and a follow-up that is only waiting for Monday. In the seeded project 12 real requests cannot be told from the rest. 2. Follow-ups and watched runs even say 'Request from'. 3. The kinds are called differently in the list behind the counter and on Needs me: Change / Diff, Action / Owner action, Question / Chat question, Questions / Chat questions. 4. A watched run prints full machine times, '2026-12-23T01:07:16.314Z', in every line and wraps because of them. 5. The counter shows 14 in orange although two of the 14 are follow-ups that need nothing.",
+   "propose": "1. Orange frame and tint only for a card with an open question or decision. Tables, charts, files, watched runs and follow-ups: normal border, no tint. 2. 'Follow-up set by', 'Watching', 'Shown by'. 3. One shared list of kind names for the popover and Needs me. 4. Times as 01:07:16. 5. Count only what waits for the owner; follow-ups in grey or in their own section.",
+   "cause": "chatRequestParts.tsx:116 gives every RequestShell 'border-ac' and an accent tint; DataRequestCard.tsx:119, FilesRequestCard.tsx:69 and FollowUpRequestCard.tsx:35/41 use the same shell. RequestsButton.tsx:20 has its own names beside NEEDS_ME_KIND_LABELS in packages/shared/src/needs-me.ts:30, and count = follow-ups + open requests. Against DESIGN 'Palette rule' (orange = needs you or primary).",
+   "paths": [
+    "packages/web/src/transcript/chatRequestParts.tsx",
+    "packages/web/src/transcript/DataRequestCard.tsx",
+    "packages/web/src/transcript/FollowUpRequestCard.tsx",
+    "packages/web/src/transcript/FilesRequestCard.tsx",
+    "packages/web/src/transcript/RequestsButton.tsx",
+    "packages/shared/src/needs-me.ts"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/talk/f-cards.png",
+    ".playwright-mcp/looks-crops/talk/pc-requests-1280-e.png"
+   ],
+   "dup": "grep chat request, request card, widget. VM-2653, VM-2654, VM-2655 and VM-2374 (open) are about lost input and about which follow-ups are listed, not the look.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "TALK-05",
+   "severity": "P2",
+   "title": "Workshop, Chat: five orange buttons at once, two buttons that open the same dialog, and a message box unlike every other chat",
+   "screen": "Workshop › Chat",
+   "path": "/projects/tcl-tv-cleanup",
+   "widths": "any",
+   "themes": "any",
+   "mode": "both",
+   "wrong": "1. 'New chat', 'Send' and one 'Run now' per runbook are all orange: five main buttons with three runbooks. 2. 'Options...' under the message box and 'New chat' beside it open the same dialog titled 'New chat'. 3. The message box is a plain field with an orange frame at all times, a resize corner, 'Send' as a word and no buttons for files or pictures. All other chats use the shared message box. 4. Desktop: under the 160 px high box the left two thirds of the page stay empty while the right column runs about 800 px down; at 768 the box is 365 px wide beside a column of more than 700 px. 5. In the right column 'Chats' is a normal heading, 'RUNBOOKS', 'ATTACHED REPOS' and 'MEMORY · CHAT SUMMARIES' are small capitals. 6. '+ Manage' has a plus although it adds nothing; 'Attached repos' has 'Manage' without one. 7. 'last run never' on every runbook. 8. At 390 'Run now' is 36 px high.",
+   "propose": "1. Only 'Send' is orange; 'New chat' and 'Run now' are normal buttons, as on the Runbooks tab. 2. Drop the second way: 'New chat' focuses the box while no chat is open, model and node are a chip in the box. 3. Use the shared Composer. 4. With no chat open show the chat list and the last summaries under the box and keep repos and runbooks at the side; below 1024 px one column. 5. One heading style. 6. No plus on Manage. 7. Leave the line out until the runbook ran. 8. 44 px on phones.",
+   "cause": "ChatsPage.tsx:115 (New chat, primary), 354 to 425 WorkshopStart (own textarea with border-ac and Button primary, onOptions opens the same NewChat dialog), WorkshopSide.tsx:62 heading style and :84 Plus beside 'Manage', RunbooksPage.tsx RunbookRunNow small = primary. DESIGN section 'Workshop page' asks for Run now per card but also 'one primary per view' for Button.",
+   "paths": [
+    "packages/web/src/pages/chats/ChatsPage.tsx",
+    "packages/web/src/pages/workshop/WorkshopSide.tsx",
+    "packages/web/src/pages/workshop/RunbooksPage.tsx",
+    "docs/DESIGN.md"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/talk/f-ws.png",
+    ".playwright-mcp/looks-crops/talk/f-ws-dlg.png"
+   ],
+   "dup": "grep workshop. VM-712 (done) built this layout, VM-2204 (done) slimmed simple mode, VM-2619 (open) is about losing the typed text (the shared box would solve it too), VM-2713 (open) about a menu.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "TALK-06",
+   "severity": "P2",
+   "title": "Memory: five rows of controls stand above the list, and New has fallen alone onto a row of its own",
+   "screen": "Project › Memory",
+   "path": "/projects/shop/memory",
+   "widths": "768, 1280, 1920",
+   "themes": "any",
+   "mode": "both",
+   "wrong": "At 1280 the first entry starts at 517 px of 860; 217 px of that are controls: search, six kind chips, a sentence that repeats which chips are off ('Run summaries and Notes are hidden: turn on their chip to see them.'), three more chips with 'Export now', then '+ New' alone at the left of the next row, then 'Sort'. The main action comes last and looks like the least of them. The column is 440 px at every desktop width, so the same happens at 1920. The right half is an empty card that says 'Project memory' below a tab named Memory. The phone already has the better form: search, one kind select and a menu in one 52 px row.",
+   "propose": "Row 1: search and '+ New'. Row 2: the kind chips with one 'More' button at the end holding Superseded, Stale, Due for review, Sort and Export now, with a mark when one of them is on. Drop the sentence and dim nothing. On opening show the project state on the right instead of the empty card.",
+   "cause": "MemoryPage.tsx:234 to 283: chips, hint, second chip row with ExportButton and New in one flex-wrap that needs more than the 440 px of grid-cols-[minmax(320px,440px)_minmax(0,1fr)] (line 141); the compact form at line 157 is only used when phone is true.",
+   "paths": [
+    "packages/web/src/pages/memory/MemoryPage.tsx",
+    "docs/DESIGN.md"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/talk/f-mem.png"
+   ],
+   "dup": "grep memory. VM-1633 (done) made the phone toolbar, VM-1018 (done) added the hidden kinds line, VM-428 (done) cosmetics. No open task about the layout.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "TALK-07",
+   "severity": "P2",
+   "title": "Search: task hits show raw data like [\"checkout\",\"vat\",\"b2b\"], and on the phone one hit fills a third of the screen",
+   "screen": "Search",
+   "path": "/search?q=checkout",
+   "widths": "390, all",
+   "themes": "any",
+   "mode": "both",
+   "wrong": "1. When the word is a label, the second line of a task is the stored list: [\"checkout\",\"vat\",\"b2b\"], with brackets and quotes; in the seeded project that is 31 hits. The command palette prints the same field (read in the code, not seen). 2. At 390 the title is never shortened: a long one takes 8 lines and the row is 273 px, two hits per screen, and the type pill floats at half its height. 3. For memory hits the second line repeats the first words of the title. 4. At 390 the filters take three rows before the first hit at 299 px. 5. '1024 ms' beside the count helps nobody.",
+   "propose": "1. Show matching labels as tags, or nothing. 2. At most two lines for the title, the pill at the first line. 3. Leave the second line out when the title already contains it. 4. Phone: type chips in one row that scrolls, time and project in a filter sheet as in the Inbox. 5. Show the time only in expert mode or not at all.",
+   "cause": "master/src/db/repositories/search.ts:30 takes the snippet from any indexed column, and labels are indexed as JSON; SearchPage.tsx:296 prints it. SearchPage.tsx:285 has 'break-words md:truncate' and no line limit; the parent is items-center.",
+   "paths": [
+    "packages/web/src/pages/SearchPage.tsx",
+    "packages/web/src/shell/CommandPalette.tsx",
+    "packages/master/src/db/repositories/search.ts"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/talk/f-search.png",
+    ".playwright-mcp/looks-crops/talk/f-search390.png"
+   ],
+   "dup": "grep search. VM-379 (done) let phone titles wrap, which caused the long rows; VM-2473, VM-2484 and VM-2704 are about results and other lists.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "TALK-08",
+   "severity": "P2",
+   "title": "Controller chats: the chat name is on the phone twice, the context value is cut off by the filter, and the chat list has no room for titles",
+   "screen": "Controller, and Project › Controller",
+   "path": "/projects/shop/controller",
+   "widths": "390, 768, 1280",
+   "themes": "any",
+   "mode": "both",
+   "wrong": "1. 390, project: the status bar is so full that the context value after 'sleeping' is cut to '7' and half a letter. 2. 390, Controller: node strip, chat select 'Main chat · active' with '1 new' and New, then again 'Main chat' with a star, 'Main' and a pencil, then the status bar: the conversation starts at 247 of 844 px. 3. One state, two words side by side: the list says 'active' (simple: 'working') and the bar of the same chat 'running'. 4. 1280, project: the chat list is 248 px and the state pill stands beside the title, so 'Rename the CLI flag --dry to...' gets 145 of the 437 px it needs; below it 'claude · claude-sonn…' names the provider twice and is cut as well. 5. 'Main chat' at 1280 is said by a star, the name, 'Main · inbox and notic…' cut in the list and a pill 'Main'. 6. The bar has up to five icon buttons without a word; Sleep acts at once.",
+   "propose": "1. Phone: drop the context number unless it is over 80 percent, or move the filter into the menu. 2. Phone: keep the select, move Rename, Make main and Close into the menu of the bar, and drop the title row. 3. One word per state in both places. 4. Title over two lines, below it state and age; model only in the open chat. 5. Star and name only. 6. Requests and one menu with words stay, as simple mode already does.",
+   "cause": "ControllerChat.tsx:623 puts state, activity and ContextMeter in a group with overflow-hidden (78 of 83 px at 390) beside a shrink-0 filter select; GlobalChats.tsx:236 renders its title bar also below md, under the select at line 303; GlobalChats.tsx:37 'active' against RunStatusPill 'running'; ChatsPage.tsx:176 to 189 puts title and pill in one line and provider before model.",
+   "paths": [
+    "packages/web/src/pages/controller/ControllerChat.tsx",
+    "packages/web/src/pages/controller/GlobalChats.tsx",
+    "packages/web/src/pages/chats/ChatsPage.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/talk/f-ctl390.png",
+    ".playwright-mcp/looks-crops/talk/f-pctl1280.png",
+    ".playwright-mcp/looks-crops/talk/f-ctl1280.png"
+   ],
+   "dup": "grep chat, controller. VM-2632 (open) is a stale state in the workshop list, VM-1260 (done) the words sleeping and idle, VM-2528 (open) an internal name. None is about space or the double title.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "TALK-09",
+   "severity": "P3",
+   "title": "Needs me: the recommended answer and the way to the Inbox are each shown twice, and the same item looks different than in the Inbox",
+   "screen": "Needs me",
+   "path": "/needs-me",
+   "widths": "390, 1280",
+   "themes": "any",
+   "mode": "expert; 4 and 5 both",
+   "wrong": "1. 'Recommended Yes · answered one by one' stands above a button marked Yes RECOMMENDED. 'answered one by one' does not say that 'Accept all' leaves it out. 2. Health items have 'Open ↗' at the top right and 'Open in Inbox' below; both open the same page, and the arrow ↗ elsewhere means a new window. 3. Chat requests are a framed orange card inside a card, 72 characters wide in a 985 px frame, above it 'Blocks Controller chat'. 4. Pills differ from the Inbox: grey 'Blocked' with a capital here, orange 'blocked' there; the type is capitalised, the next two pills are not. 5. At 390 the first item starts at 297 px and is 410 px high: the select and two rows of chips above, 44 px high lines around 'Show details' and 'Add note', so one item fills the screen.",
+   "propose": "1. Drop the line; where 'Accept all' skips an item, a small 'not in Accept all'. 2. Only 'Open', without the arrow. 3. Show the request without the outer frame, or full width without its own; no 'Blocks' line for a chat. 4. The same pill component and tones as the Inbox. 5. Project select and chips in one row with a filter button as in the Inbox; 'Show details' and 'Add note' side by side.",
+   "cause": "NeedsMePage.tsx:272 (Recommended, only hidden in simple mode), :246 and ExpertOnly 'Open in Inbox' near :335, kindTone at :38 returns gray for blocked, question and decision while the Inbox has its own type tones; :287 puts ChatRequestCard inside the article.",
+   "paths": [
+    "packages/web/src/pages/NeedsMePage.tsx",
+    "packages/web/src/pages/inbox/CardAnswers.tsx",
+    "packages/shared/src/needs-me.ts"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/talk/f-nm.png",
+    ".playwright-mcp/looks-crops/talk/f-nm390.png",
+    ".playwright-mcp/looks-crops/talk/nm-chat-1280-e.png"
+   ],
+   "dup": "grep needs me. VM-2202 (done) removed items 1 and 2 in simple mode only. VM-2507 and VM-2670 (open) are about a lone clock icon and a blank page.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "TALK-10",
+   "severity": "P3",
+   "title": "Forms: text fields are grey in some dialogs and white in others, so the grey ones look switched off",
+   "screen": "New runbook, Run runbook, New and Edit memory entry, Project state, New workshop, New task and about 20 more",
+   "path": "/projects/tcl-tv-cleanup/runbooks",
+   "widths": "any",
+   "themes": "light, less visible in dark",
+   "mode": "both",
+   "wrong": "On the same Automation page 'New rule' and 'New schedule' have white fields, 'New runbook' grey ones. Grey is also how disabled fields look, for example in the MCP drawer. In Memory the search field is white and the fields of its dialogs are grey. Heights differ too: 36 px in Memory, 40 px in runbooks and chats. DESIGN section 2 says inputs are on s1 (white in light).",
+   "propose": "One shared field class on s1 with one height (32 px desktop as DESIGN says, or 36 if that is the wish, 44 px phone) and use it in all dialogs. Replace the local constants.",
+   "cause": "25 files carry their own class with 'border-bd bg-bg', among them RunbooksPage.tsx:66, MemoryPage.tsx:628, NewWorkshop.tsx:67, TaskForm.tsx:44, AccountAdd.tsx:164, RunProfile.tsx:72, while pages/controls.tsx:177 exports the shared INPUT. The task VM-426 named RunbooksPage and NewWorkshop, only the automation dialogs were changed.",
+   "paths": [
+    "packages/web/src/pages/controls.tsx",
+    "packages/web/src/pages/workshop/RunbooksPage.tsx",
+    "packages/web/src/pages/memory/MemoryPage.tsx",
+    "packages/web/src/pages/workshop/NewWorkshop.tsx",
+    "packages/web/src/pages/board/TaskForm.tsx",
+    "packages/web/src/ui/RunProfile.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/talk/f-fields.png",
+    ".playwright-mcp/looks-crops/talk/mm-edit-1280-e.png"
+   ],
+   "dup": "grep field, input, dialog. VM-709 (done) fixed New chat, VM-426 (done) asked for one shared class.",
+   "regression_of": "VM-426",
+   "checked": false,
+   "merged_into": "VM-2741"
+  },
+  {
+   "id": "TALK-11",
+   "severity": "P3",
+   "title": "New rule and New schedule: they need event names, conditions and cron from memory, and complain before anything is typed",
+   "screen": "Project › Automation › + Rule, + Schedule",
+   "path": "/projects/shop/automation",
+   "widths": "any",
+   "themes": "any",
+   "mode": "both, the same in simple mode",
+   "wrong": "1. 'When — events (any of them; a prefix like task matches all task events)' is a free text field holding 'run.ended'; conditions are typed as 'data.run.mode = dev'. Nothing offers the possible values. 2. A schedule wants '0 3 * * *' with a formula in the label. 3. In the moment the dialog opens, a yellow 'Give the rule a name.' ('Give the schedule a name.', 'Fill ip.') stands above the buttons. 4. New rule is 755 px high, so its first field and its buttons touch both ends of a 860 px window. 5. Simple mode gets the identical form.",
+   "propose": "1. A select 'When' with readable events (a run ends, a task changes, ...) and rows for conditions with selects; 'write it yourself' for the raw text. 2. 'Every day / week / month at', with cron as the last choice; the line with the next three dates is good and stays. 3. Show the missing name only after the first try or when the field was left. 4. Priority and 'At most per hour' side by side, below 'More'.",
+   "cause": "AutomationsPanel.tsx:529 and following (plain inputs for events and conditions, the problem text shown whenever it is set), SchedulesSection.tsx:407 and following (cron input), RunbooksPage.tsx:414 (missing inputs in yellow from the start).",
+   "paths": [
+    "packages/web/src/pages/automations/AutomationsPanel.tsx",
+    "packages/web/src/pages/automations/SchedulesSection.tsx",
+    "packages/web/src/pages/workshop/RunbooksPage.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/talk/f-fields.png",
+    ".playwright-mcp/looks-crops/talk/au-sched-1280-s.png"
+   ],
+   "dup": "grep rule, schedule, cron. VM-2585 (open) is about losing the typed text, VM-2204 and VM-2180 (done) did not touch these dialogs.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "TALK-12",
+   "severity": "P3",
+   "title": "Workbench: a 70 word paragraph beside the terminal form, and up to three boxes that say the same when no node is ready",
+   "screen": "Workbench › Terminal, Browser",
+   "path": "/projects/shop/workbench/terminal",
+   "widths": "any",
+   "themes": "any",
+   "mode": "both",
+   "wrong": "1. The 278 px wide form 'New terminal' has 70 words of grey text (nine lines) between the last field and the button about branches, merging, takeover, node shells and Activity, whatever is chosen above. With the notice below it the button ends below the 860 px window. 2. The empty state beside it explains the terminal a second time. 3. Browser without a node: a disabled 'Open browser' alone at the right edge, a notice 'No node is ready...', and an empty state 'No browser open'.",
+   "propose": "1. One or two sentences for the chosen 'Where' ('A new branch; your changes are merged when you close it.'), the rest in the documentation or a help icon; the button directly under the fields. 2. One short line in the empty state. 3. One box: 'No browser open. pi5-master is unreachable. Open node', with the button inside it once a node is ready.",
+   "cause": "TerminalPane.tsx:374 to 379 (fixed paragraph, not dependent on the selected target), :207 EmptyState, :380 NoReadyNode; BrowserPane.tsx renders button, NoReadyNode and EmptyState one after another.",
+   "paths": [
+    "packages/web/src/pages/workbench/TerminalPane.tsx",
+    "packages/web/src/pages/workbench/BrowserPane.tsx",
+    "packages/web/src/pages/NoReadyNode.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/talk/f-term.png",
+    ".playwright-mcp/looks-crops/talk/wb-browser-1280-e.png"
+   ],
+   "dup": "grep terminal, workbench. VM-401 (done) added the notice; VM-2668, VM-2673, VM-2698, VM-2699 (open) are behaviour.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "TALK-13",
+   "severity": "P3",
+   "title": "New chat in simple mode still asks for provider, model, effort and node, and the two New chat dialogs differ",
+   "screen": "Project › Controller › + New, Controller › + New",
+   "path": "/projects/shop/controller",
+   "widths": "any",
+   "themes": "any",
+   "mode": "simple, 2 both",
+   "wrong": "1. In simple mode the project's New chat opens with Claude / Codex, 'Model: default of the project', 'Effort: default', 'Node: auto' and two paragraphs about the branch 'vibem/chat-…' and chat rights before anything about the message, although simple mode hides model, effort and node elsewhere and calls effort 'thinking depth'. 2. The Controller's dialog has the title 'New chat with the Controller', a title field, 'Open chat' and no attachments; the project's 'New chat', no title field, 'Start chat' and attachments.",
+   "propose": "1. Message first, with the cursor in it. Provider, model, effort and node under 'More options', closed in simple mode and one row in expert mode. The branch note in one short line. 2. Same title pattern, order and button word in both.",
+   "cause": "ChatsPage.tsx:580 to 665 has no simple mode branch; GlobalChats.tsx:354 is a separate dialog.",
+   "paths": [
+    "packages/web/src/pages/chats/ChatsPage.tsx",
+    "packages/web/src/pages/controller/GlobalChats.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/talk/f-newchat.png"
+   ],
+   "dup": "grep new chat. VM-2203 (done) made the conversation simple, not this dialog; VM-2613 (open) is about the preselected provider.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "TALK-14",
+   "severity": "P3",
+   "title": "Command palette on the phone: keyboard hints without a keyboard, no close button, and settings with internal names",
+   "screen": "Command palette",
+   "path": "Ctrl K, or the search icon on a phone",
+   "widths": "390 (point 3: any)",
+   "themes": "any",
+   "mode": "both",
+   "wrong": "1. At 390 the last row shows ↑ ↓ navigate, ↵ open, Tab next group, Esc close. 2. There is no visible way to close it, only a tap beside it. 3. Typing 'shop' offers 'Permissions of workshop_chat' and 'Permission expiry of workshop_chat'. 4. Eight pages fill the first screen, so the actions (Run now, Create task) are never seen without typing; the right column says 'page' eight times.",
+   "propose": "1. Leave the hint row out on phones. 2. An × at the right of the field. 3. The mode's readable name, 'workshop chats'. 4. Project and page of the moment first: actions, then recent projects, then pages; drop the word 'page'.",
+   "cause": "CommandPalette.tsx:563 to 580 (footer without max-md:hidden, although the rows' right column has it at line 612 and 630), the search field has no close button, labels of settings come from the setting metadata with the raw mode name.",
+   "paths": [
+    "packages/web/src/shell/CommandPalette.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/talk/f-pal.png"
+   ],
+   "dup": "grep palette. VM-382 and VM-1244 (done), VM-2651 (open) are other things.",
+   "regression_of": null,
+   "checked": true
+  },
+  {
+   "id": "TALK-15",
+   "severity": "P3",
+   "title": "Glossary: 'lane, cycle, work cycle mode, run mode, guard' in no order, so a term is hard to find",
+   "screen": "Glossary",
+   "path": "/glossary",
+   "widths": "any",
+   "themes": "any",
+   "mode": "both",
+   "wrong": "The terms follow the order of a file: lane, cycle, work cycle mode, run mode, guard, gate, pipeline, workshop, owner check. All in lower case, with no letters or search to jump by, and the page title is said twice (Glossary in the bar, 'VibeMachine glossary' below).",
+   "propose": "Sort by the alphabet, capital first letter, one title.",
+   "cause": "ui/Glossary.tsx:230 maps Object.keys(glossary) without sorting (line 192 sorts by length for another purpose).",
+   "paths": [
+    "packages/web/src/ui/Glossary.tsx"
+   ],
+   "shots": [
+    ".playwright-mcp/looks-crops/talk/f-glos.png"
+   ],
+   "dup": "grep glossary. VM-1753, VM-1977 (done); VM-2693 (open) is about the double heading for screen readers.",
+   "regression_of": null,
+   "checked": true
+  }
+ ],
+ "rejected": [
+  {
+   "candidate": "NM, uneven gaps at 390",
+   "why": "confirmed only in part: the gaps are the 44 px touch lines of 'Show details' and 'Add note'; reported in TALK-09 as wasted height, not as uneven spacing"
+  },
+  {
+   "candidate": "IN, tab order differs between phone and desktop",
+   "why": "true (To answer, FYI, All on the phone; All, To answer, FYI on desktop) but the phone opens on All as well and nobody uses both at once; too small to file, may ride along with TALK-02"
+  },
+  {
+   "candidate": "CC, filter covers the context value",
+   "why": "corrected: the filter does not cover it, the group is cut by its own overflow (78 of 83 px); see TALK-08"
+  },
+  {
+   "candidate": "AU, 'last' cell takes four lines at 1280",
+   "why": "corrected: on the project page it is two lines at 1280 and five at 768 (TALK-03); the four lines at 1280 are on Settings › Automations, outside this area but the same component"
+  },
+  {
+   "candidate": "AU, empty Schedules section has its button in the card",
+   "why": "rejected: DESIGN 'Automation' asks for it ('Empty sections are one line with their example (Schedules: with + Schedule)')"
+  },
+  {
+   "candidate": "Narrow column on Glossary, Share, More and not-found pages",
+   "why": "rejected: a readable text width, form pages and link lists gain nothing from 1240 px"
+  }
+ ],
+ "owner_choice": [
+  {
+   "what": "Needs me and Inbox list largely the same items with two different cards",
+   "recommendation": "One card component for both; Needs me stays the queue, the Inbox adds groups, FYI and history. Filed only as small differences in TALK-09."
+  },
+  {
+   "what": "Workshop page: DESIGN wants a 'Run now' as main button on every runbook card and also one main button per view",
+   "recommendation": "One main button (Send), see TALK-05"
+  }
+ ],
+ "covered": "Needs me (all groups, note, details, Accept all), Inbox (open, answered, archive, nine item kinds opened, selection bar, bulk confirmation, discuss, change dialog, filter sheet, undo), Controller and project Controller (list, second chat, New, Rename, session menu, slash menu, fresh context, requests popover, all request cards), Workshop (chat, More, New chat, options, runbooks, run dialog, new runbook, settings and memory first screen), Workbench empty states (Files, Terminal, Browser, Containers), Memory (list, open entry, edit, new, project state, summaries), Automation (list, template, new rule, new schedule, row menu), Search, palette, Glossary, More, Share, not-found pages. Widths 390, 768, 1280 and 1920 in expert light; 1280 dark for nine screens; simple mode at 1280 for every page and seven dialogs, at 390 for six pages. Undo and bulk confirmation on an own master (port 3105, stopped).",
+ "not_covered": "Not confirmed, to check next: Needs me answers at once and showed no Undo on the 3105 master while the Inbox holds an answer for 5 seconds (may be behaviour, not looks); the row menu on Automation opens downwards and may be cut at the bottom of the window (au-menu-1280-e). Not looked at: Snooze (no such control seen on any card), owner check and proposal cards and secret or re-login cards in the Inbox (the seed has none open), Workbench with real files, a live terminal, a live browser and a container table (the seeded node has no agent), palette and dialogs in dark mode, dialogs at 768 and 1920, dark at 390, attachments in the composer, long assistant messages, loading and error states (VM-2738 has the error look)."
+}

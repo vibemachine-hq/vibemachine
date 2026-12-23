@@ -15,9 +15,12 @@
  * gets a busy message git prints ({@link busyReply}), and a slot ends after `git.proxy_op_timeout_min`.
  */
 import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, statfsSync } from 'node:fs';
 import { request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import type { Socket } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Repositories } from '../db/index.js';
@@ -25,21 +28,22 @@ import {
   boundaryCommits,
   checkPush,
   NON_FAST_FORWARD,
-  parsePack,
   parseReceivePack,
   answerCapture,
   parseReportStatus,
+  readRequestPack,
   refusalResponse,
   reportRefusal,
   withNoThin,
+  type ParsedPack,
   type ReceivePackRequest,
 } from './receive-pack.js';
 import type { PushAncestry } from './push-ancestry.js';
-import { parseCredential } from './remote-creds.js';
+import { repoCredential } from './remote-creds.js';
 import { GitProxyBusyError, type GitProxyLimiter, type GitProxySlot } from './proxy-limiter.js';
 import type { GitProxyOpTrace, GitProxyTracer } from './proxy-trace.js';
 import { portsOf, size as sizeText, TransferView, type Ports } from './proxy-view.js';
-import { PackSpool } from './pack-spool.js';
+import { PackSpool, pipeWindowed } from './pack-spool.js';
 import type { SshBridge, SshUpstream } from './ssh-bridge.js';
 import { sshRemote } from './ssh.js';
 
@@ -507,7 +511,7 @@ async function serve(
   if (spoolMb > 0 && request.method === 'POST' && /\/git-upload-pack(?:\?|$)/.test(request.url)) {
     // A fetch's pack is read from the upstream at full speed and retried when it is cut short (VM-1716).
     const limits = {
-      maxBytes: spoolMb << 20,
+      maxBytes: spoolLimitBytes(spoolMb, spoolDir ?? tmpdir()),
       maxMs: UPLOAD_PACK_SPOOL_MAX_MS,
       attempts: UPLOAD_PACK_ATTEMPTS,
       retryDelayMs: 1000,
@@ -704,7 +708,7 @@ function forward(
     if (watch) ures.on('data', (chunk: Buffer) => (watch.view.read(chunk.length), watch.view.wrote(chunk.length)));
     const captured = capture ? answerCapture() : undefined;
     if (captured) ures.on('data', captured.add);
-    ures.pipe(res);
+    pipeWindowed(ures, res);
     ures.on('end', () => {
       watch?.stop();
       if (capture) capture(captured!.answer(out['content-encoding']));
@@ -875,18 +879,44 @@ function watchTransfer(
 
 const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
-/** At most this much of a fetch's pack is held in memory before it goes to the client (VM-1716). */
-export const UPLOAD_PACK_SPOOL_MAX_BYTES = 96 << 20;
+/**
+ * At most this much of a fetch's pack is spooled before it goes to the client (VM-1716): a few MiB in memory, the rest
+ * on disk (VM-1917), so four clones at once (`git.proxy_max_active`) take at most 2 GiB of disk. A full clone of this
+ * project's own repo was 120 MiB in December 2026 (VM-2236).
+ */
+export const UPLOAD_PACK_SPOOL_MAX_BYTES = 512 << 20;
+/** One pack may take this share of the free disk: four at once leave half of it (VM-2236). */
+const SPOOL_FREE_SHARE = 8;
 
 /**
- * The spool limit in MiB: `VIBEM_GIT_PROXY_SPOOL_MB` (default 96); 0 streams every fetch pack as before VM-1716 (no
- * retry), the switch for an installation where holding packs in memory does not fit.
+ * The spool limit in MiB: `VIBEM_GIT_PROXY_SPOOL_MB` (default 512); 0 streams every fetch pack as before VM-1716 (no
+ * retry), the switch for an installation where spooling packs on disk does not fit.
  */
 export function uploadPackSpoolMb(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env.VIBEM_GIT_PROXY_SPOOL_MB;
   const n = raw === undefined || raw.trim() === '' ? UPLOAD_PACK_SPOOL_MAX_BYTES >> 20 : Number(raw);
   return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 1024) : 0;
 }
+
+/** The spool limit in bytes, lowered on a disk that is nearly full: a bigger pack then streams instead of filling it. */
+export function spoolLimitBytes(
+  mb: number,
+  dir: string,
+  free: (dir: string) => number = (d) => {
+    // The spool directory is made with its first file: its nearest existing parent is on the same disk.
+    let at = d;
+    while (!existsSync(at) && dirname(at) !== at) at = dirname(at);
+    const s = statfsSync(at);
+    return s.bavail * s.bsize;
+  },
+): number {
+  try {
+    return Math.min(mb * (1 << 20), Math.floor(free(dir) / SPOOL_FREE_SHARE));
+  } catch {
+    return mb * (1 << 20); // unknown (no such call on this file system): the spool reports a full disk itself
+  }
+}
+
 /** Spooling ends after this long: the rest streams, so a client never waits near its own stall timeout (120 s). */
 export const UPLOAD_PACK_SPOOL_MAX_MS = 60_000;
 /** Upstream tries of a fetch's pack while nothing has gone to the client yet. */
@@ -1048,7 +1078,7 @@ export async function forwardUploadPack(
             }
             if (settled) return;
             ures.on('data', (chunk: Buffer) => sent(chunk.length));
-            ures.pipe(res);
+            pipeWindowed(ures, res);
           });
         };
         ures.on('data', (chunk: Buffer) => watch.view.read(chunk.length));
@@ -1198,9 +1228,12 @@ async function servePush(
     if (refused.size === 0) return fail(reply, 413, 'too_large', reason);
   } else {
     try {
-      refused = checkPush(req, { branch, maxBlobBytes: limits.maxBlobBytes });
-      const fastForward = await upstreamFastForwards(req, refused, found, push.ancestry);
-      if (fastForward.size) refused = checkPush(req, { branch, maxBlobBytes: limits.maxBlobBytes, fastForward });
+      const rules = { branch, maxBlobBytes: limits.maxBlobBytes, maxBytes: limits.maxBytes };
+      let parsed: Promise<ParsedPack> | undefined;
+      const read = () => (parsed ??= readRequestPack(req, rules)); // unpacked once for all checks
+      refused = await checkPush(req, rules, read);
+      const fastForward = await upstreamFastForwards(req, refused, read, found, push.ancestry);
+      if (fastForward.size) refused = await checkPush(req, { ...rules, fastForward }, read);
     } catch (err) {
       const reason = `the pack could not be checked (${err instanceof Error ? err.message : String(err)})`;
       refused = new Map(req.commands.map((c) => [c.ref, reason]));
@@ -1224,12 +1257,13 @@ async function servePush(
 async function upstreamFastForwards(
   req: ReceivePackRequest,
   refused: ReadonlyMap<string, string>,
+  read: () => Promise<ParsedPack>,
   found: ResolvedUpstream,
   ancestry: PushAncestry | undefined,
 ): Promise<Set<string>> {
   const confirmed = new Set<string>();
   if (!ancestry || !refused.size || [...refused.values()].some((r) => r !== NON_FAST_FORWARD)) return confirmed;
-  const { objects } = req.pack ? parsePack(req.pack) : { objects: new Map() };
+  const { objects } = await read();
   for (const c of req.commands) {
     if (!refused.has(c.ref)) continue;
     if (!(await ancestry(found, c.old, boundaryCommits(objects, c.new)))) return new Set();
@@ -1292,15 +1326,12 @@ export function projectReadProxyUpstream(
         if (!key) return undefined;
         return { ssh: { remote: repo.remote, key, knownHosts: ssh.knownHosts(repo.remote) }, project: project.slug };
       }
-      let authorization: string | undefined;
-      if (repo.credential) {
-        if (!vault) return undefined;
-        authorization = basic(parseCredential(vault.reveal(repo.credential)));
-      } else if (repo.provider_access) {
-        const cred = await gitFor(project.id).gitCredential?.();
-        if (cred) authorization = basic(cred);
-      }
-      return { url: repo.remote, project: project.slug, ...(authorization ? { authorization } : {}) };
+      if (repo.credential && !vault) return undefined;
+      const cred = await repoCredential(repo, {
+        reveal: (name) => vault!.reveal(name),
+        provider: () => gitFor(project.id).gitCredential?.(),
+      });
+      return { url: repo.remote, project: project.slug, ...(cred ? { authorization: basic(cred) } : {}) };
     },
   };
 }

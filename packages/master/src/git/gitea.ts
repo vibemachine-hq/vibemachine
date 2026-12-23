@@ -370,7 +370,11 @@ export class GiteaProvider implements GitProvider {
       // No commits between the branches, or a pull request for them is already open.
       if (/no changes|up to date|already/i.test(giteaMessage(created.body))) {
         const open = await this.findOpenPull(repo, input.head, input.base);
-        if (open === undefined) return { status: 'up_to_date' };
+        if (open === undefined) {
+          if (/already exists/i.test(giteaMessage(created.body)))
+            throw new GitProviderError('invalid', `Gitea refused the pull request${giteaMessage(created.body)}`);
+          return { status: 'up_to_date' };
+        }
         return this.mergePull(repo, open, input);
       }
       throw new GitProviderError('invalid', `Gitea refused the pull request${giteaMessage(created.body)}`);
@@ -486,7 +490,11 @@ export class GiteaProvider implements GitProvider {
       // A token outside the org may be redirected to the public member list: that counts as no.
       const member = await this.request('GET', `/orgs/${enc(owner.login)}/members/${enc(login)}`, {
         allow: [403, 404],
-      }).catch(() => null);
+      }).catch((err: unknown) => {
+        // A server error says nothing about the login: asking again later answers.
+        if (err instanceof GitProviderError && err.code === 'unavailable' && err.status) throw err;
+        return null;
+      });
       if (member?.status === 204) return { trust: 'collaborator', merged_prs: merged };
     }
     return { trust: merged ? 'contributor' : null, merged_prs: merged };
@@ -698,12 +706,16 @@ export class GiteaProvider implements GitProvider {
     return behind === undefined ? undefined : behind === 0;
   }
 
+  /** The open pull request of the repo's own `head` into `base`; the list holds other repos' requests too (VM-2413). */
   private async findOpenPull(repo: string, head: string, base: string): Promise<number | undefined> {
-    const r = await this.request<{ number: number; head?: { ref?: string }; base?: { ref?: string } }[]>(
-      'GET',
-      `${repo}/pulls?state=open&limit=50`,
-    );
-    return (r.body ?? []).find((p) => p.head?.ref === head && p.base?.ref === base)?.number;
+    const open = await this.pages<GiteaPull>(`${repo}/pulls?state=open`);
+    return open.find(
+      (p) =>
+        p.head?.ref === head &&
+        p.base?.ref === base &&
+        !!p.head.repo?.full_name &&
+        p.head.repo.full_name === p.base.repo?.full_name,
+    )?.number;
   }
 
   private async mergePull(repo: string, index: number, input: MergeBranchInput): Promise<MergeBranchResult> {
@@ -713,6 +725,11 @@ export class GiteaProvider implements GitProvider {
       await this.request('PATCH', `${repo}/pulls/${index}`, { body: { state: 'closed' } });
       return { status: 'up_to_date' };
     }
+    // The server's rules forbid the merge (VM-2250): final, the pull request stays open and `base` unchanged.
+    const refused = (status: number): MergeBranchResult => ({
+      status: 'refused',
+      message: `Gitea refused to merge ${input.head} into ${input.base} (${status})${said}`,
+    });
     const attempt = (Do: 'fast-forward-only' | 'merge') =>
       this.request('POST', `${repo}/pulls/${index}/merge`, {
         body: {
@@ -724,6 +741,7 @@ export class GiteaProvider implements GitProvider {
         allow: Do === 'fast-forward-only' ? [405, 409, 500] : [405, 409],
       });
     let merged: 'fast_forward' | 'merged' | undefined;
+    let said = '';
     // Fast-forward when `base` is an ancestor of `head`, decided from the branches, not from Gitea's merge answers:
     // while Gitea still checks the pull request it refuses both styles with "try again later", and falling back to a
     // merge commit as soon as fast-forward was refused turned fast-forwardable branches into merge commits whenever
@@ -747,6 +765,9 @@ export class GiteaProvider implements GitProvider {
             throw new GitProviderError('unavailable', `Gitea could not merge${giteaMessage(ff.body)}`, 500);
           }
           ffable = false; // diverged (base moved since the check): a merge commit from now on
+        } else {
+          said = giteaMessage(ff.body);
+          if (GITEA_REFUSED.test(said)) return refused(ff.status);
         }
       }
       if (ffable !== true) {
@@ -755,6 +776,8 @@ export class GiteaProvider implements GitProvider {
           merged = 'merged';
           break;
         }
+        said = giteaMessage(full.body);
+        if (GITEA_REFUSED.test(said)) return refused(full.status);
       }
       const pr = await this.request<{ mergeable?: boolean; merged?: boolean }>('GET', `${repo}/pulls/${index}`);
       if (pr.body?.merged) {
@@ -771,7 +794,7 @@ export class GiteaProvider implements GitProvider {
         return { status: 'conflict', files: (files.body ?? []).map((f) => f.filename) };
       }
       if (Date.now() >= deadline + 20_000) {
-        throw new GitProviderError('unavailable', `Gitea did not merge ${input.head} into ${input.base}`);
+        throw new GitProviderError('unavailable', `Gitea did not merge ${input.head} into ${input.base}${said}`);
       }
     }
     const head = await this.request<{ commit?: { id?: string } }>('GET', `${repo}/branches/${enc(input.base)}`);
@@ -965,8 +988,9 @@ interface GiteaPull {
   state: string;
   merged?: boolean;
   merge_commit_sha?: string | null;
-  head?: { ref?: string };
-  base?: { ref?: string };
+  /** `repo` is null once the source repo is gone. */
+  head?: { ref?: string; repo?: { full_name?: string } | null };
+  base?: { ref?: string; repo?: { full_name?: string } | null };
 }
 
 interface GiteaComment {
@@ -1062,6 +1086,10 @@ function stripQuery(path: string): string {
 }
 
 /** Short server message for errors (Gitea answers `{message}`); capped, never echoes request bodies. */
+/** What Gitea says when a branch's protection forbids a merge, unlike "Please try again later" (VM-2250). */
+const GITEA_REFUSED =
+  /not allowed to merge|not ready to be merged|enough approvals|required status checks|requested changes|review requests|behind the base branch|protected files|push ?rejected|pre-receive hook/i;
+
 function giteaMessage(body: unknown): string {
   if (body && typeof body === 'object' && 'message' in body && typeof body.message === 'string') {
     return `: ${body.message.slice(0, 200)}`;
