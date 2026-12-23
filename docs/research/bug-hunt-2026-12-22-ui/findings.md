@@ -1,14 +1,14 @@
 # Web UI bug hunt, 22 December 2026 · VM-2223
 
 <!-- BEGIN summary -->
-**225 bug tasks filed** in the backlog of M33 (labels `ui`, `bug-hunt`) for 230 confirmed findings: 0 P1, 65 P2, 160 P3. 30 unconfirmed suspicions are listed apart and not filed.
+**231 bug tasks filed** in the backlog of M33 (labels `ui`, `bug-hunt`) for 236 confirmed findings: 0 P1, 66 P2, 165 P3. 32 unconfirmed suspicions are listed apart and not filed.
 <!-- END summary -->
 
-**This hunt is not finished.** Twenty-one runs worked on it so far (`01MAFDTB`, `01MAFEXD`, `01MAFG6G`, `01MAFGVP`, `01MAFHFX`,
-`01MAFJYF`, `01MAFM6S`, `01MAFNWN`, `01MAFQ81`, `01MAFRS5`, `01MAFT5E`, `01MAFVMR`, `01MAFWJB`, `01MAFXCX`, `01MAFY7X`, `01MAFZC0`,
-`01MAG0MH`, `01MAG1MR`, `01MAG2R7`, `01MAG4TS`, `01MAG5Z4`, builds `28f1b59ed` to `af0b90a05`, the same product code);
-all stopped early on their context limit. The section "Not covered yet" says what a next run has to
-do. Every task is in the backlog: the owner reviews the list before any of them becomes ready (decision of 2026-12-22).
+**This hunt is finished.** The owner ended it on 2026-12-23: enough was found, and the areas not covered are accepted as they are. Twenty-two runs
+worked on it (`01MAFDTB`, `01MAFEXD`, `01MAFG6G`, `01MAFGVP`, `01MAFHFX`, `01MAFJYF`, `01MAFM6S`, `01MAFNWN`, `01MAFQ81`, `01MAFRS5`, `01MAFT5E`,
+`01MAFVMR`, `01MAFWJB`, `01MAFXCX`, `01MAFY7X`, `01MAFZC0`, `01MAG0MH`, `01MAG1MR`, `01MAG2R7`, `01MAG4TS`, `01MAG5Z4`, `01MAG79D`, builds `28f1b59ed` to
+`b91f08a49`, the same product code). The section "Not covered (accepted)" lists what was left out. Every task is in the backlog: the owner reviews
+the list before any of them becomes ready (decision of 2026-12-22).
 This report contains no product changes.
 
 Two more findings are described only in their tasks: VM-2567 (P2, second run) and VM-2639 (P2, tenth run).
@@ -104,6 +104,10 @@ Two more findings are described only in their tasks: VM-2567 (P2, second run) an
   (a note on VM-2692), full or blocked storage, odd address parameters (`urlscan.mjs`), HTML error pages of a proxy, memory over repeated navigation, layers on top of a drawer
   (`nestscan.mjs`) and a live connection that goes silent (ER21). Only the last one and the language found something. SI15 came from reading the notification table. All four new
   findings were seen on both masters. Test causes: no connected node (CO12, FL77), messages of the WebSocket swallowed in the browser (ER21), macOS facts written into the test database.
+- **Twenty-second run.** Two masters at the same time (1280 light, 390 dark); ended by the owner's decision. The lead read the Dashboard, the sidebar projects, the
+  lanes and most of the runs list and the containers page again and tried what looked wrong (FL78 to FL82, LE12). All six were seen on two masters: LE12 only at 1280 px,
+  the failed read of FL78 only once at 1280 px (its slow read at both widths). Test causes: a delayed or refused read of the preferences (FL78), the start and the limit of a
+  run and 61 short runs written into the test database (FL79, FL82), the inbox items hidden there (FL80), a refused call (FL81).
 - **Each finding** has its steps, its cause in the code (file and line) and screenshots in its task. Findings of the
   earlier rounds (VM-1222, VM-1722, VM-1959, VM-1994) and of the core hunt VM-2222 were excluded with
   `vibem task similar --all`.
@@ -247,9 +251,9 @@ Two more findings are described only in their tasks: VM-2567 (P2, second run) an
   `constructor` or `__proto__` breaks a page, which nobody types. A proxy's HTML page on a write reads 'Payload Too Large'. 15 rounds over ten pages leave the number of page nodes and listeners as it was. About 35 layers on
   the task, MCP and tool drawers: only VM-2508 and VM-2652. Dialogs of memory and inbox in WebKit and of the controller in Firefox: only the known popovers. Ctrl+click and selecting text in rows are handled (read, ui/rowlink.tsx).
 
-## Not covered yet
+## Not covered (accepted)
 
-In this order. The areas' own lists at the end of this report have the details.
+The owner ended the hunt with these areas open (decision of 2026-12-23). They need no further run. The areas' own lists at the end of this report have the details.
 
 1. **Work flows** (`work`, `flows`): workspace, run and container terminals (they need Docker on the node; the node shell is done), undo of
    an attachment through History, the pipeline trigger CI (schedule works, twenty-first run).
@@ -285,7 +289,7 @@ In this order. The areas' own lists at the end of this report have the details.
 14. **Overlays and Back**: tools, tasks, jobs, milestones and inbox items have an address and close on Back (jobs and milestones only read); the MCP server drawer does not
    (note on VM-2715). The setup wizard was only read: Back leaves the app, its step is kept for the tab, typed text is not.
 15. **Enter twice** (gave FL76): Change password and the chat request cards were only read. A form is safe when its submit button is inside it and disabled while it saves.
-16. **Big components read again** (new): NodesPage, NodeSettingsCard, ContainersPanel, DashboardPage, SidebarProjects, RunsPage; Lanes, LanesTab, LaneOrder, Transcript, RunPage, RunLive have few findings for their size.
+16. **Big components read again**: NodesPage, NodeSettingsCard, Transcript and RunLive were not read a second time; of ContainersPanel, RunsPage, RunPage and LanesTab a part.
 
 ## Findings
 
@@ -513,6 +517,11 @@ In this order. The areas' own lists at the end of this report have the details.
 | FL75 | VM-2723 | P3 | Board, Kanban view | 1280 | light, dark | expert | Board: a card dropped on the free space of a column jumps back without a word; only the small 'Drop here' box or the cards at the top take it | `01MAG5Q3KF9GPT80RFBEZAMQBJ`, `01MAG5Q3QE9VTHSMZPZ96PBP8X`, `01MAG5Q3VQZD7H5WYEFXA08A4C` |
 | FL76 | VM-2725 | P3 | Board > Milestones > New milestone | 1280, 390 | light, dark | expert | New milestone: Enter pressed twice creates the milestone twice, because the form does not look whether a save is already running | `01MAG5V4GZX52W1E8WB0ZV4QSA`, `01MAG5V4N8CP2VFAMAQ8KTSKJW` |
 | FL77 | VM-2727 | P3 | Inbox > a pipeline approval; Pipelines > a pipeline > its run | 1280, 390 | light, dark | expert | A pipeline run that waits for approval and its inbox card do not lead to each other: the run page has only Cancel, the card shows the pipeline and the run as raw ids without a link | `01MAG6NH6CDPCE3XTG1VMX859K`, `01MAG6NHETBR4DQ4AYGPT11HWZ`, `01MAG6NHQTA3NHF9D3PE93WRM4` |
+| FL78 | VM-2730 | P2 | Project header > Pin project; Projects > a project's menu > Pin proje… | 1280, 390 | light, dark | expert | Pinning a project before the pinned list has loaded (slow link) or after its read failed deletes all other pins, on every device and without a word | `01MAG7NBA2404A2AERJSV143YM`, `01MAG7NBGFXCYXJCB97WK0X7NG`, `01MAG7NC9YXGPBHDB7TN15213X` |
+| FL79 | VM-2731 | P3 | Dashboard > Live runs | 1280, 390 | light, dark | expert | Dashboard > Live runs: the time bar uses the global time limit, not the run's own, so a run at 130 of 480 min stands there as full ('130 of 120 min') | `01MAG7NFSKCM6YXT5ZN9127YSS`, `01MAG7NFYK41AKMT86X7FGVZ5Y`, `01MAG7NG3NY7B24G2CE3WTVFJ9` |
+| FL80 | VM-2732 | P3 | Dashboard > Needs you | 1280, 390 | light, dark | expert | Dashboard > Needs you: when only a chat request waits, the card says '1 open' and below it 'Nothing waits for you.' | `01MAG7NJBKJB569PG1TN6A96B5`, `01MAG7NJGSA4AXD7J21XX5Z5GD` |
+| FL81 | VM-2733 | P3 | Dashboard > Needs you > a system health item | 1280, 390 | light, dark | expert | Dashboard > Needs you: when 'Got it' fails, the page says nothing; the reason is only in the button's tooltip, which a phone does not have | `01MAG7NKY5K6JZK4NVVA7SA9JD`, `01MAG7NM36C1B9NB0S7HP35PZK` |
+| FL82 | VM-2735 | P3 | Project > Board (Kanban) | 1280, 390 | light, dark | expert | Board: a card loses its live mark (node, run, 'node offline') once 60 newer runs exist in the project, although its run still works; lanes then read 'open' or 'idle' | `01MAG7NNM3JM2J0W9VTDQ2BRJE`, `01MAG7NNS0A0AFV2JFGXW9SAJG`, `01MAG7NNY1EXPA3TPQR60N695K` |
 | LE1 | VM-2527 | P2 | Controller with several chats (/controller, /controller?chat=<id>) | 1280, 390 | light | both | Controller chats: after 'Make main chat' the unsent text of the two chats changes places, so a message typed for one conversation is sent to the other | `01MAFERWDC06TAFS8R0VDJ8CB5`, `01MAFERWH64WHPRZH7K5A9Y5HP`, `01MAFERWMYWPRBSYSQF04EKTW6` |
 | LE2 | VM-2531 | P3 | Integrations > AI, 'When an account hits its limit' (/integrations/ai) | 1280 | light | both | Keyboard: picking an option with the arrow keys in a choice that saves at once (for example 'When an account hits its limit') throws the focus back to the top of the page | `01MAFERXMP8G4TV0AQ0VWQ4T81` |
 | LE3 | VM-2528 | P3 | Project controller and Controller side chat without a session (/proje… | 1280 | light, dark | simple | Simple mode: a controller chat without a session shows the internal name 'controller:<project>' or 'controller:global' in its header | `01MAFERXWMNA6ETBPKD6ZYRYM9`, `01MAFERY0M1FB4FTX1YJ7C4HRR` |
@@ -522,6 +531,7 @@ In this order. The areas' own lists at the end of this report have the details.
 | LE8 | VM-2693 | P3 | /glossary, /share, /projects, /settings?section=general | 1280, 390 | light, dark | both | Screen readers: Glossary and Share have two h1 headings, Glossary a second main region, the Projects table header has no cells, and a hidden 'cycle' button takes the focus in Settings | — |
 | LE9 | VM-2694 | P3 | every page with switches, for example Settings > Automations; Usage | 1280, 390 | light, dark | both | Windows high contrast (forced colours): every on/off switch is invisible and the bars of the usage charts are missing | `01MAG03V1PN8NTW4TJ950PHKYZ`, `01MAG03V5NDVNRHFFGRAGTH77Y`, `01MAG03V9J0PDMD5JR2T7N2A0S` |
 | LE10 | VM-2708 | P3 | Project > Runs, Activity > Jobs, Project > Board > List | 390 | light, dark | expert | Phones: node, account, project and run links inside the cards of Runs, Jobs and the board's List are only 14 to 18 px high; a tap just beside one opens the run, job or task instead | `01MAG2C5N2ZPTK1Q7Y4DPM4V78`, `01MAG2C5RV722C0MDWAFGNVH0J`, `01MAG2C5WRJV9PFQMQBQ666EV2` |
+| LE12 | VM-2734 | P3 | Sidebar > a project > its menu (Shift+F10 or the menu key) | 1280 | light, dark | expert | Keyboard: the sidebar's project menu (Shift+F10) loses the focus when it closes and stays open over the page when Tab leaves it | `01MAG7NQCSTY36VRERM1ZF39AB`, `01MAG7NQJKYD7GFPATBRGZDSJ1` |
 
 ### Unconfirmed suspicions (not filed)
 
@@ -553,6 +563,8 @@ In this order. The areas' own lists at the end of this report have the details.
 - **flows** · Chat, button of the waiting requests: its name reads '1 follow-ups armed, 1 requests open' — Only read: transcript/RequestsButton.tsx label. Cosmetic, also the tooltip.
 - **flows** · iPhone: tapping almost any field zooms the page in, because its text is smaller than 16 px — Measured at 390 px on 26 pages: 105 of 108 fields have 12 to 14 px, only the chat box and a few others have 16 px (max-md:text-[16px]). That iOS Safari zooms in on such fields is known, but no iPhone was available.
 - **flows** · Installed on an iPhone in the light theme, the clock and battery may be white on a light header — Only read: index.html sets the status bar style black-translucent without viewport-fit=cover. No iPhone was available.
+- **flows** · Board > Lanes: after 'Close lane...' in the lane's settings drawer the drawer stays open and says 'Lane A is not open any more.' instead of closing — Only read: LanesTab.tsx LaneDrawer looks at the lane list from before the close, although its comment says that the drawer goes with the lane. Not tried.
+- **flows** · Board > Lanes: the red error of a refused choice in a lane's menu stays over the page until the next choice works, with no way to close it — Only read: Lanes.tsx LaneMenu shows save.error in a floating box (the class of VM-2697). Not tried.
 - **lead** · Simple mode: a controller chat that is awake but does nothing reads 'working', the same word as a chat that works on a turn — The words come from the design table of VM-2180 (active -> working), so it is a wording question for the owner.
 - **lead** · After 'Make main chat' the former main chat keeps the title 'Main chat' although it is no longer the main one — Seen twice; titles move with the sessions by design of VM-2120, and the chat can be renamed.
 
@@ -762,6 +774,7 @@ In this order. The areas' own lists at the end of this report have the details.
 - Sixteenth run: a controller chat with 230 and 530 owner messages, chat titles after 500 newer messages
 - Seventeenth run: 'Milestone done' trigger on a real milestone (exact key, lower case, title, unknown key), odd text in twelve add dialogs, over-long titles of tasks and milestones (taken)
 - Nineteenth run: phone Back with nine overlays open, an archived project, the share target with a real service worker, a Markdown sample, CSV files, two tabs
+- Twenty-second run: Dashboard cards (limits, Needs you, a failed 'Got it'), pins on a slow link and after a failed read, the live marks of the board with 61 newer runs, the sidebar's project menu by keyboard
 - not covered: Runbook runs; workbench terminal, browser and containers with a live node (need Docker); workbench Files with a copy of a repo
 - not covered: Pipelines: tag, CI, milestone and schedule triggers that really fire
 - not covered: A message to a sleeping chat whose node is unreachable (the second way into FL29)

@@ -2231,6 +2231,152 @@
    ],
    "mode": "expert",
    "repro": 2
+  },
+  {
+   "id": "FL78",
+   "severity": "P2",
+   "title": "Pinning a project before the pinned list has loaded (slow link) or after its read failed deletes all other pins, on every device and without a word",
+   "screen": "Project header > Pin project; Projects > a project's menu > Pin project; sidebar > Pin",
+   "steps": "1. Pin three projects. 2. Open a fourth project (1280) or the Projects page (390) over a slow link, so that GET /preferences is still running (the test delayed it by 6 s). 3. Press 'Pin project'. 4. Read the pins again. Second way, seen at 1280: let GET /preferences fail (500) until the page gives up, let it work again, then press the pin button of a sidebar row.",
+   "expected": "The project is added to the pins that exist. While the pins are not known, the button waits or reads them first.",
+   "actual": "The stored list holds only the project that was just pinned: 3 pins became 1, on both masters. Nothing says so, and there is no undo. The pins are kept on the master, so they are gone on every device.",
+   "cause": "packages/web/src/ui/pins.ts:72 current() answers [] while the preferences are loading or failed; :78 toggle() then sends the whole list made from it. onMutate also cancels the running read (:44). CommandPalette.tsx:399 has the same fallback (only read).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/pins-slow-c-desktop.png",
+    ".playwright-mcp/hunt/shots/pins-slow-c-phone.png",
+    ".playwright-mcp/hunt/shots/pins-b-desktop.png"
+   ],
+   "paths": [
+    "packages/web/src/ui/pins.ts",
+    "packages/web/src/shell/CommandPalette.tsx"
+   ],
+   "dup": "VM-2598 is about reordering pins by touch; no task names lost pins.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
+  },
+  {
+   "id": "FL79",
+   "severity": "P3",
+   "title": "Dashboard > Live runs: the time bar uses the global time limit, not the run's own, so a run at 130 of 480 min stands there as full ('130 of 120 min')",
+   "screen": "Dashboard > Live runs",
+   "steps": "1. Give a project its own 'Max run minutes' for dev runs (480 instead of 120). 2. Let one of its dev runs work for more than two hours (the test moved its start back and stamped the limit as the dispatcher does). 3. Compare the Dashboard with the run's page.",
+   "expected": "Both show the same share: 130 of 480 min, about a quarter.",
+   "actual": "The run page says '130 / 480 min'. The Dashboard's bar is full and in the warning colour, its label reads 'time used: 130 of 120 min'. With a project limit below the global one it is the other way round: a run about to end looks fresh.",
+   "cause": "packages/web/src/pages/DashboardPage.tsx:523 takes control.max_run_minutes, else the global config; the limit fixed at the start (stamps.max_run_minutes) is left out. The run page uses packages/web/src/pages/runs/model.ts:192, which has it (VM-171).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/dash-limit-desktop.png",
+    ".playwright-mcp/hunt/shots/dash-limit-run-desktop.png",
+    ".playwright-mcp/hunt/shots/dash-limit-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/DashboardPage.tsx"
+   ],
+   "dup": "VM-171 (done) fixed this for the run page only.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
+  },
+  {
+   "id": "FL80",
+   "severity": "P3",
+   "title": "Dashboard > Needs you: when only a chat request waits, the card says '1 open' and below it 'Nothing waits for you.'",
+   "screen": "Dashboard > Needs you",
+   "steps": "1. No open item in the inbox. 2. A controller asks something with a request card in its chat (questions). 3. Open the Dashboard.",
+   "expected": "The card lists the waiting request, as Needs me does, or at least does not say that nothing waits.",
+   "actual": "Head of the card: '1 open'. Its body: 'Nothing waits for you.' The number above says 'Needs you 1'. With inbox items open too, the requests are counted but never listed.",
+   "cause": "packages/web/src/pages/DashboardPage.tsx:738 decides from the inbox items only, while the count comes from the Needs me queue with chat requests (VM-2080).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/dash-needs-desktop.png",
+    ".playwright-mcp/hunt/shots/dash-needs-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/DashboardPage.tsx"
+   ],
+   "dup": "VM-2080 (done) made the counts equal; the body of the card was not changed.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
+  },
+  {
+   "id": "FL81",
+   "severity": "P3",
+   "title": "Dashboard > Needs you: when 'Got it' fails, the page says nothing; the reason is only in the button's tooltip, which a phone does not have",
+   "screen": "Dashboard > Needs you > a system health item",
+   "steps": "1. A system health item is open. 2. Press 'Got it' on the Dashboard while the master refuses the call (the test answered 500).",
+   "expected": "A visible error, as in the inbox.",
+   "actual": "The button shows '…' for a moment and then 'Got it' again. The text of the page is the same before and after. The error ('Database is locked.') is only the title of the button, so on a phone it cannot be read at all, and screen readers are told nothing.",
+   "cause": "packages/web/src/pages/DashboardPage.tsx:802 puts the error into title only.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/gotit-desktop.png",
+    ".playwright-mcp/hunt/shots/gotit-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/DashboardPage.tsx"
+   ],
+   "dup": "VM-447 (done) added the button; no open task names it.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
+  },
+  {
+   "id": "FL82",
+   "severity": "P3",
+   "title": "Board: a card loses its live mark (node, run, 'node offline') once 60 newer runs exist in the project, although its run still works; lanes then read 'open' or 'idle'",
+   "screen": "Project > Board (Kanban)",
+   "steps": "1. A task with a running dev run: its card has the coloured edge and the line 'dev run ...'. 2. 60 newer runs of the project end meanwhile (the test wrote 61 short test runs into the database). 3. Open the board.",
+   "expected": "The card keeps its live mark for as long as the run works.",
+   "actual": "The mark is gone at both widths, while the header of the same page still says 'Running: dev run'. A long dev run beside short test runs gets there within hours. The lanes read the same list for their live run, and 'Runs by lane' even cuts at 30 before it puts active runs first (both only read).",
+   "cause": "packages/web/src/pages/board/Lanes.tsx:119 useProjectRuns() reads the newest 60 runs of any status; :1466 slice(0, 30) stands before the sort. The Dashboard had the same bug (VM-695) and now asks for active runs. pages/runs/RunPage.tsx:82 looks for the retry of an out-of-memory run in the newest 25 runs, so an older run loses its 'retried as' link (only read).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/board-live-1-desktop.png",
+    ".playwright-mcp/hunt/shots/board-live-2-desktop.png",
+    ".playwright-mcp/hunt/shots/board-live-2-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/Lanes.tsx",
+    "packages/web/src/pages/runs/RunPage.tsx"
+   ],
+   "dup": "VM-2517 only shares the words 'Runs by lane' (its link opens a missing page). VM-695 (done) fixed it for the Dashboard only; VM-2696 and VM-2707 are other fixed limits.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2,
+   "not_duplicate": true
   }
  ],
  "suspicions": [
@@ -2273,6 +2419,14 @@
   {
    "title": "Installed on an iPhone in the light theme, the clock and battery may be white on a light header",
    "why_unconfirmed": "Only read: index.html sets the status bar style black-translucent without viewport-fit=cover. No iPhone was available."
+  },
+  {
+   "title": "Board > Lanes: after 'Close lane...' in the lane's settings drawer the drawer stays open and says 'Lane A is not open any more.' instead of closing",
+   "why_unconfirmed": "Only read: LanesTab.tsx LaneDrawer looks at the lane list from before the close, although its comment says that the drawer goes with the lane. Not tried."
+  },
+  {
+   "title": "Board > Lanes: the red error of a refused choice in a lane's menu stays over the page until the next choice works, with no way to close it",
+   "why_unconfirmed": "Only read: Lanes.tsx LaneMenu shows save.error in a floating box (the class of VM-2697). Not tried."
   }
  ],
  "covered": [
@@ -2297,7 +2451,8 @@
   "Fifteenth run, both masters (1280 light, 390 dark): reload after an update in five editors, a runbook from its form to its chat, a pipeline run on a node with Cancel and its page, type filter chips of the inbox, Stop dialog, attachments and Annotate; edit round trips (all fields set through the API, one changed in the form, then compared) of pipelines, runbooks, tasks and lanes",
   "Sixteenth run: a controller chat with 230 and 530 owner messages, chat titles after 500 newer messages",
   "Seventeenth run: 'Milestone done' trigger on a real milestone (exact key, lower case, title, unknown key), odd text in twelve add dialogs, over-long titles of tasks and milestones (taken)",
-  "Nineteenth run: phone Back with nine overlays open, an archived project, the share target with a real service worker, a Markdown sample, CSV files, two tabs"
+  "Nineteenth run: phone Back with nine overlays open, an archived project, the share target with a real service worker, a Markdown sample, CSV files, two tabs",
+  "Twenty-second run: Dashboard cards (limits, Needs you, a failed 'Got it'), pins on a slow link and after a failed read, the live marks of the board with 61 newer runs, the sidebar's project menu by keyboard"
  ],
  "not_covered": [
   "Runbook runs; workbench terminal, browser and containers with a live node (need Docker); workbench Files with a copy of a repo",

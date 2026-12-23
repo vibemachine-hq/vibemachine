@@ -467,5 +467,20 @@
  ".playwright-mcp/hunt/shots/ws-dead-phone.png": "01MAG6Z1GMM40A7SP4T3G2VCJ5",
  ".playwright-mcp/hunt/shots/notif-jump-desktop.png": "01MAG745001C4Q8FD3K5ZHZGD5",
  ".playwright-mcp/hunt/shots/notif-jump-phone.png": "01MAG74553QY4F9NWF9DR7VG6X",
- ".playwright-mcp/hunt/shots/notif-untick-desktop.png": "01MAG745A1C88HBHGRT1EWBNGR"
+ ".playwright-mcp/hunt/shots/notif-untick-desktop.png": "01MAG745A1C88HBHGRT1EWBNGR",
+ ".playwright-mcp/hunt/shots/pins-slow-c-desktop.png": "01MAG7NBA2404A2AERJSV143YM",
+ ".playwright-mcp/hunt/shots/pins-slow-c-phone.png": "01MAG7NBGFXCYXJCB97WK0X7NG",
+ ".playwright-mcp/hunt/shots/pins-b-desktop.png": "01MAG7NC9YXGPBHDB7TN15213X",
+ ".playwright-mcp/hunt/shots/dash-limit-desktop.png": "01MAG7NFSKCM6YXT5ZN9127YSS",
+ ".playwright-mcp/hunt/shots/dash-limit-run-desktop.png": "01MAG7NFYK41AKMT86X7FGVZ5Y",
+ ".playwright-mcp/hunt/shots/dash-limit-phone.png": "01MAG7NG3NY7B24G2CE3WTVFJ9",
+ ".playwright-mcp/hunt/shots/dash-needs-desktop.png": "01MAG7NJBKJB569PG1TN6A96B5",
+ ".playwright-mcp/hunt/shots/dash-needs-phone.png": "01MAG7NJGSA4AXD7J21XX5Z5GD",
+ ".playwright-mcp/hunt/shots/gotit-desktop.png": "01MAG7NKY5K6JZK4NVVA7SA9JD",
+ ".playwright-mcp/hunt/shots/gotit-phone.png": "01MAG7NM36C1B9NB0S7HP35PZK",
+ ".playwright-mcp/hunt/shots/board-live-1-desktop.png": "01MAG7NNM3JM2J0W9VTDQ2BRJE",
+ ".playwright-mcp/hunt/shots/board-live-2-desktop.png": "01MAG7NNS0A0AFV2JFGXW9SAJG",
+ ".playwright-mcp/hunt/shots/board-live-2-phone.png": "01MAG7NNY1EXPA3TPQR60N695K",
+ ".playwright-mcp/hunt/shots/ctxmenu.png": "01MAG7NQCSTY36VRERM1ZF39AB",
+ ".playwright-mcp/hunt/shots/ctxmenu-2.png": "01MAG7NQJKYD7GFPATBRGZDSJ1"
 }

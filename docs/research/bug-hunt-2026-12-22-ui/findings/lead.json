@@ -259,6 +259,33 @@
    ],
    "mode": "expert",
    "repro": 2
+  },
+  {
+   "id": "LE12",
+   "severity": "P3",
+   "title": "Keyboard: the sidebar's project menu (Shift+F10) loses the focus when it closes and stays open over the page when Tab leaves it",
+   "screen": "Sidebar > a project > its menu (Shift+F10 or the menu key)",
+   "steps": "1. Tab to a project in the sidebar, press Shift+F10. 2a. Press Escape. 2b. Or press Enter on 'Pin project'. 2c. Or press Tab six times.",
+   "expected": "After Escape or a choice the focus is back on the project. Tab closes the menu or stays in it.",
+   "actual": "2a and 2b: the focus is on the page itself, so the next Tab starts again at 'Skip to content'. 2c: the focus walks through the sidebar behind the menu while the menu stays open.",
+   "cause": "packages/web/src/shell/SidebarProjects.tsx ProjectMenu: Escape (:704) and the items only call onClose, nothing gives the focus back (only Move up and Move down set refocus), and there is no handling of Tab or of the focus leaving.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/ctxmenu.png",
+    ".playwright-mcp/hunt/shots/ctxmenu-2.png"
+   ],
+   "viewports": [
+    "1280"
+   ],
+   "paths": [
+    "packages/web/src/shell/SidebarProjects.tsx"
+   ],
+   "dup": "VM-2652 is about dialogs, VM-2053 (done) about arrow keys in menus; this menu is in neither.",
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
   }
  ],
  "suspicions": [
