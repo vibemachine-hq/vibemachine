@@ -12,7 +12,7 @@
  * `backups/` itself, lock files.
  *
  * A backup is written to a `.partial` directory and renamed when complete, so a listed backup is always whole. The
- * newest `keep` backups are kept. Git repos are copied refs first, objects last: git writes objects before it moves a
+ * newest `keep` backups are kept, those of chosen parts counted apart ({@link pruneBackups}). Git repos are copied refs first, objects last: git writes objects before it moves a
  * ref, so every copied ref finds its objects.
  *
  * Restore (`vibem-master restore <dir>`) runs with the master stopped (it takes the master lock), refuses a data dir
@@ -150,6 +150,33 @@ export function defaultParts(opts: { transcripts?: boolean; registry?: boolean }
   );
 }
 
+/**
+ * The parts of `parts` a backup taken now would hold: a part without anything in the data dir (or a vault key from the
+ * environment) never appears in a manifest. Same test as {@link createBackup}'s.
+ */
+export async function presentParts(
+  dataDir: string,
+  parts: readonly BackupPartId[],
+  vaultKey: CreateBackupOptions['vaultKey'],
+): Promise<BackupPartId[]> {
+  const out: BackupPartId[] = [];
+  for (const part of parts) {
+    if (part === 'vault_key' && vaultKey !== 'data_dir') continue;
+    let present = part === 'database';
+    for (const { path } of present ? [] : partPaths(part, null)) {
+      const st = await lstat(join(dataDir, path)).catch(() => null);
+      present ||= !!st && (st.isDirectory() || st.isFile());
+    }
+    if (present) out.push(part);
+  }
+  return out;
+}
+
+/** Whether a backup holds all of `parts`; a pick of git repos is not the `git` part (VM-2384). */
+export function holdsParts(b: Pick<BackupInfo, 'parts' | 'repos'>, parts: readonly BackupPartId[]): boolean {
+  return parts.every((p) => b.parts.includes(p) && !(p === 'git' && b.repos));
+}
+
 /** The data dir paths of a part and the filter of what inside them belongs to the backup. */
 interface PartPath {
   path: string;
@@ -207,6 +234,8 @@ export interface CreateBackupOptions {
   registry?: boolean;
   /** The parts to back up (VM-1530); undefined = {@link defaultParts} of `transcripts`/`registry`. */
   parts?: readonly BackupPartId[];
+  /** The parts of a scheduled backup, for the retention (VM-2384); undefined = {@link defaultParts}. */
+  scheduled?: readonly BackupPartId[];
   /** Only these built-in git repos (with `git`); undefined/null = all. */
   repos?: readonly string[] | null;
   /** Where the vault key came from (`dataDir` = `<data>/master.key`, copied; otherwise not). */
@@ -330,7 +359,16 @@ export async function createBackup(opts: CreateBackupOptions): Promise<CreateBac
     await writeFile(join(partial, MANIFEST_FILE), JSON.stringify(manifest, null, 2) + '\n', { mode: 0o600 });
     await rename(partial, target);
     progress(95, 'retention');
-    const removed = opts.keep ? await pruneBackups(dir, opts.keep) : [];
+    let removed: string[] = [];
+    if (opts.keep) {
+      const present = (p: readonly BackupPartId[]) => presentParts(dataDir, p, opts.vaultKey);
+      const full = defaultParts(opts);
+      const scheduled = opts.scheduled ?? full;
+      removed = await pruneBackups(dir, opts.keep, {
+        scheduled: await present(scheduled),
+        guarded: await present(BACKUP_PARTS.filter((p) => full.includes(p) || scheduled.includes(p))),
+      });
+    }
     for (const r of removed) log(`removed old backup ${r}`);
     if (opts.vaultKey === 'external')
       log('the vault key comes from VIBEM_MASTER_KEY / VIBEM_MASTER_KEY_FILE and is not in the backup: keep it safe');
@@ -342,12 +380,19 @@ export async function createBackup(opts: CreateBackupOptions): Promise<CreateBac
 }
 
 /**
- * Removes all but the newest `keep` backups, and partial ones older than a day (a backup that died midway; a younger
- * one may still be written by `vibem-master backup` beside the job); returns the removed names.
+ * Retention: keeps the newest `keep` backups that hold every `scheduled` part and, counted apart, the newest `keep`
+ * others (chosen parts, VM-2384), so copies of one part never push out the ones a master is restored from. The newest
+ * backup holding a `guarded` part stays too when no kept one holds it. Also removes `.partial` directories older than a
+ * day (a backup that died midway; a younger one may still be written by `vibem-master backup` beside the job); returns
+ * the removed names.
  */
-export async function pruneBackups(dir: string, keep: number, now = Date.now()): Promise<string[]> {
+export async function pruneBackups(
+  dir: string,
+  keep: number,
+  parts: { scheduled: readonly BackupPartId[]; guarded: readonly BackupPartId[] },
+  now = Date.now(),
+): Promise<string[]> {
   const names = await readdir(dir).catch(() => [] as string[]);
-  const complete = names.filter((n) => NAME_RE.test(n)).sort();
   const removed: string[] = [];
   for (const n of names.filter((x) => x.startsWith(BACKUP_PREFIX) && x.endsWith(PARTIAL_SUFFIX))) {
     const st = await stat(join(dir, n)).catch(() => null);
@@ -356,7 +401,22 @@ export async function pruneBackups(dir: string, keep: number, now = Date.now()):
       removed.push(n);
     }
   }
-  for (const n of complete.slice(0, Math.max(0, complete.length - keep))) {
+  const infos = new Map((await listBackups(dir)).map((b) => [b.name, b]));
+  // Newest first; one without a readable manifest holds nothing and counts with the partial ones.
+  const complete = names
+    .filter((n) => NAME_RE.test(n))
+    .sort()
+    .reverse()
+    .map((name) => infos.get(name) ?? { name, parts: [], repos: null });
+  const full = complete.filter((b) => holdsParts(b, parts.scheduled));
+  const others = complete.filter((b) => !full.includes(b));
+  const kept = new Set([...full.slice(0, keep), ...others.slice(0, keep)]);
+  for (const part of parts.guarded) {
+    if ([...kept].some((b) => holdsParts(b, [part]))) continue;
+    const newest = complete.find((b) => holdsParts(b, [part]));
+    if (newest) kept.add(newest);
+  }
+  for (const { name: n } of complete.filter((b) => !kept.has(b)).reverse()) {
     await rm(join(dir, n), { recursive: true, force: true });
     removed.push(n);
   }

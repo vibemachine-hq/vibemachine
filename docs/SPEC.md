@@ -640,7 +640,8 @@ Renaming changes `name` only (CLI session stores are keyed by path, so the slug/
   controllers start any mode by hand (UI Run now / Start run, `vibem run start`, merge runs), controller and chat
   sessions start and resume (task VM-160), and no task, inbox, memory or config call is refused for the pause. The
   scheduler line says "the project is paused: automatic runs stopped; manual runs and active runs continue".
-  Archived/done projects start nothing; their schedules are skipped.
+  Archived/done projects start nothing; their schedules are skipped, a run kept on a usage limit does not resume and
+  the master wakes none of their sleeping sessions (VM-2331).
 - **Delete** (decision 65, task 452; owner only, API.md "Projects"): the owner types the slug or name and sees a plan
   first (repos VibeMachine created → deleted on the provider unless kept; external remotes → unlinked, never deleted;
   DB rows, project-only secrets, node data). The project goes to the **trash** (`deleted`: hidden, frozen, no runs)
@@ -1200,8 +1201,10 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
 - **Live answers** (task VM-141): when the owner answers an item, running work runs (dev, test, merge) that hold a
   linked task, asked the item themselves, or — test runs — have a linked task in their review queue are steered with
   the answer (`run.steer`: live input for Claude, queued for Codex; recorded in the transcript), and an item a
-  controller created posts the answer into that controller's open session (running: next turn; idle: resumed; none
-  open: nothing starts). Only the owner's own answers travel — not auto-resolved defaults, not controller answers, not
+  controller created — global items without a project too — posts the answer into that controller's open session
+  (running: next turn; idle: resumed; queued, starting or asleep on a node that is away: held, it goes in once a
+  controller session runs; none open: nothing starts). The global controller gets it in its main chat, whichever chat
+  filed the item (VM-2353). Only the owner's own answers travel — not auto-resolved defaults, not controller answers, not
   approvals of gated actions (their runs poll `approve-request`).
 - **Stuck in review** (task VM-138): code, not an LLM, watches the review queue (every 10 minutes with the scheduler).
   A task that waits in `review` longer than `review.stale_after_hours` (default 6, null = off; from its latest move to
@@ -1274,7 +1277,8 @@ next hello. Cordons from before the reason existed count as `protocol_mismatch` 
 *Drain (task VM-5):* `POST /nodes/:id/drain` (`vibem node drain [--wait <s>]`, the node page's Drain… button; owner and
 global controller) stops new runs and lets the active (queued/starting/running) ones finish: `draining` while any is
 left, then `cordoned` with `cordon_reason: drain` (at once on an empty node; else on the next drain call or the 10 s
-sweep), so the node stays empty until uncordoned. Uncordon ends a drain in progress. An offline node holds the drain
+sweep), so the node stays empty until uncordoned: a run kept there on a usage limit waits for the uncordon, a sleeping
+chat or controller wakes on another node (VM-2331). Uncordon ends a drain in progress. An offline node holds the drain
 like an owner's cordon (VM-557), and a draining node that goes offline keeps it: either comes back `cordoned` (drain).
 `?finish=1` (`--finish`, the dialog's "Finish tasks and drain", VM-1713) also asks each running task run on it to
 "Finish and stop" (§17.19): finish its current task, take no new one, end; `vibem node update <node> --drain` (body
@@ -2844,7 +2848,10 @@ dev|test|merge] [--global]`.
   is retried after 5 min; while the project is held for its daily budget the session waits (a resume is refused 409,
   VM-2029). A kept run counts as the project's active run for its own rules (one dev run or one per lane in direct
   mode, `max_dev_runs`, the pause-after-cycle drain) but holds no cluster or node slot while it waits; it resumes only
-  when `cluster.max_parallel_runs`, its node's `capacity.max_runs` and the project's own rules leave room (VM-2035). The
+  when `cluster.max_parallel_runs`, its node's `capacity.max_runs` and the project's own rules leave room (VM-2035). It
+  also waits while its project is archived, done or in the trash, and while its node is draining or cordoned for anything
+  but the owner's plain cordon (drain, update, protocol mismatch); the 36 h go on. Deleting a project counts it as a live
+  run (409 `live_runs`: stop it first) (VM-2331). The
   limit policy applies to a kept run as to one that ended `limited` (VM-2328): the `ask` question and the usage-limit
   notice come when it is kept, and while the project may use the other provider (`fallback`, `wait` past `max_hours`, the
   owner's answer), its own has no usable account and the other has one, the run **steps aside** (`stamps.limit_aside`,
@@ -4164,7 +4171,8 @@ routing stays in Settings.
   the enabled row of that provider named like the channel (`telegram`, `ntfy`, …), else the one migrated from the
   retired `notifications.<channel>` settings (data migration `VM-1693-notify-channels` moved them onto the rows once;
   a value still found under the old key is dropped with an owner notice that never echoes it). Its server is the
-  row's `url`, its credential the row's `auth` (vault secrets), its destination the row's `settings`; Settings ›
+  row's `url`, its credential the row's `auth` (vault secrets, with the login method and user name Test uses; the
+  nodes' master-down alert too, VM-2398), its destination the row's `settings`; Settings ›
   Notifications keeps the notification table (routing and approvals per channel, VM-1734). Editing a row's
   url, settings or credential is owner-only (integrations API), so a controller still cannot redirect a channel.
   *Telegram (task 88):* the owner's own bot (integration `telegram`: auth `token` = the bot token, settings `chat_id`,
@@ -4930,17 +4938,19 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   copied database leaves `idempotency_keys` empty (short-lived replay state, task VM-325; the database maintenance
   copies too). A
   backup is written to `<name>.partial` and renamed when complete; afterwards all but the newest `backups.keep`
-  (default 7) are deleted (and partial ones older than a day). A `backup` job takes it: `POST /backup` /
-  `vibem backup`, and scheduled every `backups.interval_hours` (default 24, null = off) — checked hourly against the
-  newest backup's age, so restarts neither skip nor repeat one; `GET /backups` / `vibem backup ls` list them. Locally,
+  (default 7) are deleted (and `.partial` ones older than a day), backups of chosen parts counted apart (Retention with
+  parts, below). A `backup` job takes it: `POST /backup` / `vibem backup`, and scheduled every
+  `backups.interval_hours` (default 24, null = off) — checked hourly against the age of the newest backup that holds
+  every part a scheduled one would take now, so restarts neither skip nor repeat one; `GET /backups` /
+  `vibem backup ls` list them. Locally,
   `vibem-master backup [--to DIR]` writes one next to a running master. **Restore** = `vibem-master restore <backup
   dir> [--force]` on the stopped master (it takes the master locks, so a running master refuses it): it checks the
   manifest, the database's sha256 and `integrity_check` before changing anything, refuses a data dir that already
   holds state unless `--force` (then that state moves to `<data>/pre-restore-<stamp>/`), copies everything back
   (the in-process node keeps its tools and workspaces) and the next start applies pending migrations as usual. The
-  `backups.*` keys are owner-only. The doctor's `backups` check counts full backups and pre-migration copies in the
-  configured directory; with none yet it stays ok while the master is younger (since the owner setup) than its first
-  scheduled backup interval, so a new install has no backups warning on day one (VM-1854).
+  `backups.*` keys are owner-only. The doctor's `backups` check counts backups that hold the database and
+  pre-migration copies in the configured directory, and names how many lack it (VM-2384); with none yet it stays ok
+  while the master is younger (since the owner setup) than its first scheduled backup interval, so a new install has no backups warning on day one (VM-1854).
   **Parts** (VM-1530, manifest format 2): a backup may hold a subset of the parts `database` (with `doctor.json`),
   `vault_key`, `tls`, `git` (all repos, or chosen ones: then only `git/repos/<name>.git`, without the shared token
   file), `artifacts`, `transcripts`, `registry`, `node`. `POST /backup {parts?, repos?}` / `vibem backup --only
@@ -4955,6 +4965,11 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   database the current one stays), checks for clashes only with those parts, and says what the backup lacks (no
   database; no vault key: the secrets open only with the key they were written with). Format 1 backups (everything)
   restore as before.
+  **Retention with parts** (VM-2384): the newest `backups.keep` backups that hold every part of a scheduled one (as far
+  as the data dir has it; a pick of repos is not the `git` part) are kept and, counted apart, the newest `backups.keep`
+  others. The newest backup holding a part of the full or the scheduled selection also stays while no other kept one
+  has that part. So a backup of chosen parts neither delays a scheduled one nor pushes out what the master can be
+  restored from.
 - **Database maintenance** (task VM-461, part of the danger mode epic VM-457): repairs of the master's database
   through the running master instead of raw SQLite edits. `/admin/db/*` (API.md, next to `/backups`; `vibem admin
   db …`): a copy now (`POST /admin/db/backup`: `VACUUM INTO <backups dir>/<db file>.bak-<UTC stamp>`, consistent next

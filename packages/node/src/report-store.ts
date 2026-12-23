@@ -7,7 +7,7 @@
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { NodeRunExitMessage, NodeRunSalvagedMessage } from '@vibem/shared';
-import { NodeRunExitMessage as ExitSchema, NodeRunSalvagedMessage as SalvagedSchema } from '@vibem/shared';
+import { NodeRunExitMessage as ExitSchema, NodeRunSalvagedMessage as SalvagedSchema } from '@vibem/shared/node';
 
 export type StoredReport = NodeRunExitMessage | NodeRunSalvagedMessage;
 

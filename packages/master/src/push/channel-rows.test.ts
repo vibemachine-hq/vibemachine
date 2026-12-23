@@ -2,15 +2,12 @@
 // migration (stored settings → row → the same settings), and which row stands for a channel.
 import { describe, expect, it } from 'vitest';
 import type { IntegrationRow } from '../db/repositories/integrations.js';
-import { channelRowValues, NOTIFY_SETTING_CHANNELS } from '../integrations/notify-channels-migration.js';
+import { channelRowValues } from '../integrations/notify-channels-migration.js';
 import { channelRow, channelView, UNSET_CHANNELS, type ChannelViews } from './channel-rows.js';
 
 const STORED: ChannelViews = {
-  ntfy: { server: 'https://ntfy.example.com', topic: 'vm-alerts', token_secret: 'NTFY_TOKEN' },
   telegram: { bot_token_secret: 'TELEGRAM_BOT_TOKEN', chat_id: '-1001234', controller_chat: true },
-  discord: { secret: 'DISCORD_HOOK', channel_id: '123456789012345678' },
   slack: { secret: 'SLACK_BOT', channel_id: 'C0123ABCDEF', app_token_secret: 'SLACK_APP' },
-  matrix: { homeserver: 'https://matrix.example.com', token_secret: 'MATRIX_TOKEN', room: '#vm:example.com' },
   smtp: {
     server: 'smtps://mail.example.com:465',
     security: 'tls',
@@ -24,7 +21,7 @@ const STORED: ChannelViews = {
 };
 
 describe('channel rows (VM-1693)', () => {
-  it.each(NOTIFY_SETTING_CHANNELS)('%s: stored settings → row → the same settings', (channel) => {
+  it.each(Object.keys(STORED) as (keyof ChannelViews)[])('%s: stored settings → row → the same settings', (channel) => {
     const values = channelRowValues(channel, { ...STORED[channel] }, true)!;
     expect(channelView(channel, values)).toEqual(STORED[channel]);
   });
@@ -32,12 +29,12 @@ describe('channel rows (VM-1693)', () => {
   it('no row reads as not set up; a row without a login reads without secrets', () => {
     expect(channelView('telegram', undefined)).toEqual(UNSET_CHANNELS.telegram);
     expect(
-      channelView('ntfy', {
+      channelView('slack', {
         url: null,
         auth: { method: 'none', username: null, secret: null, extra: {} },
         settings: {},
       }),
-    ).toEqual(UNSET_CHANNELS.ntfy);
+    ).toEqual(UNSET_CHANNELS.slack);
     // Values as the integration dialog stores them: a numeric chat id, recipients as text.
     expect(
       channelView('telegram', {

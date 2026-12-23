@@ -3733,8 +3733,7 @@
   "verification": "\n1. I followed the update block and every way the new install.sh can fail before `compose up`; nothing checks whether the container was replaced. The repro runs the real install.sh with a stand-in for docker: after a failed `compose pull` the events are stop and restore, where none are expected. Two controls pass (a good update; a version that starts and is unhealthy is rolled back with the backup). Corrected: the replaced data is set aside, not destroyed. The build case is by reading. A disk with less than 5 GB free does not get this far: the same check stops the rollback too and the master stays as it is.\n2. I read the update block: the rollback has no local copy of the old files, and the installed version comes from .env alone, which is written before the images are there. The repro runs the real install.sh; after a lost network the second try prints \"Already on v1.1.0\" while v1.0.0 runs. I looked for the same cause elsewhere and found the pruned nightly (scripts/prune-nightlies.sh deletes release and tag, the images stay); I added a test for it, which ends with exit code 2 and the broken version. The control passes. The first failure is reported with exit code 2, so the owner knows that something went wrong; the misleading part is the retry.",
   "dup_check": "\n1. bugs-dec.txt (install, update, rollback), findings.json, `vibem task similar`; closest VM-1485 (introduced --update, done), VM-1395 (pipeline self-update, removed since)\n2. bugs-dec.txt (install, update), findings.json, `vibem task similar`; closest VM-1485, VM-2238 (re-run without --port), rel-update-failed-pull-restores-backup (same block, other cause)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/rel-update-failed-pull-restores-backup.test.ts",
-   "docs/research/bug-hunt-2026-12-22-core/repro/rel-update-offline-stuck-already-on.test.ts"
+   "scripts/install-update-rollback.test.mjs"
   ],
   "paths": [
    "install.sh",
@@ -3786,7 +3785,7 @@
   "priority": "2",
   "where": "install.sh:324 (without --version the target is GitHub's newest stable release) with :567-570 (Docker) and :348 (native): only equality with the installed version is tested. `ver_gt` (:222) exists but is used for nodes only. packages/master/src/admin.ts:120 and openAdminDb: `vibem-master backup` refuses a database with unknown migrations",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/rel-update-nightly-downgrades.test.ts"
+   "scripts/install-update-older.test.mjs"
   ],
   "fail": "AssertionError: expected { runs: 'v0.6.0', out: '→ v0.6.0' } to deeply equal { runs: '0.6.1-nightly.20261221', out: null }\nNative: expected 'self-update --to …/vibemachine-0.6.0-linux-amd64.tar.gz …' to be ''",
   "reach": "1. An install that went to a nightly or release candidate (`--update --channel prerelease`, `--update --version nightly`, both documented). 2. Later the owner runs the short documented line `curl … | sudo sh -s -- --update` (docs/INSTALL.md, docs/OPERATIONS.md \"The short way\"). 3. The target is the newest stable release. Until the next release comes out it is older than the nightly. 4. The script prints \"0.6.1-nightly.20261221 → v0.6.0\" and \"Updated\", exit code 0. The line in the Updates inbox item is safe, it names the version.",
@@ -3952,7 +3951,7 @@
   "priority": "2",
   "where": "packages/master/src/push/channel-rows.ts:80-100 (channelView: ntfy keeps only server, topic and secret, not the auth method or user name; discord keeps no webhook_id; matrix keeps no room_id); used by packages/master/src/push/ntfy.ts:151-161 (config(): method `token`), push/discord.ts:77-87, push/matrix.ts:50-60, and by packages/master/src/inbox/master-down.ts:96 (the nodes' master-down alert: `Bearer <secret>`)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/chan-builtin-channel-ignores-row-config.test.ts"
+   "packages/master/src/push/channel-config.test.ts"
   ],
   "fail": "Two tests fail, the control (Discord with the whole webhook URL) passes. In both the Test of the same row passes first.\nntfy: AssertionError: expected 'ntfy answered 401: {\"error\":\"unauthorized\"}' to be 'delivered'\ndiscord: AssertionError: expected 'Discord is not set up: the secret must be a webhook URL (https://discord.com/api/webhooks/…) or a bot token with settings.channel_id' to be 'delivered'",
   "reach": "1. The owner adds ntfy on Integrations › Notifications with its URL, topic and a user name and password, the usual protection of a self-hosted ntfy; the dialog offers it, the adapter supports it. The name it suggests, `ntfy`, is the one of the built-in channel. 2. Test uses the row's own config (`Authorization: Basic`) and passes with the user's name. 3. A notification routed to `ntfy` does not go through that config: PushService calls NtfyChannel, which reads the row through channelView (server, topic, secret name) and builds a config with method `token`, so the password goes out as `Bearer <password>`. 4. The same row named `ntfy-phone` works, because IntegrationChannel uses the row's own config.",

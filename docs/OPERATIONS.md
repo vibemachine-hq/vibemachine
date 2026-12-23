@@ -11,7 +11,8 @@ VibeMachine is pre-1.0: the database, the API and the configuration may change b
 each version and apply when the new master starts, but take a backup first.
 
 The short way for an install.sh install: `curl -fsSL …/install.sh | sh -s -- --update` (backup, pinned image, health
-check, automatic rollback; [`INSTALL.md`](INSTALL.md#updating)).
+check, automatic rollback; [`INSTALL.md`](INSTALL.md#updating)). On a nightly or release candidate add
+`--channel prerelease`: without it the newest stable release is the target, and an older one is never installed.
 
 By hand with the released images (`docker-compose.release.yml`, [`INSTALL.md`](INSTALL.md) §1), set the new tag and pull:
 
@@ -82,7 +83,9 @@ than that day's first and older than the next day's, so `--update --version 0.5.
 
 ## Backups
 
-The master backs itself up every 24 h into `/data/backups` inside its data volume and keeps the newest 7. Change that in
+The master backs itself up every 24 h into `/data/backups` inside its data volume and keeps the newest 7. Backups of
+chosen parts (`vibem backup --only …`) are counted apart: they neither delay a scheduled backup nor push out older full
+ones. Change that in
 Settings › General › Storage and retention (`backups.interval_hours`, `backups.keep`, `backups.path`; [`CONFIG.md`](https://github.com/vibemachine-hq/vibemachine/releases/latest/download/CONFIG.md)).
 A copy on the same volume does not survive the loss of the disk: mount another disk at the path you set in
 `backups.path`, or copy the directories off the machine regularly.
