@@ -41,9 +41,17 @@ describe('integration roles (VM-818)', () => {
       extensions: registry,
     });
     await app.ready();
+    // The registry role takes only a row with an address, a namespace and a login (VM-2393).
+    const registryRow = {
+      provider: 'fakehub',
+      url: 'https://hub.example.com',
+      auth: { method: 'none', username: 'ci' },
+      settings: { namespace: 'team' },
+    };
     for (const body of [
-      { name: 'hub', provider: 'fakehub' },
-      { name: 'hub-other', provider: 'fakehub', allowed_projects: ['other'] },
+      { name: 'hub', ...registryRow },
+      { name: 'hub-other', ...registryRow, allowed_projects: ['other'] },
+      { name: 'hub-bare', provider: 'fakehub' },
       { name: 'ntfy', provider: 'ntfy', url: 'https://ntfy.sh' },
     ]) {
       const res = await api('POST', '/integrations', body);
@@ -116,6 +124,9 @@ describe('integration roles (VM-818)', () => {
     expect(wrongKind.json().error.details.reason).toBe('wrong_kind');
     const unknown = await setProject({ deploy: 'nope' });
     expect(unknown.json().error.details.reason).toBe('unknown_reference');
+    // A registry without an address is refused by the registry role only.
+    expect((await setProject({ registry: 'hub-bare' })).json().error.details.reason).toBe('incomplete');
+    expect((await setProject({ repo_host: 'hub-bare' })).statusCode).toBe(200);
     expect((await api('PATCH', '/integrations/ntfy', { enabled: false })).statusCode).toBe(200);
     expect((await setProject({ notify: ['ntfy'] })).json().error.details.reason).toBe('not_allowed');
     // The global default may name an integration only some projects may use: those projects leave it out.
