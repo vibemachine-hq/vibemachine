@@ -98,7 +98,7 @@ function PipelineList({ project, base }: { project: Project | null; base: string
         list.isPending || list.error || items.length > 0 ? undefined : (
           <span>
             No pipelines yet. A pipeline runs commands on a node, a server or an integration when something happens — a
-            merge, a verified task, a closed milestone, a tag, a schedule — or when you press Run.{' '}
+            merge, a finished task, a closed milestone, a tag, a schedule — or when you press Run.{' '}
             {project
               ? 'Ask the controller to plan one with you, or add one here.'
               : 'Global pipelines have no repos; project pipelines live on their project’s page.'}

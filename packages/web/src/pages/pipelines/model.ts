@@ -460,7 +460,8 @@ export function triggerText(t: PipelineTrigger): string {
 export function newTrigger(type: TriggerType): PipelineTrigger {
   switch (type) {
     case 'task':
-      return { type, to: 'verified' };
+      // Every finished task gets there; `verified` is a stop of tasks with Owner review only (VM-2603).
+      return { type, to: 'done' };
     case 'schedule':
       return { type, cron: '0 3 * * *' };
     case 'webhook':
