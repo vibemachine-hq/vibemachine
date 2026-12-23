@@ -4139,7 +4139,9 @@ event's `data.placement`.
   pushed when it went idle). Nothing an interactive session (chat, controller) leaves uncommitted is lost (task 501):
   when it goes idle, and when it is stopped (not killed, not taken over), the node first commits the leftovers of every
   writable repo inside its container as `WIP from chat <id> <n>` (hooks off, like terminals); post-run git pushes them
-  with the session's own commits. Messages `POST /runs/:id/input`, end `POST /runs/:id/stop`, list
+  with the session's own commits. A session that ends by itself, on a usage limit or an error (VM-2499), gets the same
+  commit from a helper container; when that fails the session dir stays and is salvaged like a lost run's (VM-2283). The
+  branch of a failed chat is not merged, so its reason names the branch. Messages `POST /runs/:id/input`, end `POST /runs/:id/stop`, list
   `GET /runs?project_id=…&mode=chat`. UI: Project › Chats (list + New chat dialog + the chat); CLI `vibem chat new`.
   Harness (VM-813): the `chat` prompt (project, else global; the built-in `# Chat with the owner` is seeded and used
   when none is stored): do what the owner asks on the chat branch, commit, file tasks for work that outgrows the chat,
