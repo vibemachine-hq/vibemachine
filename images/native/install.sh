@@ -9,7 +9,9 @@
 #              [--memory-max <size>] [--no-start] [--prefix /opt/vibemachine] [--data /var/lib/vibemachine]
 #              [--etc /etc/vibemachine] [--bin /usr/local/bin] [--systemd-dir /etc/systemd/system]
 #   install.sh --uninstall [--purge]     remove the app, units and commands; data and config stay unless --purge
-#                                        (--purge also removes the --user system user install.sh created)
+#                                        (--purge also removes the --user system user install.sh created).
+#                                        The paths come from the install's install.conf (VM-2371); only what the
+#                                        installer made in them goes, a directory with other files stays
 #
 # Layout: the app in <prefix>/releases/<version> with <prefix>/current pointing at it (the previous release is kept
 # for a rollback), data in <data>/master and <data>/node, settings in <etc>/vibemachine.env (master) and
@@ -49,6 +51,7 @@ memory_max=""
 start=1
 uninstall=0
 purge=0
+given=" "
 prefix=/opt/vibemachine
 data=/var/lib/vibemachine
 etc=/etc/vibemachine
@@ -91,11 +94,11 @@ while [ $# -gt 0 ]; do
     --name) need "$@"; node_name="$2"; shift 2 ;;
     --memory-max) need "$@"; memory_max="$2"; shift 2 ;;
     --no-start) start=0; shift ;;
-    --prefix) need "$@"; prefix="$2"; shift 2 ;;
-    --data) need "$@"; data="$2"; shift 2 ;;
-    --etc) need "$@"; etc="$2"; shift 2 ;;
-    --bin) need "$@"; bin="$2"; shift 2 ;;
-    --systemd-dir | --launchd-dir) need "$@"; unitdir="$2"; shift 2 ;;
+    --prefix) need "$@"; prefix="$2"; given="${given}prefix "; shift 2 ;;
+    --data) need "$@"; data="$2"; given="${given}data "; shift 2 ;;
+    --etc) need "$@"; etc="$2"; given="${given}etc "; shift 2 ;;
+    --bin) need "$@"; bin="$2"; given="${given}bin "; shift 2 ;;
+    --systemd-dir | --launchd-dir) need "$@"; unitdir="$2"; given="${given}unitdir "; shift 2 ;;
     --uninstall) uninstall=1; shift ;;
     --purge) purge=1; shift ;;
     --keep-data) shift ;;
@@ -212,14 +215,106 @@ drop_lines() {
 }
 
 if [ "$uninstall" = 1 ]; then
+  # ── Which install (VM-2371) ──
+  # The paths are those of the install's install.conf (uninstalled.conf after an uninstall that kept the data); options
+  # win over it. It is in the settings directory: the given or default one, else the one that the vibem command or the
+  # service file names. With several installs on a machine it must be the one of --prefix or of the app this script is
+  # part of.
+  is_given() { case "$given" in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+  real_dir() { (cd "$1" 2>/dev/null && pwd -P) || printf '%s\n' "${1%/}"; }
+  conf=""
+  other_conf=""
+  conf_get() { sed -n "s/^VIBEM_INSTALL_$1=//p" "$conf" | head -n1; }
+  own_prefix=""
+  if is_given prefix; then
+    own_prefix="$prefix"
+  else
+    case "$here" in
+      */current | */previous) own_prefix="${here%/*}" ;;
+      */releases/*) own_prefix="${here%/releases/*}" ;;
+    esac
+    [ -z "$own_prefix" ] || [ -L "$own_prefix/current" ] || own_prefix=""
+  fi
+  try_conf() {
+    # try_conf <settings directory>: takes its install.conf when it describes this install
+    [ -z "$conf" ] && [ -n "$1" ] || return 0
+    for _tc in "$1/install.conf" "$1/uninstalled.conf"; do
+      [ -f "$_tc" ] || continue
+      conf="$_tc"
+      if is_given etc || [ -z "$own_prefix" ] || [ "$(real_dir "$(conf_get PREFIX)")" = "$(real_dir "$own_prefix")" ]; then
+        return 0
+      fi
+      other_conf="$_tc"
+      conf=""
+    done
+  }
+  # The settings directory a command wrapper or a unit names.
+  named_etc() {
+    [ -f "$1" ] || return 0
+    _ne="$(sed -n -e "s/^export VIBEM_INSTALL_CONF='\(.*\)'\$/\1/p" -e "s/^if \[ -r '\([^']*\)' \].*/\1/p" \
+      -e 's/^EnvironmentFile=//p' "$1" 2>/dev/null | head -n1)"
+    [ -z "$_ne" ] || dirname "$_ne"
+  }
+  try_conf "$etc"
+  if ! is_given etc; then
+    try_conf "$(named_etc "$bin/vibem")"
+    for u in $units; do
+      if [ "$mac" = 1 ]; then
+        _pl="$unitdir/$(mac_label "$u").plist"
+        [ -f "$_pl" ] || continue
+        # The job's program is the command wrapper, <bin>/vibem-master or <bin>/vibem-node.
+        try_conf "$(named_etc "$(sed -n 's#.*<string>\(/.*/vibem-[a-z]*\)</string>.*#\1#p' "$_pl" | head -n1)")"
+      else
+        try_conf "$(named_etc "$unitdir/$u.service")"
+      fi
+    done
+  fi
+  if [ -n "$conf" ]; then
+    etc="$(dirname "$conf")"
+    # conf_path <option> <key> <default>: the option, else the path in install.conf
+    conf_path() {
+      _cp="$(conf_get "$2")"
+      if is_given "$1" || [ -z "$_cp" ]; then _cp="$3"; fi
+      printf '%s\n' "$_cp"
+    }
+    prefix="$(conf_path prefix PREFIX "$prefix")"
+    data="$(conf_path data DATA "$data")"
+    bin="$(conf_path bin BIN "$bin")"
+    unitdir="$(conf_path unitdir UNITDIR "$unitdir")"
+  elif [ -n "$other_conf" ]; then
+    die "$other_conf belongs to another install, not to the one in $own_prefix: give that one's settings directory with --etc <dir>"
+  else
+    [ -z "$own_prefix" ] || prefix="$own_prefix"
+    echo "note: no install.conf in $etc: removing from $prefix, $data, $etc, $bin and $unitdir;" \
+      "an install elsewhere needs its --etc <dir> (or --prefix, --data, --bin)"
+  fi
+  for d in "$prefix" "$data" "$etc" "$bin" "$unitdir"; do
+    case "$d" in /*) ;; *) die "not an absolute path: '$d' (give --prefix, --data, --etc and --bin with absolute paths)" ;; esac
+  done
+  failed=0
+  # Removes one thing the installer or the services made.
+  remove() {
+    if [ -L "$1" ] && [ -d "$1" ]; then echo "note: $1 is a link; what it points to stays: $(readlink "$1")"; fi
+    rm -rf "$1" || { echo "warning: could not remove all of $1" >&2; failed=1; }
+  }
+  # Removes a directory once it is empty; one with anything else in it stays and is named.
+  remove_empty() {
+    [ -d "$1" ] || return 0
+    rmdir "$1" 2>/dev/null && return 0
+    _re="$(ls -A "$1" 2>/dev/null | head -n 10 | tr '\n' ' ')"
+    [ -z "$_re" ] || echo "kept $1: it still holds ${_re% }"
+  }
+  # The role says which data directories are this install's.
+  inst_role=""
+  if [ -n "$conf" ]; then inst_role="$(conf_get ROLE)"; fi
+  if [ -z "$inst_role" ] && [ ! -f "$etc/vibemachine.env" ] && [ -f "$etc/vibemachine-node.env" ]; then inst_role=node; fi
+
   # A service user this install created goes with --purge (VM-670); a user that existed before is never removed.
   created_user=""
   created_run_user=""
-  if [ -f "$etc/install.conf" ] && [ "$(sed -n 's/^VIBEM_INSTALL_USER_CREATED=//p' "$etc/install.conf" | head -n1)" = 1 ]; then
-    created_user="$(sed -n 's/^VIBEM_INSTALL_USER=//p' "$etc/install.conf" | head -n1)"
-  fi
-  if [ -f "$etc/install.conf" ]; then
-    created_run_user="$(sed -n 's/^VIBEM_INSTALL_RUN_USER_CREATED=//p' "$etc/install.conf" | head -n1)"
+  if [ -n "$conf" ]; then
+    if [ "$(conf_get USER_CREATED)" = 1 ]; then created_user="$(conf_get USER)"; fi
+    created_run_user="$(conf_get RUN_USER_CREATED)"
   fi
   for u in $units; do
     if [ "$mac" = 1 ]; then
@@ -237,10 +332,40 @@ if [ "$uninstall" = 1 ]; then
     # Only our own wrappers.
     if [ -f "$bin/$c" ] && grep -q 'VibeMachine native install' "$bin/$c" 2>/dev/null; then rm -f "$bin/$c"; fi
   done
-  rm -rf "$prefix"
-  rm -f "$etc/install.conf"
-  if [ "$purge" = 1 ]; then
-    rm -rf "$data" "$etc"
+  # The app: what install.sh and self-update made in <prefix>, by name (VM-2371: it may hold other files, or the data).
+  remove "$prefix/releases"
+  for l in current previous current.new previous.new; do
+    if [ -L "$prefix/$l" ]; then rm -f "$prefix/$l"; fi
+  done
+  if [ "$purge" = 0 ]; then
+    remove_empty "$prefix"
+    # The paths stay on record for a later --purge, under a name that no longer says "installed here".
+    if [ "$conf" = "$etc/install.conf" ]; then mv -f "$conf" "$etc/uninstalled.conf"; fi
+  else
+    # Data that the settings file puts elsewhere was moved there by hand: named, not removed.
+    for f in "$etc/vibemachine.env" "$etc/vibemachine-node.env"; do
+      [ -f "$f" ] || continue
+      for d in $(sed -n -e 's/^VIBEM_DATA_DIR=//p' -e 's/^VIBEM_NODE_DATA=//p' "$f"); do
+        case "$d" in "$data"/*) ;; *) if [ -e "$d" ]; then echo "note: $f names $d, outside $data: it stays, remove it by hand"; fi ;; esac
+      done
+    done
+    if [ "$inst_role" != node ]; then remove "$data/master"; fi
+    remove "$data/node"
+    rm -f "$data/logs/vibemachine-master.log" "$data/logs/vibemachine-node.log"
+    if [ -d "$data/logs" ]; then rmdir "$data/logs" 2>/dev/null || true; fi
+    # <data> is the home of the service user this install created: what its programs keep in a home directory.
+    if [ -n "$created_user" ] && [ "$created_user" != root ]; then
+      for h in .cache .config .local .npm .docker .gitconfig Library; do
+        [ -e "$data/$h" ] || continue
+        if [ -n "$(find "$data/$h" -prune -user "$created_user" 2>/dev/null)" ]; then remove "$data/$h"; fi
+      done
+    fi
+    rm -f "$etc/vibemachine.env" "$etc/vibemachine-node.env" "$etc/install.conf" "$etc/uninstalled.conf"
+    # Twice: one of them may be inside another.
+    for _ in 1 2; do rmdir "$data" "$etc" "$prefix" 2>/dev/null || true; done
+    remove_empty "$data"
+    remove_empty "$etc"
+    remove_empty "$prefix"
     # macOS: the hidden users this install created (the service user, the host-run user vibem).
     if [ "$mac" = 1 ]; then
       for cu in $created_user $created_run_user; do
@@ -270,6 +395,9 @@ if [ "$uninstall" = 1 ]; then
         echo "warning: could not remove the system user $created_user (userdel $created_user)" >&2
       fi
     fi
+  fi
+  [ "$failed" = 0 ] || die "VibeMachine was not removed completely (see the warnings above)"
+  if [ "$purge" = 1 ]; then
     echo "VibeMachine removed with its data and settings."
   else
     echo "VibeMachine removed; data in $data and settings in $etc were kept (--purge removes them)."
@@ -573,6 +701,7 @@ VIBEM_INSTALL_OS=$this_os
 VIBEM_INSTALL_RUN_USER_CREATED=$run_user_created
 EOF
 chmod 0644 "$etc/install.conf"
+rm -f "$etc/uninstalled.conf"
 
 # ── Commands ────────────────────────────────────────────────────────────────
 mkdir -p "$bin"

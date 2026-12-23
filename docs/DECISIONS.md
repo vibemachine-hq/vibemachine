@@ -6473,3 +6473,12 @@ VM-1278 left the master's own cordons (`protocol_mismatch`, node updates) out of
 flap. That also kept the runs of such a node `running` until it was back. The status still stays `cordoned`, but the runs
 are lost 10 minutes after the last heartbeat, as on any silent node. A refused node that updates itself (VM-2320) within
 that time keeps its sessions; one that takes longer has them stopped when it is back.
+
+### 2026-12-23 — The native uninstaller removes by name, from the paths of install.conf (VM-2371)
+
+It deleted the whole `--prefix`, `--data` and `--etc` directories, but only the default ones unless the options were
+repeated. It now reads the install's `install.conf` and removes only what the installer and the services made there. An
+`--uninstall` without `--purge` renames that file to `uninstalled.conf`: a later `--purge` finds the data, and `--update`
+does not take the machine for an installed one. In `<data>`, the service user's home, only known entries (`.cache`,
+`.config`, …) owned by a user the installer created go; anything else stays and is named. Settings that belong to
+another install are refused.
