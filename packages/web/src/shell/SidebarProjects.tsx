@@ -31,6 +31,7 @@ import { openInboxByProject } from '../lib/inbox.js';
 import { LONG_PRESS_MS, TOUCH_SLOP, usePointerDrag } from '../ui/dnd.js';
 import { recentProjects, usePins, usePreferences } from '../ui/pins.js';
 import { LATEST_RUNS_KEY, latestRunPerProject, useProjects } from '../ui/projects.js';
+import { SHORT_QUERY, useMediaQuery } from '../ui/media.js';
 import { useKitMode } from '../ui/simple.js';
 import { badgeText } from './nav.js';
 import { useBackCloses } from '../ui/backClose.js';
@@ -40,11 +41,13 @@ export const SIDEBAR_PROJECTS = 6;
 /** Height of one sidebar row (34 px + 2 px gap) and of a group heading (with its gap). */
 const ROW_PX = 36;
 const HEADING_PX = 40;
+/** The same on a low window (`short:` classes, VM-2740): 28 px + 2 px, and the closer heading. */
+const SHORT_PX = { row: 30, heading: 31 };
 
 export function navClass(active: boolean, rail: boolean): string {
   return [
     'relative flex items-center gap-2.5 rounded-md text-start',
-    rail ? 'h-10 w-10 justify-center' : 'h-[34px] w-full px-2.5 max-md:h-11',
+    rail ? 'h-10 w-10 justify-center' : 'h-[34px] w-full px-2.5 max-md:h-11 short:h-7',
     active ? 'bg-s3 font-semibold text-tx' : 'text-tx2 hover:bg-s2 hover:text-tx',
   ].join(' ');
 }
@@ -86,9 +89,10 @@ export function sidebarLimit(
   total: number,
   max = SIDEBAR_PROJECTS,
   headings = 1,
+  px: { row: number; heading: number } = { row: ROW_PX, heading: HEADING_PX },
 ): number {
   if (space <= 0) return max;
-  const rows = Math.floor((space - fixed * ROW_PX - headings * HEADING_PX) / ROW_PX);
+  const rows = Math.floor((space - fixed * px.row - headings * px.heading) / px.row);
   if (total <= Math.min(rows, max)) return max;
   return Math.max(1, Math.min(max, rows - 1));
 }
@@ -303,6 +307,7 @@ export function SidebarProjects({
   const simple = useKitMode() === 'simple';
   const inbox = useOpenInboxByProject();
   const pins = usePins();
+  const short = useMediaQuery(SHORT_QUERY);
   // Read once per page load (task VM-47): clicking projects in the sidebar must not reorder it under the pointer.
   const [recent] = useState(() => recentProjects());
   const [menu, setMenu] = useState<MenuState | null>(null);
@@ -351,7 +356,14 @@ export function SidebarProjects({
   const unpinnedTotal = projects.data.filter(
     (p) => (p.status === 'active' || p.status === 'paused') && !pinnedIds.has(p.id),
   ).length;
-  const limit = sidebarLimit(space, fixed + pinned.length, unpinnedTotal, SIDEBAR_PROJECTS, pinned.length ? 2 : 1);
+  const limit = sidebarLimit(
+    space,
+    fixed + pinned.length,
+    unpinnedTotal,
+    SIDEBAR_PROJECTS,
+    pinned.length ? 2 : 1,
+    short ? SHORT_PX : undefined,
+  );
   const { items: list, total } = sidebarProjects(projects.data, runs.data, limit, open, opts);
   const isActive = (slug: string) => {
     const to = projectHref(slug);
@@ -563,7 +575,10 @@ export function SidebarProjects({
   };
 
   const heading = (text: string) => (
-    <li className="px-2.5 pt-4 pb-1.5 text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase" aria-hidden="true">
+    <li
+      className="px-2.5 pt-4 pb-1.5 text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase short:pt-2 short:pb-1"
+      aria-hidden="true"
+    >
       {text}
     </li>
   );
@@ -572,7 +587,7 @@ export function SidebarProjects({
       key="slot"
       data-testid="pin-slot"
       aria-hidden="true"
-      className="h-[34px] rounded-md border border-dashed border-ac/60 bg-ac/10"
+      className="h-[34px] rounded-md border border-dashed short:h-7 border-ac/60 bg-ac/10"
     />
   );
   const pinnedGroup = pinned.length ? (

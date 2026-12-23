@@ -4867,7 +4867,7 @@ then shows "Cannot reach the master"); hashed `/assets/*` cache-first (newest 12
 with a file extension) stale-while-revalidate. Anything else — app paths fetched as data, `only-if-cached` and range
 requests — the worker does not answer at all, and an answer it cannot serve falls back to the network (VM-2177).
 Transcripts kept live from the events socket (runs, controller chats) read again what they missed after a reconnect
-and on every poll while the socket is refused; their bar shows a "reconnecting"/"polling" mark meanwhile (VM-2177). "Install app" appears in the sidebar footer / phone More page while the browser offers it;
+and on every poll while the socket is refused; their bar shows a "reconnecting"/"polling" mark meanwhile (VM-2177). "Install app" appears in the sidebar's bottom menu / phone More page while the browser offers it;
 Settings › About › App explains the state (installed, available, iOS Share → Add to Home Screen, needs HTTPS).
 **Share target (task VM-1780):** the manifest's `share_target` (POST `/share`, multipart: `title`, `text`, `url`,
 `files` of `image/*`) puts the installed app into the OS share sheet (Android Chrome and other Chromium browsers; iOS
@@ -7782,7 +7782,7 @@ same: **pinned projects** and the **interface mode** (simple / expert, VM-1779).
   and About (project settings: General, Repos & Git, Secrets, Danger zone), only the Basic keys, no Basic/Advanced
   switch, Advanced section or History & undo link. Expert mode shows everything. Hidden pages still open by link (a
   hidden tab, view or section stays listed while it is open; `?advanced=1` and `?setting=` links show the full view),
-  and Ctrl K still finds them. The switch ("Expert mode", a switch) sits next to the theme in the sidebar footer, the
+  and Ctrl K still finds them. The switch ("Expert mode", a switch) sits next to the theme in the sidebar's bottom menu, the
   phone's ⋮ menu and More. A new install starts simple; the data migration `VM-1779-ui-mode` stores `expert` for an
   install from before it (one with a project of its own) whose owner never chose. A master without the field (older
   builds) is shown in expert mode; the browser remembers the last mode it saw so a reload does not flash the other.

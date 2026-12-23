@@ -32,6 +32,12 @@ export const FRAME_QUERY = '(max-width: 767px), (pointer: coarse) and (max-heigh
  */
 export const LANDSCAPE_QUERY = '(min-width: 768px) and (pointer: coarse) and (max-height: 499px)';
 
+/**
+ * A window as low as a small laptop's (VM-2740): the sidebar's rows are 28 px there, so every entry and some projects
+ * fit without scrolling. Mouse only: a finger needs the full rows.
+ */
+export const SHORT_QUERY = '(min-width: 768px) and (pointer: fine) and (max-height: 759px)';
+
 /** Whether the phone frame applies (see {@link FRAME_QUERY}). */
 export function usePhoneFrame(): boolean {
   return useMediaQuery(FRAME_QUERY);

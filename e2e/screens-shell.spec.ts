@@ -1724,15 +1724,23 @@ test('shell: activity, jobs, history and revert', { tag: '@smoke' }, async ({ pa
     async () => {
       await page.goto(`${base()}/`);
       await settle(page);
-      // No separate Activity or Jobs entries; one entry below the main list, above About.
+      // No separate Activity or Jobs entries; one entry between Usage and Settings (VM-2740).
       await expect(nav.getByRole('link', { name: 'Jobs', exact: true })).toHaveCount(0);
       await expect(nav.getByRole('link', { name: 'Activity', exact: true })).toHaveCount(0);
       const entry = nav.getByRole('link', { name: 'Activity · Jobs · History' });
-      const about = nav.getByRole('link', { name: /About/ }).first();
-      expect((await entry.boundingBox())!.y).toBeLessThan((await about.boundingBox())!.y);
-      expect((await entry.boundingBox())!.y).toBeGreaterThan(
-        (await nav.getByRole('link', { name: 'Settings', exact: true }).boundingBox())!.y,
-      );
+      const top = async (name: string) => (await nav.getByRole('link', { name, exact: true }).boundingBox())!.y;
+      expect((await entry.boundingBox())!.y).toBeGreaterThan(await top('Usage'));
+      expect((await entry.boundingBox())!.y).toBeLessThan(await top('Settings'));
+      // What is rarely used sits in one menu at the bottom; Escape closes it and gives the focus back.
+      const menuButton = nav.getByTestId('sidebar-menu-button');
+      await menuButton.click();
+      const menu = nav.getByRole('menu', { name: 'VibeMachine' });
+      await expect(menu.getByRole('menuitem', { name: 'About' })).toBeFocused();
+      await expect(menu.getByRole('menuitemcheckbox', { name: 'Expert mode' })).toBeVisible();
+      await expect(menu.getByRole('menuitem', { name: 'Sign out' })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(menu).toHaveCount(0);
+      await expect(menuButton).toBeFocused();
       await entry.click();
       await expect(page).toHaveURL(/\/activity$/);
       await expect(hub.getByRole('link', { name: 'Activity' })).toHaveAttribute('aria-current', 'page');
@@ -2203,7 +2211,7 @@ test('shell: pins and sidebar order', { tag: '@smoke' }, async ({ page, browser 
           await t.reload();
           await settle(t);
           const initial = t.locator('nav[aria-label="Main"] [data-pinned-rail]').first();
-          // At 768 px high the rail's nav list scrolls (VM-1943: the footer's Expert mode row pushed the pins below
+          // At 768 px high the rail's nav list scrolls (VM-1943: the pins may sit below
           // its fold): a touch at an off-screen initial's box lands on the footer, so bring it into view as a user would.
           await initial.scrollIntoViewIfNeeded();
           const ib = (await initial.boundingBox())!;
