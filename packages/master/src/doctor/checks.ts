@@ -6,6 +6,7 @@
  */
 import type { Account, DoctorAction, DoctorCheck, DoctorStatus, Node } from '@vibem/shared';
 import { plural } from '@vibem/shared/light';
+import { MANIFEST_FILE } from '../backups/snapshot.js';
 
 export interface DoctorFs {
   /** Size and free space of the filesystem holding `path`. */
@@ -14,6 +15,8 @@ export interface DoctorFs {
   stat(path: string): { mode: number; uid: number } | null;
   /** Files and subdirectories of a directory with their modification times (empty when it does not exist). */
   list(dir: string): { name: string; mtime_ms: number }[];
+  /** A text file's content, or null when it cannot be read. */
+  read(path: string): string | null;
 }
 
 export interface DoctorDeps {
@@ -211,14 +214,29 @@ const disk: DoctorCheckDef = {
   },
 };
 
+/** Whether the backup directory holds the database (a manifest without one: chosen parts only, VM-1530). */
+function holdsDatabase(fs: DoctorFs, path: string): boolean {
+  try {
+    return !!(JSON.parse(fs.read(`${path}/${MANIFEST_FILE}`) ?? 'null') as { db?: unknown } | null)?.db;
+  } catch {
+    return false;
+  }
+}
+
 const backups: DoctorCheckDef = {
   id: 'backups',
   title: 'Backups',
   run: ({ dataDir, backupsDir, backupSchedule, fs, now }) => {
     if (!dataDir || !fs) return [];
     const dir = backupsDir?.() ?? `${dataDir}/backups`;
-    // Full backups (task VM-6) and the database copies taken before migrations.
-    const files = fs.list(dir).filter((f) => /\.(db|sqlite3?)$/.test(f.name) || /^vibem-backup-[0-9TZ]+$/.test(f.name));
+    // Backups (task VM-6) and the database copies taken before migrations; only what holds the database counts, a
+    // master cannot be restored from the rest (VM-2384).
+    const found = fs.list(dir).filter((f) => /\.(db|sqlite3?)$/.test(f.name) || /^vibem-backup-[0-9TZ]+$/.test(f.name));
+    const files = found.filter((f) => !f.name.startsWith('vibem-backup-') || holdsDatabase(fs, `${dir}/${f.name}`));
+    const without = found.length - files.length;
+    const none = without
+      ? `no backup with the database in ${dir} yet (${without} without it)`
+      : `no backup in ${dir} yet`;
     const fix =
       'Take one now with `vibem backup` (or `vibem-master backup` in the master container); scheduled backups follow ' +
       'config `backups.interval_hours`. Keep a copy off the data disk (`backups.path`).';
@@ -234,14 +252,12 @@ const backups: DoctorCheckDef = {
       const hours = schedule?.interval_hours ?? null;
       const since = schedule ? (schedule.setup_at ? Date.parse(schedule.setup_at) : now()) : null;
       if (hours !== null && since !== null && now() - since < hours * HOUR)
-        return [
-          ok('backups', backups.title, `no backup in ${dir} yet; the first scheduled one is due within ${hours} h`),
-        ];
-      return [bad('warn', 'backups', backups.title, `no backup in ${dir} yet`, fix, take)];
+        return [ok('backups', backups.title, `${none}; the first scheduled one is due within ${hours} h`)];
+      return [bad('warn', 'backups', backups.title, none, fix, take)];
     }
     const newest = files.reduce((a, b) => (b.mtime_ms > a.mtime_ms ? b : a));
     const age = now() - newest.mtime_ms;
-    const detail = `newest backup ${newest.name}, ${ago(age)} old (${files.length} in total)`;
+    const detail = `newest backup ${newest.name}, ${ago(age)} old (${files.length} in total${without ? `, ${without} more without the database` : ''})`;
     if (age > BACKUP_MAX_AGE_DAYS * DAY) return [bad('warn', 'backups', backups.title, detail, fix, take)];
     return [ok('backups', backups.title, detail)];
   },

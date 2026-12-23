@@ -1199,7 +1199,7 @@ function build() {
     backups: obj({
       /** Hours between scheduled backups; null = none (`POST /backup` still works). */
       interval_hours: z.number().int().min(1).max(720).nullable(),
-      /** Newest backups kept; older ones are removed after each successful backup. */
+      /** Newest backups kept, those of chosen parts counted apart; older ones go after each successful backup. */
       keep: z.number().int().min(1).max(365),
       /** Absolute directory (as the master sees it) for backups; null = `<data dir>/backups`. */
       path: z

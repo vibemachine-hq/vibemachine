@@ -3951,7 +3951,7 @@
   "priority": "2",
   "where": "packages/master/src/push/channel-rows.ts:80-100 (channelView: ntfy keeps only server, topic and secret, not the auth method or user name; discord keeps no webhook_id; matrix keeps no room_id); used by packages/master/src/push/ntfy.ts:151-161 (config(): method `token`), push/discord.ts:77-87, push/matrix.ts:50-60, and by packages/master/src/inbox/master-down.ts:96 (the nodes' master-down alert: `Bearer <secret>`)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/chan-builtin-channel-ignores-row-config.test.ts"
+   "packages/master/src/push/channel-config.test.ts"
   ],
   "fail": "Two tests fail, the control (Discord with the whole webhook URL) passes. In both the Test of the same row passes first.\nntfy: AssertionError: expected 'ntfy answered 401: {\"error\":\"unauthorized\"}' to be 'delivered'\ndiscord: AssertionError: expected 'Discord is not set up: the secret must be a webhook URL (https://discord.com/api/webhooks/…) or a bot token with settings.channel_id' to be 'delivered'",
   "reach": "1. The owner adds ntfy on Integrations › Notifications with its URL, topic and a user name and password, the usual protection of a self-hosted ntfy; the dialog offers it, the adapter supports it. The name it suggests, `ntfy`, is the one of the built-in channel. 2. Test uses the row's own config (`Authorization: Basic`) and passes with the user's name. 3. A notification routed to `ntfy` does not go through that config: PushService calls NtfyChannel, which reads the row through channelView (server, topic, secret name) and builds a config with method `token`, so the password goes out as `Bearer <password>`. 4. The same row named `ntfy-phone` works, because IntegrationChannel uses the row's own config.",

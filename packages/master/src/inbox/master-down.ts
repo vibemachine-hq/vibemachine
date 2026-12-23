@@ -32,8 +32,8 @@ const BUILT_IN: ReadonlySet<string> = new Set(NOTIFICATION_CHANNELS);
 
 export interface WatchdogConfigSources {
   repos: Pick<Repositories, 'config'>;
-  /** ntfy server, topic and token while the channel is on (`NtfyChannel.configured`). */
-  ntfy: () => { server: string; topic: string; token: string | null } | null;
+  /** ntfy server, topic and `Authorization` header while the channel is on (`NtfyChannel.configured`). */
+  ntfy: () => { server: string; topic: string; authorization: string | null } | null;
   /** Bot token and chat while Telegram is on (`TelegramChannel.configured`). */
   telegram: () => { token: string; chatId: string } | null;
   /** VAPID keys, subject and the owner's subscriptions while web push is on and has devices. */
@@ -93,7 +93,7 @@ export function watchdogConfig(
         provider: 'ntfy',
         server: ntfy.server,
         topic: ntfy.topic,
-        authorization: ntfy.token ? `Bearer ${ntfy.token}` : null,
+        authorization: ntfy.authorization,
       });
     } else if (name === 'telegram' && telegram) {
       integrations.push({ name, provider: 'telegram', token: telegram.token, chat_id: telegram.chatId });
@@ -105,13 +105,26 @@ export function watchdogConfig(
   return {
     ...base,
     channels: {
-      ntfy: ntfy ? { server: ntfy.server, topic: ntfy.topic, token: ntfy.token } : null,
+      ntfy: ntfy ? legacyNtfy(ntfy) : null,
       telegram: telegram ? { token: telegram.token, chat_id: telegram.chatId } : null,
       webpush: webpush && webpush.subscriptions.length > 0 ? webpush : null,
     },
     integrations,
     withheld: null,
   };
+}
+
+/**
+ * The `channels.ntfy` slot of nodes before VM-1354, which send its token as Bearer: null for a Basic login, which the
+ * slot cannot carry (VM-2398; those nodes alert on their other channels and in their log).
+ */
+function legacyNtfy(n: {
+  server: string;
+  topic: string;
+  authorization: string | null;
+}): NodeWatchdogConfigMessage['channels']['ntfy'] {
+  const token = n.authorization === null ? null : /^Bearer (.+)$/.exec(n.authorization)?.[1];
+  return token === undefined ? null : { server: n.server, topic: n.topic, token };
 }
 
 /** What {@link watchdogTarget} needs of the integration service. */

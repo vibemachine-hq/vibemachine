@@ -6535,3 +6535,11 @@ Host, namespace and login now follow the provider of the row; only `oci` rows ar
 `registry` role refuses a row that lacks one of them instead of failing at the first image. GHCR without `owner` and
 without a login name is refused too: asking GitHub for the token's login at every use would make the setting depend on
 the network. A GitHub App row is refused: GHCR takes no installation tokens, and its secret is the App's private key.
+
+### 2026-12-23 — Backups of chosen parts have a retention of their own (VM-2384)
+
+`backups.keep` and the schedule counted every backup alike, so a daily copy of one part replaced the full ones. A backup
+now counts as a scheduled one only when it holds every part a scheduled one would take; the others are kept `keep` times
+again, apart. So up to twice `keep` directories may lie there. A guard keeps the newest backup of a part that no other
+kept one has: it covers a part that just appeared or a changed `backups.parts`, where older full backups count as
+partial. Parts switched off (transcripts, registry) are not guarded, or their large old copies would never go.
