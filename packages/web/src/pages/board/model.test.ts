@@ -34,6 +34,7 @@ import {
   duplicateCandidates,
   editTask,
   EMPTY_FORM,
+  formDirty,
   formOf,
   groupByStatus,
   legalActions,
@@ -337,6 +338,17 @@ describe('clear filters (task 336)', () => {
 });
 
 describe('task form (task 63)', () => {
+  it('formDirty: any changed field counts, only spaces do not (VM-2529)', () => {
+    expect(formDirty(EMPTY_FORM, { ...EMPTY_FORM })).toBe(false);
+    expect(formDirty(EMPTY_FORM, { ...EMPTY_FORM, description: ' \n' })).toBe(false);
+    expect(formDirty(EMPTY_FORM, { ...EMPTY_FORM, title: 'x' })).toBe(true);
+    expect(formDirty(EMPTY_FORM, { ...EMPTY_FORM, priority: 1 })).toBe(true);
+    const profile = { ...EMPTY_FORM.run_profile, model: 'm' };
+    expect(formDirty(EMPTY_FORM, { ...EMPTY_FORM, run_profile: profile })).toBe(true);
+    const edited = { ...EMPTY_FORM, title: 'Pay' };
+    expect(formDirty(edited, { ...edited, title: '' })).toBe(true);
+  });
+
   it('create body: trimmed title, acceptance lines, labels, keys; owner source', () => {
     const body = createBody({
       ...EMPTY_FORM,

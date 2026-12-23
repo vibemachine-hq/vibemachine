@@ -503,6 +503,8 @@ palette still jumps to Activity, Jobs and History by name.
 - Modals (dialogs, sheets, modal drawers, the phone task drawer; `ui/useModal.ts`, VM-2052): focus moves in when one
   opens, Tab and Shift+Tab stay inside, the page behind is `inert`, Escape closes only the top one, and focus returns
   to the control that opened it (the menu's button when the opener was a menu item).
+- Closing a form with unsaved input (Escape, a click beside it, ✕, Cancel) asks "Discard …?" first: Keep editing /
+  Discard; an untouched form closes at once (`useDiscardGuard`, `pages/DiscardGuard.tsx`; New/Edit task, VM-2529).
 - Numbers, ids, paths, commands, token counts always mono.
 - Entity values are links (VM-2156): a node, account, project, task, run, milestone, pipeline, job, inbox item, … shown
   anywhere (cards, detail views, table cells) renders through `EntityLink` (`ui/EntityLink.tsx`): a real href to its
