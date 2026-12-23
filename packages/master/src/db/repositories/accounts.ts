@@ -46,6 +46,9 @@ export function freeAccountColor(used: readonly number[]): number {
 
 export type AccountUpdate = Partial<Omit<Account, 'id' | 'provider'>>;
 
+/** What the master measures or observes on an account while it is used: telemetry, not edits. */
+export type AccountTelemetry = Pick<AccountUpdate, 'usage_windows' | 'provider_limits' | 'checked_at' | 'node_states'>;
+
 export function accountRepository({ db, newId }: RepoContext) {
   return {
     create(input: AccountInput): Account {
@@ -107,6 +110,17 @@ export function accountRepository({ db, newId }: RepoContext) {
         .where(eq(accounts.id, id))
         .returning()
         .get();
+    },
+
+    /**
+     * Stores telemetry of an account in use (VM-2571): usage counters, provider limit windows, the last accepted
+     * login. Like node heartbeats these are not edits: `version` stays, so an owner's open edit (`If-Match`) does not
+     * turn stale with every turn of a run. State changes and owner actions use `update`.
+     */
+    record(id: string, patch: AccountTelemetry): Account | undefined {
+      const values = defined(patch);
+      if (!hasKeys(values)) return this.get(id);
+      return db.update(accounts).set(values).where(eq(accounts.id, id)).returning().get();
     },
 
     /** Runs of the account keep existing with `account_id = null`. */

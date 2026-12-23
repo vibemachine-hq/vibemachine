@@ -346,7 +346,7 @@ export class AccountService {
   markChecked(accountId: string, tested?: string): void {
     const account = this.opts.repos.accounts.get(accountId);
     if (!account || account.state === 'invalid' || this.replacedSince(account, tested)) return;
-    this.opts.repos.accounts.update(account.id, { checked_at: new Date(this.now()).toISOString() });
+    this.opts.repos.accounts.record(account.id, { checked_at: new Date(this.now()).toISOString() });
   }
 
   create(input: AccountCreate, actor: string, checked = false): Account {
@@ -372,7 +372,7 @@ export class AccountService {
         ...(input.color !== undefined ? { color: input.color } : {}),
       });
       const saved = checked
-        ? (this.opts.repos.accounts.update(account.id, { checked_at: new Date(this.now()).toISOString() }) ?? account)
+        ? (this.opts.repos.accounts.record(account.id, { checked_at: new Date(this.now()).toISOString() }) ?? account)
         : account;
       this.opts.events?.publish({
         type: 'account.created',
@@ -990,7 +990,7 @@ export class AccountService {
       const base = fresh ? { ...EMPTY_WINDOW, window_start: start } : w;
       return addTo(base, delta);
     };
-    this.opts.repos.accounts.update(accountId, {
+    this.opts.repos.accounts.record(accountId, {
       usage_windows: {
         five_hour: add(account.usage_windows.five_hour, USAGE_WINDOWS.five_hour.spanMs, 'five_hour'),
         weekly: add(account.usage_windows.weekly, USAGE_WINDOWS.weekly.spanMs, 'weekly'),
@@ -1070,7 +1070,7 @@ export class AccountService {
         moved = true;
       }
       if (moved) {
-        this.opts.repos.accounts.update(account.id, { usage_windows: next });
+        this.opts.repos.accounts.record(account.id, { usage_windows: next });
         changed.push(account.name);
       }
     }
@@ -1263,7 +1263,7 @@ export class AccountService {
     const byName = new Map((account.provider_limits?.windows ?? []).map((w) => [w.name, w]));
     for (const w of reported) byName.set(w.name, w);
     const providerLimits = { windows: [...byName.values()], updated_at: new Date(this.now()).toISOString() };
-    const updated = this.opts.repos.accounts.update(accountId, {
+    const updated = this.opts.repos.accounts.record(accountId, {
       provider_limits: providerLimits,
       ...this.realignedWindows(account, providerLimits),
     });
@@ -1312,7 +1312,7 @@ export class AccountService {
       }
       const current = account.node_states[nodeId];
       if (current?.state === 'invalid') return; // only a re-login clears a refusal
-      this.opts.repos.accounts.update(account.id, {
+      this.opts.repos.accounts.record(account.id, {
         node_states: {
           ...account.node_states,
           [nodeId]: {
@@ -1370,7 +1370,7 @@ export class AccountService {
 
   /**
    * A session authenticated: remember it for the node login (`last_ok_at`), or for a vault account its `checked_at`
-   * (VM-2189; once an hour at most, so every result does not bump the account's version).
+   * (VM-2189; once an hour at most).
    */
   private nodeLoginOk(run: Pick<Run, 'id' | 'account_id' | 'node_id'>): void {
     const account = this.opts.repos.accounts.get(run.account_id!);
@@ -1378,14 +1378,14 @@ export class AccountService {
     if (account.secret !== null) {
       const last = account.checked_at ? Date.parse(account.checked_at) : 0;
       if (account.state !== 'invalid' && this.now() - last > 3_600_000) {
-        this.opts.repos.accounts.update(account.id, { checked_at: new Date(this.now()).toISOString() });
+        this.opts.repos.accounts.record(account.id, { checked_at: new Date(this.now()).toISOString() });
       }
       return;
     }
     if (!run.node_id) return;
     const current = account.node_states[run.node_id];
     if (current?.state === 'invalid') return; // a stale result must not hide a refusal; re-login clears it
-    this.opts.repos.accounts.update(account.id, {
+    this.opts.repos.accounts.record(account.id, {
       node_states: {
         ...account.node_states,
         [run.node_id]: { state: 'ok', reason: null, invalid_at: null, last_ok_at: new Date(this.now()).toISOString() },
