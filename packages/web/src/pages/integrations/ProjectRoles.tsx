@@ -124,12 +124,12 @@ export function RoleRow({
   const current = projectSet ? namesOf(configValue(rows, editing, path)) : [];
   // A name the project holds that is no longer offered (disabled, removed) stays visible so it can be cleared.
   const shown = [...new Set([...options, ...current])];
-  const useDefault = () => {
+  const backToDefault = () => {
     if (pending) editing.undo(path);
     if (row?.source === 'project') editing.edit(path, { kind: 'reset' });
   };
   const set = (names: string[]) => {
-    if (names.length === 0 && r.multiple) return useDefault();
+    if (names.length === 0 && r.multiple) return backToDefault();
     const value = r.multiple ? names : (names[0] ?? null);
     if (stagesOverride(row, value)) editing.edit(path, { kind: 'set', value });
     else editing.undo(path);
@@ -170,7 +170,7 @@ export function RoleRow({
           <fieldset className="flex min-w-0 flex-col gap-1">
             <legend className="sr-only">{`${label} for this project`}</legend>
             <label className="flex items-center gap-2 text-[13px] max-md:min-h-11">
-              <input type="checkbox" checked={!projectSet} disabled={busy} onChange={useDefault} />
+              <input type="checkbox" checked={!projectSet} disabled={busy} onChange={backToDefault} />
               Use the default
             </label>
             {shown.map((n) => (
@@ -194,7 +194,7 @@ export function RoleRow({
             className="h-9 w-full max-w-sm min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx max-md:h-11"
             value={projectSet ? (current[0] ?? '') : ''}
             disabled={busy}
-            onChange={(e) => (e.target.value ? set([e.target.value]) : useDefault())}
+            onChange={(e) => (e.target.value ? set([e.target.value]) : backToDefault())}
           >
             <option value="">Use the default</option>
             {shown.map((n) => (

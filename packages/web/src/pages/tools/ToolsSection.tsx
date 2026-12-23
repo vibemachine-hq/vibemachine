@@ -17,7 +17,7 @@ import { Card, CardHeader, Chip, ErrorLine, Note, Pill, SCROLL_FADE } from '../.
 import { useProjects } from '../../ui/projects.js';
 import { NoReadyNode } from '../NoReadyNode.js';
 import { Button, INPUT, Segmented, Tag, Toggle } from '../controls.js';
-import { configValue, recordValue, stageRecord, stageValue } from '../settings/GeneralSettings.js';
+import { configValue, recordValue, stageList, stageRecord } from '../settings/GeneralSettings.js';
 import { AdvancedNix } from './AdvancedNix.js';
 import { HeldUpdates, useHeldUpdates } from './HeldUpdates.js';
 import {
@@ -286,7 +286,7 @@ function CatalogCard({
   const every = tools.filter((t) => wanted(t.name));
   const total = every.reduce((sum, t) => sum + t.size_mb, 0);
   const toggle = (name: string, next: boolean) =>
-    stageValue(
+    stageList(
       rows,
       editing,
       'tools.preinstall',

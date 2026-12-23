@@ -316,7 +316,7 @@ function ProjectView({
             <BoardTab project={project} />
           )
         ) : tab.path === 'memory' ? (
-          <MemoryPage project={project} />
+          <MemoryPage key={project.id} project={project} />
         ) : tab.path === 'workbench' ? (
           <WorkbenchPage project={project} sub={rest.split('/')[1]} />
         ) : tab.path === 'settings' ? (

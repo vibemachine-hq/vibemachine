@@ -366,6 +366,7 @@ function RemoveMachineDialog({ probe, onClose }: { probe: Probe; onClose: () => 
             <input
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
+              data-discard-ok
               aria-label="Machine name to confirm"
               className="h-10 rounded-md border border-bd bg-bg px-3 text-[13px] text-tx"
             />

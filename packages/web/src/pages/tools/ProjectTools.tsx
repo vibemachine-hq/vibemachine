@@ -14,7 +14,7 @@ import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { Card, CardHeader, Chip, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
 import { Button, INPUT, Segmented, Tag } from '../controls.js';
-import { configValue, recordValue, stageValue } from '../settings/GeneralSettings.js';
+import { configValue, recordValue, stageList, stageValue } from '../settings/GeneralSettings.js';
 import {
   AGENT_POLICY_HINT,
   AGENT_POLICY_LABEL,
@@ -77,7 +77,7 @@ export function ProjectTools({
   const policy = configValue(rows, editing, 'tools.agent_policy') as string | null | undefined;
   const policyRow = rows.find((r) => r.path === 'tools.agent_policy');
   const tools = catalog.data?.tools ?? [];
-  const set = (next: string[]) => stageValue(rows, editing, 'tools.project', next);
+  const set = (next: string[]) => stageList(rows, editing, 'tools.project', next);
   const added = (t: CatalogTool) => list.includes(t.name) || (t.source === 'nix' && list.includes(`nix:${t.package}`));
   const q = text.trim().toLowerCase();
   const shown = tools.filter((t) => {
