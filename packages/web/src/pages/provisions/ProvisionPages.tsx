@@ -30,7 +30,7 @@ import { ago } from '../../ui/format.js';
 import { forceableOf, StartAnyway } from '../../ui/StartAnyway.js';
 import { Card, CardHeader, ErrorLine, Note, Pill, RefreshError, type Tone } from '../../ui/kit.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
-import { Button, Dialog } from '../controls.js';
+import { Button, ConfirmDialog, Dialog } from '../controls.js';
 
 export const PROVISION_KEYS = {
   sessions: ['provisions', 'list'] as const,
@@ -189,8 +189,12 @@ export function ProvisionsCard() {
   const [removing, setRemoving] = useState<Probe | null>(null);
   const clear = useMutation({
     mutationFn: () => api.ops.clearProvisions({ body: {} }),
-    onSuccess: invalidate,
+    onSuccess: () => {
+      setClearing(false);
+      invalidate();
+    },
   });
+  const [clearing, setClearing] = useState(false);
   // A failed refresh keeps the last list, with its open dialog (VM-2568).
   if (probes.error && !probes.data) return <Note tone="red">{errorMessage(probes.error)}</Note>;
   const list = probes.data ?? [];
@@ -207,8 +211,10 @@ export function ProvisionsCard() {
               <button
                 type="button"
                 className="text-[12px] text-ac hover:underline disabled:opacity-50"
-                disabled={clear.isPending}
-                onClick={() => clear.mutate()}
+                onClick={() => {
+                  clear.reset();
+                  setClearing(true);
+                }}
                 title="Delete the cancelled and failed provisioning sessions"
               >
                 Clear {clearable} ended
@@ -220,7 +226,18 @@ export function ProvisionsCard() {
       />
       {probes.error ? <Note tone="red">{`Could not refresh: ${errorMessage(probes.error)}`}</Note> : null}
       {start.error ? <Note tone="red">{errorMessage(start.error)}</Note> : null}
-      {clear.error ? <Note tone="red">{errorMessage(clear.error)}</Note> : null}
+      {clearing ? (
+        <ConfirmDialog
+          title="Delete ended sessions?"
+          action="Delete"
+          pending={clear.isPending}
+          error={clear.error}
+          onConfirm={() => clear.mutate()}
+          onClose={() => setClearing(false)}
+        >
+          {`The records of ${clearable === 1 ? '1 cancelled or failed provisioning session' : `${clearable} cancelled and failed provisioning sessions`} are deleted for good, with their plans and reports.`}
+        </ConfirmDialog>
+      ) : null}
       {removing ? <RemoveMachineDialog probe={removing} onClose={() => setRemoving(null)} /> : null}
       <ul className="divide-y divide-bd">
         {list.map((p) => {
@@ -563,6 +580,7 @@ function Header({ session: s }: { session: ProvisionSessionDetail }) {
   });
   // An ended session's record goes (task VM-182); back to the Nodes page.
   const navigate = useNavigate();
+  const [deleting, setDeleting] = useState(false);
   const del = useMutation({
     mutationFn: () => api.ops.deleteProvision({ params: { id: s.id } }),
     onSuccess: () => {
@@ -594,12 +612,31 @@ function Header({ session: s }: { session: ProvisionSessionDetail }) {
         </div>
       ) : (
         <div className="ml-auto">
-          <Button kind="danger" disabled={del.isPending} onClick={() => del.mutate()}>
+          <Button
+            kind="danger"
+            onClick={() => {
+              del.reset();
+              setDeleting(true);
+            }}
+          >
             Delete
           </Button>
         </div>
       )}
-      {del.error ? <Note tone="red">{errorMessage(del.error)}</Note> : null}
+      {deleting ? (
+        <ConfirmDialog
+          title="Delete provisioning session?"
+          action="Delete"
+          pending={del.isPending}
+          error={del.error}
+          onConfirm={() => del.mutate()}
+          onClose={() => setDeleting(false)}
+        >
+          {'The record of provisioning '}
+          <b className="text-tx">{s.probe_name}</b>
+          {`, started ${ago(s.created_at)}, is deleted for good, with its plan and report. The machine itself is not touched.`}
+        </ConfirmDialog>
+      ) : null}
       {confirm ? (
         <Dialog
           title="Cancel provisioning?"
