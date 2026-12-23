@@ -6742,7 +6742,7 @@
   "evidence": "none",
   "regression_of": "",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/apix-review-text-approves.test.ts"
+   "packages/master/test/owner-review-answer.test.ts"
   ],
   "verdict": "confirmed",
   "verification": "I ran the test: both ways to answer with a text alone mark the task done, with no attempt counted and the text nowhere on the task; the control with Reject and the same text passes. I read the code that applies the answer: a text without an option counts as the card's default, and both places that create the card set Approve as that default. The comment above that line and docs/API.md both say that anything but Approve sends the task back. Objections tried: the web page itself sends a note only together with a button, so an owner who types there is safe; the command line and the API accept a text alone, and the Apply button of a suggestion sends only the text when the suggestion names no option. The Telegram channel already refuses such a reply with a comment naming this very effect, so it is not wanted. Design reviews and owner checks in the same function read a text alone as a refusal. No task describes it."

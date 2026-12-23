@@ -400,7 +400,7 @@ export class TelegramChannel {
     if (item.type === 'approval') {
       if (!approvalsAllowed(notificationSettings(this.deps.repos), 'telegram'))
         return 'Approvals are answered in VibeMachine.';
-      // A text reply has no option: for an owner review it would count as the default (approve).
+      // A text reply has no option: an owner review would read it as a rejection, a gated approval has no use for it.
       if (input.option === undefined) return 'Answer an approval with its buttons.';
     }
     if (item.status !== 'open') return `Already ${item.status}.`;
