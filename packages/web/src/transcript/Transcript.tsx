@@ -152,7 +152,7 @@ export function RunTranscript({
   lean?: boolean;
   /**
    * The run's node stopped reporting (VM-1233): the transcript stays subscribed (it catches up once the node is back),
-   * but the toolbar shows a still "node offline" mark instead of the pulsing "live" dot.
+   * but the toolbar drops the pulsing "live" dot; the run page's header says that the node is offline (VM-2743).
    */
   offline?: boolean;
   boxed?: boolean;
@@ -280,11 +280,7 @@ function TranscriptToolbar({
     >
       <span className="size-1.5 rounded-full bg-yellow" aria-hidden="true" /> {mark}
     </span>
-  ) : !live ? null : offline ? (
-    <span className="inline-flex items-center gap-1 text-red" data-testid="transcript-offline">
-      <span className="size-1.5 rounded-full bg-red" aria-hidden="true" /> node offline
-    </span>
-  ) : (
+  ) : !live || offline ? null : (
     <span className="inline-flex items-center gap-1 text-green">
       <span className="size-1.5 animate-pulse rounded-full bg-green" aria-hidden="true" /> live
     </span>
@@ -399,19 +395,8 @@ function TranscriptToolbar({
           Expand all tool calls
         </Chip>
       </div>
-      <p className="flex flex-wrap items-center gap-x-2 font-mono text-[12px] text-tx3">
-        {liveDot}
-        <span>{counted}</span>
-        {/* The groups wrap separately; a separator keeps "0 tools · 0 in" readable on one line (task 398). Phones put
-            the usage on a line of its own, never starting with a separator (VM-623). */}
-        <span className="flex flex-wrap gap-x-2 max-md:basis-full">
-          <span className="max-md:hidden" aria-hidden="true">
-            ·
-          </span>
-          <span title="input / output tokens (cache read + write)">{usage}</span>
-          {stats.cost !== null ? <span>{`· ${usd(stats.cost)}`}</span> : null}
-        </span>
-      </p>
+      {/* No message or token counts (VM-2743): the chips count, usage stands under each turn. */}
+      {liveDot ? <p className="flex items-center font-mono text-[12px] text-tx3">{liveDot}</p> : null}
     </div>
   );
 }
@@ -481,7 +466,7 @@ export function TranscriptView({
   blocks: readonly Block[];
   /**
    * Simple mode's run page (VM-2201): no session line or per-turn usage rows, tool calls collapsed (Expand all does
-   * not apply), and the toolbar without the Tools chip, Expand all and the msg / tool / token stats.
+   * not apply), and the toolbar without the Tools chip and Expand all.
    */
   lean?: boolean;
   /**
@@ -492,7 +477,7 @@ export function TranscriptView({
   /** The session's stats whenever they change (the chat's ⋯ menu shows them in simple mode). */
   onStats?: (stats: TranscriptStats) => void;
   live?: boolean;
-  /** Live, but the run's node does not report (VM-1233): the toolbar says "node offline" instead of pulsing "live". */
+  /** Live, but the run's node does not report (VM-1233): the toolbar shows no "live" dot. */
   offline?: boolean;
   /** The empty text of an ended run without a transcript (default "This run has no transcript."). */
   empty?: ReactNode;

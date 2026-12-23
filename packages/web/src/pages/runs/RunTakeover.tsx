@@ -27,15 +27,29 @@ export function isTakenOver(run: Pick<Run, 'status' | 'takeover'>): boolean {
   return run.takeover && ['starting', 'running', 'idle'].includes(run.status);
 }
 
-export function TakeoverButton({ run }: { run: Run }) {
+/** `link`: in the read-only banner's sentence (VM-2743); the header has the button. */
+export function TakeoverButton({ run, link = false }: { run: Run; link?: boolean }) {
   const [open, setOpen] = useState(false);
   const take = useRunAction<void>(run, () => api.ops.takeoverRun({ params: { id: run.id } }));
   return (
     <>
-      <Button onClick={() => setOpen(true)} title="Stop the agent and continue its session yourself">
-        <Hand size={13} aria-hidden="true" />
-        Take over
-      </Button>
+      {link ? (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          // Another name than the header's button, the visible words first (WCAG 2.5.3).
+          aria-label="Take over from the agent"
+          title="Stop the agent and continue its session yourself"
+          className="font-semibold text-blue hover:underline"
+        >
+          Take over
+        </button>
+      ) : (
+        <Button onClick={() => setOpen(true)} title="Stop the agent and continue its session yourself">
+          <Hand size={13} aria-hidden="true" />
+          Take over
+        </Button>
+      )}
       {open ? (
         <Dialog
           title={`Take over ${shortRun(run.id)}?`}

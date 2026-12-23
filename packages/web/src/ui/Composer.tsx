@@ -52,8 +52,8 @@ export interface ComposerProps {
   /** The send-keys and paste/drop hint (default on); simple mode's chat leaves it out (VM-2203), the note stays. */
   keysHint?: boolean;
   /**
-   * From `lg` the hint line stays on one line (VM-1235): the key hint is cut (the full text in its title), the note
-   * keeps its words. A full-height tool (the run page) gives that row to its transcript.
+   * From `lg` the hint line stays on one line (VM-1235) and holds the note or, without one, the key hint, never both
+   * (VM-2743; the title has the full text). A full-height tool (the run page) gives that row to its transcript.
    */
   oneLineHint?: boolean;
   /**
@@ -341,14 +341,7 @@ export function Composer({
           title={`${typeof note === 'string' ? `${note} · ` : ''}${composerHint(keys.hint, Boolean(pickers))}`}
           className="px-1 text-center text-[11px] text-tx3 max-md:hidden lg:flex lg:min-w-0 lg:justify-center lg:whitespace-nowrap"
         >
-          {note ? (
-            <span className="lg:max-w-full lg:shrink-0 lg:whitespace-normal">
-              {note}
-              {/* No-break spaces: a flex item drops its trailing space. */}
-              {'\u00a0·\u00a0'}
-            </span>
-          ) : null}
-          <span className="lg:min-w-0 lg:truncate">{composerHint(keys.hint, Boolean(pickers))}</span>
+          <span className="lg:min-w-0 lg:truncate">{note ?? composerHint(keys.hint, Boolean(pickers))}</span>
         </p>
       ) : (
         <p className="px-1 text-center text-[11px] text-tx3 max-md:hidden">

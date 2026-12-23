@@ -88,7 +88,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
   one line, cut with the full name as its title; no plain scheduler line — blockers, draining and pause points still
   show), and from `lg` the read-only banner sits at the top of the side column instead of above the transcript. From `lg` the
   run's `image` fact fills the rest of the first facts row (cut, the full reference in its title) and the steer
-  composer's hint keeps one line (the key hint cut, the note whole): the box keeps its room also with the red
+  composer's hint keeps one line (the note or the key hint, never both): the box keeps its room also with the red
   node-offline line in the header.
 - Everything is reachable by URL (`/projects/:slug/board?task=SM-312`), drawers included.
 - Live data via WS `/events`; new items fade in, never reorder under the cursor.
@@ -115,7 +115,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `ToolCallRow` | collapsed by default: status icon, tool name, one-line args (ellipsis), result summary (green/red), chevron; `vibem` calls use a orange diamond |
 | `DiffBlock` | mono, hunk header tx3, add/del backgrounds, collapsible per file |
 | `PromptRow` | first row of a run: "Prompt: harness dev v7 + rules + state + task · 9.8k tok", expandable |
-| `ReadOnlyBanner` | blue tint + lock icon on runs; explains Takeover |
+| `ReadOnlyBanner` | blue tint + lock icon on runs; one sentence, Take over as its link (VM-2743) |
 | `ResourceMeter` | label + 6 px bar + value (CPU blue, RAM teal, temperature green→yellow→red by threshold) |
 | `Sparkline` / `BarChart` | simple bars, no axes clutter; legend chips |
 | `Switch` | 34×20 toggle (checkbox semantics) — device expose/exclusive, MCP per mode |
@@ -276,7 +276,10 @@ No emoji in UI.
     (ready); there is no owner action back to the backlog, so dropping a ready card below it is refused.
   - The whole card opens the drawer (click, Enter/Space); the ⋮ menu and other nested controls keep their own
     behaviour and never start a drag. Lanes (task 114) stay a swimlane view of their own.
-- **Run** (`Run`): breadcrumb, mode + status pills, Terminal / Takeover (primary) / Stop (danger); meta line (node,
+- **Run** (`Run`): heading = the first task's key and title (a link to it, at most two lines), "+N more", the run id
+  small behind it; without a task the mode in words ("Controller session", VM-2743). One task is not repeated in a side
+  card, an offline node is said by the pill and the red line under the facts only, and the transcript toolbar holds no
+  counts besides the chips'. Mode + status pills, Terminal / Takeover (primary) / Stop (danger); meta line (node,
   account, model+effort, image digest, tokens in/out/cache); time bar; read-only banner; transcript; right panel:
   task, agent todo list, branches per repo, devices.
 - **Nodes** (`Nodes`): table (node, role, state, CPU, RAM, temp/throttle, runs, labels·taints, version); detail of

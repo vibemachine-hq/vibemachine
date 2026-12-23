@@ -205,8 +205,8 @@ test(
                 // The page is there before any "absent" check.
                 const tabs = main.getByRole('radiogroup', { name: 'Run view' });
                 await expect(tabs.getByRole('radio', { name: 'Transcript' })).toBeVisible();
-                // Header: simple leads with the task (key + title), expert with the run id; the plain mode word.
-                await expectShown(!expert, main.getByTestId('run-task-heading'), `task heading ${tag}`);
+                // Header: both modes lead with the task (key + title, VM-2743); the plain mode word.
+                await expect(main.getByTestId('run-task-heading'), `task heading ${tag}`).toBeVisible();
                 await expect(main.getByText(expert ? 'dev' : 'Build', { exact: true }).first()).toBeAttached();
                 if (isLive) {
                   await expectShown(expert, main.getByRole('link', { name: 'Terminal' }), `Terminal ${tag}`);
@@ -833,7 +833,8 @@ test(
         await settle(page);
         const header = page.locator('header').filter({ has: page.getByRole('link', { name: 'All runs' }) });
         const banner = page.getByTestId('read-only-banner');
-        await expect(banner).toContainText('or Take over to continue its session yourself');
+        await expect(banner).toContainText('A note below reaches the agent at its next turn.');
+        await expect(banner.getByRole('button', { name: 'Take over from the agent' })).toBeVisible();
         await expect(header.getByRole('button', { name: 'Take over' })).toBeVisible();
         // Blue tint (DESIGN §4): the banner's background, painted over the page, is bluish — not the grey s2 surface.
         const [r, g, b, a] = await banner.evaluate((el) => {
@@ -857,12 +858,12 @@ test(
         await expect(page.getByRole('button', { name: 'Kill' })).toBeVisible();
         await check(page, w, info, 'run-live-takeover');
 
-        // No session yet: no Take over button, and the banner says when it will be offered.
+        // No session yet: no Take over, in the header or in the banner.
         await page.goto(`${base()}/projects/sync-music/runs/${noSession.id}`);
         await settle(page);
         await expect(header.getByRole('button', { name: 'Take over' })).toHaveCount(0);
-        await expect(banner).toContainText('Take over becomes available once the agent session has started');
-        await expect(banner).not.toContainText('or Take over to continue');
+        await expect(banner).toBeVisible();
+        await expect(banner).not.toContainText('Take over');
         await check(page, w, info, 'run-readonly-banner-no-session');
       },
     );
@@ -2931,8 +2932,8 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
         /node pi5-master unreachable · last seen 7 min ago/,
       );
       await check(page, w, info, 'runs683-node-down');
-      // The run page (VM-1233): red "node offline" beside the status and the node line under the facts, a still
-      // "node offline" mark instead of the pulsing live dot, and steer text that says the note cannot reach the agent now.
+      // The run page (VM-1233, VM-2743): red "node offline" beside the status and the node line under the facts, no
+      // pulsing live dot, and under the note field that Send waits for the node.
       await page.goto(`${base()}/projects/sync-music/runs/${live.id}`);
       await settle(page);
       const runHeader = page.locator('header').filter({ has: page.getByRole('link', { name: 'All runs' }) });
@@ -2940,10 +2941,8 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
       const line = runHeader.getByTestId('run-node-down-text');
       await expect(line).toContainText('node pi5-master unreachable · last seen 7 min ago');
       await expect(line).toHaveCSS('color', await color('var(--red)'));
-      await expect(page.getByTestId('transcript-offline')).toBeVisible();
       await expect(page.getByRole('region', { name: 'Transcript' }).locator('.animate-pulse')).toHaveCount(0);
-      await expect(page.getByTestId('read-only-banner')).toContainText('once node pi5-master reports again');
-      await expect(page.getByText('write the note now, Send works once the node reports again')).toBeVisible();
+      await expect(page.getByText('Write the note now, Send works once the node reports again')).toBeVisible();
       await check(page, w, info, 'run1233-node-down');
       expect(w.problems).toEqual([]);
     },

@@ -442,8 +442,6 @@ export interface RunViewParts {
   limitSource: boolean;
   /** The transcript without session, usage and tool-debugging controls. */
   leanTranscript: boolean;
-  /** The heading: the run's first task (simple) or its short id (expert). */
-  taskHeading: boolean;
 }
 
 export function runViewParts(mode: UiMode): RunViewParts {
@@ -455,7 +453,6 @@ export function runViewParts(mode: UiMode): RunViewParts {
     branches: expert,
     limitSource: expert,
     leanTranscript: !expert,
-    taskHeading: !expert,
   };
 }
 
