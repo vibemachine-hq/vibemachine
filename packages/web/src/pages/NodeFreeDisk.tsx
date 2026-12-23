@@ -24,7 +24,11 @@ type DiskUsage = NonNullable<NonNullable<Node['last_heartbeat']>['disk_usage']>;
 const STEPS: { step: GcStep; title: string; note: string }[] = [
   { step: 'nix_store', title: 'Unused Nix packages', note: 'No tool or project profile uses them any more.' },
   { step: 'dangling_image', title: 'Leftover images', note: 'Images without a name, left behind by newer builds.' },
-  { step: 'old_run_image', title: 'Old project images', note: 'The newest image of each project stays.' },
+  {
+    step: 'old_run_image',
+    title: 'Old images',
+    note: 'Of projects and of earlier VibeMachine releases. The newest of each stays.',
+  },
   {
     step: 'inactive_cache',
     title: 'Caches of inactive projects',
@@ -63,7 +67,7 @@ export function stillUsed(usage: DiskUsage | undefined, result: NodeDiskGcResult
   const gone = (...steps: GcStep[]) => sum(result.items.filter((i) => steps.includes(i.step)));
   const parts = [
     {
-      label: 'Images in use, or the newest of their project',
+      label: 'Images in use, or the newest of their kind',
       mb: usage.images_mb - gone('dangling_image', 'old_run_image'),
     },
     { label: 'Caches of active projects and shared caches', mb: usage.caches_mb - gone('inactive_cache') },

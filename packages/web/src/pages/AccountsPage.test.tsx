@@ -589,8 +589,8 @@ describe('AccountsPage in simple mode (VM-2205)', () => {
       seed: (c) => {
         c.setQueryData(PROJECTS_KEY, [{ id: 'P1', slug: 'shop', name: 'Shop' }]);
         c.setQueryData(NODES_KEYS.list, [
-          { id: '01N1', name: 'pi5' },
-          { id: '01N2', name: 'mini' },
+          { id: '01N1', name: 'pi5', status: 'ready' },
+          { id: '01N2', name: 'mini', status: 'unreachable' },
         ]);
         c.setQueryData(ACCOUNTS_KEYS.config, {
           layer: 'global',
@@ -692,6 +692,19 @@ describe('AccountsPage in simple mode (VM-2205)', () => {
     // Expert names the node in its Nodes column instead.
     expect(expert).not.toContain('login invalid on');
     expect(expert).toMatch(/pi5(<!-- -->)? ✕/);
+  });
+
+  it('names each machine whose login is invalid, with Re-login where it can log in (VM-2506)', () => {
+    const { simple, expert } = both([
+      account({ name: 'codex', nodes: ['01N1', '01N2'], node_states: { '01N1': invalid, '01N2': invalid } as never }),
+      account({ id: '01A2', name: 'fine', nodes: ['01N1'], node_states: {} }),
+    ]);
+    expect(simple).toContain('aria-label="Re-login codex on pi5"');
+    expect(simple).toContain('>mini<');
+    expect(simple).toContain('is unreachable: log in again once it is ready');
+    expect(simple).not.toContain('aria-label="Re-login codex on mini"');
+    expect(simple).not.toContain('Re-login fine');
+    expect(expert).not.toContain('aria-label="Re-login codex on pi5"');
   });
 });
 

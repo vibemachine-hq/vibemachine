@@ -87,7 +87,7 @@ describe('Free disk space dialog (VM-2822)', () => {
     const out = plan({ target_mb: GB, over_target: true });
     expect(view({ plan: out })).toContain('The target of 1.0 GB cannot be reached: 14 GB would stay in use.');
     expect(stillUsed(usage, out)).toEqual([
-      { label: 'Images in use, or the newest of their project', mb: 6 * GB },
+      { label: 'Images in use, or the newest of their kind', mb: 6 * GB },
       { label: 'Workspaces of projects that are not archived', mb: 4 * GB },
       { label: 'Caches of active projects and shared caches', mb: 3 * GB },
       { label: 'Files in containers', mb: GB },
