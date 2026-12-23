@@ -136,11 +136,13 @@ describe('DarwinHostRuntime (VM-2167)', () => {
       runId: '01RUNC',
       image: 'host',
       env: {},
-      argv: ['sh', '-c', 'trap "" INT; sleep 30 & sleep 30; wait'],
+      argv: ['sh', '-c', 'trap "" INT; echo ready; sleep 30 & sleep 30; wait'],
       cwd: root,
       labels: { 'vibem.run': '01RUNC' },
     });
     expect((await rt.list()).map((i) => [i.runId, i.state])).toEqual([['01RUNC', 'running']]);
+    // Not before the shell ignores SIGINT: an earlier one ends it gracefully with 130 (VM-2369).
+    expect((await long.output()[Symbol.asyncIterator]().next()).value).toBe('ready');
     const exit = await long.stop(200);
     expect(exit).toMatchObject({ killed: true, signal: 'SIGKILL', exitCode: 137 });
   });

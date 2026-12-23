@@ -2215,6 +2215,12 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
    The adoption state of a host run names its unit and the byte offsets of both files the transcript has
    (`cursor`); a re-adopting node reads on from there (no repeated lines) and keeps the unit's terminals (its user and
    workspace). The unit's state file keeps what `exec` needs (user, cwd, plain env; no secrets).
+   **What a session waits for (VM-2287):** the adoption state also has the background jobs and subagents still running,
+   the planned wake-up, whether the agent wrote its run summary, whether its stdin is closed already, and whether it is
+   in a turn it started itself; the owner's pause and changed CPU and memory limits, and those of the load shedder. A
+   re-adopted session that waits keeps its input open as before the restart; the longest hold for a job counts anew from
+   the take-over, and a wake-up that came while the agent was down counts as due then. A paused run stays paused until
+   Resume. Pause and limits are written at once, not with the next output.
    Not adopted, and reaped + salvaged as before: runs with an attached browser session (it lives in the node process),
    interactive sessions without a stdin relay (they resume from idle), runs of a runtime whose sessions are node
    child processes (the macOS host runtime), and runs whose container or unit is gone. The heartbeat lists the
@@ -2830,7 +2836,13 @@ dev|test|merge] [--global]`.
   is retried after 5 min; while the project is held for its daily budget the session waits (a resume is refused 409,
   VM-2029). A kept run counts as the project's active run for its own rules (one dev run or one per lane in direct
   mode, `max_dev_runs`, the pause-after-cycle drain) but holds no cluster or node slot while it waits; it resumes only
-  when `cluster.max_parallel_runs` and its node's `capacity.max_runs` leave room (VM-2035); a run no account could resume within 36 h ends `limited` as before (its tasks back to the
+  when `cluster.max_parallel_runs`, its node's `capacity.max_runs` and the project's own rules leave room (VM-2035). The
+  limit policy applies to a kept run as to one that ended `limited` (VM-2328): the `ask` question and the usage-limit
+  notice come when it is kept, and while the project may use the other provider (`fallback`, `wait` past `max_hours`, the
+  owner's answer), its own has no usable account and the other has one, the run **steps aside** (`stamps.limit_aside`,
+  checked at the keep and every resume tick): it no longer counts as the project's active run, so other work goes on
+  with the other provider, while its own tasks wait with its session (ending it would drop what it had not committed).
+  A run no account could resume within 36 h ends `limited` as before (its tasks back to the
   queue, what it pushed merged, the node drops the worktree), also one whose resumes keep failing (the first failed
   retry past 36 h ends it). The 36 h count from the keep stored on the run (`stamps.limit_kept_at`, VM-2030), so a
   master restart does not start them again; one whose node stays unreachable past the lost grace
@@ -2842,7 +2854,7 @@ dev|test|merge] [--global]`.
 - Task 50 (`packages/master/src/accounts/limits.ts`): `wait` = the scheduler keeps retrying and placement finds no
   usable account until the reset; when the earliest reset of the provider's accounts is more than `wait.max_hours`
   away, `wait.then` applies (`fallback`: runs may use the other provider's cell of `models`, VM-1675; `ask`: as below). `ask` = one open
-  `limit` inbox item per project and provider (options `wait`, default, and `fallback`); answering `fallback` lets runs use the fallback provider until that reset. **Account choice (VM-1728, owner 2026-12-13; VM-968, VM-946):** the account's
+  `limit` inbox item per project and provider (options `wait`, default, and `fallback`); answering `fallback` lets runs use the fallback provider until that reset; an open item whose reset has passed is resolved and asked anew, and nobody is asked while another account of the provider is free (VM-2328). **Account choice (VM-1728, owner 2026-12-13; VM-968, VM-946):** the account's
   `priority` (an integer on the account, lower first; Accounts page arrows or Edit › Priority, `vibem account set
   --priority`) picks among the usable accounts of the run's provider: a run takes one of the best (lowest) usable
   priority — the others are not considered while one of them is usable. Of several with that priority, the one with

@@ -153,6 +153,11 @@ export const RunStamps = named(
      */
     limit_kept_at: z.string().max(40).optional(),
     /**
+     * A kept run steps aside while the limit policy lets the project use the other provider (VM-2328): it does not
+     * count as the project's active run until the provider has a usable account again.
+     */
+    limit_aside: z.boolean().optional(),
+    /**
      * When the run first started (VM-2040): `started_at` is the start of the current segment, a session kept on a
      * usage limit and resumed (VM-1677) gets a new one; the direct-mode dev phase is measured from the first start.
      */
