@@ -1,21 +1,20 @@
-// VM-2222: a design variant's run kept on a usage limit (VM-1677) moves to any other account of the provider, also to one
-// the variant does not name: nothing on the run says that it draws a variant (app.ts `another` asks only for the run
-// profiles of its tasks). Third automatic path beside the two in plc-variant-retry-loses-profile.test.ts.
-// Expected: SPEC §6.2.1 (VM-504): "when its `accounts` name accounts of the provider, only those"; SPEC (VM-1728): "a
-// design variant's accounts are a pin (their order)"; a strict pin keeps the session waiting (VM-2029).
+// VM-2302 (found by bug hunt VM-2222): a design variant's run kept on a usage limit (VM-1677) moved to any other account of
+// the provider. Expected: SPEC §6.2.1 (VM-504): "when its `accounts` name accounts of the provider, only those"; a strict
+// pin keeps the session waiting (VM-2029). The runs here carry no `design_variant` stamp (started before VM-2302) unless
+// the test sets it.
 import type { Node, Run, Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import { pino } from '../../../../packages/master/node_modules/pino/pino.js';
+import { pino } from 'pino';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { FakeGitProvider } from '../../../../packages/master/src/git/index.js';
-import type { RunDispatcher, RunService } from '../../../../packages/master/src/runs/index.js';
-import { LIMIT_RESUME_TICK_MS } from '../../../../packages/master/src/runs/limit-resume.js';
-import { TaskService } from '../../../../packages/master/src/tasks/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { buildApp } from '../app.js';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { loadEnv } from '../env.js';
+import { FakeGitProvider } from '../git/index.js';
+import type { RunDispatcher, RunService } from './index.js';
+import { LIMIT_RESUME_TICK_MS } from './limit-resume.js';
+import { TaskService } from '../tasks/index.js';
+import { memoryDb } from '../../test/db.js';
 
 let mdb: MasterDatabase;
 let app: FastifyInstance;
@@ -59,8 +58,14 @@ afterEach(async () => {
 });
 
 /** The first variant's run, kept on `claude-design` (limited for three hours); `accounts` = what the variant names. */
-async function kept(accounts: string[]) {
-  mdb.repos.accounts.create({ provider: 'claude', name: 'claude-main', kind: 'subscription', nodes: [node.id], priority: 0 });
+async function kept(accounts: string[], stamp?: { name: string; accounts: string[] }) {
+  mdb.repos.accounts.create({
+    provider: 'claude',
+    name: 'claude-main',
+    kind: 'subscription',
+    nodes: [node.id],
+    priority: 0,
+  });
   const own = mdb.repos.accounts.create({
     provider: 'claude',
     name: 'claude-design',
@@ -74,7 +79,12 @@ async function kept(accounts: string[]) {
     name: 'Alpha',
     config_overrides: {
       task_types: {
-        design: { variants: [{ name: 'calm', provider: 'claude', accounts }, { name: 'bold', provider: 'claude' }] },
+        design: {
+          variants: [
+            { name: 'calm', provider: 'claude', accounts },
+            { name: 'bold', provider: 'claude' },
+          ],
+        },
       },
     },
   } as never);
@@ -94,7 +104,7 @@ async function kept(accounts: string[]) {
     task_ids: [(first!.task as Task).id],
     account_id: own.id,
   } as never) as Run;
-  mdb.repos.runs.update(run.id, { session_ref: 'S1' });
+  mdb.repos.runs.update(run.id, { session_ref: 'S1', ...(stamp ? { stamps: { design_variant: stamp } } : {}) });
   await vi.advanceTimersByTimeAsync(LIMIT_RESUME_TICK_MS);
   for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
 }
@@ -107,4 +117,9 @@ it('a kept session of a variant that names its account waits for it instead of m
 it('control: a variant without accounts of its own moves to the usable account', async () => {
   await kept([]);
   expect(resumed).toEqual(['claude-main']);
+});
+
+it('the stamped accounts hold when the variant is configured differently by now', async () => {
+  await kept([], { name: 'calm', accounts: ['claude-design'] });
+  expect(resumed).toEqual([]);
 });

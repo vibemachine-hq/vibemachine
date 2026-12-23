@@ -4196,8 +4196,15 @@ export async function buildApp({
       account: (id) => db.repos.accounts.get(id),
       usable: (account, run) => accounts.usable(account, query(run)),
       another: (run, current) => {
-        const next = accounts.select({ ...query(run), login: current && current.secret !== null ? 'vault' : 'node' });
-        if (!next) return null;
+        // A design variant's session moves only among the accounts the variant names (VM-2302).
+        const variant = runs.variantOf(run);
+        const next = accounts.select({
+          ...query(run),
+          login: current && current.secret !== null ? 'vault' : 'node',
+          ...(variant ? { names: variant.accounts } : {}),
+        });
+        // Run profiles do not apply to a variant, as at its start.
+        if (!next || variant) return next ?? null;
         // A strict pin of its tasks' run profiles keeps the session waiting for the pinned account (VM-2029).
         const lane = run.lane_id ? (db.repos.lanes.get(run.lane_id) ?? null) : null;
         const profiles = db.repos.tasks.getMany(claimIds(run)).map((t) => effectiveRunProfile(t, lane));
