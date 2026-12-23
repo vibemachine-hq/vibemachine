@@ -6729,3 +6729,14 @@ part waits. Docker is asked every 5 s for 10 min: Docker Desktop needs minutes a
 Docker should not be asked for ever. Lost host runs do not wait, since their task may start again meanwhile. Their
 uncommitted work still needs a container, so it is tried once more as soon as Docker answers. Where a runtime never
 answers, leftover session dirs stay: one may belong to a session the node cannot see.
+
+### 2026-12-23 — The git proxy serves Git LFS and refuses pointers without contents (VM-2888)
+
+Serving LFS alone would not have been enough: a push with `--no-verify`, or from a clone without the git-lfs hook, brought
+the pointer alone to the remote, and the node's check looks only at commits that are not there yet. So the proxy does
+both. Transfer addresses are the proxy's own, because servers put credentials into theirs (Gitea repeats the caller's,
+which here is the master's). It asks the server again for every transfer instead of remembering the answer: one more
+small request, but no state, and the rights are checked each time. Transfers do not wait for a proxy slot, since git-lfs
+drops a connection that is silent for 30 s. Projects whose `.lfsconfig` names another LFS server cannot push new
+pointers from a run, as already decided for the node (VM-2410). The node uploads through the proxy with its own few
+requests, not with git-lfs, which cannot be given the address behind the certificate's name.
