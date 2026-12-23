@@ -919,17 +919,100 @@ function SupersededList({ memory: m, project }: { memory: Memory; project: Proje
 /** Query key of the entries a memory entry superseded (VM-1765). */
 export const supersededKey = (id: string) => ['memory', 'supersedes', id] as const;
 
+/** The state a `version_conflict` answer carries, else null. */
+export function conflictState(err: unknown): ProjectState | null {
+  if (!(err instanceof ApiError) || err.code !== 'version_conflict') return null;
+  return (err.details as { current?: ProjectState } | undefined)?.current ?? null;
+}
+
+/** The text being edited and the version of the state it started from. */
+type StateDraft = { text: string; version: number };
+
+/**
+ * The project state being edited. When a run or the controller wrote the state meanwhile, the text saved now is shown
+ * under the draft, and only a button that says so replaces it (VM-2576).
+ */
+export function StateEditor({
+  draft,
+  current,
+  pending,
+  error,
+  onText,
+  onSave,
+  onCancel,
+}: {
+  draft: StateDraft;
+  current: ProjectState;
+  pending: boolean;
+  error: string | null;
+  onText: (text: string) => void;
+  onSave: (ifVersion: number) => void;
+  /** Leaves the editor; the page then shows the state saved now. */
+  onCancel: () => void;
+}) {
+  // While saving, the state may already be the one being saved.
+  const changed = !pending && current.version !== draft.version;
+  return (
+    <>
+      <textarea
+        aria-label="Project state"
+        value={draft.text}
+        maxLength={16_384}
+        rows={14}
+        onChange={(e) => onText(e.target.value)}
+        className={textarea}
+      />
+      {changed ? (
+        <div role="alert" className="flex min-w-0 flex-col gap-2 rounded-md border border-yellow px-3 py-2.5">
+          <p className="text-[13px] text-tx">
+            The project state changed while you were editing. This is the new text; copy what you need into yours, as
+            “Save my text” replaces it.
+          </p>
+          <pre
+            aria-label="New project state"
+            tabIndex={0}
+            className="max-h-64 overflow-auto rounded-md bg-s2 px-2.5 py-2 font-mono text-[12px] break-words whitespace-pre-wrap text-tx2"
+          >
+            {current.body || '(empty)'}
+          </pre>
+          <div>
+            <Button onClick={onCancel}>Use the new text (drops yours)</Button>
+          </div>
+        </div>
+      ) : null}
+      <div className="flex items-center gap-2">
+        <span className="flex-1 font-mono text-[11px] text-tx3">{`${draft.text.length} / 16384`}</span>
+        <Button onClick={onCancel}>Cancel</Button>
+        <Button kind="primary" disabled={pending} onClick={() => onSave(changed ? current.version : draft.version)}>
+          {changed ? 'Save my text' : 'Save'}
+        </Button>
+      </div>
+      {error ? <ErrorLine className="text-[12px]">{error}</ErrorLine> : null}
+    </>
+  );
+}
+
 function StateView({ project }: { project: Project }) {
   const qc = useQueryClient();
   const q = useProjectState(project.id);
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState<StateDraft | null>(null);
   const save = useMutation({
-    mutationFn: (body: string) => api.ops.putProjectState({ params: { id: project.id }, body: { body } }),
+    mutationFn: ({ body, ifVersion }: { body: string; ifVersion: number }) =>
+      api.ops.putProjectState({ params: { id: project.id }, body: { body } }, { ifVersion }) as Promise<ProjectState>,
     onSuccess: (state) => {
       qc.setQueryData(projectStateKey(project.id), state);
       setDraft(null);
     },
+    onError: (err) => {
+      // Somebody wrote it first: the answer carries the text that is saved now, shown beside the draft (VM-2576).
+      const now = conflictState(err);
+      if (now) qc.setQueryData(projectStateKey(project.id), now);
+    },
   });
+  const stopEditing = () => {
+    setDraft(null);
+    save.reset();
+  };
   if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
   if (!q.data) return <Note>Loading…</Note>;
   return (
@@ -942,7 +1025,7 @@ function StateView({ project }: { project: Project }) {
             {q.data.updated_at ? `updated ${ago(q.data.updated_at)}` : 'never written'}
           </span>
           {draft === null ? (
-            <Button onClick={() => setDraft(q.data.body)}>
+            <Button onClick={() => setDraft({ text: q.data.body, version: q.data.version })}>
               <Pencil size={13} aria-hidden="true" />
               Edit
             </Button>
@@ -952,24 +1035,15 @@ function StateView({ project }: { project: Project }) {
           Compact current state; it goes into every run prompt (≤ 16 384 characters).
         </p>
         {draft !== null ? (
-          <>
-            <textarea
-              aria-label="Project state"
-              value={draft}
-              maxLength={16_384}
-              rows={14}
-              onChange={(e) => setDraft(e.target.value)}
-              className={textarea}
-            />
-            <div className="flex items-center gap-2">
-              <span className="flex-1 font-mono text-[11px] text-tx3">{`${draft.length} / 16384`}</span>
-              <Button onClick={() => setDraft(null)}>Cancel</Button>
-              <Button kind="primary" disabled={save.isPending} onClick={() => save.mutate(draft)}>
-                Save
-              </Button>
-            </div>
-            {save.error ? <ErrorLine className="text-[12px]">{errorMessage(save.error)}</ErrorLine> : null}
-          </>
+          <StateEditor
+            draft={draft}
+            current={q.data}
+            pending={save.isPending}
+            error={save.error && !conflictState(save.error) ? errorMessage(save.error) : null}
+            onText={(text) => setDraft({ ...draft, text })}
+            onSave={(ifVersion) => save.mutate({ body: draft.text, ifVersion })}
+            onCancel={stopEditing}
+          />
         ) : q.data.body.trim() ? (
           <Markdown text={q.data.body} className="text-[14px]" />
         ) : (

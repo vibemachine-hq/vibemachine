@@ -86,6 +86,11 @@ test('pipelines: create, run, logs', { tag: '@smoke' }, async ({ page }, info) =
     await expect(page.getByLabel('Pipeline YAML')).toHaveValue(new RegExp(`name: ${pipeline}`));
     await expect(page.getByLabel('Pipeline YAML')).toHaveValue(/- name: ping/);
     await shot(page, info, `pipelines-yaml`);
+    // Discard brings the saved text back, also from YAML that does not parse (VM-2581).
+    await page.getByLabel('Pipeline YAML').fill('name: [broken');
+    await page.getByRole('button', { name: 'Discard', exact: true }).click();
+    await expect(page.getByLabel('Pipeline YAML')).toHaveValue(/- name: ping/);
+    await expect(page.getByText('unsaved')).toHaveCount(0);
     await page.getByRole('radio', { name: 'Form' }).click();
 
     // Dry-run: the plan lists both steps; nothing runs.
