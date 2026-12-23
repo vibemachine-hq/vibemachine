@@ -370,6 +370,19 @@ export interface WorkflowRunInfo extends Pick<CiRunInfo, 'event' | 'head_repo' |
   failed_jobs: string[];
 }
 
+/** Which completed workflow runs to read (VM-1421, VM-2394). */
+export interface WorkflowRunsQuery {
+  branch?: string;
+  /** Only runs completed at or after this time. */
+  since?: string;
+  /** Only runs of the workflow with this file name (`nightly.yml`); a host that does not know it lists all runs. */
+  workflow?: string;
+  /** Only the run with this id, whenever it completed; the other filters do not apply. */
+  run?: string;
+  /** Asked before a run costs further calls (its failed jobs); a run it refuses is left out. */
+  wanted?: (run: Omit<WorkflowRunInfo, 'failed_jobs'>) => boolean;
+}
+
 /** A CI workflow run in any state (VM-1470: `vibem ci ls|run|wait`, the `ci.*` integration ops). */
 export interface CiRunInfo {
   /** The host's id of the run. */
@@ -639,7 +652,7 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
    * Completed CI workflow runs of a repo (VM-1421: GitHub Actions; follow-ups `ci:<workflow>`), newest first: on
    * `branch` when given, completed at or after `since`; failing ones with their failed jobs' names.
    */
-  workflowRuns?(repo: string, opts: { branch?: string; since?: string }): Promise<WorkflowRunInfo[]>;
+  workflowRuns?(repo: string, opts: WorkflowRunsQuery): Promise<WorkflowRunInfo[]>;
   /**
    * CI workflow runs of a repo in any state, newest first (VM-1470: GitHub Actions): of one `workflow` (file name like
    * `nightly.yml` or its id), on `branch` and of the head commit `sha` when given, at most `limit` (default 20, max 100).
