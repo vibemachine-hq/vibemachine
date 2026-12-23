@@ -1236,7 +1236,11 @@ master (its heartbeat's `agent_memory.with_master`), `node` for every other node
 column beside the hardware line (arch · cores · RAM) under the name.
 *Cordon reasons (task VM-450):* `cordon_reason` says who cordoned a node and so who lifts it — `protocol_mismatch` (the
 master, on an incompatible hello; lifted by the next compatible hello), `owner` (`POST /nodes/:id/cordon`, `vibem node
-cordon`; survives reconnects and mismatches), `drain`, `auto_update`, `update_plan` and `image_update` (the manual node update, VM-448) (lifted by that update only);
+cordon`; survives reconnects and mismatches), `drain`, `auto_update`, `update_plan` and `image_update` (the `node.update` job, VM-448): lifted by
+that update when it ends, also when the node is offline then. An update cordon nothing owns any more is lifted by the
+master (VM-2260): at its start `update_plan`, and `image_update` without a queued or running job, the latter also with
+every auto-update tick. A `node.update` job that a master shutdown queued again keeps its cordon and waits up to 10 min
+for its node to reconnect;
 null when not cordoned (any other status clears it). `POST /nodes/:id/uncordon` (`vibem node uncordon`, the node page's
 Uncordon button; owner and global controller) lifts any cordon or drain; an incompatible node is cordoned again on its
 next hello. Cordons from before the reason existed count as `protocol_mismatch` (migration 0077).
@@ -5212,7 +5216,12 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    requests}`. The turn's `usage` at its result takes the provisional part back and records the exact figures, so the
    end totals are the provider's; a new provider session (`session` event) settles a turn that never got a result (its
    provisional usage stays). Clients mark a cost with `≈` while `live` is set; the transcript bar sums the same
-   `usage_live` events. Codex reports usage only per turn (`turn.completed`), so a Codex turn still counts at its end.
+   `usage_live` events. Codex's per-call figures come from its rollout (VM-1984, §6.4).
+   **Running totals** (VM-2252): Codex's `turn.completed` reports the total of the whole thread, over every process that
+   resumed it (adapter capability `usageTotals`). The master keeps what it counted of the thread in `run.usage.thread
+   {id, input, output, cache_read, cache_write, reasoning}` and adds only what a new total exceeds it by; usage of a
+   turn without a result counts as part of the thread. Another thread id starts at zero; a total below the counted
+   part adds nothing and becomes the new base.
 9. **Correlation and observability.** Every log line and event carries `run_id`, `task_id`, `project_id`,
    `node_id`, `request_id` where applicable; OpenTelemetry-compatible trace ids propagated master ⇄ node ⇄ CLI/MCP;
    Prometheus-format `/metrics` on master and nodes (runs, queue, usage, node resources, outbox lag).
@@ -7591,7 +7600,10 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   with the write token, which stays on the master) — registry-agnostic, as the built-in registry (VM-292) becomes the
   default. A project owns the repositories `<ns>/<slug>-*` (the longest matching slug wins; `vibemachine`,
   `vibemachine-run` and `vibem-registry-test` are the platform's and never touched). Tags are grouped into versions by
-  digest and sorted newest first by `created`. The policy keeps current + previous per image: job `registry.cleanup`
+  digest and sorted newest first by `created` (an index — a multi-arch image, or any buildx push with provenance — has the
+  date of its first platform image, VM-2262). The policy keeps current + previous per image. An image an index points to
+  is part of that version: it takes no place of its own, stays with a kept index and goes after its last one. A version
+  whose date cannot be read is never deleted; the job log names it. Job `registry.cleanup`
   (daily at 03:30 owner time zone while a registry is configured; `POST /registry/cleanup`, `vibem registry cleanup`)
   deletes the rest by digest; a registry that cannot delete (GHCR) reports `unsupported`. A global cleanup also prunes
   the platform node image `<ns>/vibemachine` of the platform registry (VM-533): per architecture the build tags
@@ -8688,7 +8700,10 @@ that check out the same repos on the same node share **one checkout** (`script.r
 step leaves, e.g. a build's output, are there for the next; a later step's own checkout is ignored there). The run's
 end (`cleanup`) sends `script.release` to every node it used; a node removes a shared workspace nobody released after
 6 h without a script, and at its restart. A cancel (or master shutdown) sends `script.stop`: the node stops the
-step's container (grace, then kill) and its result says `stopped`. Older nodes: a fresh checkout per step, and the
+step's container (grace, then kill) and its result says `stopped`. The step's timeout runs on the master too, from
+before the checkout, so it usually ends the step first with the same `script.stop`; on a timeout or cancel the master
+waits up to 15 s for that result, logs its output and keeps the rollback point in it before the step ends and a
+rollback starts (VM-2259). Older nodes: a fresh checkout per step, and the
 container ends at the step's timeout. The node enforces the step's timeout (at most 2 h). A global pipeline has no
 node steps (no repos). Without `ref` a tag trigger checks out the tag, a merge with a known repo its commit there,
 else the trigger's branch, else the merge branch heads. **ssh**: OpenSSH from the master. The pin is the step's

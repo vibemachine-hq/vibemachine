@@ -5839,11 +5839,14 @@ export async function buildApp({
         if (jobs) jobs.register(NODE_UPDATE_JOB, nodeUpdates.runner());
         let autoUpdateTimer: NodeJS.Timeout | undefined;
         const autoUpdateTick = () => {
+          nodeUpdates.releaseOrphanedCordons();
           const global = (db.repos.config.get()?.data ?? {}) as ConfigOverrides;
           const tz = ownerTimeZone(resolveConfig({ global }).config.schedule.timezone);
           autoUpdater.tick(tz).catch((err: unknown) => api.log.warn({ err }, 'node auto-update failed'));
         };
         api.addHook('onReady', async () => {
+          // After the update queue's own onReady above: jobs a crash interrupted have failed by now (VM-2260).
+          nodeUpdates.releaseOrphanedCordons(true);
           autoUpdateTimer = setInterval(autoUpdateTick, autoUpdateTickMs(process.env));
           autoUpdateTimer.unref();
         });

@@ -10,7 +10,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import type { FetchLike } from '../src/git/fetch.js';
 import { Redactor } from '../src/redact.js';
 import { CatalogError } from '../src/registry/catalog.js';
-import { HarborRegistryAdapter, harborProject, isRobot } from '../src/registry/harbor-adapter.js';
+import { HarborRegistryAdapter, harborCatalog, harborProject, isRobot } from '../src/registry/harbor-adapter.js';
 import { OciRegistryAdapter } from '../src/registry/oci-adapter.js';
 import { RegistryService } from '../src/registry/service.js';
 import { SecretVault } from '../src/secrets/index.js';
@@ -123,6 +123,32 @@ describe('harbor adapter (VM-835)', () => {
     expect(by.get('registry.catalog')?.ok).toBe(true);
     expect(by.get('registry.push')).toMatchObject({ ok: true, detail: expect.stringMatching(/^assumed/) });
     expect(by.get('registry.delete')?.ok).toBe(false);
+  });
+
+  it('an index without a date of its own has its first platform image’s (VM-2262)', async () => {
+    const artifacts: Record<string, object> = {
+      '1.2': {
+        digest: 'sha256:idx',
+        size: 30,
+        extra_attrs: {},
+        references: [
+          { child_digest: 'sha256:att', platform: { os: 'unknown' } },
+          { child_digest: 'sha256:amd', platform: { os: 'linux' } },
+        ],
+      },
+      'sha256:amd': { digest: 'sha256:amd', size: 20, extra_attrs: { created: '2026-12-10T00:00:00Z' } },
+    };
+    const fetch: FetchLike = (url) => {
+      const ref = decodeURIComponent(new URL(String(url)).pathname.split('/artifacts/')[1] ?? '');
+      return Promise.resolve(Response.json(artifacts[ref] ?? {}, { status: artifacts[ref] ? 200 : 404 }));
+    };
+    const target = { origin: 'https://harbor.example.com', username: ROBOT, password: SECRET };
+    expect(await harborCatalog({ fetch }).manifest(target, 'vibem/shop-web', '1.2')).toEqual({
+      digest: 'sha256:idx',
+      size_bytes: 30,
+      created: '2026-12-10T00:00:00Z',
+      manifests: ['sha256:att', 'sha256:amd'],
+    });
   });
 
   it('a robot without delete: cleanup gets `unsupported` with the permission to add', async () => {

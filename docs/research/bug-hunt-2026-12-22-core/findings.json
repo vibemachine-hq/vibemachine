@@ -622,7 +622,7 @@
   "priority": "2",
   "where": "packages/master/src/pipelines/executor.ts:1076 (the step's timer starts before the step is sent to the node); packages/master/src/pipelines/node-scripts.ts:257-292 (dispatch gives up at once when that timer fires and drops the node's answer); packages/master/src/pipelines/targets/node.ts:210 (runOnNode logs and hands on the output only from that answer)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/pipe-timeout-loses-rollback-point.test.ts"
+   "packages/master/test/pipeline-timeout-rollback.test.ts"
   ],
   "fail": "Two tests fail, the control (the same deploy that fails on its own is rolled back) passes. AssertionError: expected 'web=\\n' to be 'web=app:v1\\n' (the rollback step ran with an empty previous image). AssertionError: expected the step's log to contain 'waiting for container 42' (nothing the step printed is in it).",
   "reach": "1. A deploy step hangs, for example `docker compose up --wait` or a rollout. 2. Master and node both stop it after the same number of minutes. The master starts counting before the checkout, the node after it, so the master is always first (for timeouts up to the node's limit of 2 h). 3. The master tells the node to stop the step but does not wait for its answer. That answer holds the output and the line with the previous image, revision or stack file. 4. With on_failure: rollback the rollback steps start without it.",
@@ -651,7 +651,7 @@
   "priority": "2",
   "where": "packages/master/src/nodes/node-update.ts:531 (after an error the cordon is lifted only while the node is connected) and :594 (drain sets the cordon and waits up to 6 h); packages/master/src/app.ts:1839 (the update queue starts before a node can connect); packages/master/src/jobs/service.ts:347 (after a crash a job with one attempt fails without its runner); packages/master/src/nodes/auto-updater.ts:151 (takes over only 'auto_update' cordons) and :172 (skips nodes that are not ready); packages/master/src/nodes/update-plan.ts:114 and :162 (same gap for 'update_plan')",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/rst-node-update-cordon-after-master-restart.test.ts"
+   "packages/master/test/node-update-restart.test.ts"
   ],
   "fail": "Three tests fail, the control (an update that fails without a restart gives its node back) passes. Shutdown and crash during the wait: expected { update: 'going on', node: 'cordoned' } or { update: 'ended', node: 'ready' }, received { update: 'ended', node: 'cordoned' }. Crash during a machine update plan: expected { status: 'ready', cordon: null }, received { status: 'cordoned', cordon: 'update_plan' }.",
   "reach": "1. A node is one build behind the master. By default every master update queues an update of its nodes; `vibem node update` does the same. 2. The update cordons the node and waits: up to 6 h for sessions that cannot go on across the update (browser sessions, some interactive ones), then up to 10 min for the node to come back. 3. The master restarts in that time, for example for the next update. After a crash the job is failed without running again. After a normal shutdown it is queued again, but starts before the node is back and fails with 'is not connected'. Neither path lifts the cordon. The same happens after a crash during an approved update plan for a machine (operating system updates).",
@@ -709,7 +709,7 @@
   "priority": "2",
   "where": "packages/master/src/registry/catalog.ts:200-235 (manifest: the date comes from the image's config; a multi-arch index has none, so it is null) and packages/master/src/registry/cleanup.ts:129-139 (sortVersions puts versions without a date last, beyondPolicy deletes all after the first two)",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/pipe-cleanup-deletes-newest-index-image.test.ts"
+   "packages/master/test/registry-cleanup-index.test.ts"
   ],
   "fail": "Two tests fail, the control (three single-architecture images keep the two newest) passes. AssertionError: expected [ 'v8', 'v9' ] to include 'v10' (v10 is the newest, a multi-arch image). AssertionError: expected [ 'v8', 'v9' ] to deeply equal [ 'v10', 'v9' ] (three multi-arch images: the text of the tag decides).",
   "reach": "1. A project's CI, or the owner, pushes its images as `<namespace>/<project>-<image>` for two architectures, or with `docker buildx build --push`, which by default adds a provenance record and so writes an index also for one platform. Images that runs build inside VibeMachine are plain ones and not affected. 2. The cleanup runs every day at 03:30 without being asked and keeps two versions per image. 3. It reads no date for such an image, sorts it behind every dated one and deletes it. If all versions are such images, the highest tag text wins, which for commit ids is chance.",

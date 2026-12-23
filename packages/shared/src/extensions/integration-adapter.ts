@@ -75,8 +75,10 @@ export interface RegistryManifest {
   digest: string;
   /** Config + layers of a single-arch manifest; for an index the sum of its manifests' sizes as listed. */
   size_bytes: number | null;
-  /** The image config's `created` (ISO), null for an index or when unknown. */
+  /** The image config's `created` (ISO), for an index its first platform image's; null when unknown. */
   created: string | null;
+  /** The digests an index points to (VM-2262: the cleanup keeps them with it); absent for a single image. */
+  manifests?: string[];
 }
 
 /** What a login is for: who uses it, which repositories (relative to the namespace, `*` globs) and how long. */

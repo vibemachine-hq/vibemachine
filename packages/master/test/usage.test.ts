@@ -93,8 +93,18 @@ describe('normalised usage (task 157)', () => {
       requests: 1,
       cost_usd: 0,
       cost_unknown: true,
+      // What is counted of the thread, for its next running total (VM-2252; Codex only).
+      thread: {
+        id: '019a8c3e-5b21-7f40-9c11-2d3e4f5a6b70',
+        input: 2306,
+        output: 187,
+        cache_read: 11904,
+        cache_write: 0,
+        reasoning: 64,
+      },
     });
-    expect(keys(cu)).toEqual(keys(xu));
+    const { thread: _thread, ...shape } = xu;
+    expect(keys(cu)).toEqual(keys(shape));
 
     const r = await get('/usage?by=minute&since=1h');
     expect(r.status, JSON.stringify(r.body)).toBe(200);

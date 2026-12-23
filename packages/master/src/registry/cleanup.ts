@@ -2,8 +2,9 @@
  * Registry cleanup and usage (task VM-317, backend of VM-209; SPEC §17.40): project images live in the registry as
  * `<namespace>/<project>-<image>` (VM-208). The master lists them over the OCI distribution API
  * ({@link RegistryCatalog}), groups each repository's tags into versions by digest and sorts them newest first by the
- * config's `created`. The policy keeps current + previous (`keep` 2) per image; the job `registry.cleanup` deletes the
- * rest (daily at 03:30 in the owner's time zone, or on request). Keeping fewer than the policy needs the owner's
+ * config's `created` (of an index: its first platform image's). The policy keeps current + previous (`keep` 2) per
+ * image, what a kept index points to and every version without a date (VM-2262, {@link beyondKeep}); the job
+ * `registry.cleanup` deletes the rest (daily at 03:30 in the owner's time zone, or on request). Keeping fewer than the policy needs the owner's
  * confirmation: the request answers 409 `confirmation_required` with the preview first. Platform images
  * (`vibemachine`, `vibemachine-run`, `vibem-registry-test`) belong to no project; of them only the node image
  * `vibemachine` is cleaned (task VM-533, global cleanups on the platform registry): per architecture it keeps the
@@ -41,13 +42,16 @@ export interface RegistryCleanupParams {
   project_id: string | null;
 }
 
+/** A version as the master listed it: with the digests its index points to (VM-2262). */
+export type ListedVersion = RegistryImageVersion & { manifests?: string[] };
+
 /** One project's images in its registry. */
 interface ProjectImages {
   project: Project;
   registry: string;
   /** The registry integration's facet the images were listed through (VM-834). */
   facet: RegistryFacet;
-  images: { repository: string; versions: RegistryImageVersion[] }[];
+  images: { repository: string; versions: ListedVersion[] }[];
 }
 
 export interface RegistryCleanupDeps {
@@ -118,16 +122,38 @@ export function nodeImagePlan(
 }
 
 /** Versions newest first: by `created` (unknown last), then by the highest tag. */
-export function sortVersions(versions: RegistryImageVersion[]): RegistryImageVersion[] {
+export function sortVersions<V extends RegistryImageVersion>(versions: readonly V[]): V[] {
   const t = (v: RegistryImageVersion) => (v.created ? Date.parse(v.created) : -Infinity);
   const tag = (v: RegistryImageVersion) => [...v.tags].sort().at(-1) ?? '';
   return [...versions].sort((a, b) => t(b) - t(a) || (tag(a) < tag(b) ? 1 : tag(a) > tag(b) ? -1 : 0));
 }
 
+/** Every digest the indexes among `versions` point to. */
+const partsOf = (versions: readonly ListedVersion[]) => new Set(versions.flatMap((v) => v.manifests ?? []));
+
+/**
+ * The versions of one image beyond the newest `keep` (VM-2262). A version without a date is never one of them: nothing
+ * says that it is old. An image an index points to (`1.2-amd64` of `1.2`) is a part of that version, not one of its own:
+ * it stays with any index that stays, and goes after its indexes unless it is as new as what is kept.
+ */
+export function beyondKeep(versions: readonly ListedVersion[], keep: number): ListedVersion[] {
+  const at = (v: ListedVersion) => Date.parse(v.created!);
+  const parts = partsOf(versions);
+  const dated = sortVersions(versions).filter((v) => v.created !== null);
+  const whole = dated.filter((v) => !parts.has(v.digest));
+  const gone = whole.slice(keep);
+  const oldestKept = Math.min(...whole.slice(0, keep).map(at));
+  const needed = partsOf(versions.filter((v) => !gone.includes(v)));
+  return [...gone, ...dated.filter((v) => parts.has(v.digest) && !needed.has(v.digest) && at(v) < oldestKept)];
+}
+
 /** The versions beyond `keep` of every image. */
 export function beyondPolicy(images: ProjectImages['images'], keep: number): RegistryImageVersion[] {
-  return images.flatMap((i) => sortVersions(i.versions).slice(keep));
+  return images.flatMap((i) => beyondKeep(i.versions, keep).map(listed));
 }
+
+/** The version as the API and the job result show it. */
+const listed = ({ manifests: _parts, ...version }: ListedVersion): RegistryImageVersion => version;
 
 const bytes = (vs: readonly RegistryImageVersion[]) => vs.reduce((s, v) => s + (v.size_bytes ?? 0), 0);
 
@@ -204,8 +230,8 @@ export class RegistryCleanup {
   }
 
   /** A repository's tags grouped into versions by digest, newest first. */
-  private async versions(facet: RegistryFacet, repository: string): Promise<RegistryImageVersion[]> {
-    const byDigest = new Map<string, RegistryImageVersion>();
+  private async versions(facet: RegistryFacet, repository: string): Promise<ListedVersion[]> {
+    const byDigest = new Map<string, ListedVersion>();
     for (const tag of await facet.tags(repository)) {
       const m = await facet.manifest(repository, tag);
       if (!m) continue;
@@ -218,6 +244,7 @@ export class RegistryCleanup {
           tags: [tag],
           size_bytes: m.size_bytes,
           created: m.created,
+          ...(m.manifests ? { manifests: m.manifests } : {}),
         });
     }
     return sortVersions([...byDigest.values()]);
@@ -244,8 +271,16 @@ export class RegistryCleanup {
     }
     const repository = `${where.namespace}/vibemachine`.toLowerCase();
     try {
-      const plan = nodeImagePlan(await this.versions(facet, repository), commit);
-      return { ...plan, facet };
+      const versions = await this.versions(facet, repository);
+      const plan = nodeImagePlan(versions, commit);
+      const going = new Set(plan.remove.map((v) => v.digest));
+      // What a kept multi-arch manifest points to stays with it (VM-2262).
+      const needed = partsOf(versions.filter((v) => !going.has(v.digest)));
+      return {
+        keep: [...plan.keep, ...plan.remove.filter((v) => needed.has(v.digest))],
+        remove: plan.remove.filter((v) => !needed.has(v.digest)).map(listed),
+        facet,
+      };
     } catch (err) {
       onError(`${repository}: ${(err as Error).message}`);
       return null;
@@ -416,8 +451,14 @@ export class RegistryCleanup {
         unsupported: false,
       };
       const plan = inv.flatMap((x) => beyondPolicy(x.images, p.keep).map((v) => ({ v, facet: x.facet })));
-      const kept = inv.reduce((s, x) => s + x.images.reduce((n, i) => n + Math.min(i.versions.length, p.keep), 0), 0);
+      const kept = inv.reduce((s, x) => s + x.images.reduce((n, i) => n + i.versions.length, 0), 0) - plan.length;
       ctx.log(`${plan.length} version(s) beyond ${p.keep} per image; ${kept} kept${p.dry_run ? ' (dry run)' : ''}`);
+      for (const { repository, versions } of inv.flatMap((x) => x.images)) {
+        const undated = versions.length > p.keep ? versions.filter((v) => v.created === null) : [];
+        if (!undated.length) continue;
+        const tags = undated.map((v) => v.tags.join(', ')).join('; ');
+        ctx.log(`${repository}: ${undated.length} version(s) without a creation date are never deleted (${tags})`);
+      }
       // The node image (VM-533): the master's commit and the previous build per architecture stay.
       if (!project) {
         const nodes = await this.nodeImagePlan((m) => ctx.log(`could not list: ${m}`));

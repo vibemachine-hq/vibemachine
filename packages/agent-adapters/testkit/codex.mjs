@@ -213,8 +213,9 @@ class CodexStream {
       output_tokens: t.output ?? this.output + (t.reasoning ?? 0),
       reasoning_output_tokens: t.reasoning ?? 0,
     };
+    // Like the real CLI (VM-2252): the running total of the thread, over every process that resumed it.
     this.session.addUsage('', usage);
-    await this.emit({ type: 'turn.completed', usage });
+    await this.emit({ type: 'turn.completed', usage: this.session.state.usage[''] });
     this.session.save();
     return 0;
   }

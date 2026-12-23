@@ -233,6 +233,15 @@ describe('recordScenario', () => {
     expect(unwrapShell('ls -la')).toBe('ls -la');
   });
 
+  it('Codex: a resumed thread reports its running total; each recorded turn keeps its own usage (VM-2252)', () => {
+    const lines = ['recorded-tool-call', 'recorded-resume'].flatMap((n) => fixture('codex', n).trim().split('\n'));
+    const { turns } = recordScenario('codex', lines) as { turns: { usage?: object }[] };
+    expect(turns.map((t) => t.usage)).toEqual([
+      expect.objectContaining({ input: 3470, cache_read: 26368, output: 41 }),
+      expect.objectContaining({ input: 253, cache_read: 14720, output: 6 }),
+    ]);
+  });
+
   it('a cut recording ends with a crash step', () => {
     const lines = fixture('codex', 'recorded-tool-call').trim().split('\n').slice(0, -1);
     const steps = (recordScenario('codex', lines).turns as { steps: Record<string, unknown>[] }[])[0]!.steps;
