@@ -10,6 +10,8 @@ import {
   hasDraft,
   pruneDrafts,
   readDraft,
+  registerComposer,
+  swapDrafts,
   writeDraft,
   type DraftAttachmentStore,
   type DraftKV,
@@ -77,6 +79,35 @@ describe('composer drafts (VM-83)', () => {
     await Promise.resolve();
     expect([...s.map.keys()]).toEqual(['vm-theme']);
     expect(cleared).toBe(1);
+  });
+
+  it('swaps text and attachments of two targets whose conversations changed places (VM-2527)', async () => {
+    const [main, side] = ['controller:global', 'controller:global:C1'];
+    const s = kv();
+    const log: string[] = [];
+    const store = { swap: async (a: string, b: string) => void log.push(`swap ${a} ${b}`) };
+    writeDraft(main, 'for the old main chat', 1, s);
+    writeDraft(side, 'for the side', 2, s);
+    // The open composer has text it has not saved yet; it goes along with its conversation.
+    const off = registerComposer({
+      flush: () => writeDraft(side, 'for the side chat', 3, s),
+      reload: (targets, part) => void log.push(`reload ${part} ${targets.join(' ')}: ${readDraft(main, s)}`),
+    });
+    await swapDrafts(main, side, s, store as unknown as DraftAttachmentStore);
+    off();
+    expect(readDraft(main, s)).toBe('for the side chat');
+    expect(readDraft(side, s)).toBe('for the old main chat');
+    expect(log).toEqual([
+      `reload text ${main} ${side}: for the side chat`,
+      `swap ${main} ${side}`,
+      `reload attachments ${main} ${side}: for the side chat`,
+    ]);
+    // Only one has a draft: it moves, nothing stays behind; failing attachments do not reject.
+    writeDraft(side, '', 4, s);
+    const broken = { swap: () => Promise.reject(new Error('no IndexedDB')) } as unknown as DraftAttachmentStore;
+    await swapDrafts(main, side, s, broken);
+    expect(draftTargets(s)).toEqual([side]);
+    expect(log).toHaveLength(3);
   });
 
   it('dots: exact targets or prefixes ending in ":" match saved drafts', () => {

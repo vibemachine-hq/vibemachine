@@ -1666,6 +1666,16 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await title.fill('x');
       await expect(title).not.toHaveAttribute('aria-invalid');
       await expect(error).toHaveCount(0);
+      // Closing with typed text asks first; Escape on the question keeps the form (VM-2529).
+      const ask = page.getByRole('dialog', { name: 'Discard new task?' });
+      await page.keyboard.press('Escape');
+      await expect(ask).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(ask).toHaveCount(0);
+      await expect(title).toHaveValue('x');
+      await page.mouse.click(20, 350);
+      await ask.getByRole('button', { name: 'Discard' }).click();
+      await expect(dialog).toHaveCount(0);
     },
   );
   await step(
