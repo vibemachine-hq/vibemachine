@@ -37,7 +37,21 @@
  */
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmod, lchown, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  copyFile,
+  lchown,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 import type { GitIdentity, MergeBranchResult, RepoFetch, RuntimeMount } from '@vibem/shared';
 import {
@@ -1444,23 +1458,28 @@ export class WorkspaceManager {
     const ws = join(this.sessionDir(slug, sessionId), 'ws');
     const gitDir = join(repo.role === 'workspace' ? ws : join(ws, safeRelPath(repo.path)), '.git');
     // Sessions prepared before VM-955 borrow the old shared mirror's objects: the only alternate allowed.
-    await assertPlainGitDir(gitDir, join(this.legacyMirrorDir(slug, repo.name), 'objects'));
+    await assertPlainGitDir(gitDir, join(this.legacyMirrorDir(slug, repo.name), 'objects'), IMPORT_PARTS);
     await this.ensureBare(repo, staging);
-    await this.run(
-      [
-        '-c',
-        `safe.directory=${gitDir}`,
-        '-C',
-        staging,
-        'fetch',
-        '--quiet',
-        '--no-tags',
-        '--no-write-fetch-head',
-        gitDir,
-        `+refs/heads/${branch}:refs/heads/${branch}`,
-      ],
-      { env: { GIT_CONFIG_NOSYSTEM: '1', GIT_NO_LAZY_FETCH: '1' } },
-    );
+    const view = await importView(gitDir, join(this.sessionDir(slug, sessionId), 'push'));
+    try {
+      await this.run(
+        [
+          '-c',
+          `safe.directory=${view}`,
+          '-C',
+          staging,
+          'fetch',
+          '--quiet',
+          '--no-tags',
+          '--no-write-fetch-head',
+          view,
+          `+refs/heads/${branch}:refs/heads/${branch}`,
+        ],
+        { env: { GIT_CONFIG_NOSYSTEM: '1', GIT_NO_LAZY_FETCH: '1' } },
+      );
+    } finally {
+      await rm(view, { recursive: true, force: true });
+    }
     return staging;
   }
 
@@ -1682,15 +1701,6 @@ export function deadPushUrl(repoName: string): string {
 }
 
 /**
- * Checks an untrusted session `.git` before the node reads it: a real directory (not a gitfile or symlink to another
- * repo), no `commondir` redirect, real `objects`/`refs` directories and no alternate but the old shared mirror of
- * sessions prepared before VM-955 — so a run
- * cannot make the node import objects of other repositories on the host. Every entry below `.git` must be a plain
- * directory or regular file: a symlink anywhere (loose object dirs, `objects/pack`, `refs/*`, `packed-refs`, `HEAD`,
- * `shallow`, …) would be followed by the host's git and could point into another project's repos (task 220).
- * Only sound once the run's container has exited (nothing can swap entries between this check and the fetch).
- */
-/**
  * A file of a session repo when it and every directory on its path are plain (no symlinks) and it is at most `max`
  * bytes; null otherwise.
  */
@@ -1712,14 +1722,54 @@ const CONFIG_MAX = 256 * 1024;
 /** `[include]` / `[includeIf "…"]` section headers (section names are case-insensitive). */
 const INCLUDE_SECTION = /^\s*\[\s*include(?:if)?\b/im;
 
-async function assertPlainGitDir(gitDir: string, legacyMirrorObjects: string): Promise<void> {
+/** The entries of a session `.git` the import reads; nothing else of it (hooks, logs, sockets, …) is looked at. */
+const IMPORT_PARTS = ['HEAD', 'config', 'config.worktree', 'objects', 'packed-refs', 'refs', 'reftable', 'shallow'];
+
+/**
+ * A git dir of the node's own with only the {@link IMPORT_PARTS} of a checked session `.git`, to fetch from (VM-2409):
+ * its files copied, its directories linked. Whatever else the run has in `.git`, such as a hook linked from the
+ * repo, is not there, so it neither blocks the import nor can a ref lead git to it (`ref: hooks/x`). Below `parent`
+ * (outside every mount); the caller removes it.
+ */
+async function importView(gitDir: string, parent: string): Promise<string> {
+  await mkdir(parent, { recursive: true });
+  const view = await mkdtemp(join(parent, 'import-'));
+  try {
+    for (const name of IMPORT_PARTS) {
+      const from = join(gitDir, name);
+      const st = await lstat(from).catch(() => null);
+      if (st?.isDirectory()) await symlink(from, join(view, name));
+      else if (st) await copyFile(from, join(view, name));
+    }
+  } catch (err) {
+    await rm(view, { recursive: true, force: true });
+    throw err;
+  }
+  return view;
+}
+
+/**
+ * Checks an untrusted session `.git` before the node reads it: a real directory (not a gitfile or symlink to another
+ * repo), no `commondir` redirect, real `objects`/`refs` directories and no alternate but the old shared mirror of
+ * sessions prepared before VM-955 — so a run cannot make the node import objects of other repositories on the host.
+ * Every entry git gets to read must be a plain directory or regular file: a symlink (loose object dirs,
+ * `objects/pack`, `refs/*`, `packed-refs`, `HEAD`, `shallow`, …) would be followed by the host's git and could point
+ * into another project's repos (task 220). `parts` = the entries the caller hands to git (default: all of `.git`).
+ * Only sound once the run's container has exited or is frozen (nothing can swap entries between this check and the
+ * fetch).
+ */
+async function assertPlainGitDir(
+  gitDir: string,
+  legacyMirrorObjects: string,
+  parts?: readonly string[],
+): Promise<void> {
   const fail = (why: string) => new GitError(`session repo ${gitDir} rejected: ${why}`);
   for (const p of [gitDir, join(gitDir, 'objects'), join(gitDir, 'refs')]) {
     const st = await lstat(p).catch(() => null);
     if (!st?.isDirectory()) throw fail(`${p} is not a plain directory`);
   }
   if (await lstat(join(gitDir, 'commondir')).catch(() => null)) throw fail('commondir is set');
-  await assertNoLinks(gitDir, fail);
+  await assertNoLinks(gitDir, fail, parts);
   // Config includes would make host git read node files named by the run (task 338); git has no switch to ignore
   // them for one repo, so a session config with an include section is refused.
   for (const name of ['config', 'config.worktree']) {
@@ -1738,12 +1788,13 @@ async function assertPlainGitDir(gitDir: string, legacyMirrorObjects: string): P
   }
 }
 
-/** Walks a directory tree with lstat: only plain directories and regular files are allowed. */
-async function assertNoLinks(root: string, fail: (why: string) => Error): Promise<void> {
+/** Walks a directory tree (its top-level entries `parts`, default all) with lstat: only plain directories and files. */
+async function assertNoLinks(root: string, fail: (why: string) => Error, parts?: readonly string[]): Promise<void> {
   const stack = [root];
   while (stack.length > 0) {
     const dir = stack.pop()!;
     for (const ent of await readdir(dir, { withFileTypes: true })) {
+      if (dir === root && parts && !parts.includes(ent.name)) continue;
       const p = join(dir, ent.name);
       if (ent.isDirectory()) stack.push(p);
       else if (!ent.isFile()) throw fail(`${p.slice(root.length + 1)} is not a regular file or directory`);

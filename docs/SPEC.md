@@ -5287,8 +5287,10 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    repo's branches or remote change, and reconciled on every master start (`GitProvider.protectBranches`). **Run isolation (task 206):** everything a
    run can write (its session `.git`: config, hooks, refs) is untrusted. After the run the node checks the session
    git dir (plain directory, no `commondir`, no alternates — only the old shared mirror of the same project for a
-   session prepared before VM-955 — and, task 220, no symlink or special file anywhere below `.git`, checked only
-   after the run's container has exited), imports the session branch into the session's staging repo and pushes it to
+   session prepared before VM-955 — and, task 220, no symlink or special file in what git reads of it: `HEAD`,
+   config, `objects`, `packed-refs`, `refs`, `reftable`, `shallow`; checked only after the run's container has exited
+   or while it is frozen), makes a git dir of its own with only these parts (VM-2409: linked hooks and the like are
+   neither read nor in the way), from there imports the session branch into the session's staging repo and pushes it to
    the remote URL from the master record — every node git call runs with `core.hooksPath=/dev/null` and
    `core.fsmonitor=false`. Reads of a session worktree (file browser, prompt context) go through a git dir of the
    node's own (`node/src/worktree-git.ts`, VM-2255), not the session's git config. Runs mount the session `ws` (rw) and `meta` (ro), each at its own path, as
