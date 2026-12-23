@@ -2269,7 +2269,8 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
 
 ### 6.2 Mode choice (per project, at run start)
 **Pause points** (task VM-95, opt-in; nothing pauses by itself without one): the owner — or a controller on the owner's
-word — sets a point per project: after given tasks reach review or done, or after a milestone's tasks are all done;
+word — sets a point per project: after given tasks reach review or done (a verified task that waits for the owner is past review and
+counts as such, not as done, VM-2411), or after a milestone's tasks are all done;
 one-shot unless recurring (a recurring point fires again only after its condition stopped holding and turned true
 again; a master restart or a project import is no new time, VM-2244). When it fires the project pauses (no run starts automatically; active runs and manual
 starts go on, task VM-939), and a question "Paused: … — check and resume" asks the owner

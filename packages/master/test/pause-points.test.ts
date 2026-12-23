@@ -156,6 +156,30 @@ describe('pause points (task VM-95)', () => {
     expect((await call('DELETE', `/projects/pause/pause-points/${onReview.body.id}`)).status).toBe(404);
   });
 
+  it('on review: a verified task that waits for the owner counts, on done it does not (VM-2411)', async () => {
+    const [a, b] = [await create('A', { owner_review: true }), await create('B')];
+    const after_tasks = [a.key, b.key];
+    const add = async (extra: object) =>
+      (await call<PausePoint>('POST', '/projects/pause/pause-points', { after_tasks, ...extra })).body;
+    const onReview = await add({ on: 'review', recurring: true });
+    const onDone = await add({ on: 'done' });
+    const firedAt = (p: PausePoint) => mdb.repos.pausePoints.get(p.id)!.fired_at;
+    for (const s of ['start', 'review', 'verify']) await act(a, s);
+    expect(mdb.repos.tasks.get(a.id)!.status).toBe('verified');
+    await act(b, 'start');
+    expect(status()).toBe('active');
+    await act(b, 'review');
+    expect(status()).toBe('paused');
+    expect(firedAt(onReview)).not.toBeNull();
+
+    // Verifying B changes nothing for the recurring point: its condition never stopped holding.
+    expect((await call('POST', '/projects/pause/resume')).status).toBe(200);
+    await act(b, 'verify');
+    expect(mdb.repos.tasks.get(b.id)!.status).toBe('done');
+    expect(status()).toBe('active');
+    expect(firedAt(onDone)).toBeNull(); // A still waits for the approval
+  });
+
   it('focus: while pending only the trigger tasks and the allowlist are offered', async () => {
     const [a, b, c] = [
       await create('A', { priority: 3 }),
