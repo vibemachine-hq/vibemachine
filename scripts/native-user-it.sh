@@ -8,6 +8,8 @@
 #   3. --user root: VIBEM_HOST_RUNTIME=off in the settings and a note; an upgrade with --allow-root-runs lifts it;
 #   4. an upgrade with --user vibemachine moves a root install: data chowned, units User=vibemachine;
 #   5. --uninstall --purge removes the user it created;
+#      and what its programs left in its home (<data>), not the other files there; with the app and the data moved it
+#      finds both without options (VM-2371), also after an --uninstall that kept the data;
 #   6. the units name the release's run image (VM-1848): vX.Y.Z / vX.Y.Z-rc.N for a release, the nightly's own tag,
 #      VIBEM_RUN_IMAGE at install time, none for a local build's version.
 #   7. git (VM-1849): the plain image has none; with its package mirror gone the install stops naming the command and
@@ -116,6 +118,19 @@ for image in "${images[@]}"; do
   # 5. --purge removes the user this install created.
   inst "--uninstall --purge" >/dev/null
   run_in "! id vibemachine >/dev/null 2>&1 && test ! -e /etc/vibemachine" || fail "$image" "purge after the move"
+  # Moved app and data on a disk with other files (VM-2371): install.conf names them, only our own things go.
+  run_in "mkdir -p /mnt/ssd/photos && echo mine >/mnt/ssd/photos/a.jpg"
+  inst "--prefix /srv/vibem --data /mnt/ssd" >/dev/null
+  run_in "mkdir /mnt/ssd/.cache /mnt/ssd/.config && chown vibemachine /mnt/ssd/.cache"
+  out="$(run_in "/srv/vibem/current/install.sh --uninstall")"
+  run_in "test ! -e /srv/vibem && test -d /mnt/ssd/master && test -f /etc/vibemachine/vibemachine.env" ||
+    fail "$image" "uninstall of a moved install: $out"
+  out="$(inst "--uninstall --purge")"
+  run_in "test ! -e /mnt/ssd/master && test ! -e /mnt/ssd/node && test ! -e /mnt/ssd/.cache && test ! -e /etc/vibemachine" ||
+    fail "$image" "--purge kept the moved data: $out"
+  run_in "test -f /mnt/ssd/photos/a.jpg && test -d /mnt/ssd/.config" || fail "$image" "--purge removed other files: $out"
+  case "$out" in *"kept /mnt/ssd: it still holds"*photos*) ;; *) fail "$image" "the kept directory is not named: $out" ;; esac
+  run_in "! id vibemachine >/dev/null 2>&1" || fail "$image" "--purge after --uninstall kept the user it created"
   # 6. The run image of the release (VM-1848), moved by an upgrade; none for a local build (VERSION 1.0.0-it).
   unit_img() { run_in "sed -n 's/^Environment=VIBEM_RUN_IMAGE=//p' /etc/systemd/system/vibemachine-master.service"; }
   inst "" >/dev/null

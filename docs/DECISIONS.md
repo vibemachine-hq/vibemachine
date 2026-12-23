@@ -6490,3 +6490,12 @@ first one: a wait is often started again during the restart that ended the last 
 wait only at its timeout, but the note on stderr names the error at once. A 502 for which the master gives a
 `details.reason` (an integration that failed) is an answer and ends the wait as before. Single calls keep their two
 retries.
+
+### 2026-12-23 — The native uninstaller removes by name, from the paths of install.conf (VM-2371)
+
+It deleted the whole `--prefix`, `--data` and `--etc` directories, but only the default ones unless the options were
+repeated. It now reads the install's `install.conf` and removes only what the installer and the services made there. An
+`--uninstall` without `--purge` renames that file to `uninstalled.conf`: a later `--purge` finds the data, and `--update`
+does not take the machine for an installed one. In `<data>`, the service user's home, only known entries (`.cache`,
+`.config`, …) owned by a user the installer created go; anything else stays and is named. Settings that belong to
+another install are refused.
