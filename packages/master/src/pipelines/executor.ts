@@ -10,7 +10,11 @@
  * - **Logs**: per step, the redacted tail (256 KiB). Output is redacted line by line before it is stored: the run's
  *   secret values (and each line of multi-line ones) and everything the master's redactor knows.
  * - **Concurrency** per pipeline (`rules.concurrency`): `queue` (one run at a time, the next waits), `replace` (a new
- *   run cancels the waiting and the running ones) or `skip` (recorded as a `skipped` run).
+ *   run cancels the older waiting ones, and the running one when its own turn comes) or `skip` (recorded as a
+ *   `skipped` run).
+ * - **Turn** (VM-2263): the rules decide when a run starts, not when it is created. A queued run whose turn comes
+ *   outside the windows waits for the next one (`window_policy: skip`: it is skipped). A run a restart interrupted
+ *   goes on at any time.
  * - **Cancel** stops the current step and runs nothing else (no rollback). **Rerun** starts a new run of the same
  *   version with the same trigger and vars from a step, copying earlier steps' outputs.
  * - **Results**: events `pipeline.started|succeeded|failed|cancelled`; a failed run keeps one open, non-blocking inbox
@@ -327,6 +331,8 @@ export class PipelineRunService {
   private readonly minuteMs: number;
   private readonly graceMs: number;
   private readonly health: HealthItems;
+  /** Runs that stopped a running one to take its place: they start, also when the window closes meanwhile. */
+  private readonly turns = new Set<string>();
 
   constructor(private readonly deps: PipelineRunServiceDeps) {
     this.now = deps.now ?? Date.now;
@@ -451,7 +457,8 @@ export class PipelineRunService {
   ): PipelineRun {
     this.endOrphans(def.id);
     const active = this.runs.list(def.id, ACTIVE);
-    const concurrency = def.rules.concurrency ?? 'queue';
+    const rules = this.rulesOf(def.id) ?? def.rules;
+    const concurrency = rules.concurrency ?? 'queue';
     const steps = this.initialSteps(def, input.from, input.copied, input.rerun_of);
     const base = {
       pipeline_id: def.id,
@@ -476,29 +483,62 @@ export class PipelineRunService {
       this.publish('pipeline.skipped', run, `pipeline ${def.name} skipped: another run is active`);
       return run;
     }
-    const inside = inWindows(this.now(), def.rules.windows, this.tz());
-    if (!inside && !input.approval && def.rules.window_policy === 'skip') {
+    const inside = inWindows(this.now(), rules.windows, this.tz());
+    if (!inside && !input.approval && rules.window_policy === 'skip') {
       const run = this.runs.create({
         ...base,
-        status: 'skipped',
-        steps: steps.map((s) => (s.status === 'pending' ? { ...s, status: 'skipped' } : s)),
-        error: `skipped: outside the pipeline's windows (window_policy skip)`,
-        ended_at: this.iso(),
+        ...this.skippedOutside(steps),
       });
       this.publish('pipeline.skipped', run, `pipeline ${def.name} skipped: outside its windows`);
       return run;
     }
     const status: PipelineRunStatus = input.approval ? 'waiting_approval' : inside ? 'queued' : 'waiting_window';
     const run = this.runs.create({ ...base, status });
-    if (concurrency === 'replace') {
-      for (const old of active) this.cancelRun(old, input.actor, `replaced by run ${run.id}`);
-    }
+    if (concurrency === 'replace') this.replaceWaiting(run, input.actor);
     if (status === 'waiting_approval') this.deps.approvals?.open(run, this.planText(def, run));
     if (status === 'waiting_window') {
       this.publish('pipeline.waiting', run, `pipeline ${def.name} waits for its window`);
     }
     this.dispatch(def.id);
     return this.runs.get(run.id) ?? run;
+  }
+
+  /** The rules of the pipeline as it is now: they hold for a rerun of an old version too. */
+  private rulesOf(pipelineId: string): PipelineDefinition['rules'] | undefined {
+    return this.deps.repos.pipelines.get(pipelineId)?.rules;
+  }
+
+  /** The end of a run that `window_policy: skip` drops. */
+  private skippedOutside(steps: readonly PipelineRunStep[]) {
+    return {
+      status: 'skipped' as const,
+      steps: steps.map((s) => (s.status === 'pending' ? { ...s, status: 'skipped' as const } : s)),
+      error: `skipped: outside the pipeline's windows (window_policy skip)`,
+      ended_at: this.iso(),
+    };
+  }
+
+  /**
+   * `replace`, before `run` has its turn: only older runs that did not start end. While `run` waits for approval it
+   * replaces only others that do too: it may be refused, and must not undo what the owner approved.
+   */
+  private replaceWaiting(run: PipelineRun, actor: string): void {
+    const ends: PipelineRunStatus[] =
+      run.status === 'waiting_approval' ? ['waiting_approval'] : ['queued', 'waiting_window', 'waiting_approval'];
+    for (const old of this.olderThan(run)) {
+      if (ends.includes(old.status) && !old.started_at) this.replaceRun(old, run, actor);
+    }
+  }
+
+  /** The pipeline's active runs created before `run`. */
+  private olderThan(run: PipelineRun): PipelineRun[] {
+    const active = this.runs.list(run.pipeline_id, ACTIVE); // newest first
+    return active.slice(active.findIndex((r) => r.id === run.id) + 1);
+  }
+
+  /** Cancels `old` for `by`; the caller dispatches. */
+  private replaceRun(old: PipelineRun, by: PipelineRun, actor: string): void {
+    this.cancelRun(old, actor, `replaced by run ${by.id}`, false);
   }
 
   private tz(): string {
@@ -544,9 +584,10 @@ export class PipelineRunService {
       this.dispatch(run.pipeline_id);
       return ended;
     }
-    const def = this.deps.repos.pipelines.get(run.pipeline_id);
-    const inside = inWindows(this.now(), def?.rules.windows, this.tz());
+    const rules = this.rulesOf(run.pipeline_id);
+    const inside = inWindows(this.now(), rules?.windows, this.tz());
     const next = this.runs.update(run.id, { status: inside ? 'queued' : 'waiting_window' }, ['waiting_approval']);
+    if (next && rules?.concurrency === 'replace') this.replaceWaiting(next, by);
     this.dispatch(run.pipeline_id);
     return next && this.runs.get(next.id);
   }
@@ -554,12 +595,14 @@ export class PipelineRunService {
   /** Runs waiting for their window that are inside it now are queued (the schedules tick calls it). */
   tickWindows(): number {
     let n = 0;
+    const pipelines = new Set<string>();
     for (const run of this.runs.byStatus(['waiting_window'])) {
-      const def = this.deps.repos.pipelines.get(run.pipeline_id);
-      if (def && !inWindows(this.now(), def.rules.windows, this.tz())) continue;
+      if (!inWindows(this.now(), this.rulesOf(run.pipeline_id)?.windows, this.tz())) continue;
       if (this.runs.update(run.id, { status: 'queued' }, ['waiting_window'])) n++;
-      this.dispatch(run.pipeline_id);
+      pipelines.add(run.pipeline_id);
     }
+    // After all of them are queued: with `replace` only the newest gets a turn.
+    for (const id of pipelines) this.dispatch(id);
     return n;
   }
 
@@ -614,23 +657,63 @@ export class PipelineRunService {
     }
   }
 
-  /** Gives the pipeline's next queued run its job when none of its runs holds one (one run at a time). */
+  /**
+   * Gives the pipeline's next queued run its turn: a job, when none of its runs holds one (one run at a time). Here the
+   * windows and `replace` apply (VM-2263): outside the windows queued runs leave the queue, and with `replace` the
+   * newest run cancels the older ones now that it starts.
+   */
   private dispatch(pipelineId: string): void {
     this.endOrphans(pipelineId);
-    const active = this.runs.list(pipelineId, ACTIVE);
-    if (active.some((r) => r.status === 'running' || (r.status === 'queued' && r.job_id))) return;
-    const next = active.filter((r) => r.status === 'queued').at(-1); // oldest (the list is newest first)
+    const rules = this.rulesOf(pipelineId);
+    for (const r of this.runs.list(pipelineId, ['queued'])) if (!r.job_id) this.heldByWindow(r);
+    const queued = this.runs.list(pipelineId, ['queued']).filter((r) => !r.job_id); // newest first
+    const replace = rules?.concurrency === 'replace';
+    // `queue`: a run that a restart interrupted goes on before another one starts, then the oldest.
+    const next = replace ? queued[0] : (queued.find((r) => r.started_at) ?? queued.at(-1));
     if (!next) return;
-    const { job } = this.deps.jobs.enqueue({
+    if (replace) {
+      for (const old of this.olderThan(next)) {
+        if (old.status === 'running') {
+          if (old.error) continue; // already being cancelled
+          this.turns.add(next.id);
+        }
+        this.replaceRun(old, next, next.created_by);
+      }
+    }
+    const active = this.runs.list(pipelineId, ACTIVE);
+    // A replaced run that still stops holds the slot: its end dispatches again.
+    if (active.some((r) => r.status === 'running' || (r.status === 'queued' && r.job_id))) return;
+    const input = {
       kind: PIPELINE_RUN_JOB,
-      scope: next.project_id ? 'project' : 'global',
+      scope: next.project_id ? ('project' as const) : ('global' as const),
       project_id: next.project_id,
       params: { run_id: next.id, pipeline: next.pipeline_name },
       max_attempts: 1,
-      key: next.id,
       created_by: next.created_by,
-    });
+    };
+    let { job } = this.deps.jobs.enqueue({ ...input, key: next.id });
+    // The job of an earlier turn, which found the window closed (execute): this turn needs a new one.
+    if (job.status !== 'queued') ({ job } = this.deps.jobs.enqueue(input));
     this.runs.update(next.id, { job_id: job.id });
+  }
+
+  /**
+   * A queued run outside its pipeline's windows leaves the queue: it waits for the next window, or is skipped
+   * (`window_policy: skip`; a run of a pipeline with approval waits, the owner approved it). Not a run that a restart
+   * interrupted, nor one that already stopped a running run to take its place. True when the run may not start.
+   */
+  private heldByWindow(run: PipelineRun): boolean {
+    if (run.started_at || this.turns.has(run.id)) return false;
+    const pipeline = this.deps.repos.pipelines.get(run.pipeline_id);
+    if (inWindows(this.now(), pipeline?.rules.windows, this.tz())) return false;
+    if (pipeline?.rules.window_policy === 'skip' && !pipeline.approval) {
+      const ended = this.runs.update(run.id, this.skippedOutside(run.steps), ['queued']);
+      if (ended) this.publish('pipeline.skipped', ended, `pipeline ${run.pipeline_name} skipped: outside its windows`);
+    } else {
+      const waits = this.runs.update(run.id, { status: 'waiting_window', job_id: null }, ['queued']);
+      if (waits) this.publish('pipeline.waiting', waits, `pipeline ${run.pipeline_name} waits for its window`);
+    }
+    return true;
   }
 
   /** `POST /pipeline-runs/:id/rerun`: same version, trigger and vars, from a step (default: the first failed one). */
@@ -728,7 +811,8 @@ export class PipelineRunService {
   }
 
   /** A running run is aborted (its runner ends it `cancelled`); a waiting one ends at once. */
-  private cancelRun(run: PipelineRun, actor: string, why: string): PipelineRun {
+  private cancelRun(run: PipelineRun, actor: string, why: string, dispatch = true): PipelineRun {
+    this.turns.delete(run.id);
     const job = run.job_id ? this.deps.repos.jobs.get(run.job_id) : undefined;
     if (run.status === 'running' && job?.status === 'running') {
       this.runs.update(run.id, { error: why });
@@ -751,7 +835,7 @@ export class PipelineRunService {
     if (!ended) return this.runs.get(run.id) ?? run;
     if (run.status === 'waiting_approval') this.deps.approvals?.close(ended, why);
     this.publish('pipeline.cancelled', ended, `pipeline ${ended.pipeline_name} cancelled`, actor);
-    this.dispatch(run.pipeline_id);
+    if (dispatch) this.dispatch(run.pipeline_id);
     return ended;
   }
 
@@ -878,6 +962,14 @@ export class PipelineRunService {
       }
       return { run_id: runId, status: queued?.status ?? 'missing' };
     }
+    // The job may have waited for a free slot (`pipelines.max_parallel`) until after the window closed.
+    if (this.heldByWindow(queued)) {
+      const status = this.runs.get(runId)?.status ?? 'missing';
+      ctx.log(`outside the pipeline's windows: the run is ${status}`);
+      this.dispatch(queued.pipeline_id);
+      return { run_id: runId, status };
+    }
+    this.turns.delete(runId);
     const run = this.runs.update(runId, { status: 'running', started_at: this.iso() }, ['queued'])!;
     ctx.log(`pipeline ${run.pipeline_name} v${run.pipeline_version}, run ${run.id}`);
     this.publish('pipeline.started', run, `pipeline ${run.pipeline_name} started`);

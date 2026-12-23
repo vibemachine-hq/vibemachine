@@ -8860,8 +8860,14 @@ matcher; waiting runs are moved on by the same 30 s tick. The approval card is a
 - **Conditions** `if {path: value | [values]}` on the trigger's event data, the automations syntax (§17.11).
 - **Concurrency** per pipeline: `queue` (default: one run at a time, the next waits), `replace` (a new trigger
   cancels the waiting and the running run, then starts) or `skip` (a trigger while one runs is skipped and recorded).
+  With `replace`, a run that does not start replaces no running run (VM-2263): a new run at once cancels only older
+  runs that have not started, and the running one when it starts itself (approved, inside the windows). While it waits
+  for approval it cancels only older runs that wait for approval too.
 - **Windows** `[{days (mon-fri, sat,sun, …), from, to}]` in the owner's timezone (`schedule.timezone`); a trigger
-  outside them waits for the next window (`window_policy: wait`, default) or is skipped (`skip`).
+  outside them waits for the next window (`window_policy: wait`, default) or is skipped (`skip`). A run starts only
+  inside the windows (VM-2263): one that was queued or approved, and whose turn comes after the window closed, waits for
+  the next one (`skip`: a queued run is skipped; with `approval` on it waits). Runs that already run go on after the
+  window closes, also one that continues after a master restart.
 - **Approval** (`approval`, default false): when on, a run first opens one approval inbox card with the planned steps
   (targets, commands or requests, the resolved commits and trigger); only the owner answers; approved → it runs,
   anything else → `rejected`, also a card closed without an answer (Resolve, Dismiss, bulk; VM-2017). Turning approval off on a pipeline that has it on is owner-only.
