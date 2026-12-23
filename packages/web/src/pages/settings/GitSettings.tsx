@@ -6,6 +6,7 @@
  * SSH deploy keys live on each project's Repos tab.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { roleScopeGaps, type RoleScopeGap } from '@vibem/shared';
 import type {
   Integration,
   GitProviderEntry,
@@ -76,6 +77,38 @@ export function mirrorOf<I extends Pick<Integration, 'migrated_from'>>(
   return integrations?.find((i) => i.migrated_from?.table === 'git_providers' && i.migrated_from.key === name) ?? null;
 }
 
+/**
+ * What the git role needs (push, merge) that the provider's token lacks scopes for (VM-2516): from the capabilities the
+ * mirrored integration's last test found, the same rule as its health and inbox item. The provider's own check only
+ * proves that the server and the token's user answer.
+ */
+export function providerGaps(
+  mirror: Pick<Integration, 'enabled' | 'kinds' | 'capabilities'> | null | undefined,
+): RoleScopeGap[] {
+  return mirror?.enabled ? roleScopeGaps(mirror.kinds, mirror.capabilities.items) : [];
+}
+
+const gapScopes = (gaps: readonly RoleScopeGap[]) => [...new Set(gaps.flatMap((g) => g.missing_scopes))];
+
+/** `Missing scope write:repository: the server answers, but the token cannot push or merge`. */
+export function gapLine(gaps: readonly RoleScopeGap[]): string {
+  const scopes = gapScopes(gaps);
+  return `Missing scope${scopes.length === 1 ? '' : 's'} ${scopes.join(', ')}: the server answers, but the token cannot ${gaps.map((g) => g.capability).join(' or ')}`;
+}
+
+/**
+ * Tests a provider and, when it answers, the integration it is mirrored to: only that test finds out whether the token
+ * may push and merge, and clears the gap once the scopes were granted (VM-2516).
+ */
+async function testProvider(name: string): Promise<GitProviderInfo> {
+  const info = (await api.ops.testGitProvider({ params: { name } })) as GitProviderInfo;
+  if (!info.ok) return info;
+  const list = (await api.ops.listIntegrations({ query: { limit: 200 } as never })).items as Integration[];
+  const mirror = mirrorOf(list, name);
+  if (mirror?.enabled && mirror.adapter) await api.ops.testIntegration({ params: { ref: mirror.id } });
+  return info;
+}
+
 const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
 export function GitSettings() {
@@ -105,10 +138,13 @@ function ProvidersCard() {
     onSuccess: refresh,
   });
   const test = useMutation({
-    mutationFn: (name: string) => api.ops.testGitProvider({ params: { name } }) as Promise<GitProviderInfo>,
-    onSuccess: (r, name) => setTested((t) => ({ ...t, [name]: r })),
-    onError: (err, name) => setTested((t) => ({ ...t, [name]: errorMessage(err) })),
-    onSettled: () => void qc.invalidateQueries({ queryKey: GIT_PROVIDERS_KEY }),
+    mutationFn: testProvider,
+    onSettled: async (r, err, name) => {
+      void qc.invalidateQueries({ queryKey: GIT_PROVIDERS_KEY });
+      // Awaited: the result line shows with the gaps this test found, never green first.
+      await qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
+      setTested((t) => ({ ...t, [name]: r ?? errorMessage(err) }));
+    },
   });
   const secrets = useSecrets();
   const [deleteSecret, setDeleteSecret] = useState(true);
@@ -168,6 +204,7 @@ function ProvidersCard() {
           <ul className="divide-y divide-bd" aria-label="Git providers">
             {list.map((g) => {
               const t = tested[g.name];
+              const gaps = providerGaps(mirrorOf(integrations, g.name));
               return (
                 <li key={g.name} className={`${PROVIDER_GRID} px-4 py-2 text-[13px]`}>
                   <span className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -184,9 +221,14 @@ function ProvidersCard() {
                       <Pill tone="red">error</Pill>
                     ) : g.last_check ? (
                       <span
-                        title={`${g.last_check.ok ? 'Reachable' : (g.last_check.error ?? 'Unreachable')} — checked ${fullTime(g.last_check.at)}`}
+                        title={`${g.last_check.ok ? (gaps.length ? gapLine(gaps) : 'Reachable') : (g.last_check.error ?? 'Unreachable')} — checked ${fullTime(g.last_check.at)}`}
                       >
-                        <CheckPill ok={g.last_check.ok} error={g.last_check.error} />
+                        <CheckPill ok={g.last_check.ok} error={g.last_check.error} gaps={gaps} />
+                      </span>
+                    ) : gaps.length ? (
+                      // Not checked since the master started, but its integration's last test found the gap.
+                      <span title={gapLine(gaps)}>
+                        <CheckPill ok error={null} gaps={gaps} />
                       </span>
                     ) : null}
                   </span>
@@ -261,12 +303,12 @@ function ProvidersCard() {
                   {t ? (
                     <span
                       role="status"
-                      className={`col-span-full text-[12px] [overflow-wrap:break-word] ${testTone(t)}`}
+                      className={`col-span-full text-[12px] [overflow-wrap:break-word] ${testTone(t, gaps)}`}
                     >
                       {typeof t === 'string'
                         ? t
                         : t.ok
-                          ? `reachable${t.version ? ` · v${t.version}` : ''}${t.mode ? ` · ${t.mode} token` : ''}`
+                          ? `${gaps.length ? gapLine(gaps) : 'reachable'}${t.version ? ` · v${t.version}` : ''}${t.mode ? ` · ${t.mode} token` : ''}`
                           : scopeLine(t.error)}
                     </span>
                   ) : null}
@@ -499,10 +541,12 @@ function ProviderDialog({
       void qc.invalidateQueries({ queryKey: GIT_PROVIDER_KEY });
       void qc.invalidateQueries({ queryKey: SECRETS_KEY }); // a pasted token created or rotated a vault secret
       // Check the saved provider right away so its row shows whether it is reachable (task 461).
-      void api.ops
-        .testGitProvider({ params: { name } })
+      void testProvider(name)
         .catch(() => undefined)
-        .finally(() => void qc.invalidateQueries({ queryKey: GIT_PROVIDERS_KEY }));
+        .finally(() => {
+          void qc.invalidateQueries({ queryKey: GIT_PROVIDERS_KEY });
+          void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
+        });
       onClose();
     },
   });
@@ -617,20 +661,23 @@ function ProviderDialog({
 
 /**
  * A provider check's pill (VM-2187): reachable, unreachable, or — when the provider answered but refused a scope —
- * yellow `missing scope <x>`: the server is there, the token lacks a right.
+ * yellow `missing scope <x>`: the server is there, the token lacks a right. The same for one that passed the check but
+ * whose token cannot push or merge (`gaps`, VM-2516).
  */
 export function CheckPill({
   ok,
   error,
+  gaps = [],
   short = false,
 }: {
   ok: boolean;
   error: string | null | undefined;
+  gaps?: readonly RoleScopeGap[];
   /** Without the scope names (a card header; its error line names them). */
   short?: boolean;
 }) {
-  if (ok) return <Pill tone="green">reachable</Pill>;
-  const scopes = missingScopesOf(error);
+  const scopes = ok ? gapScopes(gaps) : missingScopesOf(error);
+  if (ok && !scopes.length) return <Pill tone="green">reachable</Pill>;
   if (scopes.length) {
     return (
       <span title={scopes.join(', ')}>
@@ -648,11 +695,13 @@ export function scopeLine(error: string | null | undefined): string {
   return `Missing scope ${scopes.join(', ')}: the server answers, the token may not do this${error ? ` (${error})` : ''}`;
 }
 
-const testTone = (t: string | { ok: boolean; error?: string | null }) =>
+const testTone = (t: string | { ok: boolean; error?: string | null }, gaps: readonly RoleScopeGap[]) =>
   typeof t === 'string'
     ? 'text-red'
     : t.ok
-      ? 'text-green'
+      ? gaps.length
+        ? 'text-yellow'
+        : 'text-green'
       : missingScopesOf(t.error).length
         ? 'text-yellow'
         : 'text-red';
@@ -660,6 +709,9 @@ const testTone = (t: string | { ok: boolean; error?: string | null }) =>
 function ProviderCard() {
   const q = useGitProvider();
   const p = q.data;
+  const name = useGitProviders().data?.find((g) => g.is_default)?.name;
+  const integrations = useIntegrations().data;
+  const gaps = name ? providerGaps(mirrorOf(integrations, name)) : [];
   return (
     <Card>
       <CardHeader
@@ -667,7 +719,7 @@ function ProviderCard() {
         right={
           <span className="flex items-center gap-1.5">
             <Pill tone="tx3">owner-only</Pill>
-            {p ? <CheckPill ok={p.ok} error={p.error} short /> : null}
+            {p ? <CheckPill ok={p.ok} error={p.error} gaps={gaps} short /> : null}
           </span>
         }
       />
@@ -692,6 +744,8 @@ function ProviderCard() {
             <p className={`${missingScopesOf(p.error).length ? 'text-yellow' : 'text-red'} [overflow-wrap:anywhere]`}>
               {missingScopesOf(p.error).length ? scopeLine(p.error) : p.error}
             </p>
+          ) : p.ok && gaps.length ? (
+            <p className="text-yellow [overflow-wrap:anywhere]">{`${gapLine(gaps)}.`}</p>
           ) : null}
           {(p.mode === 'regular' || (!p.mode && p.kind !== 'gitea')) && p.degraded && p.degraded.length > 0 ? (
             <div className="rounded-md border border-bd bg-s2 px-3 py-2 text-[12px] text-tx2" role="note">
@@ -711,11 +765,12 @@ function ProviderCard() {
             {CAPABILITIES.map((c) => {
               const on = p.capabilities[c.key];
               // Unreachable: what the provider supports, not what works right now — no green checks (task 416).
-              const live = on && p.ok;
+              const lacking = p.ok && gaps.some((g) => g.capability === c.key);
+              const live = on && p.ok && !lacking;
               return (
                 <li key={c.key}>
                   <span
-                    title={`${c.hint}${on ? (p.ok ? '' : ' (supported, but the provider is unreachable)') : ' (not with this provider)'}`}
+                    title={`${c.hint}${on ? (lacking ? ' (supported, but the token lacks the scope)' : p.ok ? '' : ' (supported, but the provider is unreachable)') : ' (not with this provider)'}`}
                     className={`inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[12px] ${
                       live ? 'border-bd text-tx' : on ? 'border-bd text-tx3' : 'border-dashed border-bd text-tx3'
                     }`}
@@ -726,7 +781,7 @@ function ProviderCard() {
                       <X size={12} aria-hidden="true" />
                     )}
                     {c.label}
-                    <span className="sr-only">{on ? '(yes)' : '(no)'}</span>
+                    <span className="sr-only">{lacking ? '(missing scope)' : on ? '(yes)' : '(no)'}</span>
                   </span>
                 </li>
               );
