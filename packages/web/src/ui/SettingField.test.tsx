@@ -29,6 +29,8 @@ import {
   SettingInput,
   splitDuration,
   triStateValue,
+  typeNumber,
+  type NumberDraft,
 } from './SettingField.js';
 
 const wrap = (node: ReactNode) =>
@@ -505,5 +507,34 @@ describe('SettingField in simple mode (VM-2206)', () => {
     const { simple } = both({ path: 'budget.daily_usd', value: 10, source: 'global', overridden: [] }, 'project');
     expect(simple).toContain('>dangerous<');
     expect(simple).toContain('inherited from platform');
+  });
+});
+
+describe('typing in a number field (VM-2522)', () => {
+  /** Types `texts` one after another; the staged value after each (starts at `stored`). */
+  const type = (stored: number, texts: string[], view = (n: number) => n) => {
+    let draft: NumberDraft<number> | null = null;
+    let value = stored;
+    return texts.map((text) => {
+      const next = typeNumber(draft, text, value);
+      draft = next.draft;
+      if (next.emit) value = 'number' in next.emit ? view(next.emit.number) : next.emit.restore;
+      return value;
+    });
+  };
+
+  it('emptying the field takes back what the keystrokes staged; typing on stages again', () => {
+    expect(type(90, ['9', ''])).toEqual([9, 90]);
+    expect(type(100, ['10', '1', '', '4', '45'])).toEqual([10, 1, 100, 4, 45]);
+    expect(type(90, ['9', '', '3', ''])).toEqual([9, 90, 3, 90]);
+  });
+
+  it('restores the stored value, not the rounded one the field shows', () => {
+    // 1 minute shown in days is 0.
+    expect(type(1, ['2', ''], (days) => days * 1440)).toEqual([2880, 1]);
+  });
+
+  it('stages nothing when the field is emptied at once', () => {
+    expect(typeNumber(null, '', 90)).toEqual({ draft: { text: '', before: 90, staged: false }, emit: null });
   });
 });

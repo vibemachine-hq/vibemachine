@@ -227,9 +227,34 @@ const EMPTY_IS_NULL: ReadonlySet<SettingControl['kind']> = new Set([
   'account',
 ]);
 
-function NumberBox({
+/** A number being typed: its text, the stored value before the first keystroke and whether a keystroke staged one. */
+export interface NumberDraft<T> {
+  text: string;
+  before: T;
+  staged: boolean;
+}
+
+/**
+ * One keystroke in a number field. An empty (or unreadable) text is not a value: what the keystrokes before it staged
+ * is taken back to the value before the edit, else emptying `90` with Backspace would leave `9` to be saved (VM-2522).
+ */
+export function typeNumber<T>(
+  draft: NumberDraft<T> | null,
+  text: string,
+  stored: T,
+): { draft: NumberDraft<T>; emit: { number: number } | { restore: T } | null } {
+  const before = draft ? draft.before : stored;
+  const n = Number(text);
+  if (text.trim() !== '' && Number.isFinite(n)) return { draft: { text, before, staged: true }, emit: { number: n } };
+  return { draft: { text, before, staged: false }, emit: draft?.staged ? { restore: before } : null };
+}
+
+/** `stored` is the setting's own value (`value` may be a rounded view of it); `onRestore` gets it back unrounded. */
+function NumberBox<T>({
   value,
+  stored,
   onChange,
+  onRestore,
   label,
   min,
   max,
@@ -238,7 +263,9 @@ function NumberBox({
   width = 'w-24',
 }: {
   value: number;
+  stored: T;
   onChange: (v: number) => void;
+  onRestore: (v: T) => void;
   label: string;
   min?: number | undefined;
   max?: number | undefined;
@@ -246,21 +273,23 @@ function NumberBox({
   disabled?: boolean | undefined;
   width?: string;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState<NumberDraft<T> | null>(null);
   return (
     <input
       type="number"
       inputMode="decimal"
       aria-label={label}
-      value={draft ?? String(value)}
+      value={draft?.text ?? String(value)}
       min={min}
       max={max}
       step={step ?? 'any'}
       disabled={disabled}
       onChange={(e) => {
-        setDraft(e.target.value);
-        const n = Number(e.target.value);
-        if (e.target.value.trim() !== '' && Number.isFinite(n)) onChange(n);
+        const next = typeNumber(draft, e.target.value, stored);
+        setDraft(next.draft);
+        if (!next.emit) return;
+        if ('number' in next.emit) onChange(next.emit.number);
+        else onRestore(next.emit.restore);
       }}
       onBlur={() => setDraft(null)}
       className={`${FIELD} ${width} font-mono`}
@@ -289,6 +318,8 @@ function ContextBox({
     <span className="flex items-center gap-2">
       <NumberBox
         value={share !== null ? Math.round(share * 1000) / 10 : (tokens ?? 0)}
+        stored={value}
+        onRestore={onChange}
         onChange={(n) => onChange(share !== null ? shareText(n / 100) : Math.round(n))}
         label={label}
         min={share !== null ? 1 : 1000}
@@ -623,6 +654,8 @@ function DurationInput({
       <NumberBox
         key={u.unit}
         value={Number.isInteger(amount) ? amount : Number(amount.toFixed(2))}
+        stored={value}
+        onRestore={onChange}
         onChange={(n) => onChange(Math.round(n * u.factor))}
         label={label}
         min={0}
@@ -1444,7 +1477,16 @@ export function SettingInput({
             onChange={(e) => onChange(Number(e.target.value))}
             className="min-w-0 flex-1 accent-[var(--ac)]"
           />
-          <NumberBox value={n} onChange={onChange} label={label} min={c.min} step={c.step} disabled={disabled} />
+          <NumberBox
+            value={n}
+            stored={value}
+            onRestore={onChange}
+            onChange={onChange}
+            label={label}
+            min={c.min}
+            step={c.step}
+            disabled={disabled}
+          />
           {meta.unit ? <span className="text-[12px] text-tx3">{meta.unit}</span> : null}
         </span>
       );
@@ -1455,6 +1497,8 @@ export function SettingInput({
         <span className="flex items-center gap-2">
           <NumberBox
             value={typeof value === 'number' ? value : (c.min ?? 0)}
+            stored={value}
+            onRestore={onChange}
             onChange={onChange}
             label={label}
             min={c.min}
