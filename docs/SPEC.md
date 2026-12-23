@@ -5528,7 +5528,11 @@ synced task that is done or cancelled is reported once on its issue with a comme
 the issue unless `close_on_done` is off (`git.issue_synced` `{action: task_created | issue_ignored | issue_pending |
 issue_declined | issue_merged | issue_closed | issue_reopened | task_closed | task_reported}`; the link's `reported`
 remembers the status reported, so an issue the owner reopens is not closed again). Issues closed before the sync saw
-them are not imported.
+them are not imported. The report is recorded once its comment is posted and the close is a step of its own (VM-2427):
+when the host or tracker refuses it (Gitea: open dependencies; Jira: a transition that needs a field), the task gets one
+note, the link stays `open` and the next passes try the close again without a second comment, until it works, somebody
+moves the issue or the master restarts. Each issue of a pass fails alone (`errors`), the others go on; only a host that
+answers nobody (unreachable, rate limit) ends the repo's issues for that pass.
 **Issue intake rules** (task VM-843; config and decision engine VM-1225, provider trust VM-1226, applied by the sync
 VM-1227): `integrations.issue_intake` (owner-only) decides what a new issue becomes. `rules` are tried in order, the
 first match decides, no match = ignored: `{trust: owner | collaborator | contributor | anyone, min_merged_prs?,
@@ -5648,7 +5652,7 @@ no secret → 404, otherwise 202 at once. GitLab deliveries are classified by `o
 issue_comment, `merge_request` → pull_request) and name the repo by the last part of `project.path_with_namespace`;
 Gitea and GitHub by `repository.name`. GitHub's `ping` (sent once on creation) and every other event are acknowledged
 and ignored. Issue/comment/PR/review events start a sync pass after 2 s
-(deliveries in that window share it). CI failures — `status` with state failure/error (Gitea sends no branch: the
+(deliveries in that window share it); a comment carrying VibeMachine's own mark starts none (VM-2427). CI failures — `status` with state failure/error (Gitea sends no branch: the
 branch is the watched one whose head is the sha — open pull-request heads, `merge_to`, the default branch) or
 `workflow_job`/`workflow_run` completed with conclusion failure, or a GitLab `pipeline` with status failed on a
 branch (not a tag; check `pipeline` or the pipeline's name, the failed jobs not allowed to fail in the description) — on
