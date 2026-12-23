@@ -52,6 +52,7 @@ import { projectConfigOf } from '../runs/side-modes.js';
 import { findDuplicates } from '../tasks/duplicates.js';
 import type { TaskActor, TaskService } from '../tasks/service.js';
 import { fileCiFailure, noteTask, openCiTask, type CiFailure } from './ci-failures.js';
+import { closeIntakeCards, dropLinks, foreignLinks, INTAKE_ACTOR, intakeCards, ISSUE_INTAKE_KEY } from './links.js';
 import type { ProjectGit } from './providers.js';
 
 const SYSTEM: TaskActor = { kind: 'controller', actor: 'system' };
@@ -61,16 +62,11 @@ const CANCEL_ON_CLOSE = new Set(['backlog', 'ready', 'blocked']);
 /** Handoff notes are capped so a busy pull request cannot grow a task without bound. */
 const HANDOFF_MAX = 60_000;
 
-/** Dedup key prefix of a confirm card: `issue-intake:<git link id>`. */
-export const ISSUE_INTAKE_KEY = 'issue-intake:';
 /** Options of a confirm card; `merge:<KEY>` merges into the suggested duplicate, `merge` into the key in the note. */
 export const INTAKE_CREATE = 'create';
 export const INTAKE_MERGE = 'merge';
 export const INTAKE_DECLINE = 'decline';
 const DAY_MS = 24 * 60 * 60_000;
-
-/** Actor of the confirm cards. */
-const INTAKE_ACTOR = 'issue-intake';
 
 type IntakeAuthor = ReturnType<typeof issueAuthorLookup>;
 /**
@@ -286,6 +282,7 @@ export class ProviderSync {
     const gitAuthor = tracker ? issueAuthorLookup(git) : author;
     for (const repo of this.candidates(projectId, !!tracker)) {
       const remote = remoteName(repo);
+      if (remote && !(await this.dropForeign(git, repo, remote, !tracker && !error, report))) continue;
       if (pulls && remote) {
         for (const link of this.opts.repos.gitLinks.list({ repo_id: repo.id, kind: 'pull_request', state: ['open'] })) {
           report.pull_requests++;
@@ -305,6 +302,41 @@ export class ProviderSync {
       }
     }
     return report;
+  }
+
+  /**
+   * Links of another repository the repo pointed at before (VM-2312: moved by an older version, or while a pull request
+   * was being opened) are dropped before a number is looked up. False when the provider could not say: the repo waits
+   * for the next pass. `issues`: they come from the repo host, not from a tracker.
+   */
+  private async dropForeign(
+    git: GitProvider,
+    repo: Repo,
+    remote: string,
+    issues: boolean,
+    report: ProviderSyncReport,
+  ): Promise<boolean> {
+    let ok = false;
+    await this.guard(report, repo, 'links', async () => {
+      const links = this.opts.repos.gitLinks.list({
+        repo_id: repo.id,
+        ...(issues ? {} : { kind: 'pull_request' as const }),
+      });
+      const foreign = await foreignLinks(git, remote, links);
+      if (foreign.length && !this.moved(repo)) {
+        const drop = () => dropLinks(this.opts, repo, foreign);
+        const { removed, reopened } = this.opts.events ? this.opts.events.atomic(drop) : drop();
+        report.tasks_reopened += reopened.length;
+        this.opts.log?.('links of another repository dropped', { repo_id: repo.id, removed });
+      }
+      ok = true;
+    });
+    return ok;
+  }
+
+  /** Was the repo pointed elsewhere (or removed) since the pass read it? What it read then is not the repo's any more. */
+  private moved(repo: Repo): boolean {
+    return this.opts.repos.repos.get(repo.id)?.remote !== repo.remote;
   }
 
   /**
@@ -421,6 +453,8 @@ export class ProviderSync {
     trusted: ReadonlySet<string>,
     report: ProviderSyncReport,
   ): void {
+    // Its repo was pointed at another repository meanwhile (VM-2312): the link is gone.
+    if (!this.opts.repos.gitLinks.get(link.id)) return;
     const isTrusted = (c: ProviderComment) => trusted.has(c.author.toLowerCase());
     let current = this.notes(repo, link, comments, fresh, report, isTrusted);
     if (!pr) return;
@@ -495,6 +529,7 @@ export class ProviderSync {
     const settings = this.intakeConfig(repo.project_id);
     const issues = await git.listIssues!(remote);
     for (const issue of issues) {
+      if (this.moved(repo)) return;
       report.issues++;
       const link = gitLinks.find(repo.id, 'issue', issue.number);
       if (!link) {
@@ -508,7 +543,8 @@ export class ProviderSync {
       const task = link.task_ids[0] ? this.opts.repos.tasks.get(link.task_ids[0]) : undefined;
       if (issue.state === 'closed' && link.state === 'open') {
         gitLinks.update(link.id, { state: 'closed' });
-        if (link.intake === 'pending') this.closeCard(link, `issue #${issue.number} was closed on the git provider`);
+        if (link.intake === 'pending')
+          closeIntakeCards(this.opts, link, `issue #${issue.number} was closed on the git provider`);
         // Done in the tracker (VM-846): a task waiting for review is done with it; one nobody started is cancelled.
         if (task && issue.taskStatus === 'done' && (task.status === 'review' || task.status === 'verified')) {
           if (this.act(task, 'done', `Issue ${issue.url} was done in ${git.name}.`)) {
@@ -666,6 +702,7 @@ export class ProviderSync {
     settings: IntakeSettings,
   ): Promise<void> {
     const trust = await author(remote, issue);
+    if (this.moved(repo)) return;
     const login = issue.author.trim().toLowerCase();
     const since = this.now() - DAY_MS;
     const byAuthor = (l: GitLink) =>
@@ -814,14 +851,6 @@ export class ProviderSync {
     }
   }
 
-  /** The confirm cards of a link, newest first. */
-  private cards(link: GitLink): InboxItem[] {
-    const key = `${ISSUE_INTAKE_KEY}${link.id}`;
-    return this.opts.repos.inbox
-      .list({ project_id: link.project_id, type: 'approval', created_by: INTAKE_ACTOR })
-      .filter((i) => i.dedup_key === key);
-  }
-
   /** The owner's card for an issue waiting for intake: create / merge into <duplicate> / merge into a named task / decline. */
   private raiseCard(
     repo: Repo,
@@ -890,7 +919,7 @@ export class ProviderSync {
    * was not acted on (a restart between answer and action), and a card dismissed without an answer declines it.
    */
   private async keepCard(repo: Repo, link: GitLink, issue: ProviderIssue): Promise<void> {
-    const [card] = this.cards(link);
+    const [card] = intakeCards(this.opts.repos.inbox, link);
     if (!card) {
       const status = mapIssueLabels(issue.labels).status;
       this.raiseCard(repo, link, issue, {
@@ -905,23 +934,6 @@ export class ProviderSync {
       intake: 'declined',
       intake_reason: 'the card was closed without an answer',
     });
-  }
-
-  /** Resolves a link's open card: the issue no longer needs an answer. */
-  private closeCard(link: GitLink, why: string): void {
-    for (const card of this.cards(link).filter((c) => c.status === 'open')) {
-      const closed = this.opts.repos.inbox.update(card.id, {
-        status: 'resolved',
-        context: `${card.context}\n\nNo longer needed: ${why}.`.slice(0, 65_536),
-      });
-      this.opts.events?.publish({
-        type: 'inbox.resolved',
-        actor: INTAKE_ACTOR,
-        project_id: link.project_id,
-        summary: `${card.title} (no longer needed)`,
-        data: (closed ?? card) as unknown as JsonObject,
-      });
-    }
   }
 
   /**

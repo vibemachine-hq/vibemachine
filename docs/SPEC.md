@@ -654,6 +654,13 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   `credential` unless the same change sets one (VM-1380): the old host's secret would otherwise be sent to the new
   host and shadow the provider's access there. The answer carries the warning `credential_dropped`; `vibem repo set`
   prints it.
+- A remote change to another repository removes the repo's pull request and issue links in the same transaction
+  (VM-2312): their numbers name other objects there. A task waiting for one of its open pull requests goes back to
+  `ready` with a note, open intake cards of its issues are resolved, and the answer carries the warning
+  `links_dropped`. The links stay when the provider says it is the same repository (another spelling, or renamed: it
+  leads the old name to the new one); a provider that cannot be reached refuses the change (503). Issue links of a
+  tracker (§17.13) stay while the tracker's scope for the repo is the same. As a second guard the sync, and a run
+  opening a pull request, drop links whose URL names another repository before they look a number up.
 - `provider_access` (task 414): the project's runs get git-provider access to the repo (scoped-token grants, provider
   merges with the master's identity, branch protection, the read proxy's and mirror fetch's provider credential) only
   when the provider provisioned it for the project or the owner set its remote **and the provider hosts that remote**

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { fetchFailure, type FetchLike } from './fetch.js';
+import { fetchFailure, followSameOrigin, type FetchLike } from './fetch.js';
 import { machineUsername } from './naming.js';
 import {
   GitProviderError,
@@ -95,6 +95,8 @@ interface RequestOpts {
   basic?: { username: string; password: string };
   /** Statuses returned to the caller instead of thrown. */
   allow?: number[];
+  /** Follow the redirect of a renamed repo within the API's origin. */
+  follow?: boolean;
 }
 
 /** Gitea implementation of {@link GitProvider} over its REST API (`/api/v1`). */
@@ -181,8 +183,17 @@ export class GiteaProvider implements GitProvider {
   }
 
   async getRepo(name: string): Promise<RemoteRepo | null> {
+    return this.readRepo(name);
+  }
+
+  async resolveRepo(name: string): Promise<RemoteRepo | null> {
+    return this.readRepo(name, true);
+  }
+
+  private async readRepo(name: string, follow = false): Promise<RemoteRepo | null> {
     const owner = await this.owner();
-    const res = await this.request<GiteaRepo>('GET', `/repos/${enc(owner.login)}/${enc(name)}`, { allow: [404] });
+    const path = `/repos/${enc(owner.login)}/${enc(name)}`;
+    const res = await this.request<GiteaRepo>('GET', path, { allow: [404], follow });
     return res.status === 404 ? null : toRemote(res.body as GiteaRepo);
   }
 
@@ -944,7 +955,7 @@ export class GiteaProvider implements GitProvider {
     if (opts.body !== undefined) headers['content-type'] = 'application/json';
     let res: Response;
     try {
-      res = await this.fetchFn(`${this.base}/api/v1${path}`, {
+      res = await (opts.follow ? followSameOrigin(this.fetchFn) : this.fetchFn)(`${this.base}/api/v1${path}`, {
         method,
         headers,
         body: opts.body === undefined ? undefined : JSON.stringify(opts.body),

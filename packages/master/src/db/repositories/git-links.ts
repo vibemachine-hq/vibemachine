@@ -101,6 +101,13 @@ export function gitLinkRepository({ db, newId, now }: RepoContext) {
       return db.delete(gitLinks).where(eq(gitLinks.project_id, projectId)).run().changes;
     },
 
+    /** Deletes links (their repo is another repository now, VM-2312); returns how many. */
+    remove(ids: readonly string[]): number {
+      let n = 0;
+      for (const id of ids) n += db.delete(gitLinks).where(eq(gitLinks.id, id)).run().changes;
+      return n;
+    },
+
     update(id: string, patch: GitLinkUpdate): GitLink | undefined {
       return db
         .update(gitLinks)

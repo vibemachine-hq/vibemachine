@@ -87,7 +87,10 @@ describe('repos tab (task 339)', () => {
   });
 
   it('the note after a save names a dropped credential, else the remote that is not ready (VM-1380)', () => {
-    const w = (code: 'remote_empty' | 'branch_missing' | 'credential_dropped') => ({ code, message: code });
+    const w = (code: 'remote_empty' | 'branch_missing' | 'credential_dropped' | 'links_dropped') => ({
+      code,
+      message: code,
+    });
     expect(savedWarningTitle({ name: 'api', warnings: [w('credential_dropped')] })).toBe(
       'api is saved; its credential was removed',
     );
@@ -96,6 +99,12 @@ describe('repos tab (task 339)', () => {
     );
     expect(savedWarningTitle({ name: 'api', warnings: [w('branch_missing')] })).toBe(
       'api is saved; its remote is not ready yet',
+    );
+    expect(savedWarningTitle({ name: 'api', warnings: [w('links_dropped')] })).toBe(
+      'api is saved; its old pull request and issue links were removed',
+    );
+    expect(savedWarningTitle({ name: 'api', warnings: [w('credential_dropped'), w('links_dropped')] })).toBe(
+      'api is saved; its credential and old pull request and issue links were removed',
     );
   });
 

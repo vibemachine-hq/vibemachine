@@ -6371,3 +6371,15 @@ If a lookup fails (not "no such user", which is an answer), the comments of that
 error in the sync report; on a pull request merged or closed meanwhile they are noted as untrusted data, because no
 later pass reads it. GitHub's rate limit on the collaborator lookup (403) counts as such a failure, not as "no
 collaborator".
+
+### 2026-12-23 — Links go with the repository a repo pointed at (VM-2312)
+
+Pull request and issue links are found by number, and every repository counts from 1, so after a remote change old links
+finished tasks through somebody else's pull request and closed foreign issues. A remote change now deletes the links in
+the same transaction. Closing them is not enough: a repo holds each number once. Tasks that wait for a dropped pull
+request go back to `ready`, like after one closed without a merge, because nobody follows it any more. The provider
+decides whether it is the same repository: the new optional `GitProvider.resolveRepo` follows its redirect of a renamed
+repo, within the API's origin only, since a token must not leave it. When the provider gives no such answer the links go:
+an issue taken in twice is a smaller error than a wrong task finished. A transfer to another owner counts as another
+repository, because a provider here has one owner. Links that an older version kept are recognised by the repository name
+in their URL and dropped by the next sync pass.

@@ -6,7 +6,7 @@
  * Like GitHub, per-run tokens are not minted (`scopedTokens` false): the node clones, fetches and pushes with the
  * provider token, which never enters the run container (Gitea regular mode, VM-178).
  */
-import type { FetchLike } from './fetch.js';
+import { followSameOrigin, type FetchLike } from './fetch.js';
 import {
   blobSha,
   DEFAULT_AUTHOR,
@@ -164,6 +164,8 @@ interface GlIssue {
 interface Opts {
   body?: unknown;
   allow?: number[];
+  /** Follow the redirect of a renamed repo within the API's origin. */
+  follow?: boolean;
 }
 
 export class GitLabProvider implements GitProvider {
@@ -241,7 +243,15 @@ export class GitLabProvider implements GitProvider {
   }
 
   async getRepo(name: string): Promise<RemoteRepo | null> {
-    const res = await this.request<GlProject>('GET', await this.projectPath(name), { allow: [404] });
+    return this.readRepo(name);
+  }
+
+  async resolveRepo(name: string): Promise<RemoteRepo | null> {
+    return this.readRepo(name, true);
+  }
+
+  private async readRepo(name: string, follow = false): Promise<RemoteRepo | null> {
+    const res = await this.request<GlProject>('GET', await this.projectPath(name), { allow: [404], follow });
     return res.status === 404 || !res.body ? null : toRemote(res.body);
   }
 
@@ -813,7 +823,7 @@ export class GitLabProvider implements GitProvider {
     }
     return jsonRequest<T>({
       label: 'GitLab',
-      fetch: this.fetchFn,
+      fetch: opts.follow ? followSameOrigin(this.fetchFn) : this.fetchFn,
       timeoutMs: this.timeoutMs,
       url: `${this.api}${path}`,
       method,

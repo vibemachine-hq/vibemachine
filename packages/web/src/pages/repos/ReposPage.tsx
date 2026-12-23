@@ -654,11 +654,15 @@ function Labeled({
  * Roles the Add dialog offers: the workspace repo only comes from project creation (exactly one per project; the
  * server refuses adding another), so it is never offered here (task 346).
  */
-/** Title of the note after a save that came back with warnings (VM-69 remote checks, VM-1380 dropped credential). */
+/** Title of the note after a save that came back with warnings (VM-69 remote checks, VM-1380 dropped credential, VM-2312 links). */
 export function savedWarningTitle(repo: Pick<Repo, 'name' | 'warnings'>): string {
-  return (repo.warnings ?? []).some((w) => w.code !== 'credential_dropped')
-    ? `${repo.name} is saved; its remote is not ready yet`
-    : `${repo.name} is saved; its credential was removed`;
+  const codes = new Set((repo.warnings ?? []).map((w) => w.code));
+  const removed = [
+    ...(codes.delete('credential_dropped') ? ['credential'] : []),
+    ...(codes.delete('links_dropped') ? ['old pull request and issue links'] : []),
+  ];
+  if (codes.size || !removed.length) return `${repo.name} is saved; its remote is not ready yet`;
+  return `${repo.name} is saved; its ${removed.join(' and ')} ${removed[0] === 'credential' && removed.length === 1 ? 'was' : 'were'} removed`;
 }
 
 export const ADDABLE_ROLES = ['code', 'reference'] as const;
