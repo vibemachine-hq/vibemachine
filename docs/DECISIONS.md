@@ -6527,3 +6527,11 @@ before. Deleting is refused like for a live run, so nothing in the trash can com
 wait for kept runs (that could take 36 h); the node just does not take them back until it is uncordoned. The owner's
 plain cordon keeps its meaning (VM-959): the node goes on with its own sessions. A message from the owner still wakes a
 sleeping chat of an archived or done project; only the master's own wake-ups stop.
+
+### 2026-12-23 — Backups of chosen parts have a retention of their own (VM-2384)
+
+`backups.keep` and the schedule counted every backup alike, so a daily copy of one part replaced the full ones. A backup
+now counts as a scheduled one only when it holds every part a scheduled one would take; the others are kept `keep` times
+again, apart. So up to twice `keep` directories may lie there. A guard keeps the newest backup of a part that no other
+kept one has: it covers a part that just appeared or a changed `backups.parts`, where older full backups count as
+partial. Parts switched off (transcripts, registry) are not guarded, or their large old copies would never go.
