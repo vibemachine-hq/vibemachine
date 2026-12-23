@@ -13,7 +13,7 @@ import { api, errorMessage, isNotFound } from '../../lib/api.js';
 import { saveErrorText, useBaseVersion } from '../../lib/baseVersion.js';
 import { useDocumentTitle } from '../../shell/Shell.js';
 import { ago } from '../../ui/format.js';
-import { EmptyState, ErrorLine, LoadError, Note, Pill } from '../../ui/kit.js';
+import { EmptyState, ErrorLine, LoadError, Note, Pill, QueryRefreshError } from '../../ui/kit.js';
 import { useAllProjects, useProjects } from '../../ui/projects.js';
 import { EntityLink } from '../../ui/EntityLink.js';
 import { RowLink } from '../../ui/rowlink.js';
@@ -86,7 +86,7 @@ function PipelineList({ project, base }: { project: Project | null; base: string
       title="Pipelines"
       count={list.data ? items.length : undefined}
       empty={
-        list.isPending || list.error || items.length > 0 ? undefined : (
+        !list.data || items.length > 0 ? undefined : (
           <span>
             No pipelines yet. A pipeline runs commands on a node, a server or an integration when something happens — a
             merge, a finished task, a closed milestone, a tag, a schedule — or when you press Run.{' '}
@@ -108,6 +108,7 @@ function PipelineList({ project, base }: { project: Project | null; base: string
         </Button>
       }
     >
+      <QueryRefreshError what="the pipelines" q={list} />
       {list.error && !list.data ? (
         <LoadError
           what="the pipelines"
@@ -272,9 +273,10 @@ function PipelineDetail({
       })) as Pipeline,
     enabled: name !== null,
   });
-  if (name !== null && q.error) {
+  // A failed refresh keeps the editor and its unsaved edits (VM-2575); only a pipeline that is gone closes it.
+  if (name !== null && q.error && (!q.data || isNotFound(q.error))) {
     return (
-      <EmptyState title="Pipeline not found">
+      <EmptyState title={isNotFound(q.error) ? 'Pipeline not found' : 'Pipeline not loaded'}>
         {isNotFound(q.error) ? `There is no pipeline “${name}” here.` : errorMessage(q.error)}{' '}
         <Link className="text-blue hover:underline" to={base}>
           All pipelines
@@ -286,7 +288,12 @@ function PipelineDetail({
   // The global route takes any pipeline id: a project's pipeline opens on its project's page, where the editor offers
   // its project-only targets (git, node) — here its git step read 'SSH host' and a save could rewrite it (VM-1370).
   if (!project && q.data?.project_id) return <ProjectPipelineRedirect pipeline={q.data} tab={tab} />;
-  return <PipelineScreen key={q.data?.id ?? 'new'} project={project} base={base} pipeline={q.data ?? null} tab={tab} />;
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <QueryRefreshError what="this pipeline" q={q} />
+      <PipelineScreen key={q.data?.id ?? 'new'} project={project} base={base} pipeline={q.data ?? null} tab={tab} />
+    </div>
+  );
 }
 
 function ProjectPipelineRedirect({ pipeline, tab }: { pipeline: Pipeline; tab: 'editor' | 'runs' }) {

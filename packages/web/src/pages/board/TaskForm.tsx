@@ -18,6 +18,7 @@ import {
 } from '@vibem/shared';
 import { X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { onOwnScrollbar } from '../../ui/scrollbar.js';
 import { isTopModal, useModal } from '../../ui/useModal.js';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { RunProfileFields, useProfileAccounts } from '../../ui/RunProfile.js';
@@ -241,7 +242,8 @@ export function TaskFormDialog({
       className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 pt-[6vh] max-md:p-0"
       style={{ background: 'var(--scrim)' }}
       onMouseDown={(e) => {
-        if (e.target !== e.currentTarget) return;
+        // The backdrop scrolls a long form: a press on its scrollbar scrolls (VM-2642).
+        if (e.target !== e.currentTarget || onOwnScrollbar(e.currentTarget, e.clientX)) return;
         // The press must not take the focus away from the question it opens.
         e.preventDefault();
         requestClose();

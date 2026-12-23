@@ -6804,3 +6804,10 @@ Every turn of a run raised the account's `version` through its usage counters, s
 with `If-Match` was stale. Counters, provider limit windows, `checked_at` and `last_ok_at` are telemetry, stored like
 node heartbeats (VM-729) without a bump. State changes (limited, invalid) still bump it: an owner who marks a login as
 working should see the newest refusal first. The on/off switch sends no `If-Match`: it sets one absolute value.
+
+### 2026-12-23 — A provisioning approval names its plan revision (VM-2639)
+
+`POST /provisions/:id/approve` takes `plan_revision` and requires it from the owner, so a script or an older `vibem`
+that approves without it gets 400 `revision_required` instead of a silent default. Filling in the current revision on
+the server or in the CLI would approve a plan nobody named. A counter, not a hash: step progress changes the stored
+plan but not what was approved. A run approving its own throwaway test machine proposes the plan itself and may leave it out.

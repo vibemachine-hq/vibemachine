@@ -22,7 +22,7 @@ import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
-import { Button } from '../controls.js';
+import { Button, ConfirmDialog } from '../controls.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { configValue, stageValue, TextKey } from './GeneralSettings.js';
 import { ScrollX } from '../../ui/ScrollX.js';
@@ -173,11 +173,15 @@ function WebPushCard() {
         setHere(null);
       }
     },
-    onSuccess: refresh,
+    onSuccess: () => {
+      setRemoving(null);
+      refresh();
+    },
   });
+  const [removing, setRemoving] = useState<PushSubscription | null>(null);
   const items = list.data ?? [];
   const enabledHere = here !== null && items.some((s) => s.endpoint === here);
-  const error = enable.error ?? test.error ?? remove.error;
+  const error = enable.error ?? test.error;
   return (
     <Card>
       <CardHeader
@@ -262,7 +266,14 @@ function WebPushCard() {
                 <Button onClick={() => test.mutate(s.id)} disabled={test.isPending} label={`Send a test to ${s.label}`}>
                   <Send size={13} aria-hidden="true" /> Test
                 </Button>
-                <Button square onClick={() => remove.mutate(s)} label={`Remove ${s.label}`}>
+                <Button
+                  square
+                  onClick={() => {
+                    remove.reset();
+                    setRemoving(s);
+                  }}
+                  label={`Remove ${s.label}`}
+                >
                   <Trash2 size={13} aria-hidden="true" />
                 </Button>
               </span>
@@ -270,6 +281,21 @@ function WebPushCard() {
           ))}
         </ul>
       )}
+      {removing ? (
+        <ConfirmDialog
+          title="Remove push device?"
+          action="Remove"
+          pending={remove.isPending}
+          error={remove.error}
+          onConfirm={() => remove.mutate(removing)}
+          onClose={() => setRemoving(null)}
+        >
+          <b className="text-tx">{removing.label || 'Browser'}</b>
+          {removing.endpoint === here
+            ? ' (this device) gets no more notifications until you enable them here again.'
+            : ' gets no more notifications. It can be added again only from that device.'}
+        </ConfirmDialog>
+      ) : null}
     </Card>
   );
 }

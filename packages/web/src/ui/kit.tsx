@@ -470,6 +470,18 @@ export function RefreshError({
   );
 }
 
+/** {@link RefreshError} of a query: only while it still has the data of an earlier load to show (VM-2575). */
+export function QueryRefreshError({
+  what,
+  q,
+}: {
+  what: string;
+  q: { data: unknown; error: unknown; isFetching: boolean; refetch: () => unknown };
+}) {
+  if (!q.error || q.data === undefined) return null;
+  return <RefreshError what={what} error={q.error} retrying={q.isFetching} onRetry={() => void q.refetch()} />;
+}
+
 /** Centered empty state of a whole page. */
 export function EmptyState({
   title,

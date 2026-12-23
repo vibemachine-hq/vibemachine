@@ -5,11 +5,11 @@
 // FormRequestCard; VM-998: OwnerActionRequestCard; VM-999: PlanRequestCard; VM-1000: DiffRequestCard; VM-1001:
 // ProgressRequestCard; VM-1002: FollowUpRequestCard; VM-1003: DataRequestCard for tables and charts; VM-1005: LoginRequestCard; VM-1414: FilesRequestCard).
 import type { ChatRequest, ChatRequestTextSpec } from '@vibem/shared';
-import { useState } from 'react';
 import { errorMessage } from '../lib/api.js';
 import { AREA, Button } from '../pages/controls.js';
 import { ChatRequestDone, RequestShell, useRequestActions } from './chatRequestParts.js';
 import { Markdown } from './markdown.js';
+import { useDropResolved, useRequestDraft } from './requestDraft.js';
 import { DataRequestCard } from './DataRequestCard.js';
 import { DiffRequestCard } from './DiffRequestCard.js';
 import { FilesRequestCard } from './FilesRequestCard.js';
@@ -25,6 +25,7 @@ import { SecretRequestCard } from './SecretRequestCard.js';
 export { chatRequestBlocks, chatRequestsKey, useChatRequests } from './chatRequestParts.js';
 
 export function ChatRequestCard({ request }: { request: ChatRequest }) {
+  useDropResolved(request.id, request.state === 'pending');
   if (request.kind === 'secret') return <SecretRequestCard request={request} />;
   if (request.kind === 'questions') return <QuestionsRequestCard request={request} />;
   if (request.kind === 'form') return <FormRequestCard request={request} />;
@@ -42,7 +43,7 @@ export function ChatRequestCard({ request }: { request: ChatRequest }) {
 }
 
 function PendingRequest({ request, spec }: { request: ChatRequest; spec: ChatRequestTextSpec }) {
-  const [text, setText] = useState('');
+  const [{ text }, setState] = useRequestDraft(request.id, () => ({ text: '' }));
   const { answer: answerBody, dismiss, busy, error } = useRequestActions(request);
   const answer = { mutate: (value: string) => answerBody.mutate({ text: value }) };
   return (
@@ -73,7 +74,10 @@ function PendingRequest({ request, spec }: { request: ChatRequest; spec: ChatReq
           placeholder={spec.placeholder ?? (spec.options?.length ? 'Or write your own answer…' : 'Your answer…')}
           value={text}
           disabled={busy}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            const next = e.target.value;
+            setState(() => ({ text: next }));
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && text.trim()) {
               e.preventDefault();

@@ -7409,6 +7409,8 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   whose agent could not start open with the reason, retry and Start anyway — task VM-179). A proposed plan raises an owner-only approval item
   (gate `confirm`) in the global inbox — answering *approve* approves the plan without its dangerous steps (those are
   approved one by one on the session or with `--step`), *reject* sends the note back; a revision replaces the item.
+  An approval names the plan revision it was given for (`plan.revision`, `plan_revision`, `--revision`; VM-2639): for
+  another revision it is refused (409 `plan_changed`) and the page asks to read the plan again, with no step ticked.
   While the plan executes (VM-204) the owner can **retry a failed step** (`vibem provision retry <id> <step>`: the step
   goes back to approved — for a dangerous step that is its approval — and the agent is told to fix and rerun it), and
   the agent can **revise the plan** (not while a step runs): steps already done or skipped stay, the new steps follow

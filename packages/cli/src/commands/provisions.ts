@@ -35,7 +35,7 @@ function sessionLines(s: ProvisionSession): string[] {
     ]),
     ...(s.plan
       ? [
-          `plan${s.plan.approved_at ? ` (approved by ${s.plan.approved_by})` : ' (waiting for approval)'}: ${s.plan.summary}`,
+          `plan${s.plan.revision ? ` revision ${s.plan.revision}` : ''}${s.plan.approved_at ? ` (approved by ${s.plan.approved_by})` : ' (waiting for approval)'}: ${s.plan.summary}`,
           ...s.plan.steps.map(stepLine),
         ]
       : []),
@@ -180,11 +180,18 @@ export const provisionCommands: Command[] = [
         value: '<step-id>',
         description: 'a dangerous step to approve (repeatable)',
       },
+      revision: {
+        type: 'string',
+        value: '<n>',
+        description:
+          'the plan revision you read (`provision show` prints it); required, except for a run’s own test machine',
+      },
     },
     async run(ctx) {
+      const revision = ctx.int('revision', { min: 1 });
       const s = await ctx.call('approveProvision', {
         params: { id: ctx.arg('id')! },
-        body: { steps: ctx.strs('step') },
+        body: { steps: ctx.strs('step'), ...(revision !== undefined ? { plan_revision: revision } : {}) },
       });
       ctx.print(s, () => sessionLines(s));
     },
