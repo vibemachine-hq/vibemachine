@@ -68,6 +68,7 @@ import { NodeUpdateBanner, NodeUpdateCard, UpdatePill } from './NodeUpdateCard.j
 import { Button, Dialog, Segmented, Tag, Toggle } from './controls.js';
 import { shortRun } from './runs/model.js';
 import { EntityLink } from '../ui/EntityLink.js';
+import { useHoldReload } from '../lib/update.js';
 
 export const NODES_KEYS = {
   list: ['nodes', 'list'] as const,
@@ -1676,6 +1677,7 @@ function ResourcesCard({ node }: { node: Node }) {
     ['Used', (r) => r.used],
     ['Per-run max', (r) => r.perRunMax, 'per_run_max'],
   ];
+  useHoldReload(Object.keys(drafts).length > 0);
   const parsed = Object.entries(drafts).map(([k, t]) => [k, parseResourceCell(k, t)] as const);
   const invalid = parsed.some(([, p]) => 'error' in p);
   const saveAll = () => {

@@ -2430,7 +2430,7 @@ test('shell: pins and sidebar order', { tag: '@smoke' }, async ({ page, browser 
 });
 
 test('shell: self-update reload', async ({ page }, info) => {
-  test.setTimeout(90_000);
+  test.setTimeout(120_000);
   const w = watch(page);
   const banner = page.getByTestId('update-banner');
 
@@ -2558,6 +2558,37 @@ test('shell: self-update reload', async ({ page }, info) => {
         page.waitForEvent('load'),
         dialog.getByRole('button', { name: 'Cancel' }).click({ timeout: loadMs(5_000) }),
       ]);
+    },
+  );
+  await step(
+    page,
+    'unsaved text in an editor on a page and in a task note holds the reload, also without the focus (VM-2682)',
+    async () => {
+      const real = (await api<{ web_build: string | null }>(page, '/health')).web_build!;
+      let served = real;
+      await fakeBuild(page, () => served);
+      const loads = countLoads(page);
+      const task = (await api<{ items: { key: string }[] }>(page, '/projects/shop/tasks?limit=1')).items[0]!;
+      const places = [
+        { path: '/pipelines/_new', field: page.getByRole('textbox', { name: 'Name', exact: true }) },
+        { path: `/projects/shop/tasks/${task.key}`, field: page.getByLabel('Add a note') },
+      ];
+      for (const [i, { path, field }] of places.entries()) {
+        served = real;
+        await page.goto(`${base()}${path}`);
+        await settle(page);
+        const before = loads.n;
+        await field.fill('half-typed');
+        await field.blur();
+        served = `fake-build-page-${i}`;
+        await askForUpdate(page);
+        await expect(banner).toContainText('reloads by itself when you finish this edit');
+        await page.waitForTimeout(2000);
+        expect(loads.n).toBe(before);
+        await expect(field).toHaveValue('half-typed');
+        await Promise.all([page.waitForEvent('load'), field.fill('')]);
+        await settle(page);
+      }
     },
   );
   // The aborted save logs its failure: expected.

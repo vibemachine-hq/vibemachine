@@ -27,6 +27,12 @@ export class TypedText {
   unsaved(): boolean {
     return [...this.typed].some((f) => f.isConnected && f.value !== this.before.get(f));
   }
+
+  /** A field still holds typed text; one emptied (its text was sent, or dropped by hand) does not count. */
+  holdsText(): boolean {
+    for (const f of this.typed) if (!f.isConnected) this.typed.delete(f);
+    return [...this.typed].some((f) => f.value.trim() !== '' && f.value !== this.before.get(f));
+  }
 }
 
 const TEXT_TYPES = new Set(['text', 'url', 'email', 'tel', 'password', 'number']);

@@ -22,6 +22,7 @@ import { INTEGRATIONS_KEY, useIntegrations } from '../integrations/query.js';
 import { providerLabel } from '../integrations/model.js';
 import { configValue } from './GeneralSettings.js';
 import { REGISTRY_USAGE_KEY } from './RegistryUsageCard.js';
+import { useHoldReload } from '../../lib/update.js';
 
 /** The role this card sets. */
 export const REGISTRY_ROLE = 'integrations.roles.registry';
@@ -286,6 +287,7 @@ function BuiltinEditor({ row }: { row: Integration }) {
     },
   });
   const changed = url.trim() !== (row.url ?? '') || namespace.trim() !== ns;
+  useHoldReload(changed);
   const field = 'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 font-mono text-[13px] text-tx max-md:h-11';
   return (
     <div className="mt-2.5 flex max-w-[720px] flex-col gap-2" data-testid="registry-builtin-edit">

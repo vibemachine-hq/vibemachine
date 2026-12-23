@@ -4858,7 +4858,8 @@ once with skipWaiting + clients.claim and a fresh shell cache). The master names
 `GET /health` (`web_build`). The page compares it with its own at start, on focus or visibility, after the event stream
 reconnects and every 2 minutes; when they differ it reloads itself on the same URL (main-column scroll restored). It
 never reloads mid-edit — a dialog (or `data-edit-scope` drawer) the owner typed or toggled in, a composer with text or
-attachments, a focused field with typed text, or a save/send/upload in flight: a non-blocking banner "VibeMachine was
+attachments, an editor on a page with unsaved changes (pipeline, rules, skill, settings, node settings; VM-2682), a text
+area with typed text (a task note), a focused field with typed text, or a save/send/upload in flight: a non-blocking banner "VibeMachine was
 updated — Reload" shows instead and the page reloads by itself once the edit ends. At most one automatic reload per
 build id per tab (sessionStorage); if the id still differs afterwards only the banner stays.
 

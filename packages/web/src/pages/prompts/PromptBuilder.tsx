@@ -45,6 +45,7 @@ import {
   type OptionDef,
   timingsLine,
 } from './model.js';
+import { useHoldReload } from '../../lib/update.js';
 
 // Inputs on --s1 like every form (VM-733, DESIGN §2).
 const field = 'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx disabled:opacity-60 max-md:h-11';
@@ -75,6 +76,7 @@ export function PromptBuilder({
     setDraft((d) => rebaseDraft(d, prev, saved));
   }, [saved]);
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
+  useHoldReload(dirty);
   const rows = useMemo(() => new Map(rowsOf(doc).map((r) => [r.path, r])), [doc]);
   const explain = useMemo(() => new Map([...rows].map(([p, r]) => [p, r.source as ConfigLayer])), [rows]);
 
@@ -485,6 +487,7 @@ function OptionRow({
       <li className="flex flex-col gap-1.5 px-4 py-2">
         {head(null)}
         <textarea
+          data-edit-tracked
           aria-label={def.label}
           value={list.join('\n')}
           rows={Math.max(2, list.length + 1)}

@@ -373,6 +373,7 @@ function TextBox({
   return multiline ? (
     <textarea
       {...common}
+      data-edit-tracked
       rows={Math.min(8, Math.max(2, shown.split('\n').length))}
       onChange={(e) => {
         setDraft(e.target.value);

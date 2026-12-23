@@ -37,6 +37,7 @@ import {
   viewOf,
   type Draft,
 } from './model.js';
+import { useHoldReload } from '../../lib/update.js';
 
 export const pipelinesKey = (scope: string) => ['pipelines', 'list', scope] as const;
 export const pipelineKey = (scope: string, name: string) => ['pipelines', 'one', scope, name] as const;
@@ -343,6 +344,7 @@ function PipelineScreen({
   }, [saved, base0, draft, yamlInvalid]);
   // YAML that does not parse is an edit too: the draft does not have it, Discard drops it (VM-2581).
   const dirty = yamlInvalid || !sameDraft(draft, saved);
+  useHoldReload(dirty);
   const basedOn = useBaseVersion(pipeline?.version, dirty);
   // Lines the form cannot read (VM-2580): Save would drop them, so it waits; a closed step hides its own message.
   const unread = lineProblems(draft);
@@ -474,7 +476,7 @@ function PipelineScreen({
       {tab === 'runs' && pipeline ? <PipelineRunsList pipeline={pipeline} base={base} /> : null}
       {/* Behind the Runs tab the editor stays only for YAML that does not parse: the draft does not have its text. */}
       {tab === 'runs' && pipeline && !yamlInvalid ? null : (
-        <div data-pipeline-editor className={tab === 'runs' && pipeline ? 'hidden' : 'contents'}>
+        <div data-pipeline-editor data-edit-tracked className={tab === 'runs' && pipeline ? 'hidden' : 'contents'}>
           <PipelineEditor
             draft={draft}
             onChange={setDraft}
