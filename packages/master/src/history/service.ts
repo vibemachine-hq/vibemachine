@@ -19,7 +19,7 @@ import type { ConfigService, ConfigWriter } from '../config/service.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { assertMayWritePipeline, pipelineCaller } from '../pipelines/service.js';
-import type { TaskActor, TaskService } from '../tasks/index.js';
+import type { PlannedLinks, TaskActor, TaskRestore, TaskService } from '../tasks/index.js';
 
 type TaskAction = Parameters<TaskService['act']>[1];
 
@@ -113,6 +113,13 @@ const RESTORED: Record<HistoryEntity, readonly string[]> = {
   pipeline: ['description', 'enabled', 'triggers', 'rules', 'vars', 'secrets', 'steps', 'rollback_steps'],
 };
 const BOOKKEEPING = new Set(['version', 'updated_at']);
+
+/** What an undo does with one entity: the reported item, and the creation to remove or the version to restore. */
+interface Undone {
+  item: HistoryUndoResult['items'][number];
+  remove?: 'task' | 'milestone';
+  previous?: { version: number; data: JsonObject };
+}
 
 interface Resolved {
   id: string;
@@ -355,6 +362,7 @@ export class HistoryService {
     why: string,
     grant: Grant | null,
     confirmDanger = false,
+    planned?: PlannedLinks,
   ): void {
     const pick = (fields: readonly string[]) =>
       Object.fromEntries(fields.filter((f) => f in data).map((f) => [f, data[f]]));
@@ -364,26 +372,7 @@ export class HistoryService {
       case 'task': {
         const task = this.repos.tasks.get(id);
         if (!task) throw new HttpError(409, 'conflict', 'the task was deleted; it cannot be reverted');
-        // References to tasks/milestones that no longer exist are dropped.
-        const deps = ((values.depends_on as string[] | undefined) ?? []).filter((d) => this.repos.tasks.get(d));
-        const parent = values.parent_id && this.repos.tasks.get(values.parent_id as string) ? values.parent_id : null;
-        const milestone =
-          values.milestone_id && this.repos.milestones.get(values.milestone_id as string) ? values.milestone_id : null;
-        const updated = this.repos.tasks.update(id, {
-          ...values,
-          depends_on: deps,
-          parent_id: parent as string | null,
-          milestone_id: milestone as string | null,
-        })!;
-        const ev = events?.publish({
-          type: 'task.updated',
-          project_id: task.project_id,
-          actor: who.actor,
-          summary: `${task.key} ${why}`,
-          task_id: task.id,
-          data: { task: updated, fields: Object.keys(values), reverted: true },
-        });
-        if (ev) this.repos.history.linkEvent('task', id, ev.seq);
+        const updated = this.opts.tasks.restore(task, values as TaskRestore, who, why, planned);
         const action = taskStatusAction(updated.status, data.status);
         if (action && this.opts.tasks.canAct(updated, action, who)) {
           this.opts.tasks.act(updated, action, who, `${why} (status ${String(data.status)})`);
@@ -489,15 +478,19 @@ export class HistoryService {
       const key = `${rec.entity}\u0000${rec.entity_id}`;
       if (!first.has(key)) first.set(key, rec);
     }
-    const run = () =>
-      [...first.values()].map((rec) => {
-        const later = this.repos.history.after(rec.entity, rec.entity_id, rec.seq);
+    const run = () => {
+      const recs = [...first.values()];
+      // Judged before anything is written: what the undo itself changes (a parent that completes) is no later change.
+      const laterOf = new Map(recs.map((rec) => [rec, this.repos.history.after(rec.entity, rec.entity_id, rec.seq)]));
+      const decide = (rec: (typeof recs)[number]): Undone => {
+        const later = laterOf.get(rec)!;
         const label = historyLabel(rec.entity, (later.at(-1) ?? rec).data);
         const base = { entity: rec.entity, entity_id: rec.entity_id, ...(label ? { label } : {}), applied: false };
         const other = later.find((r) => r.actor !== input.actor);
-        if (other) return { ...base, action: 'skip' as const, reason: `changed by ${other.actor} afterwards` };
+        if (other)
+          return { item: { ...base, action: 'skip' as const, reason: `changed by ${other.actor} afterwards` } };
         const last = later.at(-1) ?? rec;
-        if (last.op === 'delete') return { ...base, action: 'skip' as const, reason: 'deleted' };
+        if (last.op === 'delete') return { item: { ...base, action: 'skip' as const, reason: 'deleted' } };
         /** Why the caller may not do it (skipped), or what the owner has to approve or confirm when it is applied. */
         const check = (data: JsonObject | null): { refused?: string; asks?: string } => {
           try {
@@ -518,41 +511,60 @@ export class HistoryService {
         };
         if (rec.op === 'create') {
           if (rec.entity !== 'task' && rec.entity !== 'milestone') {
-            return { ...base, action: 'skip' as const, reason: `created ${rec.entity}s are not deleted by undo` };
+            return {
+              item: { ...base, action: 'skip' as const, reason: `created ${rec.entity}s are not deleted by undo` },
+            };
           }
           const { refused, asks } = check(null);
-          if (refused) return { ...base, action: 'skip' as const, reason: refused };
-          if (!dryRun) this.remove(rec.entity, rec.entity_id, who);
-          return { ...base, action: 'delete' as const, ...(asks ? { reason: asks } : {}), applied: !dryRun };
+          if (refused) return { item: { ...base, action: 'skip' as const, reason: refused } };
+          return {
+            item: { ...base, action: 'delete', ...(asks ? { reason: asks } : {}), applied: !dryRun },
+            remove: rec.entity,
+          };
         }
         const previous = this.repos.history.get(rec.entity, rec.entity_id, rec.version - 1);
         if (!previous || previous.op === 'delete') {
-          return { ...base, action: 'skip' as const, reason: 'no earlier version recorded' };
+          return { item: { ...base, action: 'skip' as const, reason: 'no earlier version recorded' } };
         }
         const { refused, asks } = check(previous.data);
-        if (refused) return { ...base, action: 'skip' as const, reason: refused };
+        if (refused) return { item: { ...base, action: 'skip' as const, reason: refused } };
         if (this.nothingToRestore(rec.entity, rec.entity_id, previous.data)) {
-          return { ...base, action: 'skip' as const, reason: 'nothing a revert restores was changed' };
-        }
-        if (!dryRun) {
-          this.apply(
-            rec.entity,
-            rec.entity_id,
-            previous.data,
-            who,
-            `undo of ${input.actor} (version ${previous.version})`,
-            grant,
-            input.confirm_danger,
-          );
+          return { item: { ...base, action: 'skip' as const, reason: 'nothing a revert restores was changed' } };
         }
         return {
-          ...base,
-          action: 'revert' as const,
-          to_version: previous.version,
-          ...(asks ? { reason: asks } : {}),
-          applied: !dryRun,
+          item: {
+            ...base,
+            action: 'revert',
+            to_version: previous.version,
+            ...(asks ? { reason: asks } : {}),
+            applied: !dryRun,
+          },
+          previous,
         };
+      };
+      // Tasks are decided first: a restored link is judged by the links the other tasks of this undo get back, not by
+      // the ones they still have, so the order of the items does not matter.
+      const tasks = new Map(recs.filter((rec) => rec.entity === 'task').map((rec) => [rec, decide(rec)]));
+      const planned = new Map<string, { depends_on: string[]; parent_id: string | null }>();
+      for (const [rec, { remove, previous }] of tasks) {
+        if (remove) planned.set(rec.entity_id, { depends_on: [], parent_id: null });
+        else if (previous) {
+          const { depends_on, parent_id } = previous.data as { depends_on?: string[]; parent_id?: string | null };
+          planned.set(rec.entity_id, { depends_on: depends_on ?? [], parent_id: parent_id ?? null });
+        }
+      }
+      return recs.map((rec) => {
+        const { item, remove, previous } = tasks.get(rec) ?? decide(rec);
+        if (dryRun) return item;
+        planned.delete(rec.entity_id);
+        if (remove) this.remove(remove, rec.entity_id, who);
+        if (previous) {
+          const why = `undo of ${input.actor} (version ${previous.version})`;
+          this.apply(rec.entity, rec.entity_id, previous.data, who, why, grant, input.confirm_danger, planned);
+        }
+        return item;
       });
+    };
     return { dry_run: dryRun, items: dryRun ? run() : this.atomic(run) };
   }
 
