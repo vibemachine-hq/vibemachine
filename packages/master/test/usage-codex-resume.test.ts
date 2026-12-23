@@ -1,32 +1,22 @@
-// VM-2222: `codex exec resume` reports `turn.completed.usage` for the whole thread, not for the turn. The adapter and
-// the master add it as one more turn's usage, so every resumed Codex process counts all earlier turns again (run usage,
-// usage buckets, account windows). The two recorded real fixtures (one thread: first turn, then its resume) show it.
-// Codex reports no context size, so the master estimates it from the same figures (`sessionContextTokens`): a Codex
-// controller session looks full too early and is ended for a fresh one with a summary (RunService.controllerSayNow).
-// Expected: the run's usage equals what the thread spent (DECISIONS "Usage per turn", SPEC §17.8, VM-1984).
-// Checked by hand with the real codex-cli 0.179.0 against a local stand-in server whose three calls reported 1000, 2000
-// and 3000 input tokens: `turn.completed` said 1000, then 3000 and 6000 for the two `exec resume` processes.
+// `codex exec resume` reports `turn.completed.usage` for the whole thread, not for the turn (VM-2252): the run, the usage
+// buckets, the account windows and a controller's estimated context count each turn once. The two recorded fixtures are
+// one real thread: its first turn, then its resume.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { CodexAdapter } from '@vibem/agent-adapters';
 import type { FastifyInstance } from 'fastify';
-import { createRequire } from 'node:module';
+import { pino } from 'pino';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { CodexAdapter } from '../../../../packages/agent-adapters/src/index.js';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { type RunService, sessionContextTokens } from '../../../../packages/master/src/runs/service.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { type RunService, sessionContextTokens } from '../src/runs/service.js';
+import { memoryDb } from './db.js';
 
-// pino is a dependency of the master package, not of the repo root.
-const { pino } = createRequire(new URL('../../../../packages/master/package.json', import.meta.url))('pino');
 const AT = '2026-12-22T09:59:00.000Z';
 const recorded = (name: string) =>
-  readFileSync(
-    join(import.meta.dirname, '../../../../packages/agent-adapters/test/fixtures/codex', `${name}.jsonl`),
-    'utf8',
-  )
+  readFileSync(join(import.meta.dirname, '../../agent-adapters/test/fixtures/codex', `${name}.jsonl`), 'utf8')
     .split('\n')
     .filter(Boolean);
 const first = recorded('recorded-tool-call');
@@ -162,4 +152,54 @@ it('control: a Codex controller with a short conversation goes on with the next 
 
 it('a Codex controller at 45,000 of 217,600 tokens goes on with the next message', async () => {
   expect(await nextMessageAfter(9)).toEqual({ goesOn: true, status: 'starting', reason: null, error: null });
+});
+
+const total = (input: number, output: number) =>
+  JSON.stringify({
+    type: 'turn.completed',
+    usage: { input_tokens: input, cached_input_tokens: 0, output_tokens: output },
+  });
+const thread = (id: string) => JSON.stringify({ type: 'thread.started', thread_id: id });
+const call = (input: number, output: number) => ({ input, output, cache_read: 0, cache_write: 0, requests: 1 });
+
+it('a turn that ended without a total keeps its live figures; the next total does not add them again', () => {
+  const s = setup();
+  s.feed([thread('t1'), total(1000, 10)]);
+  s.feed([thread('t1')]);
+  s.live(call(2000, 20)); // then `turn.failed`: no usage
+  s.feed([thread('t1')]);
+  expect(s.usage()).toMatchObject({ input: 3000, output: 30 });
+  s.live(call(3000, 30));
+  s.feed([total(6000, 60)]);
+  expect(s.usage()).toMatchObject({ input: 6000, output: 60 });
+  expect(s.window()).toMatchObject({ input: 6000, output: 60 });
+});
+
+it('a first turn without a total, then another thread: the new thread counts from zero', () => {
+  const s = setup();
+  s.feed([thread('t1')]);
+  s.live(call(2000, 20));
+  s.feed([thread('t2'), total(500, 5)]);
+  expect(s.usage()).toMatchObject({ input: 2500, output: 25 });
+  s.feed([thread('t2'), total(900, 9)]);
+  expect(s.usage()).toMatchObject({ input: 2900, output: 29 });
+});
+
+it('a total below the counted part adds nothing and is the base of the next one', () => {
+  const s = setup();
+  s.feed([thread('t1'), total(1000, 10)]);
+  s.feed([thread('t1'), total(400, 4)]);
+  expect(s.usage()).toMatchObject({ input: 1000, output: 10 });
+  s.feed([thread('t1'), total(700, 7)]);
+  expect(s.usage()).toMatchObject({ input: 1300, output: 13 });
+});
+
+it('a run counted before the upgrade (no remembered total) does not count its conversation again', () => {
+  const s = setup();
+  const usage = { input: 3000, output: 30, cache_read: 0, cache_write: 0, cost_usd: 0, requests: 2 };
+  db.repos.runs.update(s.run.id, { session_ref: 't1', usage } as never); // totals 1000 and 2000 were added up
+  s.feed([thread('t1'), total(2500, 25)]);
+  expect(s.usage()).toMatchObject({ input: 3000, output: 30 });
+  s.feed([thread('t1'), total(3000, 30)]);
+  expect(s.usage()).toMatchObject({ input: 3500, output: 35 });
 });

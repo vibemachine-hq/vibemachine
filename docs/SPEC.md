@@ -5203,7 +5203,12 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    requests}`. The turn's `usage` at its result takes the provisional part back and records the exact figures, so the
    end totals are the provider's; a new provider session (`session` event) settles a turn that never got a result (its
    provisional usage stays). Clients mark a cost with `≈` while `live` is set; the transcript bar sums the same
-   `usage_live` events. Codex reports usage only per turn (`turn.completed`), so a Codex turn still counts at its end.
+   `usage_live` events. Codex's per-call figures come from its rollout (VM-1984, §6.4).
+   **Running totals** (VM-2252): Codex's `turn.completed` reports the total of the whole thread, over every process that
+   resumed it (adapter capability `usageTotals`). The master keeps what it counted of the thread in `run.usage.thread
+   {id, input, output, cache_read, cache_write, reasoning}` and adds only what a new total exceeds it by; usage of a
+   turn without a result counts as part of the thread. Another thread id starts at zero; a total below the counted
+   part adds nothing and becomes the new base.
 9. **Correlation and observability.** Every log line and event carries `run_id`, `task_id`, `project_id`,
    `node_id`, `request_id` where applicable; OpenTelemetry-compatible trace ids propagated master ⇄ node ⇄ CLI/MCP;
    Prometheus-format `/metrics` on master and nodes (runs, queue, usage, node resources, outbox lag).

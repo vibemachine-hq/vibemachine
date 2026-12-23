@@ -6326,3 +6326,12 @@ paused the project again. The master now works it out for all recurring points w
 event, and for the points of an imported project, instead of storing it: the task and milestone states already say it
 and no migration is needed. A condition that turned true while no master checked it (a crash right between the change
 and its event) counts as already held.
+
+### 2026-12-23 — Codex usage counts the difference between running totals (VM-2252)
+
+`codex exec resume` ends with the token total of the whole thread, and the master added it as one more turn. It now
+remembers per run what it counted of the thread (`usage.thread`) and adds the rest. This is done on the master, by
+provider, so nodes of an older version are counted right too. A total lower than the counted part adds nothing: missing
+one turn is a smaller error than counting a whole conversation again. A run from before this change has no remembered
+total: its usage so far stands for it, so its next turn may add too little; from then on the total is
+remembered. Recorded usage is not corrected afterwards.

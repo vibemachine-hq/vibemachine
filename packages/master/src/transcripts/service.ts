@@ -232,14 +232,19 @@ export class TranscriptService {
     if (activity && activity.seq === fresh[0]!.seq - 1) for (const e of fresh) this.track(activity, e);
     this.updateRun(run, fresh);
     if (this.opts.usage) {
+      // The provider conversation each usage belongs to (VM-2252): the run's before these entries, then as reported.
+      let thread = run.session_ref;
       for (const e of fresh) {
         for (const ev of e.events) {
           if (ev.kind === 'usage')
-            this.opts.usage.record(run, e.at, ev as unknown as Parameters<UsageService['record']>[2]);
+            this.opts.usage.record(run, e.at, ev as unknown as Parameters<UsageService['record']>[2], thread);
           // Live usage while a turn runs (task VM-938); a new provider session settles what never got a result.
           else if (ev.kind === 'usage_live' && typeof ev.id === 'string')
             this.opts.usage.recordLive(run, e.at, ev as unknown as Parameters<UsageService['recordLive']>[2]);
-          else if (ev.kind === 'session') this.opts.usage.settleLive(run);
+          else if (ev.kind === 'session') {
+            this.opts.usage.settleLive(run, thread);
+            if (typeof ev.sessionId === 'string' && ev.sessionId) thread = ev.sessionId.slice(0, 200);
+          }
         }
       }
     }
