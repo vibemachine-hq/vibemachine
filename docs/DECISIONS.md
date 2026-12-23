@@ -6401,3 +6401,11 @@ out exactly the nodes that need it. VM-448 (2026-12-02) sent an update to a refu
 one; the owner's later request that nodes update themselves (VM-1593, 2026-12-11) covers these nodes as well, so the
 `follow_master` channel now starts the same `node.update` job for them. A cordon of the owner stays, and `latest` and
 `stable` still need a connection: they update inside a window, over the live channel.
+
+### 2026-12-23 — A Telegram chat message is followed to its own turn (VM-2339)
+
+The Telegram channel took the next `result` of the controller's session as the end of the message's turn, which is wrong
+when the message waits. It now follows the message by its `run.input` events, and the run service keeps the channel of a
+message (`via`) wherever it waits: behind a turn, for the usage limit (stored) or while a fresh session starts for it.
+Approvals stay held from its arrival to the end of that turn; the 30 minutes count from when it goes in. When messages go
+in together, the reply is the text of their common turn.

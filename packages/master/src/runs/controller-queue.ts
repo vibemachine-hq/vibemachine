@@ -5,7 +5,7 @@
  * the limit) is persisted as pending (`controller_pending`) instead of being lost; once the limit resets the pending
  * messages go into the controller together, oldest first, in one turn.
  */
-import type { Account, ControllerPendingMessage, Run } from '@vibem/shared';
+import type { Account, ControllerPendingMessage, JsonObject, Run } from '@vibem/shared';
 
 /** A held message's inbox item goes to the owner when the controller's limit lasts longer than this. */
 export const CONTROLLER_QUEUE_OWNER_AFTER_MS = 2 * 3_600_000;
@@ -26,6 +26,18 @@ export interface TurnMessage {
   actor: string;
   item_id: string | null;
   created_at: string;
+  /** The channel it came through (`telegram`, VM-2339). */
+  via?: string | null;
+}
+
+/** The channel a message came through, from the extra data of its `run.input` event (VM-2339). */
+export const viaOf = (meta: JsonObject | undefined): string | null =>
+  typeof meta?.['via'] === 'string' ? meta['via'] : null;
+
+/** The same for messages that go in as one: a channel's when one of them came through it. */
+export function viaMeta(messages: readonly { via?: string | null }[]): JsonObject | undefined {
+  const via = messages.find((m) => m.via)?.via;
+  return via ? { via } : undefined;
 }
 
 /** The limit of an account right now, or null. */

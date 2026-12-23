@@ -77,7 +77,13 @@ function setup() {
     now: () => clock,
     answer: (item, input) => inbox.answer(item, input, { kind: 'owner', actor: 'owner' }, 'telegram'),
     controller: {
-      say: async (text) => (said.push(text), { id: 'RUN1' }),
+      // The run service publishes the message's `run.input` when it goes in.
+      say: async (text) => {
+        said.push(text);
+        const row = { type: 'run.input', run_id: 'RUN1', data: { input_id: `I${said.length}`, via: 'telegram' } };
+        for (const l of listeners) l({ type: 'activity', data: row } as never);
+        return { id: 'RUN1' };
+      },
       actor: () => GC,
     },
     events: { subscribe: (l) => (listeners.push(l), () => listeners.splice(listeners.indexOf(l), 1)) },

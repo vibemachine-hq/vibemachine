@@ -10,7 +10,8 @@
  * answers no item goes to the global controller; the text of its turn comes back when the turn ends. Approvals the
  * global controller creates (its confirmations of destructive calls and gated actions) are never answered from
  * Telegram while the chat is on — no buttons, no answer — and while a turn started from Telegram runs, the global
- * controller cannot answer approvals itself (`chatTurnOpen`, checked by the inbox): what a Telegram message asks
+ * controller cannot answer approvals itself (`chatTurnOpen`, checked by the inbox; held from the moment a message
+ * arrives, also while it waits for another turn or a usage limit, VM-2339): what a Telegram message asks
  * for is granted in VibeMachine only, so a stolen Telegram session cannot approve it. Messages and button presses
  * from other chats are ignored and audited (`telegram.ignored`).
  *
@@ -38,7 +39,8 @@ import { channelSettings } from './channel-rows.js';
 export { fetchTelegramApi, type TelegramApi } from '../integrations/notify-telegram.js';
 
 export interface TelegramDeps {
-  repos: Pick<Repositories, 'config' | 'telegramMessages' | 'inbox' | 'integrations'>;
+  repos: Pick<Repositories, 'config' | 'telegramMessages' | 'inbox' | 'integrations'> &
+    Partial<Pick<Repositories, 'controllerPending'>>;
   vault?: { get(name: string): unknown; reveal(name: string): string };
   api?: TelegramApi;
   /** InboxService.answer as the owner. */
@@ -47,7 +49,7 @@ export interface TelegramDeps {
   adapter?: IntegrationAdapter;
   /** The global controller (task VM-842): `say` delivers a chat message; `actor` = its audit actor. */
   controller?: { say(text: string): Promise<{ id: string }>; actor(): string | null };
-  /** The event bus: the controller's `run.event`s carry its reply. */
+  /** The event bus: `run.input*` say when a message goes in, the controller's `run.event`s carry its reply. */
   events?: { subscribe(listener: (event: EventEnvelope) => void): () => void };
   /** Audit log entry (an activity event) for ignored updates. */
   audit?: (summary: string, data: JsonObject) => void;
@@ -61,6 +63,9 @@ export const GLOBAL_CONTROLLER_ACTOR = 'controller:global';
 export const CHAT_TURN_MS = 30 * 60_000;
 /** Telegram's message limit (4096) with room for the "…". */
 const TG_TEXT_MAX = 4000;
+/** The answer while a message waits for the controller's usage limit. */
+const HELD_NOTE =
+  'The Controller cannot answer now (usage limit or not running). Your message waits; the answer comes later.';
 
 interface TgMessage {
   message_id: number;
@@ -80,8 +85,16 @@ export const callbackData = (itemId: string, index: number) => `a:${itemId}:${in
 export class TelegramChannel {
   private readonly api: TelegramApi;
   private offset = 0;
-  /** Chat turns waiting for the controller's reply, by run id: its text so far and when the wait ends. */
-  private readonly turns = new Map<string, { texts: string[]; until: number }>();
+  /**
+   * Turns a Telegram message started, by run id: the text so far and when the wait ends. `muted`: the reply was stopped,
+   * what follows answers another message.
+   */
+  private readonly turns = new Map<string, { texts: string[]; until: number; muted?: boolean }>();
+  /** Messages the controller got but did not start on yet (VM-2339), by input id; `until` null = until they go in. */
+  private readonly waiting = new Map<string, { until: number | null }>();
+  /** Messages being handed over right now, and how many `run.input` events of Telegram messages came. */
+  private saying = 0;
+  private inputs = 0;
   private unsubscribe: (() => void) | null = null;
 
   constructor(private readonly deps: TelegramDeps) {
@@ -104,11 +117,15 @@ export class TelegramChannel {
     return channelSettings(this.deps.repos, 'telegram').controller_chat && !!this.deps.controller;
   }
 
-  /** A chat turn started from Telegram is still running: the global controller answers no approval meanwhile. */
+  /**
+   * A chat turn started from Telegram is still running, or a Telegram message waits for its turn: the global controller
+   * answers no approval meanwhile.
+   */
   chatTurnOpen(): boolean {
     const now = this.now();
     for (const [id, t] of this.turns) if (t.until <= now) this.turns.delete(id);
-    return this.turns.size > 0;
+    for (const [id, w] of this.waiting) if (w.until !== null && w.until <= now) this.waiting.delete(id);
+    return this.saying > 0 || this.turns.size > 0 || this.waiting.size > 0 || this.held() > 0;
   }
 
   /** An approval the global controller asked for while the chat is on: answered in VibeMachine only. */
@@ -119,6 +136,7 @@ export class TelegramChannel {
   }
 
   private onEvent(e: EventEnvelope): void {
+    if (e.type === 'activity') return this.onActivity(e.data as { type?: string; run_id?: string; data?: JsonObject });
     if (e.type !== 'run.event' || this.turns.size === 0) return;
     const data = e.data as { run_id?: string; entries?: { events?: { kind: string; text?: unknown }[] }[] } | null;
     const turn = data?.run_id ? this.turns.get(data.run_id) : undefined;
@@ -127,10 +145,59 @@ export class TelegramChannel {
       if (ev.kind === 'text' && typeof ev.text === 'string' && ev.text.trim()) turn.texts.push(ev.text.trim());
       else if (ev.kind === 'result') {
         this.turns.delete(data!.run_id!);
-        void this.reply(turn.texts.join('\n\n')).catch(() => undefined);
+        if (turn.muted) return;
+        // The turn failed on the usage limit: the message goes in again after the reset, its answer comes then.
+        const text = turn.texts.join('\n\n') || (this.held() ? HELD_NOTE : '');
+        void this.reply(text).catch(() => undefined);
         return;
       }
     }
+  }
+
+  /**
+   * Where a Telegram message is (VM-2339): the turn it started begins when it goes into the session, not when it was
+   * sent. One that is queued behind another turn waits until it is delivered or dropped.
+   */
+  private onActivity(row: { type?: string; run_id?: string; data?: JsonObject }): void {
+    const run = row.run_id;
+    if (!run || !row.type?.startsWith('run.')) return;
+    const id = String(row.data?.['input_id'] ?? '');
+    switch (row.type) {
+      case 'run.input':
+        if (row.data?.['via'] !== 'telegram') return;
+        this.inputs++;
+        if (row.data['queued'] === true) this.waiting.set(id, { until: null });
+        else this.open(run);
+        return;
+      case 'run.input.delivered':
+        if (this.waiting.delete(id)) this.open(run);
+        return;
+      case 'run.input.dropped':
+        this.waiting.delete(id);
+        return;
+      case 'run.turn_stopped': {
+        const turn = this.turns.get(run);
+        if (turn) turn.muted = true;
+        return;
+      }
+      case 'run.resume_lost':
+        // Its messages went to a fresh session, whose own `run.input` opened the turn there.
+        this.turns.delete(run);
+        this.waiting.delete(`run:${run}`);
+    }
+  }
+
+  /** A turn with a Telegram message in it begins (messages that go in together share it). */
+  private open(runId: string): void {
+    const turn = this.turns.get(runId);
+    const until = this.now() + CHAT_TURN_MS;
+    if (turn && !turn.muted) turn.until = until;
+    else this.turns.set(runId, { texts: [], until });
+  }
+
+  /** Telegram messages held for the controller's usage limit (stored, so they survive a master restart). */
+  private held(): number {
+    return this.deps.repos.controllerPending?.list().filter((m) => m.via === 'telegram').length ?? 0;
   }
 
   /** Sends the controller's reply to the chat, cut to Telegram's limit. */
@@ -301,18 +368,23 @@ export class TelegramChannel {
   /** A chat message to the global controller (task VM-842); its reply comes back when the turn ends. */
   private async chat(c: { token: string; chatId: string }, msg: TgMessage): Promise<void> {
     if (!this.chatOn()) return;
+    const [before, held] = [this.inputs, this.held()];
+    this.saying++;
     try {
       const run = await this.deps.controller!.say(msg.text!.trim().slice(0, 20_000));
-      const turn = this.turns.get(run.id);
-      if (turn) turn.until = this.now() + CHAT_TURN_MS;
-      else this.turns.set(run.id, { texts: [], until: this.now() + CHAT_TURN_MS });
+      if (this.held()) return await this.reply(HELD_NOTE);
+      // Accepted, but its `run.input` is still to come: a fresh session starts for it.
+      if (this.inputs === before) this.waiting.set(`run:${run.id}`, { until: this.now() + CHAT_TURN_MS });
       await this.api.call(c.token, 'sendChatAction', { chat_id: c.chatId, action: 'typing' });
     } catch (err) {
+      if (this.held() > held) return await this.reply(HELD_NOTE);
       await this.api.call(c.token, 'sendMessage', {
         chat_id: c.chatId,
         text: `Not delivered: ${(err as Error).message.slice(0, 180)}`,
         reply_to_message_id: msg.message_id,
       });
+    } finally {
+      this.saying--;
     }
   }
 

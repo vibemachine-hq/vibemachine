@@ -4110,7 +4110,9 @@ routing stays in Settings.
   approvals) are answered in VibeMachine only while the chat is on — no buttons, a pressed or forged button and a reply
   are refused — and while a turn started from Telegram runs (until its result, at most 30 minutes) the global
   controller cannot answer any approval itself, even with the `allow_approvals` preset on. So a stolen Telegram
-  session can talk to the controller but never grant what it asks for. Messages and button presses from other chats
+  session can talk to the controller but never grant what it asks for. The turn is the one the message goes into
+  (VM-2339): a message that waits behind another turn or for the usage limit holds approvals from its arrival, and its
+  reply is the text of its own turn. Messages held for the limit keep their channel (`controller_pending.via`). Messages and button presses from other chats
   are ignored and recorded as activity `telegram.ignored {kind: message|button, chat_id}`.
   *Approvals from notifications (decision 66, task 488; one flag per column since VM-1734):*
   `notifications.approvals.{webpush,ntfy,telegram,slack}` (default **on**; an added notify integration follows its

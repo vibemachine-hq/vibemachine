@@ -1117,6 +1117,8 @@ export const controllerPending = sqliteTable(
     created_at: text('created_at').notNull(),
     /** The global controller chat the message goes to (VM-2120); null = the main chat. */
     chat_id: text('chat_id'),
+    /** The channel it came through (`telegram`), as in its `run.input` event (VM-2339); null = VibeMachine itself. */
+    via: text('via'),
   },
   (t) => [index('controller_pending_project_idx').on(t.project_id)],
 );

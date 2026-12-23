@@ -118,6 +118,8 @@ import {
   type ControllerDelivery,
   type ControllerLimit,
   type TurnMessage,
+  viaMeta,
+  viaOf,
 } from './controller-queue.js';
 import {
   attachmentsSuffix,
@@ -344,6 +346,16 @@ interface HeldInput {
   actor: string;
   attachments: NodeAttachment[];
   created_at: string;
+  /** The channel it came through (VM-2339). */
+  via?: string | null;
+}
+
+/** What a session was woken with: goes to a fresh session when the old one cannot go on. */
+interface WakeMessage {
+  text: string;
+  actor: string;
+  attachments: AttachmentInput[];
+  via?: string | null;
 }
 
 /**
@@ -435,7 +447,7 @@ export class RunService {
    * The message an idle session was resumed with, until its next turn shows the resume worked (task VM-252): when the
    * provider no longer has the conversation, the message goes into a fresh session instead of being lost.
    */
-  private readonly resumedWith = new Map<string, { text: string; actor: string; attachments: AttachmentInput[] }>();
+  private readonly resumedWith = new Map<string, WakeMessage>();
   /** Sessions whose resume found no conversation (an `error` event with reason `resume_not_found`, task VM-252). */
   private readonly resumeLost = new Set<string>();
   /** The latest delivered/dropped messages per run (task VM-172; in memory, bounded). */
@@ -2145,7 +2157,10 @@ export class RunService {
     // A sleeping session whose node or account is gone (VM-959) continues in a fresh session instead.
     if (run.status === 'idle' && run.session_ref) {
       const blocker = this.wakeBlocker(run);
-      if (blocker) return this.wakeElsewhere(run, blocker, { text, actor, attachments: stored ? [] : attachments });
+      if (blocker) {
+        const message = { text, actor, attachments: stored ? [] : attachments, via: viaOf(meta) };
+        return this.wakeElsewhere(run, blocker, message);
+      }
     }
     // Attachments (task 537): validated and stored once; queued messages carry what was stored (`stored`, whose text
     // already has the note about them).
@@ -2213,6 +2228,7 @@ export class RunService {
           text: joinQueued([...held.map((m) => m.text), text]),
           actor,
           attachments: [...heldAsMessageAttachments(held), ...(stored ? [] : attachments)],
+          via: viaOf(meta) ?? viaOf(viaMeta(held)),
         });
         this.resumeLost.delete(run.id);
         if (held.length) {
@@ -2243,7 +2259,7 @@ export class RunService {
     const at = new Date(this.now()).toISOString();
     if (queued) {
       const list = this.queuedInput.get(run.id) ?? [];
-      list.push({ id, text: message, actor, attachments: prepared.node, created_at: at });
+      list.push({ id, text: message, actor, attachments: prepared.node, created_at: at, via: viaOf(meta) });
       this.queuedInput.set(run.id, list);
     } else {
       this.remember({
@@ -2717,6 +2733,7 @@ export class RunService {
           actor,
           item_id: opts.item_id ?? null,
           created_at: new Date(this.now()).toISOString(),
+          via: viaOf(opts.meta),
         };
         const current = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
         this.holdUnavailable(project, [message], why, current, chat);
@@ -2782,7 +2799,15 @@ export class RunService {
     const fresh: TurnMessage[] =
       text === null
         ? []
-        : [{ text: withDroppedFiles(text, attachments), actor, item_id: opts.item_id ?? null, created_at: at }];
+        : [
+            {
+              text: withDroppedFiles(text, attachments),
+              actor,
+              item_id: opts.item_id ?? null,
+              created_at: at,
+              via: viaOf(opts.meta),
+            },
+          ];
     let current = this.controllerOf(project, chat);
     // A session whose refresh the node has not confirmed yet is over: the message starts the fresh one (VM-1418).
     if (current && refreshPending(current)) current = null;
@@ -2804,7 +2829,7 @@ export class RunService {
         message,
         held.length ? 'system' : actor,
         attachments,
-        held.length ? undefined : opts.meta,
+        held.length ? viaMeta([...held, ...fresh]) : opts.meta,
         chat,
       );
     } catch (err) {
@@ -2824,7 +2849,13 @@ export class RunService {
     }
     if (held.length) this.pendingDelivered(project, held, run);
     const turn: TurnMessage[] = [
-      ...held.map((m) => ({ text: m.text, actor: m.actor, item_id: m.inbox_item_id, created_at: m.created_at })),
+      ...held.map((m) => ({
+        text: m.text,
+        actor: m.actor,
+        item_id: m.inbox_item_id,
+        created_at: m.created_at,
+        via: m.via,
+      })),
       ...fresh,
     ];
     this.turnInputs.set(run.id, [...(this.turnInputs.get(run.id) ?? []), ...turn]);
@@ -2834,7 +2865,7 @@ export class RunService {
   /** `GET /projects/:id/controller/pending` (task VM-645): the messages held for the controller's limit. */
   controllerPending(project: Project, chat: string | null = null): ControllerPendingList {
     const items = (this.opts.repos.controllerPending?.list(project.id, chat) ?? []).map(
-      ({ owner_noted: _noted, ...m }) => m,
+      ({ owner_noted: _noted, via: _via, ...m }) => m,
     );
     const current = this.controllerOf(project, chat) ?? this.lastController(project, chat);
     const live = current?.account_id
@@ -2895,6 +2926,7 @@ export class RunService {
         limited_until: limit.until,
         redelivery,
         created_at: m.created_at,
+        via: m.via ?? null,
       });
       if (m.item_id) this.noteItem?.(m.item_id, note);
     }
@@ -2943,6 +2975,7 @@ export class RunService {
         limited_until: null,
         redelivery: false,
         created_at: m.created_at,
+        via: m.via ?? null,
       });
       if (m.item_id) this.noteItem?.(m.item_id, note);
     }
@@ -3014,7 +3047,7 @@ export class RunService {
     if (waiting.length) this.dropped(run, waiting, 'held for the usage limit reset', 'system');
     const extra = waiting
       .filter((h) => !turn.some((t) => h.text.includes(t.text) || t.text.includes(h.text)))
-      .map((h) => ({ text: h.text, actor: h.actor, item_id: null, created_at: h.created_at }));
+      .map((h) => ({ text: h.text, actor: h.actor, item_id: null, created_at: h.created_at, via: h.via ?? null }));
     const account = run.account_id ? this.opts.repos.accounts?.get(run.account_id) : undefined;
     const until =
       ev.reason === 'credits'
@@ -3044,6 +3077,7 @@ export class RunService {
         limited_until: limit.until,
         redelivery: true,
         created_at: m.created_at,
+        via: m.via ?? null,
       }),
     );
     let moved: boolean;
@@ -3675,7 +3709,7 @@ export class RunService {
     const text = joinQueued(list.map((m) => m.text));
     // Already published and stored when they came in (task 537): resume with what was stored.
     const stored: PreparedAttachments = { refs: [], node: list.flatMap((m) => m.attachments) };
-    void this.input(run, text, list.at(-1)!.actor, [], stored).then(
+    void this.input(run, text, list.at(-1)!.actor, [], stored, viaMeta(list)).then(
       () => this.delivered(run, list),
       (err: unknown) => {
         // Still resumable: the messages stay queued for the next try (task VM-172).
@@ -3804,11 +3838,7 @@ export class RunService {
    * ends — a controller with its refresh summary, which the fresh controller session starts from — and the message goes
    * to the fresh one, published as `run.resume_lost` like a conversation the provider lost (VM-252).
    */
-  private async wakeElsewhere(
-    run: Run,
-    blocker: string,
-    pending: { text: string; actor: string; attachments: AttachmentInput[] },
-  ): Promise<Run> {
+  private async wakeElsewhere(run: Run, blocker: string, pending: WakeMessage): Promise<Run> {
     const project = this.projectOf(run);
     const interactive =
       run.mode === 'controller'
@@ -3875,7 +3905,7 @@ export class RunService {
    * `run.input` events since it last went to sleep (`run.idle`). Only asked when the resume found no conversation, so
    * no turn of that process answered them. Null when there are none.
    */
-  private unansweredInput(run: Run): { text: string; actor: string; attachments: AttachmentInput[] } | null {
+  private unansweredInput(run: Run): WakeMessage | null {
     const events = this.opts.repos.events;
     if (!events) return null;
     const slept = events.list({ run_id: run.id, types: ['run.idle'], limit: 1 })[0]?.ts;
@@ -3886,12 +3916,13 @@ export class RunService {
     if (!inputs.length) return null;
     const texts = inputs.map((e) => (e.data as { text: string }).text).filter((t) => t.trim());
     if (!texts.length) return null;
-    return { text: joinQueued(texts), actor: inputs.at(-1)!.actor, attachments: [] };
+    const via = viaMeta(inputs.map((e) => ({ via: viaOf(e.data as JsonObject) })));
+    return { text: joinQueued(texts), actor: inputs.at(-1)!.actor, attachments: [], via: viaOf(via) };
   }
 
   private continueLost(
     run: Run,
-    pending: { text: string; actor: string; attachments: AttachmentInput[] },
+    pending: WakeMessage,
     actor: string,
     cause: { why: string; chat: string } = {
       why: 'the provider lost the session',
@@ -3907,6 +3938,7 @@ export class RunService {
         ...pending,
         text: joinQueued([pending.text, ...held.map((m) => m.text)]),
         attachments: [...pending.attachments, ...heldAsMessageAttachments(held)],
+        via: pending.via ?? viaOf(viaMeta(held)),
       };
     }
     // The old session's context for the fresh one (task VM-1771): read before its refresh summary supersedes the
@@ -3947,7 +3979,7 @@ export class RunService {
     // The opening message is the owner's as sent; the chat marks it as resumed (`resumed_from`).
     const resumed = {
       ...(preamble ? { preamble } : {}),
-      meta: { resumed_from: run.id, resume_reason: why } as JsonObject,
+      meta: { resumed_from: run.id, resume_reason: why, ...viaMeta([pending]) } as JsonObject,
     };
     const publish = (summary: string, data: Record<string, unknown>) =>
       this.opts.events?.publish({
