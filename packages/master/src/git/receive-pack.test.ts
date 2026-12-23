@@ -1,13 +1,16 @@
 // Pack parsing and push checks of agent pushes (task VM-806) on packs real git writes: deltas (in-pack and thin),
 // ancestry, file names, blob size and secret shapes; thin packs refused and `no-thin` advertised (VM-1271).
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { constants, createDeflate, deflateSync } from 'node:zlib';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
   boundaryCommits,
   checkPush,
+  MAX_UNPACKED_BYTES,
   NON_FAST_FORWARD,
   parsePack,
   parseReceivePack,
@@ -38,12 +41,13 @@ writeFileSync(join(repo, 'big.txt'), `${big}\nchanged\n`);
 git(repo, ['commit', '-q', '-am', 'two']);
 const two = text(repo, 'rev-parse', 'HEAD');
 
+const limits = { maxBlobBytes: 1 << 20 };
 const packOf = (revs: string, thin = false) =>
   git(repo, ['pack-objects', '--stdout', '--revs', ...(thin ? ['--thin'] : [])], `${revs}\n`);
 
 describe('parsePack (VM-806)', () => {
-  it('resolves every object of a full pack, deltas included, to its real sha', () => {
-    const { objects, thin } = parsePack(packOf(two));
+  it('resolves every object of a full pack, deltas included, to its real sha', async () => {
+    const { objects, thin } = await parsePack(packOf(two), limits);
     expect(thin).toEqual([]);
     const all = text(repo, 'rev-list', '--objects', two)
       .split('\n')
@@ -53,11 +57,10 @@ describe('parsePack (VM-806)', () => {
     expect(reaches(objects, one, two)).toBe(false);
   });
 
-  it('a thin pack: the delta on an object the receiver has is known by its size and inserts', () => {
-    const { objects, thin } = parsePack(packOf(`${two}\n^${one}`, true));
+  it('a thin pack: the delta on an object the receiver has is named by its base', async () => {
+    const { objects, thin } = await parsePack(packOf(`${two}\n^${one}`, true), limits);
     expect(objects.has(two)).toBe(true);
-    expect(thin.length).toBeGreaterThan(0);
-    expect(thin.some((t) => t.inserts.toString().includes('changed'))).toBe(true);
+    expect(thin).toEqual([text(repo, 'rev-parse', `${one}:big.txt`)]);
     expect(reaches(objects, two, one)).toBe(true);
   });
 });
@@ -70,28 +73,28 @@ describe('checkPush (VM-806)', () => {
   };
   const rules = { branch: 'vibem/run-1', maxBlobBytes: 1 << 20 };
 
-  it('parses commands and capabilities; the own branch fast-forwards, everything else is named', () => {
+  it('parses commands and capabilities; the own branch fast-forwards, everything else is named', async () => {
     const req = parseReceivePack(
       body([`${one} ${two} refs/heads/vibem/run-1`], 'report-status side-band-64k', packOf(`${two}\n^${one}`)),
     );
     expect(req.commands).toEqual([{ old: one, new: two, ref: 'refs/heads/vibem/run-1' }]);
     expect(req.capabilities).toContain('side-band-64k');
-    expect(checkPush(req, rules).size).toBe(0);
+    expect((await checkPush(req, rules)).size).toBe(0);
     // The changed file's whole blob counts against the blob limit.
-    expect([...checkPush(req, { ...rules, maxBlobBytes: 1000 }).values()][0]).toMatch(
+    expect([...(await checkPush(req, { ...rules, maxBlobBytes: 1000 })).values()][0]).toMatch(
       /big\.txt: .* over the blob limit/,
     );
     // The same push as a thin pack: its delta on the remote's blob cannot be judged (VM-1271).
     const thin = parseReceivePack(
       body([`${one} ${two} refs/heads/vibem/run-1`], 'report-status', packOf(`${two}\n^${one}`, true)),
     );
-    expect([...checkPush(thin, rules).values()][0]).toMatch(
+    expect([...(await checkPush(thin, rules)).values()][0]).toMatch(
       /^refused by the push checks: the pack has 1 thin delta .*git push --no-thin/,
     );
     const reverse = parseReceivePack(body([`${two} ${one} refs/heads/vibem/run-1`], 'report-status', packOf(one)));
-    expect([...checkPush(reverse, rules).values()][0]).toMatch(/non-fast-forward/);
+    expect([...(await checkPush(reverse, rules)).values()][0]).toMatch(/non-fast-forward/);
     const del = parseReceivePack(body([`${two} ${ZERO_SHA} refs/heads/vibem/run-1`], 'report-status delete-refs'));
-    expect([...checkPush(del, rules).values()][0]).toMatch(/deleting/);
+    expect([...(await checkPush(del, rules)).values()][0]).toMatch(/deleting/);
     const both = parseReceivePack(
       body(
         [`${ZERO_SHA} ${two} refs/heads/vibem/run-1`, `${one} ${two} refs/heads/main`],
@@ -99,7 +102,7 @@ describe('checkPush (VM-806)', () => {
         packOf(two),
       ),
     );
-    const refused = checkPush(both, rules);
+    const refused = await checkPush(both, rules);
     expect(refused.get('refs/heads/main')).toMatch(/platform merge/);
     // git's report: unpack ok, ng per ref (side-band: band 1 report, band 2 the reason).
     const plain = refusalResponse(both, refused).toString();
@@ -111,14 +114,14 @@ describe('checkPush (VM-806)', () => {
     expect(banded.toString()).toContain('ng refs/heads/main');
   });
 
-  it('a fast-forward through commits the remote has: boundary commits, and refs the upstream confirmed (VM-1999)', () => {
+  it('a fast-forward through commits the remote has: boundary commits, and refs the upstream confirmed (VM-1999)', async () => {
     writeFileSync(join(repo, 'next.txt'), 'next\n');
     git(repo, ['add', 'next.txt']);
     git(repo, ['commit', '-q', '-m', 'three']);
     const three = text(repo, 'rev-parse', 'HEAD');
     git(repo, ['reset', '-q', '--hard', two]);
     // The client leaves `two` out (the remote has it): from `three` the pack stands on `two`, not on `one`.
-    const { objects } = parsePack(packOf(`${three}\n^${two}`));
+    const { objects } = await parsePack(packOf(`${three}\n^${two}`), limits);
     expect(reaches(objects, three, one)).toBe(false);
     expect(boundaryCommits(objects, three)).toEqual([two]);
     // A push of a commit the remote already has: the pack is empty, the commit itself is the boundary.
@@ -126,11 +129,11 @@ describe('checkPush (VM-806)', () => {
     const req = parseReceivePack(
       body([`${one} ${three} refs/heads/vibem/run-1`], 'report-status', packOf(`${three}\n^${two}`)),
     );
-    expect([...checkPush(req, rules).values()]).toEqual([NON_FAST_FORWARD]);
+    expect([...(await checkPush(req, rules)).values()]).toEqual([NON_FAST_FORWARD]);
     const fastForward = new Set(['refs/heads/vibem/run-1']);
-    expect(checkPush(req, { ...rules, fastForward }).size).toBe(0);
+    expect((await checkPush(req, { ...rules, fastForward })).size).toBe(0);
     // Confirmed refs still get every other check.
-    expect([...checkPush(req, { ...rules, fastForward, maxBlobBytes: 2 }).values()][0]).toMatch(
+    expect([...(await checkPush(req, { ...rules, fastForward, maxBlobBytes: 2 })).values()][0]).toMatch(
       /next\.txt: .* over the blob limit/,
     );
   });
@@ -143,7 +146,7 @@ describe('file names and secrets in pushes on a base the remote has (VM-1029, VM
       Buffer.concat([Buffer.from(`${pkt(`${old} ${head} refs/heads/vibem/run-1\0report-status\n`)}0000`), pack]),
     );
 
-  it('names a blob by its file when only part of a wide tree changed', () => {
+  it('names a blob by its file when only part of a wide tree changed', async () => {
     const wide = join(tmp, 'wide');
     execFileSync('git', ['init', '-q', '-b', 'main', wide], { env });
     for (let i = 0; i < 60; i++)
@@ -157,8 +160,10 @@ describe('file names and secrets in pushes on a base the remote has (VM-1029, VM
     const dump = text(wide, 'rev-parse', 'HEAD');
     // What git pushes after the `no-thin` capability: the new root tree is in the pack (as a delta within it at most).
     const pack = git(wide, ['pack-objects', '--stdout', '--revs'], `${dump}\n^${base}\n`);
-    expect(parsePack(pack).thin).toEqual([]);
-    const reason = [...checkPush(request(base, dump, pack), { branch: 'vibem/run-1', maxBlobBytes: 4096 }).values()][0];
+    expect((await parsePack(pack, limits)).thin).toEqual([]);
+    const reason = [
+      ...(await checkPush(request(base, dump, pack), { branch: 'vibem/run-1', maxBlobBytes: 4096 })).values(),
+    ][0];
     expect(reason).toBe(
       'refused by the push checks: core.1234: 9.8 KiB is over the blob limit of 4.0 KiB (git.push_max_blob_mb)',
     );
@@ -166,7 +171,7 @@ describe('file names and secrets in pushes on a base the remote has (VM-1029, VM
 
   // The bug hunt's repro (VM-1271): a dotenv file on main holds a multi-line key template (the BEGIN/END lines only),
   // a run commit fills in the body. As a thin delta only the body travels literally: the secret shape needs the header.
-  it('a private key filled into a key template the remote has is refused, thin or not', () => {
+  it('a private key filled into a key template the remote has is refused, thin or not', async () => {
     const repo = join(tmp, 'template');
     execFileSync('git', ['init', '-q', '-b', 'main', repo], { env });
     mkdirSync(join(repo, 'deploy'));
@@ -189,12 +194,157 @@ describe('file names and secrets in pushes on a base the remote has (VM-1029, VM
     const rules = { branch: 'vibem/run-1', maxBlobBytes: 1 << 20 };
 
     const full = git(repo, ['pack-objects', '--stdout', '--revs'], `${head}\n^${base}\n`);
-    expect([...checkPush(request(base, head, full), rules).values()][0]).toBe(
+    expect([...(await checkPush(request(base, head, full), rules)).values()][0]).toBe(
       'refused by the push checks: deploy/.env.deploy: looks like a secret (rule private-key)',
     );
     const thinPack = git(repo, ['pack-objects', '--stdout', '--revs', '--thin'], `${head}\n^${base}\n`);
-    expect(parsePack(thinPack).thin.length).toBeGreaterThan(0); // the file really travels as a thin delta
-    expect([...checkPush(request(base, head, thinPack), rules).values()][0]).toMatch(/thin delta.*--no-thin/);
+    expect((await parsePack(thinPack, limits)).thin.length).toBeGreaterThan(0); // the file really travels as a thin delta
+    expect([...(await checkPush(request(base, head, thinPack), rules)).values()][0]).toMatch(/thin delta.*--no-thin/);
+  });
+});
+
+describe('the memory a push check takes (VM-2278)', () => {
+  const MiB = 1 << 20;
+  const rules = { branch: 'vibem/run-1', maxBlobBytes: 50 * MiB };
+  const sha = (type: string, data: Buffer) =>
+    createHash('sha1').update(`${type} ${data.length}\0`).update(data).digest('hex');
+  const header = (type: number, size: number) => {
+    const out: number[] = [];
+    let rest = Math.floor(size / 16);
+    out.push((type << 4) | (size & 15) | (rest ? 0x80 : 0));
+    for (; rest; rest = Math.floor(rest / 128)) out.push((rest & 0x7f) | (rest > 0x7f ? 0x80 : 0));
+    return Buffer.from(out);
+  };
+  const varint = (n: number) => {
+    const out: number[] = [];
+    for (; n > 0x7f; n = Math.floor(n / 128)) out.push((n & 0x7f) | 0x80);
+    return Buffer.from([...out, n]);
+  };
+  const entry = (type: number, data: Buffer, base?: string) =>
+    Buffer.concat([header(type, data.length), Buffer.from(base ?? '', 'hex'), deflateSync(data)]);
+  /** A blob of `size` zero bytes, built without holding it in memory. */
+  const zeros = async (size: number) => {
+    const deflate = createDeflate({ level: constants.Z_BEST_COMPRESSION });
+    const parts: Buffer[] = [header(3, size)];
+    deflate.on('data', (d: Buffer) => parts.push(d));
+    const done = new Promise((r) => deflate.on('end', r));
+    const chunk = Buffer.alloc(MiB);
+    for (let left = size; left > 0; left -= MiB)
+      if (!deflate.write(chunk.subarray(0, Math.min(left, MiB)))) await new Promise((r) => deflate.once('drain', r));
+    deflate.end();
+    await done;
+    return Buffer.concat(parts);
+  };
+  const push = (entries: Buffer[], head = '1'.repeat(40)) => {
+    const start = Buffer.from('PACK\0\0\0\x02\0\0\0\0', 'latin1');
+    start.writeUInt32BE(entries.length, 8);
+    const pack = Buffer.concat([start, ...entries]);
+    const line = `${ZERO_SHA} ${head} refs/heads/${rules.branch}\0report-status`;
+    return parseReceivePack(
+      Buffer.concat([
+        Buffer.from(`${(line.length + 4).toString(16).padStart(4, '0')}${line}0000`),
+        pack,
+        createHash('sha1').update(pack).digest(),
+      ]),
+    );
+  };
+  const reason = async (req: ReturnType<typeof push>, over: Partial<typeof rules> & { maxBytes?: number } = {}) =>
+    [...(await checkPush(req, { ...rules, ...over })).values()][0];
+  /** The highest memory use of this process so far, in MiB. */
+  const peak = () => Math.round(process.resourceUsage().maxRSS / 1024);
+
+  it('a small file passes, one over the limit is refused', async () => {
+    const small = push([await zeros(MiB)]);
+    expect(await reason(small)).toBeUndefined();
+    expect(await reason(small, { maxBlobBytes: 1024 })).toContain('over the blob limit');
+  });
+
+  it('a file far over the blob limit is refused by name without taking its size in memory', async () => {
+    const size = 256 * MiB;
+    const hash = createHash('sha1').update(`blob ${size}\0`);
+    for (let i = 0; i < 256; i++) hash.update(Buffer.alloc(MiB));
+    const tree = Buffer.concat([Buffer.from('100644 core.1234\0'), hash.digest()]);
+    const commit = Buffer.from(`tree ${sha('tree', tree)}\nauthor t <t> 0 +0000\ncommitter t <t> 0 +0000\n\nx\n`);
+    const req = push([entry(1, commit), entry(2, tree), await zeros(size)], sha('commit', commit));
+    expect(req.pack!.length).toBeLessThan(MiB);
+    const before = peak();
+    expect(await reason(req)).toBe(
+      'refused by the push checks: core.1234: 256.0 MiB is over the blob limit of 50.0 MiB (git.push_max_blob_mb)',
+    );
+    expect(peak() - before).toBeLessThan(64);
+  }, 60_000);
+
+  it('many files under the limit are held one at a time', async () => {
+    const file = await zeros(16 * MiB);
+    const req = push(Array.from({ length: 24 }, () => file));
+    const before = peak();
+    expect(await reason(req)).toBeUndefined();
+    expect(peak() - before).toBeLessThan(160); // 384 MiB together
+  }, 60_000);
+
+  it('a delta whose result is over the limit is refused for its size, held or not', async () => {
+    const base = Buffer.alloc(60_000, 'a');
+    const copies = Buffer.concat(Array.from({ length: 4 }, () => Buffer.from([0x80 | 0x30, 0x60, 0xea]))); // 60 000 each
+    const delta = Buffer.concat([varint(60_000), varint(240_000), copies]);
+    const of = (d: Buffer) => push([entry(3, base), entry(7, d, sha('blob', base))]);
+    const result = sha('blob', Buffer.alloc(240_000, 'a')).slice(0, 12);
+    expect(await reason(of(delta))).toBeUndefined();
+    expect(await reason(of(delta), { maxBlobBytes: 100_000 })).toMatch(
+      new RegExp(`^refused by the push checks: blob ${result} .*: 234 KiB is over the blob limit`),
+    );
+    // A delta that is itself over the limit is not applied; the file it changes is named.
+    const literal = Buffer.concat(
+      Array.from({ length: 1000 }, () => Buffer.concat([Buffer.from([120]), Buffer.alloc(120, 'b')])),
+    );
+    const large = of(Buffer.concat([varint(60_000), varint(120_000), literal]));
+    expect(await reason(large, { maxBlobBytes: 100_000 })).toMatch(
+      new RegExp(`another version of blob ${sha('blob', base).slice(0, 12)} .*: 117 KiB is over the blob limit`),
+    );
+  });
+
+  it('a change to a file over the limit is refused for that file, not as a thin pack', async () => {
+    const base = Buffer.alloc(200_000, 'a');
+    const delta = Buffer.concat([varint(200_000), varint(1), Buffer.from([1, 98])]);
+    const req = push([entry(3, base), entry(7, delta, sha('blob', base))]);
+    expect(await reason(req, { maxBlobBytes: 100_000 })).toMatch(/195 KiB is over the blob limit/);
+  });
+
+  it('wrong sizes, unpacked trees over the budget and packs that unpack to too much are refused', async () => {
+    const data = deflateSync(Buffer.alloc(5000));
+    const lies = (type: number, size: number) => push([Buffer.concat([header(type, size), data])]);
+    await expect(reason(lies(3, 100))).rejects.toThrow();
+    await expect(reason(lies(3, 6000))).rejects.toThrow('object size mismatch');
+    await expect(reason(lies(3, 6000), { maxBlobBytes: 1000 })).rejects.toThrow('object size mismatch');
+    await expect(reason(lies(3, 4000), { maxBlobBytes: 1000 })).rejects.toThrow('object size mismatch');
+    await expect(reason(lies(2, 60 * MiB), { maxBytes: MiB })).rejects.toThrow('needs more than 50.0 MiB unpacked');
+    await expect(reason(lies(3, MAX_UNPACKED_BYTES + 1))).rejects.toThrow('over the blob limit of 50.0 MiB');
+    const short = Buffer.concat([varint(3), varint(1000), Buffer.from([0x90, 200])]);
+    await expect(
+      reason(push([entry(3, Buffer.from('abc')), entry(7, short, sha('blob', Buffer.from('abc')))])),
+    ).rejects.toThrow('delta out of range');
+  });
+
+  it('resolves branching and chained deltas of a long history to the real shas', async () => {
+    const dir = join(tmp, 'history');
+    execFileSync('git', ['init', '-q', '-b', 'main', dir], { env });
+    const lines = Array.from({ length: 3000 }, (_, i) => `${i} ${createHash('md5').update(`${i}`).digest('hex')}`);
+    for (let v = 0; v < 12; v++) {
+      lines[v * 200] = `version ${v}`;
+      writeFileSync(join(dir, 'a.txt'), lines.join('\n'));
+      writeFileSync(join(dir, `copy-${v}.txt`), [...lines, `copy ${v}`].join('\n'));
+      git(dir, ['add', '.']);
+      git(dir, ['commit', '-q', '-m', `v${v}`]);
+    }
+    const all = text(dir, 'rev-list', '--objects', 'HEAD')
+      .split('\n')
+      .map((l) => l.split(' ')[0]!)
+      .sort();
+    for (const offsets of [['--delta-base-offset'], []]) {
+      const pack = git(dir, ['pack-objects', '--stdout', '--revs', ...offsets], 'HEAD\n');
+      const { objects, thin } = await parsePack(pack, limits);
+      expect(thin).toEqual([]);
+      expect([...objects.keys()].sort()).toEqual(all);
+    }
   });
 });
 
