@@ -120,7 +120,7 @@ export interface ConfigPatchOptions {
   /** A history snapshot replaces the layer, including explicit nulls. Restore project metadata in the same version. */
   restore?: {
     summary: string;
-    projectFields?: Partial<Pick<Project, 'name' | 'description' | 'priority' | 'status' | 'definition_of_done'>>;
+    projectFields?: Partial<Pick<Project, 'name' | 'description' | 'priority' | 'definition_of_done'>>;
   };
 }
 

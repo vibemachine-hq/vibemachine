@@ -6250,3 +6250,13 @@ The route guard checks every project a request names (path, `?project=`, body `p
 It does so for undeclared fields too, so a new route needs no list of its own. Query and body naming different projects
 is a 400 for every caller, the owner included: permissions, the trash freeze and the audit follow one project, which
 must be the one that changes. An object in the path still wins, as the handlers read it.
+
+### 2026-12-23 — History reverts follow the rules of the entity's own route (VM-2230, VM-2345, VM-2346)
+
+`HistoryService` checks each restored entity before it writes: the capability of the entity's edit or delete route, the
+pipeline write rule and the trash. The capabilities are read from `ROUTE_CAPABILITIES`, so a remapped route also changes
+its revert. A project's status is no longer restored, because pause, archive, trash and restore each have their own
+rules. An undo skips what the caller may not change and applies the rest; a capability on `ask` asks the owner once for
+the whole call. `POST /history/undo` has no route capability on purpose: an explicit allow of `tasks.history_revert`
+would open it to project controllers, so the service only applies the deny. `POST /tasks/:id/revert` keeps
+`tasks.revert_own` as its only capability.
