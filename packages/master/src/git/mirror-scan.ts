@@ -215,6 +215,7 @@ export async function scanRange(opts: ScanOptions): Promise<MirrorScan> {
         '-C',
         repoDir,
         'log',
+        '-c', // merge commits: the files that differ from every parent
         '--no-renames',
         '--diff-filter=AMT',
         '--name-only',
@@ -264,6 +265,7 @@ export async function scanRange(opts: ScanOptions): Promise<MirrorScan> {
         '-C',
         repoDir,
         'log',
+        '-c',
         '--no-renames',
         '--raw',
         '--no-abbrev',
@@ -315,11 +317,14 @@ export async function scanRange(opts: ScanOptions): Promise<MirrorScan> {
           await writeFile(configPath, config, { mode: 0o600 });
           opts.log?.('gitleaks: using the repo’s .gitleaks.toml');
         }
-        const report = await opts.gitleaks.scan(repoDir, range, configPath);
-        const lineOf = sourceLines(exec, repoDir);
-        for (const { finding, line } of reportRows(report)) {
+        const linesOf = sourceLines(exec, repoDir);
+        const rows = reportRows(await opts.gitleaks.scan(repoDir, range, configPath));
+        rows.push(...(await mergeRows(opts, revs, configPath, linesOf)));
+        for (const { finding, line } of rows) {
           // gitleaks reports the line (`Line`); older versions do not, so read it from the commit's blob.
-          if (hasAllowMarker(line || (await lineOf(finding)))) marked++;
+          const source =
+            line || (finding.line ? (await linesOf(finding.commit, finding.file))[finding.line - 1] : '') || '';
+          if (hasAllowMarker(source)) marked++;
           else findings.push(finding);
         }
       } finally {
@@ -350,15 +355,71 @@ export function parseReport(report: string): ScanFinding[] {
   return reportRows(report).map((r) => r.finding);
 }
 
+type LinesOf = (commit: string, file: string) => Promise<string[]>;
+
+/** Merge commits given to one gitleaks call (one argument of a process holds at most 128 KiB). */
+const MERGES_PER_SCAN = 500;
+
 /**
- * Reads the source line of a secret finding from its commit's blob ('' when it cannot be read); blobs are read once per
- * commit and file.
+ * Secrets the merge commits of the range bring themselves. `git log -p` prints no patch for a merge, so gitleaks reads
+ * the merges holding a file that differs from every parent once more, as a diff against each parent (`-m`). That diff
+ * also shows what a merge took over from its parents: a finding a parent has in the same file belongs to that parent's
+ * history and is dropped. (`--remerge-diff` skips merges of more than two parents and needs git 2.35.)
  */
-function sourceLines(exec: GitExec, repoDir: string): (f: ScanFinding) => Promise<string> {
+async function mergeRows(
+  opts: ScanOptions,
+  revs: readonly string[],
+  configPath: string | null,
+  linesOf: LinesOf,
+): Promise<ReportRow[]> {
+  const out = await opts.exec([
+    '-C',
+    opts.repoDir,
+    'log',
+    '--merges',
+    '-c',
+    '--no-renames',
+    '--diff-filter=AMT',
+    '--name-only',
+    '--format=%x01%H %P',
+    ...revs,
+  ]);
+  /** Merge commit → its parents. */
+  const merges = new Map<string, string[]>();
+  for (const entry of out.split('\x01').slice(1)) {
+    const [head = '', ...files] = entry.trim().split('\n');
+    const [commit = '', ...parents] = head.split(' ');
+    if (files.length) merges.set(commit, parents);
+  }
+  const rows: ReportRow[] = [];
+  const commits = [...merges.keys()];
+  for (let i = 0; i < commits.length; i += MERGES_PER_SCAN) {
+    const logOpts = `-m --no-walk ${commits.slice(i, i + MERGES_PER_SCAN).join(' ')}`;
+    rows.push(...reportRows(await opts.gitleaks.scan(opts.repoDir, logOpts, configPath)));
+  }
+  /** One row per finding: the diffs against several parents repeat it. */
+  const added = new Map<string, ReportRow>();
+  for (const row of rows) {
+    const { commit, file, line } = row.finding;
+    // The whole lines too: gitleaks reports an encoded secret decoded, which no parent's text holds.
+    const source = line ? (await linesOf(commit, file)).slice(line - 1, row.endLine ?? line).join('\n') : '';
+    let known = false;
+    for (const parent of merges.get(commit) ?? []) {
+      const text = (await linesOf(parent, file)).join('\n');
+      known ||=
+        (row.secret !== '' && text.includes(row.secret)) || (source !== '' && `\n${text}\n`.includes(`\n${source}\n`));
+    }
+    if (!known) added.set(row.finding.fingerprint, row);
+  }
+  return [...added.values()];
+}
+
+/** Reads a file's lines at a commit ([] when it cannot be read); blobs are read once per commit and file. */
+function sourceLines(exec: GitExec, repoDir: string): LinesOf {
   const blobs = new Map<string, Promise<string[]>>();
-  return async (f) => {
-    if (!f.line || !f.file || !HEX.test(f.commit)) return '';
-    const key = `${f.commit}:${f.file}`;
+  return (commit, file) => {
+    if (!file || !HEX.test(commit)) return Promise.resolve([]);
+    const key = `${commit}:${file}`;
     let lines = blobs.get(key);
     if (!lines) {
       lines = exec(['-C', repoDir, 'show', key]).then(
@@ -367,12 +428,21 @@ function sourceLines(exec: GitExec, repoDir: string): (f: ScanFinding) => Promis
       );
       blobs.set(key, lines);
     }
-    return (await lines)[f.line - 1] ?? '';
+    return lines;
   };
 }
 
-/** gitleaks' JSON report → findings with the reported source line (`Line`, null when absent); internal only. */
-function reportRows(report: string): { finding: ScanFinding; line: string | null }[] {
+interface ReportRow {
+  finding: ScanFinding;
+  /** The reported source line (`Line`, null when absent). */
+  line: string | null;
+  endLine: number | null;
+  /** Unredacted: never leaves this module. */
+  secret: string;
+}
+
+/** gitleaks' JSON report → findings with what the scan needs to judge them; internal only. */
+function reportRows(report: string): ReportRow[] {
   const text = report.trim();
   if (!text) return [];
   let rows: unknown;
@@ -397,7 +467,12 @@ function reportRows(report: string): { finding: ScanFinding; line: string | null
       fingerprint:
         typeof r.Fingerprint === 'string' && r.Fingerprint ? r.Fingerprint : `${commit}:${file}:${rule}:${line ?? 0}`,
     };
-    return { finding, line: typeof r.Line === 'string' ? r.Line : null };
+    return {
+      finding,
+      line: typeof r.Line === 'string' ? r.Line : null,
+      endLine: typeof r.EndLine === 'number' ? r.EndLine : null,
+      secret: typeof r.Secret === 'string' ? r.Secret : '',
+    };
   });
 }
 

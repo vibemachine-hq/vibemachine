@@ -6360,3 +6360,14 @@ and an existing project takes none of the archived project's versions. Settings 
 import with 400 instead of being stored (the settings page then answered 500) or dropped (the project would run without
 its gates and limits). What the settings name and this master lacks still only shows in the result, as before. Global
 skills and pipelines of a settings import get their first history entry.
+
+### 2026-12-23 — Pull request comments are read by id, and only when they can be acted on (VM-2313)
+
+The provider sync remembered the highest review and comment id it had read. A review has its id since its draft, and
+Bitbucket's verdict ids are hashes, so a later review could count as read. Pull request links now keep every id read
+(`seen.ids`); a link from before starts with the ids listed up to its marks, so a review missed before the update stays
+missed. Issues keep the mark: their comments have growing ids. The author's rights and the pull request are read first.
+If a lookup fails (not "no such user", which is an answer), the comments of that author wait for the next pass with an
+error in the sync report; on a pull request merged or closed meanwhile they are noted as untrusted data, because no
+later pass reads it. GitHub's rate limit on the collaborator lookup (403) counts as such a failure, not as "no
+collaborator".

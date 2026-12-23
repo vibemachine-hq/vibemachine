@@ -389,6 +389,25 @@ describe('MirrorTriggers (task 335)', () => {
     return { queued, asked, triggers, repo, merged };
   }
 
+  it('a merge on review counts per repo that moved, on its merge_to only (VM-2291)', () => {
+    const { queued, triggers, repo } = setup();
+    const reviewed = (...repos: { repo: string; base: string; status: string }[]) =>
+      triggers.onEvent({
+        type: 'activity',
+        data: {
+          type: 'task.merged',
+          project_id: projectId,
+          data: { repos: repos.map((r) => ({ sha: 'a'.repeat(40), merge_sha: null, ...r })) },
+        },
+      } as never);
+    reviewed({ repo: 'code', base: 'main', status: 'up_to_date' });
+    reviewed({ repo: 'code', base: 'develop', status: 'merged' });
+    reviewed({ repo: 'gone', base: 'main', status: 'merged' });
+    expect(queued).toEqual([]);
+    reviewed({ repo: 'gone', base: 'main', status: 'merged' }, { repo: 'code', base: 'main', status: 'fast_forward' });
+    expect(queued).toEqual([{ repo_id: repo.id, mirror: 'gh', branch: 'main', await_approval: true }]);
+  });
+
   it('with push_public in the gates (default): a scan-only job first, one approval after a clean scan', () => {
     const { queued, asked, triggers, repo, merged } = setup();
     merged();

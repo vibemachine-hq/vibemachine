@@ -96,6 +96,7 @@ export function gcRunner(
       log(
         `transcripts (keep ${keepTranscripts ?? 'all'} per mode per project): removed ${r.removed}, kept for open tasks ${r.kept_for_open_tasks}, compressed ${r.compressed}; provider sessions deleted ${r.sessions_pruned}, pending ${r.sessions_pending}`,
       );
+      if (r.redacted !== undefined) log(`stored transcripts redacted again: ${r.redacted}`);
     }
     let nodeHistoryResult: Record<string, number> | undefined;
     if (nodeHistory) {

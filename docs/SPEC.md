@@ -771,7 +771,9 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   `<data>/git-proxy-ancestry`, and accepts the push when the old commit is their ancestor, VM-1999), no blob over `git.push_max_blob_mb` (default 50 MiB) and none matching a distinctive secret shape
   (Anthropic/OpenAI/GitHub/VibeMachine tokens, private keys, JWTs, AWS access keys), each blob scanned whole: the
   proxy adds `no-thin` to the receive-pack advertisement so git sends full objects, and refuses a pack that still holds
-  thin deltas (VM-1271); a refusal names the file and the rule in git's own report (`remote: vibem: …`, `! [remote rejected]`). Both limits are owner-only config keys. Every
+  thin deltas (VM-1271); files are unpacked, scanned and dropped one at a time, one pack at a time, a file over the blob
+  limit is only hashed for its name, and a push that unpacks to more than 8 GiB, or whose commits, trees and delta bases
+  do not fit in what the pack leaves of `git.push_max_mb` (at least the blob limit or 32 MiB), is refused (VM-2278); a refusal names the file and the rule in git's own report (`remote: vibem: …`, `! [remote rejected]`). Both limits are owner-only config keys. Every
   push is audited (`run.agent_push` event and a master log line: run, repo, ref, old→new, bytes, result). Post-run git
   is unchanged: the node still pushes the branch (a no-op when the agent pushed it) and the commits counted from the
   session base are merged as before. Mirrors and the `push_public` gate are untouched: agents never reach a mirror.
@@ -3031,7 +3033,9 @@ dev|test|merge] [--global]`.
   only it pauses lanes (§17.35); a per-task 409 publishes `task.merge_conflict {task_id, key, run_id, repo, base,
   files}` and nothing else. A lost run's salvage (VM-528) files a merge task only for the commits after the newest
   one its reviews merged (the node lists them newest first; all of them when none is listed), and its tasks merged on
-  review neither wait for that task nor for the salvage: they are test work at once. Merge runs therefore see only
+  review neither wait for that task nor for the salvage: they are test work at once. A task that was rejected and that a
+  later run reworked and merged belongs to that run: a held, declined, refused or conflicting run-end merge of the
+  first one neither sends it back nor makes it wait (VM-2303). Merge runs therefore see only
   leftovers. Test, merge, research and design runs keep the run-end merge. The cycle measures count per-task merges
   (`task.merged` repos + `task.merge_conflict`, `waited_ms` request → result) and, beside them, fallback merge tasks
   (run-end conflicts of dev runs); both stay `null` in a window without per-task merges.
@@ -4940,6 +4944,8 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   created for it in the node's account dir (`sessions.prune`, proto 31: Claude's `projects/<cwd>/<session>.jsonl`, its
   subagent dir and todos; Codex rollouts) — `session_ref` → null once the node confirmed, else asked again on the
   next pass (node offline or older). The run row, usage, run log, artifacts and events stay.
+  The first `gc` after an update to VM-2280 also applies the current redaction once to every stored transcript and its
+  search index (recorded in `data_migrations`; repeated on the next pass when a transcript could not be written).
 - **Metrics**: per run/task/project/account: tokens, cost, duration, success; per node: resource history.
   The **Usage** page (`/usage`, task VM-8/VM-309) shows them for 24 h / 7 d / 30 d and optionally one project: KPI
   tiles (cost, tokens, runs with success share, average run time), cost or tokens per hour/day (`GET /usage`; the
@@ -5344,7 +5350,10 @@ terminals keep merging directly. **Sync** (`ProviderSync`, every `git.poll_minut
 webhooks, VM-14, will call the same pass): new conversation comments, reviews and inline review comments of open
 pull requests are appended to the tasks' handoffs as a `## Review comments on pull request #n` section (what the
 next run reads) and published as `git.comment` per task (the task's activity); comments VibeMachine wrote itself
-start with `<!-- vibemachine -->` and are skipped. A `REQUEST_CHANGES` review sends tasks waiting on the pull
+start with `<!-- vibemachine -->` and are skipped. Each is read once, by its id (`seen.ids`), not by the highest id
+read: a review submitted after another one may have the lower id. When the pull request or the rights of an author
+cannot be looked up, those comments wait for the next pass; notes, task moves and marks commit together (VM-2313).
+A `REQUEST_CHANGES` review sends tasks waiting on the pull
 request back to `ready` (a dev run reworks them; its pull request supersedes the old one); merged → the tasks are
 `done` (`git.pr_merged`, merge sha); closed unmerged → back to `ready` (`git.pr_closed`). No inbox item: the owner
 wrote the comments; the review view in the UI is VM-775. **Issue sync**: a new open issue goes through the intake
@@ -6743,7 +6752,8 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   GitHub via `generic`), and a repo can have extra **mirror remotes** (push-only, gated like `push_public`).
   Implemented (task 335): `repo.mirrors[{name, url, credential, auto}]` (owner-only field, http(s)); pushes are
   `mirror_push` master jobs from a master-side fetch cache, never forced. The owner pushes directly (API/CLI);
-  `auto` mirrors follow every merge into `merge_to` through a `push_public` approval item when the gate is on.
+  `auto` mirrors follow every merge into `merge_to` (at a run's end or when a task goes to review, VM-2291) through a
+  `push_public` approval item when the gate is on.
   Refs pipelines write (VM-1389): a pipeline `git` step that moves a branch (`merge`, e.g. `nightly-promote`'s
   develop → `main`) or creates a tag (`tag`, a release `vX.Y.Z`) pushes that branch or tag to the repo's auto mirrors
   by the same rules (scan, `push_public` for public mirrors); the job's `branch` is then `refs/tags/<name>` for a tag,
@@ -7012,10 +7022,11 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   lane walks it and returns the **first task that is not done, cancelled, verified or in review** (review and test of a
   task never hold the next dev task) — unless the lane sets `wait_for_merge`: a task in review whose run's branch has
   not reached the merge branch yet (its run still active, or lost and not merged) then holds the lane whatever the
-  policy. When that first task cannot be taken (blocked, waiting, backlog, in progress elsewhere, or held by its
-  dependencies, devices or placement), `order_policy` decides: `stop` (default) — the lane waits and its `idle_reason`
-  names the task; `skip` — the next task of the order goes, and the lane comes back to the first one as soon as it can
-  be taken. A run's own unfinished task still comes first. Order edits (`PATCH`): `tasks` replaces the list (in order),
+  policy. When that first task cannot be taken (blocked, waiting, backlog, in progress elsewhere, held by its
+  dependencies, devices or placement, or of another kind of work than the asking run's, §6.2.1: with `stop` that run
+  gets no task and the lane's next run starts with it, VM-2304), `order_policy` decides: `stop` (default) — the lane
+  waits and its `idle_reason` names the task; `skip` — the next task of the order goes, and the lane comes back to the
+  first one as soon as it can be taken. A run's own unfinished task still comes first. Order edits (`PATCH`): `tasks` replaces the list (in order),
   `add_tasks {tasks, before?|after?}` inserts (at the end without a position; a task already in the list moves),
   `remove_tasks` drops, `move {task, before|after}` moves one task; positions name tasks of the list. Ordered lanes
   keep the independence rules and run in parallel like any lane (one dev run each, up to `workflow.max_dev_runs`). UI: the
