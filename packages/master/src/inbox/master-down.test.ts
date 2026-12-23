@@ -27,7 +27,7 @@ const table = (on: string[]) => Object.fromEntries(NOTIFY_EVENTS.map((e, i) => [
 
 const sources = (over: Partial<WatchdogConfigSources> = {}): WatchdogConfigSources => ({
   repos: db.repos,
-  ntfy: () => ({ server: 'https://ntfy.example.com', topic: 'vibem', token: null }),
+  ntfy: () => ({ server: 'https://ntfy.example.com', topic: 'vibem', authorization: null }),
   telegram: () => ({ token: '1:x', chatId: '42' }),
   webpush: () => ({
     vapid: { publicKey: 'pub', privateKey: 'priv' },
@@ -91,7 +91,7 @@ describe('watchdogConfig', () => {
     };
     const cfg = watchdogConfig(
       sources({
-        ntfy: () => ({ server: 'https://ntfy.example.com', topic: 'vibem', token: 'tk' }),
+        ntfy: () => ({ server: 'https://ntfy.example.com', topic: 'vibem', authorization: 'Bearer tk' }),
         integration: (name) => targets[name] ?? null,
       }),
       { secure: true },
@@ -116,6 +116,14 @@ describe('watchdogConfig', () => {
     expect(watchdogConfig(sources({ integration: (n) => targets[n] ?? null }), { secure: false }).integrations).toEqual(
       [],
     );
+  });
+
+  it('hands the built-in ntfy channel a Basic login as it is, and nothing to the token slot (VM-2398)', () => {
+    setNotifications({ routes: table(['ntfy']) });
+    const ntfy = { server: 'https://ntfy.example.com', topic: 'vibem', authorization: 'Basic dTpw' };
+    const cfg = watchdogConfig(sources({ ntfy: () => ntfy }), { secure: true });
+    expect(cfg.integrations).toEqual([{ name: 'ntfy', provider: 'ntfy', ...ntfy }]);
+    expect(cfg.channels.ntfy).toBeNull();
   });
 
   it('withholds credentials over plain HTTP unless the owner opted in; a failing source is left out', () => {
