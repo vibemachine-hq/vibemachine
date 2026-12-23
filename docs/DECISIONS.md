@@ -6812,7 +6812,7 @@ that approves without it gets 400 `revision_required` instead of a silent defaul
 the server or in the CLI would approve a plan nobody named. A counter, not a hash: step progress changes the stored
 plan but not what was approved. A run approving its own throwaway test machine proposes the plan itself and may leave it out.
 
-## Tools on a Linux machine without Docker (2026-12-23, VM-2711)
+### 2026-12-23 — Tools on a Linux machine without Docker (VM-2711)
 
 A Linux node with the host runtime whose Docker daemon is not there installs its tools natively into the common `tools/`,
 with npm from the native bundle. No tool set of its own as on macOS: the builds and the session paths are the same, so
