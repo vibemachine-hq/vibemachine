@@ -297,8 +297,34 @@ export function parseValue(text: string, current: unknown): Parsed {
 /**
  * A staged edit. `invalid` (task VM-282): the schema refused the value; it stays staged so the control keeps showing
  * the typed text with the message, and the Save bar refuses to save until it is fixed or undone.
+ * `base` (VM-2591): the stored list a list edit started from, so {@link rebaseLists} can replay it onto a newer one.
  */
-export type PendingEdit = { kind: 'set'; value: unknown; invalid?: string } | { kind: 'reset' };
+export type PendingEdit =
+  { kind: 'set'; value: unknown; invalid?: string; base?: readonly string[] } | { kind: 'reset' };
+
+/**
+ * List edits with a `base` against the list stored now (VM-2591): what the edit added and removed is applied to the
+ * current list, so an entry added or removed elsewhere meanwhile (an approved agent request) survives the save. The same
+ * map comes back when nothing moved.
+ */
+export function rebaseLists(
+  pending: Map<string, PendingEdit>,
+  rows: readonly Pick<ConfigRow, 'path' | 'value'>[],
+): Map<string, PendingEdit> {
+  let out = pending;
+  for (const [path, e] of pending) {
+    if (e.kind !== 'set' || !e.base || !Array.isArray(e.value)) continue;
+    const { base } = e;
+    const now = rows.find((r) => r.path === path)?.value;
+    if (!Array.isArray(now) || JSON.stringify(now) === JSON.stringify(base)) continue;
+    const mine = e.value as string[];
+    const kept = (now as string[]).filter((v) => mine.includes(v) || !base.includes(v));
+    const added = mine.filter((v) => !base.includes(v) && !kept.includes(v));
+    if (out === pending) out = new Map(pending);
+    out.set(path, { ...e, value: [...kept, ...added] });
+  }
+  return out;
+}
 
 /** A secret pasted in place (`{"value": …}`, inline secrets VM-67) anywhere in `v`. */
 function holdsPastedSecret(v: unknown): boolean {
