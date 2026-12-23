@@ -3,6 +3,8 @@
 
 /* Phones in landscape (task VM-1634): wide but short touch screens; keep in step with LANDSCAPE_QUERY (ui/media.ts). */
 @custom-variant land (@media (min-width: 768px) and (pointer: coarse) and (max-height: 499px));
+/* Laptop screens (VM-2740): lower rows in the sidebar; keep in step with SHORT_QUERY (ui/media.ts). */
+@custom-variant short (@media (min-width: 768px) and (pointer: fine) and (max-height: 759px));
 
 :root,
 .vm-dark {

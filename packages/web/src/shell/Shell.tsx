@@ -1,5 +1,5 @@
 /**
- * App shell (DESIGN §3): 232 px sidebar (logo, nav, theme, sign out) that collapses to a 56 px icon rail when the user
+ * App shell (DESIGN §3): 232 px sidebar (logo, nav, projects, one menu row) that collapses to a 56 px icon rail when the user
  * toggles it (one remembered state for every page — no per-page switching, which made the layout jump, task 369;
  * default: rail below 1100 px); below 768 px a bottom tab bar (Dashboard, Inbox · N, Projects,
  * Nodes, More) with 52 px targets. Top bar 58 px: page title, global search, live state. A dropped event socket shows
@@ -10,6 +10,7 @@ import type { DangerSwitch } from '@vibem/shared';
 import {
   ArrowLeft,
   ChevronDown,
+  ChevronsUpDown,
   Download,
   HeartPulse,
   Info,
@@ -35,6 +36,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
@@ -55,10 +57,21 @@ import { COLUMN, COLUMN_GUTTER } from '../ui/column.js';
 import { CommandPalette } from './CommandPalette.js';
 import { Logo } from './Logo.js';
 import { useMoreBelow } from './moreBelow.js';
-import { NAV, NAV_LOW, PHONE_TABS, isActive, navFor, titleOf, type NavCounts, type NavItem } from './nav.js';
+import {
+  NAV,
+  NAV_LOW,
+  PHONE_TABS,
+  SIDEBAR_NAV,
+  isActive,
+  navFor,
+  titleOf,
+  type NavCounts,
+  type NavItem,
+} from './nav.js';
 import { UiModeProvider } from '../ui/simple.js';
 import { useSetUiMode, useUiMode } from '../ui/uiMode.js';
 import { PHONE_BAR_ROW, PhoneBarSlot } from './phoneBar.js';
+import { useBackCloses } from '../ui/backClose.js';
 import { useKeyboardUp, usePhoneFrame } from '../ui/media.js';
 import { useChromeSliding, useScrollChrome } from '../ui/scrollChrome.js';
 import { Sheet } from '../ui/Sheet.js';
@@ -338,7 +351,7 @@ function Sidebar({
     [heightRef, below.ref],
   );
   const simple = useUiMode() === 'simple';
-  const nav = navFor(NAV, simple);
+  const nav = navFor(SIDEBAR_NAV, simple);
   return (
     <nav
       aria-label="Main"
@@ -376,31 +389,7 @@ function Sidebar({
           </div>
         ) : null}
       </div>
-      <div className={`flex shrink-0 flex-col gap-0.5 border-t border-bd py-2 ${rail ? 'px-2' : 'px-2.5'}`}>
-        {/* Activity, Jobs and History: one entry at the bottom (VM-1006). */}
-        {simple ? null : (
-          <NavEntry item={NAV_LOW} rail={rail} active={isActive(NAV_LOW.to, pathname)} counts={counts} />
-        )}
-        <AboutLink rail={rail} />
-        <InstallButton rail={rail} />
-        <UiModeButton rail={rail} />
-        <ThemeButton rail={rail} />
-        <SignOutButton rail={rail} />
-        <button
-          type="button"
-          onClick={onToggle}
-          className={navClass(false, rail)}
-          aria-label={rail ? 'Expand sidebar' : 'Collapse sidebar'}
-          title={rail ? 'Expand sidebar' : 'Collapse sidebar'}
-        >
-          {rail ? (
-            <PanelLeftOpen size={NAV_ICON} strokeWidth={1.8} className="shrink-0" />
-          ) : (
-            <PanelLeftClose size={NAV_ICON} strokeWidth={1.8} className="shrink-0" />
-          )}
-          {!rail && <span>Collapse</span>}
-        </button>
-      </div>
+      <SidebarFooter rail={rail} onToggle={onToggle} />
     </nav>
   );
 }
@@ -462,47 +451,128 @@ function NavEntry({
   );
 }
 
-/** Footer link to Settings › About with the running version (task 371). */
-function AboutLink({ rail }: { rail: boolean }) {
-  const v = useQuery({
+/** Row look of the sidebar menu's items. */
+const MENU_ROW =
+  'flex h-9 w-full items-center gap-2.5 px-3 text-start text-[13px] text-tx hover:bg-s2 focus:bg-s2 focus:outline-none pointer-coarse:h-11';
+
+/**
+ * The sidebar's one bottom row (VM-2740): a menu button with the running version and the collapse toggle, stacked in
+ * the rail. The menu holds what is rarely used, so the room goes to the entries and the projects.
+ */
+export function SidebarFooter({ rail, onToggle }: { rail: boolean; onToggle: () => void }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const version = useQuery({
     queryKey: ['system', 'version'],
     queryFn: () => api.ops.getVersion({}) as Promise<{ version: string }>,
     staleTime: 60_000,
-  });
-  const label = `About VibeMachine${v.data ? ` ${v.data.version}` : ''}`;
+  }).data?.version;
+  useBackCloses(open, () => setOpen(false));
+  useEffect(() => {
+    if (!open) return;
+    box.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus();
+    const outside = (e: PointerEvent) => !box.current?.contains(e.target as globalThis.Node) && setOpen(false);
+    document.addEventListener('pointerdown', outside);
+    return () => document.removeEventListener('pointerdown', outside);
+  }, [open]);
+  const onKey = (e: ReactKeyboardEvent) => {
+    if (!open) return;
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      setOpen(false);
+      button.current?.focus();
+    } else if (e.key === 'Tab') setOpen(false);
+    else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+      e.preventDefault();
+      const els = [...(box.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
+      const at = els.indexOf(document.activeElement as HTMLElement);
+      const to =
+        e.key === 'Home' ? 0 : e.key === 'End' ? els.length - 1 : e.key === 'ArrowDown' ? at + 1 : Math.max(at, 0) - 1;
+      els[(to + els.length) % els.length]?.focus();
+    }
+  };
+  const name = `VibeMachine${version ? ` ${version}` : ''}`;
+  const Toggle = rail ? PanelLeftOpen : PanelLeftClose;
+  const toggleLabel = rail ? 'Expand sidebar' : 'Collapse sidebar';
   return (
-    <Link
-      to="/settings?section=about"
-      className={navClass(false, rail)}
-      aria-label={rail ? label : undefined}
-      title={rail ? label : undefined}
+    <div
+      ref={box}
+      onKeyDown={onKey}
+      className={`relative flex shrink-0 gap-0.5 self-stretch border-t border-bd py-2 ${rail ? 'flex-col px-2' : 'items-center px-2.5'}`}
     >
-      <Info size={NAV_ICON} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
-      {!rail && (
-        <span className="flex min-w-0 flex-1 items-baseline gap-2">
-          <span>About</span>
-          {/* Fixed slot: the version arriving later never moves anything (task 369). */}
-          <span className="truncate font-mono text-[11px] text-tx3">{v.data?.version ?? ''}</span>
-        </span>
-      )}
-    </Link>
+      {open ? (
+        <div
+          role="menu"
+          aria-label="VibeMachine"
+          className="absolute bottom-full left-2 z-40 mb-1 w-56 rounded-lg border border-bd bg-s1 py-1 shadow-xl"
+        >
+          <Link to="/settings?section=about" role="menuitem" className={MENU_ROW} onClick={() => setOpen(false)}>
+            <Info size={16} strokeWidth={1.8} className="shrink-0 text-tx2" aria-hidden="true" />
+            <span>About</span>
+          </Link>
+          <InstallButton />
+          <UiModeButton />
+          <ThemeButton />
+          <SignOutButton />
+        </div>
+      ) : null}
+      <button
+        ref={button}
+        type="button"
+        data-testid="sidebar-menu-button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`${name} menu`}
+        title={rail ? `${name}: about, expert mode, theme, sign out` : 'About, expert mode, theme, sign out'}
+        onClick={() => setOpen((o) => !o)}
+        className={`${navClass(false, rail)} ${rail ? '' : 'min-w-0 flex-1'}`}
+      >
+        {rail ? (
+          <MoreHorizontal size={NAV_ICON} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
+        ) : (
+          <>
+            {/* The version arrives later and moves nothing: it has the rest of the row (task 369). */}
+            <span className="flex min-w-0 flex-1 items-baseline gap-2">
+              <span>VibeMachine</span>
+              <span className="truncate font-mono text-[11px] text-tx3">{version ?? ''}</span>
+            </span>
+            <ChevronsUpDown size={14} strokeWidth={1.8} className="shrink-0 text-tx3" aria-hidden="true" />
+          </>
+        )}
+      </button>
+      <button
+        type="button"
+        onClick={onToggle}
+        className={
+          rail
+            ? navClass(false, true)
+            : 'flex size-[34px] shrink-0 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx short:size-7'
+        }
+        aria-label={toggleLabel}
+        title={toggleLabel}
+      >
+        <Toggle size={NAV_ICON} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
+      </button>
+    </div>
   );
 }
 
 /** "Install app" (task 85): only while the browser offers installing; the About page explains the other cases. */
-export function InstallButton({ rail = false, row = false }: { rail?: boolean; row?: boolean }) {
+export function InstallButton({ row = false }: { row?: boolean }) {
   const state = useInstallState();
   if (state !== 'available') return null;
   return (
     <button
       type="button"
-      className={row ? MORE_ROW : navClass(false, rail)}
+      role={row ? undefined : 'menuitem'}
+      className={row ? MORE_ROW : MENU_ROW}
       onClick={() => void promptInstall()}
       aria-label="Install VibeMachine as an app"
       title="Install VibeMachine as an app"
     >
-      <Download size={row ? 18 : NAV_ICON} strokeWidth={1.8} className={`shrink-0 ${row ? 'text-tx2' : ''}`} />
-      {!rail && <span>Install app</span>}
+      <Download size={row ? 18 : 16} strokeWidth={1.8} className="shrink-0 text-tx2" />
+      <span>Install app</span>
     </button>
   );
 }
@@ -514,7 +584,7 @@ export const MORE_ROW = 'flex h-12 w-full items-center gap-3 px-4 text-start tex
  * The theme control (VM-2082): System (follows the OS, live), Light and Dark in turn; the label names the setting in
  * use, the tooltip what a click picks.
  */
-export function ThemeButton({ rail = false, row = false }: { rail?: boolean; row?: boolean }) {
+export function ThemeButton({ row = false }: { row?: boolean }) {
   const { setting, shown } = useTheme();
   const next = nextTheme(setting);
   const Icon = setting === 'system' ? Monitor : setting === 'light' ? Sun : Moon;
@@ -523,56 +593,54 @@ export function ThemeButton({ rail = false, row = false }: { rail?: boolean; row
   return (
     <button
       type="button"
-      className={row ? MORE_ROW : navClass(false, rail)}
+      role={row ? undefined : 'menuitem'}
+      className={row ? MORE_ROW : MENU_ROW}
       onClick={() => saveTheme(next)}
       aria-label={hint}
       title={hint}
     >
-      <Icon size={row ? 18 : NAV_ICON} strokeWidth={1.8} className={`shrink-0 ${row ? 'text-tx2' : ''}`} />
-      {!rail && <span>{THEME_LABELS[setting]}</span>}
+      <Icon size={row ? 18 : 16} strokeWidth={1.8} className="shrink-0 text-tx2" />
+      <span>{THEME_LABELS[setting]}</span>
     </button>
   );
 }
 
 /**
- * The owner's simple/expert switch (VM-1779), next to the theme in the sidebar footer, the phone menu and More: simple
+ * The owner's simple/expert switch (VM-1779), next to the theme in the sidebar's menu, the phone menu and More: simple
  * mode hides the expert concepts, expert mode shows everything. Stored on the master for every device.
  */
-export function UiModeButton({ rail = false, row = false }: { rail?: boolean; row?: boolean }) {
+export function UiModeButton({ row = false }: { row?: boolean }) {
   const mode = useUiMode();
   const set = useSetUiMode();
   const expert = mode === 'expert';
-  const label = expert ? 'Expert mode: on' : 'Expert mode: off';
   const hint = expert
     ? 'Switch to simple mode: hide lanes, pipelines, nodes, history and advanced settings'
     : 'Switch to expert mode: show lanes, pipelines, nodes, history and advanced settings';
   return (
     <button
       type="button"
-      role="switch"
+      role={row ? 'switch' : 'menuitemcheckbox'}
       aria-checked={expert}
-      className={row ? MORE_ROW : navClass(false, rail)}
+      className={row ? MORE_ROW : MENU_ROW}
       onClick={() => set.mutate(expert ? 'simple' : 'expert')}
-      aria-label={rail ? label : 'Expert mode'}
+      aria-label="Expert mode"
       title={hint}
       data-testid="ui-mode-switch"
     >
       <SlidersHorizontal
-        size={row ? 18 : NAV_ICON}
+        size={row ? 18 : 16}
         strokeWidth={1.8}
-        className={`shrink-0 ${row ? 'text-tx2' : ''} ${expert ? 'text-ac' : ''}`}
+        className={`shrink-0 ${expert ? 'text-ac' : 'text-tx2'}`}
       />
-      {!rail && (
-        <span className="flex min-w-0 flex-1 items-center gap-2">
-          <span>Expert mode</span>
-          <span className="ml-auto font-mono text-[11px] text-tx3">{expert ? 'on' : 'off'}</span>
-        </span>
-      )}
+      <span className="flex min-w-0 flex-1 items-center gap-2">
+        <span>Expert mode</span>
+        <span className="ml-auto font-mono text-[11px] text-tx3">{expert ? 'on' : 'off'}</span>
+      </span>
     </button>
   );
 }
 
-export function SignOutButton({ rail = false, row = false }: { rail?: boolean; row?: boolean }) {
+export function SignOutButton({ row = false }: { row?: boolean }) {
   const client = useQueryClient();
   const logout = useMutation({
     mutationFn: () => api.ops.authLogout(),
@@ -585,13 +653,14 @@ export function SignOutButton({ rail = false, row = false }: { rail?: boolean; r
   return (
     <button
       type="button"
-      className={row ? MORE_ROW : navClass(false, rail)}
+      role={row ? undefined : 'menuitem'}
+      className={row ? MORE_ROW : MENU_ROW}
       onClick={() => logout.mutate()}
       aria-label="Sign out"
       title="Sign out"
     >
-      <LogOut size={row ? 18 : NAV_ICON} strokeWidth={1.8} className={`shrink-0 ${row ? 'text-tx2' : ''}`} />
-      {!rail && <span>Sign out</span>}
+      <LogOut size={row ? 18 : 16} strokeWidth={1.8} className="shrink-0 text-tx2" />
+      <span>Sign out</span>
     </button>
   );
 }

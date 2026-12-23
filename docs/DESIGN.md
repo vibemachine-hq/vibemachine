@@ -13,8 +13,8 @@ JetBrains Mono for identifiers, numbers, commands, paths, metrics. No gradients,
 
 ## 2. Tokens
 Expose as CSS custom properties on `.vm-dark` / `.vm-light` (root class chosen from user setting → `prefers-color-scheme`
-→ dark) and map them in `tailwind.config` (`colors: { bg: 'var(--bg)', s1: 'var(--s1)', … }`). The theme control (sidebar
-footer, phone More) cycles System → Light → Dark; System follows an OS switch live, and `<meta name="theme-color">` takes
+→ dark) and map them in `tailwind.config` (`colors: { bg: 'var(--bg)', s1: 'var(--s1)', … }`). The theme control (the
+sidebar's bottom menu, phone More) cycles System → Light → Dark; System follows an OS switch live, and `<meta name="theme-color">` takes
 the shown theme's `--bg` (VM-2082).
 
 | Token | Dark | Light | Use |
@@ -65,6 +65,10 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
   focus (always shown, 36 px, on touch screens; VM-47). A touch long press opens the context menu (pinned rows: long
   press drags). The recent order is read once per page load, so opening projects never moves a row. The rail shows
   pinned projects as initials (12 px semibold, status dot bottom-right, name in the tooltip) below a short divider.
+  The bottom is one row (VM-2740): a menu button ("VibeMachine 0.5.4", chevron) with About, Install app, Expert mode,
+  Theme and Sign out, and the collapse icon button at its right end; the rail stacks the same two icons. On a window
+  under 760 px tall with a mouse the rows are 28 px instead of 34 px, so at 640 px every entry and three projects show
+  without scrolling.
   The sidebar collapses to a 56 px **icon rail** by the user's toggle — one remembered state (localStorage) for every
   page, default rail below 1100 px window width; pages never switch it themselves (that made the layout jump, owner
   2026-11-27, task 369). Fixed widths, no width animation, badges absolutely positioned, nav icons 18 px in both states. Below 768 px: no sidebar, **bottom tab bar** (Needs me ·N, Controller, Dashboard,
@@ -292,8 +296,8 @@ No emoji in UI.
 Navigation added with the second batch (applies to all screens; the first batch's mockups predate it): the global
 rail/sidebar is Controller · Dashboard · Inbox · Projects · Nodes · Integrations · Pipelines · Usage · Settings (VM-1599);
 project tabs gain **Workbench** and **Automations** (`ProjectTabs`). The 56 px rail is the user's choice (task 369).
-Since task VM-1006 Activity, Jobs and History & undo are one entry, **Activity · Jobs · History**, at the bottom of the
-sidebar (above About; in More on phones), opening one page with the three as tabs: `/activity`, `/activity/jobs`,
+Since task VM-1006 Activity, Jobs and History & undo are one entry, **Activity · Jobs · History**, in the sidebar
+below Usage (VM-2740; in More on phones), opening one page with the three as tabs: `/activity`, `/activity/jobs`,
 `/activity/history`. The old `/jobs` and `/history` links redirect to their tab with their query and hash; the command
 palette still jumps to Activity, Jobs and History by name.
 

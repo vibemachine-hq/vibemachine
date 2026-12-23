@@ -289,6 +289,8 @@ describe('shell (task 60)', () => {
     // Plenty of room: the default cap; tiny: at least one.
     expect(sidebarLimit(2000, 9, 10)).toBe(6);
     expect(sidebarLimit(300, 9, 10)).toBe(1);
+    // A 640 px window's lower rows (VM-2740): 11 entries, a pinned project, two more and the All projects link.
+    expect(sidebarLimit(531, 11 + 1, 10, 6, 2, { row: 30, heading: 31 })).toBe(2);
   });
 
   it('nav helpers: active section, default rail, badge text, titles', () => {
