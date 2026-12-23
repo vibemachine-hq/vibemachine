@@ -1360,6 +1360,18 @@ export class TaskService {
   }
 
   /**
+   * After any move of a task, by an action or a status edit (VM-2241): a settled request releases its waiters, a
+   * cancelled merge task the tasks that wait for it.
+   */
+  private releaseHeld(task: Task, from: TaskStatus, note: string | undefined, who: TaskActor): void {
+    if (from === task.status) return;
+    if (task.type === 'request' && (task.status === 'done' || task.status === 'cancelled')) {
+      this.releaseWaiters(task, task.status, note, who);
+    }
+    if (task.type === 'merge' && task.status === 'cancelled') this.releaseCancelledMerge(task, who);
+  }
+
+  /**
    * A cancelled merge task (VM-661) leaves the tasks {@link waitForMerge} linked it to: the tasks of the runs whose
    * branch it names drop it from `depends_on`. Whether their work is merged is then up to the other merge tasks of
    * the branch (a dependency or {@link unmergedReview}), not a cancelled task that never gets done.
@@ -2046,7 +2058,9 @@ export class TaskService {
             }),
           );
         }
-        return repos.tasks.update(task.id, base);
+        const next = repos.tasks.update(task.id, base);
+        // A move out of the filling work cycle leaves it, like an action's (VM-1607, VM-2241).
+        return next ? cycleMoved(repos, next, from, false) : next;
       }) ?? task;
     const resolved = this.resolveStaleItems(task, updated.status, created, false);
     const by = who.kind === 'owner' ? 'owner' : 'controller';
@@ -2056,9 +2070,7 @@ export class TaskService {
       to,
       note: reason,
     });
-    if (task.type === 'request' && (to === 'done' || to === 'cancelled')) {
-      this.releaseWaiters(updated, to, reason, who);
-    }
+    this.releaseHeld(updated, from, reason, who);
     this.announceItems(task, updated, who, created, resolved);
     if (updated.parent_id) this.settleParent(updated.parent_id, updated);
     this.steerHolders(updated, from, to, reason, by);
@@ -2645,17 +2657,8 @@ export class TaskService {
       const why = note?.trim() || `${action} without a note`;
       this.steerHolders(updated, from, updated.status, why, who.kind === 'owner' ? 'owner' : 'controller', steered);
     }
-    if (
-      task.type === 'request' &&
-      from !== updated.status &&
-      (updated.status === 'done' || updated.status === 'cancelled')
-    ) {
-      this.releaseWaiters(updated, updated.status, note, who);
-    }
+    this.releaseHeld(updated, from, note, who);
     this.announceItems(task, updated, who, created, resolved);
-    if (updated.type === 'merge' && updated.status === 'cancelled' && from !== 'cancelled') {
-      this.releaseCancelledMerge(updated, who);
-    }
     if (action === 'review' && from !== updated.status && updated.for_task_id) this.reportFindings(updated, who);
     // The subtask's events come first, then its parent's completion (same transaction).
     if (settledParent) this.settleParent(settledParent, updated);
