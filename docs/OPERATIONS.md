@@ -11,7 +11,8 @@ VibeMachine is pre-1.0: the database, the API and the configuration may change b
 each version and apply when the new master starts, but take a backup first.
 
 The short way for an install.sh install: `curl -fsSL …/install.sh | sh -s -- --update` (backup, pinned image, health
-check, automatic rollback; [`INSTALL.md`](INSTALL.md#updating)).
+check, automatic rollback; [`INSTALL.md`](INSTALL.md#updating)). On a nightly or release candidate add
+`--channel prerelease`: without it the newest stable release is the target, and an older one is never installed.
 
 By hand with the released images (`docker-compose.release.yml`, [`INSTALL.md`](INSTALL.md) §1), set the new tag and pull:
 

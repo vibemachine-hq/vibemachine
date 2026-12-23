@@ -6510,6 +6510,15 @@ record the boot id and the process's start (Linux), which need no clock. This ad
 because they do not help with the process's own pid. On macOS, and for locks of older versions, the time of the lock is
 compared with the start of the process or the boot.
 
+### 2026-12-23 — install.sh --update restores the backup only after the switch (VM-2389)
+
+Every failure of the new release's install.sh led to a restore, also a failed download, which threw away what the
+running master had stored since the backup. The Docker update now runs that install.sh twice: first with `--no-start`
+and `VIBEM_INSTALL_PREPARE=1`, which gets the files and images, then, after the backup, to start them. Whether the old
+container still exists tells if the new version took its place; until then only `.env` and the compose files go back,
+from local copies. The rollback uses the same copies instead of the old release's install.sh, which may be gone (pruned
+nightlies). The installed version is the running container's image, not only `.env`.
+
 ### 2026-12-23 — A kept run waits while its project is put away or its node is drained (VM-2331)
 
 A run kept on a usage limit resumed whatever had become of its project or node. Archive and done do not end it: both are
