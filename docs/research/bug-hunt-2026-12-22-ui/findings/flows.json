@@ -2138,7 +2138,37 @@
     "packages/web/src/pages/board/BoardPage.tsx"
    ],
    "repro": 3,
-   "dup": "VM-2585 and VM-2657 are the inbox's reason dialogs (bulk and drawer); these are the board's, with their own code."
+   "dup": "VM-2585 and VM-2657 are the inbox's reason dialogs (bulk and drawer); these are the board's, with their own code.",
+   "not_duplicate": true
+  },
+  {
+   "id": "FL75",
+   "severity": "P3",
+   "title": "Board: a card dropped on the free space of a column jumps back without a word; only the small 'Drop here' box or the cards at the top take it",
+   "screen": "Board, Kanban view",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. A ready task and an empty Done column. 2. Drag the card into the middle of the Done column (about 100 px below 'Drop here') and let go. 3. Drag it onto the 'Drop here' box.",
+   "expected": "The whole column takes the card, as the frame of the column suggests, or the page says why nothing happened.",
+   "actual": "Step 2: the card goes back to To do, the task stays ready, no message. Step 3 works. The column is 455 px high, the box 48 px. In a column with cards the same holds for everything below the last card. A collapsed column takes a drop anywhere on its strip. The same in Chromium, Firefox and WebKit.",
+   "cause": "packages/web/src/pages/board/BoardPage.tsx:1801: data-drop-zone sits on the <ul> of the cards (min-h-12, shrink-0), not on the scrolling column body around it (data-testid column-scroll), and the drag hook (packages/web/src/ui/dnd.ts) reports no hit outside of it. To do has two zones, so there the free space needs a rule (for example the nearest zone).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/dndb-chrome.png",
+    ".playwright-mcp/hunt/shots/dndc-chrome.png",
+    ".playwright-mcp/hunt/shots/dndb-webkit.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/board/BoardPage.tsx",
+    "packages/web/src/ui/dnd.ts"
+   ],
+   "repro": 3,
+   "dup": ""
   }
  ],
  "suspicions": [

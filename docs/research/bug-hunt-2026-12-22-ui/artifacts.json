@@ -446,5 +446,11 @@
  ".playwright-mcp/hunt/shots/att0-desktop.png": "01MAG58H6XW8AP7KXYH87APHVS",
  ".playwright-mcp/hunt/shots/note2-before-desktop.png": "01MAG5DA6QYXH87E887NCWR86V",
  ".playwright-mcp/hunt/shots/note2-after-desktop.png": "01MAG5DAAMERW0XQ3VKQKDJXZF",
- ".playwright-mcp/hunt/shots/note2-after-phone.png": "01MAG5DAEJB3M4542AT0T4WZWC"
+ ".playwright-mcp/hunt/shots/note2-after-phone.png": "01MAG5DAEJB3M4542AT0T4WZWC",
+ ".playwright-mcp/hunt/shots/mon-fail-desktop.png": "01MAG5KE171PYBQGNZPJYDC584",
+ ".playwright-mcp/hunt/shots/mon-later-desktop.png": "01MAG5KE5J1CBMPDCSQTDNX0M7",
+ ".playwright-mcp/hunt/shots/mon-later-phone.png": "01MAG5KE9EEP9DAZGRA778XKB8",
+ ".playwright-mcp/hunt/shots/dndb-chrome.png": "01MAG5Q3KF9GPT80RFBEZAMQBJ",
+ ".playwright-mcp/hunt/shots/dndc-chrome.png": "01MAG5Q3QE9VTHSMZPZ96PBP8X",
+ ".playwright-mcp/hunt/shots/dndb-webkit.png": "01MAG5Q3VQZD7H5WYEFXA08A4C"
 }

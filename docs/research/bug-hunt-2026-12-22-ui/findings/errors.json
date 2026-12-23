@@ -531,6 +531,37 @@
     "packages/web/src/App.tsx"
    ],
    "dup": "None found. VM-2090 (done) is about notes sent offline."
+  },
+  {
+   "id": "ER20",
+   "severity": "P3",
+   "title": "Run page > Live: after one failed request the live numbers (CPU, RAM, processes) stand still for the rest of the run and the page keeps saying 'The master is not reachable', although it answers again",
+   "screen": "Run page, tab Live; dashboard card of a running run",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. Open the Live tab of a running run and leave it visible. 2. Let one request for the monitor fail (in the test: one aborted request, all others answered; in use a restart of the master or a node that was busy for a moment).",
+   "expected": "The page tries again by itself, as the other live parts do (the transcript reconnects), and the notice goes away with the next answer.",
+   "actual": "Before: a request every 5 seconds. After the one failure: none in 17 seconds. The notice 'The master is not reachable; live resources unavailable.' and the last numbers stay; only Retry, a reload or leaving the browser window and coming back starts it again. On a second screen that shows a run for hours the numbers are dead after the first hiccup. The dashboard card has the same rule and shows no notice at all, its 'last tool' just gets old (only read).",
+   "cause": "packages/web/src/pages/runs/RunLive.tsx:134: refetchInterval is false as soon as the query has an error, and retry is false. It was meant for 409 (the node is not connected, comment in packages/web/src/pages/DashboardPage.tsx:555), but it also covers lost connections, 502 and 504.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/mon-fail-desktop.png",
+    ".playwright-mcp/hunt/shots/mon-later-desktop.png",
+    ".playwright-mcp/hunt/shots/mon-later-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/runs/RunLive.tsx",
+    "packages/web/src/pages/DashboardPage.tsx"
+   ],
+   "repro": 2,
+   "dup": "VM-617 (done) added the notice and Retry for a failed request; that the polling never resumes was not part of it.",
+   "not_duplicate": true
   }
  ],
  "suspicions": [
