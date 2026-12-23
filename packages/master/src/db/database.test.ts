@@ -209,12 +209,12 @@ describe('openDatabase', () => {
     }
   });
 
-  it('migration 0156 trusts existing repo names by the last add or rename on record (VM-2272)', () => {
+  it('migration 0157 trusts existing repo names by the last add or rename on record (VM-2272)', () => {
     const migrations = join(dir, 'migrations');
     cpSync(MIGRATIONS_DIR, migrations, { recursive: true });
     const journalPath = join(migrations, 'meta', '_journal.json');
     const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: { tag: string }[] };
-    const at = journal.entries.findIndex((e) => e.tag === '0156_repo_name_trusted');
+    const at = journal.entries.findIndex((e) => e.tag === '0157_repo_name_trusted');
     expect(at).toBeGreaterThan(0);
     writeFileSync(journalPath, JSON.stringify({ ...journal, entries: journal.entries.slice(0, at) }));
     const path = join(dir, 'vibemachine.db');
@@ -602,7 +602,7 @@ describe('openDatabase', () => {
   it('committed migrations match the drizzle schema (run db:generate after schema changes)', () => {
     const { sqlite, close } = openDatabase({ path: ':memory:' });
     try {
-      expect(tables.length).toBe(75);
+      expect(tables.length).toBe(76);
       for (const table of tables) {
         const config = getTableConfig(table);
         const columns = (sqlite.pragma(`table_info(${config.name})`) as { name: string }[]).map((c) => c.name);

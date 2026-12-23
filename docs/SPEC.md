@@ -5140,7 +5140,10 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   `limited`/`exhausted`, or a fresh session cannot start because every usable account is limited) the message is kept
   as **pending** (table `controller_pending`, persisted: a master restart keeps it); when the controller's turn fails on
   the limit (a `limit` event), what the turn got and what waited in the session's queue go back into it (marked
-  "again"). **Another usable account first** (task VM-1418): whenever the controller's account is limited — a new
+  "again"). What a turn got is recorded on every way into the session until the turn ends well (VM-2354, table
+  `controller_turn_inputs`, a master restart keeps it): controller messages, live answers and chat request answers,
+  `POST /runs/:id/input`, wake-ups, and the message a lost session hands to a fresh one; an edited message replaces the
+  text the sender took back. **Another usable account first** (task VM-1418): whenever the controller's account is limited — a new
   message in any session state (asleep, idle or mid-turn), or a turn that fails on the limit — and the runs' account
   choice (priority, then headroom, VM-1728;
   never a limited, exhausted, invalid or disallowed account) finds another account, the session is refreshed at once
