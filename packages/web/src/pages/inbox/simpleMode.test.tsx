@@ -66,7 +66,7 @@ describe('CardAnswers in both modes (VM-2202)', () => {
     expect(simple).toContain('aria-label="Waits for you"');
   });
 
-  it('a deadline stays, in plain words: "OK\'d automatically in", "suggested A"', () => {
+  it('a deadline stays, in plain words: "OK\'d automatically in"; the letter names the answer in both modes', () => {
     const assumption = item({
       type: 'assumption',
       options: [
@@ -80,8 +80,8 @@ describe('CardAnswers in both modes (VM-2202)', () => {
     expect(a.expert).toMatch(/>confirms itself in \d/);
     expect(a.simple).toMatch(/>OK&#x27;d automatically in \d/);
     const question = answers(item({ default_option: 'a', auto_resolve_at: inTwoDays() }));
-    expect(question.expert).toMatch(/>default A · auto-answers in /);
-    expect(question.simple).toMatch(/>suggested A · auto-answers in /);
+    expect(question.expert).toMatch(/>A · auto-answers in /);
+    expect(question.simple).toMatch(/>A · auto-answers in /);
     expect(question.simple).not.toMatch(/>default</);
   });
 });

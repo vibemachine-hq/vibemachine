@@ -77,8 +77,8 @@ describe('ReasonDialog texts (VM-931)', () => {
   });
 
   it('counter and chips', () => {
-    expect(reasonCount('')).toEqual({ ok: false, text: '0 / 20 min' });
-    expect(reasonCount('  Not today  ')).toEqual({ ok: false, text: '9 / 20 min' });
+    expect(reasonCount('')).toEqual({ ok: false, text: '0 of at least 20 characters' });
+    expect(reasonCount('  Not today  ')).toEqual({ ok: false, text: '9 of at least 20 characters' });
     expect(reasonCount('x'.repeat(142))).toEqual({ ok: true, text: '142 chars' });
     expect(withChip('', 'Not a duplicate')).toBe('Not a duplicate: ');
     expect(withChip('It covers refunds', 'Keep it for later')).toBe('It covers refunds\nKeep it for later: ');

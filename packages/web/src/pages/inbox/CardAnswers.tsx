@@ -69,6 +69,31 @@ export function AutoAnswerHint({ item }: { item: InboxItem }) {
   );
 }
 
+/** The asker's recommendation, else the default: the same star and word on every card, open or closed (VM-2759). */
+export function RecommendedMark() {
+  return (
+    <span
+      className="inline-flex shrink-0 items-center gap-0.5 text-[10px] font-bold tracking-[.04em] whitespace-nowrap text-ac uppercase"
+      title="Recommended by the asker (else the default)"
+    >
+      <Star size={10} aria-hidden fill="currentColor" /> Recommended
+    </span>
+  );
+}
+
+/** The option that applies when nobody answers, where another one is recommended. */
+export function DefaultMark() {
+  const plain = usePlain();
+  return (
+    <span
+      className="shrink-0 rounded border border-bd px-1 text-[10px] font-semibold tracking-[.04em] text-tx3 uppercase"
+      title="Applies when nobody answers in time"
+    >
+      {plain('default')}
+    </span>
+  );
+}
+
 function KeyBox({ control, focused }: { control: AnswerControl; focused: boolean; index: number }) {
   const base = 'grid size-5 shrink-0 place-items-center rounded font-mono text-[11px] font-semibold';
   if (control.tone === 'positive') {
@@ -88,6 +113,7 @@ function KeyBox({ control, focused }: { control: AnswerControl; focused: boolean
       </span>
     );
   }
+  if (!control.letter) return null;
   return (
     <span className={`${base} ${control.recommended ? 'bg-ac text-ac-tx' : 'bg-s3 text-tx2'}`} data-testid="option-key">
       <span className={focused ? 'max-md:inline md:hidden' : undefined}>{control.letter}</span>
@@ -112,7 +138,6 @@ export function OptionButton({
   onClick: () => void;
 }) {
   const rec = control.recommended;
-  const plain = usePlain();
   return (
     <button
       type="button"
@@ -140,19 +165,8 @@ export function OptionButton({
           <span className="text-[11px] break-words text-tx3">{control.hint}</span>
         ) : null}
       </span>
-      {rec ? (
-        <span
-          className="inline-flex shrink-0 items-center gap-0.5 text-[10px] font-bold tracking-[.04em] whitespace-nowrap text-ac uppercase"
-          title="Recommended by the asker (else the default)"
-        >
-          <Star size={10} aria-hidden fill="currentColor" /> Recommended
-        </span>
-      ) : null}
-      {control.isDefault ? (
-        <span className="shrink-0 rounded border border-bd px-1 text-[10px] font-semibold tracking-[.04em] text-tx3 uppercase">
-          {plain('default')}
-        </span>
-      ) : null}
+      {rec ? <RecommendedMark /> : null}
+      {control.isDefault ? <DefaultMark /> : null}
     </button>
   );
 }

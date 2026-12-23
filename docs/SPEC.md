@@ -1096,7 +1096,7 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
 - **One-click answers** (task VM-930): every open card in the web list carries its answer controls — lettered option
   buttons (the recommended option, else the default, marked ★; the default gets its own badge when it differs),
   Approve / Reject…, Done / Failed…, OK / Change…, Done / Declined… — and a foot line with what applies on its own and
-  when ("default A · auto-answers in 38 min", yellow under an hour). A click answers at once in the UI; the browser
+  when ("A · auto-answers in 38 min", yellow under an hour). A click answers at once in the UI; the browser
   holds the answer for a 5 s undo window (Undo on the card and in a toast) and only then sends `POST
   /inbox/:id/answer`, so a taken-back answer never reaches the master or a run. Leaving the inbox sends what is held at once, also when
   the page is only hidden (another app or tab, a locked phone: the system may end it without notice, VM-2706).

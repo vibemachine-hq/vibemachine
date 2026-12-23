@@ -46,7 +46,7 @@ describe('ReasonDialog (VM-931)', () => {
     expect(html).toContain('Failed: Check the checkout on a real phone');
     expect(html).toContain('Owner check · SH-198 Mobile checkout layout');
     expect(html).toContain('What you saw (required)');
-    expect(html).toContain('0 / 20 min');
+    expect(html).toContain('0 of at least 20 characters');
     expect(html).toContain('Paste, drop or choose screenshots');
     expect(html).toContain('a note on SH-198; the task goes back to ready');
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*style="background:var\(--red\)"[^>]*>Send — Failed<\/button>/);
