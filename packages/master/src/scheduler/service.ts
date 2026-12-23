@@ -11,6 +11,8 @@
  *     choice (SPEC §6.2) has work;
  *   - order: projects that used their slice yield (ran ≥ `slice_hours` back to back while others wait), then project
  *     priority (lower first), then least recently run;
+ *   - runs kept on a usage limit that could go on now take their turn in the same order, before their project's new
+ *     runs (VM-2357);
  *   - each candidate is started through {@link RunService.start} (placement, accounts, per-node `max_runs`); one that
  *     cannot be placed is skipped this pass and reported once per reason, not on every tick.
  *
@@ -117,6 +119,11 @@ export interface SchedulerOptions {
    * show it as their waiting reason. Active runs keep their own tasks.
    */
   cycleFull?: (project: Project) => string | null;
+  /**
+   * Runs kept on a usage limit (VM-1677) that wait only for a slot (`LimitedSessions.due`, VM-2357): each takes its turn
+   * like a start of its project; `resume` answers false when something else holds it (its slot goes to the next).
+   */
+  kept?: { due(): Run[]; resume(run: Run): Promise<boolean> };
   /** Env hard lock (task 530, `VIBEM_SCHEDULER_LOCK=off`): the variable's name; the scheduler never starts runs. */
   lockedBy?: string | null;
   /** Cooldown end of a project (ms) after stalls (task 49); none when omitted. */
@@ -192,6 +199,8 @@ export interface SchedulerPass {
   /** Why nothing could start, when the pass did not look at projects. */
   skipped?: 'off' | 'busy' | 'full' | 'no_nodes';
   started: { project: string; run: string; mode: string }[];
+  /** Runs kept on a usage limit that went on in this pass (VM-2357). */
+  resumed?: { project: string; run: string; mode: string }[];
   /** Candidates that could not start this pass, with the reason. */
   refused: { project: string; reason: string }[];
   /** Projects told to yield (slice used up while others wait). */
@@ -200,6 +209,8 @@ export interface SchedulerPass {
 
 interface Candidate {
   project: Project;
+  /** A kept run that waits for a slot (VM-2357): resumed on this turn, nothing is started. */
+  kept?: Run;
   /** The chosen mode, for starts without one. */
   mode: string;
   lastRunAt: number;
@@ -348,10 +359,12 @@ export class Scheduler {
       // behind the waiting projects, see the ordering below).
       return { ...result, skipped: 'full', yielded: this.yielding(active, now) };
     }
+    // First: it also settles which kept runs count as active again below (`stamps.limit_aside`, VM-2328).
+    const due = this.opts.kept?.due() ?? [];
     const activeOf = new Map<string, Run[]>();
     const idle = repos.runs.list({ status: 'idle' });
     // A run kept on a usage limit (VM-1677) is the project's active run for its own rules (one stream, direct phases,
-    // max_dev_runs, lanes; VM-2035) but holds no cluster slot while it waits: LimitedSessions resumes it into room.
+    // max_dev_runs, lanes; VM-2035) but holds no cluster slot while it waits; it takes its turn for one below (VM-2357).
     // A pipeline agent step's run (VM-1190) takes a cluster slot but is no run of the project's loop (VM-2036): no task,
     // no stream, no test phase.
     for (const r of [...active, ...idle.filter((r) => isKeptWorkRun(r) && !isVariantRun(r))]) {
@@ -506,6 +519,20 @@ export class Scheduler {
           : {}),
       });
     }
+    for (const kept of due) {
+      const project = repos.projects.get(kept.project_id);
+      if (!project) continue;
+      const runs = repos.runs.list({ project_id: project.id }).filter(isWorkRun);
+      candidates.push({
+        project,
+        kept,
+        mode: kept.mode,
+        lastRunAt: lastRunAt(runs),
+        yields: streakMs(runs, now) >= this.projectConfig(project).cluster.slice_hours * 3_600_000,
+        starts: [],
+        spares: [],
+      });
+    }
     if (candidates.length === 0) {
       this.settleWaits(false);
       return result;
@@ -517,9 +544,18 @@ export class Scheduler {
         Number(others && a.yields) - Number(others && b.yields) ||
         a.project.priority - b.project.priority ||
         a.lastRunAt - b.lastRunAt ||
-        a.project.id.localeCompare(b.project.id),
+        a.project.id.localeCompare(b.project.id) ||
+        Number(!a.kept) - Number(!b.kept),
     );
     for (const c of candidates) {
+      if (c.kept) {
+        // A design variant's run takes no cluster slot (VM-2302).
+        const slots = isVariantRun(c.kept) ? 0 : 1;
+        if (free < slots || !(await this.opts.kept!.resume(c.kept))) continue;
+        free -= slots;
+        (result.resumed ??= []).push({ project: c.project.slug, run: c.kept.id, mode: c.mode });
+        continue;
+      }
       // Refusals per stream (VM-184) are the last pass's: a candidate's are re-recorded below.
       this.streamRefused.delete(c.project.id);
       const waiting = new Set<string>();
@@ -1531,7 +1567,11 @@ export class Scheduler {
 }
 
 const startOf = (r: Pick<Run, 'started_at' | 'created_at'>) => Date.parse(r.started_at ?? r.created_at);
-const endOf = (r: Pick<Run, 'ended_at'>, now: number) => (r.ended_at ? Date.parse(r.ended_at) : now);
+/** A run kept on a usage limit worked until its keep: waiting uses up no slice (VM-2357). */
+const endOf = (r: Pick<Run, 'ended_at'> & Partial<Pick<Run, 'status' | 'stamps'>>, now: number) => {
+  const end = r.ended_at ?? (r.status === 'idle' ? r.stamps?.limit_kept_at : null);
+  return end ? Date.parse(end) : now;
+};
 
 /** Start of the project's most recent run (0 = never ran). */
 export function lastRunAt(runs: readonly Pick<Run, 'started_at' | 'created_at'>[]): number {
@@ -1542,7 +1582,10 @@ export function lastRunAt(runs: readonly Pick<Run, 'started_at' | 'created_at'>[
  * Length of the project's current stretch of back-to-back runs (gaps under 10 min) up to `now`; 0 when its last run
  * ended longer ago than that.
  */
-export function streakMs(runs: readonly Pick<Run, 'started_at' | 'created_at' | 'ended_at'>[], now: number): number {
+export function streakMs(
+  runs: readonly (Pick<Run, 'started_at' | 'created_at' | 'ended_at'> & Partial<Pick<Run, 'status' | 'stamps'>>)[],
+  now: number,
+): number {
   const sorted = [...runs].sort((a, b) => startOf(b) - startOf(a));
   if (sorted.length === 0 || now - endOf(sorted[0]!, now) > STREAK_GAP_MS) return 0;
   let begin = startOf(sorted[0]!);

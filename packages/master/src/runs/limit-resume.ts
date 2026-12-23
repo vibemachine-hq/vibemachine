@@ -92,74 +92,121 @@ export class LimitedSessions {
   private readonly since = new Map<string, number>();
   /** The last failed resume per run (retried after {@link LIMIT_RESUME_RETRY_MS}). */
   private readonly failed = new Map<string, number>();
+  /** Runs whose resume is under way: the tick and the scheduler's pass never both resume one. */
+  private readonly resuming = new Set<string>();
   private readonly now: () => number;
 
   constructor(private readonly opts: LimitedSessionsOptions) {
     this.now = opts.now ?? Date.now;
   }
 
-  /** Resumes or expires every kept session that is due; returns the ids of the resumed runs. */
+  /**
+   * Resumes or expires every kept session that is due; returns the ids of the resumed runs. The scheduler's pass gives
+   * them their turn for a slot first ({@link due}, {@link resume}); this look also runs while the scheduler is off.
+   */
   async tick(): Promise<string[]> {
-    const now = this.now();
+    const resumed: string[] = [];
+    for (const { id } of this.kept()) {
+      // Read again: a scheduler pass may have resumed it while an earlier one was awaited.
+      const run = this.kept().find((r) => r.id === id);
+      if (!run) continue;
+      this.opts.sync?.(run);
+      if (this.resting(run)) continue;
+      const target = this.target(run);
+      const wait = 'why' in target ? target.why : (this.opts.held?.(run) ?? null);
+      if (wait !== null) {
+        if (this.over(run)) await this.expire(run, wait);
+      } else if (await this.resume(run)) resumed.push(id);
+    }
+    return resumed;
+  }
+
+  /**
+   * The kept runs that could go on now but for a free slot (VM-2357), longest kept first: their node is connected and an
+   * account can serve them. The scheduler orders them among the projects' new runs; one still limited is not listed.
+   */
+  due(): Run[] {
+    const runs = this.kept();
+    for (const run of runs) this.opts.sync?.(run);
+    return runs
+      .filter((run) => !this.resting(run) && !('why' in this.target(run)))
+      .sort((a, b) => this.keptAt(a) - this.keptAt(b));
+  }
+
+  /** Resumes a kept run if nothing holds it now; false = it goes on waiting (or ended: its resumes failed for 36 h). */
+  async resume(run: Run): Promise<boolean> {
+    if (this.resuming.has(run.id)) return false;
+    const target = this.target(run);
+    if ('why' in target || this.opts.held?.(run)) return false;
+    const { account, from } = target;
+    this.resuming.add(run.id);
+    try {
+      await this.opts.resume(run, limitResumeMessage(from ? { from, to: account.name } : null), from ? account : null);
+      this.since.delete(run.id);
+      this.failed.delete(run.id);
+      return true;
+    } catch (err) {
+      this.failed.set(run.id, this.now());
+      this.opts.log?.('resuming a limited session failed', {
+        run_id: run.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      // Past its 36 h: it ends instead of being retried every 5 min for ever (VM-2030).
+      if (this.over(run)) await this.expire(run, null);
+      return false;
+    } finally {
+      this.resuming.delete(run.id);
+    }
+  }
+
+  /** The kept runs now, without those being resumed; forgets what it knew of runs no longer kept. */
+  private kept(): Run[] {
     // A soft-stopped run kept on the limit is ended when its window is over (RunService.finishSoftStops, VM-1803):
     // resuming it would spend the usage the stop was meant to save.
     const kept = this.opts.idle().filter((r) => isLimitKept(r) && !r.stamps?.soft_stop);
     const ids = new Set(kept.map((r) => r.id));
     for (const id of [...this.since.keys()]) if (!ids.has(id)) this.since.delete(id);
     for (const id of [...this.failed.keys()]) if (!ids.has(id)) this.failed.delete(id);
-    const resumed: string[] = [];
-    for (const run of kept) {
-      if (!this.since.has(run.id)) this.since.set(run.id, now);
-      this.opts.sync?.(run);
-      const over = now - this.keptAt(run) >= (this.opts.maxKeepMs ?? LIMIT_KEEP_MAX_MS);
-      const last = this.failed.get(run.id);
-      if (last !== undefined && now - last < LIMIT_RESUME_RETRY_MS) continue;
-      const current = run.account_id ? this.opts.account(run.account_id) : undefined;
-      let target: Account | null = null;
-      let moved = false;
-      if (run.node_id && run.session_ref && this.opts.connected(run.node_id)) {
-        if (current && this.opts.usable(current, run)) target = current;
-        else {
-          target = this.opts.another(run, current);
-          moved = !!target;
-        }
-      }
-      if (!target || this.opts.held?.(run)) {
-        if (over) await this.expire(run, current);
-        continue;
-      }
-      try {
-        const message = limitResumeMessage(moved ? { from: current?.name ?? 'its account', to: target.name } : null);
-        await this.opts.resume(run, message, moved ? target : null);
-        this.since.delete(run.id);
-        this.failed.delete(run.id);
-        resumed.push(run.id);
-      } catch (err) {
-        this.failed.set(run.id, now);
-        this.opts.log?.('resuming a limited session failed', {
-          run_id: run.id,
-          error: err instanceof Error ? err.message : String(err),
-        });
-        // Past its 36 h: it ends instead of being retried every 5 min for ever (VM-2030).
-        if (over) await this.expire(run, current, true);
-      }
-    }
-    return resumed;
+    for (const id of ids) if (!this.since.has(id)) this.since.set(id, this.now());
+    return kept.filter((r) => !this.resuming.has(r.id));
+  }
+
+  /** Whether its last resume failed only just now. */
+  private resting(run: Run): boolean {
+    const last = this.failed.get(run.id);
+    return last !== undefined && this.now() - last < LIMIT_RESUME_RETRY_MS;
+  }
+
+  private over(run: Run): boolean {
+    return this.now() - this.keptAt(run) >= (this.opts.maxKeepMs ?? LIMIT_KEEP_MAX_MS);
+  }
+
+  /** The account the run can go on with now (`from` = the account it leaves), or why there is none. */
+  private target(run: Run): { account: Account; from: string | null } | { why: string } {
+    if (!run.session_ref) return { why: 'it has no provider session to resume' };
+    if (!run.node_id || !this.opts.connected(run.node_id)) return { why: 'its node is not connected' };
+    const current = run.account_id ? this.opts.account(run.account_id) : undefined;
+    if (current && this.opts.usable(current, run)) return { account: current, from: null };
+    const other = this.opts.another(run, current);
+    if (other) return { account: other, from: current?.name ?? 'its account' };
+    const until = current?.limited_until ? ` (${current.name} limited until ${current.limited_until})` : '';
+    return { why: `no ${run.provider} account could resume it${until}` };
   }
 
   /** When the run's session was kept: its stored stamp, never later than this master saw it. */
   private keptAt(run: Run): number {
     const stored = Date.parse(run.stamps?.limit_kept_at ?? '');
-    const seen = this.since.get(run.id)!;
+    const seen = this.since.get(run.id) ?? this.now();
     return Number.isFinite(stored) ? Math.min(stored, seen) : seen;
   }
 
-  private async expire(run: Run, account: Account | undefined, failing = false): Promise<void> {
+  /** Ends the run with what it waited for at the end (VM-2357); null = its resumes failed. */
+  private async expire(run: Run, wait: string | null): Promise<void> {
     const hours = Math.round((this.opts.maxKeepMs ?? LIMIT_KEEP_MAX_MS) / 3600_000);
-    const reason = failing
-      ? `usage limit: the kept session could not be resumed within ${hours} h (its resumes failed)`
-      : `usage limit: no ${run.provider} account could resume the kept session within ${hours} h` +
-        (account?.limited_until ? ` (${account.name} limited until ${account.limited_until})` : '');
+    const reason =
+      wait === null
+        ? `usage limit: the kept session could not be resumed within ${hours} h (its resumes failed)`
+        : `usage limit: the kept session could not resume within ${hours} h: ${wait}`;
     try {
       await this.opts.expire(run, reason);
     } catch (err) {

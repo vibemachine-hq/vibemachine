@@ -1,25 +1,21 @@
-// VM-2222: a work run kept on a usage limit hardly gets a slot back while other work is ready. Since VM-2035 it resumes
-// only when cluster.max_parallel_runs leaves room, asked once a minute (LimitedSessions, runs/limit-resume.ts); the
-// scheduler fills a free slot 1 to 5 s after a run ended and knows no claim of the kept run. In direct mode the kept run
-// also counts as its project's active run, so the project is no candidate either and stands still. Only a run end in the
-// few seconds before the minute check lets the kept run in; the runs here end at another second of the minute.
-// Expected: SPEC §6.4 (VM-1677): the run "resumes after the reset"; SPEC §7: slots go by priority, then to the project
-// that ran least recently, so no project with work waits for ever behind others of its priority.
+// A run kept on a usage limit takes its turn for a free slot (VM-2357, found by bug hunt VM-2222). Since VM-2035 it
+// resumes only when cluster.max_parallel_runs leaves room, asked once a minute, while the scheduler fills a free slot
+// 1 to 5 s after a run ended: it waited for hours, often until its 36 h were over. SPEC §7: slots go by priority, then
+// to the project that ran least recently; the kept run goes before its own project's new runs.
 import { randomBytes } from 'node:crypto';
-import type { Account, ConfigOverrides, Project, Run } from '@vibem/shared';
+import { resolveConfig, type Account, type ConfigOverrides, type Project, type Run } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { AccountService } from '../../../../packages/master/src/accounts/index.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { LaneService } from '../../../../packages/master/src/lanes/index.js';
-import { LIMIT_KEEP_MAX_MS, LimitedSessions } from '../../../../packages/master/src/runs/limit-resume.js';
-import { selectMode } from '../../../../packages/master/src/runs/mode.js';
-import { RunService } from '../../../../packages/master/src/runs/service.js';
-import { Scheduler } from '../../../../packages/master/src/scheduler/service.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/vault.js';
-import { TaskService } from '../../../../packages/master/src/tasks/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { resolveConfig } from '../../../../packages/shared/src/index.js';
+import { AccountService } from '../accounts/index.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { LaneService } from '../lanes/index.js';
+import { LIMIT_KEEP_MAX_MS, LimitedSessions } from '../runs/limit-resume.js';
+import { selectMode } from '../runs/mode.js';
+import { RunService } from '../runs/service.js';
+import { Scheduler, streakMs } from './service.js';
+import { SecretVault } from '../secrets/vault.js';
+import { TaskService } from '../tasks/index.js';
+import { memoryDb } from '../../test/db.js';
 
 const T0 = Date.parse('2026-12-22T08:00:00.000Z');
 const SEC = 1000;
@@ -56,7 +52,8 @@ beforeEach(() => {
   const lanes = new LaneService({ db: mdb, events, config: configOf });
   const laneScope = (projectId: string, l: string | null) => lanes.scope(projectId, l);
   const tasks = () => new TaskService({ db: mdb, laneScope });
-  const choose = (p: Project, config: never) => selectMode({ repos: mdb.repos, tasks: tasks() }, p.id, config, null, now);
+  const choose = (p: Project, config: never) =>
+    selectMode({ repos: mdb.repos, tasks: tasks() }, p.id, config, null, now);
   runs = new RunService({
     db: mdb,
     repos: mdb.repos,
@@ -79,10 +76,16 @@ beforeEach(() => {
       open: (id) => lanes.openLanes(id),
       hasDevWork: (id, l) => tasks().next(id, 'dev', { lane: l }).task !== null,
     },
+    kept: { due: () => limited.due(), resume: (run) => limited.resume(run) },
     now: () => now,
   });
   // As app.ts wires it.
-  const query = (run: Run) => ({ provider: run.provider, projectId: run.project_id, nodeId: run.node_id ?? '', mode: run.mode });
+  const query = (run: Run) => ({
+    provider: run.provider,
+    projectId: run.project_id,
+    nodeId: run.node_id ?? '',
+    mode: run.mode,
+  });
   limited = new LimitedSessions({
     idle: () => mdb.repos.runs.list({ status: 'idle' }) as Run[],
     account: (id) => mdb.repos.accounts.get(id),
@@ -99,7 +102,8 @@ afterEach(() => mdb.close());
 
 const project = (slug: string, workflow: object = {}) => {
   const p = mdb.repos.projects.create({ slug, name: slug, config_overrides: { workflow } } as never) as Project;
-  for (let i = 0; i < 30; i++) mdb.repos.tasks.create({ project_id: p.id, title: `work ${i}`, status: 'ready' } as never);
+  for (let i = 0; i < 30; i++)
+    mdb.repos.tasks.create({ project_id: p.id, title: `work ${i}`, status: 'ready' } as never);
   return p;
 };
 
@@ -117,7 +121,12 @@ function atWork() {
         mdb.repos.tasks.update(t.id, { status: 'in_progress' });
         ids = [t.id];
       }
-      mdb.repos.runs.update(r.id, { status: 'running', started_at: iso(), session_ref: `s-${r.id}`, task_ids: ids } as never);
+      mdb.repos.runs.update(r.id, {
+        status: 'running',
+        started_at: iso(),
+        session_ref: `s-${r.id}`,
+        task_ids: ids,
+      } as never);
     }
   }
 }
@@ -182,7 +191,10 @@ const story = (r: { run: Run; hours: number | null }) =>
   `${mdb.repos.projects.get(r.run.project_id)!.slug}: ${r.run.status}${r.run.reason ? ` (${r.run.reason})` : ''}, waited ${r.hours ?? '> 36'} h; ` +
   `runs since the reset: ${mdb.repos.projects
     .list()
-    .map((p) => `${p.slug} ${mdb.repos.runs.list({ project_id: p.id }).filter((x) => Date.parse(x.started_at!) >= RESET).length}`)
+    .map(
+      (p) =>
+        `${p.slug} ${mdb.repos.runs.list({ project_id: p.id }).filter((x) => Date.parse(x.started_at!) >= RESET).length}`,
+    )
     .join(', ')}`;
 
 it('three projects, two slots (direct mode, defaults): both kept sessions go on soon after the reset', async () => {
@@ -202,4 +214,52 @@ it('control: with a third slot both kept sessions go on within two minutes of th
   const kept = await hitLimit();
   mdb.repos.config.put({ cluster: { max_parallel_runs: 3 } } as never);
   for (const r of await afterReset(kept)) expect(r.hours ?? 99, story(r)).toBeLessThan(2 / 60);
+});
+
+it('while the account is still limited its kept runs hold no slot', async () => {
+  for (const slug of ['a', 'b']) project(slug);
+  await hitLimit();
+  now = RESET - HOUR;
+  accounts.create({ provider: 'codex', name: 'x', kind: 'api_key', secret: 'CLAUDE_SETUP_TOKEN' }, 'o');
+  const other = { limits: { on_limit: 'fallback' } };
+  const c = mdb.repos.projects.create({ slug: 'c', name: 'c', config_overrides: other } as never) as Project;
+  mdb.repos.tasks.create({ project_id: c.id, title: 'work', status: 'ready' } as never);
+  expect(limited.due()).toEqual([]);
+  const pass = await scheduler.tick();
+  expect(pass.resumed).toBeUndefined();
+  expect(
+    pass.started.map((s) => s.project),
+    JSON.stringify(pass),
+  ).toEqual(['c']);
+});
+
+it('one free slot: the better project priority goes first, then the kept run', async () => {
+  for (const slug of ['a', 'b']) project(slug);
+  const kept = await hitLimit();
+  const first = project('c');
+  mdb.repos.projects.update(first.id, { priority: 0 } as never);
+  for (const k of kept) mdb.repos.projects.update(k.project_id, { priority: 1 } as never);
+  mdb.repos.config.put({ cluster: { max_parallel_runs: 1 } } as never);
+  const pass = await scheduler.tick();
+  expect(pass.started.map((s) => s.project)).toEqual(['c']);
+  expect(pass.resumed).toBeUndefined();
+  runs.end(get(pass.started[0]!.run), 'succeeded', 'done', 'node');
+  mdb.repos.projects.update(first.id, { priority: 2 } as never);
+  const next = await scheduler.tick();
+  expect(next.started).toEqual([]);
+  expect(next.resumed).toHaveLength(1);
+  expect(kept.map((k) => k.id)).toContain(next.resumed![0]!.run);
+});
+
+it('a kept run uses up no slice while it waits', () => {
+  const at = (h: number) => new Date(T0 + h * HOUR).toISOString();
+  const run = {
+    started_at: at(0),
+    created_at: at(0),
+    ended_at: null,
+    status: 'idle',
+    stamps: { limit_kept_at: at(1) },
+  };
+  expect(streakMs([run as never], T0 + 5 * HOUR)).toBe(0);
+  expect(streakMs([{ ...run, status: 'running' } as never], T0 + 5 * HOUR)).toBe(5 * HOUR);
 });
