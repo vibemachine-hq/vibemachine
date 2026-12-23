@@ -4974,6 +4974,10 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   terminal ends (**VM-2300**), the checkout stays and the node tries again (a minute later, then hourly, and on its next
   start) for 7 days from the first failure. The terminal is not reported as ended but as `kept` (in the answer to
   `terminal.close`, else in `kept` of `terminal.list`), and the master raises one `node` inbox item with the errors.
+  **Commits outside the terminal branch (VM-2891)** are found and saved like a run's (VM-2422, §3.3), at the end and in a
+  salvage: when HEAD continues the terminal branch it is the terminal branch, anything else committed since the terminal
+  opened is pushed to `<branch>-salvaged-<first 8 of its commit>`, named in `pushed` and the `terminal.closed` summary,
+  and not merged.
   An optional provider account (task 496) makes
   `claude`/`codex` usable by hand: a node login is locked for the terminal like for a run (one session per account,
   §17.30; shared with the node's other sessions since task 486, 409 `account_busy` while a device login holds it) and mounted read-write, a vault-backed account's

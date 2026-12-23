@@ -6755,3 +6755,9 @@ stored call keeps the session's run id, because its token is replaced with every
 Starting the plan only after the caller's turn was the alternative, but the CLI waits for the approval within that turn.
 A step that restarts Docker therefore may end the caller's turn. That is accepted: the owner approved the commands and
 the downtime, and the master, not the session, runs the plan and keeps its result.
+
+### 2026-12-23 — Commits made in a terminal outside its branch are kept (VM-2891)
+
+The rule of VM-2422 for runs also holds for workspace terminals: HEAD that continues the terminal branch is the terminal
+branch and merges per `terminal.merge`; other commits go to a branch beside it, which the owner merges or deletes. They
+are named among the pushed branches, not as errors, because an error keeps the checkout and tries again.
