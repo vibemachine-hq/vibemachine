@@ -69,10 +69,22 @@ export interface PausePointServiceOptions {
 export const pending = (p: Pick<PausePoint, 'fired_at' | 'recurring'>) => p.recurring || p.fired_at === null;
 
 export class PausePointService {
-  /** Recurring points whose condition held at the last check (they fire again only after it stops holding). */
+  /**
+   * Recurring points whose condition held at the last check (they fire again only after it stops holding). Kept in
+   * memory: worked out again when the master starts and for an imported project (VM-2244).
+   */
   private readonly holding = new Set<string>();
 
-  constructor(private readonly opts: PausePointServiceOptions) {}
+  constructor(private readonly opts: PausePointServiceOptions) {
+    for (const project of opts.repos.projects.list()) this.restoreHolding(project.id);
+  }
+
+  /** Notes which recurring points of the project hold already, without firing them: a restart is no new time. */
+  private restoreHolding(projectId: string): void {
+    for (const point of this.opts.repos.pausePoints.list(projectId)) {
+      if (point.recurring && this.satisfied(point)) this.holding.add(point.id);
+    }
+  }
 
   private iso(): string {
     return new Date((this.opts.now ?? Date.now)()).toISOString();
@@ -325,6 +337,10 @@ export class PausePointService {
     if (!projectId) return;
     if (e.type.startsWith('task.') || e.type.startsWith('milestone.')) {
       this.check(projectId);
+      return;
+    }
+    if (e.type === 'project.imported') {
+      this.restoreHolding(projectId);
       return;
     }
     // A drain (VM-945) also ends with a run or a merge.
