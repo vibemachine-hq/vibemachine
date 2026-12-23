@@ -115,6 +115,26 @@ describe('BulkConfirmDialog', () => {
     expect(html).toContain('Gated approvals and owner checks are never approved in bulk.');
   });
 
+  it('lists every item with its own answer when the same key means different things (VM-2656)', () => {
+    const ask = (title: string, answer: string) =>
+      item({
+        title,
+        options: [
+          { key: 'a', label: answer },
+          { key: 'b', label: 'Something else' },
+        ],
+        recommended_option: 'a',
+      });
+    const [db, drop] = [ask('Which DB?', 'Postgres'), ask('Drop the import?', 'Yes, delete it for good')];
+    const text = render('accept_recommended', [db, drop, assumption()]).replace(/<[^>]+>/g, '');
+    expect(text).toContain('Which DB? → Postgres');
+    expect(text).toContain('Drop the import? → Yes, delete it for good');
+    expect(text).not.toContain('answered with Postgres');
+    // One answer for all of a type is said once.
+    expect(text).toContain('answered with OK');
+    expect(render('accept_recommended', [db, ask('And here?', 'Postgres')])).not.toContain('bulk-answers');
+  });
+
   it('resolve asks for a reason when approvals or owner checks are selected', () => {
     const html = render('resolve', [approval(), item({})]);
     expect(html).toContain('to 1 of 2 items?');

@@ -5,6 +5,7 @@
  */
 import {
   bulkCount,
+  bulkStep,
   INBOX_BULK_ACTIONS,
   inboxNeedsMe,
   type InboxBulkAction,
@@ -15,7 +16,7 @@ import { itemIsFyi } from './grouping.js';
 
 export type SelectItem = Pick<
   InboxItem,
-  'id' | 'type' | 'status' | 'options' | 'default_option' | 'gate' | 'has_owner_value' | 'account_id'
+  'id' | 'title' | 'type' | 'status' | 'options' | 'default_option' | 'gate' | 'has_owner_value' | 'account_id'
 > &
   Partial<Pick<InboxItem, 'recommended_option' | 'stale_reason' | 'muted_until' | 'handled_by'>>;
 
@@ -54,6 +55,32 @@ export function selectionText(items: readonly Pick<InboxItem, 'type'>[], typeLab
     .sort((a, b) => b[1] - a[1])
     .map(([t, n]) => `${n} ${typeLabel(t)}`)
     .join(' · ');
+}
+
+export interface BulkAnswer {
+  id: string;
+  title: string;
+  /** The label of the option this item is answered with. */
+  answer: string;
+}
+
+/**
+ * The answer `action` gives each item of `type` (VM-2656). Option keys and labels belong to an item: `a` is another
+ * answer on every question, so what the owner confirms is read item by item, never by key.
+ */
+export function bulkAnswers(
+  items: readonly SelectItem[],
+  action: InboxBulkAction,
+  type: InboxType,
+  reason?: string | null,
+): BulkAnswer[] {
+  return items.flatMap((i) => {
+    if (i.type !== type) return [];
+    const step = bulkStep(i, action, reason);
+    if (step.outcome !== 'apply' || !step.option) return [];
+    const answer = i.options.find((o) => o.key === step.option)?.label ?? step.option;
+    return [{ id: i.id, title: i.title, answer }];
+  });
 }
 
 /** The count on each action button of the bar (resolve counts protected items too: its dialog asks for the reason). */
