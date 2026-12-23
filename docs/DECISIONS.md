@@ -6509,3 +6509,12 @@ from sleep, or whose clock was just set, from losing its lock. The node's accoun
 record the boot id and the process's start (Linux), which need no clock. This adds to VM-2034, which left them out
 because they do not help with the process's own pid. On macOS, and for locks of older versions, the time of the lock is
 compared with the start of the process or the boot.
+
+### 2026-12-23 — A kept run waits while its project is put away or its node is drained (VM-2331)
+
+A run kept on a usage limit resumed whatever had become of its project or node. Archive and done do not end it: both are
+undone with one click, and ending it would drop what the session had not committed. It waits, and ends after its 36 h as
+before. Deleting is refused like for a live run, so nothing in the trash can come back to life. The drain still does not
+wait for kept runs (that could take 36 h); the node just does not take them back until it is uncordoned. The owner's
+plain cordon keeps its meaning (VM-959): the node goes on with its own sessions. A message from the owner still wakes a
+sleeping chat of an archived or done project; only the master's own wake-ups stop.

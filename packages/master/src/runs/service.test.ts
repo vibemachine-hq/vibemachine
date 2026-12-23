@@ -1008,6 +1008,22 @@ describe('waking a sleeping session whose node or account is unavailable (VM-959
     expect(resumed).toEqual([run.id]);
   });
 
+  it('a wake-up does not resume a session of an archived, done or deleted project; a paused one it does (VM-2331)', async () => {
+    account('claude-main');
+    const { pi, run, starts, resumed } = sleeping('chat');
+    connected.add(pi.id);
+    const wake = () => svc.input(mdb.repos.runs.get(run.id) as Run, 'Scheduled wake-up', 'system');
+    for (const status of ['archived', 'done', 'deleted'] as const) {
+      mdb.repos.projects.update(run.project_id, { status });
+      await expect(wake()).rejects.toMatchObject({ statusCode: 409, details: { reason: 'resume_blocked' } });
+    }
+    expect(mdb.repos.runs.get(run.id)?.status).toBe('idle');
+    expect([starts, resumed]).toEqual([[], []]);
+    mdb.repos.projects.update(run.project_id, { status: 'paused' });
+    await wake();
+    expect(resumed).toEqual([run.id]);
+  });
+
   it('wakeBlocker names removed, draining and refused-login causes; a cordoned node still resumes', () => {
     const a = account('claude-main');
     const { pi, run } = sleeping('chat', { accountId: a.id });
@@ -1018,6 +1034,8 @@ describe('waking a sleeping session whose node or account is unavailable (VM-959
     expect(blocker()).toBeNull();
     mdb.repos.nodes.update(pi.id, { status: 'draining' });
     expect(blocker()).toBe('its node pi is draining');
+    mdb.repos.nodes.update(pi.id, { status: 'cordoned', cordon_reason: 'drain' });
+    expect(blocker()).toBe('its node pi is drained');
     mdb.repos.nodes.update(pi.id, { status: 'ready' });
     mdb.repos.accounts.update(a.id, { node_states: { [pi.id]: { state: 'invalid' } } } as never);
     expect(blocker()).toBe('the login of account claude-main on its node was refused');

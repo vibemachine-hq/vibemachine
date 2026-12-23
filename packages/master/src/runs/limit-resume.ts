@@ -59,7 +59,7 @@ export interface LimitedSessionsOptions {
    */
   another: (run: Run, current: Account | undefined) => Account | null;
   /**
-   * Why the run may not resume now (the project's daily budget hold, VM-2029; no free cluster or node slot, VM-2035),
+   * Why the run may not resume now (its project put away or its node drained, VM-2331; the project's daily budget hold, VM-2029; no free cluster or node slot, VM-2035),
    * or null: the session keeps waiting while it lasts and still ends after {@link LIMIT_KEEP_MAX_MS}.
    */
   held?: (run: Run) => string | null;
