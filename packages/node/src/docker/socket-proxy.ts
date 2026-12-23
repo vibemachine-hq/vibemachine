@@ -14,7 +14,13 @@ import { chmod, mkdir, rm, rmdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { Duplex } from 'node:stream';
 import {
+  canonicalBody,
   classify,
+  CONTAINER_CREATE,
+  EXEC_CREATE,
+  NETWORK_ATTACH,
+  NETWORK_CREATE,
+  VOLUME_CREATE,
   isOwned,
   KEEP_LABEL,
   normalizeImageRef,
@@ -26,10 +32,12 @@ import {
   rewriteNetworkCreate,
   rewriteVolumeCreate,
   scopedFilters,
+  type BodyShape,
   type ProxyRun,
 } from './proxy-policy.js';
 
 const BODY_MAX = 1024 * 1024;
+const CREATE_SHAPES = { container: CONTAINER_CREATE, network: NETWORK_CREATE, volume: VOLUME_CREATE };
 
 export interface RunDockerProxyOptions {
   /** The node's Docker daemon socket. */
@@ -281,7 +289,8 @@ export class RunDockerProxy {
     res.end(JSON.stringify({ message: denied ? err.message : `docker proxy: ${(err as Error).message}` }));
   }
 
-  private async readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  /** The JSON body of a request, field names as the policy reads them (`canonicalBody`). */
+  private async readBody(req: IncomingMessage, shape: BodyShape): Promise<Record<string, unknown>> {
     let size = 0;
     const chunks: Buffer[] = [];
     for await (const c of req as AsyncIterable<Buffer>) {
@@ -291,13 +300,17 @@ export class RunDockerProxy {
     }
     const text = Buffer.concat(chunks).toString('utf8');
     if (!text.trim()) return {};
+    let body: Record<string, unknown> | undefined;
     try {
       const parsed = JSON.parse(text) as unknown;
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        body = parsed as Record<string, unknown>;
+      }
     } catch {
       // below
     }
-    throw new ProxyDenied('invalid JSON body', 400);
+    if (!body) throw new ProxyDenied('invalid JSON body', 400);
+    return canonicalBody(body, shape);
   }
 
   /** Pipes a request to the daemon (optionally with a new path/body) and the answer back. */
@@ -381,7 +394,7 @@ export class RunDockerProxy {
       case 'image_remove':
         return this.removeImage(req, res, route.ref, q, version);
       case 'create': {
-        const body = await this.readBody(req);
+        const body = await this.readBody(req, CREATE_SHAPES[route.resource]);
         if (route.resource === 'volume') return this.forward(req, res, target(), rewriteVolumeCreate(body, run));
         if (route.resource === 'network') {
           // The run container joins the networks of its stack, so it reaches services by name.
@@ -398,7 +411,7 @@ export class RunDockerProxy {
       case 'container': {
         const own = await this.ownContainer(route.id);
         if (route.action === 'exec') {
-          const body = await this.readBody(req);
+          const body = await this.readBody(req, EXEC_CREATE);
           if (body.Privileged) throw new ProxyDenied('privileged exec is not allowed');
           return this.forward(req, res, target(`/containers/${own.Id}/exec`), body);
         }
@@ -425,7 +438,7 @@ export class RunDockerProxy {
           return this.forward(req, res, target());
         }
         if (route.action === 'connect' || route.action === 'disconnect') {
-          const body = await this.readBody(req);
+          const body = await this.readBody(req, NETWORK_ATTACH);
           await this.ownContainer(String(body.Container ?? ''));
           return this.forward(req, res, target(), body);
         }
