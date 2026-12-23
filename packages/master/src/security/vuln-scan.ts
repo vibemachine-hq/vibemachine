@@ -25,7 +25,7 @@ import type { Repositories } from '../db/index.js';
 import type { JobRunner, JobService } from '../jobs/index.js';
 import { credentialArgs, hostGitExec, type Creds, type GitExec } from '../git/mirrors.js';
 import type { ProjectGit } from '../git/providers.js';
-import { parseCredential } from '../git/remote-creds.js';
+import { repoCredential } from '../git/remote-creds.js';
 
 export const VULN_SCAN_JOB = 'vuln_scan';
 
@@ -240,9 +240,10 @@ export function vulnScanRunner(opts: VulnScanOptions): JobRunner {
       throw Object.assign(new Error('trivy is not installed on the master (or VIBEM_TRIVY points nowhere)'), {
         permanent: true,
       });
-    const source: Creds = repo.credential
-      ? reveal(opts, repo.credential)
-      : ((await (opts.gitFor?.forProject(repo.project_id) ?? opts.git).gitCredential?.()) ?? null);
+    const source: Creds = await repoCredential(repo, {
+      reveal: (name) => reveal(opts, name),
+      provider: () => (opts.gitFor?.forProject(repo.project_id) ?? opts.git).gitCredential?.(),
+    });
     await mkdir(opts.cacheDir, { recursive: true });
     const cache = join(opts.cacheDir, `${repo.id}.git`);
     await exec(['init', '--quiet', '--bare', cache]).catch(() => '');
@@ -332,9 +333,9 @@ export function vulnScanRunner(opts: VulnScanOptions): JobRunner {
   };
 }
 
-function reveal(opts: VulnScanOptions, name: string): Creds {
+function reveal(opts: VulnScanOptions, name: string): string {
   if (!opts.vault) throw new Error('the secrets vault is not available');
-  return parseCredential(opts.vault.reveal(name));
+  return opts.vault.reveal(name);
 }
 
 /** The notice of a scan with findings: first line = title, then one line per package (≤ 4000 chars). */
