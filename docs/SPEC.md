@@ -771,7 +771,9 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   `<data>/git-proxy-ancestry`, and accepts the push when the old commit is their ancestor, VM-1999), no blob over `git.push_max_blob_mb` (default 50 MiB) and none matching a distinctive secret shape
   (Anthropic/OpenAI/GitHub/VibeMachine tokens, private keys, JWTs, AWS access keys), each blob scanned whole: the
   proxy adds `no-thin` to the receive-pack advertisement so git sends full objects, and refuses a pack that still holds
-  thin deltas (VM-1271); a refusal names the file and the rule in git's own report (`remote: vibem: …`, `! [remote rejected]`). Both limits are owner-only config keys. Every
+  thin deltas (VM-1271); files are unpacked, scanned and dropped one at a time, one pack at a time, a file over the blob
+  limit is only hashed for its name, and a push that unpacks to more than 8 GiB, or whose commits, trees and delta bases
+  do not fit in what the pack leaves of `git.push_max_mb` (at least the blob limit or 32 MiB), is refused (VM-2278); a refusal names the file and the rule in git's own report (`remote: vibem: …`, `! [remote rejected]`). Both limits are owner-only config keys. Every
   push is audited (`run.agent_push` event and a master log line: run, repo, ref, old→new, bytes, result). Post-run git
   is unchanged: the node still pushes the branch (a no-op when the agent pushed it) and the commits counted from the
   session base are merged as before. Mirrors and the `push_public` gate are untouched: agents never reach a mirror.
@@ -4940,6 +4942,8 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   created for it in the node's account dir (`sessions.prune`, proto 31: Claude's `projects/<cwd>/<session>.jsonl`, its
   subagent dir and todos; Codex rollouts) — `session_ref` → null once the node confirmed, else asked again on the
   next pass (node offline or older). The run row, usage, run log, artifacts and events stay.
+  The first `gc` after an update to VM-2280 also applies the current redaction once to every stored transcript and its
+  search index (recorded in `data_migrations`; repeated on the next pass when a transcript could not be written).
 - **Metrics**: per run/task/project/account: tokens, cost, duration, success; per node: resource history.
   The **Usage** page (`/usage`, task VM-8/VM-309) shows them for 24 h / 7 d / 30 d and optionally one project: KPI
   tiles (cost, tokens, runs with success share, average run time), cost or tokens per hour/day (`GET /usage`; the
@@ -6743,7 +6747,8 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   GitHub via `generic`), and a repo can have extra **mirror remotes** (push-only, gated like `push_public`).
   Implemented (task 335): `repo.mirrors[{name, url, credential, auto}]` (owner-only field, http(s)); pushes are
   `mirror_push` master jobs from a master-side fetch cache, never forced. The owner pushes directly (API/CLI);
-  `auto` mirrors follow every merge into `merge_to` through a `push_public` approval item when the gate is on.
+  `auto` mirrors follow every merge into `merge_to` (at a run's end or when a task goes to review, VM-2291) through a
+  `push_public` approval item when the gate is on.
   Refs pipelines write (VM-1389): a pipeline `git` step that moves a branch (`merge`, e.g. `nightly-promote`'s
   develop → `main`) or creates a tag (`tag`, a release `vX.Y.Z`) pushes that branch or tag to the repo's auto mirrors
   by the same rules (scan, `push_public` for public mirrors); the job's `branch` is then `refs/tags/<name>` for a tag,
@@ -8705,7 +8710,9 @@ end (`cleanup`) sends `script.release` to every node it used; a node removes a s
 step's container (grace, then kill) and its result says `stopped`. The step's timeout runs on the master too, from
 before the checkout, so it usually ends the step first with the same `script.stop`; on a timeout or cancel the master
 waits up to 15 s for that result, logs its output and keeps the rollback point in it before the step ends and a
-rollback starts (VM-2259). Older nodes: a fresh checkout per step, and the
+rollback starts (VM-2259). A master shutdown stops the pipeline jobs before it closes the node connections; when a
+connection ends without a stop (a drop, a master crash), the node stops the scripts it got over it itself, as nobody
+can receive their result, and a later script of the project waits until they have ended (VM-2258). Older nodes: a fresh checkout per step, and the
 container ends at the step's timeout. The node enforces the step's timeout (at most 2 h). A global pipeline has no
 node steps (no repos). Without `ref` a tag trigger checks out the tag, a merge with a known repo its commit there,
 else the trigger's branch, else the merge branch heads. **ssh**: OpenSSH from the master. The pin is the step's

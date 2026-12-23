@@ -57,24 +57,45 @@ const SECRET_PATTERNS: RegExp[] = [
   /(\b[A-Z][A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY)\s*=\s*["']?)[^\s'"]{8,}/g,
 ];
 
+/** A text to look for, and the length of the registered value it stands for. */
+interface ValueForm {
+  text: string;
+  length: number;
+}
+
+/** `value` as it stands inside JSON text: once for a JSON line, twice for JSON output quoted in one. */
+function valueForms(value: string): ValueForm[] {
+  const once = JSON.stringify(value).slice(1, -1);
+  const twice = JSON.stringify(once).slice(1, -1);
+  return [...new Set([value, once, twice])].map((text) => ({ text, length: value.length }));
+}
+
 /**
  * Redacts secrets from log records and other output: known secret keys, well-known token patterns and any exact
  * values registered with `addSecret` (e.g. values from the secrets vault).
  */
 export class Redactor {
   private readonly values = new Set<string>();
+  /** Every form of every value, longest first: a form that contains another is replaced whole. Built on use. */
+  private sorted: ValueForm[] | undefined;
 
   addSecret(value: string): void {
-    if (value.length >= 4) this.values.add(value);
+    if (value.length < 4 || this.values.has(value)) return;
+    this.values.add(value);
+    this.sorted = undefined;
   }
 
   removeSecret(value: string): void {
-    this.values.delete(value);
+    if (this.values.delete(value)) this.sorted = undefined;
+  }
+
+  private forms(): ValueForm[] {
+    return (this.sorted ??= [...this.values].flatMap(valueForms).sort((a, b) => b.text.length - a.text.length));
   }
 
   redactString(input: string): string {
     let out = input;
-    for (const value of this.values) out = out.split(value).join(REDACTED);
+    for (const { text } of this.forms()) if (out.includes(text)) out = out.split(text).join(REDACTED);
     for (const pattern of SECRET_PATTERNS) {
       out = out.replace(pattern, (match, prefix: unknown) =>
         typeof prefix === 'string' && match.startsWith(prefix) ? `${prefix}${REDACTED}` : REDACTED,
@@ -84,18 +105,18 @@ export class Redactor {
   }
 
   /**
-   * Replaces only registered exact values of at least `minLength` characters (no patterns, no keys) in every string of
+   * Replaces only registered exact values (also as JSON text holds them) of at least `minLength` characters (no patterns, no keys) in every string of
    * a JSON value — for text that is stored as entered (task bodies, memory, inbox), where pattern matches would mangle
    * legitimate content and a very short vault value would wipe ordinary words (task 246). Returns the input itself
    * when nothing matched.
    */
   redactValues<T>(input: T, minLength = 8): T {
-    const values = [...this.values].filter((v) => v.length >= minLength);
+    const values = this.forms().filter((f) => f.length >= minLength);
     if (values.length === 0) return input;
     const walk = (v: unknown): unknown => {
       if (typeof v === 'string') {
         let out = v;
-        for (const value of values) if (out.includes(value)) out = out.split(value).join(REDACTED);
+        for (const { text } of values) if (out.includes(text)) out = out.split(text).join(REDACTED);
         return out;
       }
       if (Array.isArray(v)) {
