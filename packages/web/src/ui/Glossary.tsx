@@ -5,6 +5,11 @@ import glossary from './glossary.json';
 
 export type GlossaryKey = keyof typeof glossary;
 
+/** A term's explanation as plain text, for the tooltip of a control: `GlossaryTerm` is a button and fits in no other. */
+export function glossaryDescription(term: GlossaryKey): string {
+  return glossary[term].description;
+}
+
 export interface HintPosition {
   top: number;
   left: number;
@@ -61,7 +66,8 @@ export function hintRegistry() {
 const openHints = hintRegistry();
 
 /**
- * A short, keyboard and touch friendly definition with a route to the full glossary entry. A pinned (tapped) hint
+ * A short, keyboard and touch friendly definition with a route to the full glossary entry. It is a button: never put it
+ * inside another button or link, it would take their clicks (VM-2678; `glossaryDescription` as a `title` there). A pinned (tapped) hint
  * closes on a tap or click outside it and its term, on Escape, and when another hint opens (VM-1982).
  */
 export function GlossaryTerm({ term, children }: { term: GlossaryKey; children?: ReactNode }) {

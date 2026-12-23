@@ -4,16 +4,17 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { NeedsMeItem } from '@vibem/shared';
+import { projectKey } from '../ui/projects.js';
 import { renderBothModes } from '../ui/renderModes.js';
 import { needsMeKey } from './needs-me/model.js';
 import { NeedsMeCard, NeedsMePage } from './NeedsMePage.js';
 
-function render(fill: (c: QueryClient) => void) {
+function render(fill: (c: QueryClient) => void, location = '/needs-me') {
   const client = new QueryClient();
   fill(client);
   return renderToString(
     <QueryClientProvider client={client}>
-      <StaticRouter location="/needs-me">
+      <StaticRouter location={location}>
         <NeedsMePage />
       </StaticRouter>
     </QueryClientProvider>,
@@ -76,6 +77,59 @@ describe('NeedsMePage (VM-2087)', () => {
     expect(html).toMatch(/<a [^>]*data-entity="project" href="\/projects\/shop"[^>]*>Shop<\/a>/);
     expect(html).toMatch(/<a [^>]*data-entity="project" href="\/controller"[^>]*>Controller<\/a>/);
     expect(html).toContain('<span>Global</span>');
+  });
+});
+
+describe('NeedsMePage filters with nothing left (VM-2670)', () => {
+  const item = (id: string, slug: string | null, kind = 'question') => ({
+    source: 'inbox',
+    id,
+    project: slug ? { id: `p-${slug}`, slug, name: slug === 'shop' ? 'Shop' : 'Blog', internal: false } : null,
+    kind,
+    title: `Item ${id}`,
+    urgency: 'normal',
+    blocking: false,
+    created_at: '2026-12-18T00:00:00.000Z',
+    blocks: [],
+    recommended: null,
+    accept: false,
+    accept_skip: null,
+  });
+  const page = (location: string, items: unknown[], fill?: (c: QueryClient) => void) =>
+    render((c) => {
+      c.setQueryData(needsMeKey, { count: items.length, items });
+      fill?.(c);
+    }, location);
+
+  it('a project without items keeps its name in the filter, says so and offers every project', () => {
+    const html = page('/needs-me?project=shop', [item('1', 'blog'), item('2', null)], (c) =>
+      c.setQueryData(projectKey('shop'), { slug: 'shop', name: 'Shop' }),
+    );
+    expect(html).toMatch(/<option value="shop" selected="">Shop<\/option>/);
+    expect(html).toContain('Nothing waits in Shop');
+    expect(html.replace(/<!-- -->/g, '')).toContain('Elsewhere 2 owner actions still wait.');
+    expect(html).toContain('Show every project</button>');
+    expect(html).not.toContain('data-testid="needs-me-item"');
+  });
+
+  it('the global filter without items says so', () => {
+    const html = page('/needs-me?project=global', [item('1', 'blog')]);
+    expect(html).toMatch(/<option value="global" selected="">Global<\/option>/);
+    expect(html).toContain('Nothing waits in Global');
+  });
+
+  it('a kind without items keeps its chip, says so and offers every kind', () => {
+    const html = page('/needs-me?show=health', [item('1', 'blog')]);
+    expect(html).toMatch(/aria-pressed="true"[^>]*>Health/);
+    expect(html).toContain('Nothing waits under Health');
+    expect(html).toContain('Show every kind</button>');
+  });
+
+  it('shows no filter message while items are shown or the whole queue is empty', () => {
+    expect(page('/needs-me?project=blog', [item('1', 'blog')])).not.toContain('Nothing waits');
+    const empty = page('/needs-me?project=shop', []);
+    expect(empty).toContain('Nothing needs you');
+    expect(empty).not.toContain('Nothing waits in');
   });
 });
 
