@@ -533,6 +533,11 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
   createRepo(input: CreateRepoInput): Promise<RemoteRepo>;
   /** Repo under the provider owner, or null. */
   getRepo(name: string): Promise<RemoteRepo | null>;
+  /**
+   * The repo a name leads to now, or null: like {@link getRepo}, following the redirect a provider keeps for a renamed
+   * or transferred repo (VM-2312: its pull requests and issues keep their numbers). Absent = names lead nowhere else.
+   */
+  resolveRepo?(name: string): Promise<RemoteRepo | null>;
   /** Deletes a repo under the provider owner; false when it did not exist. */
   deleteRepo(name: string): Promise<boolean>;
   /** Commits new files in one commit (also into an empty repo, creating the branch). */

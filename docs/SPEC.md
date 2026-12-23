@@ -654,6 +654,13 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   `credential` unless the same change sets one (VM-1380): the old host's secret would otherwise be sent to the new
   host and shadow the provider's access there. The answer carries the warning `credential_dropped`; `vibem repo set`
   prints it.
+- A remote change to another repository removes the repo's pull request and issue links in the same transaction
+  (VM-2312): their numbers name other objects there. A task waiting for one of its open pull requests goes back to
+  `ready` with a note, open intake cards of its issues are resolved, and the answer carries the warning
+  `links_dropped`. The links stay when the provider says it is the same repository (another spelling, or renamed: it
+  leads the old name to the new one); a provider that cannot be reached refuses the change (503). Issue links of a
+  tracker (§17.13) stay while the tracker's scope for the repo is the same. As a second guard the sync, and a run
+  opening a pull request, drop links whose URL names another repository before they look a number up.
 - `provider_access` (task 414): the project's runs get git-provider access to the repo (scoped-token grants, provider
   merges with the master's identity, branch protection, the read proxy's and mirror fetch's provider credential) only
   when the provider provisioned it for the project or the owner set its remote **and the provider hosts that remote**
@@ -1360,7 +1367,10 @@ the job runs, `auto_update.in_progress` is the job (since it was queued); after 
 available and the reason names the job. A node about to update itself has neither the `behind_master` problem nor the
 update banner/pill (`updatesItself` in `@vibem/shared`); both come back when it is `off`, its update failed, or its
 job has waited over 2 h for active runs (`FOLLOW_MASTER_WAIT_MS`). A master on a local build has no target (the
-reason says so), so nothing updates by itself.
+reason says so), so nothing updates by itself. A node the master refused for its protocol (cordoned
+`protocol_mismatch`, not connected) gets the job too (VM-2320): it is offered the update on its next connect, as by hand
+(below). This needs a refused hello since the master's start. A refused node with another cordon (the owner's) or
+channel (`latest`, `stable`, `off`) is updated by hand.
 *Manual update (task VM-448, the update part of VM-5):* `POST /nodes/:id/image-update` / `vibem node update <node>`
 [--force] [--wait] (UI: VM-464) moves a node to the master's own image as a job `node.update`. Offered (`Node.update`)
 when the node's protocol, version or build commit differs from the master's, when the master refused it for a
@@ -5229,8 +5239,10 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    earlier one). The master adds it at once to `run.usage` (with a price-table cost), the buckets and the account
    windows, and keeps the provisional part in `run.usage.live {input, output, cache_read, cache_write, cost_usd,
    requests}`. The turn's `usage` at its result takes the provisional part back and records the exact figures, so the
-   end totals are the provider's; a new provider session (`session` event) settles a turn that never got a result (its
-   provisional usage stays). Clients mark a cost with `≈` while `live` is set; the transcript bar sums the same
+   end totals are the provider's; a new provider process settles a turn that never got a result (its provisional
+   usage stays): the node marks the first `session` event of each CLI process with `newProcess` (VM-2329). Claude reports
+   its session at every turn; an unmarked one settles nothing, because the next result covers what background subagents
+   spent since the last one. Clients mark a cost with `≈` while `live` is set; the transcript bar sums the same
    `usage_live` events. Codex's per-call figures come from its rollout (VM-1984, §6.4).
    **Running totals** (VM-2252): Codex's `turn.completed` reports the total of the whole thread, over every process that
    resumed it (adapter capability `usageTotals`). The master keeps what it counted of the thread in `run.usage.thread

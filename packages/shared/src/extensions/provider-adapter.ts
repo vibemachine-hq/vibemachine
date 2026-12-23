@@ -88,8 +88,11 @@ export interface AgentUsage {
 
 /** One normalised event from the CLI output. */
 export type AgentEvent =
-  /** `commands` = the session's own slash commands and skills when the provider lists them (task VM-80). */
-  | { kind: 'session'; sessionId: string; commands?: string[] }
+  /**
+   * `commands` = the session's own slash commands and skills when the provider lists them (task VM-80). Claude reports
+   * the session at the start of every turn; the node sets `newProcess` on the first report of each CLI process (VM-2329).
+   */
+  | { kind: 'session'; sessionId: string; commands?: string[]; newProcess?: true }
   | { kind: 'text'; text: string }
   | { kind: 'tool'; name: string; input?: unknown }
   | { kind: 'usage'; model: string; usage: AgentUsage }
