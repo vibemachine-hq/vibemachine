@@ -443,6 +443,7 @@ export const knowledgeCommands: Command[] = [
   {
     path: ['state'],
     summary: 'print the project state document; --set - (stdin) or --set <file> replaces it',
+    write: true,
     options: {
       project: projectOpt,
       set: { type: 'string', value: '<-|file>', description: 'new state from stdin (-) or a file' },

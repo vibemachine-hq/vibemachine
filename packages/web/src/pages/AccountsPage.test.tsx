@@ -785,3 +785,21 @@ describe('Check login (VM-2209)', () => {
     );
   });
 });
+
+/** The query's last refetch failed: TanStack keeps `data` and sets the error. */
+function failRefresh(c: QueryClient, key: readonly unknown[], error: Error = new Error('master away')) {
+  c.getQueryCache().find({ queryKey: key })!.setState({ status: 'error', error });
+}
+
+describe('a failed background refresh (VM-2568)', () => {
+  it('the pool and + Account stay, with a line that says it could not refresh', () => {
+    for (const list of [[account({})], []]) {
+      const html = render((c) => {
+        c.setQueryData(ACCOUNTS_KEYS.list, list);
+        failRefresh(c, ACCOUNTS_KEYS.list);
+      });
+      expect(html).toContain('Could not refresh the accounts: ');
+      expect(html).toContain(' Account</button>');
+    }
+  });
+});

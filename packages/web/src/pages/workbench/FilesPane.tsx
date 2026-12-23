@@ -25,9 +25,11 @@ import {
   filesParams,
   filterFiles,
   isImagePath,
+  OTHER_REF,
   parseFilesState,
   shownRepo,
   sourceQuery,
+  sourceValue,
   uncommitted,
   type FilesState,
   type TreeEntry,
@@ -223,17 +225,20 @@ function SourceBar({
   onChange: (patch: Partial<FilesState>, push?: boolean) => void;
 }) {
   const [otherRef, setOtherRef] = useState(state.ref ?? '');
+  // "Other ref…" is chosen but nothing opened yet: the URL cannot say so (VM-2579).
+  const [typing, setTyping] = useState(false);
+  // The URL follows a moment later: typing ends when the source changes, so the select never shows the old one between.
+  useEffect(() => setTyping(false), [state.run, state.ref]);
+  const show = (run: string | null, ref: string | null) => {
+    if (run === state.run && ref === state.ref) setTyping(false);
+    onChange({ run, ref, path: null, compare: null });
+  };
   const branches = [...new Set([repo?.default_branch, repo?.merge_to].filter((b): b is string => !!b))];
-  // The select's value: a run, a listed branch, or "other" for a typed ref.
-  const value = state.run
-    ? `run:${state.run}`
-    : state.ref && !branches.includes(state.ref)
-      ? 'other'
-      : (state.ref ?? '');
+  const value = sourceValue(state, branches, typing);
   const changes = state.run && tree ? uncommitted(tree.entries) : 0;
   const applyRef = (e: FormEvent) => {
     e.preventDefault();
-    onChange({ ref: otherRef.trim() || null, run: null, path: null, compare: null });
+    show(null, otherRef.trim() || null);
   };
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -257,9 +262,9 @@ function SourceBar({
         value={value}
         onChange={(e) => {
           const v = e.target.value;
-          if (v.startsWith('run:')) onChange({ run: v.slice(4), ref: null, path: null, compare: null });
-          else if (v === 'other') onChange({ run: null, ref: otherRef.trim() || state.ref || null });
-          else onChange({ run: null, ref: v || null, path: null, compare: null });
+          if (v === OTHER_REF) setTyping(true);
+          else if (v.startsWith('run:')) show(v.slice(4), null);
+          else show(null, v || null);
         }}
         className={`${field} max-w-[280px] truncate pr-7 max-md:max-w-[calc(50%-4px)]`}
       >
@@ -276,13 +281,14 @@ function SourceBar({
             {`live run ${r.id.slice(-8).toLowerCase()} · ${r.mode}`}
           </option>
         ))}
-        <option value="other">Other ref…</option>
+        <option value={OTHER_REF}>Other ref…</option>
       </select>
-      {value === 'other' ? (
+      {value === OTHER_REF ? (
         <form onSubmit={applyRef} className="flex items-center gap-2">
           <input
             aria-label="Ref"
             value={otherRef}
+            autoFocus={typing}
             onChange={(e) => setOtherRef(e.target.value)}
             placeholder="vibem/run-…, tag or commit"
             className={`${field} w-56 font-mono`}
