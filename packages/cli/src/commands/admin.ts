@@ -1073,7 +1073,7 @@ export const adminCommands: Command[] = [
     options: { project: projectOpt },
     async run(ctx) {
       const r = await ctx.call('syncGitLinks', { params: { id: ctx.project() } });
-      ctx.print(r, () => [
+      return ctx.printOutcome(r, r.errors.length > 0, () => [
         `${r.pull_requests} pull requests, ${r.issues} issues: ${r.comments} new comments, ${r.merged} merged, ` +
           `${r.closed} closed; tasks ${r.tasks_created} created, ${r.tasks_done} done, ${r.tasks_reopened} reopened, ` +
           `${r.tasks_cancelled} cancelled; ${r.issues_closed} issues closed`,
@@ -1099,7 +1099,8 @@ export const adminCommands: Command[] = [
         params: { id: ctx.project() },
         body: (ctx.str('base-url') ? { base_url: ctx.str('base-url') } : {}) as never,
       });
-      ctx.print(r, () => [
+      const failed = r.repos.some((x) => x.status === 'failed');
+      return ctx.printOutcome(r, failed, () => [
         `webhook URL ${r.url}`,
         ...r.repos.map((x) => `${x.repo}: ${x.status}${x.message ? ` — ${x.message}` : ''}`),
       ]);

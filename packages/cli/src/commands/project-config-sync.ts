@@ -50,11 +50,13 @@ export const projectConfigSyncCommands: readonly Command[] = [
           },
         });
       }
-      const status =
-        ctx.flag('now') || ctx.flag('on')
-          ? await ctx.call('runConfigSync', { params: { id } })
-          : await ctx.call('getConfigSync', { params: { id } });
-      ctx.print(status, () => configSyncLines(status));
+      const sync = ctx.flag('now') || ctx.flag('on');
+      const status = sync
+        ? await ctx.call('runConfigSync', { params: { id } })
+        : await ctx.call('getConfigSync', { params: { id } });
+      // `conflict` and `approval` are no failure: the sync did its part and waits for the owner's answer (inbox item).
+      const failed = sync && (status.status === 'error' || status.status === 'invalid');
+      return ctx.printOutcome(status, failed, () => configSyncLines(status));
     },
   },
 ];
