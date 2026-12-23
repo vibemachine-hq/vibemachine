@@ -4,7 +4,7 @@ import type { MasterLogs, NodeLogLine } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../lib/api.js';
-import { atEnd } from '../LogCard.js';
+import { atEnd, followsEnd } from '../LogCard.js';
 import { followMaster, MASTER_LOG_ID, MasterLogCard, masterLogKey, mergeLines } from './MasterLogCard.js';
 
 const line = (seq: number, over: Partial<NodeLogLine> = {}): NodeLogLine => ({
@@ -94,5 +94,13 @@ describe('the live follow', () => {
   it('keeps the place of a reader who scrolled up', () => {
     expect(atEnd({ scrollHeight: 1000, clientHeight: 400, scrollTop: 600 })).toBe(true);
     expect(atEnd({ scrollHeight: 1000, clientHeight: 400, scrollTop: 300 })).toBe(false);
+  });
+
+  it('lines that grow under the box do not end the following, scrolling up does', () => {
+    const box = (scrollTop: number, scrollHeight = 1200) => ({ scrollHeight, clientHeight: 400, scrollTop });
+    expect(followsEnd({ follow: true, top: 600 }, box(600))).toBe(true);
+    expect(followsEnd({ follow: true, top: 600 }, box(590))).toBe(false);
+    expect(followsEnd({ follow: false, top: 300 }, box(400))).toBe(false);
+    expect(followsEnd({ follow: false, top: 300 }, box(800))).toBe(true);
   });
 });

@@ -43,6 +43,18 @@ export function atEnd(box: Pick<HTMLElement, 'scrollHeight' | 'scrollTop' | 'cli
   return box.scrollHeight - box.scrollTop - box.clientHeight < 24;
 }
 
+/**
+ * Whether the end stays in view after a scroll event: at the end yes, after scrolling up no. Away from the end without
+ * having moved up = the lines grew under the box (more of them, wrapped anew once the font loaded): as before.
+ */
+export function followsEnd(
+  before: { follow: boolean; top: number },
+  box: Pick<HTMLElement, 'scrollHeight' | 'scrollTop' | 'clientHeight'>,
+): boolean {
+  if (atEnd(box)) return true;
+  return before.follow && box.scrollTop >= before.top;
+}
+
 /** Follows an NDJSON log until it ends or `signal` aborts; throws an {@link ApiError} when the master refuses it. */
 export async function followLog(
   url: string,
@@ -109,18 +121,35 @@ export function LogCard({
   children?: React.ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLOListElement>(null);
   const follow = useRef(true);
+  const top = useRef(0);
   const lines = useMemo(
     () => all.filter((l) => logLevelAtLeast(l.level, filter === 'all' ? undefined : filter)),
     [all, filter],
   );
+  // The browser's scroll anchoring keeps the place of a reader who scrolled up while older lines fall away; at the end
+  // it would move the box off the end instead.
+  const setFollow = (on: boolean) => {
+    follow.current = on;
+    if (box.current) box.current.style.overflowAnchor = on ? 'none' : 'auto';
+  };
   // Another filter or source starts at its end again.
+  useEffect(() => setFollow(true), [filter, live]);
+  const toEnd = () => {
+    if (!box.current || !follow.current) return;
+    box.current.scrollTop = box.current.scrollHeight;
+    top.current = box.current.scrollTop;
+  };
+  useEffect(toEnd, [lines]);
+  // The same lines get taller when they wrap anew (the font loaded, a narrower window).
+  const filled = lines.length > 0;
   useEffect(() => {
-    follow.current = true;
-  }, [filter, live]);
-  useEffect(() => {
-    if (box.current && follow.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [lines]);
+    if (!list.current || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(toEnd);
+    ro.observe(list.current);
+    return () => ro.disconnect();
+  }, [filled]);
   const download = () => {
     const url = URL.createObjectURL(new Blob([logText(lines)], { type: 'text/plain' }));
     const a = document.createElement('a');
@@ -161,7 +190,8 @@ export function LogCard({
         role="log"
         aria-label={title}
         onScroll={(e) => {
-          follow.current = atEnd(e.currentTarget);
+          setFollow(followsEnd({ follow: follow.current, top: top.current }, e.currentTarget));
+          top.current = e.currentTarget.scrollTop;
         }}
         // The terminal surface in both themes (DESIGN.md §2, §4 LogViewer; VM-706).
         className="max-h-[65vh] min-h-[160px] overflow-y-auto rounded-b-lg bg-[#0B0D10] px-4 py-2 font-mono text-[11.5px] leading-[1.5] text-[#D7DBE0]"
@@ -176,7 +206,7 @@ export function LogCard({
                 : empty}
           </p>
         ) : (
-          <ol>
+          <ol ref={list}>
             {lines.map((l, i) => (
               <li
                 // Stable while older lines fall away at the top, so the browser keeps the place of a reader who scrolled up.
