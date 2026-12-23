@@ -6466,3 +6466,12 @@ Only messages sent through the controller route were remembered for a turn that 
 memory. The run service now records every message where it goes into a controller session, in the table
 `controller_turn_inputs`. The activity log was not enough as a source: it does not know which turn ended well, and it
 holds messages joined and without their inbox item. Messages still waiting behind a turn stay in memory, as before.
+
+### 2026-12-23 — A run kept on a usage limit steps aside for the other provider (VM-2328)
+
+Kept sessions (VM-1677) count as the project's active run (VM-2035), which switched off `limits.on_limit: fallback` and
+the owner's answer to `ask` for the usual limited run. The kept run now stops counting while the policy allows the other
+provider and only that one has a usable account. It is not ended: the node would delete what the session had not
+committed, and the session is worth resuming after the reset. The price is that its own tasks wait, at most the 36 h of
+VM-1677, and that it resumes only when the project has room again. A limit question whose reset has passed is resolved
+and asked anew; nobody is asked while another account of the provider is free.

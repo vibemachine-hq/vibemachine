@@ -62,13 +62,14 @@ import {
   FINISH_TIMEOUT_DEFAULT_MINUTES,
   type SoftStopKind,
   workCycle,
+  otherProvider,
   effectiveRunProfile,
   modelProvider,
   runProfileProvider,
   runProfileKey,
 } from '@vibem/shared';
 import { isOomFailure, planOomRetry, type OomRetryPlan } from './oom-retry.js';
-import { ClaudeCodeAdapter, CodexAdapter, contextWindowOf } from '@vibem/agent-adapters';
+import { ClaudeCodeAdapter, CodexAdapter, contextWindowOf, isShortThrottle } from '@vibem/agent-adapters';
 import type { ProviderAdapter } from '@vibem/shared';
 import type { AccountMode, AccountService } from '../accounts/index.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
@@ -79,6 +80,7 @@ import { revokeRunTokenRows } from '../auth/tokens.js';
 import { wakeWorkshop } from '../projects/workshop.js';
 import type { EventBus } from '../events/index.js';
 import type { ModeChoice } from './mode.js';
+import { keptLimitText } from '../accounts/limits.js';
 import { isVariant, isVariantRun, runVariant, variantName } from '../tasks/design-variants.js';
 import { chatModel, chooseModel, variantModel, type ModelChoice, type ProfileInput } from './model-policy.js';
 import { explainPlacement, placeRun } from './placement.js';
@@ -241,6 +243,8 @@ export interface RunServiceOptions {
   selectMode?: (project: Project, config: Config) => ModeChoice;
   /** Fallback beyond `on_limit: fallback` (task 50, LimitPolicy.fallbackAllowed). */
   limitFallback?: (project: Project, provider: Provider) => boolean;
+  /** A run's session was kept on a usage limit (VM-2328): the limit policy may ask the owner, as after a run's end. */
+  onLimitKept?: (run: Run) => void;
   /** Daily-budget hold of the project (task 55, BudgetMonitor.holdMessage): a message refuses the start (409). */
   budgetHold?: (project: Project) => string | null;
   /**
@@ -3574,10 +3578,24 @@ export class RunService {
       void this.stop({ ...run, status: 'idle' }, actor, run.reason!).catch(() => undefined);
       return (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
     }
+    if (opts.limitKept) {
+      try {
+        this.opts.onLimitKept?.({ ...run, reason });
+      } catch (err) {
+        this.opts.log?.('the limit policy failed', { run_id: run.id, error: String(err) });
+      }
+    }
     const updated = this.atomic(() => {
       // A session kept on a usage limit (VM-1677) is timed from here (VM-2030), not from when a master process first
       // saw it: its 36 h end survives master restarts.
-      const kept = opts.limitKept ? { stamps: { limit_kept_at: new Date(this.now()).toISOString() } } : {};
+      const kept = opts.limitKept
+        ? {
+            stamps: {
+              limit_kept_at: new Date(this.now()).toISOString(),
+              limit_aside: this.fallbackOpen({ ...run, reason }),
+            },
+          }
+        : {};
       const updated = this.opts.repos.runs.update(run.id, { status: 'idle', reason, ...kept }) as Run;
       this.opts.events?.publish({
         type: 'run.idle',
@@ -3586,7 +3604,7 @@ export class RunService {
         run_id: run.id,
         ...(run.node_id ? { node_id: run.node_id } : {}),
         summary: `run idle: ${reason}`,
-        data: { run: updated, reason } as unknown as JsonObject,
+        data: { run: updated, reason, ...(opts.limitKept ? { limit_kept: true } : {}) } as unknown as JsonObject,
       });
       return updated;
     });
@@ -3697,8 +3715,65 @@ export class RunService {
    * slot — `cluster.max_parallel_runs` or its node's `capacity.max_runs` reached by active work runs (VM-2035; a kept
    * run holds no slot while it waits, so the scheduler may have filled its own).
    */
-  resumeHold(run: Pick<Run, 'project_id' | 'node_id'> & { stamps?: Run['stamps'] }): string | null {
-    return this.budgetHoldOf(run) ?? this.resumeRoom(run);
+  resumeHold(
+    run: Pick<Run, 'project_id' | 'node_id'> & Partial<Pick<Run, 'id' | 'mode' | 'stamps' | 'lane_id'>>,
+  ): string | null {
+    return this.budgetHoldOf(run) ?? this.resumeRoom(run) ?? this.projectBusy(run);
+  }
+
+  /**
+   * Whether the limit policy (or the owner's answer) lets the project go on with the other provider while `run` waits
+   * for its own (VM-2328): no account of the run's provider can serve it on any node, one of the other can. Not for a
+   * short throttle, over in minutes (VM-2334), nor a design variant, which is no run of the project's loop.
+   */
+  private fallbackOpen(run: Run): boolean {
+    if (run.mode !== 'dev' && run.mode !== 'merge' && run.mode !== 'test') return false;
+    const { accounts } = this.opts;
+    const other = otherProvider(run.provider);
+    if (!accounts || !other || run.takeover || isVariantRun(run)) return false;
+    if (isShortThrottle(keptLimitText(run.reason ?? ''), new Date(this.now()))) return false;
+    const project = this.opts.repos.projects.get(run.project_id) as Project | undefined;
+    if (!project) return false;
+    const policy = this.config(project).limits.on_limit === 'fallback';
+    if (!policy && !this.opts.limitFallback?.(project, run.provider)) return false;
+    const mode = configModeOf(run.mode);
+    const served = (provider: Provider) =>
+      (this.opts.connectedNodes?.() ?? []).some((n) =>
+        accounts.select({ provider, projectId: project.id, nodeId: n.id, mode }),
+      );
+    return !served(run.provider) && served(other);
+  }
+
+  /** Lets a kept run step aside, or count again, as the limit policy says now (every resume tick, VM-2328). */
+  syncLimitAside(run: Run): void {
+    const aside = this.fallbackOpen(run);
+    if (aside !== (run.stamps?.limit_aside === true)) {
+      this.opts.repos.runs.update(run.id, { stamps: { limit_aside: aside } });
+    }
+  }
+
+  /**
+   * Why the project's own rules leave a kept run no room (VM-2328): while it stood aside the other provider may have
+   * taken its place. Direct phases do not overlap; `max_dev_runs` and the test sessions hold in both modes.
+   */
+  private projectBusy(
+    run: Pick<Run, 'project_id'> & Partial<Pick<Run, 'id' | 'mode' | 'stamps' | 'lane_id'>>,
+  ): string | null {
+    const project = this.opts.repos.projects.get(run.project_id) as Project | undefined;
+    if (!project || !run.mode || isVariantRun(run as Run)) return null;
+    const cycle = workCycle(this.config(project));
+    const others = (['queued', 'starting', 'running'] as const)
+      .flatMap((status) => this.opts.repos.runs.list({ project_id: project.id, status }) as Run[])
+      .filter((r) => r.id !== run.id && !r.pipeline_step && !isVariantRun(r))
+      .filter((r) => r.mode === 'dev' || r.mode === 'merge' || r.mode === 'test');
+    const phase = cycle.testsBeside ? undefined : others.find((r) => r.mode !== run.mode);
+    if (phase) return `a ${phase.mode} run of the project is active (workflow.mode direct)`;
+    const same = others.filter((r) => r.mode === run.mode);
+    // Direct mode without lanes has one dev run at a time; lanes and automatic parallel runs go up to `max_dev_runs`.
+    const several = cycle.auto || !!run.lane_id || same.some((r) => r.lane_id);
+    const max =
+      run.mode === 'dev' ? (several ? cycle.devRuns : 1) : run.mode === 'test' ? cycle.testSessions : Infinity;
+    return same.length >= Math.max(1, max) ? `${same.length} ${run.mode} runs of the project are active` : null;
   }
 
   private budgetHoldOf(run: Pick<Run, 'project_id'>): string | null {

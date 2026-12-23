@@ -1,14 +1,11 @@
-// VM-2222: with `limits.on_limit: ask` the open `limit` item of an earlier limit is reused for the next one, with the old
-// reset in its text and marker. `fallbackAllowed` checks that marker, so the owner's answer `fallback` does nothing: the
-// reset it names passed long ago and the runs keep waiting. Expected (SPEC §6.4 task 50): "answering `fallback` lets runs
-// use the fallback provider until that reset", the reset of the limit the runs wait for now.
+// The `limit` question names the limit the runs wait for now, and is asked only when no account is free (VM-2328).
 import type { Account, Project, Run } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { LimitPolicy } from '../../../../packages/master/src/accounts/limits.js';
-import { AccountService } from '../../../../packages/master/src/accounts/service.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { LimitPolicy } from '../accounts/limits.js';
+import { AccountService } from '../accounts/service.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { memoryDb } from '../../test/db.js';
 
 const HOUR = 3_600_000;
 let mdb: MasterDatabase;
