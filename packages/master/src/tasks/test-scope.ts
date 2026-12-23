@@ -142,7 +142,8 @@ export function mergedByRun(task: Pick<Task, 'merged'>, run: Pick<Run, 'id'>): b
  *   (a `merged` record of that run, VM-1603);
  * - `lost` less than {@link LOST_SALVAGE_GRACE_MS} ago: its node may still salvage the work, which then becomes a
  *   merge task the task depends on (VM-528). Merged = a merge task the task depends on, or any merge task naming the
- *   run's branch (`vibem/run-<id>`, filed by hand or by the salvage; VM-654), reached review/verified/done.
+ *   run's branch (`vibem/run-<id>`, filed by hand or by the salvage; VM-654), reached review/verified/done;
+ * - ended with work its node still tries to push (`stamps.work_kept`, VM-2283): the same.
  * Merge conflicts and salvaged branches are dependencies (merge tasks), which `next` checks on its own.
  */
 export function unmergedReview(
@@ -172,7 +173,8 @@ export function unmergedReview(
       out.set(task.id, `its run ${r.id} is still ${r.status}; its work is merged when the run ends`);
       continue;
     }
-    if (r.status !== 'lost') continue;
+    if (r.status !== 'lost' && !r.stamps?.work_kept) continue;
+    const what = r.status === 'lost' ? 'was lost' : 'ended with work that is not pushed yet';
     // Merged on review before the run was lost (VM-1605): its work is on the merge branch, salvage or not.
     if (mergedByRun(task, r)) continue;
     const ended = Date.parse(r.ended_at ?? r.created_at);
@@ -189,8 +191,8 @@ export function unmergedReview(
     out.set(
       task.id,
       named.length
-        ? `its run ${r.id} was lost; merge task ${named.map((m) => m.key).join(', ')} merges its branch ${branch} first`
-        : `its run ${r.id} was lost; its work is not merged: a salvaged branch becomes a merge task, or file a merge ` +
+        ? `its run ${r.id} ${what}; merge task ${named.map((m) => m.key).join(', ')} merges its branch ${branch} first`
+        : `its run ${r.id} ${what}; its work is not merged: a salvaged branch becomes a merge task, or file a merge ` +
             `task for ${branch} (vibem task add --type merge)`,
     );
   }

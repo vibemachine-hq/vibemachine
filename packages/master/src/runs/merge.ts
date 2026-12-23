@@ -189,7 +189,7 @@ export function untrustedSources(
 }
 
 /** Run outcomes whose commits are merged (a failed run's partial work stays on its branch). */
-const MERGED_OUTCOMES = new Set(['succeeded', 'stopped', 'limited']);
+export const MERGED_OUTCOMES: ReadonlySet<string> = new Set(['succeeded', 'stopped', 'limited']);
 /** Events that record a run merge's outcome (a run with none never got its run-end merge, VM-2012). */
 const MERGE_OUTCOME_EVENTS = [
   'run.merged',

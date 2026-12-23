@@ -2090,6 +2090,47 @@ describe('NodeRunDispatcher git (task 269)', () => {
   });
 });
 
+describe('work the node keeps after a failed push (VM-2283)', () => {
+  const exit = (run: Run, extra: object = {}) =>
+    dispatcher.onExit(nodeId, {
+      type: 'run.exit',
+      run_id: run.id,
+      outcome: 'succeeded',
+      reason: 'agent finished',
+      exit_code: 0,
+      oom: false,
+      killed: false,
+      at: new Date().toISOString(),
+      git_errors: ['workspace: connection refused'],
+      work_kept: true,
+      ...extra,
+    });
+  const at = (run: Run) => (mdb.repos.runs.get(run.id) as Run).stamps?.work_kept;
+
+  it('marks the run, so its node may fetch credentials, and says so in the end reason', () => {
+    const run = mkRun({ status: 'running' });
+    exit(run);
+    expect(at(run)).toBeDefined();
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({
+      status: 'succeeded',
+      reason: expect.stringMatching(/connection refused; the node keeps the work/) as string,
+    });
+    const clean = mkRun({ status: 'running' });
+    exit(clean, { git_errors: undefined, work_kept: undefined });
+    expect(at(clean)).toBeUndefined();
+  });
+
+  it('for a run ended while its node was away only until an exit of it was handled', () => {
+    const away = mkRun({ status: 'stopped' });
+    exit(away);
+    expect(at(away)).toBeDefined();
+    const handled = mkRun({ status: 'running' });
+    exit(handled, { work_kept: undefined, limit_mb: 1024 });
+    exit(handled);
+    expect(at(handled)).toBeUndefined();
+  });
+});
+
 describe('NodeRunDispatcher.onNodeSessions (task 269)', () => {
   it('ends the active runs a (re)connected node no longer has as lost; live and other nodes untouched', () => {
     const otherNode = mdb.repos.nodes.create({ name: 'x86', url: 'http://x86', arch: 'amd64' } as never).id;

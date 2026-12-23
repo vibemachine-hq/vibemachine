@@ -1,9 +1,7 @@
-// VM-2222 (core bug hunt 2026-12-22): a node cut off longer than the grace (10 min) comes back with its sessions alive.
-// The master ended them `lost` and revoked their git tokens; at the hello it has them killed (VM-4). The node then does
-// its normal post-run git with the revoked token: the push gets a 401, the session dir is removed, the work is gone.
-// Expected (VM-155, owner 2026-11-30: work of a lost run "is not lost"; its scope: "on node start and when the master
-// marks a run lost while its node is alive"): the node salvages it with fresh credentials, as after a node restart
-// (the control). Real master, node agent, run executor, workspace manager and git; the containers are fakes.
+// VM-2283 (from the core bug hunt VM-2222): a node cut off longer than the grace (10 min) comes back with its sessions
+// alive. The master ended them `lost` and revoked their git tokens; at the hello it has them killed (VM-4). The node
+// saves their work with fresh credentials, as after a node restart (VM-155, SPEC §3.3). Real master, node agent, run
+// executor, workspace manager and git; the containers are fakes.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createServer, request, type Server } from 'node:http';
@@ -11,24 +9,24 @@ import { join } from 'node:path';
 import type { Project, Run } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { NodeAgent, joinMaster, nodeHello } from '../../../../packages/node/src/index.js';
-import { defaultWebSocketFactory, type WebSocketLike } from '../../../../packages/node/src/agent.js';
-import type { RunChannel, RunExecutor } from '../../../../packages/node/src/runs.js';
-import { TranscriptSpool } from '../../../../packages/node/src/spool.js';
-import { WorkspaceManager } from '../../../../packages/node/src/workspace.js';
-import { gitSeeds } from '../../../../packages/node/test/git-seeds.js';
-import { startHttpGit, type HttpGitServer } from '../../../../packages/node/test/http-git.js';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { FakeGitProvider } from '../../../../packages/master/src/git/index.js';
-import { createLogger } from '../../../../packages/master/src/logger.js';
-import { Redactor } from '../../../../packages/master/src/redact.js';
-import { runGitTokenNames } from '../../../../packages/master/src/runs/dispatch.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { listenOnTestPort } from '../../../../packages/master/test/ports.js';
-import { Containers, die, init, repo, run, text, until, within, world, type World } from './node-harness.js';
+import { NodeAgent, joinMaster, nodeHello } from '../../node/src/index.js';
+import { defaultWebSocketFactory, type WebSocketLike } from '../../node/src/agent.js';
+import type { RunChannel, RunExecutor } from '../../node/src/runs.js';
+import { TranscriptSpool } from '../../node/src/spool.js';
+import { WorkspaceManager } from '../../node/src/workspace.js';
+import { gitSeeds } from '../../node/test/git-seeds.js';
+import { startHttpGit, type HttpGitServer } from '../../node/test/http-git.js';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { FakeGitProvider } from '../src/git/index.js';
+import { createLogger } from '../src/logger.js';
+import { Redactor } from '../src/redact.js';
+import { runGitTokenNames } from '../src/runs/dispatch.js';
+import { memoryDb } from './db.js';
+import { listenOnTestPort } from './ports.js';
+import { Containers, die, init, repo, run, text, until, world, type World } from '../../node/test/run-harness.js';
 
 const seeds = gitSeeds();
 afterAll(() => seeds.cleanup());
@@ -51,7 +49,9 @@ const agents: NodeAgent[] = [];
 
 /** The git server accepts the tokens the provider has issued and not revoked. */
 const valid = (header: string) => {
-  const [user, pass] = Buffer.from(header.replace(/^Basic /, ''), 'base64').toString().split(':');
+  const [user, pass] = Buffer.from(header.replace(/^Basic /, ''), 'base64')
+    .toString()
+    .split(':');
   return [...(git.principals.get(user!)?.tokens.values() ?? [])].includes(pass!);
 };
 
@@ -168,11 +168,14 @@ async function node(boxes: Containers, creds?: Record<string, string>) {
     maxBackoffMs: 20,
   });
   agents.push(agent);
+  let started = 0;
   const channel: RunChannel = !creds
     ? agent
     : {
         // Without the master's git proxy the node clones the session itself: no container here could.
-        requestSecrets: () => Promise.resolve({ VIBEM_TOKEN: 'vbm_run_token', ...creds }), // secret-scan: allow (fake)
+        // Only the start: what the salvage gets is the master's answer.
+        requestSecrets: (id) =>
+          started++ ? agent.requestSecrets(id) : Promise.resolve({ VIBEM_TOKEN: 'vbm_run_token', ...creds }), // secret-scan: allow (fake)
         runEvent: (id, line, events) => agent.runEvent(id, line, events),
         closeRun: (id) => agent.closeRun(id),
         reportRun: (m) => agent.reportRun(m),
@@ -225,11 +228,7 @@ async function lostRun() {
   expect((db.repos.runs.get(row.id) as Run).status).toBe('lost');
   return { ...one, boxes, sha, sessionDir };
 }
-const saved = (s: { sha: string; sessionDir: string }) => ({
-  workSaved: onRemote(s.sha) || existsSync(s.sessionDir),
-});
-
-describe('VM-2222 a run given up as lost while its node was cut off', () => {
+describe('a run given up as lost while its node was cut off (VM-2283)', () => {
   it('control: when the node process was restarted meanwhile, the next one salvages the work', async () => {
     const s = await lostRun();
     s.agent.stop();
@@ -246,7 +245,9 @@ describe('VM-2222 a run given up as lost while its node was cut off', () => {
     const s = await lostRun();
     cut = false;
     await until(() => !s.ex.activeRuns().includes(row.id), 8000, 'the master stopped the session');
-    await within(() => onRemote(s.sha), 1500);
-    expect(saved(s)).toEqual({ workSaved: true });
+    await until(() => !existsSync(s.sessionDir), 8000, 'salvaged');
+    expect(onRemote(s.sha)).toBe(true);
+    await until(() => db.repos.events.list({ type: 'run.salvaged' }).length === 1, 5000, 'the report');
+    expect(db.repos.runs.get(row.id)!.status).toBe('lost');
   });
 });

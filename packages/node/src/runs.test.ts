@@ -5179,7 +5179,7 @@ describe('salvage of lost runs after a node restart (VM-155)', () => {
       expect(salvaged).toEqual([
         expect.objectContaining({ run_id: RUN, pushed: [], kept: true, errors: [expect.stringContaining(why)] }),
       ]);
-      expect(logs.join('\n')).toMatch(new RegExp(`${why}.*; the session dir is kept for the next start`));
+      expect(logs.join('\n')).toMatch(new RegExp(`${why}.*; the session dir is kept for another try`));
       expect(logs.join('\n')).not.toContain('nothing to salvage');
       expect(order).not.toContain(`release ${RUN}`);
       expect(existsSync(stateFile())).toBe(true);

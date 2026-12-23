@@ -471,9 +471,12 @@ export class NodeRunDispatcher implements RunDispatcher {
     return this.opts.nodes.connected?.(nodeId) ?? false;
   }
 
-  async stop(run: Run, reason: string, kill = false): Promise<boolean> {
+  /** `salvage`: the run was given up already, the node saves its work like a lost run's (VM-2283). */
+  async stop(run: Run, reason: string, kill = false, salvage = false): Promise<boolean> {
     if (!run.node_id) return false;
-    return this.opts.nodes.stopRun(run.node_id, run.id, reason, kill).catch(() => false);
+    return this.opts.nodes
+      .stopRun(run.node_id, run.id, reason, kill, ...(salvage ? [false, true] : []))
+      .catch(() => false);
   }
 
   /**
@@ -730,7 +733,12 @@ export class NodeRunDispatcher implements RunDispatcher {
   /** `run.exit` from the run's node: final status, run tokens revoked. */
   onExit(nodeId: string, msg: NodeRunExitMessage): void {
     const run = this.opts.repos.runs.get(msg.run_id) as Run | undefined;
-    if (!run || run.node_id !== nodeId || ENDED_RUN_STATUSES.has(run.status)) return;
+    if (!run || run.node_id !== nodeId) return;
+    if (ENDED_RUN_STATUSES.has(run.status)) {
+      // Ended here while its node was away (a lost run is salvageable anyway); no exit of it was handled before.
+      if (msg.work_kept && run.status !== 'lost' && !run.resources_used) this.keepWork(run);
+      return;
+    }
     // A run waiting for its setup retry (VM-1744) already handled this attempt's exit: a repeated one changes nothing.
     if (run.status === 'queued' && run.stamps?.setup_retry?.next_at) return;
     // A stop this master asked for keeps its reason (`stopped by owner`; the node may say just "interrupted"). Only a
@@ -786,7 +794,12 @@ export class NodeRunDispatcher implements RunDispatcher {
         ...used,
       });
     }
-    const why = msg.git_errors?.length ? `${reason || msg.outcome}; git: ${msg.git_errors.join('; ')}` : reason;
+    if (msg.work_kept) this.keepWork(run);
+    const git = [
+      ...(msg.git_errors?.length ? [`git: ${msg.git_errors.join('; ')}`] : []),
+      ...(msg.work_kept ? ['the node keeps the work and tries to push it again'] : []),
+    ];
+    const why = git.length ? [reason || msg.outcome, ...git].join('; ') : reason;
     this.pushRefused(run, nodeId, msg.git_errors ?? []);
     if (run.lane_id && msg.changed_paths) this.laneWarning(run, msg.changed_paths);
     this.opts.tokens.revokeRunTokens(run.id);
@@ -838,6 +851,11 @@ export class NodeRunDispatcher implements RunDispatcher {
     // Merge what the node pushed into merge_to (task 52); conflicts become merge tasks.
     if (msg.branches && Object.keys(msg.branches).length > 0) this.mergeEnded(ended);
     if (msg.tool_failure) this.toolFailure(run, nodeId, msg.tool_failure);
+  }
+
+  /** The run's node may fetch git credentials for the ended run until its work is pushed ({@link RunSalvage}, VM-2283). */
+  private keepWork(run: Run): void {
+    this.opts.repos.runs.update(run.id, { stamps: { work_kept: { at: new Date(this.now()).toISOString() } } });
   }
 
   /**
@@ -955,9 +973,8 @@ export class NodeRunDispatcher implements RunDispatcher {
     for (const runId of live) {
       const run = this.opts.repos.runs.get(runId) as Run | undefined;
       if (run && ENDED_RUN_STATUSES.has(run.status)) {
-        void this.stop(run, `the master ended this run (${run.status}) while the node was unreachable`, true).catch(
-          () => false,
-        );
+        const why = `the master ended this run (${run.status}) while the node was unreachable`;
+        void this.stop(run, why, true, true).catch(() => false);
       }
     }
     for (const status of ['starting', 'running'] as const) {

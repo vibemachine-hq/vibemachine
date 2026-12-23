@@ -1224,7 +1224,7 @@ export class WorkspaceManager {
     branch: string,
     credentials?: GitCredentials,
     ssh?: SshCredentials,
-    opts: { imported?: boolean; timeoutMs?: number } = {},
+    opts: { imported?: boolean; timeoutMs?: number; to?: string } = {},
   ): Promise<void> {
     if (repo.role === 'reference') throw new GitError(`${repo.name}: reference repos are not pushed`);
     assertSafeName(slug, 'project slug');
@@ -1260,7 +1260,7 @@ export class WorkspaceManager {
           'push',
           '--quiet',
           repo.remote,
-          `refs/heads/${branch}:refs/heads/${branch}`,
+          `refs/heads/${branch}:refs/heads/${opts.to ?? branch}`,
         ],
         { env, ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}) },
       );
