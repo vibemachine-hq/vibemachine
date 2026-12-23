@@ -63,6 +63,7 @@ import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
 import { channelRow } from '../push/channel-rows.js';
+import { registryRowProblem } from '../registry/of-row.js';
 import { NOTIFY_SETTING_CHANNELS, type NotifySettingChannel } from './notify-channels-migration.js';
 import { looksSecret } from '../mcp/service.js';
 import { eventSettingProblems } from './git-poll.js';
@@ -1255,7 +1256,11 @@ export class IntegrationService {
     name: string,
     role: IntegrationRole,
     projectId: string | null,
-  ): { reason: 'unknown_reference' | 'not_allowed' | 'wrong_kind'; message: string; row?: IntegrationRow } | null {
+  ): {
+    reason: 'unknown_reference' | 'not_allowed' | 'wrong_kind' | 'incomplete';
+    message: string;
+    row?: IntegrationRow;
+  } | null {
     const row = this.find(name);
     const kind = INTEGRATION_ROLES[role].kind;
     if (!row) return { reason: 'unknown_reference', message: `unknown integration ${name}` };
@@ -1271,12 +1276,15 @@ export class IntegrationService {
       const slug = this.deps.repos.projects.get(projectId)?.slug ?? projectId;
       return { reason: 'not_allowed', message: `${row.name} is not allowed for project ${slug}`, row };
     }
-    return null;
+    // Refused here rather than at the first image (VM-2393).
+    const problem = role === 'registry' ? registryRowProblem(row) : null;
+    return problem ? { reason: 'incomplete', message: `${row.name} ${problem}`, row } : null;
   }
 
   /**
    * Checks role values a config patch adds (names already in the layer before are let through, like other references):
-   * 400 `unknown_reference`, `wrong_kind` or `not_allowed` (disabled, or not allowed for the project). The global layer
+   * 400 `unknown_reference`, `wrong_kind`, `incomplete` (a registry without an address, namespace or login) or
+   * `not_allowed` (disabled, or not allowed for the project). The global layer
    * is the default of every project, so only a project layer checks allowed projects.
    */
   checkRoles(before: JsonObject | null | undefined, next: JsonObject, projectId?: string): void {
