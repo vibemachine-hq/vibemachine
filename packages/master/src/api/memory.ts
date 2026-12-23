@@ -81,7 +81,9 @@ export function registerMemoryRoutes(
     }
   });
   registerRoute(api, routes.getProjectState, deps, ({ params }) => memory.state(project(params.id)));
-  registerRoute(api, routes.putProjectState, deps, ({ params, body, principal }) =>
-    memory.putState(project(params.id), body.body, who(principal)),
-  );
+  registerRoute(api, routes.putProjectState, deps, ({ params, body, principal, expectVersion }) => {
+    const p = project(params.id);
+    expectVersion(memory.state(p));
+    return memory.putState(p, body.body, who(principal));
+  });
 }

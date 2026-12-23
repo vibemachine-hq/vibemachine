@@ -717,7 +717,7 @@ sending for a missing file or one over the hard ceilings (files over 2 MB are st
 | PATCH/DELETE | /memory/:id | O C | `vibem memory set|rm` |
 | POST | /memory/:id/supersede `{ids}` → `{items: Memory[]}` (VM-1938: marks entries replaced by this one after it was added; `memory.write`, runs too; all or none: 400 another project or itself, 409 one already superseded or this one superseded) | O C R | `vibem memory supersede <new> <old>…` |
 | POST | /memory/:id/confirm → `Memory` (VM-1764; 409 superseded or stale for another reason) | O C R | `vibem memory confirm <id>` |
-| GET/PUT | /projects/:id/state | O C, R read | `vibem state [--set -\|file]` |
+| GET/PUT | /projects/:id/state → `{body, updated_at, version}` (VM-2576: `version` changes with every write but is no counter; PUT with `If-Match` answers 409 `version_conflict` with the current state when it changed) | O C, R read | `vibem state [--set -\|file] [--if-version N]` |
 | POST | /projects/:id/memory/prune `{kind, older_than_days?, stale?, dry_run?}` → `MemoryPruneResult` (VM-1926; dry run unless `dry_run: false`, destructive then: a controller gets `confirmation_required`) | O C | `vibem memory prune --kind K [--older-than D] [--stale] [--dry-run]` |
 | POST | /projects/:id/memory/export | O C | `vibem memory export` |
 
