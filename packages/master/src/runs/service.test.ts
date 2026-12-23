@@ -1023,7 +1023,11 @@ describe('waking a sleeping session whose node or account is unavailable (VM-959
     expect(blocker()).toBe('the login of account claude-main on its node was refused');
     mdb.repos.accounts.update(a.id, { node_states: {}, enabled: false } as never);
     expect(blocker()).toBe('its account claude-main is switched off');
-    // A removed account (its runs keep no account id) leaves nothing to check.
+    mdb.repos.accounts.update(a.id, { enabled: true } as never);
+    accounts.delete(mdb.repos.accounts.get(a.id)!, 'owner');
+    expect(blocker()).toBe('its account claude-main was removed');
+    mdb.repos.nodes.delete(pi.id);
+    expect(blocker()).toBe('its node was removed');
   });
 
   it('sessions asleep for 14 days end; a controller writes its summary first', async () => {

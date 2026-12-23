@@ -3385,7 +3385,10 @@ export async function buildApp({
         runSalvage?.onSalvaged(nodeId, msg);
       },
       unreachable: (node, minutes) => runDispatcher.onNodeUnreachable(node, minutes),
+      removed: (node) => runDispatcher.onNodeRemoved(node),
     };
+    // Runs an earlier master left behind when their node was removed (VM-2330).
+    app.addHook('onReady', async () => runDispatcher.endRunsWithoutNode());
   }
   // Scheduler (SPEC §7, task 48): only when enabled (server.ts, VIBEM_SCHEDULER) — test masters never start runs alone.
   let scheduler: Scheduler | undefined;
