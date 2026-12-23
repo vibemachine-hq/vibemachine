@@ -11,7 +11,7 @@ PORT=$1; DIR=$2; MODE=${3:-seed}
 rm -rf "$DIR"; mkdir -p "$DIR"
 [ "$MODE" = noseed ] || node "$WS/scripts/seed-ui.mjs" "$DIR" >/dev/null
 [ "$MODE" = bulk ] && node "$WS/docs/research/bug-hunt-2026-12-22-ui/seed-bulk.mjs" "$DIR"
-export VIBEM_DATA_DIR=$DIR VIBEM_ROLE=master VIBEM_SCHEDULER=0 VIBEM_LOG_LEVEL=warn VIBEM_NODE_LOST_AFTER_S=86400
+export VIBEM_DATA_DIR=$DIR VIBEM_ROLE=master VIBEM_SCHEDULER=${SCHED:-0} VIBEM_LOG_LEVEL=warn VIBEM_NODE_LOST_AFTER_S=86400
 export VIBEM_TESTING=1 VIBEM_TEST_FAKE_INTEGRATIONS=1
 [ "$MODE" = noseed ] || echo 'hunt-owner-password' | node "$WS/packages/master/dist/main.js" reset-password >/dev/null
 VIBEM_HOST=127.0.0.1 VIBEM_PORT=$PORT exec node "$WS/packages/master/dist/main.js"

@@ -2199,6 +2199,38 @@
    ],
    "repro": 2,
    "dup": ""
+  },
+  {
+   "id": "FL77",
+   "severity": "P3",
+   "title": "A pipeline run that waits for approval and its inbox card do not lead to each other: the run page has only Cancel, the card shows the pipeline and the run as raw ids without a link",
+   "screen": "Inbox > a pipeline approval; Pipelines > a pipeline > its run",
+   "steps": "1. A pipeline with 'Approval' on and a trigger (here a schedule). 2. When it fires, open Pipelines > the pipeline > Runs > the run. 3. Open the approval 'Run pipeline every-minute?' in the inbox.",
+   "expected": "The waiting run says that it waits for your approval and links to the card. The card names the pipeline and links to the pipeline and to the run, as every other entity value (rule of VM-2156 in DESIGN.md).",
+   "actual": "The run page shows the pill 'waiting approval' and one button, Cancel; it does not say who has to approve or where. The card says 'gate pipeline', 'by pipeline:01MAG650PXN3H44XJ3C0QFEM3C' and 'run 01MAG6FH4EEMEFEBQJ8G7HH7G1, started by trigger:schedule' as plain text. There is no link at all in the card, so the definition and the earlier runs have to be looked up by hand before approving.",
+   "cause": "packages/web/src/pages/InboxPage.tsx:2348 CreatedBy links only run:<id>, a pipeline:<id> is printed as it is; packages/master/src/pipelines/executor.ts:508 writes the run id as text into the context; packages/web/src/pages/pipelines/PipelineRuns.tsx has no row for a waiting approval (only 'started by the owner' has one).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/appr-item-desktop.png",
+    ".playwright-mcp/hunt/shots/appr-item-phone.png",
+    ".playwright-mcp/hunt/shots/pl-wait-desktop.png",
+    ".playwright-mcp/hunt/shots/pl-wait-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/InboxPage.tsx",
+    "packages/web/src/pages/pipelines/PipelineRuns.tsx",
+    "packages/master/src/pipelines/executor.ts"
+   ],
+   "dup": "VM-1252 (done) added the row for runs started by the owner; VM-2156 (done) made entity values links, this card was left out.",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
   }
  ],
  "suspicions": [
@@ -2217,10 +2249,6 @@
   {
    "title": "Phone board: while a card is held over the status chips, the lifted card covers the chips, so the target cannot be read",
    "why_unconfirmed": "Seen on one screenshot (390 dark); the drop itself was not finished on an allowed column."
-  },
-  {
-   "title": "Pipeline run page: a run that waits for approval shows only 'waiting approval' and Cancel, no link to the inbox item and no Approve",
-   "why_unconfirmed": "Seen once at 1280; whether a link belongs there was not looked up."
   },
   {
    "title": "Notification channel > 'Send these here' after Add may be refused with 'Stale version' when a setting changed meanwhile",

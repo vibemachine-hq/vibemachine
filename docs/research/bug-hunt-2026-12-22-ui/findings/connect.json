@@ -314,6 +314,35 @@
    ],
    "dup": "VM-2516 is the same class for git providers (missing scopes shown green).",
    "not_duplicate": "VM-2516 is about scopes of git providers; this is a missing setting of a tracker whose reason is dropped"
+  },
+  {
+   "id": "CO12",
+   "severity": "P3",
+   "title": "MCP server > Install on nodes: the button says 'Install queued' for ever, also when the job failed at once; with no node connected it is offered although it can only fail",
+   "screen": "Integrations > MCP > a server (/integrations/mcp)",
+   "steps": "1. A master whose only node is not connected. 2. Integrations > MCP, open 'fetch' (installed with uvx). 3. Press 'Install on nodes'. 4. Look at Activity > Jobs.",
+   "expected": "The drawer says that the install failed and why, or at least links to its job; without a connected node the button is disabled with the reason, as 'Check now' right below it is.",
+   "actual": "The button changes to 'Install queued' and stays so until the drawer is closed. The job mcp_install failed within a second with 'no node is connected'. Nothing in the drawer or the table says so; only the Jobs page does. 'Check now' in the same box is disabled with 'No node is connected'. With a connected node the outcome is not shown either (read in the code).",
+   "cause": "packages/web/src/pages/mcp/McpDrawer.tsx:149 and :473: the label is taken from install.isSuccess, which only means that the job was accepted (202); the job id of the answer is not used, and the button does not look at noNode.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/mcp-install-desktop.png",
+    ".playwright-mcp/hunt/shots/mcp-install-phone.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/mcp/McpDrawer.tsx"
+   ],
+   "dup": "VM-2709 is the state 'installing' in the tool lists, from another read; this is the button of the MCP drawer.",
+   "not_duplicate": "VM-2709 is about the tool lists of Settings > Tools; this is the MCP drawer's own button",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "repro": 2
   }
  ],
  "suspicions": [],

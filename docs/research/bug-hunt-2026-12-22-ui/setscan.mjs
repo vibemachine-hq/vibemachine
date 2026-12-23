@@ -69,6 +69,7 @@ for (; at < stop && Date.now() < end; at += Number(batch)) {
       console.log(`#${i} cannot change: ${String(err.message).split('\n')[0].slice(0, 100)}`);
     }
   }
+  if (kind === 'radio') await page.keyboard.press('Escape'); // the choice 'Custom' opens a popover
   await page.waitForTimeout(150);
   for (const d of done) d.set = await els.nth(d.i).evaluate(show).catch(() => null);
   const res = page.waitForResponse((r) => /\/(config|nodes)/.test(r.url()) && r.request().method() !== 'GET', { timeout: 6000 }).catch(() => null);

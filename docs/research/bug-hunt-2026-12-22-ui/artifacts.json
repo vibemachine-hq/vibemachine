@@ -457,5 +457,10 @@
  ".playwright-mcp/hunt/shots/mcp-vault-desktop.png": "01MAG5STS8ZVMTEYYFDZ3BE8JN",
  ".playwright-mcp/hunt/shots/vault-add-ZULU-phone.png": "01MAG5STXJPT0Q04SVB0ETN22Q",
  ".playwright-mcp/hunt/shots/dbl-milestone-desktop.png": "01MAG5V4GZX52W1E8WB0ZV4QSA",
- ".playwright-mcp/hunt/shots/dbl-milestone-phone.png": "01MAG5V4N8CP2VFAMAQ8KTSKJW"
+ ".playwright-mcp/hunt/shots/dbl-milestone-phone.png": "01MAG5V4N8CP2VFAMAQ8KTSKJW",
+ ".playwright-mcp/hunt/shots/mcp-install-desktop.png": "01MAG6NFNQ77R9NVN581JYT9JR",
+ ".playwright-mcp/hunt/shots/mcp-install-phone.png": "01MAG6NFV7KHP1XSFK8W343EG4",
+ ".playwright-mcp/hunt/shots/appr-item-desktop.png": "01MAG6NH6CDPCE3XTG1VMX859K",
+ ".playwright-mcp/hunt/shots/appr-item-phone.png": "01MAG6NHETBR4DQ4AYGPT11HWZ",
+ ".playwright-mcp/hunt/shots/pl-wait-desktop.png": "01MAG6NHQTA3NHF9D3PE93WRM4"
 }
