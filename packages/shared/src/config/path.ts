@@ -24,3 +24,14 @@ export function isExplicitNull(v: unknown): boolean {
     Object.keys(v).length === 1
   );
 }
+
+/**
+ * A stored value (a layer, or a part of one) as the merge patch that writes it as it is (VM-2246): its nulls mean "off"
+ * or "no limit", so they become {@link EXPLICIT_NULL}; a plain null in a patch would remove the key. Arrays replace as a
+ * whole and stay as they are. Only for values to store, not for keys a patch removes.
+ */
+export function storedAsPatch(value: unknown): unknown {
+  if (value === null) return { ...EXPLICIT_NULL };
+  if (typeof value !== 'object' || Array.isArray(value)) return value;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, storedAsPatch(v)]));
+}

@@ -4118,6 +4118,22 @@ export class RunExecutor {
       let ended: RuntimeExit;
       let continuations = 0;
       let interruptResumes = 0;
+      // The session goes on in a new process of the same spec, `stdin` as its first input and live input open again.
+      const resumeSession = async (
+        { runtime, spec, commandSpec }: NonNullable<typeof launched>,
+        sessionId: string,
+        stdin: string,
+      ): Promise<RuntimeHandle> => {
+        const { argv } = adapter.command({
+          ...commandSpec,
+          prompt: '',
+          images: undefined,
+          resumeSessionId: sessionId,
+        });
+        // The ended process's relay dir still says that its input is over: the new one gets a fresh dir (VM-2251).
+        if (spec.stdinRelay) await prepareStdinDir(spec.stdinRelay.dir);
+        return runtime.start({ ...spec, argv, stdin, stdinOpen: true });
+      };
       // The container's own clone step (VM-951): its markers become the run's workspace step, not transcript lines.
       const cloneStep = new CloneStepTracker((state, extra) => report('workspace', state, extra));
       for (;;) {
@@ -4208,19 +4224,8 @@ export class RunExecutor {
               `the session ended mid tool use (${oneLine(tally.error ?? 'interrupted').slice(0, 200)}): ` +
               `resuming it (${interruptResumes} of ${MAX_INTERRUPT_RESUMES})`,
           });
-          const resume = adapter.command({
-            ...launched.commandSpec,
-            prompt: '',
-            images: undefined,
-            resumeSessionId: threadId,
-          });
           try {
-            handle = await launched.runtime.start({
-              ...launched.spec,
-              argv: resume.argv,
-              stdin: message(INTERRUPTED_NOTE),
-              stdinOpen: true,
-            });
+            handle = await resumeSession(launched, threadId, message(INTERRUPTED_NOTE));
           } catch (err) {
             report('session', 'warn', {
               detail: `could not resume the interrupted session: ${err instanceof Error ? err.message : String(err)}`,
@@ -4259,19 +4264,9 @@ export class RunExecutor {
         report('session', 'info', {
           detail: `resuming the session for ${queued.length} steer message(s) that came after its input closed`,
         });
-        const resume = adapter.command({
-          ...launched.commandSpec,
-          prompt: '',
-          images: undefined,
-          resumeSessionId: threadId,
-        });
         try {
-          handle = await launched.runtime.start({
-            ...launched.spec,
-            argv: resume.argv,
-            stdin: queued.map((q) => write(q.message, q.images)).join(''),
-            stdinOpen: true,
-          });
+          const messages = queued.map((q) => write(q.message, q.images)).join('');
+          handle = await resumeSession(launched, threadId, messages);
         } catch (err) {
           // Not delivered: reported with the run's end below.
           entry.queuedSteers = [...queued, ...(entry.queuedSteers ?? [])];

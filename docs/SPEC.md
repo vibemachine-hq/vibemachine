@@ -5518,7 +5518,7 @@ creation by name optionally takes a template (controller picks one from the desc
 Implemented (task VM-777): `GET /templates` lists the built-ins (code, read-only) and custom templates (table
 `project_templates`, owner-only `POST /templates`, `DELETE /templates/:name`, save as template
 `POST /projects/:id/template`). A bundle holds workspace files, extra repos, config overrides and automations
-(the `.vibemachine/project.yaml` shapes of §17.25), starter milestones, project skills and prompts.
+(the `.vibemachine/project.yaml` shapes of §17.25, nulls included), starter milestones, project skills and prompts.
 `POST /projects {template}` (default `generic`; `default` stays its alias) seeds the workspace with the generic files
 overlaid by the template's, uses its repos when the request lists none, and then creates its skills, prompts, config,
 milestones and automations as the owner's (a template is the owner's own); a part that fails (e.g. an MCP
@@ -5635,7 +5635,7 @@ whose secret is not in the vault is `skipped` (the service refuses dangling name
 the settings again; one restricted to projects not here yet is created **disabled** with the projects that are; a
 global prompt with another body gets a new version; rows of a name that exists stay; pipelines arrive disabled; node
 settings apply to a joined node of that name (else `skipped`: join it, import again). The config merges into this
-master's (the archive wins per key) and is applied last, after the integrations it may name (notification
+master's (the archive wins per key; a stored null, "off" or "no limit", arrives as null, VM-2246) and is applied last, after the integrations it may name (notification
 channels); a refused config is a note (`config` is then empty), the rest stays imported. The dry run reports the same (config
 changes as `path: before → after`). Order on a fresh master: projects → secrets → settings (secrets find their
 projects by slug, integrations restricted to projects need them), then the settings again once the nodes joined;
@@ -5957,7 +5957,8 @@ milestones on, `milestones` (by key: `title`, `acceptance`, `order`; removing on
 next commit writes it back). The master keeps the last document both sides agreed on (`config_sync.base`, canonical
 JSON) and syncs every `git.poll_minutes`, a few seconds after a DB edit of these entities, after a run's merge and on
 `POST /projects/:id/config-sync`: only the file changed → validated (YAML, document schema, config validation) and
-applied in one transaction as new versions (config patch, entity changes; history and events with actor
+applied in one transaction as new versions (config patch: a key missing in the file is removed, a `null` in it is
+stored as "off" or "no limit", VM-2246; entity changes; history and events with actor
 `config-sync`, plus `config.synced`), then the normalised document is committed back if it differs; only the DB changed
 → committed; both changed → a `decision` inbox item (keep VibeMachine's / apply the file / leave it). Runs commit to the
 workspace repo, so a file edit carries a project controller's rights: changes to automations or owner-only
@@ -6155,7 +6156,8 @@ The owner can see **everything a run has started right now** and control it by h
   owner event adds "(queued: … delivered as its next input when it resumes)"). When the CLI exits with steers queued,
   no stop pending and a succeeded outcome, the node resumes the session instead of going to post-run: a new process
   in the same workspace and container spec with the provider's resume (Claude `--resume <session id>`) and the queued
-  messages as its stdin, live input open again (run-log `session` step "resuming the session for N steer message(s)…";
+  messages as its stdin, live input open again (with a stdin relay: a fresh io dir; a first message the relay does not
+  take fails the start, VM-2251) (run-log `session` step "resuming the session for N steer message(s)…";
   at most 10 per run). Steer is refused only once post-run started: 409 `post_run` "the session ended and post-run
   started (commit, push, merge)…". Steers still queued when the run ends otherwise (stopped, failed, limited) are
   reported: a run-log `session` warn step and an owner event `steer_not_delivered` per message. **VM-1774:** a work
