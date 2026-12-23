@@ -43,6 +43,7 @@ import { homedir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { RuntimeMount } from '@vibem/shared';
+import { pidReused, processIdentity } from '@vibem/shared/node';
 import { NIX_MOUNT, nixSessionPaths } from './nix.js';
 import { packageCacheEnv } from './package-caches.js';
 import { toolSessionEnv } from './tools.js';
@@ -614,6 +615,9 @@ export interface AccountLockInfo {
    * locks of older node versions.
    */
   incarnation?: string;
+  /** The boot and the start of the writing process (VM-2383): another process may have its pid now. Linux only. */
+  boot_id?: string;
+  pid_start?: string;
 }
 
 /** This node process's incarnation (VM-2034): its locks carry it; a lock with its pid but another one is stale. */
@@ -622,8 +626,8 @@ const PROCESS_INCARNATION = randomUUID();
 /**
  * Account locks of a node (SPEC §17.30): an exclusive lock file `locks/<account>.lock` (O_EXCL) names the holding
  * session and the node process (pid and incarnation). A lock of a process that is gone (node restart, crash) is stale
- * and taken over — also one with this process's pid from an earlier process (a restarted container, VM-2034), except a
- * session lease of a run kept for re-adoption (`adoptable`, VM-1661), which the re-adopting process takes over.
+ * and taken over — also one with this process's pid from an earlier process (a restarted container, VM-2034) and one
+ * whose pid another process got after a reboot (VM-2383), except a session lease of a run kept for re-adoption (`adoptable`, VM-1661), which the re-adopting process takes over.
  * `acquire` waits (polling, FIFO within this process) until the account is free or the timeout passes.
  * Sessions of one node may **share** a login (task 486, decision 66: the provider CLIs serialise their own token
  * refresh in the account dir, verified with parallel Codex sessions): a `session` lease is a file
@@ -825,7 +829,7 @@ export class AccountLocks {
 
   private info(holder: string): AccountLockInfo {
     const at = (this.opts.now?.() ?? new Date()).toISOString();
-    return { holder, pid: this.pid, at, incarnation: this.incarnation };
+    return { holder, pid: this.pid, at, incarnation: this.incarnation, ...processIdentity(this.pid) };
   }
 
   /** Written by this process (its pid and incarnation). */
@@ -834,12 +838,13 @@ export class AccountLocks {
   }
 
   /**
-   * Whether a lock's process still holds it (VM-2034): this process's own; another live pid; a run kept for
+   * Whether a lock's process still holds it (VM-2034): this process's own; another live pid that is still the
+   * writer's (VM-2383: ids are given out again after a reboot); a run kept for
    * re-adoption. This pid from another incarnation is a crashed predecessor in a restarted container: stale.
    */
   private live(info: AccountLockInfo): boolean {
     if (this.mine(info)) return true;
-    if (info.pid !== this.pid && this.alive(info.pid)) return true;
+    if (info.pid !== this.pid && this.alive(info.pid) && !pidReused(info.pid, info)) return true;
     return this.opts.adoptable?.(info.holder) === true;
   }
 

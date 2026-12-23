@@ -6490,3 +6490,13 @@ first one: a wait is often started again during the restart that ended the last 
 wait only at its timeout, but the note on stderr names the error at once. A 502 for which the master gives a
 `details.reason` (an integration that failed) is an answer and ends the wait as before. Single calls keep their two
 retries.
+
+### 2026-12-23 — A lock whose pid belongs to another process now is dead (VM-2383)
+
+After a power cut a leftover lock often names a pid that another boot service got, and the master refused to start until
+someone deleted the file. The master's lock has a heartbeat, so its silence decides, not the process: another boot id or
+10 minutes without a beat, and no beat while the new master watches for 25 s. The watching keeps a machine that wakes
+from sleep, or whose clock was just set, from losing its lock. The node's account locks have no heartbeat: they now
+record the boot id and the process's start (Linux), which need no clock. This adds to VM-2034, which left them out
+because they do not help with the process's own pid. On macOS, and for locks of older versions, the time of the lock is
+compared with the start of the process or the boot.
