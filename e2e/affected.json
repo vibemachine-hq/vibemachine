@@ -74,6 +74,7 @@
         "packages/web/src/pages/NodeSystemCard.tsx",
         "packages/web/src/pages/NodeLogsCard.tsx",
         "packages/web/src/pages/NodeHistoryCard.tsx",
+        "packages/web/src/pages/NodeFreeDisk.tsx",
         "packages/web/src/pages/NodeUpdateCard.tsx",
         "packages/web/src/pages/NodeDeployTargetsCard.tsx",
         "packages/web/src/pages/NodePackagesCard.tsx",

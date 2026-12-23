@@ -13,7 +13,6 @@ import type {
   DoctorState,
   Job,
   Node,
-  NodeDiskGcResult,
 } from '@vibem/shared';
 import { Check, Copy } from 'lucide-react';
 import { useState } from 'react';
@@ -22,10 +21,12 @@ import { useMe } from '../../auth/AuthGate.js';
 import { api, errorMessage } from '../../lib/api.js';
 import { useCopied } from '../../ui/clipboard.js';
 import { ErrorLine } from '../../ui/kit.js';
+import { nodeReports, useNodesQuery } from '../../ui/nodeDown.js';
 import { ExpertOnly } from '../../ui/simple.js';
 import { CredentialDialog } from '../AccountAdd.js';
 import { DeviceLoginDialog, loginCheckOutcome } from '../AccountLogins.js';
 import { Button, Dialog, INPUT } from '../controls.js';
+import { FreeDiskDialog } from '../NodeFreeDisk.js';
 import { AddNodeDialog } from '../provisions/AddNodeDialog.js';
 
 export const DOCTOR_KEY = ['doctor'] as const;
@@ -222,7 +223,7 @@ export function CheckActionDialog({ action, onClose }: { action: DialogAction; o
     case 'add_node':
       return <AddNodeDialog onClose={onClose} />;
     case 'free_disk':
-      return <FreeDiskDialog onClose={onClose} />;
+      return <FreeMasterDisk onClose={onClose} />;
   }
 }
 
@@ -260,51 +261,38 @@ function AccountActionDialog({
   );
 }
 
-const size = (mb: number) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`);
-
-/** What a clean-up would free or freed. */
-export function gcSummary(r: Pick<NodeDiskGcResult, 'dry_run' | 'items' | 'node_name'>): string {
-  const done = r.items.filter((i) => !i.error);
-  if (r.items.length === 0) return `Nothing to remove on ${r.node_name}: it is within its disk budget.`;
-  const freed = size(done.reduce((sum, i) => sum + i.freed_mb, 0));
-  const failed = r.items.length - done.length;
-  return (
-    `${r.dry_run ? 'Would free' : 'Freed'} ${freed} on ${r.node_name}` +
-    (failed ? `; ${failed} could not be removed` : '')
-  );
+/**
+ * Whose disk the self-test means: the node inside the master, else the only connected one; null when the owner has to
+ * say which node runs on the master's machine.
+ */
+export function masterDiskNode(ready: readonly Node[]): Node | null {
+  return ready.find((n) => n.role === 'master+node') ?? (ready.length === 1 ? ready[0]! : null);
 }
 
-/** `vibem node gc` in the UI: pick the node on the master's machine, see what would go, remove it. */
-function FreeDiskDialog({ onClose }: { onClose: () => void }) {
-  const nodes = useQuery({
-    queryKey: ['nodes', 'free-disk'],
-    queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } })).items as Node[],
-  });
-  const ready = (nodes.data ?? []).filter((n) => n.status === 'ready' || n.status === 'cordoned');
-  const [picked, setPicked] = useState<string | null>(null);
-  const id = picked ?? (ready.length === 1 ? ready[0]!.id : '');
-  const gc = useMutation({
-    mutationFn: (dry_run: boolean) =>
-      api.ops.nodeDiskGc({ params: { id }, body: { dry_run } }) as Promise<NodeDiskGcResult>,
-  });
-  const preview = gc.data?.dry_run ? gc.data : null;
-  const error = nodes.error ?? gc.error;
+/** `vibem node gc` in the UI: the node on the master's machine, then the node page's clean-up dialog (VM-2822). */
+function FreeMasterDisk({ onClose }: { onClose: () => void }) {
+  const nodes = useNodesQuery();
+  const ready = (nodes.data ?? []).filter((n) => nodeReports(n));
+  const [picked, setPicked] = useState('');
+  const [chosen, setChosen] = useState<Node | null>(null);
+  // Kept once open: the node list reloads after the clean-up.
+  const node = chosen ?? masterDiskNode(ready);
+  if (node && !chosen) setChosen(node);
+  if (node) return <FreeDiskDialog node={node} onClose={onClose} />;
   return (
     <Dialog
       title="Free disk space"
       onClose={onClose}
       actions={
         <>
-          <Button onClick={onClose}>{gc.data && !preview ? 'Done' : 'Cancel'}</Button>
-          {preview?.items.length ? (
-            <Button kind="danger" disabled={gc.isPending} onClick={() => gc.mutate(false)}>
-              {gc.isPending ? 'Removing…' : 'Remove'}
-            </Button>
-          ) : (
-            <Button kind="primary" disabled={!id || gc.isPending} onClick={() => gc.mutate(true)}>
-              {gc.isPending ? 'Looking…' : 'Show what can go'}
-            </Button>
-          )}
+          <Button onClick={onClose}>Cancel</Button>
+          <Button
+            kind="primary"
+            disabled={!picked}
+            onClick={() => setChosen(ready.find((n) => n.id === picked) ?? null)}
+          >
+            Show what can go
+          </Button>
         </>
       }
     >
@@ -312,16 +300,7 @@ function FreeDiskDialog({ onClose }: { onClose: () => void }) {
         <p>
           Removes old images, unused caches and archived workspaces of a node. Pick the node on the master’s machine.
         </p>
-        <select
-          aria-label="Node"
-          value={id}
-          disabled={gc.isPending}
-          onChange={(e) => {
-            setPicked(e.target.value);
-            gc.reset();
-          }}
-          className={INPUT}
-        >
+        <select aria-label="Node" value={picked} onChange={(e) => setPicked(e.target.value)} className={INPUT}>
           <option value="">
             {nodes.isPending ? 'Loading…' : ready.length ? 'Choose a node' : 'No connected node'}
           </option>
@@ -331,22 +310,7 @@ function FreeDiskDialog({ onClose }: { onClose: () => void }) {
             </option>
           ))}
         </select>
-        {error ? <ErrorLine>{errorMessage(error)}</ErrorLine> : null}
-        {gc.data ? (
-          <>
-            <p role="status" className="font-semibold text-tx">
-              {gcSummary(gc.data)}
-            </p>
-            <ul className="flex flex-col gap-1 text-[12px]">
-              {gc.data.items.map((i) => (
-                <li key={`${i.step}:${i.target}`} className="[overflow-wrap:anywhere]">
-                  {`${i.label} · ${size(i.freed_mb)}`}
-                  {i.error ? <span className="text-red">{` · ${i.error}`}</span> : null}
-                </li>
-              ))}
-            </ul>
-          </>
-        ) : null}
+        {nodes.error ? <ErrorLine>{errorMessage(nodes.error)}</ErrorLine> : null}
       </div>
     </Dialog>
   );

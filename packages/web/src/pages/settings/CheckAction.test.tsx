@@ -1,12 +1,12 @@
 // The fix of a self-test result as a control (VM-2820): button, link, command line, busy, refused and failed.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { DOCTOR_PAGES, type DoctorAction, type DoctorCheck } from '@vibem/shared';
+import { DOCTOR_PAGES, type DoctorAction, type DoctorCheck, type Node } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { ME_KEY } from '../../auth/AuthGate.js';
 import { UiModeProvider } from '../../ui/simple.js';
-import { actionControl, CheckActionView, gcSummary, NOT_ALLOWED } from './CheckAction.js';
+import { actionControl, CheckActionView, masterDiskNode, NOT_ALLOWED } from './CheckAction.js';
 import { CheckList } from './DiagnosticsSettings.js';
 
 const uncordon: DoctorAction = {
@@ -85,15 +85,11 @@ describe('self-test fix buttons', () => {
     expect(to({ kind: 'login', params: { account_id: 'A1', node_id: 'N1' } })).toMatchObject({ as: 'dialog' });
   });
 
-  it('what a clean-up would free, freed and could not remove', () => {
-    const item = (freed_mb: number, error?: string) =>
-      ({ step: 'images', target: String(freed_mb), label: 'x', freed_mb, ...(error ? { error } : {}) }) as never;
-    expect(gcSummary({ dry_run: true, node_name: 'pi5', items: [] })).toContain('Nothing to remove on pi5');
-    expect(gcSummary({ dry_run: true, node_name: 'pi5', items: [item(512), item(1024)] })).toBe(
-      'Would free 1.5 GB on pi5',
-    );
-    expect(gcSummary({ dry_run: false, node_name: 'pi5', items: [item(512), item(9, 'in use')] })).toBe(
-      'Freed 512 MB on pi5; 1 could not be removed',
-    );
+  it("whose disk is cleaned up: the master's own node, else the only one, else the owner picks (VM-2822)", () => {
+    const node = (id: string, role: 'master+node' | 'node') => ({ id, role }) as Node;
+    expect(masterDiskNode([node('A', 'node'), node('B', 'master+node')])?.id).toBe('B');
+    expect(masterDiskNode([node('A', 'node')])?.id).toBe('A');
+    expect(masterDiskNode([node('A', 'node'), node('B', 'node')])).toBeNull();
+    expect(masterDiskNode([])).toBeNull();
   });
 });
