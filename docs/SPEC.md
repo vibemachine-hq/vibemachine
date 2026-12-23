@@ -4935,17 +4935,19 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   copied database leaves `idempotency_keys` empty (short-lived replay state, task VM-325; the database maintenance
   copies too). A
   backup is written to `<name>.partial` and renamed when complete; afterwards all but the newest `backups.keep`
-  (default 7) are deleted (and partial ones older than a day). A `backup` job takes it: `POST /backup` /
-  `vibem backup`, and scheduled every `backups.interval_hours` (default 24, null = off) — checked hourly against the
-  newest backup's age, so restarts neither skip nor repeat one; `GET /backups` / `vibem backup ls` list them. Locally,
+  (default 7) are deleted (and `.partial` ones older than a day), backups of chosen parts counted apart (Retention with
+  parts, below). A `backup` job takes it: `POST /backup` / `vibem backup`, and scheduled every
+  `backups.interval_hours` (default 24, null = off) — checked hourly against the age of the newest backup that holds
+  every part a scheduled one would take now, so restarts neither skip nor repeat one; `GET /backups` /
+  `vibem backup ls` list them. Locally,
   `vibem-master backup [--to DIR]` writes one next to a running master. **Restore** = `vibem-master restore <backup
   dir> [--force]` on the stopped master (it takes the master locks, so a running master refuses it): it checks the
   manifest, the database's sha256 and `integrity_check` before changing anything, refuses a data dir that already
   holds state unless `--force` (then that state moves to `<data>/pre-restore-<stamp>/`), copies everything back
   (the in-process node keeps its tools and workspaces) and the next start applies pending migrations as usual. The
-  `backups.*` keys are owner-only. The doctor's `backups` check counts full backups and pre-migration copies in the
-  configured directory; with none yet it stays ok while the master is younger (since the owner setup) than its first
-  scheduled backup interval, so a new install has no backups warning on day one (VM-1854).
+  `backups.*` keys are owner-only. The doctor's `backups` check counts backups that hold the database and
+  pre-migration copies in the configured directory, and names how many lack it (VM-2384); with none yet it stays ok
+  while the master is younger (since the owner setup) than its first scheduled backup interval, so a new install has no backups warning on day one (VM-1854).
   **Parts** (VM-1530, manifest format 2): a backup may hold a subset of the parts `database` (with `doctor.json`),
   `vault_key`, `tls`, `git` (all repos, or chosen ones: then only `git/repos/<name>.git`, without the shared token
   file), `artifacts`, `transcripts`, `registry`, `node`. `POST /backup {parts?, repos?}` / `vibem backup --only
@@ -4960,6 +4962,11 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   database the current one stays), checks for clashes only with those parts, and says what the backup lacks (no
   database; no vault key: the secrets open only with the key they were written with). Format 1 backups (everything)
   restore as before.
+  **Retention with parts** (VM-2384): the newest `backups.keep` backups that hold every part of a scheduled one (as far
+  as the data dir has it; a pick of repos is not the `git` part) are kept and, counted apart, the newest `backups.keep`
+  others. The newest backup holding a part of the full or the scheduled selection also stays while no other kept one
+  has that part. So a backup of chosen parts neither delays a scheduled one nor pushes out what the master can be
+  restored from.
 - **Database maintenance** (task VM-461, part of the danger mode epic VM-457): repairs of the master's database
   through the running master instead of raw SQLite edits. `/admin/db/*` (API.md, next to `/backups`; `vibem admin
   db …`): a copy now (`POST /admin/db/backup`: `VACUUM INTO <backups dir>/<db file>.bak-<UTC stamp>`, consistent next

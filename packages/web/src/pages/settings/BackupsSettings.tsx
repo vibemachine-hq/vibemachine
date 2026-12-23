@@ -152,7 +152,8 @@ export function BackupsSettings({ rows, editing }: { rows: readonly ConfigRow[];
             <p className="border-b border-bd px-4 py-2 text-[12px] break-words text-tx2">
               <span className="block max-w-[72ch]">
                 {scheduleLine(data)} A backup holds the database, the vault key, the internal CA, the built-in git
-                repos, artifacts and transcripts; Back up now lets you pick the parts.
+                repos, artifacts and transcripts; Back up now lets you pick the parts. Backups of chosen parts are
+                counted apart: they do not delay a scheduled one or push out older full ones.
               </span>
             </p>
             <JobLine jobId={jobId} job={job.data ?? null} error={start.error ?? job.error} />
@@ -191,7 +192,7 @@ export function BackupsSettings({ rows, editing }: { rows: readonly ConfigRow[];
           />
         </Card>
       ) : null}
-      {!forbidden && data?.dir ? <RestoreCard path={data.items[0]?.path ?? null} dir={data.dir} /> : null}
+      {!forbidden && data?.dir ? <RestoreCard path={restorePath(data.items)} dir={data.dir} /> : null}
       <MoveMasterCard refused={forbidden ? 'Only the owner exports and imports the settings.' : null} />
       {choosing ? (
         <BackUpDialog
@@ -497,6 +498,11 @@ const Cmd = ({ children }: { children: string }) => (
   </pre>
 );
 
+/** The newest backup with the database: a copy of chosen parts without it does not bring the master back (VM-2384). */
+export function restorePath(items: readonly Pick<Backup, 'path' | 'parts'>[]): string | null {
+  return items.find((b) => b.parts.includes('database'))?.path ?? null;
+}
+
 /** How to restore: `vibem-master restore` on the stopped master (README "Backups"). */
 function RestoreCard({ path, dir }: { path: string | null; dir: string }) {
   const target = path ?? `${dir}/vibem-backup-<time>`;
@@ -509,7 +515,7 @@ function RestoreCard({ path, dir }: { path: string | null; dir: string }) {
           command, start it again. It checks the backup before changing anything; <code className={CODE}>--force</code>{' '}
           moves the current state aside (<code className={CODE}>pre-restore-&lt;time&gt;</code> in the data dir).
           Pending migrations run at the next start.
-          {path ? ' The commands use the newest backup.' : null}
+          {path ? ' The commands use the newest backup with the database.' : null}
         </p>
         <p className="text-tx">Docker Compose</p>
         <Cmd>{`docker compose --profile master stop master
