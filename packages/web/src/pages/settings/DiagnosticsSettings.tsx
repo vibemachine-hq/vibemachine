@@ -14,6 +14,7 @@ import { Button } from '../controls.js';
 import { DiagnoseButton } from './DiagnoseButton.js';
 import { CodeText } from '../../ui/CodeText.js';
 import { GitProxyCard } from './GitProxyCard.js';
+import { MASTER_LOG_ID, MasterLogCard } from './MasterLogCard.js';
 
 export const DOCTOR_KEY = ['doctor'] as const;
 
@@ -97,8 +98,13 @@ export function CheckList({ checks }: { checks: readonly DoctorCheck[] }) {
               </p>
             ) : null}
             {c.status === 'fail' ? (
-              <div className="mt-1.5">
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
                 <DiagnoseButton compact subject={{ kind: 'check', id: c.id, node_id: c.node_id }} />
+                {c.node_id === null ? (
+                  <a href={`#${MASTER_LOG_ID}`} className="text-[12px] text-blue hover:underline max-md:py-2">
+                    Master log
+                  </a>
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -118,14 +124,24 @@ function RunButton({ run, running }: { run: ReturnType<typeof useRunDoctor>; run
   );
 }
 
+/** The self-test report, then the master's log: it shows also when the self-test cannot be read. */
 export function DiagnosticsSettings() {
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <SelfTestReport />
+      <MasterLogCard />
+    </div>
+  );
+}
+
+function SelfTestReport() {
   const q = useDoctor();
   const run = useRunDoctor();
   if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
   if (!q.data) return <Note>Loading…</Note>;
   const { report, running } = q.data;
   return (
-    <div className="flex min-w-0 flex-col gap-3">
+    <>
       <Card>
         <div className="flex min-w-0 flex-wrap items-center gap-3 px-4 py-4">
           <div className="min-w-0 flex-1">
@@ -177,7 +193,7 @@ export function DiagnosticsSettings() {
             </Card>
           ))
         : null}
-    </div>
+    </>
   );
 }
 
