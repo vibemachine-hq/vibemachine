@@ -15,6 +15,57 @@ export const DOCTOR_TRIGGERS = ['manual', 'daily', 'upgrade', 'fix', 'first'] as
 export const DoctorTrigger = named('DoctorTrigger', z.enum(DOCTOR_TRIGGERS));
 export type DoctorTrigger = z.infer<typeof DoctorTrigger>;
 
+/** Pages an `open` action leads to (the web UI maps each to its address). */
+export const DOCTOR_PAGES = [
+  'git',
+  'automations',
+  'preview_dns',
+  'jobs_queued',
+  'jobs_running',
+  'node_tools',
+  'node_update',
+] as const;
+
+/**
+ * The fix of a self-test result as something a client can do (task VM-2820), so the web UI needs no parsing of the fix
+ * text: `kind` names the action, `params` what it acts on. Rights and confirmations are those of the routes it calls.
+ */
+const doctorAction = <K extends string, P extends z.ZodRawShape>(kind: K, params: P) =>
+  z.object({
+    kind: z.literal(kind),
+    params: z.object(params),
+    /** The fix in words, without the command: shown beside the button (null: the check's `fix` says it). */
+    text: z.string().nullable(),
+    /** The same as a `vibem` command line (`<…>` = to fill in), null when there is none. */
+    command: z.string().nullable(),
+  });
+
+export const DoctorAction = named(
+  'DoctorAction',
+  z.discriminatedUnion('kind', [
+    /** `POST /nodes/:id/uncordon`. */
+    doctorAction('uncordon', { node_id: z.string() }),
+    /** `DELETE /nodes/:id`, after its confirmation. */
+    doctorAction('remove_node', { node_id: z.string() }),
+    /** `POST /nodes/:id/gc` on a node the owner picks: a preview, then the removal. */
+    doctorAction('free_disk', {}),
+    /** `POST /backup`. */
+    doctorAction('backup', {}),
+    /** A join token for a node (Add node). */
+    doctorAction('add_node', {}),
+    /** `POST /accounts/:id/check-login`. */
+    doctorAction('check_login', { account_id: z.string() }),
+    /** `POST /accounts/:id/login` on `node_id`; null: the owner picks the node. */
+    doctorAction('login', { account_id: z.string(), node_id: z.string().nullable() }),
+    /** A new value for the account's vault credential. */
+    doctorAction('replace_credential', { account_id: z.string() }),
+    /** Only a link to the page where it is fixed. */
+    doctorAction('open', { page: z.enum(DOCTOR_PAGES), node_id: z.string().nullable() }),
+  ]),
+  'What a client can do about a self-test result (task VM-2820)',
+);
+export type DoctorAction = z.infer<typeof DoctorAction>;
+
 export const DoctorCheck = named(
   'DoctorCheck',
   z.object({
@@ -28,6 +79,8 @@ export const DoctorCheck = named(
     detail: z.string(),
     /** What the owner can do about a warn/fail (null when ok). */
     fix: z.string().nullable(),
+    /** The fix as an action (task VM-2820); absent when only the owner at the machine can do it. */
+    action: DoctorAction.optional(),
     /**
      * Set when this result is newer than the report it sits in (task VM-605): read by the health watch's last tick or
      * from the node's live status after the full self-test ran. Absent: the result is the report's own.

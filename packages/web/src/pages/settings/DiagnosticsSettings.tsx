@@ -6,17 +6,19 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { DoctorCheck, DoctorState, DoctorStatus } from '@vibem/shared';
 import { RefreshCw } from 'lucide-react';
+import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill, type Tone } from '../../ui/kit.js';
 import { Button } from '../controls.js';
+import { CheckAction, CheckActionDialog, checkAgain, DOCTOR_KEY, type DialogAction } from './CheckAction.js';
 import { DiagnoseButton } from './DiagnoseButton.js';
 import { CodeText } from '../../ui/CodeText.js';
 import { GitProxyCard } from './GitProxyCard.js';
 import { MASTER_LOG_ID, MasterLogCard } from './MasterLogCard.js';
 
-export const DOCTOR_KEY = ['doctor'] as const;
+export { DOCTOR_KEY };
 
 export function useDoctor() {
   return useQuery({
@@ -74,43 +76,63 @@ export function groupChecks(
 }
 
 export function CheckList({ checks }: { checks: readonly DoctorCheck[] }) {
+  const qc = useQueryClient();
+  const [dialog, setDialog] = useState<DialogAction | null>(null);
+  // The dialog may have fixed it: the self-test runs again (an error shows on the next Run now).
+  const again = useMutation({ mutationFn: () => checkAgain(qc) });
   return (
-    <ul className="divide-y divide-bd">
-      {sortedChecks(checks).map((c) => (
-        <li key={`${c.id}@${c.node_id ?? ''}`} className="flex min-w-0 items-start gap-3 px-4 py-2.5 text-[13px]">
-          <span className="flex w-9 shrink-0 justify-center">
-            <Pill tone={TONE[c.status]}>{c.status}</Pill>
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="font-[600] [overflow-wrap:anywhere]">{c.title}</p>
-            <p className="text-tx2 [overflow-wrap:anywhere]">
-              <CodeText text={c.detail} times />
-            </p>
-            {c.checked_at ? (
-              <p className="text-[11.5px] text-tx3" title={fullTime(c.checked_at)} data-testid="check-newer">
-                {`Updated ${ago(c.checked_at)}, after the last full self-test`}
+    <>
+      <ul className="divide-y divide-bd">
+        {sortedChecks(checks).map((c) => (
+          <li key={`${c.id}@${c.node_id ?? ''}`} className="flex min-w-0 items-start gap-3 px-4 py-2.5 text-[13px]">
+            <span className="flex w-9 shrink-0 justify-center">
+              <Pill tone={TONE[c.status]}>{c.status}</Pill>
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="font-[600] [overflow-wrap:anywhere]">{c.title}</p>
+              <p className="text-tx2 [overflow-wrap:anywhere]">
+                <CodeText text={c.detail} times />
               </p>
-            ) : null}
-            {c.status !== 'ok' && c.fix ? (
-              <p className="mt-1 text-tx [overflow-wrap:anywhere]">
-                <span className="text-tx3">Fix: </span>
-                <CodeText text={c.fix} times />
-              </p>
-            ) : null}
-            {c.status === 'fail' ? (
-              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-                <DiagnoseButton compact subject={{ kind: 'check', id: c.id, node_id: c.node_id }} />
-                {c.node_id === null ? (
-                  <a href={`#${MASTER_LOG_ID}`} className="text-[12px] text-blue hover:underline max-md:py-2">
-                    Master log
-                  </a>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-        </li>
-      ))}
-    </ul>
+              {c.checked_at ? (
+                <p className="text-[11.5px] text-tx3" title={fullTime(c.checked_at)} data-testid="check-newer">
+                  {`Updated ${ago(c.checked_at)}, after the last full self-test`}
+                </p>
+              ) : null}
+              {c.status !== 'ok' && c.fix ? (
+                <p className="mt-1 text-tx [overflow-wrap:anywhere]">
+                  <span className="text-tx3">Fix: </span>
+                  <CodeText text={c.action?.text ?? c.fix} times />
+                </p>
+              ) : c.status === 'ok' && c.action?.text ? (
+                <p className="mt-1 text-tx2 [overflow-wrap:anywhere]">{c.action.text}</p>
+              ) : null}
+              {c.action ? <CheckAction check={c} onDialog={setDialog} /> : null}
+              {c.status === 'fail' ? (
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <DiagnoseButton compact subject={{ kind: 'check', id: c.id, node_id: c.node_id }} />
+                  {c.node_id === null ? (
+                    <a href={`#${MASTER_LOG_ID}`} className="text-[12px] text-blue hover:underline max-md:py-2">
+                      Master log
+                    </a>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          </li>
+        ))}
+      </ul>
+      {again.isPending ? <Note>Checking again…</Note> : null}
+      {again.error ? <Note tone="red">{errorMessage(again.error)}</Note> : null}
+      {dialog ? (
+        <CheckActionDialog
+          action={dialog}
+          onClose={() => {
+            setDialog(null);
+            again.mutate();
+          }}
+        />
+      ) : null}
+    </>
   );
 }
 
