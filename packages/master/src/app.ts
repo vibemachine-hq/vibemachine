@@ -4282,6 +4282,9 @@ export async function buildApp({
 
   await app.register(
     async (api) => {
+      // The pipeline executor, late-bound: a deleted pipeline's active runs are cancelled (VM-2100), and so is the run
+      // of a cancelled `pipeline_run` job (VM-2240).
+      const pipelineRunRef: { current?: PipelineRunService } = {};
       // Registered vault values never reach stored text (tasks, memory, inbox, summaries…): an agent that read a secret
       // from its env and wrote it into a task must not publish it to every token of the project (task 246). Exact
       // values only; the secrets and auth routes take values/passwords by design.
@@ -5132,8 +5135,6 @@ export async function buildApp({
         // Pipelines (SPEC §17.45, task VM-987): definitions, validation and the dry-run; the executor is VM-988.
         // Step targets (VM-848): node (script.run on a node), ssh and http from the master; tests pass fakes.
         let stepTargets: PipelineTargets = {};
-        // The executor, late-bound (it needs this service): a deleted pipeline's active runs are cancelled (VM-2100).
-        const pipelineRunRef: { current?: PipelineRunService } = {};
         const pipelines = new PipelineService({
           repos: db.repos,
           targets: () => stepTargets,
@@ -6430,7 +6431,15 @@ export async function buildApp({
         });
       }
       if (db && mcpService) registerMcpRoutes(api, { repos: db.repos }, mcpService, jobs);
-      if (db && jobs) registerJobRoutes(api, { repos: db.repos }, jobs, backups, (e) => bus?.publish(e));
+      if (db && jobs)
+        registerJobRoutes(
+          api,
+          { repos: db.repos },
+          jobs,
+          backups,
+          (e) => bus?.publish(e),
+          () => pipelineRunRef.current,
+        );
       // Waits (task VM-809): the MCP wait_for tool and API clients without their own polling loop.
       if (db) registerWaitRoutes(api, { repos: db.repos });
       if (db && dbMaintenance) registerDbMaintenanceRoutes(api, { repos: db.repos }, dbMaintenance);
