@@ -175,6 +175,12 @@ export const Repo = named(
      */
     provider_access: z.boolean(),
     /**
+     * Read-only (VM-2270). The remote was set by the owner or provisioned; integration calls and pipeline git steps
+     * act only on such repos. False for a remote a controller added, until the owner sets it again. Absent from an
+     * older master.
+     */
+    remote_trusted: z.boolean().optional(),
+    /**
      * Only in the answer of an add or change (task VM-69): what the remote lacks — `remote_empty` (no branches yet:
      * the first run starts without history and its merge creates the branch) or `branch_missing` (the default or merge
      * branch does not exist there). Never stored. `credential_dropped` (VM-1380): the change moved the remote to

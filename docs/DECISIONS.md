@@ -6244,6 +6244,13 @@ the salvage of VM-2274. A node can run for weeks, so waiting for its next start 
 closed: the node tries again after a minute, which also covers a container that died before the commit, and then every
 hour. The close still succeeds for the owner; the inbox item says what is not saved yet.
 
+### 2026-12-23 — Integrations act only on repos whose remote the owner set (VM-2270)
+
+`provider_access` covers the project's own git provider. For another integration named by a role, `repos.remote_trusted`
+records that the owner set the remote, and the integration's provider is asked whether it hosts it: one more request per
+call. Existing repos are trusted where the activity log or the project's creator shows that the owner set the remote; the
+others work again once the owner sets the same remote, with the command the refusal names.
+
 ### 2026-12-23 — The node reads session worktrees through its own git dir (VM-2255)
 
 The file browser and the prompt context run git on a session worktree with a temporary git dir the node writes: its own

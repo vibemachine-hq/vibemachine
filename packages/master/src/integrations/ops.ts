@@ -39,6 +39,7 @@ import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { CI_TAIL_DEFAULT, CI_TAIL_MAX, readCiLogs } from '../git/ci-logs.js';
 import { ciResultTrust, protectedRefs, type CiTrust } from '../git/ci-trust.js';
+import { normalizeRemote, providerRepoName } from '../git/protect.js';
 import { remoteName } from '../git/provider-sync.js';
 import type { IntegrationService } from './service.js';
 
@@ -670,41 +671,100 @@ export class IntegrationOpsService {
     return out;
   }
 
+  /** The integration's git provider with its credential on the master; undefined when it has none. */
+  private async gitOf(row: IntegrationRow): Promise<{ git: GitProvider; cfg?: IntegrationConfig } | undefined> {
+    const legacy = this.legacyGit(row);
+    if (legacy) return { git: legacy };
+    const facet = this.deps.integrations.adapter(row.provider)?.facets?.git;
+    if (!facet) return undefined;
+    await this.deps.integrations.prepare(row);
+    const cfg = this.deps.integrations.adapterConfig(row);
+    return { git: facet(cfg), cfg };
+  }
+
+  /**
+   * The name at the provider of a project's repo that calls on the integration may act on, else null (VM-2270). Two
+   * things must hold. The owner stands behind the remote: `provider_access` on the project's own git provider,
+   * `remote_trusted` on any other integration. And the integration hosts exactly this remote: host, owner and name, not
+   * just the last path segment, which the provider would look up under its own owner. `provider_access` says both; for
+   * another integration its provider is asked. A provider that cannot answer throws (502).
+   */
+  async hostedName(row: IntegrationRow, projectId: string, repo: Repo): Promise<string | null> {
+    const name = remoteName(repo);
+    if (!name) return null;
+    if (row.migrated_table === 'git_providers' && row.migrated_key === this.deps.projectGitName?.(projectId)) {
+      return repo.provider_access ? name : null;
+    }
+    if (!repo.remote_trusted) return null;
+    let cfg: IntegrationConfig | undefined;
+    try {
+      const found = await this.gitOf(row);
+      cfg = found?.cfg;
+      if (found?.git.capabilities.repos) return await providerRepoName(found.git, repo.remote);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new HttpError(502, 'unavailable', this.deps.integrations.scrubFor(msg, cfg, ERROR_MAX), {
+        reason: 'integration_failed',
+      });
+    }
+    // An adapter without a git provider to ask: the remote must be below the integration's address (and its owner).
+    const base = row.url ? normalizeRemote(row.url) : null;
+    const remote = normalizeRemote(repo.remote);
+    if (!base || !remote || base.host !== remote.host || base.port !== remote.port) return null;
+    const owner = typeof row.settings.owner === 'string' ? row.settings.owner.toLowerCase() : null;
+    const prefix = base.path ? `${base.path}/` : '';
+    if (!remote.path.startsWith(prefix)) return null;
+    const parent = remote.path.slice(prefix.length).split('/').slice(0, -1).join('/');
+    return !owner || parent === owner ? name : null;
+  }
+
   /** `target: repo`: the project's repo (by name or id) hosted on this integration → its name at the provider. */
-  private target(row: IntegrationRow, op: IntegrationOpDef, args: Record<string, unknown>, projectId: string | null) {
+  private async target(
+    row: IntegrationRow,
+    op: IntegrationOpDef,
+    args: Record<string, unknown>,
+    projectId: string | null,
+  ) {
     if (op.target !== 'repo') return { target: {}, label: null, record: undefined };
     if (!projectId) {
       throw HttpError.badRequest(`${op.name} acts on a project's repo: give the project`, { field: 'project' });
     }
     const repos = this.deps.repos.repos.list(projectId);
-    const base = row.url?.replace(/\/+$/, '').toLowerCase();
-    const hosted = (r: (typeof repos)[number]) =>
-      !!remoteName(r) && (!base || r.remote.toLowerCase().startsWith(`${base}/`));
-    let repo: (typeof repos)[number] | undefined;
     if (args.repo === undefined) {
       // VM-1056: without a repo, the project's only non-reference repo on this integration, else its workspace repo.
-      const here = repos.filter((r) => hosted(r) && r.role !== 'reference');
-      repo = here.length === 1 ? here[0] : here.find((r) => r.role === 'workspace');
-      if (!repo) {
+      const here: { repo: Repo; name: string }[] = [];
+      for (const repo of repos.filter((r) => r.role !== 'reference')) {
+        const name = await this.hostedName(row, projectId, repo);
+        if (name) here.push({ repo, name });
+      }
+      const found = here.length === 1 ? here[0] : here.find((r) => r.repo.role === 'workspace');
+      if (!found) {
         throw HttpError.badRequest(
           here.length
-            ? `${op.name} needs arg repo: one of ${here.map((r) => r.name).join(', ')}`
+            ? `${op.name} needs arg repo: one of ${here.map((r) => r.repo.name).join(', ')}`
             : `the project has no repo on integration ${row.name}`,
           { field: 'args.repo' },
         );
       }
-    } else {
-      const ref = String(args.repo);
-      repo = repos.find((r) => r.name === ref || r.id === ref);
-      if (!repo) {
-        throw HttpError.badRequest(`repo ${ref} is not a repo of the project`, { reason: 'not_project_resource' });
-      }
+      return { target: { repo: found.name }, label: found.repo.name, record: found.repo };
     }
-    const name = remoteName(repo);
-    if (!name || !hosted(repo)) {
-      throw HttpError.badRequest(`repo ${repo.name} is not hosted on integration ${row.name}`, {
-        reason: 'not_project_resource',
-      });
+    const ref = String(args.repo);
+    const repo = repos.find((r) => r.name === ref || r.id === ref);
+    if (!repo) {
+      throw HttpError.badRequest(`repo ${ref} is not a repo of the project`, { reason: 'not_project_resource' });
+    }
+    const name = await this.hostedName(row, projectId, repo);
+    if (!name) {
+      const confirm = !repo.remote_trusted && remoteName(repo);
+      throw HttpError.badRequest(
+        confirm
+          ? `the remote of repo ${repo.name} was not set by the owner: integration ${row.name} does not act on it`
+          : `repo ${repo.name} is not hosted on integration ${row.name}`,
+        {
+          reason: 'not_project_resource',
+          ...(confirm ? { hint: `the owner sets it with vibem repo set ${repo.name} --remote ${repo.remote}` } : {}),
+        },
+      );
     }
     delete args.repo;
     return { target: { repo: name }, label: repo.name, record: repo };
@@ -730,21 +790,15 @@ export class IntegrationOpsService {
     }
     if (!row.kinds.includes('git')) throw HttpError.badRequest(`integration ${row.name} is not a git integration`);
     const args: Record<string, unknown> = opts.repo === undefined ? {} : { repo: opts.repo };
-    const { target, label } = this.target(
+    const { target, label } = await this.target(
       row,
       { name: 'a git step', target: 'repo' } as IntegrationOpDef,
       args,
       projectId,
     );
-    let git = this.legacyGit(row);
-    let cfg: IntegrationConfig | undefined;
-    if (!git) {
-      const facet = this.deps.integrations.adapter(row.provider)?.facets?.git;
-      if (!facet) throw HttpError.badRequest(`integration ${row.name} (${row.provider}) has no git provider`);
-      await this.deps.integrations.prepare(row);
-      cfg = this.deps.integrations.adapterConfig(row);
-      git = facet(cfg);
-    }
+    const found = await this.gitOf(row);
+    if (!found) throw HttpError.badRequest(`integration ${row.name} (${row.provider}) has no git provider`);
+    const { git, cfg } = found;
     return {
       integration: row.name,
       repo: target.repo!,
@@ -786,7 +840,7 @@ export class IntegrationOpsService {
       entry.untrusted = op.untrusted ?? true;
       this.allowed(caller, op.write, projectId, { throws: true });
       const args = this.args(op, body.args ?? {});
-      const { target, label, record } = this.target(row, op, args, projectId);
+      const { target, label, record } = await this.target(row, op, args, projectId);
       entry.target = label;
       try {
         await this.deps.integrations.prepare(row); // external secret refs (VM-852)
