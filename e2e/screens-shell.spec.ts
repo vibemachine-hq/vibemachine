@@ -1053,7 +1053,7 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
       await page.getByRole('button', { name: /^View:/ }).click();
       await check(page, w, info, 'dialog-board-view', sw(2));
     } else {
-      await page.getByRole('button', { name: 'Board', exact: true }).click();
+      await page.getByRole('button', { name: 'View', exact: true }).click();
       await check(page, w, info, 'dialog-board-settings', sw(2));
     }
     await page.keyboard.press('Escape');
@@ -1156,7 +1156,7 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
       await settle(page);
       // Phones (VM-1628): the View sheet is a modal bottom sheet over the tab bar, so only the screen bounds it.
       const name = phone ? 'View' : 'Board settings';
-      await page.getByRole('button', phone ? { name: /^View:/ } : { name: 'Board', exact: true }).click();
+      await page.getByRole('button', phone ? { name: /^View:/ } : { name: 'View', exact: true }).click();
       const dialog = page.getByRole('dialog', { name });
       await expect(dialog).toBeVisible();
       const fits = async (shot: string, whole = true) => {

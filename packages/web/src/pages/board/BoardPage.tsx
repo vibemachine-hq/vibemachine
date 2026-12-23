@@ -645,7 +645,8 @@ function useDismiss(open: boolean, close: () => void, root: RefObject<HTMLElemen
 /**
  * The board toolbar, one row (VM-1441): view switch · search · Filters (with the count of active ones) · task count ·
  * Board settings · + Task. The filter selects and toggles live in the Filters popover; the active ones show as
- * removable chips under the row (`FilterChips`). Phones: a full-width view switch, then search with icon buttons.
+ * removable chips under the row (`FilterChips`). The search keeps 180 px (VM-2746): below 1280 px the count goes (the
+ * columns show it), below 900 px Filters and View are icons, and a row still too narrow wraps. Phones: a full-width view switch, then search with icon buttons.
  */
 function Toolbar({
   lanes,
@@ -758,42 +759,45 @@ function Toolbar({
           fill
         />
       </div>
-      <label className="relative flex min-w-0 flex-1 items-center sm:max-w-[280px]">
-        <Search size={14} className="pointer-events-none absolute left-2.5 text-tx3" aria-hidden="true" />
-        <input
-          type="search"
-          aria-label="Search tasks"
-          placeholder="Search key, title, text"
-          value={filter.q}
-          onChange={(e) => set('q', e.target.value)}
-          className="h-8 w-full rounded-md border border-bd bg-s1 pr-2 pl-8 text-[12px] text-tx placeholder:text-tx3 max-md:h-10 max-md:pr-20"
+      {/* One group: it wraps as a whole, so no button ends up alone at the left of a second row. */}
+      <div className="flex min-w-min flex-1 items-center gap-2">
+        <label className="relative flex min-w-[180px] flex-[99_1_0%] items-center min-[900px]:max-w-[280px]">
+          <Search size={14} className="pointer-events-none absolute left-2.5 text-tx3" aria-hidden="true" />
+          <input
+            type="search"
+            aria-label="Search tasks"
+            placeholder="Search key, title, text"
+            value={filter.q}
+            onChange={(e) => set('q', e.target.value)}
+            className="h-8 w-full rounded-md border border-bd bg-s1 pr-2 pl-8 text-[12px] text-tx placeholder:text-tx3 max-md:h-10 max-md:pr-20"
+          />
+          {/* Phones: the count sits inside the search box, so the row keeps its icon buttons (VM-424, VM-1441). */}
+          <span className="pointer-events-none absolute right-2.5 text-[12px] text-tx3 md:hidden" aria-hidden="true">
+            {countText}
+          </span>
+        </label>
+        <FiltersButton
+          filter={filter}
+          set={set}
+          clear={clear}
+          milestones={milestones}
+          labels={labels}
+          cycles={cycles}
+          stuck={stuck}
         />
-        {/* Phones: the count sits inside the search box, so the row keeps its icon buttons (VM-424, VM-1441). */}
-        <span className="pointer-events-none absolute right-2.5 text-[12px] text-tx3 md:hidden" aria-hidden="true">
-          {countText}
-        </span>
-      </label>
-      <FiltersButton
-        filter={filter}
-        set={set}
-        clear={clear}
-        milestones={milestones}
-        labels={labels}
-        cycles={cycles}
-        stuck={stuck}
-      />
-      <span className="text-[12px] whitespace-nowrap text-tx3 max-md:sr-only">{countText}</span>
-      <span className="grow max-md:hidden" />
-      {view === 'kanban' && !simple ? <BoardSettings prefs={prefs} setPrefs={setPrefs} /> : null}
-      <button
-        type="button"
-        onClick={onNew}
-        title="New task"
-        className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 max-md:size-10 max-md:px-0"
-      >
-        <Plus size={14} aria-hidden="true" />
-        <span className="max-md:sr-only">Task</span>
-      </button>
+        <span className="text-[12px] whitespace-nowrap text-tx3 max-xl:sr-only">{countText}</span>
+        <span className="grow max-[900px]:hidden" />
+        {view === 'kanban' && !simple ? <BoardSettings prefs={prefs} setPrefs={setPrefs} /> : null}
+        <button
+          type="button"
+          onClick={onNew}
+          title="New task"
+          className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 max-md:size-10 max-md:px-0"
+        >
+          <Plus size={14} aria-hidden="true" />
+          <span className="max-md:sr-only">Task</span>
+        </button>
+      </div>
     </div>
   );
 }
@@ -836,12 +840,12 @@ function FiltersButton({
         aria-controls="board-filters"
         onClick={() => setOpen(!open)}
         title="Filters"
-        className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[12px] hover:bg-s2 max-md:h-11 max-md:min-w-11 max-md:justify-center ${
+        className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[12px] hover:bg-s2 max-[900px]:min-w-8 max-[900px]:justify-center max-[900px]:px-2 max-md:h-11 max-md:min-w-11 ${
           active ? 'border-ac text-tx' : 'border-bd text-tx2'
         }`}
       >
         <Filter size={14} aria-hidden="true" />
-        <span className="max-md:sr-only">Filters</span>
+        <span className="max-[900px]:sr-only">Filters</span>
         {active ? <span className="font-mono text-tx3">{active}</span> : null}
       </button>
       {/* z-[45]: above the task drawer (z-40, VM-2097), which hid half of the filters while a task was open. */}
@@ -852,7 +856,9 @@ function FiltersButton({
           aria-label="Filters"
           style={sheet}
           className={`z-[45] flex flex-col gap-3 rounded-lg border border-bd bg-s1 p-3 shadow-xl ${
-            isPhone ? 'fixed inset-x-3 overflow-y-auto overscroll-contain' : 'absolute left-0 mt-1 w-72'
+            isPhone
+              ? 'fixed inset-x-3 overflow-y-auto overscroll-contain'
+              : 'absolute left-0 mt-1 w-72 max-xl:right-0 max-xl:left-auto'
           }`}
         >
           <FiltersPanel
@@ -1253,10 +1259,10 @@ function BoardSettings({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (p: B
         aria-expanded={open}
         onClick={() => setOpen(!open)}
         title="Board settings"
-        className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-bd px-2.5 text-[12px] text-tx2 hover:bg-s2 max-md:size-10 max-md:px-0"
+        className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-bd px-2.5 text-[12px] text-tx2 hover:bg-s2 max-[900px]:w-8 max-[900px]:px-0"
       >
         <SlidersHorizontal size={14} aria-hidden="true" />
-        <span className="max-md:sr-only">Board</span>
+        <span className="max-[900px]:sr-only">View</span>
       </button>
       {open ? (
         <div
