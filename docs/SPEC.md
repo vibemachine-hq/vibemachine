@@ -2978,7 +2978,8 @@ dev|test|merge] [--global]`.
   project (all projects for the cap) are stopped, event `budget.exceeded`, one `limit` item per hold (options `wait`,
   default, and `continue`), and the scheduler skips the project until the rolling 24 h spend falls below the budget
   (the hold end is the time the oldest spend leaves the window). Answering `continue` allows runs for 24 h; dismissing
-  the item lifts that hold (more spend that moves the hold end is a new hold); raising/removing the budget ends it.
+  the item lifts that hold (more spend that moves the hold end is a new hold); raising/removing the budget ends it,
+  and setting it back holds again with a new item (VM-2428).
   A manual `vibem run start` during a hold gets 409 `{reason: budget_exceeded}` with the hold end.
 - **Task cost** (VM-1748, `packages/master/src/usage/task-costs.ts`): a task's cost is its share of every work run
   (not controller/chat) that took it, all time: the run's cost split equally among the tasks the run took (the split
@@ -3255,6 +3256,14 @@ dev|test|merge] [--global]`.
   `git_errors` / reason and the push-on-demand result; the master raises one `health` item per run
   (`push-refused:<run>`, linked to the run's tasks) and appends the same lines to each of the run's task handoffs.
   The gate's `files` step (VM-678) catches the same earlier; this guard covers runs that commit without the gate.
+  **Git LFS (task VM-2410):** a commit holds only a pointer to a file kept in Git LFS, and the node never runs the hook
+  that uploads the contents. The import of the run branch therefore also takes the plain files of the session's
+  `.git/lfs/objects` into the staging repo, and before the branch is pushed the node uploads what the new commits point
+  to (`git lfs push`, to the repo's own server with the node's credentials). When it cannot, the push of that repo is
+  refused like above (`push refused: the contents of <files> (Git LFS) are not on the remote: <why>`): git-lfs is not
+  installed on the node (the image has it), the server takes no LFS files or lacks contents the session does not have
+  either, `.lfsconfig` names another server, or the repo is pushed through the master's git proxy (SSH remotes, GitHub
+  Apps), which serves no LFS. A pointer the remote's history already has is no reason to refuse.
 - Push to remotes not in `push_allow` is impossible from runs; publishing is a gated action: the agent files an
   approval, the owner approves, then a privileged master job performs it. Task 53: `vibem approve-request <gate>` (gate from
   config `gates`) waits for the answer — exit 0 only when approved; the agent performs gates without a hook itself
@@ -7615,7 +7624,8 @@ update dependencies", "every Monday at 9 ask me for the weekly review".
   project schedule. Every fire publishes `schedule.fired` (`data.schedule {id, name, cron, action}`), so automation
   rules (§17.11) add scripts or webhooks on top: `when: {events: ["schedule.fired"], if: {"data.schedule.name": "nightly"}}`.
 - **Firing**: the master ticks every 30 s and fires each enabled schedule whose `next_run_at` passed **once** — fires
-  missed while it was down collapse into one catch-up fire — then moves `next_run_at` to the next time after now. The
+  missed while it was down collapse into one catch-up fire — then moves `next_run_at` to the next time after now. A
+  slow action does not hold up the others: the next tick fires them, each still once (VM-2402). The
   action runs as actor `schedule:<id>`; the outcome is kept on the schedule (`last_run_at`, `last_status`
   succeeded/failed/skipped, `last_error`). A failure publishes `schedule.failed` and keeps one open, non-blocking inbox
   item per schedule ("Schedule x failed (n times)"), resolved by its next success. A project that is done, archived

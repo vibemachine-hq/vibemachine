@@ -30,6 +30,9 @@ const DAY_MS = 24 * 3_600_000;
 const OVERRIDE_MS = DAY_MS;
 /** `<!-- vibem-budget:<kind>|<key>|<hold end> -->` in the item context (key: run id, project id, '' = cluster). */
 const MARKER = /<!-- vibem-budget:(run|project|global)\|([^|]*)\|(\S*) -->/;
+/** On an item the monitor resolved itself because the hold ended (VM-2428): nobody dismissed that hold. */
+const LIFTED = '<!-- vibem-budget-lifted -->';
+const lifted = (item: InboxItem) => item.context.includes(LIFTED);
 const ACTIVE = new Set(['queued', 'starting', 'running']);
 
 export type BudgetScope = 'project' | 'global';
@@ -130,13 +133,14 @@ export class BudgetMonitor {
   /**
    * Whether the owner lifted the hold of a scope: answered `continue` (runs allowed for 24 h from the answer) or
    * dismissed the item without an answer (lifts the hold it reported; spend that pushes the hold further is a new one).
+   * An item the monitor resolved itself (the budget was higher or off for a while) lifts nothing (VM-2428).
    */
   private overridden(kind: BudgetScope, key: string, projectId: string | null, until: number): boolean {
     const latest = this.items(kind, key, projectId)[0];
     if (!latest) return false;
     const { item } = latest;
     if (item.answer?.option === 'continue') return this.now < Date.parse(item.answer.at) + OVERRIDE_MS;
-    if (item.status === 'resolved' && !item.answer) return until <= latest.until + 60_000;
+    if (item.status === 'resolved' && !item.answer && !lifted(item)) return until <= latest.until + 60_000;
     return false;
   }
 
@@ -186,7 +190,10 @@ export class BudgetMonitor {
       const global = scope === 'global';
       for (const { item } of this.items(scope, global ? '' : project.id, global ? null : project.id)) {
         if (item.status !== 'open') continue;
-        const updated = this.opts.repos.inbox.update(item.id, { status: 'resolved' });
+        const updated = this.opts.repos.inbox.update(item.id, {
+          status: 'resolved',
+          context: `${item.context}\n${LIFTED}`,
+        });
         if (!updated) continue;
         this.opts.events?.publish({
           type: 'inbox.resolved',
@@ -321,9 +328,10 @@ export class BudgetMonitor {
     const global = breach.scope === 'global';
     const key = global ? '' : project.id;
     // One item per hold: an open one, or an answered/dismissed one that reported this hold (spend that pushes the
-    // hold end further is a new hold with a new item).
+    // hold end further, or a budget set back after the monitor lifted the hold, is a new hold with a new item).
     const latest = this.items(breach.scope, key, global ? null : project.id)[0];
-    if (latest && (latest.item.status === 'open' || latest.until + 60_000 >= Date.parse(breach.until))) return;
+    if (latest?.item.status === 'open') return;
+    if (latest && !lifted(latest.item) && latest.until + 60_000 >= Date.parse(breach.until)) return;
     const what = global ? 'All projects' : project.name;
     const knob = global
       ? '`vibem config set --global budget.daily_usd <usd>`'

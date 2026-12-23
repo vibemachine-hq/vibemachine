@@ -4246,7 +4246,7 @@
   "priority": "2",
   "where": "packages/node/src/workspace.ts:1220-1280 (push(): hooks off, no `git lfs push`, no check for pointers), :1290-1350 (checkPushedFiles() sees a pointer as a small file); release() then removes `<session>/ws/.git/lfs/objects`",
   "repro": [
-   "docs/research/bug-hunt-2026-12-22-core/repro/nodb-lfs-content-lost.test.ts"
+   "packages/node/src/workspace-lfs.test.ts"
   ],
   "fail": "the node's push after the run does not lose the contents: expected [ 'the contents are on the remote', 'refused with a reason' ] to include 'only the pointer is on the remote, the contents are gone'",
   "reach": "1. A project keeps large files in Git LFS and its runs have git-lfs (VibeMachine's own tool catalog offers it, or the project's image) with its filter set up. 2. The agent adds or changes such a file: the commit holds a pointer, the contents lie in the session's `.git/lfs/objects`. 3. The run ends; the node imports the branch into its staging repo and pushes it with core.hooksPath=/dev/null, so the pre-push hook of git-lfs, which uploads the contents, never runs. 4. A server that does not check (the built-in one, Gitea) takes the branch, it is merged, and the session folder with the only copy of the contents is deleted. GitHub and GitLab refuse such a push, which ends in VM-2283.",
