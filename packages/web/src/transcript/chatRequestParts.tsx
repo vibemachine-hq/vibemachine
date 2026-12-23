@@ -8,6 +8,7 @@ import { api } from '../lib/api.js';
 import { messageFullTime, messageTime } from '../ui/format.js';
 import type { Block } from './model.js';
 import { inputsKey } from './owner.js';
+import { dropRequestDraft } from './requestDraft.js';
 import { useComposerNote } from './composerNote.js';
 
 /** Under `runs` so every live run event refreshes it (lib/events.tsx domainsOf). */
@@ -77,13 +78,17 @@ export function useRequestActions(request: ChatRequest) {
     mutationFn: (body: Record<string, unknown>) =>
       api.ops.answerChatRequest({ params: { id: request.id }, body: answerBody(body, note) }),
     onSuccess: () => {
+      dropRequestDraft(request.id);
       if (note) composer?.clear();
       refresh();
     },
   });
   const dismiss = useMutation({
     mutationFn: () => api.ops.cancelChatRequest({ params: { id: request.id }, body: {} }),
-    onSuccess: refresh,
+    onSuccess: () => {
+      dropRequestDraft(request.id);
+      refresh();
+    },
   });
   return { answer, dismiss, busy: answer.isPending || dismiss.isPending, error: answer.error ?? dismiss.error };
 }
