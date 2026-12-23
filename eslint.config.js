@@ -49,6 +49,13 @@ export default tseslint.config(
             "JSXElement:has(> JSXOpeningElement:has(> JSXAttribute[name.name='role'][value.value='alert'])) JSXElement:matches([openingElement.name.name='ErrorLine'], :has(> JSXOpeningElement:has(> JSXAttribute[name.name='role'][value.value='alert'])))",
           message: 'No alert inside a role="alert": <ErrorLine> is one already, drop the outer role (VM-2114).',
         },
+        {
+          // VM-2601: a hook called only on one side of a condition changes the order of the hooks when the condition
+          // flips on an open page, and React replaces the page with an error.
+          selector:
+            ':matches(ConditionalExpression > .consequent, ConditionalExpression > .alternate, LogicalExpression > .right, IfStatement > .consequent, IfStatement > .alternate):matches(CallExpression[callee.name=/^use[A-Z]/], :has(CallExpression[callee.name=/^use[A-Z]/]))',
+          message: 'Call hooks unconditionally; put the condition on the result (VM-2601).',
+        },
       ],
     },
   },
