@@ -1083,9 +1083,10 @@ export class InboxService {
                   : 'design changes requested',
             );
     } else if (item.type === 'approval' && item.gate === null) {
-      // Owner review of a verified task (task verify flow): approve → done, anything else → back to ready.
+      // Owner review of a verified task (task verify flow): approve → done, anything else → back to ready;
+      // a text without an option too: the card's default only marks its button (VM-2496).
+      const approve = answer.option === 'approve';
       for (const t of linked.filter((x) => x.status === 'verified')) {
-        const approve = answer.option === 'approve' || (answer.option === null && item.default_option === 'approve');
         this.opts.tasks.act(t, approve ? 'done' : 'reject', system, text ?? undefined);
       }
       updated = this.resolveSilently(updated, who.actor, 'approval decided');

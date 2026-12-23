@@ -684,8 +684,8 @@ sending for a missing file or one over the hard ceilings (files over 2 MB are st
   affected task). Auto-resolve: `inbox.auto_resolve_minutes.assumption` (default 2880, `null` = never) → `expired`,
   answer `{option: "ok", by: "auto"}`, the assumption `… (auto-confirmed)`; it can still be answered (review).
   Pushes route as `inbox_assumption` (`notifications.routes.inbox_assumption`, default no channel).
-- Approvals without a gate (owner review of a `verified` task): option `approve` → task `done`, otherwise `reject`
-  (back to `ready`, attempts + 1, the text as rejection note); the item is resolved.
+- Approvals without a gate (owner review of a `verified` task): option `approve` → task `done`, otherwise, also a
+  text without an option (VM-2496), `reject` (back to `ready`, attempts + 1, the text as rejection note); the item is resolved.
 - Auto-resolve (SPEC §17.24): an item with a `default` gets `auto_resolve_after` (minutes; omitted = config
   `inbox.auto_resolve_minutes.<type>.<urgency>`, `null` = never; 400 without a default or on a gated approval —
   approvals never auto-resolve) and `auto_resolve_at`. Quiet hours (`schedule.quiet_hours` in the owner timezone
