@@ -402,6 +402,35 @@ describe('project state', () => {
     const patched = await call('PATCH', `/memory/${state.body.id}`, { body: 'z'.repeat(16_385) });
     expect(patched.status).toBe(400);
   });
+
+  it('only a new state replaces the state: every supersede path refuses another entry (VM-2340)', async () => {
+    await call('PUT', '/projects/sync-music/state', { body: 'Phase 2: the checkout.' }, ctl);
+    const stateId = (await list('?kind=state')).items[0]!.id;
+    const fact = await add({ kind: 'fact', title: 't', body: 'b' });
+    const other = await add({ kind: 'fact', title: 'replaced', body: 'b' });
+    for (const bearer of [runToken(), ctl, owner]) {
+      const created = await call<ErrorBody>(
+        'POST',
+        '/projects/sync-music/memory',
+        { kind: 'fact', title: 'not saved', body: 'b', supersedes: [other.id, stateId] },
+        bearer,
+      );
+      expect(created.status).toBe(400);
+      expect(created.body.error.message).toContain('replaced only by a new state');
+      // All or none: the other entry of the list stays current too.
+      const later = await call('POST', `/memory/${fact.id}/supersede`, { ids: [other.id, stateId] }, bearer);
+      expect(later.status).toBe(400);
+    }
+    expect((await call('PATCH', `/memory/${stateId}`, { superseded_by: fact.id }, ctl)).status).toBe(400);
+    expect(mdb.repos.memory.get(other.id)!.superseded_by).toBeNull();
+    expect(await titles('?kind=fact')).not.toContain('not saved');
+    const read = () => call<ProjectState>('GET', '/projects/sync-music/state');
+    expect((await read()).body.body).toBe('Phase 2: the checkout.');
+    // A new state may name the one it replaces.
+    await add({ kind: 'state', title: 's', body: 'Phase 3', supersedes: stateId }, ctl);
+    expect((await read()).body.body).toBe('Phase 3');
+    expect(mdb.repos.memory.get(stateId)!.superseded_by).not.toBeNull();
+  });
 });
 
 describe('prune (VM-1926)', () => {
