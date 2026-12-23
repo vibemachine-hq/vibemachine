@@ -135,6 +135,34 @@ describe('mcp model (task 138)', () => {
     expect(formProblems({ ...mcpForm(s), name: 'Bad Name' }, false)[0]).toContain('Name');
   });
 
+  it('fields nobody touched are never sent, whatever the form cannot show (VM-2586)', () => {
+    const args = ['-c', 'set -e\nexec node server.js', '', ' padded ', '"quoted"', 'plain "x"'];
+    const install = {
+      kind: 'binary' as const,
+      package: 'https://example.com/{version}/{arch}.tar.gz',
+      version: '1.0.0',
+      sha256: { arm64: 'a'.repeat(64) },
+      member: 'bin/tool',
+    };
+    const env = { KEY: 'line 1\nline 2', Q: '"x"', E: '' };
+    const s = server({ transport: 'stdio', command: 'sh', url: null, headers: {}, args, env, install });
+    const f = mcpForm(s);
+    expect(formProblems(f, false)).toEqual([]);
+    expect(patchBody(f, s)).toEqual({});
+    expect(patchBody({ ...f, description: 'New' }, s)).toEqual({ description: 'New' });
+    // An edited field keeps the rest of its value.
+    expect(patchBody({ ...f, args: `${f.args}\n--verbose` }, s)).toEqual({ args: [...args, '--verbose'] });
+    expect(patchBody({ ...f, env: `${f.env}\nNEW=1` }, s)).toEqual({ env: { ...env, NEW: '1' } });
+    expect(patchBody({ ...f, installVersion: '1.1.0' }, s)).toEqual({ install: { ...install, version: '1.1.0' } });
+    // Another kind starts clean.
+    expect(patchBody({ ...f, installKind: 'npx', installPackage: 'p' }, s)).toEqual({
+      install: { kind: 'npx', package: 'p', version: '1.0.0' },
+    });
+    // A stored value with spaces around it, or fields of the other transport, make nothing dirty either.
+    const http = server({ description: ' Linear ', args: ['left'], command: 'x' });
+    expect(patchBody(mcpForm(http), http)).toEqual({});
+  });
+
   it('pending pasted/picked secrets go into env/headers as {value}/{secret} and win over text lines (VM-67)', () => {
     const s = server({ transport: 'stdio', command: 'x', url: null, headers: {}, env: { API_KEY: 'old' } });
     const form = {
