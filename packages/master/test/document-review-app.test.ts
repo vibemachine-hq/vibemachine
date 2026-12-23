@@ -127,7 +127,7 @@ describe('document-only tasks through the app (VM-2736)', () => {
     mdb.repos.tasks.update(chore.task.id, { status: 'review' });
 
     const exit = (run: Run, changed: string[]) =>
-      agent!.send({
+      agent!.reportRun({
         type: 'run.exit',
         run_id: run.id,
         outcome: 'succeeded',
@@ -139,7 +139,7 @@ describe('document-only tasks through the app (VM-2736)', () => {
         branches: { workspace: `vibem/run-${run.id}` },
         commits: [{ repo: 'workspace', sha: SHA, message: 'docs' }],
         changed_paths: { workspace: changed },
-      } as never);
+      });
     exit(chore.run, [DOC, 'src/a.ts']);
     exit(research.run, [DOC]);
     await until(() => mdb.repos.tasks.get(research.task.id)!.status === 'done', 8000, 'the research task closes');
