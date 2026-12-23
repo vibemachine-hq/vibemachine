@@ -179,7 +179,7 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   `nodes` or in a nodes lane, or changes under `packages/node/**`, `packages/master/src/nodes/**`,
   `packages/master/src/runs/placement*`, `packages/master/src/runs/resources*`, `packages/cli/src/commands/nodes.ts`
   or the Nodes pages — never in the default gate or unrelated test runs.
-  `VIBEM_IT_FOREIGN_ARCH=amd64` (task VM-198) adds an amd64 node (`…-node-amd64`, 384 MB): a plain amd64
+  `VIBEM_IT_FOREIGN_ARCH=amd64` (task VM-198) adds an amd64 node (`…-node-amd64`, 768 MB): a plain amd64
   `node:22-bookworm-slim` with `vibemachine:dev`'s `/app/master` and this tree's overlay copied in (no image build;
   the base is pulled once and kept) joins with the CA pin, shows arch `amd64` and finishes a replayed run. On the arm64
   host it runs under QEMU (rule 4's test-only allowance; the owner's one-time binfmt setup is in `CONTRIBUTING.md`; `scripts/qemu-check.sh` probes it);

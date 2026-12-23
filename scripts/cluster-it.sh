@@ -24,7 +24,7 @@
 # review, the master merges, a test run verifies — dev → merge → test on a joined node without a provider.
 #
 # Foreign-arch scenario (task VM-198): VIBEM_IT_FOREIGN_ARCH=amd64 (or arm64) adds a node of that architecture
-# (vibem-test-cluster-node-<arch>, 384 MB) that joins with the CA pin and takes a replayed run. On an arm64 host it runs
+# (vibem-test-cluster-node-<arch>, 768 MB) that joins with the CA pin and takes a replayed run. On an arm64 host it runs
 # under QEMU user emulation — allowed for these tests only (CLAUDE.md rule 4, DECISIONS.md 2026-12-02); the owner
 # registers it once on the host (qemu-user-binfmt), runs never do. No image is built: the node role is pure JS, so the
 # node is a plain <arch> ${VIBEM_IT_FOREIGN_BASE:-node:22-bookworm-slim} container with the base image's /app/master

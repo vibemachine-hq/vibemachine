@@ -79,13 +79,13 @@ function startNode(
   foreign?: { platform: string; image: string; overlay: string },
   /** More `KEY=value` env of the node (test knobs). */
   extraEnv: string[] = [],
-  /** Memory of the container (default 256m, a foreign node 384m). */
+  /** Memory of the container (default 256m, a foreign node 768m). */
   memory?: string,
 ): string {
   const name = `${env.VIBEM_IT_CLUSTER_NODE_PREFIX}-${n}${env.VIBEM_IT_CLUSTER_SUFFIX ?? ''}`;
   const master = `https://${env.VIBEM_IT_CLUSTER_MASTER}:3100`;
   // The foreign node has no tini and none of the VibeMachine image's ENV; QEMU and an unwarmed JIT need more memory.
-  const mem = memory ?? (foreign ? '384m' : '256m');
+  const mem = memory ?? (foreign ? '768m' : '256m');
   const extra = foreign
     ? [
         '--platform',
