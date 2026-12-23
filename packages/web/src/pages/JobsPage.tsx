@@ -4,8 +4,9 @@
  * phone; a job opens a drawer with progress, error, attempts, its log (per attempt, polled while it runs) and
  * Cancel / Retry / Download log. VM-1129: the table's headers sort it (`?sort=`, default newest start first, status
  * live work first); phone cards get the same sort as a row of fields above them. VM-1240: a job shows a human title
- * beside its kind tag (a pipeline run: the pipeline's name) and its short id everywhere, and a pipeline run links to its
- * run page.
+ * beside its kind tag (a pipeline run: the pipeline's name), and a pipeline run links to its run page. VM-2774: the cards
+ * also stand in for the table when it would be under 900 px wide, the short id is in the name's hover title (the drawer
+ * has the whole id) and the attempts show only for a job tried more than once.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { JOB_TERMINAL, type Job, type JobLogLine, type Node, type Project } from '@vibem/shared';
@@ -113,9 +114,9 @@ export function jobTitle(job: Pick<Job, 'kind' | 'params'>): string | null {
   return stringParam(job, 'name');
 }
 
-/** The last six characters of the id, lower case: tells apart jobs of one kind and title. */
-export function shortJobId(job: Pick<Job, 'id'>): string {
-  return job.id.slice(-6).toLowerCase();
+/** The hover title of a job's name: the name (it may be cut) and the last six characters of the id, lower case. */
+export function jobHover(job: Pick<Job, 'id' | 'kind' | 'params'>): string {
+  return `${jobTitle(job) ?? job.kind} · ${job.id.slice(-6).toLowerCase()}`;
 }
 
 /**
@@ -140,6 +141,21 @@ export function canRetry(job: Pick<Job, 'kind' | 'status'>): boolean {
   return (job.status === 'failed' || job.status === 'cancelled') && job.kind !== 'pipeline_run';
 }
 
+/** The status pill, with the attempts (`2/3`) of a job tried more than once (VM-2774). */
+function JobStatus({ job }: { job: Job }) {
+  return (
+    <span className="flex shrink-0 items-center gap-1.5">
+      <Pill tone={statusTone(job.status)}>{job.status}</Pill>
+      {job.attempts > 1 ? (
+        <span
+          className="font-mono text-[11px] text-tx2"
+          title={`Attempt ${job.attempts} of ${job.max_attempts}`}
+        >{`${job.attempts}/${job.max_attempts}`}</span>
+      ) : null}
+    </span>
+  );
+}
+
 /** The kind as a small outlined mono tag. */
 function KindTag({ kind }: { kind: string }) {
   return (
@@ -161,7 +177,6 @@ export function jobSortColumns(projects: Project[], nodes: Node[]): SortColumns<
     scope: { value: (j) => target(j, projects, nodes) },
     status: { value: (j) => statusRank(j.status) },
     progress: { value: (j) => (j.status === 'succeeded' ? 100 : j.progress.percent), first: 'desc' },
-    attempts: { value: (j) => j.attempts, first: 'desc' },
     time: { value: (j) => j.started_at ?? j.created_at, first: 'desc' },
   };
 }
@@ -249,94 +264,98 @@ export function JobsPage() {
         <Note>No jobs with these filters.</Note>
       ) : (
         <Card>
-          <table className="w-full table-fixed text-[13px] max-md:hidden">
-            <colgroup>
-              <col />
-              <col className="w-[140px]" />
-              <col className="w-[104px]" />
-              {/* Progress gets the room (VM-432: 'installing playwri…' was cut beside a half-empty Attempts). */}
-              <col className="w-[34%]" />
-              <col className="w-[72px]" />
-              {/* Fits 'queued 59 min ago' with its padding (VM-1818: 120 px let it touch the card border). */}
-              <col className="w-[144px]" />
-            </colgroup>
-            <thead>
-              {/* Sentence-case headers like the Nodes, Accounts and Usage tables (VM-432). */}
-              <tr className="border-b border-bd text-[12px] text-tx3">
-                <SortTh className="px-4 py-2 font-normal" label="Job" k="job" {...sortProps} />
-                <SortTh className="px-2 py-2 font-normal" label="Scope" k="scope" {...sortProps} />
-                <SortTh className="px-2 py-2 font-normal" label="Status" k="status" {...sortProps} />
-                <SortTh className="px-2 py-2 font-normal" label="Progress" k="progress" {...sortProps} />
-                <SortTh className="px-2 py-2 font-normal" label="Attempts" k="attempts" {...sortProps} />
-                <SortTh className="px-4 py-2 text-right font-normal" label="Started" k="time" right {...sortProps} />
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((j) => (
-                <tr
-                  key={j.id}
-                  data-status={j.status}
-                  {...rowProps()}
-                  className={`${ROW} border-b border-bd last:border-0 ${open === j.id ? 'bg-s2' : ''}`}
-                >
-                  <td className="px-4 py-2">
-                    <JobName job={j} runHref={jobRunHref(j, projects)} onOpen={() => set('job', j.id)} />
-                  </td>
-                  <td className="truncate px-2 py-2 text-tx2" title={target(j, projects, nodes)}>
-                    <JobScope job={j} projects={projects} nodes={nodes} />
-                  </td>
-                  <td className="px-2 py-2">
-                    <Pill tone={statusTone(j.status)}>{j.status}</Pill>
-                  </td>
-                  <td className="px-2 py-2">
-                    <ProgressCell job={j} />
-                  </td>
-                  <td className="px-2 py-2 font-mono text-[12px] text-tx2">{`${j.attempts}/${j.max_attempts}`}</td>
-                  <td
-                    className="px-4 py-2 text-right text-[12px] whitespace-nowrap text-tx3"
-                    title={fullTime(j.started_at ?? j.created_at)}
-                  >
-                    {j.started_at ? ago(j.started_at) : `queued ${ago(j.created_at)}`}
-                  </td>
+          <div className="@container">
+            <table className="w-full table-fixed text-[13px] @max-[900px]:hidden">
+              <colgroup>
+                {/* The name takes what the others leave: at least 200 px of text at the 900 px the table needs (VM-2774). */}
+                <col />
+                <col className="w-[140px]" />
+                {/* Fits 'succeeded' with its attempts. */}
+                <col className="w-[132px]" />
+                {/* Room for a whole step message (VM-432) where the name keeps its 200 px. */}
+                <col className="w-[27%] @min-[980px]:w-[34%]" />
+                {/* Fits 'queued 59 min ago' with its padding (VM-1818: 120 px let it touch the card border). */}
+                <col className="w-[144px]" />
+              </colgroup>
+              <thead>
+                {/* Sentence-case headers like the Nodes, Accounts and Usage tables (VM-432). */}
+                <tr className="border-b border-bd text-[12px] text-tx3">
+                  <SortTh className="px-4 py-2 font-normal" label="Job" k="job" {...sortProps} />
+                  <SortTh className="px-2 py-2 font-normal" label="Scope" k="scope" {...sortProps} />
+                  <SortTh className="px-2 py-2 font-normal" label="Status" k="status" {...sortProps} />
+                  <SortTh className="px-2 py-2 font-normal" label="Progress" k="progress" {...sortProps} />
+                  <SortTh className="px-4 py-2 text-right font-normal" label="Started" k="time" right {...sortProps} />
                 </tr>
-              ))}
-            </tbody>
-          </table>
-          <SortBar className="border-b border-bd px-3 py-1 md:hidden" fields={JOB_SORT_FIELDS} {...sortProps} />
-          <ul className="divide-y divide-bd md:hidden">
-            {shown.map((j) => (
-              <li key={j.id} data-status={j.status} className="flex flex-col">
-                {/* The row pattern (task 534), not a whole-card button: the scope links keep their own click (VM-2161). */}
-                <div
-                  {...rowProps()}
-                  className={`${ROW} flex w-full min-w-0 flex-col gap-1.5 px-3 pt-3 pb-2 text-start`}
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    {jobTitle(j) ? <KindTag kind={j.kind} /> : null}
-                    <RowButton
-                      onClick={() => set('job', j.id)}
-                      title={jobTitle(j) ?? undefined}
-                      className={`min-w-0 flex-1 truncate text-start text-[13px] font-semibold ${jobTitle(j) ? '' : 'font-mono'}`}
-                    >
-                      {jobTitle(j) ?? j.kind}
-                    </RowButton>
-                    <Pill tone={statusTone(j.status)}>{j.status}</Pill>
-                  </span>
-                  <span className="flex min-w-0 items-center gap-2 text-[12px]">
-                    <span className="min-w-0 flex-1 truncate text-tx2">
+              </thead>
+              <tbody>
+                {shown.map((j) => (
+                  <tr
+                    key={j.id}
+                    data-status={j.status}
+                    {...rowProps()}
+                    className={`${ROW} border-b border-bd last:border-0 ${open === j.id ? 'bg-s2' : ''}`}
+                  >
+                    <td className="px-4 py-2">
+                      <JobName job={j} runHref={jobRunHref(j, projects)} onOpen={() => set('job', j.id)} />
+                    </td>
+                    <td className="truncate px-2 py-2 text-tx2" title={target(j, projects, nodes)}>
                       <JobScope job={j} projects={projects} nodes={nodes} />
-                      <span className="ml-2 font-mono text-[11px] text-tx3">{shortJobId(j)}</span>
-                    </span>
-                    <span className="shrink-0 text-tx3" title={fullTime(j.started_at ?? j.created_at)}>
+                    </td>
+                    <td className="px-2 py-2">
+                      <JobStatus job={j} />
+                    </td>
+                    <td className="px-2 py-2">
+                      <ProgressCell job={j} />
+                    </td>
+                    <td
+                      className="px-4 py-2 text-right text-[12px] whitespace-nowrap text-tx3"
+                      title={fullTime(j.started_at ?? j.created_at)}
+                    >
                       {j.started_at ? ago(j.started_at) : `queued ${ago(j.created_at)}`}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <SortBar
+              className="border-b border-bd px-3 py-1 @min-[900px]:hidden"
+              fields={JOB_SORT_FIELDS}
+              {...sortProps}
+            />
+            <ul className="divide-y divide-bd @min-[900px]:hidden">
+              {shown.map((j) => (
+                <li key={j.id} data-status={j.status} className="flex flex-col">
+                  {/* The row pattern (task 534), not a whole-card button: the scope links keep their own click (VM-2161). */}
+                  <div
+                    {...rowProps()}
+                    className={`${ROW} flex w-full min-w-0 flex-col gap-1.5 px-3 pt-3 pb-2 text-start`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      {jobTitle(j) ? <KindTag kind={j.kind} /> : null}
+                      <RowButton
+                        onClick={() => set('job', j.id)}
+                        title={jobHover(j)}
+                        className={`min-w-0 flex-1 truncate text-start text-[13px] font-semibold ${jobTitle(j) ? '' : 'font-mono'}`}
+                      >
+                        {jobTitle(j) ?? j.kind}
+                      </RowButton>
+                      <JobStatus job={j} />
                     </span>
-                  </span>
-                  <ProgressCell job={j} />
-                </div>
-                <JobCardActions job={j} runHref={jobRunHref(j, projects)} onLogs={() => set('job', j.id)} />
-              </li>
-            ))}
-          </ul>
+                    <span className="flex min-w-0 items-center gap-2 text-[12px]">
+                      <span className="min-w-0 flex-1 truncate text-tx2">
+                        <JobScope job={j} projects={projects} nodes={nodes} />
+                      </span>
+                      <span className="shrink-0 text-tx3" title={fullTime(j.started_at ?? j.created_at)}>
+                        {j.started_at ? ago(j.started_at) : `queued ${ago(j.created_at)}`}
+                      </span>
+                    </span>
+                    <ProgressCell job={j} />
+                  </div>
+                  <JobCardActions job={j} runHref={jobRunHref(j, projects)} onLogs={() => set('job', j.id)} />
+                </li>
+              ))}
+            </ul>
+          </div>
         </Card>
       )}
       {selected ? (
@@ -392,22 +411,20 @@ function JobCardActions({ job, runHref, onLogs }: { job: Job; runHref: string | 
 
 /**
  * The Job cell of the table. A job with a title: the title (opens the drawer) and, for a pipeline run, its run link on
- * the first line, the kind tag and short id below (one line squeezed the title to nothing in the narrow column). A job
- * without one: the kind and short id on one line, as before.
+ * the first line, the kind tag below. A job without one: the kind alone.
  */
 function JobName({ job, runHref, onOpen }: { job: Job; runHref: string | null; onOpen: () => void }) {
   const title = jobTitle(job);
-  const id = <span className="shrink-0 font-mono text-[11px] text-tx3">{shortJobId(job)}</span>;
   if (!title) {
     return (
       <span className="flex min-w-0 items-center gap-2">
         <RowButton
           className="min-w-0 truncate text-start font-mono text-[12px] font-semibold hover:underline"
+          title={jobHover(job)}
           onClick={onOpen}
         >
           {job.kind}
         </RowButton>
-        {id}
       </span>
     );
   }
@@ -416,7 +433,7 @@ function JobName({ job, runHref, onOpen }: { job: Job; runHref: string | null; o
       <span className="flex min-w-0 items-center gap-1">
         <RowButton
           className="min-w-0 truncate text-start text-[13px] font-semibold hover:underline"
-          title={title}
+          title={jobHover(job)}
           onClick={onOpen}
         >
           {title}
@@ -432,9 +449,8 @@ function JobName({ job, runHref, onOpen }: { job: Job; runHref: string | null; o
           </Link>
         ) : null}
       </span>
-      <span className="flex min-w-0 items-center gap-2">
+      <span className="flex min-w-0">
         <KindTag kind={job.kind} />
-        {id}
       </span>
     </span>
   );
