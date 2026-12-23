@@ -11,7 +11,6 @@ import { BookOpen, Play, Plus, X } from 'lucide-react';
 import { useId, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
-import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { ErrorLine, faultProps, LoadError, Note, Pill } from '../../ui/kit.js';
 import { RunbookScheduleDialog, cronInWords, schedulesKey } from '../automations/SchedulesSection.js';
@@ -54,15 +53,6 @@ export function runbookSchedules(all: readonly Schedule[] | undefined, runbookId
   return (all ?? []).filter((s) => s.action.kind === 'runbook' && s.action.runbook_id === runbookId);
 }
 
-/** Keeps runbook and schedule lists fresh on their events. */
-export function useRunbookEvents(projectId: string) {
-  const qc = useQueryClient();
-  useEventListener((e) => {
-    if (e.type.startsWith('runbook.')) void qc.invalidateQueries({ queryKey: runbooksKey(projectId) });
-    if (e.type.startsWith('schedule.')) void qc.invalidateQueries({ queryKey: ['schedules'] });
-  });
-}
-
 const INPUT = 'h-10 w-full rounded-md border border-bd bg-bg px-3 text-[13px] text-tx placeholder:text-tx3';
 const AREA = 'w-full resize-y rounded-md border border-bd bg-bg px-3 py-2 text-[13px] text-tx placeholder:text-tx3';
 
@@ -83,7 +73,6 @@ export function RunbooksPage({
 }) {
   const list = useRunbookList(project.id);
   const schedules = useProjectSchedules(project.id);
-  useRunbookEvents(project.id);
   const [editing, setEditing] = useState<Runbook | 'new' | null>(null);
   const items = list.data ?? [];
   return (

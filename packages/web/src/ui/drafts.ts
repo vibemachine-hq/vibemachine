@@ -230,6 +230,8 @@ export interface DraftAttachmentStore {
   get(target: string): Promise<AttachmentDraft[] | undefined>;
   put(target: string, drafts: AttachmentDraft[], now?: number): Promise<void>;
   delete(target: string): Promise<void>;
+  /** Changes one stored attachment, whichever target it is kept under now; nothing when it is gone. */
+  update(id: string, change: (draft: AttachmentDraft) => AttachmentDraft): Promise<void>;
   /** Exchanges the entries of two targets in one step. */
   swap(a: string, b: string): Promise<void>;
   clear(): Promise<void>;
@@ -276,6 +278,15 @@ export function idbStore(): DraftAttachmentStore | null {
     },
     async delete(target) {
       await request((await tx('readwrite')).delete(target));
+    },
+    async update(id, change) {
+      const store = await tx('readwrite');
+      for (const k of await request(store.getAllKeys())) {
+        const v = (await request(store.get(k))) as { drafts?: AttachmentDraft[]; at?: number } | undefined;
+        if (!v?.drafts?.some((d) => d.id === id)) continue;
+        await request(store.put({ ...v, drafts: v.drafts.map((d) => (d.id === id ? change(d) : d)) }, k));
+        return;
+      }
     },
     async swap(a, b) {
       // One transaction: a composer that opens now reads after it.

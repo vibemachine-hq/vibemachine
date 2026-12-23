@@ -352,7 +352,7 @@ describe('live events (task 60, 179)', () => {
     expect(domainsOf('run.chat_request')).toEqual(['runs', 'tasks', 'needs-me', 'activity']);
     // A run's start and end move the header's Running line, phase and cycle chip (VM-2050); its end changes costs and
     // usage (VM-2049); its transcript lines do neither.
-    expect(domainsOf('run.started')).toEqual(['runs', 'tasks', 'scheduler', 'next-mode', 'cycle', 'activity']);
+    expect(domainsOf('run.started')).toEqual(['runs', 'tasks', 'scheduler', 'next-mode', 'cycle', 'lanes', 'activity']);
     expect(domainsOf('run.ended')).toEqual([
       'runs',
       'tasks',
@@ -361,9 +361,18 @@ describe('live events (task 60, 179)', () => {
       'cycle',
       'scheduler',
       'next-mode',
+      'lanes',
       'activity',
     ]);
-    expect(domainsOf('run.released')).toEqual(['runs', 'tasks', 'scheduler', 'next-mode', 'cycle', 'activity']);
+    expect(domainsOf('run.released')).toEqual([
+      'runs',
+      'tasks',
+      'scheduler',
+      'next-mode',
+      'cycle',
+      'lanes',
+      'activity',
+    ]);
     // Transcript entries and log lines refetch nothing, also inside an activity envelope (VM-2234).
     for (const type of ['run.event', 'run.log']) {
       expect(domainsOf(type)).toEqual([]);
@@ -375,7 +384,7 @@ describe('live events (task 60, 179)', () => {
     expect(domainsOf('node.updated')).toEqual(['nodes', 'activity']);
     // Milestone queries are keyed `['milestones', …]`; task changes move milestone progress (task 64).
     expect(domainsOf('milestone.done')).toEqual(['milestones', 'tasks', 'activity']);
-    expect(domainsOf('task.updated')).toEqual(['tasks', 'milestones', 'activity']);
+    expect(domainsOf('task.updated')).toEqual(['tasks', 'milestones', 'lanes', 'activity']);
     // Project changes can drop a pinned project (task 539); pin changes of another device refetch the pins.
     expect(domainsOf('project.updated')).toEqual(['projects', 'preferences', 'scheduler', 'next-mode', 'activity']);
     expect(domainsOf('preferences.changed')).toEqual(['preferences', 'activity']);

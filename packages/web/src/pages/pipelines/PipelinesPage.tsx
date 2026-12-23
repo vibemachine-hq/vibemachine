@@ -10,7 +10,7 @@ import { ArrowLeft, FlaskConical, Play, Plus, Trash2, Workflow } from 'lucide-re
 import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router';
 import { api, errorMessage, isNotFound } from '../../lib/api.js';
-import { useEventListener } from '../../lib/events.js';
+import { saveErrorText, useBaseVersion } from '../../lib/baseVersion.js';
 import { useDocumentTitle } from '../../shell/Shell.js';
 import { ago } from '../../ui/format.js';
 import { EmptyState, ErrorLine, LoadError, Note, Pill, QueryRefreshError } from '../../ui/kit.js';
@@ -41,14 +41,6 @@ import {
 export const pipelinesKey = (scope: string) => ['pipelines', 'list', scope] as const;
 export const pipelineKey = (scope: string, name: string) => ['pipelines', 'one', scope, name] as const;
 
-/** Lists, runs and run details refresh on every pipeline event. */
-function usePipelineEvents() {
-  const qc = useQueryClient();
-  useEventListener((e) => {
-    if (e.type.startsWith('pipeline.')) void qc.invalidateQueries({ queryKey: ['pipelines'] });
-  });
-}
-
 export function usePipelineList(project: Project | null) {
   return useQuery({
     queryKey: pipelinesKey(project?.id ?? 'all'),
@@ -70,7 +62,6 @@ export function GlobalPipelinesTitle({ sub }: { sub: string }) {
 
 /** `sub` = the path below the pipelines page (`deploy-web/runs/<id>`). */
 export function PipelinesPage({ project, sub }: { project: Project | null; sub: string }) {
-  usePipelineEvents();
   const view = viewOf(sub);
   const base = pipelinesBase(project?.slug ?? null);
   if (view.kind === 'list') return <PipelineList project={project} base={base} />;
@@ -352,13 +343,17 @@ function PipelineScreen({
   }, [saved, base0, draft, yamlInvalid]);
   // YAML that does not parse is an edit too: the draft does not have it, Discard drops it (VM-2581).
   const dirty = yamlInvalid || !sameDraft(draft, saved);
+  const basedOn = useBaseVersion(pipeline?.version, dirty);
   // Lines the form cannot read (VM-2580): Save would drop them, so it waits; a closed step hides its own message.
   const unread = lineProblems(draft);
   // The last failed save's problems in words, the step names as they were then (VM-1820).
   const [problems, setProblems] = useState<Problem[] | null>(null);
   const save = useMutation({
     onMutate: () => setProblems(null),
-    onError: (err) => setProblems(problemList(err, draft)),
+    onError: (err) => {
+      setProblems(problemList(err, draft));
+      basedOn.failed(err);
+    },
     mutationFn: async () => {
       const body = saveBody(draft);
       if (!pipeline) {
@@ -368,11 +363,12 @@ function PipelineScreen({
       }
       return (await api.ops.patchPipeline(
         { params: { id: pipeline.id }, body: body as never },
-        { ifVersion: pipeline.version },
+        { ifVersion: basedOn.version ?? pipeline.version },
       )) as Pipeline;
     },
     onSuccess: (p) => {
       setDraft(draftOf(p));
+      basedOn.saved(p.version);
       qc.setQueryData(pipelineKey(project?.id ?? 'global', p.name), p);
       void qc.invalidateQueries({ queryKey: ['pipelines', 'list'] });
       if (!pipeline || p.name !== pipeline.name) navigate(`${base}/${p.name}`, { replace: true });
@@ -462,7 +458,7 @@ function PipelineScreen({
               </ul>
             </>
           ) : (
-            <p className="break-words">{errorMessage(save.error)}</p>
+            <p className="break-words">{saveErrorText(save.error)}</p>
           )}
         </div>
       ) : null}
