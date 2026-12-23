@@ -1,7 +1,7 @@
 // UI bug hunt VM-2223: opens every screen in Chromium and in Firefox or WebKit and prints what differs: page errors, layout
 // heuristics, missing or extra controls, controls whose size or place differs. Research tooling, throwaway masters only.
 //   HUNT_ENGINE=firefox|webkit HUNT_PW_WS=ws://<host>:3000/ node enginescan.mjs <port> <simple|expert> <desktop|phone> <light|dark> <regex> [tabs]
-// The Playwright server: see the head of findings.md, Tooling. Screenshots: shots/<engine>-<view>-<screen>.png.
+// The Playwright server: engines.sh up. Screenshots: shots/<engine>-<view>-<screen>.png.
 /* global document, getComputedStyle -- browser code in page.evaluate callbacks */
 import * as lib from './lib.mjs';
 import { pages } from './pages.mjs';

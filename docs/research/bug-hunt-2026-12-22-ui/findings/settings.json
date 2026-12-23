@@ -715,7 +715,8 @@
   "Thirteenth run: tool drawer (a tool pin and a Nix pin saved together are both kept), Advanced (Nix), Updates & backups at both widths. Read: ToolDrawer, ToolsSection, AdvancedNix, NodeToolsTab, HeldUpdates, RegistryUsageCard, DatabaseCard, MasterUpdateCard, SecretsTransfer, RunAccessLadder, DeleteProject, Templates, NodeMountsPanel, McpSettings, McpImport, McpForAgents.",
   "Fourteenth run: Config as code (on, Sync now, off) and Diagnostics while a self-test runs, both at 1280 light and 390 dark. Read: GlobalSettings, AboutSettings, DiagnosticsSettings, SecuritySettings, WhatsNewCard, MemoryStatsCard, ConfigSyncPanel, ConfigChanges, ProjectArchive, PromptOverrides, NodeToolsTab.",
   "Fifteenth run: import dialog, backups delete dialog, leaving the skill editor and the Prompt builder with unsaved changes",
-  "Sixteenth run: project header Pause after a refused run, node Tools with a refused sync, MCP table after a server was deleted"
+  "Sixteenth run: project header Pause after a refused run, node Tools with a refused sync, MCP table after a server was deleted",
+  "Nineteenth run: round trip of the controls of Settings > General, the project settings and one node; list fields with text that was not added"
  ],
  "not_covered": [
   "A look at the screenshots of every section except General; layout at 390 px and dark theme of all sections; simple mode everywhere, including the switch of the mode with unsaved changes (the script failed there)",

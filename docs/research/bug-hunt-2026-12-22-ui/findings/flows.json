@@ -1960,6 +1960,124 @@
     "packages/web/src/pages/ProjectPage.tsx"
    ],
    "repro": 2
+  },
+  {
+   "id": "FL69",
+   "severity": "P2",
+   "title": "Phone: the Back button or gesture never closes an open dialog, menu or sheet, it leaves the page; a half-written new task, schedule or secret is lost without a question",
+   "screen": "Every dialog, sheet and phone menu (New task, Edit task, Add schedule, Add secret, Project menu, section list, Filters, inbox Reject)",
+   "viewports": [
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "both",
+   "steps": "1. On a phone, open the dashboard, then the board of a project. 2. Press + Task and type a title. 3. Go back with the phone's Back button or gesture. The same with the Project menu, the list of sections or Filters.",
+   "expected": "Back closes what lies on top and the board stays, as it does for the task sheet (its address has ?task=). A dialog with typed text asks first or keeps the text.",
+   "actual": "The page below goes back to the dashboard and the dialog disappears with everything typed in it, without a question. Seen for nine overlays on two masters (390 light and dark), in Chromium with its own history; only the task sheet closes on Back. The full-screen phone sheets look like pages of their own, so Back is the obvious way out. Not tried on a real phone.",
+   "cause": "packages/web/src/pages/controls.tsx:226 Dialog and packages/web/src/ui/Sheet.tsx:21 Sheet are open only in React state; nothing adds a history entry when they open and nothing in packages/web/src listens to popstate or blocks the navigation. Board's New task has ?new=1 only when it is opened by a link.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/back-1-new-task-b.png",
+    ".playwright-mcp/hunt/shots/back-2-b.png",
+    ".playwright-mcp/hunt/shots/back-1-section-sheet-a.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/controls.tsx",
+    "packages/web/src/ui/Sheet.tsx",
+    "packages/web/src/ui/useModal.ts"
+   ],
+   "repro": 2,
+   "dup": "VM-2529 (a click beside New task or Escape) and VM-2585 (the same for other dialogs) lose the text in another way; VM-2685 is about editors on a page, not dialogs. DESIGN and SPEC say nothing about Back and dialogs."
+  },
+  {
+   "id": "FL70",
+   "severity": "P3",
+   "title": "Archived project: its page still announces work ('Dev phase · 1 h 3 min of 4 h: more dev work', schedules 'next Wed 23 Dec, 03:00' and switched on), although nothing starts there",
+   "screen": "Project header, Automation tab and Controller chat of an archived project",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "expert",
+   "steps": "1. A project with schedules and an open dev phase (the seeded Shop). 2. Archive it. 3. Open its Automation tab. 4. Open the Controller tab and send a message.",
+   "expected": "The page says that the project is archived and that nothing starts until it is unarchived: no dev phase, no next time. The chat says so before a message is typed, with the word of the button.",
+   "actual": "The header still says 'Dev phase · 1 h 3 min of 4 h: more dev work' (phone: 'dev phase' in the status row) beside the badge 'archived'. Both schedules show a next date and a switch that is on; only pressing Run explains it ('skipped · the project is archived'). The chat box invites 'Message the controller' and refuses after Send with 'Project shop is archived; resume it before starting runs.', but no button is called Resume: it is Unarchive.",
+   "cause": "packages/web/src/pages/ProjectStatus.tsx:35 takes the phase text whenever the master still has a cycle for the project and does not look at project.status; packages/web/src/pages/automations/SchedulesSection.tsx shows next_run_at of every enabled schedule in the same way (SPEC, project status: archived and done projects start nothing). The word 'resume' comes from the master's refusal in runs/service.ts.",
+   "shots": [
+    ".playwright-mcp/hunt/shots/arch-sched-a.png",
+    ".playwright-mcp/hunt/shots/arch-sched-b.png",
+    ".playwright-mcp/hunt/shots/arch-chat-b.png"
+   ],
+   "paths": [
+    "packages/web/src/pages/ProjectStatus.tsx",
+    "packages/web/src/pages/automations/SchedulesSection.tsx",
+    "packages/web/src/pages/controller/ControllerChat.tsx"
+   ],
+   "repro": 2,
+   "dup": "VM-2600 is about a project in the trash, which has no badge at all."
+  },
+  {
+   "id": "FL71",
+   "severity": "P3",
+   "title": "Share to VibeMachine (installed app on a phone): of more than 10 shared photos only the first 10 arrive, and nothing says that the rest is missing",
+   "screen": "Share page (/share) after sharing files from another app",
+   "viewports": [
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "both",
+   "steps": "1. Install the app on an Android phone. 2. In the gallery select 14 photos, Share, VibeMachine. (Here: the same POST /share that the phone sends, with 14 files, answered by the real service worker.)",
+   "expected": "All files up to the configured limit arrive, or the page says how many were left out, as the chat box does ('At most 10 attachments per message.').",
+   "actual": "The page says '10 attached' and lists photo-1 to photo-10. The other four are gone without a word. Raising the setting for files per message (up to 20) changes nothing, because the number is fixed in the worker (only read). Not tried from a real gallery.",
+   "cause": "packages/web/public/sw.js:23 SHARE_MAX_FILES = 10 and line 117: share() cuts the list with slice() and keeps neither the number nor the names of the dropped files, so SharePage cannot tell. Empty files are filtered out the same way on line 116 (only read).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/share-many-a.png",
+    ".playwright-mcp/hunt/shots/share-many-b.png"
+   ],
+   "paths": [
+    "packages/web/public/sw.js",
+    "packages/web/src/lib/share.ts",
+    "packages/web/src/pages/SharePage.tsx"
+   ],
+   "repro": 2
+  },
+  {
+   "id": "FL72",
+   "severity": "P3",
+   "title": "Texts of agents (task, chat, inbox): path globs lose their stars, 'src/** and docs/**' reads 'src/ and docs/'; ***bold italic*** leaves loose stars, an image shows as '!' and a link",
+   "screen": "Every place that renders Markdown: task description and handoff, chat, inbox, memory",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "mode": "both",
+   "steps": "1. Create a task with the description: Only src/** and docs/** may change, never test/**. 2. Open the task. 3. The same with '***Important:*** keep the *old* name.' and '![Checkout page](https://example.com/checkout.png)'.",
+   "expected": "The globs are shown as written (in CommonMark ** before a space opens no bold text). ***Important:*** is bold and italic. An image is shown, or a link without the '!'.",
+   "actual": "'Only src/ and docs/ may change, never test/**.' with ' and docs/' in bold: two globs lost their stars, so the sentence names other paths than the agent wrote. '***Important:***' gives a bold '*Important:' and a loose '*'; when a single star follows later in the line, the text up to it turns italic and that star is gone ('2*3*4 = 24' became '23*4 = 24'). The image is '!' and a link. Also raw: ~~struck~~ text and entities such as &lt;b&gt;, which the renderer does not list as supported. Inside backticks everything is right.",
+   "cause": "packages/web/src/transcript/markdown.tsx:235 (parseInline): '**' opens bold without checking that a non-space follows, and closes at the next '**' wherever it stands; three stars are not handled, so indexOf finds the first two of the closing three. There is no case for '![', so '!' stays text and the rest becomes a link (line 225).",
+   "shots": [
+    ".playwright-mcp/hunt/shots/md3-a.png",
+    ".playwright-mcp/hunt/shots/md3-b.png",
+    ".playwright-mcp/hunt/shots/md-a.png"
+   ],
+   "paths": [
+    "packages/web/src/transcript/markdown.tsx"
+   ],
+   "repro": 2,
+   "dup": "VM-2680 is about bare addresses in the same renderer (another rule)."
   }
  ],
  "suspicions": [
@@ -2002,6 +2120,14 @@
   {
    "title": "Chat, button of the waiting requests: its name reads '1 follow-ups armed, 1 requests open'",
    "why_unconfirmed": "Only read: transcript/RequestsButton.tsx label. Cosmetic, also the tooltip."
+  },
+  {
+   "title": "iPhone: tapping almost any field zooms the page in, because its text is smaller than 16 px",
+   "why_unconfirmed": "Measured at 390 px on 26 pages: 105 of 108 fields have 12 to 14 px, only the chat box and a few others have 16 px (max-md:text-[16px]). That iOS Safari zooms in on such fields is known, but no iPhone was available."
+  },
+  {
+   "title": "Installed on an iPhone in the light theme, the clock and battery may be white on a light header",
+   "why_unconfirmed": "Only read: index.html sets the status bar style black-translucent without viewport-fit=cover. No iPhone was available."
   }
  ],
  "covered": [
@@ -2025,7 +2151,8 @@
   "Fourteenth run: Runs tab, Flaky tests card with 13 seeded tests, and the old links into the Automation tab, both at 1280 light and 390 dark. Read: ProjectFrame, AuthGate, CycleMetrics, FlakyTests, ModelScorecard, Reviews, RepoAccess, UiShots, DesignScreens, activity, RunProfile, limitPace, commands, markdown, Transcript.",
   "Fifteenth run, both masters (1280 light, 390 dark): reload after an update in five editors, a runbook from its form to its chat, a pipeline run on a node with Cancel and its page, type filter chips of the inbox, Stop dialog, attachments and Annotate; edit round trips (all fields set through the API, one changed in the form, then compared) of pipelines, runbooks, tasks and lanes",
   "Sixteenth run: a controller chat with 230 and 530 owner messages, chat titles after 500 newer messages",
-  "Seventeenth run: 'Milestone done' trigger on a real milestone (exact key, lower case, title, unknown key), odd text in twelve add dialogs, over-long titles of tasks and milestones (taken)"
+  "Seventeenth run: 'Milestone done' trigger on a real milestone (exact key, lower case, title, unknown key), odd text in twelve add dialogs, over-long titles of tasks and milestones (taken)",
+  "Nineteenth run: phone Back with nine overlays open, an archived project, the share target with a real service worker, a Markdown sample, CSV files, two tabs"
  ],
  "not_covered": [
   "Runbook runs; workbench terminal, browser and containers with a live node (need Docker); workbench Files with a copy of a repo",

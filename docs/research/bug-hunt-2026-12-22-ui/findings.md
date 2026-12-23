@@ -1,12 +1,12 @@
 # Web UI bug hunt, 22 December 2026 · VM-2223
 
 <!-- BEGIN summary -->
-**207 bug tasks filed** in the backlog of M33 (labels `ui`, `bug-hunt`) for 212 confirmed findings: 0 P1, 60 P2, 147 P3. 28 unconfirmed suspicions are listed apart and not filed.
+**214 bug tasks filed** in the backlog of M33 (labels `ui`, `bug-hunt`) for 219 confirmed findings: 0 P1, 62 P2, 152 P3. 30 unconfirmed suspicions are listed apart and not filed.
 <!-- END summary -->
 
-**This hunt is not finished.** Eighteen runs worked on it so far (`01MAFDTB`, `01MAFEXD`, `01MAFG6G`, `01MAFGVP`, `01MAFHFX`,
+**This hunt is not finished.** Nineteen runs worked on it so far (`01MAFDTB`, `01MAFEXD`, `01MAFG6G`, `01MAFGVP`, `01MAFHFX`,
 `01MAFJYF`, `01MAFM6S`, `01MAFNWN`, `01MAFQ81`, `01MAFRS5`, `01MAFT5E`, `01MAFVMR`, `01MAFWJB`, `01MAFXCX`, `01MAFY7X`, `01MAFZC0`,
-`01MAG0MH`, `01MAG1MR`, builds `28f1b59ed` to `31aabd603`, the same product code);
+`01MAG0MH`, `01MAG1MR`, `01MAG2R7`, builds `28f1b59ed` to `e18e2686d`, the same product code);
 all stopped early on their context limit. The section "Not covered yet" says what a next run has to
 do. Every task is in the backlog: the owner reviews the list before any of them becomes ready (decision of 2026-12-22).
 This report contains no product changes.
@@ -87,6 +87,12 @@ Two more findings are described only in their tasks: VM-2567 (P2, second run) an
   Docker gave FL63, NO19 and SE23. The rest came from the suspicions (FL64, LE10), from the fixed row limits (FL65) and from reading the deletion dialog
   (FL66). All seven were seen on both masters; LE10 only at phone width. Test causes: the node's check for systemd was answered with yes (FL63, NO19),
   the hidden, suspended and ended page came from Chromium's own controls (FL64), the 105 milestones were made through the API (FL65).
+- **Nineteenth run.** No helpers, two to four masters at the same time. New: Firefox 157 and WebKit 27.2 from a Playwright server in Docker (`engines.sh`), first
+  a layout comparison with Chromium (`enginescan.mjs`), then what differs in behaviour (FL67, notes on VM-2522, VM-2651, VM-2708). Safari's rule that a click never
+  focuses a button is left out of WebKit's Linux builds, so a script added it (checked against WebKit's source). A round trip of every global, project and
+  node setting (`setscan.mjs`) found only SE24. The rest: the phone's Back button (FL69), an archived project (FL70), files shared into the app (FL71), Markdown
+  (FL72), a menu (FL68). Each was seen on both masters: FL67, FL69 and FL71 only at 390 px, FL68 only at 1280 px, the others at 1280 light and 390 dark. No iPhone,
+  Mac or Android phone was used.
 - **Each finding** has its steps, its cause in the code (file and line) and screenshots in its task. Findings of the
   earlier rounds (VM-1222, VM-1722, VM-1959, VM-1994) and of the core hunt VM-2222 were excluded with
   `vibem task similar --all`.
@@ -134,6 +140,12 @@ Two more findings are described only in their tasks: VM-2567 (P2, second run) an
   installed outside the repo. `forced` takes screenshots in forced colours instead.
 - `clockscan.mjs <port> <simple|expert> <hours> <regex> [tabs]`: opens screens, moves the browser clock ahead, lets the page's timers run and prints what
   differs from the same page reloaded. Stops after 35 s: give it 10 to 15 screens and run three or four at once. The master keeps its real clock.
+- `engines.sh up|down`: Firefox and WebKit from a Playwright server in Docker; with `HUNT_ENGINE` and `HUNT_PW_WS` set every script that uses `lib.mjs` runs in
+  that engine. `HUNT_SAFARI_FOCUS=1` adds Safari's focus rule. Firefox has no phone emulation. Close other browsers of the server before a scan: it has 2 GB.
+- `enginescan.mjs <port> <simple|expert> <desktop|phone> <light|dark> <regex> [tabs]`: each screen in Chromium and the other engine, prints what differs. About 25
+  screens in 50 s with 2 or 3 tabs. An `ERROR ... Browser closed` means that the server ran out of memory.
+- `setscan.mjs <port> <path> <select|number|toggle|radio|time|text> [first] [count] [batch]`: changes settings in batches, saves, reloads and prints what is not
+  shown as it was set. A unit that falls back is by design. It changes everything: a master of its own.
 - `sheet.mjs`: contact sheets of screenshots.
 - `lib.mjs launch()` shares four browser slots between all scripts. The run container has 7.4 GB: without the slots,
   masters were killed by the memory limit three times. Start masters with `NODE_OPTIONS=--max-old-space-size=700`.
@@ -205,6 +217,13 @@ Two more findings are described only in their tasks: VM-2567 (P2, second run) an
   (measured), and the events the terminal's target list waits for do arrive under their names (that list itself was not watched). Dropped: '... and N more (System tab)' names
   a tab that exists; a deleted skill's name in the mode lists is cleaned up by the master (read, VM-234).
 
+- Nineteenth run: E7 and E10 of VM-1994 hold (a refused WebSocket says 'No live updates' and a new task appears after 13 s; a broken field stops one page, not the
+  app). Layout in WebKit (390 dark: about 60 screens) and Firefox (1280 light: settings, project settings, nodes, inbox) equals Chromium. Round trips: about 200
+  controls of Settings > General, about 200 of the project settings, 34 fields of a node (the one round of radio groups broke off). Filters keep their state on reload on
+  20 pages, except the ones of Settings > Tools. The ten CSV files of Usage match their cards. Settings staged in two tabs do not disturb each other. Menus of
+  the project and task pages close with Escape under Safari's focus rule. Job log download works in all three engines. Dropped: a file dropped beside the chat box
+  opens in a new tab (the browser's own way); a typed note on a question that is answered elsewhere is gone, but the card says 'resolved'.
+
 ## Not covered yet
 
 In this order. The areas' own lists at the end of this report have the details.
@@ -212,8 +231,8 @@ In this order. The areas' own lists at the end of this report have the details.
 1. **Work flows** (`work`, `flows`): workspace, run and container terminals (they need Docker on the node; the node shell is done), undo of
    an attachment through History, pipeline triggers CI and schedule (a schedule of every minute had not fired after about a minute; the test
    masters run with the scheduler off, so this says nothing yet).
-2. **Settings** (`settings`): project settings: Prompts (read only), presets and archive; the rest was used in the browser.
-3. **Errors** (`errors`): E7 and E10 of VM-1994. Slow saves: leaving a page while a save runs was tried in the chats (FL33) and the
+2. **Settings** (`settings`): project settings: Prompts (read only) and presets; the rest was used in the browser. The radio groups of the settings round trip.
+3. **Errors** (`errors`): slow saves: leaving a page while a save runs was tried in the chats (FL33) and the
    settings (SE14); the editors of pipelines, prompts and rules are open. The scan for one failed read covered about 100 of 150 screens; open: provisioning pages,
    302 reads of the project settings in simple mode.
 4. **Nodes and connections**: MCP install, macOS card (its facts come from another read than `GET /nodes`, so the try of the eighteenth run
@@ -234,10 +253,14 @@ In this order. The areas' own lists at the end of this report have the details.
    100 nodes or accounts in pickers, 200 secrets, 500 open inbox items on the board, 500 log lines of a
    node update.
 11. **Round trips**: the forms of schedules, repos, accounts and milestones were read in the sixteenth run (what is wrong there is
-   VM-2577 and VM-2555); not tried in the browser. Notification taps need a browser that grants the permission.
+   VM-2577 and VM-2555); not tried in the browser. Notification taps (`sw.js`, read: a tap routes the open page away, also with typed text) need a browser
+   that grants the permission.
 12. **Pages left open** (new): WO28 and WO29 came from watching pages against the clock. The eighteenth
    run did this for every screen with a moved clock; the master's clock stood still, so what the master ends itself (a limit, a danger switch, midnight) was
    not seen. Not tried: a laptop that wakes from sleep.
+13. **Other engines** (new, gave FL67 and three notes quickly): simple mode, dialogs and drawers, run and task pages, drag and drop, the terminal and the file viewer in
+   Firefox and WebKit; `typescan.mjs` and `dialogscan.mjs` there.
+14. **Overlays and Back** (new): what Back does in the drawers of jobs, tools and MCP servers and in the wizard.
 
 ## Findings
 
@@ -352,6 +375,7 @@ In this order. The areas' own lists at the end of this report have the details.
 | SE21 | VM-2685 | P2 | Settings > Skills; Project > Automation > a pipeline; Settings > Prom… | 1280, 390 | light, dark | expert | Skill editor, pipeline editor and Prompt builder: unsaved changes are lost without a question when another skill, section or page is opened | `01MAFYZ1P31SXYWM27RKBZHJHW`, `01MAFYZ1SXTBTNFRYNE5PR047W`, `01MAFYZ1XPQ36RZPN20MN0B3NN` |
 | SE22 | VM-2697 | P3 | Project header (Pause, Resume, Run now), Node > Tools, and the places… | 1280, 390 | light, dark | expert | Project header and node Tools: the red error of a refused action stays after another action worked, also on the other tabs of the project | `01MAG0FRPQCMME1RNMCBE0TRM2`, `01MAG0FRTGM92PGTETP4EE8STN`, `01MAG0FRYA61ATXAYEBGYA8BJK` |
 | SE23 | VM-2709 | P3 | Settings > Tools, tool drawer, node page > Tools | 1280, 390 | light, dark | expert | Settings > Tools and the node's Tools tab: a tool or MCP server whose install failed is shown as 'installing' for ever, and 'Problems' counts 0 | `01MAG2HBR6W7587K7HK7XCEN2T`, `01MAG2HBW0XYVGFVWXQA7J689R`, `01MAG2HBZVRF0JV9QH7VZ51VC8` |
+| SE24 | VM-2714 | P3 | Settings > General > Advanced, every list setting with its own Add bu… | 1280, 390 | light, dark | expert | Settings, list fields ('Add to Allowed hosts' ...): a typed entry that was not added with Enter or Add is dropped by Save without a word, though it still stands in the field | `01MAG458PG7JREAA3DFQNTRJN6`, `01MAG458T9KGEBDR61GXSVYN11`, `01MAG458Y4WVTM6HBNM4TD77VZ` |
 | WO1 | VM-2524 | P3 | Setup wizard, step 4 First task | 1280, 390 | light, dark | simple | Setup wizard: a page reload on the First task step loses the suggested task title and, without saying so, the project description the first task should carry | — |
 | WO2 | VM-2525 | P3 | Setup wizard, steps 3 to 5 | 1280 | light | simple | Setup wizard: Skip marks a project or task that was already created as skipped | — |
 | WO3 | VM-2526 | P3 | Projects (/projects) | 1280 | light | simple | Projects page: with an archived project the summary line says '5 projects' while the All chip next to it says 4 | `01MAFERTT44JHM51G906RP1CM2` |
@@ -447,6 +471,12 @@ In this order. The areas' own lists at the end of this report have the details.
 | FL64 | VM-2706 | P2 | Inbox (list cards) | 1280, 390 | light, dark | expert | Inbox on a phone: an answer given on a card is not sent when the app is left within 5 seconds; the card already says 'Answered', but the question stays open | `01MAG2C3FSBCDRJX4B41BRD4NZ`, `01MAG2C3KN27F1J0RZR1AQ19NB` |
 | FL65 | VM-2707 | P3 | Project > Board > Milestones, task page, New task | 1280, 390 | light, dark | expert | A project with more than 100 milestones: the newest ones are missing from the Milestones view and all pickers, and a task of such a milestone says 'Milestone: none' | `01MAG2C45TWPR8ESKAG44K6GQK`, `01MAG2C4A3D2HNFMFXGVVJXHTC`, `01MAG2C4EEGP55QB95AJ2HHWR3` |
 | FL66 | VM-2710 | P3 | Project > Settings > Danger zone > Delete project | 1280, 390 | light, dark | expert | Delete project: the dialog goes on saying '1 run still live - stop it before deleting' after the run has ended, and 'Delete project' stays disabled until the dialog is opened again | `01MAG2HCQBA05D41WJMFBMRMJV`, `01MAG2HCVGTF8R3WWR4SKEVCWQ` |
+| FL67 | VM-2712 | P2 | Every chat box on a phone: project controller chat, Global controller… | 390 | light, dark | both | iPhone (Safari): 'Attach files' and 'Attach a photo' in an empty chat box do nothing, the buttons vanish under the finger, so a picture can only be attached after typing something | `01MAG3N2XY63X3RDP5907SEVWF`, `01MAG3N31Y6GZW1G2R612YG6C0`, `01MAG3N364DDVVQVH762BYA1XR` |
+| FL68 | VM-2713 | P3 | Workshop project, header (/projects/<workshop>), simple mode | 1280 | light, dark | simple | Workshop, simple mode: the 'More actions' menu does not close on a click beside it and even stays open when another tab of the project is opened | `01MAG3N4GA7SQC1TWXMVG6JYYX`, `01MAG3N4M144S1PX54H1Z1ED07` |
+| FL69 | VM-2715 | P2 | Every dialog, sheet and phone menu (New task, Edit task, Add schedule… | 390 | light, dark | both | Phone: the Back button or gesture never closes an open dialog, menu or sheet, it leaves the page; a half-written new task, schedule or secret is lost without a question | `01MAG4E3RVDV7CGW3W2200G4DB`, `01MAG4E3X2S07TBQXAQA0V912B`, `01MAG4E40V50YW0N9FX70PFD9T` |
+| FL70 | VM-2716 | P3 | Project header, Automation tab and Controller chat of an archived pro… | 1280, 390 | light, dark | expert | Archived project: its page still announces work ('Dev phase · 1 h 3 min of 4 h: more dev work', schedules 'next Wed 23 Dec, 03:00' and switched on), although nothing starts there | `01MAG4K4FRN11HXZYQ50GW8Z1P`, `01MAG4K4KK5MDBYJPJQZE9C27B`, `01MAG4K4QD7T1JDZQNQZHVB4JY` |
+| FL71 | VM-2717 | P3 | Share page (/share) after sharing files from another app | 390 | light, dark | both | Share to VibeMachine (installed app on a phone): of more than 10 shared photos only the first 10 arrive, and nothing says that the rest is missing | `01MAG4MJF6EFM05N6X3KZMXKC3`, `01MAG4MJK1MFYQ8QCYE1ZW58WN` |
+| FL72 | VM-2718 | P3 | Every place that renders Markdown: task description and handoff, chat… | 1280, 390 | light, dark | both | Texts of agents (task, chat, inbox): path globs lose their stars, 'src/** and docs/**' reads 'src/ and docs/'; ***bold italic*** leaves loose stars, an image shows as '!' and a link | `01MAG4PVWP12P3YCTMFZSDQVZ1`, `01MAG4PW0FGAKS2ETFZS133SHW`, `01MAG4PW491MEMA0B0H9DTZACJ` |
 | LE1 | VM-2527 | P2 | Controller with several chats (/controller, /controller?chat=<id>) | 1280, 390 | light | both | Controller chats: after 'Make main chat' the unsent text of the two chats changes places, so a message typed for one conversation is sent to the other | `01MAFERWDC06TAFS8R0VDJ8CB5`, `01MAFERWH64WHPRZH7K5A9Y5HP`, `01MAFERWMYWPRBSYSQF04EKTW6` |
 | LE2 | VM-2531 | P3 | Integrations > AI, 'When an account hits its limit' (/integrations/ai) | 1280 | light | both | Keyboard: picking an option with the arrow keys in a choice that saves at once (for example 'When an account hits its limit') throws the focus back to the top of the page | `01MAFERXMP8G4TV0AQ0VWQ4T81` |
 | LE3 | VM-2528 | P3 | Project controller and Controller side chat without a session (/proje… | 1280 | light, dark | simple | Simple mode: a controller chat without a session shows the internal name 'controller:<project>' or 'controller:global' in its header | `01MAFERXWMNA6ETBPKD6ZYRYM9`, `01MAFERY0M1FB4FTX1YJ7C4HRR` |
@@ -485,6 +515,8 @@ In this order. The areas' own lists at the end of this report have the details.
 - **flows** · CSV exports have no byte order mark, so Excel on Windows may show Cyrillic and Chinese names garbled — Only read: ui/csv.tsx writes plain UTF-8. Excel was not available.
 - **flows** · Chat, card of a followed job or run: Stop ends the run with one click, while the run page asks first — Only read: transcript/ProgressRequestCard.tsx. It may be intended; SPEC section 10 was not compared.
 - **flows** · Chat, button of the waiting requests: its name reads '1 follow-ups armed, 1 requests open' — Only read: transcript/RequestsButton.tsx label. Cosmetic, also the tooltip.
+- **flows** · iPhone: tapping almost any field zooms the page in, because its text is smaller than 16 px — Measured at 390 px on 26 pages: 105 of 108 fields have 12 to 14 px, only the chat box and a few others have 16 px (max-md:text-[16px]). That iOS Safari zooms in on such fields is known, but no iPhone was available.
+- **flows** · Installed on an iPhone in the light theme, the clock and battery may be white on a light header — Only read: index.html sets the status bar style black-translucent without viewport-fit=cover. No iPhone was available.
 - **lead** · Simple mode: a controller chat that is awake but does nothing reads 'working', the same word as a chat that works on a turn — The words come from the design table of VM-2180 (active -> working), so it is a wording question for the owner.
 - **lead** · After 'Make main chat' the former main chat keeps the title 'Main chat' although it is no longer the main one — Seen twice; titles move with the sessions by design of VM-2120, and the chat can be renamed.
 
@@ -633,6 +665,7 @@ In this order. The areas' own lists at the end of this report have the details.
 - Fourteenth run: Config as code (on, Sync now, off) and Diagnostics while a self-test runs, both at 1280 light and 390 dark. Read: GlobalSettings, AboutSettings, DiagnosticsSettings, SecuritySettings, WhatsNewCard, MemoryStatsCard, ConfigSyncPanel, ConfigChanges, ProjectArchive, PromptOverrides, NodeToolsTab.
 - Fifteenth run: import dialog, backups delete dialog, leaving the skill editor and the Prompt builder with unsaved changes
 - Sixteenth run: project header Pause after a refused run, node Tools with a refused sync, MCP table after a server was deleted
+- Nineteenth run: round trip of the controls of Settings > General, the project settings and one node; list fields with text that was not added
 - not covered: A look at the screenshots of every section except General; layout at 390 px and dark theme of all sections; simple mode everywhere, including the switch of the mode with unsaved changes (the script failed there)
 - not covered: Recent changes and its Revert, History & undo, the settings search, ?group= links, unknown and old section names
 - not covered: Model table, run access ladder, verification level, guard level and notification table beyond one click; JSON editor (only opened and cancelled)
@@ -692,6 +725,7 @@ In this order. The areas' own lists at the end of this report have the details.
 - Fifteenth run, both masters (1280 light, 390 dark): reload after an update in five editors, a runbook from its form to its chat, a pipeline run on a node with Cancel and its page, type filter chips of the inbox, Stop dialog, attachments and Annotate; edit round trips (all fields set through the API, one changed in the form, then compared) of pipelines, runbooks, tasks and lanes
 - Sixteenth run: a controller chat with 230 and 530 owner messages, chat titles after 500 newer messages
 - Seventeenth run: 'Milestone done' trigger on a real milestone (exact key, lower case, title, unknown key), odd text in twelve add dialogs, over-long titles of tasks and milestones (taken)
+- Nineteenth run: phone Back with nine overlays open, an archived project, the share target with a real service worker, a Markdown sample, CSV files, two tabs
 - not covered: Runbook runs; workbench terminal, browser and containers with a live node (need Docker); workbench Files with a copy of a repo
 - not covered: Pipelines: tag, CI, milestone and schedule triggers that really fire
 - not covered: A message to a sleeping chat whose node is unreachable (the second way into FL29)

@@ -1,7 +1,7 @@
 // UI bug hunt VM-2223: round trip of the settings page. Changes the controls of a page in batches, saves, reloads and prints every
 // control that does not show the value it showed before Save, and every refused batch. Changes everything: a throwaway master of its own.
 //   node setscan.mjs <port> <path> <select|number|toggle|radio|time|text> [first] [count] [batch]
-/* global document, Event, sessionStorage -- browser code in page.evaluate callbacks */
+/* global Event, sessionStorage -- browser code in page.evaluate callbacks */
 import * as lib from './lib.mjs';
 
 const [port, path, kind, first = '0', count = '60', batch = '15'] = process.argv.slice(2);
