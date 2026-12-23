@@ -1260,10 +1260,13 @@ export const NodeTerminalCloseMessage = z.object({
 });
 export type NodeTerminalCloseMessage = z.infer<typeof NodeTerminalCloseMessage>;
 /** Master → node (protocol 21): the node's terminals (result `{terminals: NodeTerminal[], ended, kept}`; `kept`, VM-2274, additive:
- * terminals whose salvage failed, still open, `{id, project_id, pushed, errors}`). */
+ * terminals whose salvage failed, still open, `{id, project_id, pushed, errors}`). Each entry of `ended` and `kept` has a
+ * `report` id and is answered again until a later list names it in `ack` (VM-2479); without `ack` (an older master) each is
+ * answered once. An older node ignores `ack` and sends no `report`. */
 export const NodeTerminalListMessage = z.object({
   type: z.literal('terminal.list'),
   request_id: z.string().min(1).max(64),
+  ack: z.array(z.string().min(1).max(64)).max(1000).optional(),
 });
 export type NodeTerminalListMessage = z.infer<typeof NodeTerminalListMessage>;
 /**
