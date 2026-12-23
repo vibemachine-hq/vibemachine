@@ -601,6 +601,7 @@ interface SharedScriptWorkspace {
 
 export interface Tally {
   result?: boolean;
+  /** The usage limit the last turn failed on; a later ok result clears it (VM-2332): the session worked again. */
   limit?: string;
   error?: string;
   auth?: boolean;
@@ -982,8 +983,9 @@ export class RunExecutor {
       }
       const entry: ActiveRun = {
         abort: new AbortController(),
-        control: { paused_at: null, max_run_minutes: null, cpus: null, memory_mb: null },
+        control: { paused_at: null, max_run_minutes: null, cpus: null, memory_mb: null, ...a.control },
         cpus: a.run.resources.cpus,
+        ...(a.shed ? { shed: a.shed } : {}),
         ...(a.run.resources.max_load_per_core !== undefined
           ? { maxLoadPerCore: a.run.resources.max_load_per_core }
           : {}),
@@ -1187,7 +1189,13 @@ export class RunExecutor {
     track.dirty = false;
     const st = track.state;
     st.results = entry.input?.results ?? st.results;
-    if (entry.input) st.written = entry.input.written;
+    if (entry.input) {
+      st.written = entry.input.written;
+      st.waits = adoptWaits(entry.input, entry);
+    }
+    const { paused_at, cpus, memory_mb } = entry.control;
+    st.control = { paused_at, cpus, memory_mb };
+    st.shed = entry.shed;
     if (typeof entry.control.max_run_minutes === 'number') st.maxRunMinutes = entry.control.max_run_minutes;
     if (entry.warn?.sent) st.warnSent = true;
     if (st.docker && entry.dockerProxy) st.docker = { ...st.docker, tags: [...entry.dockerProxy.createdTags] };
@@ -2820,7 +2828,8 @@ export class RunExecutor {
         }
         break;
       case 'resume':
-        if (state.paused_at) {
+        // A run taken over from an older node may be paused without a record of it (VM-2287); no-op when it is not.
+        if (state.paused_at || entry.adopted) {
           await ctl!.resume(runId);
           state.paused_at = null;
         }
@@ -2864,6 +2873,8 @@ export class RunExecutor {
         break;
       }
     }
+    // At once, not with the next output (VM-2287): a paused run prints nothing, and the next node process must know.
+    await this.saveAdopt(entry);
     await this.ownerEvent(runId, { action: action.action, text: describeControl(action) });
     return { ...state };
   }
@@ -2979,6 +2990,7 @@ export class RunExecutor {
     const from = entry.shed?.from ?? entry.control.cpus ?? entry.cpus!;
     await this.opts.control!.update(runId, { cpus });
     entry.shed = { from, to: cpus };
+    await this.saveAdopt(entry);
     this.opts.log?.(`run ${runId}: ${text}`);
     await this.ownerEvent(runId, { action: 'limits', text, by: 'node' });
   }
@@ -2991,6 +3003,7 @@ export class RunExecutor {
     await entry.frozen;
     await this.opts.control!.update(runId, { cpus: shed.from });
     entry.shed = undefined;
+    await this.saveAdopt(entry);
     this.opts.log?.(`run ${runId}: ${text}`);
     await this.ownerEvent(runId, { action: 'limits', text, by: 'node' });
   }
@@ -3244,6 +3257,7 @@ export class RunExecutor {
     notice.unref?.();
     stop.unref?.();
     entry.leftover = { until, notice, stop, commands: [] };
+    if (entry.track) entry.track.dirty = true;
   }
 
   /**
@@ -4200,13 +4214,25 @@ export class RunExecutor {
             : (this.opts.leftoverGraceMs ?? DEFAULT_LEFTOVER_GRACE_MS),
         logHold: (detail) => report('session', 'info', { detail }),
       });
+      // What a re-adopted session waits for (VM-2287), known before its input is looked at.
+      const waits = adoption?.state.waits;
       if (launched?.stdinOpen && handle.write) entry.input = liveInput(1);
       // A re-adopted session with a stdin relay takes input again (VM-1673): where its messages and results stood.
       else if (adoption?.state.stdinOpen && handle.write)
-        entry.input = { ...liveInput(adoption.state.written ?? 1), results: adoption.state.results };
+        entry.input = {
+          ...liveInput(adoption.state.written ?? 1),
+          results: adoption.state.results,
+          ...restoredWaits(waits, this.now()),
+          open: !!run.interactive || !waits?.closed,
+        };
       // Without one its stdin is closed (VM-1661): it finishes its turn; its result arms the exit timer.
       else if (adoption?.state.stdinOpen)
-        entry.input = { ...liveInput(1), open: false, results: adoption.state.results };
+        entry.input = {
+          ...liveInput(1),
+          results: adoption.state.results,
+          ...restoredWaits(waits, this.now()),
+          open: false,
+        };
       if (run.interactive && entry.input) {
         entry.interactive = {
           idleMs: this.opts.interactiveIdleMs ?? run.interactive.idle_minutes * 60_000,
@@ -4225,8 +4251,12 @@ export class RunExecutor {
         entry.control.max_run_minutes = adoption.state.maxRunMinutes;
       }
       this.arm(entry, adoption?.state.maxRunMinutes !== undefined ? adoption.state.maxRunMinutes : run.max_run_minutes);
-      // A re-adopted session that had answered everything (VM-1673): its idle or end timers again, as after a result.
-      if (adoption && entry.input?.open && entry.input.results >= entry.input.written) this.settleInput(entry);
+      // A re-adopted session that had answered everything (VM-1673): its hold, idle or end timers again, as after a
+      // result — unless it was in a turn it started itself (VM-2287), whose own result sets them.
+      if (adoption && handle.write && entry.input && entry.input.results >= entry.input.written && !waits?.turn) {
+        if (entry.input.open) this.settleInput(entry);
+        else this.armLeftover(entry);
+      }
       // A resumed session keeps its id even before the CLI reports it again (VM-1677: kept again on a limit).
       // A re-adopted session (VM-1661) keeps the id it reported before the node restarted (VM-1984: its rollout).
       let threadId: string | undefined = run.resume_session ?? adoption?.state.threadId ?? undefined;
@@ -5175,11 +5205,29 @@ export interface AdoptState {
   /** A time limit changed by `run.control` (task 184); undefined = the run's own. */
   maxRunMinutes?: number | null;
   warnSent?: boolean;
+  /** What the session waits for between its turns (VM-2287); absent in a record of an older node. */
+  waits?: AdoptWaits;
+  /** The owner's pause and changed limits (`run.control`, VM-2287) and those of the load shedder (VM-1048). */
+  control?: Pick<RunControlState, 'paused_at' | 'cpus' | 'memory_mb'>;
+  shed?: { from: number; to: number };
   /** Docker-in-run: the proxy a re-adopting process starts again on the same socket path. */
   docker?: AdoptDocker;
   /** The run was stopped while the node process that was taking it over stopped too (VM-2284); `keep`: a takeover. */
   stop?: { reason: string; keep?: boolean };
   savedAt: string;
+}
+
+/** The part of a session's live input a later node process cannot learn from its further output (VM-2287). */
+interface AdoptWaits {
+  /** Background jobs still running by their starting call's id, the planned wake-up (ms) and what bounds the hold. */
+  jobs: [id: string, job: { taskId?: string; command?: string; agent?: boolean }][];
+  wakeAt?: number;
+  agentEndedAt?: number;
+  summarized?: boolean;
+  /** Its stdin was closed after a result. */
+  closed?: boolean;
+  /** Every message was answered, but it was in a turn it started itself (a wake-up, a job's notification). */
+  turn?: boolean;
 }
 
 /** A run's Docker socket proxy settings (task 97), kept for re-adoption (VM-1661). */
@@ -5321,7 +5369,10 @@ function tallyEvent(t: Tally, ev: AgentEvent): void {
   if (ev.kind === 'result') {
     t.result = ev.ok;
     t.working = false;
-    if (ev.ok) t.interrupted = false;
+    if (ev.ok) {
+      t.interrupted = false;
+      delete t.limit;
+    }
   } else if (ev.kind === 'text' || ev.kind === 'tool') t.working = true;
   else if (ev.kind === 'limit') t.limit = ev.message;
   else if (ev.kind === 'error') {
@@ -5808,6 +5859,35 @@ function holdUntil(input: NonNullable<ActiveRun['input']>, now: number): number 
     input.wakeAt !== undefined && input.wakeAt > now ? input.wakeAt + WAKE_SLACK_MS : 0,
     input.jobs.size > 0 && input.holdMs > 0 ? now + input.holdMs : 0,
   );
+}
+
+/** What the next node process must know about a session's input (VM-2287). */
+function adoptWaits(input: NonNullable<ActiveRun['input']>, entry: ActiveRun): AdoptWaits {
+  const answered = input.results > 0 && input.results >= input.written;
+  // After a result a work session holds or its stdin is closed with the exit timer armed; neither = it works again.
+  const turn = !entry.interactive && answered && !(input.open ? input.holding : entry.leftover);
+  return {
+    jobs: [...input.jobs].map(([id, job]) => [id, { ...job }]),
+    ...(input.wakeAt !== undefined ? { wakeAt: input.wakeAt } : {}),
+    ...(input.agentEndedAt !== undefined ? { agentEndedAt: input.agentEndedAt } : {}),
+    ...(input.summarized ? { summarized: true } : {}),
+    ...(input.open ? {} : { closed: true }),
+    ...(turn ? { turn: true } : {}),
+  };
+}
+
+/**
+ * The saved waits as live input again (VM-2287). A wake-up that came while no node process ran counts as due now: the
+ * turn it started follows in the output still to be read.
+ */
+function restoredWaits(waits: AdoptWaits | undefined, now: number): Partial<NonNullable<ActiveRun['input']>> {
+  if (!waits) return {};
+  return {
+    jobs: new Map(waits.jobs),
+    ...(waits.wakeAt !== undefined ? { wakeAt: Math.max(waits.wakeAt, now + 1) } : {}),
+    ...(waits.agentEndedAt !== undefined ? { agentEndedAt: waits.agentEndedAt } : {}),
+    ...(waits.summarized ? { summarized: true } : {}),
+  };
 }
 
 /** The message a graceful stop sends to a waiting session (VM-213). */

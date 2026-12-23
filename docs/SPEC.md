@@ -2218,6 +2218,12 @@ drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mo
    The adoption state of a host run names its unit and the byte offsets of both files the transcript has
    (`cursor`); a re-adopting node reads on from there (no repeated lines) and keeps the unit's terminals (its user and
    workspace). The unit's state file keeps what `exec` needs (user, cwd, plain env; no secrets).
+   **What a session waits for (VM-2287):** the adoption state also has the background jobs and subagents still running,
+   the planned wake-up, whether the agent wrote its run summary, whether its stdin is closed already, and whether it is
+   in a turn it started itself; the owner's pause and changed CPU and memory limits, and those of the load shedder. A
+   re-adopted session that waits keeps its input open as before the restart; the longest hold for a job counts anew from
+   the take-over, and a wake-up that came while the agent was down counts as due then. A paused run stays paused until
+   Resume. Pause and limits are written at once, not with the next output.
    Not adopted, and reaped + salvaged as before: runs with an attached browser session (it lives in the node process),
    interactive sessions without a stdin relay (they resume from idle), runs of a runtime whose sessions are node
    child processes (the macOS host runtime), and runs whose container or unit is gone. The heartbeat lists the
@@ -2814,6 +2820,9 @@ dev|test|merge] [--global]`.
   "Server is temporarily limiting requests (not your usage limit)", "Request rejected (429)", Codex "Rate limit reached
   … try again in 11.054s") is a limit too, with a reset minutes away, so the run is kept and resumed the same way; one
   of at most 15 min raises neither the `ask` question nor the usage-limit wait item.
+- **The last result decides (VM-2332):** a session that met a usage limit and then ended a turn well is not `limited`:
+  a chat or controller goes `idle` and can be woken, a work run that exits 0 `succeeded` and is merged. Only a session
+  whose last turn failed on the limit ends `limited`. The account's state comes from the limit event itself.
 - **Kept sessions on a limit (VM-1677):** a work run (not a controller/chat session) that hits a usage limit after
   working at least 5 min (`run.start.limit_keep.after_s`, 300; a resumed segment always) keeps its worktree and provider
   session on its node like an idle session: the node pushes what it committed and reports `run.exit` `limited` with
@@ -5923,7 +5932,11 @@ and `vibem artifact wait --task <KEY>|--run <id> [--name <glob>]` poll the API (
 default 600 s), print the final state line and exit 0 when reached, 1 on timeout or when it can no longer be reached
 (a run waited for `running` that ended, a failed provisioning step). `ended` counts `idle` only for controller, chat
 and taken-over sessions: a work run kept `idle` on a usage limit (VM-1677) resumes after the reset, so waits (and
-`vibem run log -f`) keep waiting for it (VM-1794). The same waits are `POST /wait` (MCP `wait_for`)
+`vibem run log -f`) keep waiting for it (VM-1794). A master that is away (no connection, or a gateway's 502–504: a
+restart, an update) is neither end: every waiting command, also `approve-request`, `inbox wait`, `chat request --wait`,
+`tool add`, `ci wait`, `node drain --wait`, the `exec` follows and a call that waits for the owner's approval, says so
+once on stderr, tries again every 5 s and ends with the connection error only at its own deadline (VM-2381; `vibem run
+log --system -f` has none: 10 minutes after the master went away). The same waits are `POST /wait` (MCP `wait_for`)
 for sessions without a shell: server-side, at most 120 s per call, each check a normal API read with the caller's own
 credentials (shared logic: `packages/shared/src/wait.ts`).
 
@@ -6119,9 +6132,11 @@ A **single-master lock** in the data dir (and DB) prevents
 two masters on the same database.
 Implementation (task 179): `<data>/master.lock` and `<db>.lock` next to the database (always, its directory resolved
 through symlinks — another master may point `VIBEM_DB_PATH` at this database; task 249) hold
-`{pid, host, started_at}` (0600, created exclusively) and its mtime is refreshed every 10 s. A starting master takes
+`{pid, host, started_at, boot_id}` (0600, created exclusively; `boot_id` on Linux) and its mtime is refreshed every 10 s. A starting master takes
 over a lock only when it is provably dead — same host and the pid is gone (or is its own pid from an earlier start of
-the same container), or no heartbeat for 30 s (another host/container) — and otherwise waits up to 35 s
+the same container), or no heartbeat for 30 s (another host/container), or same host and the pid is another process's by
+now (after a power cut ids are given out again, VM-2383): the lock is from another boot or had no heartbeat for 10 min,
+and gets none while the starting master watches it for 25 s — and otherwise waits up to 35 s
 (`VIBEM_MASTER_LOCK_WAIT_MS`), then exits with code 2 naming the holder. Before pending migrations run on a database
 with data, a consistent `VACUUM INTO` copy is written to `<data>/backups/<db>-<UTC timestamp>-m<applied>.db` (0600,
 newest 5 kept). Restore = stop the master, replace the database file with a backup (and the matching older image);
@@ -6333,7 +6348,9 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   `CODEX_HOME=/vibem/account/codex` — env variables instead of `~` paths, so the session's uid/HOME does not matter.
   Locks: `locks/<account>.lock` (exclusive: device logins, conformance checks; O_EXCL, holder + node pid + the node
   process's incarnation; a lock of a dead node process is stale and taken over — also one with the same pid from an
-  earlier process, as in a restarted container where the agent always gets the same pid, VM-2034; a session lease of a
+  earlier process, as in a restarted container where the agent always gets the same pid, VM-2034, and one whose pid
+  another process got: the lock records the boot id and the process's start on Linux, without them a process that
+  started after the lock was written, or a boot after it, tells, VM-2383; a session lease of a
   run kept for re-adoption, VM-1661, stays until the new process re-adopts it) and session leases `locks/<account>.shared/<session>.json` (task 486);
   `acquire` waits FIFO up to a timeout. A mount source that is, contains or lies inside the node user's `~/.claude`,
   `~/.codex` or `~/.claude.json` is refused.

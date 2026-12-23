@@ -36,6 +36,7 @@ import { readAttachments } from '../attachments.js';
 import { attachmentUploader } from '../raw.js';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
+import { outlast } from '../outlast.js';
 import { projectOpt, textArg } from './inbox.js';
 import { detail, line, oneLine } from '../output.js';
 import { taskKeys } from './slugs.js';
@@ -1493,15 +1494,16 @@ async function systemLog(ctx: Context, id: string): Promise<void> {
   };
   show(log.items);
   const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const patient = outlast(ctx.io);
   for (;;) {
-    const run = await ctx.call('getRun', { params: { id } });
+    const run = await patient(() => ctx.call('getRun', { params: { id } }));
     // A work run kept idle on a usage limit resumes later (VM-1794): it has not ended.
     const ended = runEnded(run);
-    show((await fetchLog()).items);
+    show((await patient(fetchLog)).items);
     // The end step comes last (merge entries may follow shortly after for merged runs: one more poll).
     if (ended) {
       await sleep(SYSTEM_LOG_POLL_MS);
-      show((await fetchLog()).items);
+      show((await patient(fetchLog)).items);
       return;
     }
     await sleep(SYSTEM_LOG_POLL_MS);

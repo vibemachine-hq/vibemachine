@@ -4,6 +4,7 @@ import type { ChatRequest, ChatRequestCreate, FollowUpWhenInput, PlanResultStatu
 import { FOLLOW_UP_RESULT_ITEM, parseFollowUpWhen } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
+import { outlast } from '../outlast.js';
 import { AttachmentError, readAttachments } from '../attachments.js';
 import { attachmentUploader } from '../raw.js';
 import { line, oneLine } from '../output.js';
@@ -65,9 +66,10 @@ async function waitForAnswer(ctx: Context, req: ChatRequest): Promise<number> {
   const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = ctx.io.now ?? Date.now;
   const deadline = now() + (ctx.int('timeout', { min: 1 }) ?? WAIT_S) * 1000;
+  const patient = outlast(ctx.io, deadline);
   ctx.io.err(`waiting for the owner to answer ${req.id} in the chat…`);
   for (;;) {
-    const current = await ctx.call('getChatRequest', { params: { id: req.id } });
+    const current = await patient(() => ctx.call('getChatRequest', { params: { id: req.id } }));
     if (current.state === 'answered') {
       ctx.print(current, () => [JSON.stringify(current.answer)]);
       return 0;

@@ -31,6 +31,7 @@ import {
 } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
+import { outlast } from '../outlast.js';
 import { detail, line, oneLine } from '../output.js';
 import { execLines, parseStep } from './doctor.js';
 import { follow, followJob, nextPoll, WAIT_POLL_MS } from './ops.js';
@@ -121,14 +122,17 @@ export async function streamExec(ctx: Context, jobId: string, timeoutS: number):
   const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = ctx.io.now ?? Date.now;
   const deadline = now() + timeoutS * 1000;
+  const patient = outlast(ctx.io, deadline);
   let seq = 0;
   let interval = WAIT_POLL_MS;
   const drain = async () => {
     for (;;) {
-      const page = await ctx.call('listJobLogs', {
-        params: { id: jobId },
-        query: { limit: 500, filter: { seq: { gt: String(seq) } } } as never,
-      });
+      const page = await patient(() =>
+        ctx.call('listJobLogs', {
+          params: { id: jobId },
+          query: { limit: 500, filter: { seq: { gt: String(seq) } } } as never,
+        }),
+      );
       for (const l of page.items) {
         seq = Math.max(seq, l.seq);
         if (ctx.json) continue;
@@ -141,7 +145,7 @@ export async function streamExec(ctx: Context, jobId: string, timeoutS: number):
     }
   };
   for (;;) {
-    const job = await ctx.call('getJob', { params: { id: jobId } });
+    const job = await patient(() => ctx.call('getJob', { params: { id: jobId } }));
     await drain();
     if (job.status === 'succeeded' || job.status === 'failed' || job.status === 'cancelled') {
       if (ctx.json) ctx.print(job, () => []);
@@ -205,10 +209,11 @@ async function followPackageJobs(ctx: Context, ids: string[], timeoutS: number, 
   const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = ctx.io.now ?? Date.now;
   const deadline = now() + timeoutS * 1000;
+  const patient = outlast(ctx.io, deadline);
   const pending = new Set(ids);
   const done: Awaited<ReturnType<typeof getJob>>[] = [];
   async function getJob(id: string) {
-    return ctx.call('getJob', { params: { id } });
+    return patient(() => ctx.call('getJob', { params: { id } }));
   }
   while (pending.size) {
     for (const id of [...pending]) {
@@ -671,12 +676,13 @@ export const nodeCommands: Command[] = [
         ...(ctx.flag('finish') ? { query: { finish: true } } : {}),
       });
       const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-      // Counted in slept time (the master finishes a drain within its 10 s sweep).
-      for (let waited = 0; n.status === 'draining' && waited < wait * 1000;) {
-        const step = Math.min(5000, wait * 1000 - waited);
-        await sleep(step);
-        waited += step;
-        n = await ctx.call('getNode', { params: { id } });
+      const now = ctx.io.now ?? Date.now;
+      const deadline = now() + wait * 1000;
+      const patient = outlast(ctx.io, deadline);
+      // The master finishes a drain within its 10 s sweep.
+      while (n.status === 'draining' && now() < deadline) {
+        await sleep(Math.min(5000, deadline - now()));
+        n = await patient(() => ctx.call('getNode', { params: { id } }));
       }
       ctx.print(n, () => [state(n)]);
       return wait > 0 && n.status === 'draining' ? 1 : 0;

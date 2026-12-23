@@ -6,6 +6,7 @@ import type { PackageSearchResult, PackagesOverview, ToolList } from '@vibem/sha
 import { ApiError, type Deprecation } from '@vibem/shared/light';
 import type { Command } from '../command.js';
 import type { Context } from '../context.js';
+import { outlast } from '../outlast.js';
 import { line } from '../output.js';
 import { follow } from './ops.js';
 
@@ -85,15 +86,18 @@ export async function requestPackages(
   const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = ctx.io.now ?? Date.now;
   const deadline = now() + (ctx.int('timeout', { min: 1 }) ?? REQUEST_WAIT_S) * 1000;
+  const patient = outlast(ctx.io, deadline);
   let last = '';
   for (;;) {
-    const state = await ctx.call('packageRequestState', {
-      query: {
-        attrs: attrs.join(','),
-        ...(res.approval_id ? { approval: res.approval_id } : {}),
-        ...(project ? { project } : {}),
-      },
-    });
+    const state = await patient(() =>
+      ctx.call('packageRequestState', {
+        query: {
+          attrs: attrs.join(','),
+          ...(res.approval_id ? { approval: res.approval_id } : {}),
+          ...(project ? { project } : {}),
+        },
+      }),
+    );
     const terminal = ['installed', 'rejected', 'failed'].includes(state.state);
     if (state.state !== last && last && !terminal)
       say(`${state.state}${state.missing.length ? `: ${state.missing.join(', ')}` : ''}`);

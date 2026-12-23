@@ -9,6 +9,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { PassThrough } from 'node:stream';
 import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
 import type {
   NodeRunExitMessage,
@@ -147,13 +148,14 @@ class LocalDocker implements Runtime {
     const relay = spec.stdinRelay;
     const [cmd, ...args] = relay ? relayArgv(relay.dir, cli) : cli;
     const child = spawn(cmd!, args, { stdio: ['pipe', 'pipe', 'ignore'] });
-    const lines = createInterface({ input: child.stdout });
+    // Kept until somebody reads: readline drops lines nobody iterates over yet, and Node the rest at the child's exit.
+    const out = child.stdout.pipe(new PassThrough());
     const exit = new Promise<RuntimeExit>((r) =>
       child.on('close', (code) => r({ exitCode: code ?? 137, killed: code === null })),
     );
     const handle: RuntimeHandle = {
       id: `c${this.started.length}`,
-      output: () => lines,
+      output: () => createInterface({ input: out }),
       wait: () => exit,
       stop: () => {
         child.kill('SIGKILL');

@@ -13,6 +13,7 @@ import {
 import { integrationAlias } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
+import { outlast } from '../outlast.js';
 import { detail, line, oneLine } from '../output.js';
 import { loadProjectSlugs } from './slugs.js';
 
@@ -189,16 +190,19 @@ export const accountCommands: Command[] = [
           : `The login finishes on ${p.node_name} once confirmed; check with \`vibem account show ${id}\`.`,
       ]);
       if (!ctx.flag('wait')) return;
-      const deadline = started + 16 * 60_000;
+      const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+      const now = ctx.io.now ?? Date.now;
+      const deadline = now() + 16 * 60_000;
+      const patient = outlast(ctx.io, deadline);
       for (;;) {
-        const a = await ctx.call('getAccount', { params: { id } });
+        const a = await patient(() => ctx.call('getAccount', { params: { id } }));
         const at = a.node_states[p.node_id]?.last_login_at;
         if (at && Date.parse(at) >= started - 5000) {
           ctx.out(`Logged in: ${a.name} on ${p.node_name}.`);
           return;
         }
-        if (Date.now() > deadline) throw new Error('the login did not finish in time (the code expired?)');
-        await new Promise((r) => setTimeout(r, 2000));
+        if (now() >= deadline) throw new Error('the login did not finish in time (the code expired?)');
+        await sleep(2000);
       }
     },
   },

@@ -19,6 +19,7 @@ import {
 } from '@vibem/shared/light';
 import { isShow, UsageError, type Command } from './command.js';
 import type { CliIO } from './io.js';
+import { outlast } from './outlast.js';
 import { clean, json, oneLine } from './output.js';
 import type { Settings } from './settings.js';
 
@@ -344,11 +345,19 @@ export class Context {
       `vibem: waiting up to ${waitS}s for the owner's approval of inbox item ${id} (the master runs the call)`,
     );
     // The server does the waiting (`?wait=`, it answers early once the call ran): the budget counts what was asked.
+    // The clock counts too: a master that is away (VM-2381) uses the budget up without having waited.
+    const now = this.io.now ?? Date.now;
+    const deadline = now() + waitS * 1000;
+    const patient = outlast(this.io, deadline);
     let left = waitS;
     for (;;) {
-      const wait = Math.max(0, Math.min(APPROVAL_POLL_S, left));
-      left -= wait;
-      const c = await this.call('getConfirmation', { params: { id }, query: { wait } });
+      const c = await patient(async () => {
+        left = Math.max(0, Math.min(left, Math.ceil((deadline - now()) / 1000)));
+        const wait = Math.min(APPROVAL_POLL_S, left);
+        const answer = await this.call('getConfirmation', { params: { id }, query: { wait } });
+        left -= wait;
+        return answer;
+      });
       if (c.state === 'done' || c.state === 'failed') {
         const r = c.result;
         if (r && r.status >= 200 && r.status < 300) {
@@ -443,10 +452,11 @@ export class Context {
     const sleep = this.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     const now = this.io.now ?? Date.now;
     const deadline = now() + waitS * 1000;
+    const patient = outlast(this.io, deadline);
     if (waitS > 0) this.io.err(`vibem: waiting up to ${waitS}s for the owner to apply or reject it`);
     for (;;) {
       if (waitS > 0) {
-        const c = await this.call('getChatRequest', { params: { id: req.id } });
+        const c = await patient(() => this.call('getChatRequest', { params: { id: req.id } }));
         if (c.state === 'answered') {
           const a = (c.answer ?? {}) as {
             decision?: string;
