@@ -16,7 +16,7 @@ import { isRunStream, useEventListener } from '../../lib/events.js';
 import { ago } from '../../ui/format.js';
 import { ErrorLine, Note, Pill, type Tone } from '../../ui/kit.js';
 import { ExpertOnly, usePlain } from '../../ui/simple.js';
-import { DRAFT_DOT_CLASS, useHasDraft } from '../../ui/drafts.js';
+import { DRAFT_DOT_CLASS, swapDrafts, useHasDraft } from '../../ui/drafts.js';
 import { AREA, Button, Dialog, INPUT } from '../controls.js';
 
 export const globalChatsKey = ['controller', 'global', 'chats'] as const;
@@ -214,6 +214,8 @@ export function GlobalChats({
     mutationFn: (id: string) => api.ops.patchControllerChat({ params: { chat: id }, body: { main: true } }),
     onSuccess: (_c, id) => {
       promoted(id);
+      // Unsent text and attachments stay with their conversation (VM-2527).
+      void swapDrafts(globalChatDraft(MAIN_CONTROLLER_CHAT), globalChatDraft(id));
       // The sessions swapped: every chat's cached session and history is stale.
       void qc.invalidateQueries({ queryKey: ['controller', 'global'] });
       void qc.invalidateQueries({ queryKey: ['runs', 'controller-history'] });
