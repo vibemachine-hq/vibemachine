@@ -2,11 +2,16 @@
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { applyMergePatch, resolveConfig, type ConfigLayers } from '@vibem/shared';
 import { ConfigTable } from './ConfigEditor.js';
 import {
   buildPatch,
   foldModeRows,
   guardExceptionRows,
+  stageModeDefault,
+  undoModeEdit,
+  unstageModeDefault,
+  type StagedEdits,
   inactiveAllowNote,
   type ConfigRow,
   verificationExceptionRows,
@@ -59,8 +64,8 @@ describe('foldModeRows (VM-1682)', () => {
     const def = new Map<string, PendingEdit>([['run_as.default', { kind: 'set', value: 'root' }]]);
     const { rows } = foldModeRows(runAs('root'), def);
     expect(rows[0]).toMatchObject({ path: 'run_as.default', value: 'root' });
-    // Now the modes on `user` differ from the staged default.
-    expect(rows.map((r) => r.path)).toEqual(['run_as.default', 'run_as.dev', 'run_as.test']);
+    // The modes this layer does not name follow the staged default (VM-2530), as they do after the save.
+    expect(rows.map((r) => r.path)).toEqual(['run_as.default']);
     expect(buildPatch(def)).toEqual({ run_as: { default: 'root' } });
     // A deep link to a mode keeps its row.
     expect(foldModeRows(runAs('root'), new Map(), 'run_as.test').rows.map((r) => r.path)).toEqual([
@@ -278,5 +283,129 @@ describe('inbox auto-resolve per item kind (VM-1685)', () => {
       ['inbox.auto_resolve_minutes.blocked.low', null],
       ['inbox.auto_resolve_minutes.assumption', 2880],
     ]);
+  });
+});
+
+describe('a default edit saves what the page shows (VM-2530)', () => {
+  type Layer = 'global' | 'project';
+  /** Stored layers; a group's `default` is not in the overrides' type. */
+  type Layers = { global?: Record<string, unknown>; project?: Record<string, unknown> };
+  const rowsOf = (layers: Layers) => resolveConfig(layers as ConfigLayers).explain as ConfigRow[];
+  const apply = (pending: Map<string, PendingEdit>, edits: StagedEdits) => {
+    for (const [path, e] of edits) {
+      if (e) pending.set(path, e);
+      else pending.delete(path);
+    }
+  };
+  const editDefault = (
+    layers: Layers,
+    layer: Layer,
+    key: string,
+    edit: PendingEdit,
+    pending = new Map<string, PendingEdit>(),
+  ) => {
+    const f = foldModeRows(rowsOf(layers), pending, null, layer).folded.get(key)!;
+    const staged = stageModeDefault(f, edit, pending, layer);
+    pending.set(key, edit);
+    apply(pending, staged);
+    return pending;
+  };
+  /** Every mode's value of `key`: as the page shows it with the edits, and after they are saved. */
+  const shownAndSaved = (layers: Layers, layer: Layer, key: string, pending: Map<string, PendingEdit>) => {
+    const f = foldModeRows(rowsOf(layers), pending, null, layer).folded.get(key)!;
+    const next = rowsOf({ ...layers, [layer]: applyMergePatch(layers[layer] ?? {}, buildPatch(pending)) });
+    const shown = Object.fromEntries(f.modes.map((m) => [m.mode, m.value]));
+    const saved = Object.fromEntries(f.modes.map((m) => [m.mode, next.find((r) => r.path === m.row.path)!.value]));
+    return { shown, saved };
+  };
+  const POLICY = 'network.default.policy';
+  const set = (value: unknown): PendingEdit => ({ kind: 'set', value });
+
+  it('an exception of a lower layer stays, the other modes follow (project over platform)', () => {
+    const layers: Layers = { global: { network: { default: { policy: 'full' }, test: { policy: 'none' } } } };
+    const pending = editDefault(layers, 'project', POLICY, set('allowlist'));
+    const { shown, saved } = shownAndSaved(layers, 'project', POLICY, pending);
+    expect(shown).toEqual({ dev: 'allowlist', test: 'none', merge: 'allowlist' });
+    expect(saved).toEqual(shown);
+    const paths = foldModeRows(rowsOf(layers), pending, null, 'project').rows.map((r) => r.path);
+    expect(paths).toContain('network.test.policy');
+    expect(paths).not.toContain('network.dev.policy');
+    // Undoing the default takes the staged exception with it.
+    const f = foldModeRows(rowsOf(layers), pending, null, 'project').folded.get(POLICY)!;
+    pending.delete(POLICY);
+    apply(pending, unstageModeDefault(f, pending));
+    expect(pending.size).toBe(0);
+  });
+
+  it('built-in exceptions stay, also "never" (null)', () => {
+    const key = 'inbox.auto_resolve_minutes.default.low';
+    const pending = editDefault({}, 'global', key, set(2880));
+    const { shown, saved } = shownAndSaved({}, 'global', key, pending);
+    expect(shown).toEqual({ question: 2880, decision: 2880, proposal: null, blocked: null });
+    expect(saved).toEqual(shown);
+  });
+
+  it.each<[string, Layers]>([
+    [
+      'named modes',
+      { project: { network: { dev: { policy: 'full' }, test: { policy: 'none' }, merge: { policy: 'full' } } } },
+    ],
+    ['a stored default', { project: { network: { default: { policy: 'full' }, test: { policy: 'none' } } } }],
+    // The odd one out comes from the layer's own default.
+    [
+      'a minority default',
+      { project: { network: { default: { policy: 'none' }, dev: { policy: 'full' }, merge: { policy: 'full' } } } },
+    ],
+    [
+      'mixed layers',
+      { global: { network: { test: { policy: 'none' } } }, project: { network: { dev: { policy: 'full' } } } },
+    ],
+  ])('set, typed twice and reset agree with the save: %s', (_name, layers) => {
+    for (const edit of [set('allowlist'), { kind: 'reset' } as PendingEdit]) {
+      const pending = editDefault(layers, 'project', POLICY, edit);
+      const { shown, saved } = shownAndSaved(layers, 'project', POLICY, pending);
+      expect(saved).toEqual(shown);
+      if (edit.kind === 'set') expect(shown).toMatchObject({ dev: 'allowlist', merge: 'allowlist' });
+      if (Object.keys(layers.project!.network as object).length > 1) expect(shown.test).toBe('none');
+      const again = editDefault(layers, 'project', POLICY, set('allowlist'), pending);
+      const second = shownAndSaved(layers, 'project', POLICY, again);
+      expect(second.saved).toEqual(second.shown);
+      expect(second.shown.test).toBe('none');
+    }
+  });
+
+  it('undo of a mode beside a staged default: an exception gets its saved value, a follower follows', () => {
+    const layers: Layers = {
+      global: { network: { test: { policy: 'none' }, dev: { policy: 'full' }, merge: { policy: 'full' } } },
+    };
+    const pending = editDefault(layers, 'global', POLICY, set('allowlist'));
+    const { modes } = foldModeRows(rowsOf(layers), pending, null, 'global').folded.get(POLICY)!;
+    const by = (mode: string) => modes.find((m) => m.mode === mode)!;
+    expect(undoModeEdit(by('test'), set('allowlist'), 'global')).toEqual(set('none'));
+    expect(undoModeEdit(by('dev'), set('allowlist'), 'global')).toEqual({ kind: 'reset' });
+    expect(undoModeEdit(by('dev'), set('allowlist'), 'project')).toBeNull();
+  });
+
+  it('the table lists the kept exception with its saved value, and not the modes that follow', () => {
+    const layers: Layers = { global: { network: { default: { policy: 'full' }, test: { policy: 'none' } } } };
+    const pending = editDefault(layers, 'project', POLICY, set('allowlist'));
+    const html = renderToString(
+      <MemoryRouter>
+        <ConfigTable
+          rows={rowsOf(layers).filter((r) => /^network\..*\.policy$/.test(r.path))}
+          layer="project"
+          pending={pending}
+          selected={null}
+          onSelect={() => undefined}
+          onEdit={() => undefined}
+          onUndo={() => undefined}
+        />
+      </MemoryRouter>,
+    );
+    expect(html).toContain('data-setting="network.test.policy"');
+    expect(html).toContain('Stays an exception when you save.');
+    expect(html).not.toContain('data-setting="network.dev.policy"');
+    // One Undo: the default's.
+    expect(html.match(/>Undo</g)).toHaveLength(1);
   });
 });
